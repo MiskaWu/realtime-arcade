@@ -27,6 +27,7 @@
 
 `code-reviewer`、`test-verifier`、`perf-analyst`、`security-reviewer`、`asset-reviewer`，定義在 `.claude/agents/`。
 哪種工作用哪個模型與思考等級，見 `docs/ai-workflow.md`；碰到 `internal/sim`、`internal/room`、`proto/` 的變更一律走獨立審查。
+開發途中不用 Fable：派子代理時不指定 `fable`，原本該交給 Fable 的工作登記到 `docs/fable-queue.md`，收尾時統一處理。
 
 ## 工作方式
 

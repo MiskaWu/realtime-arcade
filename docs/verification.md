@@ -17,6 +17,15 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 
 `make verify-fast`：L0 快速子集（格式、`go vet`、受影響套件的 golangci-lint、`tsc`）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒。Claude Code 的 `Stop` hook 每次收工前執行。
 
+## 證據表
+
+回報與 PR「證據」欄用的表由 `scripts/verify-report.sh [fast|L0…L5|all]` 產生，不由模型整理（[ai-workflow.md](ai-workflow.md) §1 第 7 條）。
+
+- 參數對應：`fast` = `make verify-fast`；`L0`…`L5` = `make verify-l0`…`make verify-l5`；`all` = L0–L4 逐層；不帶參數時依下一節「變更範圍 → 必跑層」以 `git diff --name-only main...HEAD` 加上未提交變更決定。
+- 每一層逐一執行並記錄：指令全文、結束碼、耗時（秒）、結果（結束碼 0 才算「通過」）、失敗時輸出的最後 30 行。
+- 輸出 Markdown：第一行 `## 驗證結果：全部通過` 或 `## 驗證結果：N 項失敗`；接著 `| 層 | 指令 | 結果 | 結束碼 | 耗時 |` 表；再來每個失敗層的輸出片段；最後一行列出 commit（`git rev-parse --short HEAD`，有未提交變更時加 `-dirty`）。
+- 任一層失敗時腳本結束碼為 1。
+
 ## 變更範圍 → 必跑層
 
 | 變更觸及 | 必跑 |

@@ -108,7 +108,9 @@
 | Subagents | `.claude/agents/*.md`；frontmatter 含 `name`、`description`、`tools`、`disallowedTools`、`model`（`sonnet`/`opus`/`haiku`/`fable`/完整 ID/`inherit`）、`effort`、`maxTurns`、`permissionMode`、`memory`、`isolation`；只給 `Read, Grep, Glob` 就是無法改檔的審查者 | <https://code.claude.com/docs/en/sub-agents> |
 | 權限 | 評估順序 deny → ask → allow，allow 無法在 deny 上開例外；`Bash(npm run *)` 萬用字元語法；路徑 `/path` 相對於設定檔來源、`./path` 相對於 cwd；deny 在所有模式下都生效 | <https://code.claude.com/docs/en/permissions> |
 | settings.json | `$schema`: `https://json.schemastore.org/claude-code-settings.json`；嚴格 JSON（不可有註解）；專案檔 `defaultMode` 的 `auto`／`bypassPermissions` 不生效 | <https://code.claude.com/docs/en/settings> |
-| 模型與思考等級 | 別名 `fable`→Fable 5.2、`opus`→Opus 5.5、`sonnet`→Sonnet 5.5、`haiku`→Haiku 5.5；預設模型 Opus 5.5、預設等級 `medium`；等級 `low/medium/high/xhigh/max`，`max` 不能寫進 `effortLevel` 設定且只在當前 session 有效；Fable 可能改以用量額度計費，且被安全分類器標記的請求（多為資安、生物）會自動改用其他模型 | <https://code.claude.com/docs/en/model-config> |
+| 模型與思考等級 | 別名 `fable`→Fable 5.2、`opus`→Opus 5.5、`sonnet`→Sonnet 5.5、`haiku`→Haiku 5.5；訂閱方案預設模型 Opus 5.5，沒有任何方案預設 Fable；Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 的預設等級都是 `medium`；等級 `low/medium/high/xhigh/max`；使用者設定檔的頂層 `effortLevel` 對這幾個模型無效（專案設定檔有效），`max` 不能寫進設定且只在當前 session 有效；官方說明 `medium` 適合範圍清楚的日常功能、`high` 適合驗證重要或邊界多的工作（例如修既有程式的 bug）、`max` 收益遞減；Fable 依方案可能改扣用量點數（usage credits），`/model` 選單會標「Requires usage credits」；被安全分類器標記的請求（多為資安、生物）會自動改用其他模型。2026-12-05 重新查證 | <https://code.claude.com/docs/en/model-config> |
+| 子代理的模型 | frontmatter `model` 接受 `sonnet`／`opus`／`haiku`／`fable`／完整 ID／`inherit`；`effort` 覆寫 session 等級；不認得的欄位會被**靜默忽略**；決定順序：呼叫時傳入的 `model` → 定義檔 `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → 主對話模型；子代理與 `context: fork` 的 skill 都不帶主對話歷史。2026-12-05 查證 | <https://code.claude.com/docs/en/sub-agents> |
+| 模型單價（API） | 每百萬 token 輸入／輸出（美元）：Fable 5.2 8／40、Opus 5.5 4／20、Sonnet 5.5 2／10、Haiku 5.5 0.10／0.50（Haiku 提示超過 100K token 另計 0.50／2.50）。訂閱方案額度的扣法沒有公開比例。Opus 5.5 的 API 也有安全分類器（資安、生物等類別）。查證方式 D：經 Claude Code 內建 claude-api 技能的價目快取（快取日 2026-11-03），未直接開價目頁 | <https://platform.claude.com/docs/en/about-claude/pricing> |
 | 獨立審查 | 內建 `/code-review` 以未看過對話的新 subagent 審 diff；審查提示要寫「skip style」，否則審查者一定會找出東西 | <https://code.claude.com/docs/en/best-practices> |
 
 ## 6. 未查證事項（X）
@@ -124,6 +126,6 @@
 6. **`buf.gen.yaml` 的 `local` 以陣列呼叫 `go tool protoc-gen-go`**：依 buf v2 文件對 `local` 的說明撰寫，未實跑（本機無 Go 1.27）。
 7. **`context: fork` skill 是否完全不帶入主對話歷史**：依文件敘述為「在分叉的 subagent 情境執行」；D1 以一次實測確認審查者看不到實作對話。
 8. **字型授權**：俐方體 11 號、Noto Sans TC 的授權條款以記憶為準（皆為 SIL OFL），下載時再確認。
-9. **模型單價與速度**：未查到公開數字；[ai-workflow.md](ai-workflow.md) 只寫相對高低，實際以 `/model` 選單與 `/usage` 為準。
+9. **模型速度**：單價已查證（見 §5「模型單價」），速度沒有公開數字，以實際體感為準。
 10. **目標公司營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
 11. **2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。

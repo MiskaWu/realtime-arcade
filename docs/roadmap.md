@@ -69,6 +69,7 @@
 | 手感參數調校，寫回 netcode §13 | 參數表更新 |
 | README：階段紀錄、指標表、截圖、demo 影片 | `make verify` 全綠；`scripts/check-metrics-table.sh` 通過 |
 | 全量獨立審查（code + security） | 「必須修」為零 |
+| Fable 待辦複核（依剩餘用量，可延到「之後」） | [fable-queue.md](fable-queue.md) 每項移到「已處理」並附結論 |
 
 ## 之後
 
