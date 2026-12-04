@@ -1,0 +1,44 @@
+// 重播紀錄：足以用 sim 純函式完整重現一局。儲存於 replays 表，也用於黃金重播（L2）。
+syntax = "proto3";
+
+package memoryrush.v1;
+
+message ReplayLog {
+  ReplayHeader header = 1;
+  // 只記有輸入的 tick，依 tick 遞增。
+  repeated TickInputs inputs = 2;
+  // 每 20 tick 一筆狀態雜湊，依 tick 遞增。
+  repeated HashCheckpoint checkpoints = 3;
+  fixed64 final_state_hash = 4;
+}
+
+message ReplayHeader {
+  string match_id = 1;
+  uint32 rules_version = 2;
+  uint32 protocol_version = 3;
+  // 產生此重播的 sim 建置版本（git describe）。
+  string sim_build = 4;
+  bytes seed = 5;
+  bytes seed_commit = 6;
+  uint32 round_ticks = 7;
+  // 四個座位是否為 bot，索引 = seat。
+  repeated bool seat_is_bot = 8;
+}
+
+message TickInputs {
+  uint32 tick = 1;
+  // 依 (seat, client_seq) 遞增排序；即 sim.Step 實際套用的順序。
+  repeated FireInput fires = 2;
+}
+
+message FireInput {
+  uint32 seat = 1;
+  uint32 client_seq = 2;
+  uint32 angle = 3;
+  uint32 bet = 4;
+}
+
+message HashCheckpoint {
+  uint32 tick = 1;
+  fixed64 state_hash = 2;
+}

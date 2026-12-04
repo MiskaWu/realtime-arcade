@@ -1,0 +1,191 @@
+# 協定規格（protocol_version = 1）
+
+訊息定義的唯一來源是 [`proto/memoryrush/v1/`](../../proto/memoryrush/v1/)；本檔說明 proto 檔裡寫不下的東西：傳輸、版本規則、連線流程、錯誤碼、限制與頻寬估算。
+同步語意（tick 順序、預測、雜湊）在 [netcode.md](netcode.md)；規則數值在 [game-rules.md](game-rules.md)。
+
+## 1. 傳輸分工
+
+| 通道 | 用途 | 編碼 |
+|---|---|---|
+| HTTPS | 訪客登入、配對、排行榜、重播 | 預設 `application/x-protobuf`；除錯可送 `application/json`（protojson），回應格式依 `Accept` |
+| WSS | 對局即時訊息 | 每個 binary frame 恰為一則 `ClientMessage` 或 `ServerMessage`；不使用 text frame；不啟用 permessage-deflate |
+
+不啟用壓縮的理由：訊息多為數十位元組的二進位，壓縮率低，卻要為每條連線付出壓縮視窗的記憶體與 CPU。
+
+| proto 檔 | 內容 |
+|---|---|
+| `common.proto` | 列舉、`Error`、`PlayerState`／`TargetState`／`BulletState` |
+| `realtime.proto` | `ClientMessage`、`ServerMessage` 與其全部子訊息 |
+| `api.proto` | HTTPS 請求／回應與 service 定義 |
+| `replay.proto` | `ReplayLog`（重播儲存格式） |
+
+`service` 定義只作為契約文件與 lint 對象；伺服器以 `net/http` 手寫路由（§4），不引入 RPC 框架。
+
+## 2. 版本規則
+
+**套件 `memoryrush.v1` 內只允許向後相容的變更**（[CONSTITUTION.md](../../CONSTITUTION.md) 第 4 條）：
+
+| 允許 | 禁止 |
+|---|---|
+| 新增訊息、新增欄位（用新編號）、新增列舉值、新增 `oneof` 成員 | 改欄位編號或型別、改欄位名稱、重用已刪欄位的編號或名稱、刪列舉值、把既有欄位搬進或搬出 `oneof` |
+| 刪除欄位（必須同時 `reserved` 編號與名稱） | 改變既有欄位的語意或單位 |
+
+- 機器強制：CI 以 `buf breaking --against '.git#branch=main'`（`FILE` 類別）檢查；lint 用 `STANDARD`。設定見 [`buf.yaml`](../../buf.yaml)。
+- 不相容的修改一律開新套件 `memoryrush.v2`，兩版並存到舊用戶端下線。
+- 列舉零值一律為 `*_UNSPECIFIED`；接收端遇到不認得的列舉值或 `oneof` 成員必須忽略該訊息並計數，不可當機。
+- `protocol_version`（`Hello`、`Welcome`、`JoinMatchRequest`）是**語意**版本：線格式相容但行為不相容時加一。伺服器不支援時回 `ERROR_CODE_UNSUPPORTED_VERSION`。
+- `rules_version` 與協定版本獨立，見 [game-rules.md](game-rules.md) §13。
+
+產生碼：`make proto` 產出 Go（`gen/go/`）、TypeScript（`web/src/gen/`，protobuf-es v2）、Python（`bots/python/gen/`）。產生碼提交進版控，CI 檢查「重新產生後無差異」。
+
+## 3. 連線生命週期
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 用戶端
+    participant A as api / match（HTTPS）
+    participant R as room（WSS）
+    C->>A: POST /v1/auth/guest
+    A-->>C: access_token（guest JWT）
+    C->>A: POST /v1/match/join（Bearer）
+    Note over A: 最長等 3 秒湊人，不足由 bot 補
+    A-->>C: room_id, seat, ws_url, room_token
+    C->>R: WebSocket 握手 GET /v1/ws
+    C->>R: Hello{protocol_version, room_token}
+    R-->>C: Welcome{seat, seed_commit, …}
+    R-->>C: Snapshot{tick=0}
+    loop 每 2 秒（開頭連續 5 次、間隔 150 ms）
+        C->>R: Ping
+        R-->>C: Pong
+    end
+    Note over R: COUNTDOWN 60 tick 後開始
+    loop 每 tick（50 ms）
+        C->>R: Fire（每秒最多 5 則）
+        R-->>C: Frame{tick, events, prices}
+    end
+    Note over R,C: 每 20 tick 在 Frame 之後多送一則 Snapshot（含 state_hash）
+    R-->>C: RoundResult{seed, results, …}
+    R-->>C: Close 1000
+    C->>A: GET /v1/replays/{match_id}（選用，驗牌二級）
+```
+
+規則：
+
+- 握手成功後 3 秒內沒收到合法 `Hello` → 關線（4001）。
+- 同一座位的新連線通過 `Hello` 後，舊連線以 4009 關閉。
+- 伺服器超過 15 秒沒收到該連線的任何訊息 → 關線（1001）。用戶端的 `Ping` 同時是保活。
+- `Frame` 與 `Snapshot` 走同一條有序佇列：同一個 tick 一定先 `Frame` 後 `Snapshot`。
+
+## 4. HTTPS API
+
+| 方法與路徑 | 請求 → 回應 | 認證 | 備註 |
+|---|---|---|---|
+| `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每 IP 每分鐘 10 次 |
+| `POST /v1/match/join` | `JoinMatchRequest` → `JoinMatchResponse` | Bearer | 長輪詢，伺服器端上限 5 秒；容量不足回 503 `SERVER_BUSY` |
+| `GET /v1/leaderboard/daily?day=&limit=` | → `GetDailyLeaderboardResponse` | 無 | 伺服器端快取 5 秒 |
+| `GET /v1/replays/{match_id}` | → `GetReplayResponse` | 無 | `match_id` 為不可猜的 UUID；內容不含個資 |
+| `GET /v1/ws` | WebSocket 升級 | `Hello.room_token` | 檢查 `Origin` |
+| `GET /healthz`、`GET /readyz` | 純文字 | 無 | 存活／就緒；關機排空期間 `/readyz` 回 503 |
+
+管理埠（另一個只綁內部介面的 listener）：`/metrics`、`/debug/pprof/*`（含 `goroutineleak`）。細節見 [../backend.md](../backend.md) §7。
+
+**Token**
+
+| Token | 演算法 | 效期 | Claims |
+|---|---|---|---|
+| `access_token` | HS256 | 24 小時 | `sub`（player_id）、`name`、`iat`、`exp`、`iss` |
+| `room_token` | HS256 | 180 秒 | `sub`、`room`、`match`、`seat`、`exp` |
+
+Token 不放在 URL（會進存取日誌），`room_token` 只經由 `Hello` 傳送。密鑰來自環境變數，長度至少 32 位元組。
+
+## 5. 訊息一覽與限制
+
+用戶端 → 伺服器：
+
+| 訊息 | 時機 | 頻率上限 |
+|---|---|---|
+| `Hello` | 連線後第一則 | 一次 |
+| `Fire` | 玩家開火 | 每 4 tick 一則被接受；超過者回 `FireRejected` |
+| `Ping` | 時鐘同步與保活 | 每秒 10 則 |
+
+伺服器 → 用戶端：
+
+| 訊息 | 對象 | 時機 |
+|---|---|---|
+| `Welcome` | 單一連線 | `Hello` 通過後 |
+| `Snapshot` | 單一連線（連線時）／全房（每 20 tick） | 見 [netcode.md](netcode.md) §8 |
+| `Frame` | 全房共用同一份位元組 | 每 tick |
+| `FireRejected` | 開火者 | 開火被拒 |
+| `Pong` | 發送者 | 回應 `Ping` |
+| `RoundResult` | 全房 | tick 1800 |
+| `Error` | 單一連線 | 關線前的最後一則 |
+
+`Frame.events` 內的事件順序即 tick 內的規範處理順序（[netcode.md](netcode.md) §2），接收端必須依序套用。
+
+| 限制 | 值 | 違反時 |
+|---|---|---|
+| 用戶端單則訊息大小 | 1024 位元組（`SetReadLimit`） | 1009 |
+| 用戶端訊息速率 | 每連線每秒 30 則（權杖桶，容量 30） | 4006 |
+| 無法解碼、未知 `oneof`、`Hello` 重複 | — | 4003 |
+| 伺服器單則訊息大小（設計上界） | 8 KiB（最壞情況的 `Snapshot` 約 4.8 KiB） | 視為程式錯誤，測試斷言 |
+
+## 6. 錯誤碼
+
+| `ErrorCode` | HTTP 狀態 | WS 關線碼 | 用戶端處理 |
+|---|---|---|---|
+| `UNAUTHENTICATED` | 401 | 4001 | 重新登入後重試 |
+| `INVALID_ARGUMENT` | 400 | 4003 | 不重試，回報錯誤 |
+| `UNSUPPORTED_VERSION` | 426 | 4004 | 提示重新整理頁面 |
+| `ROOM_NOT_FOUND` | 404 | 4005 | 回大廳重新配對 |
+| `ROOM_FULL` | 409 | 4005 | 回大廳重新配對 |
+| `RATE_LIMITED` | 429 | 4006 | 退避後重試 |
+| `SERVER_BUSY` | 503 | — | 退避後重試（帶 `Retry-After`） |
+| `SLOW_CONSUMER` | — | 4008 | 立刻重連，以快照恢復 |
+| `REPLACED` | — | 4009 | 不重連（同座位已有新連線） |
+| `SHUTTING_DOWN` | 503 | 1001 | 本局照常打完；之後配對會被導到新實例 |
+| `NOT_FOUND` | 404 | — | 顯示找不到 |
+| `INTERNAL` | 500 | 1011 | 回報錯誤；可重試一次 |
+
+HTTP 非 2xx 的回應本文一律是 `Error`。WebSocket 在關線前先送一則 `ServerMessage{error}`，再以對應關線碼關閉；關線原因字串只放列舉名稱。
+`Error.message` 不得包含個資、token、SQL 或堆疊。
+
+`RejectReason`（`FireRejected`）不屬於錯誤：它是正常對局的一部分，用戶端回滾預測即可（[netcode.md](netcode.md) §6）。
+
+## 7. 頻寬估算
+
+以下為依 proto3 編碼規則手算的**估計值**，D5 以實測取代（README 指標表）。
+
+| 訊息 | 估計大小（位元組） | 說明 |
+|---|---|---|
+| 空 `Frame` | 22 | 外層 2 + tick 3 + prices 17（5 個 varint，各 2–3） |
+| `BulletFired` 事件 | 19 | 含兩層外包 4 |
+| `Hit` 事件 | 20 | 含命中座標 |
+| `Spawned` 事件 | 14 | |
+| `BulletExpired` 事件 | 7 | |
+| `Snapshot`（典型：40 目標、40 子彈） | ≈ 1 400 | 玩家 4 × 45 + 目標 40 × 12 + 子彈 40 × 18 + 其他 40 |
+| `Snapshot`（最壞：140 目標、160 子彈） | ≈ 4 800 | |
+| `Fire`（上行） | 13 | |
+
+單一用戶端、四人全速開火時的下行：
+
+| 項目 | 每秒位元組 |
+|---|---|
+| 20 則 Frame 的固定部分 | 440 |
+| 開火事件 20 × 19 | 380 |
+| 命中事件 ≤ 20 × 20 | 400 |
+| 生成事件 ≈ 4.7 × 14 | 66 |
+| 每秒一則 Snapshot | ≈ 1 400 |
+| **應用層合計** | **≈ 2.7 KB/s** |
+| WebSocket 標頭（21 則 × 2–4） | ≈ 60 |
+| TLS 紀錄與 TCP/IP 標頭（21 個封包 × 約 65） | ≈ 1 400 |
+| **線上合計** | **≈ 4.2 KB/s（約 34 kbps）** |
+
+上行：5 則 `Fire` + 0.5 則 `Ping` ≈ 70 B/s（應用層）。
+
+觀察：每秒的全量快照佔應用層流量的一半。已知的最佳化（未排入 v1）：平時每秒只送雜湊（約 12 位元組），全量快照改為每 5 秒或僅在雜湊不符時由用戶端索取。
+
+## 8. 多語言相容性
+
+同一份 proto 產出三種語言的程式碼：Go 伺服器、TypeScript 前端、Python bot（`bots/python/`，約百行，使用 `protobuf` 與 `websockets` 套件）。
+Python bot 跑完一局並斷言收到 `RoundResult`、且 `sha256(seed) == seed_commit`，作為跨語言相容的冒煙測試（`make bot-py`，見 [../verification.md](../verification.md) §L3）。

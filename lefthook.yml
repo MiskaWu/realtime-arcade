@@ -1,0 +1,38 @@
+# lefthook 2.x 草案（jobs 語法，見 docs/references.md §4）。執行點總覽見 docs/static-analysis.md §1。
+pre-commit:
+  parallel: true
+  jobs:
+    - name: gofumpt
+      glob: "*.go"
+      exclude: ["gen/**"]
+      run: gofumpt -l -w {staged_files}
+      stage_fixed: true
+    - name: golangci-lint (fast)
+      glob: "*.go"
+      run: golangci-lint run --fast-only --new-from-rev=HEAD
+    - name: prettier
+      root: web/
+      glob: "*.{ts,js,json,css,html}"
+      exclude: ["src/gen/**"]
+      run: pnpm exec prettier --write {staged_files}
+      stage_fixed: true
+    - name: eslint
+      root: web/
+      glob: "*.ts"
+      exclude: ["src/gen/**"]
+      run: pnpm exec eslint --max-warnings 0 {staged_files}
+    - name: buf format
+      glob: "*.proto"
+      run: buf format -d --exit-code
+    - name: no secrets
+      run: scripts/check-no-secrets.sh {staged_files}
+
+commit-msg:
+  jobs:
+    - name: conventional commit + Lesson 行
+      run: scripts/check-commit-msg.sh {1}
+
+pre-push:
+  jobs:
+    - name: verify-l0
+      run: make verify-l0

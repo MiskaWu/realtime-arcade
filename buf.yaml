@@ -1,0 +1,15 @@
+# buf v2 設定。版本與來源見 docs/references.md；規則說明見 docs/spec/protocol.md §2。
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  enum_zero_value_suffix: _UNSPECIFIED
+  service_suffix: Service
+  # 允許以註解豁免單一規則，但必須附理由（見 docs/static-analysis.md §6 豁免政策）。
+  disallow_comment_ignores: false
+breaking:
+  # FILE 最保守：連產生碼的原始碼相容性都檢查。v1 內任何違規都必須改開 v2 套件。
+  use:
+    - FILE

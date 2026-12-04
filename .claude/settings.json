@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(make help)",
+      "Bash(make fmt)",
+      "Bash(make proto)",
+      "Bash(make sqlc)",
+      "Bash(make verify*)",
+      "Bash(make lint-*)",
+      "Bash(make bench*)",
+      "Bash(make fuzz*)",
+      "Bash(make bots*)",
+      "Bash(make bot-py)",
+      "Bash(go test *)",
+      "Bash(go vet *)",
+      "Bash(go build *)",
+      "Bash(go run ./cmd/replay *)",
+      "Bash(go tool pprof *)",
+      "Bash(golangci-lint run *)",
+      "Bash(gofumpt *)",
+      "Bash(buf lint*)",
+      "Bash(buf format *)",
+      "Bash(buf breaking *)",
+      "Bash(pnpm -C web typecheck)",
+      "Bash(pnpm -C web lint*)",
+      "Bash(pnpm -C web depcheck)",
+      "Bash(pnpm -C web exec vitest *)",
+      "Bash(pnpm -C web exec playwright test*)",
+      "Bash(git status*)",
+      "Bash(git diff*)",
+      "Bash(git log*)",
+      "Bash(git show*)"
+    ],
+    "ask": [
+      "Bash(git push*)",
+      "Bash(git commit*)",
+      "Bash(make golden-update*)",
+      "Bash(make migrate*)",
+      "Bash(pnpm -C web add *)",
+      "Bash(go get *)",
+      "Edit(/CONSTITUTION.md)",
+      "Edit(/docs/spec/**)",
+      "Edit(/proto/**)",
+      "Edit(/.claude/settings.json)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Edit(/.env*)",
+      "Edit(/gen/**)",
+      "Edit(/web/src/gen/**)",
+      "Edit(/bots/python/gen/**)",
+      "Edit(/testdata/golden/**)",
+      "Edit(/internal/sim/trig_table.go)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git reset --hard*)",
+      "Bash(rm -rf *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(fly *)",
+      "Bash(flyctl *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/post-edit.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-verify.sh",
+            "timeout": 180
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-start.sh"
+          }
+        ]
+      }
+    ]
+  }
+}

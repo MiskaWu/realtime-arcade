@@ -1,0 +1,85 @@
+// HTTPS API 的請求／回應型別。傳輸：POST/GET + application/x-protobuf（除錯可用 application/json，
+// 以 protojson 編碼）。service 定義僅作為契約文件與 lint 對象；路由對照見 docs/spec/protocol.md §4。
+syntax = "proto3";
+
+package memoryrush.v1;
+
+import "memoryrush/v1/realtime.proto";
+import "memoryrush/v1/replay.proto";
+
+service AuthService {
+  // POST /v1/auth/guest
+  rpc GuestLogin(GuestLoginRequest) returns (GuestLoginResponse);
+}
+
+service MatchService {
+  // POST /v1/match/join（長輪詢，最長約 3 秒）
+  rpc JoinMatch(JoinMatchRequest) returns (JoinMatchResponse);
+}
+
+service LeaderboardService {
+  // GET /v1/leaderboard/daily
+  rpc GetDailyLeaderboard(GetDailyLeaderboardRequest) returns (GetDailyLeaderboardResponse);
+}
+
+service ReplayService {
+  // GET /v1/replays/{match_id}
+  rpc GetReplay(GetReplayRequest) returns (GetReplayResponse);
+}
+
+message GuestLoginRequest {
+  // 顯示名稱；空字串則由伺服器產生。長度 1..16，伺服器會過濾。
+  string display_name = 1;
+}
+
+message GuestLoginResponse {
+  string player_id = 1;
+  string display_name = 2;
+  // guest JWT，後續請求放在 Authorization: Bearer。
+  string access_token = 3;
+  // 到期時間（Unix 秒）。
+  int64 expires_at = 4;
+}
+
+message JoinMatchRequest {
+  uint32 protocol_version = 1;
+}
+
+message JoinMatchResponse {
+  string room_id = 1;
+  string match_id = 2;
+  uint32 seat = 3;
+  // 例：wss://host/v1/ws
+  string ws_url = 4;
+  // 房間票（JWT），綁定 player_id、room_id、seat；放進 Hello.room_token。
+  string room_token = 5;
+}
+
+message GetDailyLeaderboardRequest {
+  // 日期（Asia/Taipei），格式 YYYY-MM-DD；空字串 = 今天。
+  string day = 1;
+  // 1..100，預設 20。
+  uint32 limit = 2;
+}
+
+message GetDailyLeaderboardResponse {
+  string day = 1;
+  repeated LeaderboardEntry entries = 2;
+}
+
+message LeaderboardEntry {
+  uint32 rank = 1;
+  string player_id = 2;
+  string display_name = 3;
+  uint64 best_score = 4;
+  uint32 matches_played = 5;
+}
+
+message GetReplayRequest {
+  string match_id = 1;
+}
+
+message GetReplayResponse {
+  ReplayLog replay = 1;
+  RoundResult result = 2;
+}

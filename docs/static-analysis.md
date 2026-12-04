@@ -1,0 +1,91 @@
+# 靜態檢查
+
+L0 的完整內容。指令與 CI 對應見 [verification.md](verification.md) §L0；版本見 [references.md](references.md)。
+原則：**能用機器檢查的規則，就不要寫在文件裡要人記**。每次新增規則都說明它防的是哪一類錯誤；來自真實 bug 的規則在 [lessons.md](lessons.md) 有對應條目。
+
+## 1. 執行點
+
+| 時機 | 跑什麼 | 設定 |
+|---|---|---|
+| Claude Code 編輯檔案後 | 該檔的格式化；`.ts` 另跑 `tsc` 增量型別檢查（只回報該檔錯誤） | `.claude/settings.json` `PostToolUse` |
+| Claude Code 收工前 | `make verify-fast` | `.claude/settings.json` `Stop` |
+| `git commit` | 暫存檔的格式、lint（快速）、commit 訊息格式與 `Lesson:` 行 | `lefthook.yml` |
+| `git push` | `make verify-l0` | `lefthook.yml` |
+| PR／`main` | 全部 | `.github/workflows/ci.yml` |
+
+## 2. Go
+
+設定：[`.golangci.yml`](../.golangci.yml)（golangci-lint v2 格式）。
+
+### 2.1 啟用的 linter 與理由
+
+| linter | 防什麼 |
+|---|---|
+| errcheck、govet、ineffassign、staticcheck、unused | 基本面（顯式啟用，不依賴 `standard` 預設，見 references §6 第 3 項） |
+| depguard | 模組邊界、sim 純度（§2.2） |
+| forbidigo | `fmt.Print*`、`log.*`、`time.Now` 出現在 sim、`panic` 出現在非 `main` |
+| errorlint、wrapcheck、err113 | 錯誤比對與包裝 |
+| contextcheck、noctx | 遺失 context、無 context 的 HTTP 請求 |
+| sloglint | slog 鍵值風格一致 |
+| exhaustive | `switch` 涵蓋所有列舉值（proto 列舉、Phase） |
+| gosec | 常見資安問題（`crypto/rand` vs `math/rand`、檔案權限） |
+| bodyclose、sqlclosecheck、rowserrcheck | 資源洩漏 |
+| gocritic、revive | 慣用法 |
+| nolintlint | `//nolint` 必須指定 linter 並附理由 |
+| testifylint 以外的測試檢查：`thelper`、`tparallel` | 測試輔助函式與平行化 |
+| prealloc、perfsprint | 熱路徑上的小效能問題 |
+| gofumpt、gci（formatters） | 格式與 import 分組 |
+
+staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立跑。
+
+### 2.2 depguard 規則
+
+| 規則名 | 套用檔案 | 內容 |
+|---|---|---|
+| `sim-pure` | `internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `memoryrush/internal/sim/...` |
+| `ledger-no-market` | `internal/sim/ledger/**`、`internal/sim/combat/**` | 禁止 `memoryrush/internal/sim/market`（[game-rules.md](spec/game-rules.md) 定理 4） |
+| `botai-public-only` | `internal/botai/**` | 只允許 `memoryrush/internal/sim/view`，禁止其他 `internal/sim/*` |
+| `room-no-store` | `internal/room/**` | 禁止 `internal/store`、`internal/api` |
+| `api-no-sim` | `internal/api/**` | 禁止 `internal/sim` |
+| `store-leaf` | `internal/store/**` | 禁止 `internal/room`、`internal/sim` |
+| `no-payment` | 全部 | 禁止 `github.com/stripe/*` 等金流 SDK（憲法第 12 條；清單見 `.golangci.yml`） |
+| `no-legacy-ws` | 全部 | 禁止 `github.com/gorilla/websocket`（統一用 coder/websocket） |
+
+`scripts/check-sim-purity.sh` 補 depguard 抓不到的：`float32`／`float64` 字樣、`go ` 敘述、`select`、對 map 的 `range`。
+
+## 3. TypeScript
+
+| 工具 | 設定 | 防什麼 |
+|---|---|---|
+| `tsc` 7（`--noEmit`） | [`web/tsconfig.json`](../web/tsconfig.json) | 型別錯誤；strict 細項見 [frontend.md](frontend.md) §2 |
+| ESLint + typescript-eslint | [`web/eslint.config.js`](../web/eslint.config.js) | `any`、浮動 Promise、非窮舉 switch、`enum`、非空斷言、state 層使用時間與亂數 |
+| dependency-cruiser | `web/.dependency-cruiser.cjs` | 分層違規（[frontend.md](frontend.md) §1） |
+| knip | `web/knip.json` | 未使用的檔案、匯出、依賴；不得出現金流 SDK |
+| Prettier | `web/.prettierrc` | 格式 |
+
+## 4. 協定與產生碼
+
+- `buf lint`（`STANDARD`）、`buf format -d --exit-code`、`buf breaking --against '.git#branch=main'`（`FILE`）。設定見 [`buf.yaml`](../buf.yaml)。
+- `make proto && make sqlc && git diff --exit-code gen/ web/src/gen/ bots/python/gen/`。
+
+## 5. 其他
+
+| 檢查 | 工具 |
+|---|---|
+| 釘選版本與 references.md 一致 | `scripts/check-versions.sh` |
+| 正式建置無 test hook | `scripts/check-dist.sh` |
+| sim 變更必附測試（憲法第 5 條） | `scripts/check-sim-tests.sh`（比對 PR diff） |
+| PR 證據欄非空（憲法第 7 條） | CI 讀 PR 本文 |
+| `fix:` commit 有 `Lesson:` 行（憲法第 11 條） | lefthook `commit-msg` + CI 檢查 PR 內所有 commit |
+| lessons 中「已強制」條目所指的規則存在 | `scripts/check-lessons.sh` |
+| README 指標表只含有結果檔的數字（憲法第 8 條） | `scripts/check-metrics-table.sh` |
+| Markdown 連結有效 | `lychee --offline`（未查證版本） |
+| YAML／GitHub Actions | `actionlint`（未查證版本） |
+| Python | ruff |
+
+## 6. 豁免政策
+
+- 豁免一律**就地**、**單一規則**、**附理由**：Go 用 `//nolint:<linter> // 理由`（nolintlint 強制）；TS 用 `// eslint-disable-next-line <rule> -- 理由`（`eslint-comments/require-description` 強制）；proto 用 `// buf:lint:ignore <RULE>` 加下一行理由。
+- 禁止整檔豁免與設定檔層級的路徑排除，`gen/` 等產生碼目錄除外。
+- 豁免數量由 CI 統計並印在摘要；新增豁免的 PR 由 `code-reviewer` 代理逐條判斷理由是否成立。
+- 同一規則被豁免 3 次以上，代表規則或設計有問題：開 lessons 條目討論，不要繼續豁免。

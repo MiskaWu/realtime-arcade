@@ -1,0 +1,115 @@
+// 共用列舉與型別。規則數值的唯一來源是 docs/spec/game-rules.md；
+// 版本規則見 docs/spec/protocol.md §2（v1 內只允許向後相容變更）。
+syntax = "proto3";
+
+package memoryrush.v1;
+
+// 目標物種類。數值即行情陣列（prices / inventory_units）的索引 + 1。
+enum TargetKind {
+  TARGET_KIND_UNSPECIFIED = 0;
+  // 記憶卡，2x。
+  TARGET_KIND_MEMORY_CARD = 1;
+  // 記憶體，5x。
+  TARGET_KIND_MEMORY_MODULE = 2;
+  // SSD，10x。
+  TARGET_KIND_SSD = 3;
+  // 翻新貨，標示 30x；真假只有伺服器知道。
+  TARGET_KIND_REFURB = 4;
+  // 顯示卡 Boss，100x。
+  TARGET_KIND_GPU_BOSS = 5;
+}
+
+// 房間階段，對應 docs/spec/game-rules.md §2 狀態機。
+enum RoomPhase {
+  ROOM_PHASE_UNSPECIFIED = 0;
+  ROOM_PHASE_WAITING = 1;
+  ROOM_PHASE_COUNTDOWN = 2;
+  ROOM_PHASE_PLAYING = 3;
+  ROOM_PHASE_BOSS = 4;
+  ROOM_PHASE_SETTLING = 5;
+  ROOM_PHASE_CLOSED = 6;
+}
+
+// 開火被拒原因（只回給開火者）。
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  REJECT_REASON_RATE_LIMITED = 1;
+  REJECT_REASON_INSUFFICIENT_CHIPS = 2;
+  REJECT_REASON_INVALID_BET = 3;
+  REJECT_REASON_INVALID_ANGLE = 4;
+  REJECT_REASON_NOT_PLAYING = 5;
+  REJECT_REASON_STALE_SEQ = 6;
+}
+
+// 應用層錯誤碼；HTTP 與 WS 共用。對照表見 docs/spec/protocol.md §6。
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_UNAUTHENTICATED = 1;
+  ERROR_CODE_INVALID_ARGUMENT = 2;
+  ERROR_CODE_UNSUPPORTED_VERSION = 3;
+  ERROR_CODE_ROOM_NOT_FOUND = 4;
+  ERROR_CODE_ROOM_FULL = 5;
+  ERROR_CODE_RATE_LIMITED = 6;
+  ERROR_CODE_SERVER_BUSY = 7;
+  ERROR_CODE_SLOW_CONSUMER = 8;
+  ERROR_CODE_REPLACED = 9;
+  ERROR_CODE_SHUTTING_DOWN = 10;
+  ERROR_CODE_NOT_FOUND = 11;
+  ERROR_CODE_INTERNAL = 12;
+}
+
+// 行情事件種類。
+enum NewsKind {
+  NEWS_KIND_UNSPECIFIED = 0;
+  // 原廠減產：暴漲。
+  NEWS_KIND_PRODUCTION_CUT = 1;
+  // 砍單：下跌。
+  NEWS_KIND_ORDER_CANCEL = 2;
+}
+
+// 應用層錯誤。HTTP 非 2xx 回應本文與 WS 關線前的最後一則訊息皆為此型別。
+message Error {
+  ErrorCode code = 1;
+  // 給開發者看的訊息；不得含個資或內部堆疊。
+  string message = 2;
+}
+
+// 單一玩家的公開狀態（快照與結算共用）。
+message PlayerState {
+  // 座位 0..3。
+  uint32 seat = 1;
+  string display_name = 2;
+  bool is_bot = 3;
+  bool connected = 4;
+  // 可用籌碼（不含飛行中子彈的押注）。
+  uint64 chips = 5;
+  // 已結算押注總額（命中才算）。
+  uint64 wagered = 6;
+  // 派彩總額。
+  uint64 paid_out = 7;
+  // 庫存單位數，索引 = TargetKind - 1，長度固定 5。
+  repeated uint32 inventory_units = 8;
+  // 伺服器已處理的最後一個 client_seq（重連後對齊預測用）。
+  uint32 last_client_seq = 9;
+  // 下一次可被接受開火的最早 tick（冷卻）；初始為 0。
+  uint32 next_fire_tick = 10;
+}
+
+// 場上目標物。位置由 (path_id, spawn_tick, 當前 tick) 決定，不上線傳輸。
+message TargetState {
+  uint32 id = 1;
+  TargetKind kind = 2;
+  uint32 path_id = 3;
+  uint32 spawn_tick = 4;
+}
+
+// 飛行中子彈。位置由 (seat, angle, fire_tick, 當前 tick) 決定，不上線傳輸。
+message BulletState {
+  uint32 id = 1;
+  uint32 seat = 2;
+  uint32 bet = 3;
+  // 角度單位：一圈 4096。
+  uint32 angle = 4;
+  uint32 fire_tick = 5;
+  uint32 client_seq = 6;
+}

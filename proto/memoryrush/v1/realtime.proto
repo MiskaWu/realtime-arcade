@@ -1,0 +1,212 @@
+// WSS 即時訊息。每個 WebSocket binary frame 恰為一則 ClientMessage 或 ServerMessage。
+// 時序與同步語意見 docs/spec/netcode.md。
+syntax = "proto3";
+
+package memoryrush.v1;
+
+import "memoryrush/v1/common.proto";
+
+// ───────────────────────── client → server ─────────────────────────
+
+message ClientMessage {
+  oneof payload {
+    Hello hello = 1;
+    Fire fire = 2;
+    Ping ping = 3;
+  }
+}
+
+// 連線後 3 秒內必須送出的第一則訊息。
+message Hello {
+  // 協定語意版本，目前為 1。
+  uint32 protocol_version = 1;
+  // /v1/match/join 取得的房間票（JWT）。
+  string room_token = 2;
+  // 重連時帶上最後收到的 tick；伺服器一律以全量快照回應，此欄只供統計。
+  uint32 last_seen_tick = 3;
+  // 用戶端版本字串，僅供日誌。
+  string client_build = 4;
+}
+
+message Fire {
+  // 每連線嚴格遞增，從 1 開始；重連後接續 PlayerState.last_client_seq。
+  uint32 client_seq = 1;
+  // 角度單位：一圈 4096；合法範圍依座位，見 game-rules.md §4。
+  uint32 angle = 2;
+  // 押注：1、2 或 5。
+  uint32 bet = 3;
+  // 用戶端估計的伺服器 tick，僅供延遲統計，伺服器不採信。
+  uint32 client_tick = 4;
+}
+
+message Ping {
+  // 用戶端單調時鐘（毫秒），原樣回傳。
+  uint64 client_time_ms = 1;
+}
+
+// ───────────────────────── server → client ─────────────────────────
+
+message ServerMessage {
+  oneof payload {
+    Welcome welcome = 1;
+    Frame frame = 2;
+    Snapshot snapshot = 3;
+    FireRejected fire_rejected = 4;
+    Pong pong = 5;
+    RoundResult round_result = 6;
+    Error error = 7;
+  }
+}
+
+// Hello 通過後的第一則回應；之後緊接一則 Snapshot。
+message Welcome {
+  uint32 protocol_version = 1;
+  // 規則版本；決定數值表與路徑表，見 game-rules.md §13。
+  uint32 rules_version = 2;
+  string room_id = 3;
+  string match_id = 4;
+  // 你的座位 0..3。
+  uint32 seat = 5;
+  // sha256(seed)，32 bytes；開局承諾。
+  bytes seed_commit = 6;
+  uint32 tick_rate_hz = 7;
+  uint32 round_ticks = 8;
+  uint32 boss_tick = 9;
+  // 伺服器建置版本，僅供顯示與日誌。
+  string server_build = 10;
+}
+
+// 每 tick 一則、全房共用（只編碼一次）。
+message Frame {
+  // 本幀結束後的 tick 編號。
+  uint32 tick = 1;
+  // 本 tick 內依規範順序發生的事件。
+  repeated Event events = 2;
+  // 本 tick 的行情（基點，10000 = 1.00x），索引 = TargetKind - 1，長度固定 5。
+  repeated uint32 prices = 3;
+}
+
+message Event {
+  oneof kind {
+    BulletFired bullet_fired = 1;
+    Spawned spawned = 2;
+    Hit hit = 3;
+    BulletExpired bullet_expired = 4;
+    MarketNews market_news = 5;
+    PhaseChanged phase_changed = 6;
+    PlayerPresence player_presence = 7;
+  }
+}
+
+// 開火被接受。對開火者而言同時是 ack：以 (seat, client_seq) 對齊本地預測子彈。
+message BulletFired {
+  uint32 bullet_id = 1;
+  uint32 seat = 2;
+  uint32 client_seq = 3;
+  uint32 angle = 4;
+  uint32 bet = 5;
+  uint32 fire_tick = 6;
+}
+
+// 目標物進場。
+message Spawned {
+  uint32 target_id = 1;
+  TargetKind kind = 2;
+  uint32 path_id = 3;
+  uint32 spawn_tick = 4;
+}
+
+// 子彈命中並完成擲骰。
+message Hit {
+  uint32 bullet_id = 1;
+  uint32 target_id = 2;
+  // 命中點（世界座標，1/256 px），僅供特效。
+  sint32 x = 3;
+  sint32 y = 4;
+  // 是否擊殺（擲骰成功）。
+  bool killed = 5;
+  // 派彩籌碼；未擊殺或假貨為 0。
+  uint64 payout = 6;
+  // 僅在 killed 且目標為翻新貨時有意義：true = 假貨，不派彩、不入庫。
+  bool fake = 7;
+}
+
+// 子彈逾時，押注退還。
+message BulletExpired {
+  uint32 bullet_id = 1;
+}
+
+// 行情事件開始（漲跌在其後 ramp_ticks 內逐 tick 反映於 prices）。
+message MarketNews {
+  NewsKind news = 1;
+  TargetKind kind = 2;
+  // 幅度（基點，正數）；方向由 news 決定。
+  uint32 magnitude_bp = 3;
+  uint32 ramp_ticks = 4;
+}
+
+message PhaseChanged {
+  RoomPhase phase = 1;
+}
+
+// 玩家連線狀態變更（斷線、重連、由 bot 接手）。
+message PlayerPresence {
+  uint32 seat = 1;
+  bool connected = 2;
+  bool is_bot = 3;
+}
+
+// 全量快照：連線後、重連後，以及對局中每 20 tick 一次。
+message Snapshot {
+  uint32 tick = 1;
+  RoomPhase phase = 2;
+  repeated PlayerState players = 3;
+  repeated TargetState targets = 4;
+  repeated BulletState bullets = 5;
+  repeated uint32 prices = 6;
+  uint32 next_target_id = 7;
+  uint32 next_bullet_id = 8;
+  // 公開狀態的規範雜湊（FNV-1a 64），定義見 netcode.md §7。
+  fixed64 state_hash = 9;
+}
+
+// 只回給開火者。
+message FireRejected {
+  uint32 client_seq = 1;
+  RejectReason reason = 2;
+}
+
+message Pong {
+  uint64 client_time_ms = 1;
+  // 伺服器處理此 Ping 時的 tick 與 tick 內已過毫秒數。
+  uint32 server_tick = 2;
+  uint32 tick_elapsed_ms = 3;
+}
+
+// 結算：公開種子與最終結果。之後伺服器以 1000 關線。
+message RoundResult {
+  string match_id = 1;
+  // 32 bytes；sha256(seed) 必須等於 Welcome.seed_commit。
+  bytes seed = 2;
+  repeated PlayerResult results = 3;
+  // 結算時行情（基點），索引 = TargetKind - 1。
+  repeated uint32 final_prices = 4;
+  fixed64 final_state_hash = 5;
+  // 全房已結算押注與派彩，供前端顯示本局實際 RTP。
+  uint64 total_wagered = 6;
+  uint64 total_paid_out = 7;
+}
+
+message PlayerResult {
+  uint32 seat = 1;
+  string display_name = 2;
+  bool is_bot = 3;
+  uint64 chips = 4;
+  repeated uint32 inventory_units = 5;
+  // 庫存估值（分數點，不是籌碼）。
+  uint64 inventory_value = 6;
+  // 排名分數 = chips + inventory_value。
+  uint64 score = 7;
+  // 名次 1..4。
+  uint32 rank = 8;
+}

@@ -1,0 +1,191 @@
+# golangci-lint v2 設定草案。版本見 docs/references.md §1；規則理由見 docs/static-analysis.md §2。
+# D1 以 `golangci-lint config verify` 驗證；sloglint/revive/nolintlint/gocritic 細項鍵名未查證（references §6 第 2 項）。
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    # 基本面：顯式列出，不依賴 standard 預設集合
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    # 邊界與純度
+    - depguard
+    - forbidigo
+    # 錯誤處理
+    - errorlint
+    - wrapcheck
+    - err113
+    # context
+    - contextcheck
+    - noctx
+    # 日誌
+    - sloglint
+    # 窮舉
+    - exhaustive
+    # 資安與資源
+    - gosec
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    # 慣用法
+    - gocritic
+    - revive
+    - nolintlint
+    - thelper
+    - tparallel
+    # 小效能
+    - prealloc
+    - perfsprint
+
+  settings:
+    depguard:
+      rules:
+        sim-pure:
+          list-mode: strict
+          files:
+            - "**/internal/sim/**/*.go"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - testing # 只在 _test.go 中出現
+            - memoryrush/internal/sim
+        ledger-no-market:
+          files:
+            - "**/internal/sim/ledger/**/*.go"
+            - "**/internal/sim/combat/**/*.go"
+          deny:
+            - pkg: memoryrush/internal/sim/market
+              desc: "行情不得影響籌碼帳本（game-rules 定理 4）"
+        botai-public-only:
+          files:
+            - "**/internal/botai/**/*.go"
+          deny:
+            - pkg: memoryrush/internal/sim/ledger
+              desc: "bot 只能看公開視圖（sim/view）"
+            - pkg: memoryrush/internal/sim/combat
+              desc: "bot 只能看公開視圖（sim/view）"
+            - pkg: memoryrush/internal/sim/market
+              desc: "bot 只能看公開視圖（sim/view）"
+            - pkg: memoryrush/internal/sim/spawn
+              desc: "bot 只能看公開視圖（sim/view）"
+        room-no-store:
+          files:
+            - "**/internal/room/**/*.go"
+          deny:
+            - pkg: memoryrush/internal/store
+              desc: "落庫透過注入的介面"
+            - pkg: memoryrush/internal/api
+              desc: "room 不依賴 api"
+        api-no-sim:
+          files:
+            - "**/internal/api/**/*.go"
+          deny:
+            - pkg: memoryrush/internal/sim
+              desc: "api 只能透過 room/match"
+        store-leaf:
+          files:
+            - "**/internal/store/**/*.go"
+          deny:
+            - pkg: memoryrush/internal/room
+              desc: "store 是葉節點"
+            - pkg: memoryrush/internal/sim
+              desc: "store 是葉節點"
+        global:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/gorilla/websocket
+              desc: "統一使用 github.com/coder/websocket"
+            - pkg: github.com/stripe
+              desc: "無金流（憲法第 12 條）"
+            - pkg: math/rand
+              desc: "sim 用 prf；種子與 token 用 crypto/rand（前綴比對，也涵蓋 math/rand/v2）"
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^fmt\.Print.*$
+          msg: "用 log/slog"
+        - pattern: ^log\.(Print|Fatal|Panic).*$
+          msg: "用 log/slog"
+        - pattern: ^time\.(Now|Since|Sleep)$
+          msg: "注入時鐘；sim 只用 tick"
+        - pattern: ^os\.Exit$
+          msg: "只有 main 可以結束程式"
+
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+
+    exhaustive:
+      default-signifies-exhaustive: false
+
+    sloglint: # 鍵名未查證
+      kv-only: true
+      context: all
+      key-naming-case: snake
+      no-global: all
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    gosec:
+      excludes:
+        - G115 # 整數轉換：sim 的定點運算有自己的範圍測試
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # 可讀性優先；熱路徑 struct 另以 benchmark 處理
+
+  exclusions:
+    generated: strict
+    paths:
+      - gen/
+    rules:
+      - path: _test\.go
+        linters:
+          - wrapcheck
+          - err113
+          - forbidigo
+      - path: cmd/
+        linters:
+          - forbidigo
+        text: "os.Exit"
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gofumpt:
+      extra-rules: true
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+  exclusions:
+    paths:
+      - gen/
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

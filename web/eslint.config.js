@@ -1,0 +1,94 @@
+// ESLint flat config 草案。規則理由見 docs/frontend.md §2、docs/static-analysis.md §3。
+// typescript-eslint 8.x 需要 TypeScript < 6.1 的 API：型別資訊由 @typescript/typescript6 提供（docs/references.md §2）。
+// 未查證：typescript-eslint 指定替代 TypeScript 套件的方式（此處假設以套件別名 `typescript` → typescript6 安裝）。
+import js from '@eslint/js';
+import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
+import tseslint from 'typescript-eslint';
+
+export default tseslint.config(
+  { ignores: ['dist/**', 'src/gen/**', 'coverage/**', 'playwright-report/**'] },
+
+  js.configs.recommended,
+  ...tseslint.configs.strictTypeChecked,
+  ...tseslint.configs.stylisticTypeChecked,
+  comments.recommended,
+
+  {
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      '@typescript-eslint/switch-exhaustiveness-check': [
+        'error',
+        { considerDefaultExhaustiveForUnions: false, requireDefaultForNonUnion: true },
+      ],
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/consistent-type-imports': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/prefer-readonly': 'error',
+      '@typescript-eslint/explicit-module-boundary-types': 'error',
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'TSEnumDeclaration', message: '不用 enum，改用 `as const` 物件。' },
+      ],
+      'no-console': 'error',
+      eqeqeq: ['error', 'always'],
+      '@eslint-community/eslint-comments/require-description': ['error', { ignore: [] }],
+      '@eslint-community/eslint-comments/no-unlimited-disable': 'error',
+    },
+  },
+
+  // state 層：純邏輯，不碰 DOM、時間、亂數（docs/frontend.md §1、§5）
+  {
+    files: ['src/state/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        'window',
+        'document',
+        'performance',
+        'requestAnimationFrame',
+        'setTimeout',
+        'setInterval',
+        'Date',
+      ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'Math', property: 'random', message: '用 PRF（game-rules §6）。' },
+        { object: 'Date', property: 'now', message: '時間由呼叫端以參數傳入。' },
+      ],
+      'no-restricted-imports': [
+        'error',
+        { patterns: ['pixi.js', '@bufbuild/*', '../net/*', '../view/*', '../ui/*', '../gen/*'] },
+      ],
+    },
+  },
+
+  // 只有 net 可以碰 proto（dependency-cruiser 另有同一條規則，雙重保險）
+  {
+    files: ['src/view/**/*.ts', 'src/ui/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { patterns: ['@bufbuild/*', '../net/*', '../gen/*'] }],
+    },
+  },
+
+  // 測試檔放寬
+  {
+    files: ['**/*.test.ts', 'tests/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/explicit-module-boundary-types': 'off',
+    },
+  },
+
+  // 設定檔本身不做型別檢查
+  {
+    files: ['*.config.js', '*.config.ts'],
+    ...tseslint.configs.disableTypeChecked,
+  },
+);
