@@ -29,7 +29,8 @@ message Hello {
 }
 
 message Fire {
-  // 每連線嚴格遞增，從 1 開始；重連後接續 PlayerState.last_client_seq。
+  // 同一座位嚴格遞增，從 1 開始。重連後下一號取 max(本地下一號, PlayerState.last_client_seq + 1)：
+  // 快照可能還沒算到仍在路上的開火，只能往上調、不能倒退（lessons L-003）。
   uint32 client_seq = 1;
   // 角度單位：一圈 4096；合法範圍依座位，見 game-rules.md §4。
   uint32 angle = 2;

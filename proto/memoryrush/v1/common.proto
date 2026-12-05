@@ -89,7 +89,8 @@ message PlayerState {
   uint64 paid_out = 7;
   // 庫存單位數，索引 = TargetKind - 1，長度固定 5。
   repeated uint32 inventory_units = 8;
-  // 伺服器已處理的最後一個 client_seq（重連後對齊預測用）。
+  // 伺服器已處理的最後一個 client_seq（重連後對齊預測用）。被拒的開火也會推進它，
+  // 但拒絕只通知本人，所以不進狀態雜湊（netcode §7、lessons L-004）。
   uint32 last_client_seq = 9;
   // 下一次可被接受開火的最早 tick（冷卻）；初始為 0。
   uint32 next_fire_tick = 10;
