@@ -9,15 +9,16 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 
 | 套件 | 職責 | 可以 import | 不可以 import |
 |---|---|---|---|
-| `cmd/server` | 組裝、讀設定、啟動與關機 | 全部 `internal/*` | — |
-| `cmd/bot` | 無頭 bot 用戶端（真實 WebSocket） | `botai`、`sim/view`、`gen/go` | `room`、`store` |
+| `cmd/server` | 讀設定與訊號、開 listener | `app`、`config`、`clock` | — |
+| `internal/app` | 組裝各模組、管理埠、優雅關機（§8）；L3 直接在進程內起它 | 全部 `internal/*` | — |
+| `cmd/bot`、`internal/botclient`、`internal/loadtest` | 無頭 bot 用戶端（真實 HTTPS 與 WebSocket）、L5 壓測 | `botai`、`sim/view`、`gen/go` | `room`、`store`、`sim` 的非公開子套件 |
 | `cmd/replay` | `verify`／`dump` 重播檔 | `sim`、`gen/go` | `room`、`store`、`api` |
 | `internal/api` | HTTPS 路由、JWT、限流 | `match`、`store`、`gen/go` | `sim`（只能透過 `room`） |
-| `internal/match` | 配對、bot 補位、建立房間 | `room` | `store` |
+| `internal/match` | 配對、bot 補位、建立房間 | `room` | `store`、`api` |
 | `internal/room` | 房間 actor、連線、廣播、輸入佇列 | `sim`、`botai`、`gen/go` | `api`、`store`（落庫透過注入的介面） |
 | `internal/sim/...` | 純函式模擬 | 只有純計算的標準庫 | 任何 I/O、時間、亂數、同步（見 §2.1） |
 | `internal/botai` | bot 決策 | `sim/view` | `sim` 其他子套件 |
-| `internal/store` | pgx + sqlc | `gen/sqlc` | `room`、`sim` |
+| `internal/store` | pgx + sqlc；記憶體版（未設 `MR_DATABASE_URL` 時）與 Postgres 版行為相同，由同一組契約測試（`store/storetest`）鎖定 | `gen/sqlc` | `room`、`sim` |
 
 【強制：golangci-lint depguard，L0】上表「不可以」欄全部寫成 depguard 規則，見 [static-analysis.md](static-analysis.md) §2.2。
 
@@ -65,6 +66,8 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 - 單一 `config.Config` struct，從環境變數讀（`MR_` 前綴），啟動時驗證並印出遮罩後的值；缺必要值直接結束（exit 1）。
 - 規則數值**不是**設定，它們是 `internal/sim/rules.go` 的常數（[game-rules.md](spec/game-rules.md) 是唯一來源）。
 - 祕密（`MR_JWT_SECRET`、`MR_DATABASE_URL`）只從環境變數來，`.env` 不進版控、受 Claude Code deny 規則保護。
+- 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕（主機名照用，例如部署平台的內網名稱）；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`internal/config/config_test.go:TestBindAddressGuards`】
+- `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
 
 ## 4. goroutine 模型
 
@@ -98,8 +101,9 @@ flowchart TB
 
 - **房間狀態只有 Actor 能碰**；沒有鎖。其他 goroutine 只透過 channel 與它溝通。
 - Actor 每 tick：排空 `inputs` → 呼叫 bot 決策產生輸入 → `sim.Step` → 編碼一次 `Frame` → 對每條連線 `select { case out <- b: default: 踢掉 }`。
-- Actor 永遠不阻塞在寫入上（`select` + `default`）；永遠不阻塞在 DB 上（`persist` 滿時丟棄**重播**並計數 `persist_dropped_total`，但局終結果改走同步重試路徑，最多 3 次）。
-- 每個 goroutine 都有明確的擁有者與結束條件（ctx 取消或 channel 關閉）。【強制：L3 測試結束時查 `goleak` 等價檢查——Go 1.27 的 `goroutineleak` profile，見 [references.md](references.md) §1】
+- Actor 永遠不阻塞在寫入上（`select` + `default`）；進行中永遠不阻塞在 DB 上（`persist` 滿時丟棄**重播**並計數 `mr_persist_dropped_total`，局終結果改走同步寫入：房間先送完結算、以 1000 關線，再呼叫 `SaveNow`，玩家不必等資料庫）。
+- 重試規則只有一份，在落庫器（`store.Writer.persist`），非同步與同步兩條路共用：每次嘗試最多等 5 秒（`AttemptTimeout`），失敗依 100／400／1600 ms 退避重試 3 次，仍失敗計 `mr_persist_failed_total` 並記錄 `match_id`。主鍵衝突（`ErrDuplicate`）代表上一次其實已寫入（例如提交成功但回應逾時），視為完成。房間與組裝層不另寫重試。
+- 每個 goroutine 都有明確的擁有者與結束條件（ctx 取消或 channel 關閉）。【強制：L3 的 synctest bubble 在離開前等所有 goroutine 結束；整個 L3 套件結束時再寫一次 Go 1.27 的 `goroutineleak` profile，數量須為 0（`internal/app/leak_integration_test.go`）】
 
 ### 4.1 背壓與慢用戶端
 
@@ -109,8 +113,8 @@ flowchart TB
 | 單次寫入 | 期限 2 秒 | 同上 | `ws_write_timeout_total` |
 | 房間 `inputs` | 256 則 | reader 丟棄該則並回 `RATE_LIMITED`（4006） | `room_input_dropped_total` |
 | 單連線速率 | 權杖桶 30/s | 4006 | `ws_rate_limited_total` |
-| 配對 | 房間上限 `MR_MAX_ROOMS` | 503 `SERVER_BUSY` + `Retry-After` | `match_rejected_total` |
-| 落庫 | 1024 | 見上 | `persist_dropped_total` |
+| 配對 | 房間上限 `MR_MAX_ROOMS` | 503 `SERVER_BUSY` + `Retry-After` | `mr_match_rejected_total` |
+| 落庫 | 1024 | 見上 | `mr_persist_dropped_total` |
 
 理由見 [netcode.md](spec/netcode.md) §9：事件幀不可丟，與其補送不如重連。
 
@@ -119,7 +123,7 @@ flowchart TB
 PostgreSQL 18；pgx v5 連線池；sqlc 產生查詢；goose 管遷移（`db/migrations/NNNN_name.sql`，`-- +goose Up/Down`）。
 
 ```sql
--- 0001_init.sql（草案）
+-- db/migrations/0001_init.sql（以檔案為準）
 CREATE TABLE players (
   id          uuid PRIMARY KEY,
   name        text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 16),
@@ -145,21 +149,32 @@ CREATE TABLE match_players (
   chips     bigint NOT NULL CHECK (chips >= 0),
   wagered   bigint NOT NULL,
   paid_out  bigint NOT NULL,
+  day       date NOT NULL,                        -- 寫入時從 matches.day 複製（見下）
   PRIMARY KEY (match_id, seat)
 );
 
 CREATE TABLE replays (
   match_id uuid PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE,
-  log      bytea NOT NULL                          -- ReplayLog（protobuf），TOAST 自動壓縮
+  log      bytea NOT NULL,                         -- ReplayLog（protobuf），TOAST 自動壓縮
+  result   bytea NOT NULL                          -- RoundResult（protobuf）
 );
 
--- 每日排行榜：每人取當日最高分
-CREATE INDEX match_players_player_idx ON match_players (player_id) WHERE player_id IS NOT NULL;
-CREATE INDEX matches_day_idx ON matches (day, id);
+-- 每日排行榜：當天真人座位依 (player_id, score) 排好
+CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHERE player_id IS NOT NULL;
 ```
 
-- 排行榜查詢在 D5 以 `EXPLAIN (ANALYZE, BUFFERS)` 驗證走索引，計畫存進 `perf/explain/`；資料量不足時以 `generate_series` 灌 100 萬局再量。必要時加物化視圖 `daily_best`，由落庫 goroutine 增量更新。
-- 一局的落庫在單一交易內（`matches` → `match_players` → `replays`），用 `pgx.Batch`。
+- **排行榜的成本只跟當天的量有關。** `match_players.day` 在寫入時以子查詢從同一交易先寫入的 `matches.day` 複製（日期只有一個定義；局寫入後不再修改，不會脫鉤）。查詢先在當天的座位裡算出前 N 名，最後才查 N 個名字。
+  `make explain`（`scripts/explain.sh`）在假資料上量 `EXPLAIN (ANALYZE, BUFFERS)`，結果存 `perf/explain/`。2026-12-05、每天 4000 局：
+
+  | 寫法 | 歷史 | 讀取的資料頁 | 耗時 |
+  |---|---|---|---|
+  | 舊：`matches.day` 篩局再 join 座位 | 30 天 | 5990（整張座位表平行全掃） | 56.5 ms |
+  | 新：`match_players.day` 索引 | 30 天 | 241 | 6.7 ms |
+  | 新 | 120 天 | 241（其中 214 頁不在快取） | 18.3 ms |
+
+  讀取頁數不隨歷史成長；120 天那次較慢是灌資料把當天的頁擠出快取。API 另有 5 秒快取（protocol §4）。
+- 一局的落庫在單一交易內（`matches` → `match_players` → `replays`），用 sqlc 產生的查詢加 `WithTx`，一局 6 次往返。每房 90 秒才落庫一次，往返數不是瓶頸；L5 的 `persist_p99_ms` 若超過 50 ms 再改 `pgx.Batch`。
+- `replays` 另存 `result`（`RoundResult` 的 protobuf），`GET /v1/replays/{match_id}` 一併回傳；重播被背壓丟棄的局沒有這一列，回 404。
 - 遷移只往前；`Down` 僅供本機。CI 對空資料庫跑 `goose up` → `goose down-to 0` → `goose up` 確認可重複。
 - sqlc 產生碼在 `gen/sqlc/`，CI 檢查漂移（同 proto）。
 
@@ -169,7 +184,7 @@ CREATE INDEX matches_day_idx ON matches (day, id);
 |---|---|---|
 | 表格驅動 | 全部 | 測試名稱描述規則，不描述實作 |
 | 性質測試 | `sim` 守恆、非負、RTP | 固定種子清單 + 隨機種子；失敗印種子 |
-| `testing/synctest` | `room` 的計時、逾時、重連 | bubble 內不可用真實網路；L3 用 `httptest.NewTestServer` 的記憶體網路（與 coder/websocket 的組合未實測，見 [references.md](references.md) §6 第 4 項；備案見 [verification.md](verification.md) §L3） |
+| `testing/synctest` | `room` 的計時、逾時、重連 | bubble 內不可用真實網路；L3 用 `httptest.NewTestServer` 的記憶體網路；與 coder/websocket 的組合已實測可用（一整局 1800 tick、4 條 WebSocket 約 0.3 秒，見 [verification.md](verification.md) §L3） |
 | Fuzz | `net` 解碼（`ClientMessage` 任意位元組）、`sim.Step`（任意輸入序列，斷言不變量） | CI 每次 30 秒；夜間 10 分鐘；發現的語料提交進 `testdata/fuzz/` |
 | Benchmark | `sim.Step`、`Frame` 編碼、雜湊、廣播 | `-benchmem`；`b.ReportAllocs()`；與 `main` 以 `benchstat` 比較 |
 | `testing.AllocsPerRun` | `sim.Step` 穩態 | 斷言 = 0 |
@@ -185,16 +200,20 @@ CREATE INDEX matches_day_idx ON matches (day, id);
 | `mr_rooms_active` | gauge | — | 容量 |
 | `mr_ws_connections` | gauge | — | 容量 |
 | `mr_tick_duration_seconds` | histogram | — | `sim.Step` + 編碼 + 扇出的耗時 |
-| `mr_tick_lateness_seconds` | histogram | — | 實際 tick 時刻與排程差（抖動） |
+| `mr_tick_lateness_seconds` | histogram | — | 實際 tick 時刻與排程差（排程 = 開局時刻 + tick × 50 ms；每跑一個 tick 記一筆，補跑的也算，netcode §2） |
 | `mr_frame_bytes` | histogram | `type` | 訊息大小，驗證 protocol.md §7 的估計 |
 | `mr_fire_total` | counter | `result`（accepted／原因） | 防作弊觀察 |
 | `mr_ws_close_total` | counter | `code` | 斷線分佈 |
 | `mr_persist_duration_seconds` | histogram | — | 落庫延遲 |
 | `mr_persist_dropped_total` | counter | — | 背壓 |
-| `mr_desync_reports_total` | counter | — | 用戶端回報的去同步（應為 0） |
+| `mr_persist_failed_total` | counter | — | 重試後仍落庫失敗 |
+| `mr_match_rejected_total` | counter | — | 配對被拒（容量或關機） |
+| `mr_ws_slow_consumer_total`、`mr_ws_write_timeout_total`、`mr_ws_rate_limited_total`、`mr_room_input_dropped_total` | counter | — | 背壓（§4.1） |
 | `mr_rtp_ratio` | gauge | — | 全服累計派彩／已結算押注，長期應趨近 0.96 |
 
-標籤不可放 `room_id`、`player_id`（基數爆炸）。【強制：L3 測試掃描 `/metrics` 輸出，任一指標序列數 > 50 即失敗】
+標籤不可放 `room_id`、`player_id`（基數爆炸）。【強制：L3 測試掃描 `/metrics` 輸出，任一 `mr_` 指標的序列數（不計直方圖的 `le`）> 50 即失敗，且輸出不得含房間或玩家 id】
+
+去同步只在用戶端偵測（測試掛鉤的 `desyncCount()`，L4 斷言為 0）；協定沒有上報管道，所以伺服器沒有去同步指標。
 
 ## 8. 優雅關機
 
@@ -204,7 +223,10 @@ CREATE INDEX matches_day_idx ON matches (day, id);
 2. 進行中的房間照常打完（最長 90 秒 + 等待／倒數 ≈ 100 秒）；新連線仍可重連回既有房間。
 3. 所有房間 CLOSED 後，等落庫佇列排空（上限 10 秒）。
 4. `http.Server.Shutdown(ctx)`，關閉連線池，exit 0。
-5. 總期限 `MR_SHUTDOWN_TIMEOUT`（預設 120 秒）；逾時則對剩餘連線送 `Error{SHUTTING_DOWN}` + 1001，記錄未落庫的局數後結束。
+5. 總期限 `MR_SHUTDOWN_TIMEOUT`（預設 120 秒），第 1–4 步共用，任何一步都不另起自己的計時：
+   - 第 2 步最多等到「總期限 − 10 秒」（留給第 3 步）；逾時則對剩餘連線送 `Error{SHUTTING_DOWN}` + 1001，再等房間結束（不超過總期限）。
+   - 第 3 步最多 10 秒，也不超過總期限；排不空時記錄未落庫的局數（`unpersisted`，含正在寫的那一局）。
+   - 第 4 步期限到了就強制關閉 HTTP。
 
-【強制：L3 測試以 synctest 假時鐘驗證「關機時進行中的局會打完並落庫」】
+【強制：L3 測試以 synctest 假時鐘驗證「關機時進行中的局會打完並落庫」（`TestGracefulShutdownFinishesRoundsAndRejectsNewMatches`）、「資料庫卡住時關機不超過總期限」（`TestShutdownStaysWithinTotalDeadline`）、「排不空時記錄未落庫局數」（`TestShutdownLogsUnpersistedMatches`）】
 部署平台的 kill timeout 必須 ≥ 此值（部署時處理，見 [roadmap.md](roadmap.md)「之後」）。

@@ -8,8 +8,8 @@
 ```text
 web/src/
   gen/      protobuf-es 產生碼（勿手改）
-  net/      WebSocket、proto 編解碼、時鐘同步、重連。唯一能 import gen/ 的地方
-  state/    權威鏡像、預測子彈、雜湊、驗牌、路徑公式。純 TS，零 DOM、零 PixiJS、零時間來源
+  net/      WebSocket、proto 編解碼、HTTPS API、Ping 節奏、斷線判定與重連。唯一能 import gen/ 的地方
+  state/    權威鏡像、預測子彈、雜湊、驗牌、路徑公式、時鐘估計與渲染延遲 D。純 TS，零 DOM、零 PixiJS、零時間來源
   view/     PixiJS 場景、實體顯示、特效、物件池
   ui/       HUD 與 DOM 覆蓋層（結算、驗牌、設定）
   app/      組裝：建立 net/state/view、主迴圈、錯誤回報、test hook
@@ -98,7 +98,7 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 | 遮罩 | 只用矩形 scissor |
 | 互動 | 場景容器 `interactiveChildren = false`；射擊輸入由舞台單一 pointer 監聽處理 |
 | Ticker | 只有一個 `app.ticker` 回呼驅動全部；用 `deltaMS` 不用 `deltaTime` |
-| 粒子 | 擊殺碎片與金幣用 `ParticleContainer`（官方標示實驗性，包一層介面以便替換） |
+| 粒子 | 擊殺碎片與金幣用 `ParticleContainer`（官方標示實驗性，包一層介面以便替換）。占位階段由 `view/effects.ts` 包好介面、內部先用一般 `Sprite` 池；換成 `ParticleContainer` 只動這個檔 |
 | 圖層 | 背景（靜態，`cacheAsTexture`）→ 目標 → 子彈 → 特效（add）→ HUD |
 
 ## 8. 資源載入
@@ -106,11 +106,11 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 - 首屏只載入 UI 圖集與字型子集（< 300 KB gzip，TBD 實測）；遊戲圖集在配對等待時預載（`Assets.backgroundLoad`）。
 - 字型以 `font-display: swap`；`BitmapText` 字型在建置時預先產生（數字、符號、常用中文子集）。
 - Vite `build.target` 設為 `es2022`；JS 分塊：`pixi`、`gen`、`app`；以 `rollup-plugin-visualizer`（未查證版本）產生報表。
-- 預算【強制：L0 `scripts/check-bundle-size.mjs`】：首次載入 JS gzip 上限 TBD（D2 量第一版後設定，超過 10% 失敗）。
+- 預算【強制：L0 `scripts/check-bundle-size.mjs`，由 `make web-build-check` 呼叫】：首次載入 JS（index.html 直接載入與 modulepreload 的分塊）gzip -9 合計 240,000 B，超過 10% 失敗。2026-12-05 第一次量測 232,313 B：pixi 165 KB、app 45 KB、protobuf 22 KB。
 
 ## 9. 錯誤回報
 
-- `window.onerror`、`unhandledrejection`、PixiJS context lost 一律進 `app/report.ts`：記錄 `{build, tick, seat, message, stack}`，去重後每分鐘最多 5 筆，送到 `POST /v1/client-errors`（v1 只寫入伺服器 slog，不落庫；端點未列於 protocol.md，待 D5 決定是否加入）。
+- `window.onerror`、`unhandledrejection`、PixiJS context lost 一律進 `app/report.ts`：記錄 `{build, tick, seat, message, stack}`，去重後每分鐘最多 5 筆，只記在本地並計數（測試鉤子 `errorCount()`，L4 斷言為 0），不送出。2026-12-05 決定 v1 不開 `POST /v1/client-errors`：沒有落庫與告警時，伺服器端收下的錯誤沒人看，卻多一個不需登入、內容由用戶端決定的公開入口；要加時列進 protocol.md 並沿用訪客登入的每 IP 限流（[roadmap.md](roadmap.md)「之後」）。
 - 不送 token、名稱、種子以外的對局資訊；不含個資。
 - 開發模式在畫面右上顯示錯誤計數與去同步計數。
 
@@ -126,7 +126,8 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 
 依 [netcode.md](spec/netcode.md) §12 實作 `window.__MR_TEST__`，只在 `VITE_TEST_HOOK=1` 建置時存在：
 
-- 實作放在 `app/test-hook.ts`，以 `if (import.meta.env.VITE_TEST_HOOK === '1')` 動態 import，正式建置會被 tree-shake。
+- 實作放在 `app/test-hook.ts`，以 `if (import.meta.env.VITE_TEST_HOOK === '1')` 動態 import，正式建置會被 tree-shake。`VITE_TEST_HOOK` 的型別宣告在 `src/vite-env.d.ts`。
+- 測試建置另有 `?gallery=1`：靜態排出全部占位素材（固定位置、無亂數），供 L4 截圖比對。
 - 【強制：L0】`dist/` 中搜尋 `__MR_TEST__` 必須為 0 筆。
 - 讀取型成員回傳深拷貝的純 JSON，Playwright 不會意外改到狀態。
 

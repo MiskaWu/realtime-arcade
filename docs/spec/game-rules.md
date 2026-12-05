@@ -26,6 +26,7 @@ stateDiagram-v2
     [*] --> MATCHING: POST /v1/match/join
     MATCHING --> WAITING: 湊滿 4 人，或 3 秒到由 bot 補滿
     WAITING --> COUNTDOWN: 真人全數送達 Hello，或 5 秒逾時
+    WAITING --> CLOSED: 5 秒內沒有任何真人送達 Hello
     COUNTDOWN --> PLAYING: 60 tick（3 秒）；Welcome 已含 sha256(seed)
     PLAYING --> BOSS: tick = 1200（剩 30 秒）
     BOSS --> SETTLING: tick = 1800
@@ -36,7 +37,7 @@ stateDiagram-v2
 | 階段 | 長度 | 可開火 | 說明 |
 |---|---|---|---|
 | MATCHING | ≤ 3 秒 | 否 | 屬於 `match` 模組，房間尚未建立。不足 4 人由伺服器 bot 補位。 |
-| WAITING | ≤ 5 秒 | 否 | 房間已建立並產生種子與承諾。逾時未連上的真人座位標記為離線，保留座位。 |
+| WAITING | ≤ 5 秒 | 否 | 房間已建立並產生種子與承諾。逾時未連上的真人座位標記為離線，保留座位。逾時時若沒有任何真人送達過 Hello，房間直接關閉：不開局、不落庫（2026-12-05，避免配對後不連線也佔一間房打滿 90 秒）。 |
 | COUNTDOWN | 60 tick | 否 | 模擬尚未開始（sim tick 仍為 0）。 |
 | PLAYING | tick 0–1199 | 是 | |
 | BOSS | tick 1200–1799 | 是 | 顯示卡 Boss 開始出現；其餘規則不變。 |
@@ -79,7 +80,19 @@ stateDiagram-v2
 | 反彈 | 碰到場地四邊鏡射反彈，次數不限 |
 | 起始籌碼 | 每人 1000 |
 
-**開火被接受的條件**（全部成立）：階段為 PLAYING 或 BOSS；`bet ∈ {1,2,5}`；角度在該座位合法範圍內；距上次被接受的開火 ≥ 4 tick；`chips ≥ bet`；`client_seq` 大於該座位已處理的最大值。
+**開火被接受的條件**：下列條件全部成立。依這個順序檢查，第一個不成立的就是 `FireRejected.reason`：
+
+| 順序 | 條件 | 不成立時的原因 |
+|---|---|---|
+| 1 | 階段為 PLAYING 或 BOSS | `NOT_PLAYING` |
+| 2 | `client_seq` 大於該座位已處理的最大值 | `STALE_SEQ` |
+| 3 | `bet ∈ {1,2,5}` | `INVALID_BET` |
+| 4 | `angle < 4096` 且在該座位合法範圍內 | `INVALID_ANGLE` |
+| 5 | 距上次被接受的開火 ≥ 4 tick（`tick ≥ next_fire_tick`） | `RATE_LIMITED` |
+| 6 | `chips ≥ bet` | `INSUFFICIENT_CHIPS` |
+
+序號排在階段之後、其他條件之前：重送或亂序的舊訊息一律回報成 `STALE_SEQ`，不因內容剛好也不合法而回報別的原因。
+（2026-12-05 補寫：順序原本只存在於實作與 `TestFireValidation`，結果不變，`rules_version` 不動。）
 被接受時立刻從 `chips` 扣除 `bet`（進入「在途押注」）。
 
 **子彈位置是純函式**。設開火 tick 為 `f`、砲口為 `(x0, y0)`、角度 `a`：
@@ -156,6 +169,7 @@ ppm(u)               = uniform(u, 1_000_000)           // 0 … 999 999
 ## 7. 命中、擲骰與翻新貨
 
 每個 tick 的處理順序見 [netcode.md](netcode.md) §2。命中判定是**相對運動的線段對圓掃掠**：以「子彈位移 − 目標位移」為線段，對以目標 tick 起點位置為圓心、命中半徑為半徑的圓求最早交點；子彈在 tick 內反彈時，線段在牆面處拆成兩段。同一顆子彈同 tick 可命中多個目標時取交點時間最早者，再相同取 `target_id` 最小者。子彈命中後即消失。
+整數細節（時間以 1/65536 tick 為單位、掃掠以 1/64 px 為長度單位、交點時間的截斷方式）定義在 `internal/sim/combat` 的套件說明，由 L2 黃金重播鎖定；只有伺服器做碰撞（[netcode.md](netcode.md) §1），前端不需要逐位元一致。
 
 **擲骰**（子彈依 `bullet_id` 遞增處理）：
 

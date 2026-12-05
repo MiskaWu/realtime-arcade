@@ -17,7 +17,9 @@
 | Go | 1.27.4 | 2026-11-10 | D | <https://go.dev/doc/devel/release> |
 | golangci-lint | v2.15.0 | 2026-10-16 | D | <https://golangci-lint.run/docs/product/changelog/>（v2.13.0 起支援 go1.27） |
 | github.com/coder/websocket | v1.8.15 | 06-15（頁面未標年，pkg.go.dev 標 2026） | D | <https://github.com/coder/websocket/releases> |
-| github.com/jackc/pgx/v5 | v5.13.0 | 2026-11-11 | P | <https://pkg.go.dev/github.com/jackc/pgx/v5>（README：支援 Go 1.25+、PostgreSQL 14+） |
+| github.com/jackc/pgx/v5 | v5.13.0 | 2026-11-11 | R | <https://pkg.go.dev/github.com/jackc/pgx/v5>（README：支援 Go 1.25+、PostgreSQL 14+）；2026-12-05 以 `go list -m -json` 確認發佈時間 |
+| github.com/prometheus/client_golang | v1.25.0 | 2026-10-08 | R | `go list -m -json github.com/prometheus/client_golang@latest`（proxy.golang.org）；管理埠 `/metrics` 用官方用戶端 |
+| google.golang.org/protobuf | v1.36.12 | 2026-08-10 | R | `go list -m -json google.golang.org/protobuf@v1.36.12`（proxy.golang.org）；Go 產生碼的執行期與 `protoc-gen-go`，版本隨 `make proto` 的產生器 |
 | sqlc | v1.31.1 | 2026-04-22 | D | <https://github.com/sqlc-dev/sqlc/releases> |
 | goose（遷移） | v3.29.0 | 10-11 | D | <https://github.com/pressly/goose/releases>（v3.28.0 起最低 Go 1.26） |
 | gofumpt | v0.12.0 | 2026-09-07 | P | <https://pkg.go.dev/mvdan.cc/gofumpt> |
@@ -40,6 +42,7 @@
 - 互斥鎖、真實網路 I/O、系統呼叫**不算**「持久阻塞」，會讓 bubble 無法前進假時鐘。
 - bubble 內不可呼叫 `T.Run`、`T.Parallel`、`T.Deadline`。
 - 假時鐘從 2000-01-01 00:00 UTC 起算。
+- 2026-12-05 實測：`coder/websocket` 在 `httptest.NewTestServer` 的記憶體網路＋bubble 內能握手與收發（`internal/app/round_integration_test.go`，四個用戶端打完 1800 tick，`-race` 下約 1.3 秒）。記憶體網路的連線緩衝預設無上限，要模擬對端不讀，得對底層連線呼叫 `SetReadBufferSize`。
 
 ## 2. 前端（H5）
 
@@ -51,6 +54,8 @@
 | TypeScript（JS 版，供 lint 用 API） | 6.0.x（`@typescript/typescript6` 6.0.2，指令 `tsc6`） | — | R + D | 同上；7.0 不含編譯器 API |
 | typescript-eslint | 8.74.0 | 2026-11-23 | R + D | 支援 TypeScript `>=4.8.4 <6.1.0`、ESLint `^8.57 \|\| ^9 \|\| ^10`：<https://typescript-eslint.io/users/dependency-versions> |
 | ESLint | 10.16.0 | 2026-11-27 | R | npm registry |
+| @eslint/js | 10.0.1 | 2026-02-06 | R | npm registry（ESLint 官方的 `recommended` 規則集） |
+| @eslint-community/eslint-plugin-eslint-comments | 4.8.1 | 2026-09-12 | R | npm registry（豁免註解必須寫理由，見 [static-analysis.md](static-analysis.md)） |
 | Prettier | 3.10.2 | 2026-12-03 | R | npm registry（替代：Biome 2.6.10） |
 | Vite | 8.4.1 | 2026-12-02 | R | npm registry；Vite 8 改用 Rolldown：<https://vite.dev/blog/announcing-vite8> |
 | PixiJS | 8.23.0 | 2026-11-11 | R | npm registry（GitHub 發佈頁查到 8.22.0，2026-10-01） |
@@ -74,6 +79,16 @@
 - `ParticleContainer`／`Particle`：無子物件、無事件、無濾鏡；官方標示 API「穩定但實驗性」（<https://pixijs.com/8.x/guides/components/scene-objects/particle-container>）。
 - `Ticker`：`deltaTime` 受 `speed` 影響、`deltaMS` 為真實毫秒；`minFPS` 限制單幀最大時間步（<https://pixijs.com/8.x/guides/components/ticker>）。
 
+### 前端實作時以本機套件確認的事實（2026-12-05，讀 `web/node_modules` 的型別定義或實跑）
+
+- Vite 8.4.1：分塊用 `build.rolldownOptions.output.codeSplitting.groups`（`{ name, test }`，`test` 為比對模組路徑的正規式）；pixi 分塊未壓縮約 582 KB，超過預設 500 KB 警告門檻，`chunkSizeWarningLimit` 設 650（正式預算仍由 gzip 量）。
+- @noble/hashes 2.4.0：同步 SHA-256 由 `@noble/hashes/sha2.js` 匯出 `sha256`（2.x 的子路徑要帶 `.js`）。
+- @bufbuild/protobuf 2.17.0：`toBinary` 回傳 `Uint8Array<ArrayBuffer>`；TypeScript 7 的 DOM lib 中 `WebSocket.send` 不接受 `Uint8Array<ArrayBufferLike>`，上行編碼函式因此宣告回傳 `Uint8Array<ArrayBuffer>`。
+- PixiJS 8.23.0：`Application.init({ resizeTo })` 接受 `HTMLElement`；`renderer.resolution` 有 setter（低階裝置降解析度）；`Ticker.minFPS` 可設。
+- @playwright/test 1.65.2：裝置描述檔有 `iPhone 15 landscape`、`Pixel 7 landscape`（iPhone 預設 WebKit，本專案以 `browserName: 'chromium'` 覆寫）；`playwright install chromium` 下載 `chromium_headless_shell-1255`（Chrome Headless Shell 159.0.8154.6）到 `~/.cache/ms-playwright`。
+- @playwright/test 1.65.2 + Chromium：`context.setOffline(true)` 會中斷既有 WebSocket 的收送（實跑：3 秒內 tick 停住、看門狗觸發重連，恢復後重連成功）。
+- @playwright/test 1.65.2：`--update-snapshots` 不帶值時只重寫差異超過門檻的基準圖；改動小於 `maxDiffPixelRatio` 時要用 `--update-snapshots=all`（實跑觀察）。
+
 ## 3. 協定
 
 | 項目 | 採用版本 | 查證 | 來源／備註 |
@@ -81,6 +96,7 @@
 | buf CLI | 1.76.0 | R | npm `@bufbuild/buf`；本 repo 的 proto 草案已用此版本實跑 `buf lint`、`buf build`、`buf format -d` 通過 |
 | buf.yaml / buf.gen.yaml | v2 格式 | D | <https://buf.build/docs/configuration/v2/buf-yaml/>、<https://buf.build/docs/configuration/v2/buf-gen-yaml/>（lint 預設類別 `STANDARD`、breaking 預設 `FILE`） |
 | protoc-gen-es 選項 | `target=ts`、`import_extension`（預設 `none`）、`json_types` 等 | D | <https://github.com/bufbuild/protobuf-es/blob/main/packages/protoc-gen-es/README.md> |
+| buf 遠端 Python 外掛 | `buf.build/protocolbuffers/python:v33.2`、`pyi:v33.2`（產生碼標 `Protobuf Python Version: 6.33.2`） | R | `make proto` 實跑可用；產生碼在 protobuf 執行期 7.36.2 下可載入並序列化（2026-12-05 實測：`uv run --with protobuf==7.36.2` 匯入四個 `_pb2` 模組；`python -m memoryrush_bot --count 2 --assert-commit` 對本機伺服器打完一局，種子承諾相符、零拒絕） |
 
 ## 4. 工具鏈與 CI
 
@@ -88,11 +104,18 @@
 |---|---|---|---|
 | lefthook | 2.2.4 | R + D | npm registry；`jobs` 語法：<https://lefthook.dev/configuration/jobs.html> |
 | pre-commit（未採用，僅比較） | 4.7.0 | R | PyPI |
-| actions/checkout | v7（v7.0.1） | D | <https://github.com/actions/checkout/releases> |
-| actions/setup-go | v7（v7.0.0） | D | <https://github.com/actions/setup-go/releases> |
-| golangci/golangci-lint-action | v9（v9.3.0） | D | <https://github.com/golangci/golangci-lint-action/releases> |
+| actions/checkout | v7.0.1（`3d3c42e5aac5ba805825da76410c181273ba90b1`） | D | <https://github.com/actions/checkout/releases> |
+| actions/setup-go | v7.1.0（`d8cbb8045d7f43706b9177cceb36c1f91a6644d5`） | D | <https://github.com/actions/setup-go/releases> |
+| actions/setup-node | v7.2.0（`8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`） | D | <https://github.com/actions/setup-node/releases> |
+| actions/upload-artifact | v7.0.2（`cf430e030ddbb5b0abf93d22962f4752f3646cd9`） | D | <https://github.com/actions/upload-artifact/releases> |
+| pnpm/action-setup | v6.1.1（`73e46992e05b19abd31f2f3c20e0e7370d762115`）；`package_json_file` 指向 `web/package.json` | D | <https://github.com/pnpm/action-setup/releases> |
+| astral-sh/setup-uv | v10.4.2（`36300bab3f61b84e19f32b6bd26b7897f3c7e951`）；`working-directory` 讀 `bots/python` 的 `.python-version` | D | <https://github.com/astral-sh/setup-uv/releases> |
+| actionlint | 1.7.12 | D + R | <https://github.com/rhysd/actionlint/releases>；獨立模組 `tools/actionlint/go.mod`（放進 `tools/go.mod` 會因 YAML 依賴衝突編不過，2026-12-05 實測） |
+| golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |
 | ruff / pytest | 0.17.6 / 9.2.0 | R | PyPI |
+
+Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `commits/<tag>` 查得（2026-12-05）。`ci.yml` 一律寫 `@<SHA> # <tag>`，`check-versions` 會擋沒釘 SHA 的 `uses:`。
 | Fly.io 東京區域代碼 | `nrt` | D | <https://docs.fly.io/reference/regions>（清單中無香港；亞太另有 `sin`、`syd`） |
 
 ## 5. Claude Code（全部來自官方文件）
@@ -109,23 +132,16 @@
 | 權限 | 評估順序 deny → ask → allow，allow 無法在 deny 上開例外；`Bash(npm run *)` 萬用字元語法；路徑 `/path` 相對於設定檔來源、`./path` 相對於 cwd；deny 在所有模式下都生效 | <https://code.claude.com/docs/en/permissions> |
 | settings.json | `$schema`: `https://json.schemastore.org/claude-code-settings.json`；嚴格 JSON（不可有註解）；專案檔 `defaultMode` 的 `auto`／`bypassPermissions` 不生效 | <https://code.claude.com/docs/en/settings> |
 | 模型與思考等級 | 別名 `fable`→Fable 5.2、`opus`→Opus 5.5、`sonnet`→Sonnet 5.5、`haiku`→Haiku 5.5；訂閱方案預設模型 Opus 5.5，沒有任何方案預設 Fable；Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 的預設等級都是 `medium`；等級 `low/medium/high/xhigh/max`；使用者設定檔的頂層 `effortLevel` 對這幾個模型無效（專案設定檔有效），`max` 不能寫進設定且只在當前 session 有效；官方說明 `medium` 適合範圍清楚的日常功能、`high` 適合驗證重要或邊界多的工作（例如修既有程式的 bug）、`max` 收益遞減；Fable 依方案可能改扣用量點數（usage credits），`/model` 選單會標「Requires usage credits」；被安全分類器標記的請求（多為資安、生物）會自動改用其他模型。2026-12-05 重新查證 | <https://code.claude.com/docs/en/model-config> |
-| 子代理的模型 | frontmatter `model` 接受 `sonnet`／`opus`／`haiku`／`fable`／完整 ID／`inherit`；`effort` 覆寫 session 等級；不認得的欄位會被**靜默忽略**；決定順序：呼叫時傳入的 `model` → 定義檔 `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → 主對話模型；子代理與 `context: fork` 的 skill 都不帶主對話歷史。2026-12-05 查證 | <https://code.claude.com/docs/en/sub-agents> |
+| 子代理的模型 | frontmatter `model` 接受 `sonnet`／`opus`／`haiku`／`fable`／完整 ID／`inherit`；`effort` 覆寫 session 等級；不認得的欄位會被**靜默忽略**；決定順序：呼叫時傳入的 `model` → 定義檔 `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → 主對話模型；子代理與 `context: fork` 的 skill 都不帶主對話歷史。2026-12-05 查證；同日實測：主對話寫下暗號後以 `/asset-review`（`context: fork`）詢問，分叉的代理回報看不到暗號，上下文只有系統提示、各層 CLAUDE.md 與規則、技能內容 | <https://code.claude.com/docs/en/sub-agents> |
 | 模型單價（API） | 每百萬 token 輸入／輸出（美元）：Fable 5.2 8／40、Opus 5.5 4／20、Sonnet 5.5 2／10、Haiku 5.5 0.10／0.50（Haiku 提示超過 100K token 另計 0.50／2.50）。訂閱方案額度的扣法沒有公開比例。Opus 5.5 的 API 也有安全分類器（資安、生物等類別）。查證方式 D：經 Claude Code 內建 claude-api 技能的價目快取（快取日 2026-11-03），未直接開價目頁 | <https://platform.claude.com/docs/en/about-claude/pricing> |
 | 獨立審查 | 內建 `/code-review` 以未看過對話的新 subagent 審 diff；審查提示要寫「skip style」，否則審查者一定會找出東西 | <https://code.claude.com/docs/en/best-practices> |
 
 ## 6. 未查證事項（X）
 
-實作時遇到下列項目，先查證再用；查證後把結果移到上面的表格。
+實作時遇到下列項目，先查證再用；查證後把結果移到上面的表格。編號固定（其他文件以編號引用），查證完的項目直接移走、留空號。
 
-1. **GitHub Actions 主版號**：`actions/setup-node`、`actions/upload-artifact`、`actions/setup-python`。`ci.yml` 內已標 `# 未查證`。
-   2026-12-05 補查（部分查證，非官方頁）：`setup-node` 在鏡像站可見 `v7` tag；`upload-artifact` 可見多個 dependabot「6 → 7」升級 PR；`pnpm/action-setup` 可見 6.0.x。`setup-python` 仍未查證（暫用 v6）。D1 以官方發佈頁確認。
-2. **golangci-lint 個別 linter 的設定鍵名**：`sloglint`、`revive`、`nolintlint`、`gocritic` 的細項以記憶撰寫；`depguard`、`forbidigo`、`exhaustive`、`errorlint`、`govet`、`errcheck` 的語法已對照官方文件。D1 以 `golangci-lint config verify` 驗證整份設定。
-3. **golangci-lint v2 的 `standard` 預設集合內容**：官方 linters 頁未明列；`.golangci.yml` 已把預期的五個（errcheck、govet、ineffassign、staticcheck、unused）顯式列入 `enable`，不依賴預設。
-4. **`coder/websocket` 在 `httptest.NewTestServer` 記憶體網路＋`synctest` bubble 內能否完成握手與收發**：兩者各自查證過，組合未實測。備案見 [verification.md](verification.md) §L3。
-5. **buf 遠端 Python 外掛**（`buf.build/protocolbuffers/python`、`pyi`）的現行版本與可用性；官方 v2 文件示範的是 `protoc_builtin`。
-6. **`buf.gen.yaml` 的 `local` 以陣列呼叫 `go tool protoc-gen-go`**：依 buf v2 文件對 `local` 的說明撰寫，未實跑（本機無 Go 1.27）。
-7. **`context: fork` skill 是否完全不帶入主對話歷史**：依文件敘述為「在分叉的 subagent 情境執行」；D1 以一次實測確認審查者看不到實作對話。
-8. **字型授權**：俐方體 11 號、Noto Sans TC 的授權條款以記憶為準（皆為 SIL OFL），下載時再確認。
-9. **模型速度**：單價已查證（見 §5「模型單價」），速度沒有公開數字，以實際體感為準。
-10. **目標公司營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
-11. **2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。
+- 第 3 項：**golangci-lint v2 的 `standard` 預設集合內容**：官方 linters 頁未明列；`.golangci.yml` 已把預期的五個（errcheck、govet、ineffassign、staticcheck、unused）顯式列入 `enable`，不依賴預設。
+- 第 8 項：**字型授權**：俐方體 11 號、Noto Sans TC 的授權條款以記憶為準（皆為 SIL OFL），下載時再確認。
+- 第 9 項：**模型速度**：單價已查證（見 §5「模型單價」），速度沒有公開數字，以實際體感為準。
+- 第 10 項：**目標公司營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
+- 第 11 項：**2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。

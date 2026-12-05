@@ -58,6 +58,9 @@ docs/               規格與治理文件
 - `testing/synctest` 的 bubble 內不能用真實網路；L3 用 `httptest.NewTestServer` 的記憶體網路。
 - TypeScript 有兩個版本並存：`tsc` 是 7.x（型別檢查），ESLint 用的是 6.x 的 API。升級時兩個一起看。
 - 行情的中間值必須維持在 2^53 以內，前端驗牌才能用 `number` 重算。
+- 前端性質測試要產生負數時寫 `0 - x`，不寫 `-x`：x = 0 時 `-x` 是 `-0`，protobuf 解回 `+0`，`toEqual` 判不相等（lessons L-005）。
+- 一個檢查因為已知原因失敗（例如產生檔還沒產生、golangci-lint 報 typecheck）時，它的其他結果也一起看不到，不能當成「其餘都過」。先用別的方式拿到真正的結果，例如在放入產生檔的副本裡跑（lessons L-014）。
+- 改 Markdown 表格或任何含 `|` 的文字，用精確字串替換，不用以 `|` 為分隔符的 `perl`／`sed` 正則（`\|` 進到正則會變成「或」，見 lessons L-002）；改完看 `git diff --stat`。
 
 ## 完成定義
 

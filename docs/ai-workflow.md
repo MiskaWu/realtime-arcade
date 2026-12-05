@@ -51,7 +51,7 @@
 
 ## 4. 獨立審查怎麼做
 
-1. 實作 session 完成後 `/review-independent [範圍]`；技能以 `context: fork` 在分叉情境執行 `code-reviewer`（是否完全不帶主對話歷史待實測，references §6 第 7 項）。
+1. 實作 session 完成後 `/review-independent [範圍]`；技能以 `context: fork` 在分叉情境執行 `code-reviewer`，看不到主對話歷史（2026-12-05 實測，見 references §5「子代理的模型」）。
 2. 審查者拿到：`git diff main...HEAD`、相關規格章節、L0–L3 結果。拿不到：實作過程的對話與推理。
 3. 審查清單第一項：有沒有證據、證據是否對應這次的 diff。其次：規格一致性、不變量、併發、錯誤處理、測試是否從規格推導。**跳過風格**（格式交給 linter）。
 4. 輸出分「必須修／建議／疑問」三級；「必須修」為零才可合併。結論貼進 PR。

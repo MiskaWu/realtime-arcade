@@ -12,10 +12,10 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | L2 | 黃金重播 | `make verify-l2` | `l2-golden` | < 1 分 | 任一雜湊不符 |
 | L3 | 進程內整合 | `make verify-l3` | `l3-integration` | < 5 分 | 任一失敗、race、洩漏 |
 | L4 | 瀏覽器端到端 | `make verify-l4` | `l4-e2e` | < 6 分 | 任一失敗、去同步 > 0 |
-| L5 | 壓測與 profile | `make verify-l5` | `l5-perf`（夜間／手動） | 10–30 分 | 相對基準退步 > 10% |
+| L5 | 壓測與 profile | `make verify-l5`、`make bench-report` | `l5-perf`（夜間／手動） | 10–30 分 | 不是合併門檻；效能變更以 benchstat 前後比較 |
 | L6 | 部署後冒煙 | `make verify-l6 URL=…` | 保留 | — | 部署後再定 |
 
-`make verify-fast`：L0 快速子集（格式、`go vet`、受影響套件的 golangci-lint、`tsc`）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒。Claude Code 的 `Stop` hook 每次收工前執行。
+`make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
 ## 證據表
 
@@ -37,7 +37,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | `proto/**` | L0（含 buf breaking）、全部 |
 | `web/src/state/**`、`web/src/net/**` | L0、L1（Vitest）、L4 |
 | `web/src/view/**`、`web/src/ui/**` | L0、L4 |
-| `bots/python/**` | L0（ruff）、`make bot-py` |
+| `bots/python/**` | L0（ruff）、L1（pytest）、L3（`make bot-py`） |
 | 效能相關（PR 標題 `perf:`） | 上述 + L5，並附結果檔 |
 
 CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
@@ -57,8 +57,11 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | buf lint / buf breaking | 0 問題；對 `main` 無破壞性變更 | `make proto-check` |
 | 產生碼漂移 | `make proto sqlc` 後 `git diff --exit-code` | `make gen-check` |
 | `check-versions.sh` | 設定檔釘選版本 = references.md | `make check-versions` |
+| 無金流（憲法第 12 條） | 依賴與鎖檔不含已知的金流、內購、廣告 SDK（`check-no-payment.sh`） | `make check-no-payment` |
+| 文件與程式一致 | lessons「已強制」的強制手段存在；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
 | 正式建置無 test hook | `dist/` 內 `__MR_TEST__` 0 筆 | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |
+| actionlint | GitHub Actions 工作流程 0 問題；`uses:` 全部釘 commit SHA（`check-versions` 檢查） | `make lint-ci` |
 
 細節與豁免政策見 [static-analysis.md](static-analysis.md)。
 
@@ -70,16 +73,20 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 |---|---|---|
 | 每 tick 結束 `Σchips + escrow + house = 4000` | `TestLedgerConservation`（性質：200 個種子 × 隨機輸入 × 1800 tick） | 定理 1 |
 | `chips ≥ 0` | 同上 | 定理 2 |
-| 每種目標「每次命中」期望派彩恰為 0.96 × bet | `TestRTPExhaustive`：對 10^6 個 `ppm` 值逐一加總（翻新貨再乘真假 10^6），結果以整數比較 | 定理 3 |
-| 大量命中後 RTP 收斂 | `TestRTPConvergence`：10^7 次命中，容許誤差 = 4σ（σ 由 §10 變異數表推導） | 定理 3 |
+| 每種目標「每次命中」期望派彩恰為 0.96 × bet | `TestRTPExhaustive`：對 10^6 個 `ppm` 值逐一走結算函式 `combat.Settle` 與帳本（翻新貨再乘真假 10^6），結果以整數比較 | 定理 3 |
+| 大量命中後 RTP 收斂 | `TestRTPConvergence`：每種 2 個固定種子 × 10^6 次命中（共 10^7 次），容許誤差 = 4σ（σ 由 §10 變異數表推導，並先核對表值） | 定理 3 |
+| 單段掃掠的最早交點：穿過、相切、起點在圓內或圓周上、遠離、段尾、目標迎面或同速 | `TestSweep`（期望值由整數規格手算） | §7 |
+| 碰牆拆段：各段相接、涵蓋整個 tick、在場內、牆面連續 | `TestCrossing`、`TestPiecesFoldAtWalls`（全部座位 × 每 7 個角度 × 整個壽命） | §7 |
+| 同顆子彈取交點最早者、同時取 `target_id` 最小；子彈依 ID 處理，擊殺後目標當場移除 | `TestHitPicksEarliestIntersection`、`TestHitTieGoesToSmallerTargetID`、`TestBulletsSettleInIDOrder` | §7 |
 | 行情換成任意函式不改變籌碼結果 | `TestMarketIndependence`：同種子同輸入，行情替換為常數與隨機，比對所有 tick 的帳本 | 定理 4 |
 | 同種子同輸入 → 同雜湊 | `TestDeterminism`，`-count=20 -race` | 憲法第 2 條 |
 | 穩態 `Step` 零配置 | `TestStepAllocs`（`testing.AllocsPerRun == 0`） | 憲法第 2 條 |
 | 三角表、路徑檔內容固定 | `TestTablesHash`（SHA-256 比對） | §3、§5 |
 | PRF、uniform、路徑公式、子彈 fold、雜湊：Go = TS | 共用向量 `shared/testdata/{prf,path,bullet,hash}_vectors.json`，Go 與 Vitest 各跑一次 | netcode §7 |
+| 行情（每一 tick，含事件漸變）、生成序列、擲骰、翻新貨真假：Go = TS | `market_vectors.json`：每 100 tick 抽樣（失敗時好讀）＋整條曲線的 SHA-256（`market.Curve.Digest`，鎖住抽樣之間的漸變） | §8 |
 | 開火驗證每個拒絕原因 | 表格驅動 `TestFireValidation` | §4 |
 | 生成排程只依 `(seed, tick)` | 隨機輸入兩組，比對 `Spawned` 序列 | §5 |
-| 解碼與 Step 不會 panic | `FuzzDecodeClientMessage`、`FuzzStep`（CI 30 秒） | — |
+| 解碼與 Step 不會 panic；開火欄位原樣進模擬 | `FuzzDecodeClientMessage`（`internal/room`）、`FuzzStep`（CI 30 秒） | — |
 
 指令：`go test -race -count=1 ./internal/sim/... ./internal/botai/...`、`go test -run=^$ -fuzz=FuzzStep -fuzztime=30s ./internal/sim`、`pnpm -C web vitest run`。
 
@@ -89,52 +96,67 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 - 斷言：`replay(log)` 在每個 20 tick 檢查點與最終雜湊都一致；表頭 `rules_version` 與 `sim.RulesVersion` 一致，不一致直接失敗並提示走 `/spec-change`。
 - 更新只能經 `make golden-update`（Claude Code `ask` 規則保護），PR 必須說明哪條規則改了。
 - 指令：`go run ./cmd/replay verify testdata/golden/*.replay.pb`；前端同樣以 TS 重算一級驗牌項目比對（D4 起）。
+- 重產要在 linux/amd64、預設 `GOAMD64=v1` 上做（CI 的架構）。錄製時的開火輸入由 `internal/botai` 決定，它用浮點與 `math.Atan2`／`math.Hypot`：arm64 的編譯器會把 `a + x*y` 自動合併成單一乘加指令，amd64 在 `GOAMD64>=3` 時也會（Go 1.27.4 `src/cmd/compile/internal/ssa/_gen/{ARM64,AMD64}.rules`），`math.Hypot` 也有各架構的組合語言版本。換機器重產，輸入序列可能不同、檔案整批變動。**驗證**不受影響：輸入已錄在檔裡，模擬本身是整數。
 
 ## L3 進程內整合
 
-在單一 `go test` 進程內啟動完整伺服器（記憶體 PostgreSQL 替身或 testcontainers，見下），用 `cmd/bot` 的同一套用戶端程式連線。
+在單一 `go test` 進程內啟動完整伺服器（`internal/app`），用 `cmd/bot` 的同一套用戶端程式（`internal/botclient`）連線。測試在 `internal/app/*_integration_test.go`，以 `-tags=integration` 開啟。
 
 | 情境 | 斷言 |
 |---|---|
 | 4 bot 打完一局 | 收到 `RoundResult`；`sha256(seed) == seed_commit`；伺服器重播雜湊 = 用戶端鏡像雜湊；去同步 = 0；結果已落庫 |
 | 惡意 bot：非法角度、超速、押注 3、偽造 `client_seq`、超大訊息、未知 oneof | 全數被拒或關線（碼依 protocol.md §5–6）；籌碼不變；其他玩家不受影響 |
-| 慢用戶端（停止讀取） | 64 則後收到 4008；重連後以快照追上；其他連線 tick 抖動不變 |
+| 慢用戶端（停止讀取） | 寫入期限 2 秒或佇列 64 則先到者觸發踢除並計數；重連後以快照追上；其他連線的 Frame 間隔恆為 50 ms |
 | 斷線重連 | 座位保留；預測子彈依 netcode §6 處理；`client_seq` 接續 |
 | 同座位雙連線 | 舊連線 4009 |
 | 優雅關機 | 進行中局打完並落庫；新配對收到 `SHUTTING_DOWN` |
 | 公開埠 | `/metrics`、`/debug/pprof` 回 404 |
-| goroutine 洩漏 | 測試結束 `goroutineleak` profile 為空 |
-| 跨語言 | `make bot-py`：Python bot 打完一局並驗承諾 |
+| WebSocket 的 Origin | 別的網站、白名單的子網域在升級時回 403；同源、白名單、沒帶 Origin 的非瀏覽器用戶端照常升級（`TestWebSocketOriginCheck`） |
+| 前端靜態檔 | dist 裡指向外部的符號連結、編碼過斜線的 `/v1%2f…` 都不送出內容；前端目錄開不了時啟動失敗（`TestStaticAndUnknownPaths`、`TestServedWebDirBlocksSymlinkEscape`、`TestNewFailsWhenWebDirMissing`，lessons L-017） |
+| 重複配對 | 同一位玩家反覆呼叫配對不會多開房；已入座者立刻拿回原座位（`TestRepeatedJoinDoesNotOpenRooms`） |
+| 慢速請求本文 | 只送標頭、不送本文的請求在 5 秒讀取期限到時回 400（`TestSlowRequestBodyIsCutOff`） |
+| 關機總期限 | 落庫卡住時關機仍在總期限內結束，並記下沒落庫的局數（`TestShutdownStaysWithinTotalDeadline`、`TestShutdownLogsUnpersistedMatches`） |
+| goroutine 洩漏 | 每個情境的 synctest bubble 離開前所有 goroutine 都已結束；整個套件結束時 `goroutineleak` profile 為 0 |
+| 真實局終結果落庫 | 一局（含 bot 座位）的結果寫進 PostgreSQL 滿足所有約束，排行榜只有真人、重播可讀回 |
+| 跨語言 | `make bot-py`：腳本自己起伺服器（記憶體儲存），兩個 Python bot 加兩個伺服器 bot 打完一局；斷言種子承諾相符、以 1000 關線。Python 端的純邏輯（序號不倒退、只在可開火階段開火、角度在座位範圍內）由 `make test-py` 在 L1 測 |
 
-計時情境用 `testing/synctest` + `httptest.NewTestServer`（記憶體網路）。**備案**（若 coder/websocket 在 bubble 內無法握手，[references.md](references.md) §6 第 4 項）：改用真實 loopback + 注入的 `Clock` 介面，計時相關斷言放寬為上下界，並在 lessons 記錄。
-資料庫：預設 testcontainers 起 PostgreSQL 18（CI 用 service container）；`-short` 時改用 `store` 介面的記憶體實作。
+計時情境用 `testing/synctest` + `httptest.NewTestServer`（記憶體網路）：2026-12-05 實測 coder/websocket 在 bubble 內能握手與收發，一整局 1800 tick 約 0.3 秒，Frame 間隔在假時鐘下恰為 50 ms，可以做精確斷言。
+
+- 記憶體網路預設緩衝無上限，伺服器的寫入永遠不會卡住。慢用戶端情境要從自己的 transport 拿到底層連線，呼叫它的 `SetReadBufferSize(0)`（`internal/nettest.Conn` 的方法，以介面斷言取得）。
+- bubble 內不能用真實網路，所以 PostgreSQL 不進 bubble：落庫情境在 bubble 內打完一局並記下要落庫的內容，離開 bubble 後再寫進資料庫驗證。
+- bubble 內不能呼叫 `t.Run`；表格情境改用迴圈加 `t.Log` 標出情境名稱。
+
+資料庫：用 `make db-up` 起的 podman PostgreSQL（`MR_DATABASE_URL`），每個測試開一個新 schema 套用遷移、結束時刪掉（`internal/store/storetest`），可平行跑。不用 testcontainers：這台開發機只有 rootless podman，少一層相依。CI 用 service container 提供同一個 `MR_DATABASE_URL`；GitHub Actions 會設 `CI=true`，Makefile 據此不起 podman（`DB_DEPS`）。記憶體版與 Postgres 版跑同一組契約測試；單元測試（不帶 tag）只跑記憶體版。
 
 指令：`go test -race -count=1 -tags=integration ./internal/... ./cmd/...`、`make bot-py`。
 
 ## L4 瀏覽器端到端（Playwright）
 
-`VITE_TEST_HOOK=1` 建置 + 本機伺服器；四個 browser context 同房（不足由 bot 補）。
+`VITE_TEST_HOOK=1` 建置（`web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體儲存、`MR_MATCH_WAIT_MS=3000`），由 `web/playwright.config.ts` 的 `webServer` 啟動；`workers: 1`。四個 browser context 同房（不足由 bot 補）。
 
 | 測試 | 斷言 |
 |---|---|
-| `four-players.spec.ts` | 四頁每秒的 `hashAt(t)` 兩兩相等，且等於伺服器 `/debug/hash?tick=t`（只在測試建置的伺服器開啟）；全程 `desyncCount() == 0` |
-| `fire-predict.spec.ts` | `fire()` 後 100 ms 內畫面有子彈（state 中預測子彈存在）；ack 後綁定 `bullet_id` |
-| `reject-rollback.spec.ts` | 籌碼不足時開火 → 預測回滾、`displayChips` 恢復 |
-| `reconnect.spec.ts` | 以 CDP 斷網 3 秒再恢復 → 重連、雜湊一致 |
-| `verify-seed.spec.ts` | 結算後按「我要驗牌」→ 一級全部項目通過 |
-| `mobile.spec.ts` | iPhone 與 Pixel 裝置描述檔、橫向；觸控開火可用 |
-| `placeholder-visual.spec.ts` | 占位幾何截圖比對（容許 1%） |
+| `four-players.spec.ts` | 四頁同房、座位各不相同；每秒取四頁都已套用的快照 tick `t`，四頁的 `hashAt(t)` 都等於伺服器 `/debug/hash?room=…&tick=t`（只在測試模式開啟），整局至少比到 60 個點；全程 `desyncCount() == 0`；`hashAt(1800)` 等於 `RoundResult.final_state_hash`；錯誤計數 0；按「我要驗牌」六項全過 |
+| `fire-predict.spec.ts` | `fire()` 的同一個 JS 工作內 `displayChips` 已扣押注、預測狀態為 `pending`；1 秒內綁定 `bullet_id`；連發 5 顆全被接受；過一個快照後去同步 0、`displayChips` 等於權威籌碼 |
+| `reject-rollback.spec.ts` | 以 `fireUnchecked` 在同一 tick 送兩發（本地預檢會擋，所以繞過）→ 第二發收到 `RATE_LIMITED`、預測移除、`displayChips` 只扣第一發；過一個快照後去同步 0（拒絕也推進 `last_client_seq`）；之後照常開火、序號接續。原本寫的「籌碼不足」需要先輸光籌碼、在 L4 時限內做不到，改用冷卻 |
+| `reconnect.spec.ts` | (1) `context.setOffline(true)` 斷網 3 秒：tick 停住、1 秒看門狗觸發重連；恢復後連線回到 open、下一個快照點雜湊等於伺服器、去同步 0。(2) 有一發在途時以 `dropConnection()` 主動斷線 → 重連成功、雜湊一致；重連後的序號大於斷線前送出的任何一發且被接受（lessons L-003） |
+| `verify-seed.spec.ts` | 打完一局 → 結算面板出現（自己那一列高亮）→ 按「我要驗牌」→ `commit`、`market`、`spawn`、`roll`、`refurb`、`score` 六項 `data-ok="true"`；去同步 0 |
+| `mobile.spec.ts` | `iPhone 15 landscape`、`Pixel 7 landscape` 裝置描述檔（以 Chromium 執行）：押注按鈕 ≥ 44×44、點選押注生效、觸控放開即開火並被接受；改成直向時顯示「請轉橫向」 |
+| `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
 
-失敗時保存 trace、影片、四頁的 `publicState()`。
-指令：`pnpm -C web exec playwright test`。
+失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
+指令：`corepack pnpm -C web exec playwright test`（瀏覽器：`corepack pnpm -C web exec playwright install chromium`）。
 
 ## L5 壓測與 profile
 
-- `cmd/bot loadtest --rooms N --duration 5m`：每房 4 bot 全速開火，逐步加房直到 tick p99 > 10 ms 或錯誤率 > 0。
-- 同時抓 CPU／heap／goroutine profile 與 `/metrics` 快照。
-- 輸出 `perf/results/<日期>-<commit>.json`，含環境欄位（硬體、OS、Go 版本、commit、指令、參數、時間；憲法第 8 條）；`make perf-report` 由此更新 README 指標表。
-- 前端：Playwright + CDP 量 150 物件場景 60 秒的 FPS p5、長任務數、JS heap 成長。
-- 門檻：與 `perf/baseline.json` 相比退步 > 10% 失敗；第一次量測即建立基準。
+- `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`internal/loadtest` 的 `judge`，lessons L-006）。
+- 所有 bot 從本機連線，伺服器以 `MR_GUEST_PER_MIN=100000` 啟動（預設每 IP 每分鐘 10 次）。
+- 訪客登入的錯誤照 protocol.md §6 處理：伺服器內部錯誤（500）等 0.5 秒重試一次；伺服器忙（503）照 Retry-After 等完再試，最多 4 次；每階的重試次數記在 `login_retries`，README 指標表的房數一列會列出。限流（429）刻意不重試、直接算錯誤：同一個來源打到上限代表壓測設定錯了（`TestLoginRetriesServerErrors`，lessons L-015）。
+- 第二階中段抓 30 秒 CPU profile 與 heap，存 `perf/profiles/<commit>-{cpu,heap}.pb.gz`。
+- 輸出 `perf/results/<時間>-<commit>.json`，含環境欄位（硬體、OS、Go 版本、commit、指令、參數、時間；憲法第 8 條）。
+- `make bench-report`：`BenchmarkStep` 跑 10 次取中位數，加上首次載入 JS 的 gzip 大小，輸出 `perf/results/bench-<時間>-<commit>.json`。
+- `make perf-report` 由這兩種結果檔更新 README 指標表；`scripts/check-metrics-table.sh` 檢查表上每個數字都出自結果檔。
+- 不做自動的基準比較：本機與 CI 的機器不同，數字不能直接相比。效能變更照 `/perf-run` 前後各跑一次，用 benchstat 比較。
 - 由 `perf-analyst` 代理解讀（[ai-workflow.md](ai-workflow.md)）。
 
 ## L6 部署後冒煙（保留）

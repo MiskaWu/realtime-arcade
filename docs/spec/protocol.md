@@ -76,14 +76,15 @@ sequenceDiagram
 - 同一座位的新連線通過 `Hello` 後，舊連線以 4009 關閉。
 - 伺服器超過 15 秒沒收到該連線的任何訊息 → 關線（1001）。用戶端的 `Ping` 同時是保活。
 - `Frame` 與 `Snapshot` 走同一條有序佇列：同一個 tick 一定先 `Frame` 後 `Snapshot`。
+- `RoundResult` 送出後伺服器立即以 1000 關線，不等用戶端。用戶端在這之間送出的 `Fire`、`Ping` 可能碰到已關的連線；一局是否正常結束，只看有沒有收到 `RoundResult`、關線碼是不是 1000，送出失敗不改變這個判斷（lessons L-007）。
 
 ## 4. HTTPS API
 
 | 方法與路徑 | 請求 → 回應 | 認證 | 備註 |
 |---|---|---|---|
-| `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每 IP 每分鐘 10 次 |
-| `POST /v1/match/join` | `JoinMatchRequest` → `JoinMatchResponse` | Bearer | 長輪詢，伺服器端上限 5 秒；容量不足回 503 `SERVER_BUSY` |
-| `GET /v1/leaderboard/daily?day=&limit=` | → `GetDailyLeaderboardResponse` | 無 | 伺服器端快取 5 秒 |
+| `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每 IP 每分鐘 10 次（權杖桶，超過回 429 + `Retry-After: 60`） |
+| `POST /v1/match/join` | `JoinMatchRequest` → `JoinMatchResponse` | Bearer | 長輪詢，伺服器端上限 5 秒；容量不足或逾時回 503 `SERVER_BUSY` + `Retry-After: 2`；同一位玩家在排隊中再送一次時，前一個請求回 409 `REPLACED`；已坐在進行中（尚未關線）的房間時，立即回原座位（新簽的 `room_token`），不排隊、不開新房（2026-12-05，防止同一個帳號反覆配對佔滿房間） |
+| `GET /v1/leaderboard/daily?day=&limit=` | → `GetDailyLeaderboardResponse` | 無 | `day` 預設台北時區的今天（`YYYY-MM-DD`）；`limit` 預設 20、範圍 1–100；伺服器端快取 5 秒；同分依 `player_id` 排序 |
 | `GET /v1/replays/{match_id}` | → `GetReplayResponse` | 無 | `match_id` 為不可猜的 UUID；內容不含個資 |
 | `GET /v1/ws` | WebSocket 升級 | `Hello.room_token` | 檢查 `Origin` |
 | `GET /healthz`、`GET /readyz` | 純文字 | 無 | 存活／就緒；關機排空期間 `/readyz` 回 503 |
@@ -98,6 +99,8 @@ sequenceDiagram
 | `room_token` | HS256 | 180 秒 | `sub`、`room`、`match`、`seat`、`exp` |
 
 Token 不放在 URL（會進存取日誌），`room_token` 只經由 `Hello` 傳送。密鑰來自環境變數，長度至少 32 位元組。
+
+**顯示名稱**：伺服器去掉控制字元與格式字元（例如零寬空白）、修掉前後空白，截到 16 個字元；結果是空字串時改用 `Guest-NNNN`。不拒絕請求。
 
 ## 5. 訊息一覽與限制
 
@@ -142,7 +145,7 @@ Token 不放在 URL（會進存取日誌），`room_token` 只經由 `Hello` 傳
 | `RATE_LIMITED` | 429 | 4006 | 退避後重試 |
 | `SERVER_BUSY` | 503 | — | 退避後重試（帶 `Retry-After`） |
 | `SLOW_CONSUMER` | — | 4008 | 立刻重連，以快照恢復 |
-| `REPLACED` | — | 4009 | 不重連（同座位已有新連線） |
+| `REPLACED` | 409 | 4009 | 不重連（同座位已有新連線；HTTP 用在同一位玩家重複配對） |
 | `SHUTTING_DOWN` | 503 | 1001 | 本局照常打完；之後配對會被導到新實例 |
 | `NOT_FOUND` | 404 | — | 顯示找不到 |
 | `INTERNAL` | 500 | 1011 | 回報錯誤；可重試一次 |

@@ -9,8 +9,15 @@
 這是應徵「遊戲工程師」職缺的作品集：用一個從零開始的專案，示範高併發遊戲伺服器、狀態同步、H5 前端效能、
 資料庫設計，以及把 AI 放進開發流程而不讓品質失控的做法。
 
-> 狀態：**規格階段**。本 repo 目前只有規格、治理文件與設定檔草案；程式碼依 [docs/roadmap.md](docs/roadmap.md) 逐日實作。
+> 狀態：**D1–D5 完成，D6、D7 部分完成**（Python bot、行動版、壓測數字、截圖有了；AI 素材、真人手感調校、示範影片延後，畫面仍是程式繪製的占位）。
+> 本機四個瀏覽器加 bot 能打完一局並通過驗牌；部署列在「之後」。進度與延後項目見 [docs/roadmap.md](docs/roadmap.md)。
 > 表格裡的 TBD 都是「還沒量」，不是「忘了寫」。
+
+![遊戲中：四人同房，左下是即時行情與自己的庫存](docs/images/gameplay.png)
+
+![局終驗牌：用公開的種子在瀏覽器重算一整局，6 項全部吻合](docs/images/verify.png)
+
+截圖由 `make readme-shots` 讓四個瀏覽器實際打一局後擷取。
 
 ---
 
@@ -142,16 +149,21 @@ flowchart LR
 
 | 指標 | 目標 | 實測 | 環境 |
 |---|---|---|---|
-| 單機同時房間數（tick p99 < 10 ms） | TBD | TBD | TBD |
-| 單機同時 WebSocket 連線數 | TBD | TBD | TBD |
-| `sim.Step` 耗時（典型負載） | TBD | TBD | TBD |
-| `sim.Step` 每次配置數 | 0 | TBD | TBD |
-| tick 抖動 p99 | TBD | TBD | TBD |
-| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](docs/spec/protocol.md)） | TBD | TBD |
-| 每房記憶體 | TBD | TBD | TBD |
-| 落庫延遲 p99 | TBD | TBD | TBD |
+| 單機同時房間數（tick p99 < 10 ms） | TBD | 600 房以上（下一階因 errors 停止）；至此登入重試 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 單機同時 WebSocket 連線數 | TBD | 2400 條以上（下一階因 errors 停止） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| `sim.Step` 耗時（典型負載） | TBD | 11099 ns（10 次的中位數） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| `sim.Step` 每次配置數 | 0 | 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| tick 抖動 p99 | TBD | 72.173 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](docs/spec/protocol.md)） | 1803 B/s | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 每房記憶體 | TBD | 967830.1866666666 B（RSS 差 ÷ 房數差） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 落庫延遲 p99 | TBD | 235.687 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
 | 前端 FPS（中階手機，150 物件） | 60 | TBD | TBD |
-| 首次載入 JS gzip 大小 | TBD | TBD | TBD |
+| 首次載入 JS gzip 大小 | TBD | 232352 B | gzip -9，index.html 直接載入與 modulepreload 的分塊；commit 6a33d5f6df74-dirty |
+
+房間數停在 600，判斷是測試機的上限而不是 tick 本身（推論，尚未分機驗證）：bot、伺服器與 PostgreSQL 擠在同一台 16 核的開發機上，
+下一階 750 房（3000 個 bot）時每 tick 只花 6 ms（p99），但排程延遲 p99 升到 190.031 ms、
+127 條連線因為讀得太慢被伺服器依設計踢掉，壓測照規則在第一個錯誤就停。數字在
+[perf/results/](perf/results/) 的結果檔裡；分機器量的上限列在路線圖「之後」。
 
 ## 驗證金字塔
 
@@ -189,11 +201,11 @@ TypeScript：`tsc --strict`、typescript-eslint `strictTypeChecked`、dependency
 
 ## 本地執行
 
-> 規劃中，D1 之後才可用。指令定義在 [Makefile](Makefile)。
+> 需要 Go、Node（透過 corepack 的 pnpm）、uv 與 podman（本機 PostgreSQL）。指令定義在 [Makefile](Makefile)，`make help` 列出全部。
 
 ```bash
 make setup        # 安裝工具鏈與依賴
-make dev          # 啟動 postgres（docker compose）+ server + web（Vite）
+make dev          # 啟動 postgres（podman）+ server（測試模式）+ web（Vite）
 make bots N=3     # 開 3 個無頭 bot 進同一房
 make verify       # L0–L4 全跑
 make bot-py       # Python bot 跨語言冒煙
@@ -245,14 +257,14 @@ make bot-py       # Python bot 跨語言冒煙
 
 開發時才由 AI 生成，生成後依 [art-direction.md](docs/art-direction.md) 的自審清單逐項檢查；素材完成前用程式繪製的幾何占位，遊戲照樣可玩、可測。
 
-### 階段紀錄（待填）
+### 階段紀錄
 
 | 階段 | 日期 | 做了什麼 | 用了哪些模型／代理 | 遇到的問題與 lessons | 證據 |
 |---|---|---|---|---|---|
-| 開發 | TBD | TBD | TBD | TBD | TBD |
-| 驗證 | TBD | TBD | TBD | TBD | TBD |
-| 壓測 | TBD | TBD | TBD | TBD | TBD |
-| 上線 | TBD | TBD | TBD | TBD | TBD |
+| 開發 | 2026-12-05 | 照路線圖做完 D1–D6：sim、房間與配對、HTTPS API、落庫、Go 與 Python bot、PixiJS 前端（預測、回滾、驗牌）、行動版。AI 素材延後 | 主對話 Claude Opus 5.5（Claude Code，無人值守）；前端與 Playwright 規格交給一個 Opus 子代理 | L-001～L-007：憑記憶寫版本、正則改表格、序號重用、雜湊含私下欄位、`-0`、壓測失敗落在量測窗外、局末寫入已關的連線 | [docs/lessons.md](docs/lessons.md) |
+| 驗證 | 2026-12-05 | L0–L4 全套；三個沒看過實作過程的審查代理（模擬核心、執行期與資料庫、資安）各審一遍全部程式，「必須修」全部修掉並補上先紅後綠的測試，其餘列進路線圖「之後」；壓測與 lint 之後的改動再審一輪，「必須修」0 項、8 項建議全改，複核兩次後沒有新問題 | 審查代理三個：Opus 5.5、思考等級 high，指示沿用 [.claude/agents/](.claude/agents/)；第二輪一個（code + security 合併） | L-008～L-011：重試規則寫兩份、關機沒有總期限、配對可灌房、對照表上的測試不存在；L-013、L-014：lint 模式的格式檢查把本模組當成標準函式庫、一個已知原因的失敗遮住了 78 個 lint 問題；L-017：註解宣稱的安全性質（讀不到網站目錄外）沒有測試釘住 | [docs/verification.md](docs/verification.md)、[docs/lessons.md](docs/lessons.md) |
+| 壓測 | 2026-12-05 | L5 階梯壓測（bot 與伺服器同機）、CPU profile、`sim.Step` benchmark；壓測數字揭露房間漏掉的 tick 不會補回，改成房間只有一條時間軸、依排程補跑；壓測端改成照協定重試登入、修掉時間到之後 bot 卡住不回的問題 | 主對話 | L-006、L-012、L-015、L-016：壓測失敗落在量測窗外、漏掉的 tick 不補、資料庫一卡就量不到容量、協程有一條退出路徑沒回報 | [perf/results/](perf/results/)、本頁指標表 |
+| 上線 | TBD | 部署列在路線圖「之後」 | — | — | — |
 
 ## 路線圖
 
