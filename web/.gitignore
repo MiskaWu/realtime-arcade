@@ -1,0 +1,4 @@
+# 測試建置輸出（make verify-l4 以 VITE_TEST_HOOK=1 建置到這裡）與 Playwright 產物
+dist-test/
+test-results/
+playwright-report/

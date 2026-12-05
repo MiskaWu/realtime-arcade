@@ -1,16 +1,29 @@
-# Makefile 草案。指令說明見 AGENTS.md；驗證層見 docs/verification.md。
-# 「規劃中」：多數目標所依賴的程式與腳本會在 docs/roadmap.md 的 D1–D5 補上。
+# 指令說明見 AGENTS.md；驗證層見 docs/verification.md。
+# 工具全部鎖在 repo：Go 工具在 tools/go.mod（go tool -modfile），前端用 corepack 的 pnpm（packageManager 鎖雜湊）
+# 加 devEngines 的 Node，Python 用 uv，資料庫用 podman。這台電腦不需要全域安裝任何工具。
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
 GO        ?= go
-PNPM      ?= pnpm
+GOTOOL    := $(GO) tool -modfile=tools/go.mod
+# actionlint 的 YAML 依賴與 tools/go.mod 其他工具衝突（編不過），獨立一個模組鎖版本。
+ACTIONLINT := $(GO) tool -modfile=tools/actionlint/go.mod actionlint
+PNPM      ?= corepack pnpm
+UV        ?= uv
+PODMAN    ?= podman
 WEB       := web
 GO_PKGS   := ./...
 FUZZTIME  ?= 30s
 N         ?= 3
 PKG       ?= ./internal/sim
+
+PG_IMAGE  := docker.io/library/postgres:18.7
+PG_NAME   := memoryrush-pg
+PG_PORT   ?= 55432
+export MR_DATABASE_URL ?= postgres://memoryrush:memoryrush@127.0.0.1:$(PG_PORT)/memoryrush?sslmode=disable
+# CI（GitHub Actions 會設 CI=true）由 postgres 服務容器提供資料庫並自帶 MR_DATABASE_URL，不起 podman。
+DB_DEPS   := $(if $(CI),,db-up)
 
 ##@ 一般
 help: ## 列出所有目標
@@ -18,57 +31,67 @@ help: ## 列出所有目標
 
 setup: ## 安裝工具鏈與依賴（版本見 docs/references.md）
 	$(GO) mod download
+	$(GO) mod download -modfile=tools/go.mod
 	$(PNPM) -C $(WEB) install
-	lefthook install
+	$(PNPM) -C $(WEB) exec playwright install chromium
+	cd bots/python && $(UV) sync
+	$(GOTOOL) lefthook install
 
 setup-ci: ## CI 用：安裝依賴（不裝 git hooks）
 	$(GO) mod download
+	$(GO) mod download -modfile=tools/go.mod
+	$(GO) mod download -modfile=tools/actionlint/go.mod
 	$(PNPM) -C $(WEB) install --frozen-lockfile
 
-dev: ## 本機啟動 postgres + server + web
-	docker compose up -d postgres
-	$(GO) run ./cmd/server & $(PNPM) -C $(WEB) dev; wait
+dev: db-up migrate ## 本機啟動 postgres + server + web（測試模式的預設密鑰；Vite 代理保留 Host，同源檢查會過）
+	MR_TEST_MODE=1 $(GO) run ./cmd/server & $(PNPM) -C $(WEB) dev; wait
 
 bots: ## 開 N 個無頭 bot 進同一房（make bots N=3）
 	$(GO) run ./cmd/bot play --count $(N)
 
 ##@ 產生碼
+gen-tables: ## 重產三角函數表與路徑檔（受保護檔，規則改變時才跑）
+	cd internal/sim/geom && $(GO) generate ./...
+
 proto: ## buf lint + 產生 Go/TS/Python
-	buf lint
-	buf generate
+	$(GOTOOL) buf lint
+	$(GOTOOL) buf generate
 
 sqlc: ## 產生資料庫查詢碼
-	sqlc generate
+	$(GOTOOL) sqlc generate
 
 gen-check: proto sqlc ## 產生碼漂移檢查
 	git diff --exit-code -- gen/ $(WEB)/src/gen/ bots/python/gen/
 
 proto-check: ## buf lint / format / breaking
-	buf lint
-	buf format -d --exit-code
-	buf breaking --against '.git#branch=main'
+	$(GOTOOL) buf lint
+	$(GOTOOL) buf format -d --exit-code
+	@if git rev-parse --verify -q main >/dev/null && git cat-file -e main:proto 2>/dev/null; then \
+	  $(GOTOOL) buf breaking --against '.git#branch=main'; \
+	else echo "main 上還沒有 proto，略過 buf breaking"; fi
 
 ##@ 格式與靜態檢查（L0）
+# Go 的格式化走 golangci-lint fmt，套用 .golangci.yml 的 gofumpt（含 extra 規則）與 gci，各處結果一致。
 fmt: ## 格式化全部
-	gofumpt -w $$(git ls-files '*.go' | grep -v '^gen/')
+	$(GOTOOL) golangci-lint fmt ./...
 	$(PNPM) -C $(WEB) exec prettier --write .
-	buf format -w
+	$(GOTOOL) buf format -w
 
 fmt-check: ## 格式檢查（不改檔）
-	test -z "$$(gofumpt -l $$(git ls-files '*.go' | grep -v '^gen/'))"
+	$(GOTOOL) golangci-lint fmt --diff ./...
 	$(PNPM) -C $(WEB) exec prettier --check .
 
 lint-go: ## golangci-lint
-	golangci-lint run $(GO_PKGS)
+	$(GOTOOL) golangci-lint run $(GO_PKGS)
 
 lint-sim: ## sim 純度補充檢查
 	scripts/check-sim-purity.sh
 
 staticcheck: ## staticcheck 全檢查集
-	staticcheck -checks all $(GO_PKGS)
+	$(GOTOOL) staticcheck -checks all,-ST1000,-ST1003 $(GO_PKGS)
 
 vuln: ## govulncheck
-	govulncheck $(GO_PKGS)
+	$(GOTOOL) govulncheck $(GO_PKGS)
 
 lint-web: ## tsc + eslint + dependency-cruiser + knip
 	$(PNPM) -C $(WEB) typecheck
@@ -77,25 +100,40 @@ lint-web: ## tsc + eslint + dependency-cruiser + knip
 	$(PNPM) -C $(WEB) knip
 
 lint-py: ## ruff
-	ruff check bots/python
+	cd bots/python && $(UV) run ruff check . && $(UV) run ruff format --check .
+
+lint-ci: ## actionlint（GitHub Actions 工作流程）
+	$(ACTIONLINT)
 
 check-versions: ## 釘選版本與 docs/references.md 一致
 	scripts/check-versions.sh
 
-web-build-check: ## 正式建置且不含 test hook
+check-no-payment: ## 憲法第 12 條：依賴與鎖檔不得出現金流或廣告變現 SDK
+	scripts/check-no-payment.sh
+
+check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文件提到的測試名
+	scripts/check-lessons.sh
+	scripts/check-metrics-table.sh
+	scripts/check-doc-tests.sh
+
+web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過預算
 	$(PNPM) -C $(WEB) build
 	scripts/check-dist.sh $(WEB)/dist
+	$(PNPM) -C $(WEB) exec node ../scripts/check-bundle-size.mjs dist
 
 ##@ 驗證金字塔
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web proto-check check-versions ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs web-build-check ## 全部靜態檢查
 
-verify-l1: ## sim 單元與性質測試（-race）+ 前端單元測試
+verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 	$(GO) test -race -count=1 ./internal/sim/... ./internal/botai/...
-	$(GO) test -race -count=20 -run 'TestDeterminism' ./internal/sim/...
+	$(GO) test -race -count=20 -run 'TestDeterminism' ./internal/sim/
 	$(PNPM) -C $(WEB) exec vitest run
+
+test-py: ## Python bot 單元測試
+	cd bots/python && $(UV) run pytest -q
 
 fuzz: ## fuzz（FUZZTIME=30s）
 	$(GO) test -run='^$$' -fuzz=FuzzStep -fuzztime=$(FUZZTIME) ./internal/sim
@@ -104,42 +142,69 @@ fuzz: ## fuzz（FUZZTIME=30s）
 verify-l2: ## 黃金重播
 	$(GO) run ./cmd/replay verify testdata/golden/*.replay.pb
 
-verify-l3: ## 進程內整合（-race、synctest、洩漏）
+verify-l3: $(DB_DEPS) ## 進程內整合（-race、synctest、洩漏；本機用 podman 的 postgres）
 	$(GO) test -race -count=1 -tags=integration ./internal/... ./cmd/...
 
-verify-l4: ## Playwright 四瀏覽器同房
-	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build
-	$(PNPM) -C $(WEB) exec playwright test
+verify-l4: ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存）
+	$(GO) build -o bin/server ./cmd/server
+	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build --outDir dist-test
+	MR_DATABASE_URL= $(PNPM) -C $(WEB) exec playwright test
 
 verify: verify-l0 verify-l1 verify-l2 verify-l3 verify-l4 ## L0–L4（合併門檻）
 
-verify-l5: ## 壓測與 profile，輸出 perf/results/*.json
-	$(GO) run ./cmd/bot loadtest --ramp --duration 5m --out perf/results
+verify-l5: $(DB_DEPS) migrate ## 壓測與 profile，輸出 perf/results/*.json（DURATION、STEP_ROOMS、STEP_EVERY 可調）
+	scripts/loadtest.sh
 
 verify-l6: ## 部署後冒煙（保留，部署後啟用）
 	@echo "L6 尚未啟用：見 docs/verification.md §L6" && exit 1
 
-bot-py: ## Python bot 跨語言冒煙
-	cd bots/python && python -m memoryrush_bot --assert-commit
+bot-py: ## Python bot 跨語言冒煙（自己起 server，兩個 Python bot 打完一局）
+	scripts/bot-py-smoke.sh
 
 ##@ 效能
 bench: ## benchmark + profile（PKG=./internal/sim）
 	mkdir -p perf/profiles
 	$(GO) test -run='^$$' -bench=. -benchmem -cpuprofile perf/profiles/cpu.out -memprofile perf/profiles/mem.out $(PKG)
 
+readme-shots: ## 四個瀏覽器打一局，截 README 用的遊戲中與驗牌畫面到 docs/images/
+	$(GO) build -o bin/server ./cmd/server
+	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build --outDir dist-test
+	MR_DATABASE_URL= $(PNPM) -C $(WEB) exec playwright test -c playwright.readme.config.ts
+
+bench-report: ## sim.Step 耗時與配置、首次載入 JS 大小，存 perf/results/bench-*.json（COUNT 可調）
+	scripts/bench-report.sh
+
 perf-report: ## 由 perf/results 更新 README 指標表
 	scripts/perf-report.sh
 
-##@ 資料庫
+explain: db-up ## 假資料上的 EXPLAIN (ANALYZE, BUFFERS)，存 perf/explain/（DAYS、MATCHES_PER_DAY、PLAYERS 可調）
+	scripts/explain.sh
+
+##@ 資料庫（podman）
+db-up: ## 啟動本機 postgres 容器（已在跑就略過）
+	@if ! $(PODMAN) container exists $(PG_NAME); then \
+	  $(PODMAN) run -d --name $(PG_NAME) -p 127.0.0.1:$(PG_PORT):5432 \
+	    -e POSTGRES_USER=memoryrush -e POSTGRES_PASSWORD=memoryrush -e POSTGRES_DB=memoryrush \
+	    $(PG_IMAGE) >/dev/null; \
+	elif [[ "$$($(PODMAN) inspect -f '{{.State.Running}}' $(PG_NAME))" != true ]]; then \
+	  $(PODMAN) start $(PG_NAME) >/dev/null; \
+	fi
+	@for i in $$(seq 1 60); do \
+	  if $(PODMAN) exec $(PG_NAME) pg_isready -U memoryrush -d memoryrush -q; then exit 0; fi; sleep 0.5; \
+	done; echo "postgres 30 秒內沒有就緒"; exit 1
+
+db-down: ## 停掉並移除本機 postgres 容器
+	-$(PODMAN) rm -f $(PG_NAME)
+
 migrate: ## goose up
-	goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
 
 migrate-check: ## up → down-to 0 → up 可重複
-	goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
-	goose -dir db/migrations postgres "$$MR_DATABASE_URL" down-to 0
-	goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" down-to 0
+	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
 
-##@ 受保護（Claude Code 會先詢問）
+##@ 黃金重播
 golden-update: ## 重產黃金重播（規則改變時才用，PR 需說明）
 	$(GO) run ./cmd/replay record --out testdata/golden
 

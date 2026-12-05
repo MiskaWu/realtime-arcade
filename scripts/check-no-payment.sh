@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# 憲法第 12 條：不得引入金流、儲值或廣告變現的 SDK。掃所有依賴宣告與鎖檔（含間接依賴），比對已知名單。
+# 名單是絆線，不是完備清單：新增依賴時仍要人看（憲法第 9 條的 references.md 登記）。
+# 用法：check-no-payment.sh [要掃的檔案…]（預設 go.mod、go.sum、tools/go.mod、web/package.json、web/pnpm-lock.yaml、bots/python 的宣告與鎖檔）
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+if (($#)); then
+  files=("$@")
+else
+  files=()
+  for f in go.mod go.sum tools/go.mod web/package.json web/pnpm-lock.yaml bots/python/pyproject.toml bots/python/uv.lock; do
+    [[ -f $f ]] && files+=("$f")
+  done
+fi
+((${#files[@]})) || { echo "找不到任何依賴檔" >&2; exit 1; }
+# 金流：國際（stripe、paypal、braintree、adyen、square、razorpay、mollie、klarna、checkout.com、paddle、lemonsqueezy）、
+# 台灣（綠界 ecpay、藍新 newebpay、TapPay、LINE Pay、街口 jkopay）、應用程式內購（iap、revenuecat、purchases）、
+# 廣告變現（admob、adsense、google publisher tag、applovin、unity ads、ironsource）。
+pattern='(^|[^a-z0-9])(stripe|paypal|braintree|adyen|squareup|square-web-payments|razorpay|mollie|klarna|checkout-sdk|paddle|lemonsqueezy|ecpay|newebpay|tappay|linepay|line-pay|jkopay|react-native-iap|cordova-plugin-purchase|revenuecat|purchases-js|admob|adsense|google-publisher-tag|googletag|applovin|unity-ads|ironsource)([^a-z0-9]|$)'
+hits=$(grep -inE "$pattern" "${files[@]}" || true)
+if [[ -n $hits ]]; then
+  echo "依賴裡出現金流或廣告變現的 SDK（憲法第 12 條）："
+  echo "$hits"
+  exit 1
+fi
+echo "金流／廣告 SDK：${#files[@]} 個依賴檔都沒有"

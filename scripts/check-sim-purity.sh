@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# 補 depguard 抓不到的 sim 純度規則（docs/static-analysis.md §2.2、憲法第 2 條）：
+# 非測試檔不得出現浮點型別、go 敘述、select、map（不允許 map 就不可能走訪 map）。
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+mapfile -t files < <(find internal/sim -name '*.go' ! -name '*_test.go' | sort)
+((${#files[@]})) || { echo "找不到 internal/sim 的原始碼" >&2; exit 1; }
+bad=0
+check() {
+  local desc=$1 pattern=$2 hits
+  # 去掉行尾註解與字串後再比對，避免註解裡的字誤判。
+  hits=$(grep -nE "$pattern" "${files[@]}" | grep -vE ':[0-9]+:\s*//' || true)
+  if [[ -n "$hits" ]]; then echo "sim 純度違規：$desc"; echo "$hits"; bad=1; fi
+}
+check "浮點型別" '\bfloat(32|64)\b'
+check "go 敘述" '(^|[;{]|\s)go\s+(func\b|[A-Za-z_][A-Za-z0-9_.]*\()'
+check "select" '(^|\s)select\s*\{'
+check "map 型別（禁止 map，也就不會走訪 map）" '\bmap\['
+((bad)) && exit 1
+echo "sim 純度：${#files[@]} 個檔案通過"

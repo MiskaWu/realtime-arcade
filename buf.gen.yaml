@@ -1,17 +1,15 @@
-# buf v2 產生設定草案。版本與來源見 docs/references.md §3。
-# 未查證：local 以陣列呼叫 `go tool protoc-gen-go`（references §6 第 6 項）、Python 遠端外掛（第 5 項）。
+# buf v2 產生設定。版本與來源見 docs/references.md §3。
 version: v2
 clean: true
 managed:
   enabled: true
   override:
-    # 模組路徑為草案（docs/backend.md §1），上 GitHub 後改為 repo 路徑
     - file_option: go_package_prefix
       value: memoryrush/gen/go
 inputs:
   - directory: proto
 plugins:
-  # Go：protoc-gen-go 以 go.mod 的 tool 指令釘選版本
+  # Go：protoc-gen-go 以主模組 go.mod 的 tool 指令釘選，與執行期 google.golang.org/protobuf 同版本
   - local: ["go", "tool", "protoc-gen-go"]
     out: gen/go
     opt: paths=source_relative
@@ -21,8 +19,8 @@ plugins:
     opt:
       - target=ts
       - import_extension=js
-  # Python：buf v2 文件示範的內建外掛
-  - protoc_builtin: python
+  # Python：BSR 遠端外掛（本機沒有 protoc）；版本對應 bots/python 的 protobuf 執行期
+  - remote: buf.build/protocolbuffers/python:v33.2
     out: bots/python/gen
-  - protoc_builtin: pyi
+  - remote: buf.build/protocolbuffers/pyi:v33.2
     out: bots/python/gen

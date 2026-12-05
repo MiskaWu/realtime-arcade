@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# 憲法第 9 條：設定檔裡釘選的版本必須等於 docs/references.md 登記的版本。
+# 每一列：references 的列名（表格第一欄開頭）｜取第幾個版本號｜實際版本的來源。
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+REF=${MR_REFERENCES:-docs/references.md}
+bad=0 n=0
+
+expected() { # $1 = 列名開頭，$2 = 第幾個版本號（1 起算）
+  local row
+  row=$(grep -F "| $1" "$REF" | head -n1 | cut -d'|' -f3)
+  grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' <<<"$row" | sed -n "${2}p"
+}
+gomod() { awk -v m="$2" '$1 == m && $2 ~ /^v/ { sub(/^v/, "", $2); print $2; exit }' "$1"; }
+npm_ver() { jq -r --arg p "$1" '(.dependencies[$p] // .devDependencies[$p] // "") | sub("^npm:[^@]+@"; "") | sub("^npm:@[^@]+@"; "")' web/package.json; }
+pyproj() { [[ -f bots/python/pyproject.toml ]] && grep -oE "\"$1==[0-9.]+" bots/python/pyproject.toml | sed -E 's/.*==//'; }
+
+check() { # $1 列名 $2 第幾個 $3 說明 $4 實際值
+  local want got=$4
+  want=$(expected "$1" "$2")
+  n=$((n + 1))
+  if [[ -z "$want" ]]; then echo "references.md 找不到「$1」的版本"; bad=1; return; fi
+  if [[ -z "$got" ]]; then
+    echo "略過  $3：設定檔還沒有（references $want）"; return
+  fi
+  if [[ "$want" != "$got" ]]; then echo "不一致  $3：設定檔 $got，references $want"; bad=1; fi
+}
+
+check "Go |" 1 "go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' go.mod)"
+check "Go |" 1 "tools/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/go.mod)"
+check "Go |" 1 "CI GO_VERSION" "$(grep -oE 'GO_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
+check "golangci-lint |" 1 "golangci-lint" "$(gomod tools/go.mod github.com/golangci/golangci-lint/v2)"
+check "sqlc |" 1 "sqlc" "$(gomod tools/go.mod github.com/sqlc-dev/sqlc)"
+check "goose" 1 "goose" "$(gomod tools/go.mod github.com/pressly/goose/v3)"
+check "gofumpt |" 1 "gofumpt" "$(gomod tools/go.mod mvdan.cc/gofumpt)"
+check "staticcheck" 1 "staticcheck" "$(gomod tools/go.mod honnef.co/go/tools)"
+check "govulncheck" 1 "govulncheck" "$(gomod tools/go.mod golang.org/x/vuln)"
+check "lefthook |" 1 "lefthook" "$(gomod tools/go.mod github.com/evilmartians/lefthook/v2)"
+check "buf CLI |" 1 "buf" "$(gomod tools/go.mod github.com/bufbuild/buf)"
+check "github.com/coder/websocket |" 1 "coder/websocket" "$(gomod go.mod github.com/coder/websocket)"
+check "github.com/jackc/pgx/v5 |" 1 "pgx" "$(gomod go.mod github.com/jackc/pgx/v5)"
+check "github.com/prometheus/client_golang |" 1 "client_golang" "$(gomod go.mod github.com/prometheus/client_golang)"
+check "google.golang.org/protobuf |" 1 "Go protobuf 執行期" "$(gomod go.mod google.golang.org/protobuf)"
+check "PostgreSQL |" 1 "postgres 映像" "$(grep -oE 'postgres:[0-9.]+' Makefile | head -n1 | cut -d: -f2)"
+check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' web/package.json)"
+check "Node.js |" 1 "CI NODE_VERSION" "$(grep -oE 'NODE_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
+check "actionlint |" 1 "actionlint" "$(gomod tools/actionlint/go.mod github.com/rhysd/actionlint)"
+check "Go |" 1 "tools/actionlint/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/actionlint/go.mod)"
+check "pnpm |" 1 "packageManager" "$(jq -r '.packageManager' web/package.json | sed -E 's/^pnpm@([0-9.]+).*/\1/')"
+check "TypeScript（原生版" 1 "typescript-native" "$(npm_ver typescript-native)"
+check "TypeScript（JS 版" 2 "typescript（6.x）" "$(npm_ver typescript)"
+check "typescript-eslint |" 1 "typescript-eslint" "$(npm_ver typescript-eslint)"
+check "ESLint |" 1 "eslint" "$(npm_ver eslint)"
+check "@eslint/js |" 1 "@eslint/js" "$(npm_ver @eslint/js)"
+check "@eslint-community/eslint-plugin-eslint-comments |" 1 "eslint-comments" "$(npm_ver @eslint-community/eslint-plugin-eslint-comments)"
+check "Prettier |" 1 "prettier" "$(npm_ver prettier)"
+check "Vite |" 1 "vite" "$(npm_ver vite)"
+check "PixiJS |" 1 "pixi.js" "$(npm_ver pixi.js)"
+check "@bufbuild/protobuf" 1 "@bufbuild/protobuf" "$(npm_ver @bufbuild/protobuf)"
+check "@bufbuild/protobuf" 1 "protoc-gen-es" "$(npm_ver @bufbuild/protoc-gen-es)"
+check "Vitest |" 1 "vitest" "$(npm_ver vitest)"
+check "@playwright/test |" 1 "@playwright/test" "$(npm_ver @playwright/test)"
+check "dependency-cruiser |" 1 "dependency-cruiser" "$(npm_ver dependency-cruiser)"
+check "fast-check |" 1 "fast-check" "$(npm_ver fast-check)"
+check "knip |" 1 "knip" "$(npm_ver knip)"
+check "@noble/hashes |" 1 "@noble/hashes" "$(npm_ver @noble/hashes)"
+check "Python bot：protobuf" 1 "Python protobuf" "$(pyproj protobuf)"
+check "Python bot：protobuf" 2 "Python websockets" "$(pyproj websockets)"
+check "ruff / pytest" 1 "ruff" "$(pyproj ruff)"
+check "ruff / pytest" 2 "pytest" "$(pyproj pytest)"
+
+# 第三方 action 一律釘完整 commit SHA，後面註明 tag（engineering-defaults）。
+unpinned=$(grep -nE '^\s*(- )?uses: ' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40} # v[0-9]')
+n=$((n + 1))
+if [[ -n "$unpinned" ]]; then echo "沒釘 SHA 的 action："; echo "$unpinned"; bad=1; fi
+
+((bad)) && exit 1
+echo "版本一致：檢查 $n 項"

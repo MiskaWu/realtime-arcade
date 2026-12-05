@@ -1,29 +1,30 @@
-# lefthook 2.x 草案（jobs 語法，見 docs/references.md §4）。執行點總覽見 docs/static-analysis.md §1。
+# lefthook 2.x（jobs 語法，見 docs/references.md §4）。執行點總覽見 docs/static-analysis.md §1。
+# 工具一律用 repo 鎖定的版本：Go 工具走 go tool -modfile=tools/go.mod，前端走 corepack pnpm。
 pre-commit:
   parallel: true
   jobs:
-    - name: gofumpt
+    - name: golangci-lint fmt
       glob: "*.go"
       exclude: ["gen/**"]
-      run: gofumpt -l -w {staged_files}
+      run: go tool -modfile=tools/go.mod golangci-lint fmt {staged_files}
       stage_fixed: true
     - name: golangci-lint (fast)
       glob: "*.go"
-      run: golangci-lint run --fast-only --new-from-rev=HEAD
+      run: go tool -modfile=tools/go.mod golangci-lint run --fast-only --new-from-rev=HEAD
     - name: prettier
       root: web/
       glob: "*.{ts,js,json,css,html}"
       exclude: ["src/gen/**"]
-      run: pnpm exec prettier --write {staged_files}
+      run: corepack pnpm exec prettier --write {staged_files}
       stage_fixed: true
     - name: eslint
       root: web/
       glob: "*.ts"
       exclude: ["src/gen/**"]
-      run: pnpm exec eslint --max-warnings 0 {staged_files}
+      run: corepack pnpm exec eslint --max-warnings 0 {staged_files}
     - name: buf format
       glob: "*.proto"
-      run: buf format -d --exit-code
+      run: go tool -modfile=tools/go.mod buf format -d --exit-code
     - name: no secrets
       run: scripts/check-no-secrets.sh {staged_files}
 

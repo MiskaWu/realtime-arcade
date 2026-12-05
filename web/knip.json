@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/app/test-hook.ts"],
+  "project": ["src/**/*.ts", "e2e/**/*.ts"],
+  "ignore": ["src/gen/**"],
+  "ignoreDependencies": ["@bufbuild/protoc-gen-es", "prettier"],
+  "ignoreExportsUsedInFile": { "interface": true, "type": true }
+}

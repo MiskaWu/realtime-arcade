@@ -6,7 +6,16 @@ import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'src/gen/**', 'coverage/**', 'playwright-report/**'] },
+  {
+    ignores: [
+      'dist/**',
+      'dist-test/**',
+      'src/gen/**',
+      'coverage/**',
+      'playwright-report/**',
+      'test-results/**',
+    ],
+  },
 
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
@@ -79,7 +88,7 @@ export default tseslint.config(
 
   // 測試檔放寬
   {
-    files: ['**/*.test.ts', 'tests/**/*.ts'],
+    files: ['**/*.test.ts', 'tests/**/*.ts', 'e2e/**/*.ts'],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
@@ -90,5 +99,14 @@ export default tseslint.config(
   {
     files: ['*.config.js', '*.config.ts'],
     ...tseslint.configs.disableTypeChecked,
+  },
+  {
+    files: ['*.cjs'],
+    ...tseslint.configs.disableTypeChecked,
+    languageOptions: {
+      ...tseslint.configs.disableTypeChecked.languageOptions,
+      sourceType: 'commonjs',
+      globals: { module: 'writable', require: 'readonly' },
+    },
   },
 );
