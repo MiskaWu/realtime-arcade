@@ -1,0 +1,89 @@
+// window.__MR_TEST__（netcode §12、frontend §11）：只在 VITE_TEST_HOOK=1 建置時由 main.ts 動態載入。
+// 讀取型成員一律回傳深拷貝的純 JSON，Playwright 改不到狀態。
+import { ANGLE_RANGE } from '../shared/rules';
+import { toHex } from '../state/prf';
+import { poolStats } from '../view/pool';
+import type { Game } from './game';
+import type { ErrorReporter } from './report';
+
+function json<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v)) as T;
+}
+
+export interface MrTestHook {
+  tick(): number;
+  stateHash(): string;
+  hashAt(tick: number): string | null;
+  publicState(): unknown;
+  desyncCount(): number;
+  clock(): { offsetMs: number; rttMs: number; renderDelayTicks: number };
+  fire(angle: number, bet: number): number;
+  result(): unknown;
+  roomId(): string;
+  seat(): number;
+  phase(): number;
+  renderTick(): number;
+  displayChips(): number;
+  predictions(): {
+    clientSeq: number;
+    bet: number;
+    status: string;
+    bulletId: number;
+    reason: number;
+  }[];
+  fireUnchecked(angle: number, bet: number): number;
+  reconnectCount(): number;
+  dropConnection(): void;
+  connStatus(): string;
+  aimRange(): [number, number];
+  verify(): { key: string; ok: boolean; summary: string }[];
+  errorCount(): number;
+  /** 物件池成長總次數（pool_grow_total，frontend §6）。 */
+  poolGrowTotal(): number;
+}
+
+declare global {
+  interface Window {
+    __MR_TEST__?: MrTestHook;
+  }
+}
+
+export function installTestHook(game: Game, reporter: ErrorReporter): void {
+  const hook: MrTestHook = {
+    tick: () => game.mirror.state.tick,
+    stateHash: () => game.mirror.hash(),
+    hashAt: (t) => game.hashes.at(t),
+    publicState: () => json(game.mirror.state),
+    desyncCount: () => game.mirror.desyncCount,
+    clock: () => ({
+      offsetMs: game.clockSync.offsetMs,
+      rttMs: game.clockSync.rttMs,
+      renderDelayTicks: game.delay.value(game.now()),
+    }),
+    fire: (angle, bet) => game.requestFire(angle, bet, false),
+    result: () => {
+      const r = game.result;
+      return r === null ? null : json({ ...r, seed: toHex(r.seed) });
+    },
+    roomId: () => game.roomId,
+    seat: () => game.seat,
+    phase: () => game.mirror.state.phase,
+    renderTick: () => game.renderTick,
+    displayChips: () => game.displayChips(),
+    predictions: () => json(game.predictor.history),
+    fireUnchecked: (angle, bet) => game.requestFire(angle, bet, true),
+    reconnectCount: () => game.connection()?.reconnectCount ?? 0,
+    dropConnection: () => {
+      game.connection()?.reconnectNow('測試：主動斷線');
+    },
+    connStatus: () => game.connStatus,
+    aimRange: () => {
+      const r = ANGLE_RANGE[game.seat] ?? [0, 0];
+      return [r[0], r[1]];
+    },
+    verify: () => json(game.lastVerify.map((i) => ({ key: i.key, ok: i.ok, summary: i.summary }))),
+    errorCount: () => reporter.count,
+    poolGrowTotal: () => poolStats.growTotal,
+  };
+  Object.defineProperty(window, '__MR_TEST__', { value: Object.freeze(hook), configurable: true });
+}

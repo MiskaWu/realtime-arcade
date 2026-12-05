@@ -1,0 +1,464 @@
+/* DOM 覆蓋層樣式。色票照 docs/art-direction.md §2；PixiJS 那一份在 view/palette.ts。 */
+:root {
+  --solder: #0f3b3f;
+  --solder-dark: #082427;
+  --panel: rgba(8, 36, 39, 0.85);
+  --copper: #c8763a;
+  --gold: #f2c14e;
+  --silk: #e9ede4;
+  --up: #ff4b55;
+  --down: #2fc98b;
+  --refurb: #b57bff;
+  --seat0: #4fc3f7;
+  --seat1: #f2c14e;
+  --seat2: #ff8a65;
+  --seat3: #aed581;
+  --font: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
+  --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--solder-dark);
+  color: var(--silk);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.6;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+}
+
+#stage canvas {
+  display: block;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#overlay .panel {
+  pointer-events: auto;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 2px solid var(--copper);
+  background: var(--solder);
+  cursor: pointer;
+}
+
+button:focus-visible,
+summary:focus-visible,
+input:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+button.primary {
+  background: var(--copper);
+  color: var(--solder-dark);
+  font-weight: 700;
+}
+
+/* ───────────── HUD ───────────── */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud button,
+.hud .commit {
+  pointer-events: auto;
+}
+
+.hud-top {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.countdown {
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.countdown.boss {
+  color: var(--up);
+}
+
+.countdown.boss.pulse {
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.phase-label {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.hud-corner {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  text-align: right;
+  font-size: 13px;
+  max-width: 44ch;
+}
+
+.commit {
+  display: inline-block;
+  font-family: var(--mono);
+  background: var(--panel);
+  border: 1px solid var(--copper);
+  border-radius: 6px;
+  min-height: 32px;
+  padding: 2px 8px;
+  font-size: 13px;
+}
+
+.commit-full {
+  margin-top: 4px;
+  padding: 8px;
+  background: var(--panel);
+  border-radius: 6px;
+  font-family: var(--mono);
+  word-break: break-all;
+  text-align: left;
+}
+
+.net {
+  margin-top: 4px;
+  opacity: 0.85;
+}
+
+.net .bad {
+  color: var(--up);
+}
+
+.status-banner {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--up);
+  border-radius: 8px;
+  padding: 6px 16px;
+}
+
+.market {
+  position: absolute;
+  left: 12px;
+  bottom: 120px;
+  display: flex;
+  gap: 12px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border: 1px solid var(--copper);
+  border-radius: 8px;
+  font-size: 18px;
+}
+
+.market .up {
+  color: var(--up);
+}
+
+.market .down {
+  color: var(--down);
+}
+
+.market .hot {
+  text-shadow: 0 0 8px currentColor;
+}
+
+.news {
+  position: absolute;
+  left: 50%;
+  bottom: 168px;
+  transform: translateX(-50%);
+  padding: 6px 20px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 20px;
+  white-space: nowrap;
+  animation: slide-in 300ms ease-out;
+}
+
+.news.up {
+  background: rgba(255, 75, 85, 0.9);
+  color: var(--solder-dark);
+}
+
+.news.down {
+  background: rgba(47, 201, 139, 0.9);
+  color: var(--solder-dark);
+}
+
+.hud-bottom-left {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  background: var(--panel);
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+
+.chips {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.score {
+  font-size: 15px;
+}
+
+.inventory {
+  display: flex;
+  gap: 10px;
+  font-size: 14px;
+}
+
+.inventory .cell.bump {
+  animation: bump 300ms ease-out;
+}
+
+.bets {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+}
+
+.bets button {
+  min-width: 56px;
+  min-height: 56px;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.bets button[aria-pressed='true'] {
+  background: var(--gold);
+  color: var(--solder-dark);
+  border-color: var(--silk);
+}
+
+.bets.shake {
+  animation: shake 200ms linear;
+}
+
+.debug {
+  position: absolute;
+  top: 8px;
+  left: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--panel);
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+/* ───────────── 面板（大廳、結算、驗牌） ───────────── */
+
+.panel {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(720px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+  background: var(--panel);
+  border: 2px solid var(--copper);
+  border-radius: 12px;
+  padding: 20px 24px;
+  backdrop-filter: blur(2px);
+}
+
+.panel h1,
+.panel h2 {
+  margin: 0 0 12px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.panel .row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.panel input {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 2px solid var(--copper);
+  background: var(--solder-dark);
+  color: var(--silk);
+}
+
+.panel .hint {
+  opacity: 0.8;
+  font-size: 14px;
+}
+
+.panel .error {
+  color: var(--up);
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 4px 8px;
+  text-align: right;
+  border-bottom: 1px solid rgba(233, 237, 228, 0.15);
+}
+
+th:nth-child(2),
+td:nth-child(2) {
+  text-align: left;
+}
+
+tr.me {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.verify-item {
+  margin: 8px 0;
+  border: 1px solid rgba(233, 237, 228, 0.2);
+  border-radius: 8px;
+  padding: 6px 12px;
+}
+
+.verify-item summary {
+  cursor: pointer;
+}
+
+.verify-item .mark {
+  font-weight: 800;
+  margin-right: 6px;
+}
+
+.verify-item[data-ok='true'] .mark {
+  color: var(--down);
+}
+
+.verify-item[data-ok='false'] .mark {
+  color: var(--up);
+}
+
+.verify-item pre {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.verify-item .scroll {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.verify-item td {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* 直式手機：請轉橫向，並暫停輸入（frontend §10） */
+.rotate-hint {
+  display: none;
+}
+
+@media (orientation: portrait) and (max-width: 900px) {
+  .rotate-hint {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    align-items: center;
+    justify-content: center;
+    background: var(--solder-dark);
+    font-size: 24px;
+    font-weight: 700;
+    z-index: 10;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes slide-in {
+  from {
+    transform: translate(40%, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes bump {
+  50% {
+    transform: scale(1.25);
+  }
+}
+
+@keyframes shake {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+  }
+}

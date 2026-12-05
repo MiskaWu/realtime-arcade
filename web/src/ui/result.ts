@@ -1,0 +1,150 @@
+// 結算面板與「我要驗牌」面板（art-direction §7、game-rules §12）。
+import type { RoundResultMsg } from '../shared/domain';
+import { formatInt, formatPrice } from '../shared/format';
+import { KINDS, NUM_KINDS } from '../shared/rules';
+import type { VerifyItem } from '../state/verify';
+import { el } from './dom';
+
+export interface ResultHandlers {
+  onAgain(): void;
+  onVerify(): void;
+}
+
+export class ResultPanel {
+  readonly root: HTMLElement;
+  private readonly body: HTMLElement;
+  private readonly verifyBtn: HTMLButtonElement;
+
+  constructor(parent: HTMLElement, handlers: ResultHandlers) {
+    const root = el('section', 'panel result');
+    this.root = root;
+    root.dataset['testid'] = 'result';
+    root.setAttribute('aria-labelledby', 'result-title');
+    const h = el('h2', '', '本局結算');
+    h.id = 'result-title';
+    this.body = el('div');
+    const row = el('div', 'row');
+    const again = el('button', 'primary', '再來一局');
+    again.type = 'button';
+    again.dataset['testid'] = 'again';
+    again.addEventListener('click', () => {
+      handlers.onAgain();
+    });
+    this.verifyBtn = el('button', '', '我要驗牌');
+    this.verifyBtn.type = 'button';
+    this.verifyBtn.dataset['testid'] = 'verify';
+    this.verifyBtn.addEventListener('click', () => {
+      handlers.onVerify();
+    });
+    row.append(again, this.verifyBtn);
+    root.append(h, this.body, row);
+    root.hidden = true;
+    parent.append(root);
+  }
+
+  show(r: RoundResultMsg, mySeat: number): void {
+    const table = el('table');
+    const head = el('tr');
+    for (const t of ['名次', '玩家', '籌碼', '庫存估值', '分數']) head.append(el('th', '', t));
+    table.append(head);
+    const rows = [...r.results].sort((a, b) => a.rank - b.rank);
+    for (const p of rows) {
+      const tr = el('tr', p.seat === mySeat ? 'me' : '');
+      tr.dataset['seat'] = String(p.seat);
+      const name = p.seat === mySeat ? '你' : p.displayName + (p.isBot ? ' [bot]' : '');
+      tr.append(
+        el('td', '', String(p.rank)),
+        el('td', '', `${String(p.seat + 1)}P ${name}`),
+        el('td', '', formatInt(p.chips)),
+        el('td', '', `+${formatInt(p.inventoryValue)}`),
+        el('td', '', formatInt(p.score)),
+      );
+      table.append(tr);
+    }
+    const prices: string[] = [];
+    for (let k = 0; k < NUM_KINDS; k++) {
+      prices.push(`${KINDS[k]?.short ?? '?'} ${formatPrice(r.finalPrices[k] ?? 0)}`);
+    }
+    this.body.replaceChildren(table, el('p', 'hint', `結算行情：${prices.join('  ')}`));
+    this.verifyBtn.disabled = false;
+    this.root.hidden = false;
+    this.verifyBtn.focus();
+  }
+
+  hide(): void {
+    this.root.hidden = true;
+  }
+}
+
+export class VerifyPanel {
+  readonly root: HTMLElement;
+  private readonly list: HTMLElement;
+  private readonly overall: HTMLElement;
+
+  constructor(parent: HTMLElement, onClose: () => void) {
+    const root = el('section', 'panel verify');
+    this.root = root;
+    root.dataset['testid'] = 'verify-panel';
+    root.setAttribute('aria-labelledby', 'verify-title');
+    const h = el('h2', '', '我要驗牌');
+    h.id = 'verify-title';
+    const intro = el(
+      'p',
+      'hint',
+      '這一局的隨機結果在開局前就已鎖定，你可以自己重算一遍：以下每一項都是用局終公開的種子在你的瀏覽器裡重算的。',
+    );
+    this.overall = el('p');
+    this.overall.dataset['testid'] = 'verify-overall';
+    this.list = el('div');
+    const honest = el(
+      'p',
+      'hint',
+      '誠實聲明：承諾－揭露能證明伺服器沒有在局中更換隨機性；它不能證明種子不是事先挑過的。把各玩家提供的 nonce 混入種子列為後續項目。',
+    );
+    const row = el('div', 'row');
+    const close = el('button', '', '返回結算');
+    close.type = 'button';
+    close.addEventListener('click', onClose);
+    row.append(close);
+    root.append(h, intro, this.overall, this.list, honest, row);
+    root.hidden = true;
+    parent.append(root);
+  }
+
+  show(items: readonly VerifyItem[]): void {
+    const nodes: HTMLElement[] = [];
+    for (const it of items) {
+      const d = el('details', 'verify-item');
+      d.dataset['verifyItem'] = it.key;
+      d.dataset['ok'] = String(it.ok);
+      const s = el('summary');
+      s.append(el('span', 'mark', it.ok ? '✔' : '✘'), el('b', '', it.title), ` — ${it.summary}`);
+      d.append(s);
+      if (it.details.length > 0) d.append(el('pre', '', it.details.join('\n')));
+      if (it.table.length > 0) {
+        const wrap = el('div', 'scroll');
+        const table = el('table');
+        it.table.forEach((row, i) => {
+          const tr = el('tr');
+          for (const cell of row) tr.append(el(i === 0 ? 'th' : 'td', '', cell));
+          table.append(tr);
+        });
+        wrap.append(table);
+        d.append(wrap);
+      }
+      nodes.push(d);
+    }
+    this.list.replaceChildren(...nodes);
+    const bad = items.filter((i) => !i.ok);
+    this.overall.textContent =
+      bad.length === 0
+        ? `全部 ${String(items.length)} 項吻合。`
+        : `${String(bad.length)} 項不符：${bad.map((i) => i.title).join('、')}（展開看是哪個 tick）。`;
+    this.overall.className = bad.length === 0 ? '' : 'error';
+    this.root.hidden = false;
+  }
+
+  hide(): void {
+    this.root.hidden = true;
+  }
+}

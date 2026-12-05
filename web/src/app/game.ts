@@ -1,0 +1,622 @@
+// 組裝（frontend §1、§4）：登入 → 配對 → 連線 → 主迴圈；把 net 的領域事件交給 state，再讓 view／ui 讀。
+import { ApiError, guestLogin, joinMatch, resolveWsUrl } from '../net/api';
+import type { FetchFn, GuestLogin, JoinMatch } from '../net/api';
+import { Connection } from '../net/connection';
+import type { ConnStatus, Scheduler, SocketFactory } from '../net/connection';
+import type {
+  FrameMsg,
+  RoundResultMsg,
+  ServerMsg,
+  SnapshotMsg,
+  WelcomeMsg,
+} from '../shared/domain';
+import {
+  ANGLE_RANGE,
+  BETS,
+  ErrorCode,
+  NUM_KINDS,
+  PRICE_ONE,
+  Phase,
+  ROUND_TICKS,
+  RULES_VERSION,
+  TICK_MS,
+  isPlayingPhase,
+} from '../shared/rules';
+import { ClockSync, RenderDelay } from '../state/clock';
+import { HashHistory } from '../state/hash';
+import { Mirror } from '../state/mirror';
+import type { MirrorState } from '../state/model';
+import { Predictor, SUSPICIOUS_TIMEOUTS } from '../state/predict';
+import { toHex } from '../state/prf';
+import { inventoryValue } from '../state/score';
+import { verifyRound } from '../state/verify';
+import type { VerifyItem } from '../state/verify';
+import { Hud, newHudModel } from '../ui/hud';
+import { Lobby } from '../ui/lobby';
+import { ResultPanel, VerifyPanel } from '../ui/result';
+import { GameView } from '../view/scene';
+import type { FrameInput } from '../view/scene';
+import type { TimeSource } from './clock';
+import { log } from './log';
+
+/** 配對 503 的最多重試次數（每次照 Retry-After，預設 1 秒）。 */
+const JOIN_RETRIES = 20;
+/** 結算面板在 renderTick 越過 1800 後多久出現（art-direction §7）。 */
+const RESULT_DELAY_MS = 500;
+/** 低階裝置判定：PLAYING 開始後 3 秒內平均 FPS < 45 → 解析度降到 1（frontend §10）。 */
+const LOWEND_WINDOW_MS = 3000;
+const LOWEND_FPS = 45;
+/** 方向鍵微調角度的步幅（1/4096 圈）。 */
+const KEY_AIM_STEP = 24;
+
+export interface GameDeps {
+  readonly clock: TimeSource;
+  readonly fetchFn: FetchFn;
+  readonly socketFactory: SocketFactory;
+  readonly sched: Scheduler;
+  readonly build: string;
+  readonly reducedMotion: boolean;
+  readonly showDebug: boolean;
+  /** 測試建置：每個 tick 記下雜湊供 hashAt() 查詢。 */
+  readonly recordHashes: boolean;
+}
+
+function defaultAim(seat: number): number {
+  const r = ANGLE_RANGE[seat] ?? [0, 0];
+  return Math.round((r[0] + r[1]) / 2);
+}
+
+export class Game {
+  readonly mirror = new Mirror();
+  readonly predictor = new Predictor();
+  readonly clockSync = new ClockSync();
+  readonly delay = new RenderDelay();
+  readonly hashes = new HashHistory(200);
+  view: GameView | null = null;
+  seat = 0;
+  roomId = '';
+  welcome: WelcomeMsg | null = null;
+  result: RoundResultMsg | null = null;
+  bet: number = BETS[0] ?? 1;
+  aimAngle = defaultAim(0);
+  renderTick = 0;
+  connStatus: ConnStatus = 'closed';
+  statusText = '';
+  lastVerify: readonly VerifyItem[] = [];
+
+  private conn: Connection | null = null;
+  private login: GuestLogin | null = null;
+  private name = '玩家';
+  private welcomeCount = 0;
+  private expectSnapshot = false;
+  private finalState: MirrorState | null = null;
+  private resultAt = 0;
+  private resultShown = false;
+  private lastPhase: number = Phase.Unspecified;
+  private lastFrameAt = 0;
+  private lowEndStart = 0;
+  private lowEndFrames = 0;
+  private lowEndDone = false;
+  private inRoom = false;
+  private readonly hudModel = newHudModel();
+  private readonly frame: FrameInput;
+  private readonly hud: Hud;
+  private readonly lobby: Lobby;
+  private readonly resultPanel: ResultPanel;
+  private readonly verifyPanel: VerifyPanel;
+
+  constructor(
+    overlay: HTMLElement,
+    private readonly deps: GameDeps,
+  ) {
+    this.frame = {
+      mirror: this.mirror,
+      predictor: this.predictor,
+      renderTick: 0,
+      now: 0,
+      dtMs: 0,
+      mySeat: 0,
+      aimAngle: this.aimAngle,
+      displayChips: 0,
+    };
+    this.hud = new Hud(
+      overlay,
+      {
+        onBet: (b) => {
+          this.setBet(b);
+        },
+      },
+      deps.showDebug,
+    );
+    this.lobby = new Lobby(overlay, {
+      onStart: (name) => {
+        void this.start(name);
+      },
+    });
+    this.resultPanel = new ResultPanel(overlay, {
+      onAgain: () => {
+        void this.again();
+      },
+      onVerify: () => {
+        this.runVerify();
+      },
+    });
+    this.verifyPanel = new VerifyPanel(overlay, () => {
+      this.verifyPanel.hide();
+      this.resultPanel.root.hidden = false;
+    });
+  }
+
+  /** 建立 PixiJS 場景並掛上主迴圈。 */
+  async init(stage: HTMLElement, resolution: number): Promise<void> {
+    const view = await GameView.create(
+      stage,
+      {
+        onAim: (a) => {
+          this.aimAngle = a;
+        },
+        onFire: (a) => {
+          this.aimAngle = a;
+          this.requestFire(a, this.bet, false);
+        },
+      },
+      { reducedMotion: this.deps.reducedMotion, resolution },
+    );
+    this.view = view;
+    view.app.ticker.add((t) => {
+      this.tick(t.deltaMS);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) view.onResume();
+    });
+    window.addEventListener('keydown', (e) => {
+      this.onKey(e);
+    });
+  }
+
+  showGallery(): void {
+    this.lobby.hide();
+    this.view?.showGallery();
+  }
+
+  // ───────────── 登入與配對 ─────────────
+
+  async start(name: string): Promise<void> {
+    this.name = name;
+    this.lobby.setBusy(true, '登入中…');
+    try {
+      this.login ??= await guestLogin(this.deps.fetchFn, name);
+      this.lobby.setBusy(true, '配對中…（最多等 3 秒湊人，不足由 bot 補位）');
+      const j = await this.join(this.login.accessToken);
+      this.enterRoom(j);
+    } catch (e: unknown) {
+      if (e instanceof ApiError && e.code === ErrorCode.Unauthenticated) this.login = null;
+      const msg = e instanceof Error ? e.message : String(e);
+      log.warn('配對失敗', msg);
+      this.lobby.setError(`無法開始：${msg}`);
+    }
+  }
+
+  private async join(token: string): Promise<JoinMatch> {
+    for (let i = 0; ; i++) {
+      try {
+        return await joinMatch(this.deps.fetchFn, token);
+      } catch (e: unknown) {
+        if (!(e instanceof ApiError) || e.status !== 503 || i >= JOIN_RETRIES) throw e;
+        const wait = Math.max(0.2, e.retryAfterSec ?? 1) * 1000;
+        this.lobby.setBusy(true, `伺服器忙碌，${String(Math.ceil(wait / 1000))} 秒後重試…`);
+        await new Promise<void>((resolve) => {
+          this.deps.sched.setTimeout(resolve, wait);
+        });
+      }
+    }
+  }
+
+  private async again(): Promise<void> {
+    this.leaveRoom();
+    this.resultPanel.hide();
+    this.verifyPanel.hide();
+    this.lobby.show();
+    await this.start(this.name);
+  }
+
+  private enterRoom(j: JoinMatch): void {
+    this.leaveRoom();
+    this.mirror.reset();
+    this.predictor.reset();
+    this.clockSync.reset();
+    this.delay.reset();
+    this.hashes.clear();
+    this.hud.reset();
+    this.view?.resetRound();
+    this.seat = j.seat;
+    this.roomId = j.roomId;
+    this.welcome = null;
+    this.result = null;
+    this.finalState = null;
+    this.resultAt = 0;
+    this.resultShown = false;
+    this.welcomeCount = 0;
+    this.expectSnapshot = false;
+    this.lastPhase = Phase.Unspecified;
+    this.renderTick = 0;
+    this.lowEndStart = 0;
+    this.lowEndFrames = 0;
+    this.aimAngle = defaultAim(j.seat);
+    this.view?.setSeat(j.seat);
+    this.lastVerify = [];
+    this.inRoom = true;
+    const conn = new Connection({
+      url: resolveWsUrl(j.wsUrl, location.href),
+      roomToken: j.roomToken,
+      clientBuild: this.deps.build,
+      factory: this.deps.socketFactory,
+      sched: this.deps.sched,
+      lastSeenTick: () => this.mirror.state.tick,
+      onMessage: (msg, at) => {
+        this.onMessage(msg, at);
+      },
+      onStatus: (s, detail) => {
+        this.onStatus(s, detail);
+      },
+    });
+    this.conn = conn;
+    this.lobby.hide();
+    this.hud.show();
+    conn.start();
+  }
+
+  private leaveRoom(): void {
+    this.inRoom = false;
+    if (this.conn !== null) {
+      this.conn.close();
+      this.conn = null;
+    }
+  }
+
+  // ───────────── 伺服器訊息 ─────────────
+
+  private onStatus(s: ConnStatus, detail: string): void {
+    this.connStatus = s;
+    switch (s) {
+      case 'open':
+      case 'connecting':
+        this.statusText = '';
+        return;
+      case 'reconnecting':
+        this.statusText = `重新連線中…（${detail}）`;
+        return;
+      case 'closed':
+        this.statusText = '';
+        return;
+      case 'failed':
+        this.statusText = detail;
+        log.warn('連線失敗', detail);
+        if (this.result === null) {
+          this.hud.hide();
+          this.lobby.show();
+          this.lobby.setError(detail);
+          this.inRoom = false;
+        }
+        return;
+    }
+  }
+
+  private onMessage(msg: ServerMsg, at: number): void {
+    switch (msg.type) {
+      case 'welcome':
+        this.onWelcome(msg.welcome);
+        return;
+      case 'snapshot':
+        this.onSnapshot(msg.snapshot, at);
+        return;
+      case 'frame':
+        this.onFrame(msg.frame, at);
+        return;
+      case 'fireRejected': {
+        const r = msg.rejected;
+        this.mirror.applyOwnReject(this.seat, r.clientSeq);
+        const p = this.predictor.reject(r.clientSeq, r.reason, at);
+        if (p !== null) this.view?.fizzle(p.angle);
+        this.hud.shakeBets();
+        return;
+      }
+      case 'pong': {
+        // 開局前（WAITING、COUNTDOWN）sim tick 固定 0，樣本沒有意義（netcode §4）
+        if (!isPlayingPhase(this.mirror.state.phase)) return;
+        const p = msg.pong;
+        this.clockSync.addSample(p.clientTimeMs, at, p.serverTick, p.tickElapsedMs);
+        return;
+      }
+      case 'roundResult':
+        this.result = msg.result;
+        this.finalState =
+          this.mirror.state.tick === ROUND_TICKS ? structuredClone(this.mirror.state) : null;
+        return;
+      case 'error':
+        log.warn('伺服器錯誤', msg.error.code, msg.error.message);
+        return;
+    }
+  }
+
+  private onWelcome(w: WelcomeMsg): void {
+    if (w.rulesVersion !== RULES_VERSION) {
+      this.statusText = `規則版本不符（伺服器 ${String(w.rulesVersion)}，本機 ${String(RULES_VERSION)}），請重新整理頁面`;
+      this.leaveRoom();
+      return;
+    }
+    this.welcome = w;
+    this.welcomeCount++;
+    if (w.seat !== this.seat) {
+      this.seat = w.seat;
+      this.view?.setSeat(w.seat);
+    }
+    this.roomId = w.roomId;
+    this.hud.setCommit(toHex(w.seedCommit));
+    this.expectSnapshot = true;
+    if (this.welcomeCount > 1) {
+      // 重連：時鐘同步重新起跳（netcode §9）；Ping 連發由 Connection 在連上時送出
+      this.clockSync.reset();
+    }
+  }
+
+  private onSnapshot(s: SnapshotMsg, at: number): void {
+    const me = s.players.find((p) => p.seat === this.seat);
+    const lastSeq = me?.lastClientSeq ?? 0;
+    if (this.expectSnapshot) {
+      // 連線或重連後的第一個快照：整個取代鏡像
+      this.expectSnapshot = false;
+      this.mirror.loadSnapshot(s);
+      this.predictor.onSnapshot(this.seat, lastSeq, s.bullets, at, this.welcomeCount > 1);
+    } else if (!this.mirror.reconcile(s)) {
+      const d = this.mirror.lastDesync;
+      log.warn('去同步', d?.tick, d?.local, d?.remote);
+      this.predictor.onSnapshot(this.seat, lastSeq, s.bullets, at, false);
+    }
+    if (this.deps.recordHashes) this.hashes.record(s.tick, this.mirror.hash());
+    this.onPhase();
+    this.conn?.setFrameWatchdog(isPlayingPhase(this.mirror.state.phase));
+  }
+
+  private onFrame(f: FrameMsg, at: number): void {
+    const cs = this.clockSync;
+    if (f.tick > 0) {
+      cs.onFrame(f.tick, at);
+      if (cs.hasEstimate) this.delay.onFrameLag(at + cs.offsetMs - f.tick * TICK_MS);
+    }
+    this.lastFrameAt = at;
+    this.mirror.applyFrame(f);
+    for (const ev of f.events) {
+      if (ev.type === 'bulletFired' && ev.seat === this.seat) {
+        this.predictor.bind(ev.clientSeq, ev.bulletId, ev.fireTick, at);
+      }
+    }
+    if (this.deps.recordHashes) this.hashes.record(f.tick, this.mirror.hash());
+    this.onPhase();
+  }
+
+  /** 階段切換：PLAYING 開始時 Ping 連發、啟用斷線判定；結算後停用。 */
+  private onPhase(): void {
+    const p = this.mirror.state.phase;
+    if (p === this.lastPhase) return;
+    const prev = this.lastPhase;
+    this.lastPhase = p;
+    if (p === Phase.Playing && !isPlayingPhase(prev)) {
+      this.clockSync.reset();
+      this.conn?.pingBurst();
+      this.conn?.setFrameWatchdog(true);
+    } else if (!isPlayingPhase(p)) {
+      this.conn?.setFrameWatchdog(false);
+    }
+  }
+
+  // ───────────── 開火 ─────────────
+
+  setBet(b: number): void {
+    if (BETS.includes(b)) this.bet = b;
+  }
+
+  /** 自己目前的權威籌碼。 */
+  chips(): number {
+    return this.mirror.state.seats[this.seat]?.chips ?? 0;
+  }
+
+  displayChips(): number {
+    return this.chips() - this.predictor.pendingBets();
+  }
+
+  /**
+   * UI 與測試鉤子共用的開火路徑（netcode §6）。回傳 client_seq；本地預檢不通過回傳 −RejectReason；
+   * 連線不在回傳 0。unchecked = true 只給測試用（故意觸發伺服器拒絕）。
+   */
+  requestFire(angle: number, bet: number, unchecked: boolean): number {
+    const now = this.deps.clock.now();
+    if (!unchecked) {
+      const r = this.predictor.precheck({
+        phase: this.mirror.state.phase,
+        seat: this.seat,
+        angle,
+        bet,
+        displayChips: this.displayChips(),
+        now,
+      });
+      if (r !== 0) return -r;
+    }
+    const conn = this.conn;
+    if (conn === null || !this.inRoom) return 0;
+    const d = this.delay.value(now);
+    const lEst = this.clockSync.rttMs / 2 + TICK_MS / 2 + d * TICK_MS;
+    const p = this.predictor.create(now, this.seat, angle, bet, this.renderTick, lEst);
+    const sent = conn.sendFire(p.clientSeq, angle, bet, this.clockSync.serverTick(now));
+    if (!sent) {
+      this.predictor.reject(p.clientSeq, 0, now);
+      return 0;
+    }
+    this.view?.localFire(now);
+    return p.clientSeq;
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement || !this.inRoom) return;
+    const r = ANGLE_RANGE[this.seat] ?? [0, 0];
+    // 座位 2、3 的世界旋轉 180°：畫面上的左右與角度增減方向相反
+    const dir = this.seat >= 2 ? -1 : 1;
+    switch (e.key) {
+      case 'ArrowLeft':
+        this.aimAngle = Math.max(r[0], Math.min(r[1], this.aimAngle - KEY_AIM_STEP * dir));
+        break;
+      case 'ArrowRight':
+        this.aimAngle = Math.max(r[0], Math.min(r[1], this.aimAngle + KEY_AIM_STEP * dir));
+        break;
+      case ' ':
+        this.requestFire(this.aimAngle, this.bet, false);
+        break;
+      case '1':
+      case '2':
+      case '3':
+        this.setBet(BETS[Number(e.key) - 1] ?? this.bet);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  }
+
+  // ───────────── 主迴圈 ─────────────
+
+  private tick(dtMs: number): void {
+    const view = this.view;
+    if (view === null) return;
+    const now = this.deps.clock.now();
+    if (!this.inRoom && this.result === null) {
+      view.idle(dtMs, now);
+      return;
+    }
+    const cs = this.clockSync;
+    cs.update();
+    this.delay.update(now, cs.rttMs);
+    const s = this.mirror.state;
+    if (isPlayingPhase(s.phase) || s.phase === Phase.Settling) {
+      if (cs.hasEstimate) {
+        const rt = cs.serverTick(now) - this.delay.value(now);
+        // 不畫到還沒收到的 tick 之後；也不倒退超過一個 tick（時鐘修正）
+        this.renderTick = Math.max(0, Math.min(rt, s.tick, ROUND_TICKS));
+      }
+    } else {
+      this.renderTick = s.tick;
+    }
+    const rt = this.renderTick;
+
+    const timedOut = this.predictor.update(now);
+    if (timedOut > 0) {
+      view.fizzle(this.aimAngle);
+      this.hud.shakeBets();
+      if (this.predictor.consecutiveTimeouts >= SUSPICIOUS_TIMEOUTS) {
+        this.predictor.consecutiveTimeouts = 0;
+        this.conn?.reconnectNow('連續沒有收到開火確認');
+      }
+    }
+    this.mirror.pruneDisplay(rt - 1);
+
+    const f = this.frame;
+    f.renderTick = rt;
+    f.now = now;
+    f.dtMs = dtMs;
+    f.mySeat = this.seat;
+    f.aimAngle = this.aimAngle;
+    f.displayChips = this.displayChips();
+    view.render(f);
+
+    this.updateHud(rt);
+    this.checkResult(rt, now);
+    this.checkLowEnd(dtMs, now);
+  }
+
+  private updateHud(rt: number): void {
+    const m = this.hudModel;
+    const s = this.mirror.state;
+    const log = this.mirror.log;
+    const t = Math.max(0, Math.min(ROUND_TICKS, Math.floor(rt)));
+    const tb = Math.max(0, t - 20);
+    const have = log.havePrice[t] === 1;
+    const haveB = log.havePrice[tb] === 1;
+    for (let k = 0; k < NUM_KINDS; k++) {
+      const p = have ? (log.prices[t * NUM_KINDS + k] ?? PRICE_ONE) : (s.prices[k] ?? PRICE_ONE);
+      m.prices[k] = p;
+      m.pricesBefore[k] = haveB ? (log.prices[tb * NUM_KINDS + k] ?? p) : p;
+    }
+    const me = s.seats[this.seat];
+    m.renderTick = rt;
+    m.phase = s.phase;
+    m.displayChips = this.displayChips();
+    for (let k = 0; k < NUM_KINDS; k++) m.inventory[k] = me?.inventory[k] ?? 0;
+    m.score = (me?.chips ?? 0) + inventoryValue(m.inventory, m.prices);
+    m.bet = this.bet;
+    m.rttMs = this.clockSync.rttMs;
+    m.desync = this.mirror.desyncCount;
+    m.news = this.mirror.lastNews;
+    m.status = this.statusText;
+    this.hud.update(m);
+  }
+
+  private checkResult(rt: number, now: number): void {
+    if (this.result === null || this.resultShown) return;
+    if (this.resultAt === 0) {
+      // 等渲染時間軸走到 1800（或 3 秒沒有新的 Frame）再開始計時
+      if (rt < ROUND_TICKS && now - this.lastFrameAt < 3000) return;
+      this.resultAt = now + RESULT_DELAY_MS;
+    }
+    if (now < this.resultAt) return;
+    this.resultShown = true;
+    this.inRoom = false;
+    this.resultPanel.show(this.result, this.seat);
+  }
+
+  private checkLowEnd(dtMs: number, now: number): void {
+    if (this.lowEndDone || !isPlayingPhase(this.mirror.state.phase)) return;
+    if (this.lowEndStart === 0) {
+      this.lowEndStart = now;
+      this.lowEndFrames = 0;
+      return;
+    }
+    this.lowEndFrames++;
+    const span = now - this.lowEndStart;
+    if (span < LOWEND_WINDOW_MS || dtMs <= 0) return;
+    this.lowEndDone = true;
+    const fps = (this.lowEndFrames * 1000) / span;
+    if (fps < LOWEND_FPS && (this.view?.app.renderer.resolution ?? 1) > 1) {
+      log.info(`平均 FPS ${fps.toFixed(1)} < ${String(LOWEND_FPS)}，解析度降到 1`);
+      this.view?.setResolution(1);
+    }
+  }
+
+  // ───────────── 驗牌 ─────────────
+
+  runVerify(): readonly VerifyItem[] {
+    const r = this.result;
+    const w = this.welcome;
+    if (r === null || w === null) return [];
+    const items = verifyRound({
+      seed: r.seed,
+      seedCommit: w.seedCommit,
+      mySeat: this.seat,
+      log: this.mirror.log,
+      result: r,
+      finalState: this.finalState,
+    });
+    this.lastVerify = items;
+    this.resultPanel.root.hidden = true;
+    this.verifyPanel.show(items);
+    return items;
+  }
+
+  // ───────────── 測試鉤子用 ─────────────
+
+  connection(): Connection | null {
+    return this.conn;
+  }
+
+  now(): number {
+    return this.deps.clock.now();
+  }
+}

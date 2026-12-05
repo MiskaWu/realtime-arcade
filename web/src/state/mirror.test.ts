@@ -1,0 +1,350 @@
+// 權威鏡像：事件套用語意、守恆、快照取代與去同步偵測。
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import raw from '../../../shared/testdata/hash_vectors.json';
+import type { FrameMsg, GameEvent, SnapshotMsg } from '../shared/domain';
+import { ANGLE_RANGE, Kind, Phase, TOTAL_CHIPS, kindSpec } from '../shared/rules';
+import { FxType } from './fx';
+import { escrowOf } from './model';
+import { Mirror } from './mirror';
+import { buildMarket } from './market';
+import { uniform } from './prf';
+import { spawnSchedule } from './spawn';
+
+interface HashVector {
+  state: {
+    tick: number;
+    phase: number;
+    seats: {
+      chips: number;
+      wagered: number;
+      paid_out: number;
+      inventory: number[];
+      last_client_seq: number;
+      next_fire_tick: number;
+      is_bot: boolean;
+    }[];
+    targets: [number, number, number, number][];
+    bullets: [number, number, number, number, number, number][];
+    prices: number[];
+    next_target_id: number;
+    next_bullet_id: number;
+  };
+  hash: string;
+}
+const vectors = raw as unknown as HashVector[];
+
+function snapshotOf(v: HashVector): SnapshotMsg {
+  const s = v.state;
+  return {
+    tick: s.tick,
+    phase: s.phase,
+    players: s.seats.map((p, seat) => ({
+      seat,
+      displayName: `p${String(seat)}`,
+      isBot: p.is_bot,
+      connected: true,
+      chips: p.chips,
+      wagered: p.wagered,
+      paidOut: p.paid_out,
+      inventory: p.inventory,
+      lastClientSeq: p.last_client_seq,
+      nextFireTick: p.next_fire_tick,
+    })),
+    targets: s.targets.map(([id, kind, pathId, spawnTick]) => ({ id, kind, pathId, spawnTick })),
+    bullets: s.bullets.map(([id, seat, bet, angle, fireTick, clientSeq]) => ({
+      id,
+      seat,
+      bet,
+      angle,
+      fireTick,
+      clientSeq,
+    })),
+    prices: s.prices,
+    nextTargetId: s.next_target_id,
+    nextBulletId: s.next_bullet_id,
+    stateHash: v.hash,
+  };
+}
+
+/** cmd/genvectors 的 splitmix 與 seedFor，用來重建向量的種子與輸入。 */
+class SplitMix {
+  constructor(private s: bigint) {}
+  next(): bigint {
+    const M = (1n << 64n) - 1n;
+    this.s = (this.s + 0x9e3779b97f4a7c15n) & M;
+    let z = this.s;
+    z = ((z ^ (z >> 30n)) * 0xbf58476d1ce4e5b9n) & M;
+    z = ((z ^ (z >> 27n)) * 0x94d049bb133111ebn) & M;
+    return z ^ (z >> 31n);
+  }
+  n(k: number): number {
+    return Number(uniform(this.next(), BigInt(k)));
+  }
+}
+
+function seedFor(i: number): Uint8Array {
+  const seed = new Uint8Array(32);
+  const view = new DataView(seed.buffer);
+  const r = new SplitMix(BigInt(i) * 0x9e37n);
+  for (let j = 0; j < 4; j++) view.setBigUint64(j * 8, r.next(), true);
+  return seed;
+}
+
+describe('鏡像 vs Go（雜湊向量 tick 0 → 1）', () => {
+  // 每局第一個 tick 沒有命中（子彈還在砲口、目標從場外進場），只靠開火、生成與行情就能重建 Go 的 Frame{tick=1}。
+  for (let i = 0; i < 3; i++) {
+    it(`第 ${String(i)} 局`, () => {
+      const startIdx = vectors.flatMap((v, k) => (v.state.tick === 0 ? [k] : []))[i] ?? -1;
+      const start = vectors[startIdx];
+      const next = vectors[startIdx + 1];
+      if (start === undefined || next === undefined) throw new Error('向量不足');
+      expect(next.state.tick).toBe(1);
+
+      const seed = seedFor(200 + i);
+      const r = new SplitMix(300n + BigInt(i));
+      const events: GameEvent[] = [];
+      let bulletId = start.state.next_bullet_id;
+      for (let seat = 0; seat < 4; seat++) {
+        if (r.n(100) < 30) {
+          const [lo, hi] = ANGLE_RANGE[seat] ?? [0, 0];
+          const angle = lo + r.n(hi - lo + 1);
+          const bet = [1, 2, 5][r.n(3)] ?? 1;
+          events.push({
+            type: 'bulletFired',
+            bulletId: bulletId++,
+            seat,
+            clientSeq: 1,
+            angle,
+            bet,
+            fireTick: 0,
+          });
+        }
+      }
+      for (const s of spawnSchedule(seed).filter((x) => x.tick === 0)) {
+        events.push({
+          type: 'spawned',
+          targetId: s.targetId,
+          kind: s.kind,
+          pathId: s.pathId,
+          spawnTick: 0,
+        });
+      }
+      const curve = buildMarket(seed);
+      const prices = Array.from(curve.prices.subarray(5, 10));
+
+      const m = new Mirror();
+      m.loadSnapshot(snapshotOf(start));
+      expect(m.hash()).toBe(start.hash);
+      m.applyFrame({ tick: 1, events, prices });
+      expect(m.hash()).toBe(next.hash);
+      expect(m.reconcile(snapshotOf(next))).toBe(true);
+      expect(m.desyncCount).toBe(0);
+    });
+  }
+});
+
+function frame(
+  tick: number,
+  events: GameEvent[],
+  prices = [10000, 10000, 10000, 10000, 10000],
+): FrameMsg {
+  return { tick, events, prices };
+}
+
+function fired(
+  bulletId: number,
+  seat: number,
+  bet: number,
+  fireTick: number,
+  clientSeq = bulletId,
+): GameEvent {
+  return { type: 'bulletFired', bulletId, seat, clientSeq, angle: 3000, bet, fireTick };
+}
+
+function spawned(targetId: number, kind: number, spawnTick: number): GameEvent {
+  return { type: 'spawned', targetId, kind, pathId: 0, spawnTick };
+}
+
+function hit(
+  bulletId: number,
+  targetId: number,
+  killed: boolean,
+  payout: number,
+  fake = false,
+): GameEvent {
+  return { type: 'hit', bulletId, targetId, x: 256 * 100, y: 256 * 200, killed, payout, fake };
+}
+
+function playing(): Mirror {
+  const m = new Mirror();
+  m.applyFrame(frame(0, [{ type: 'phaseChanged', phase: Phase.Playing }]));
+  return m;
+}
+
+function conserved(m: Mirror): number {
+  let sum = escrowOf(m.state);
+  for (const s of m.state.seats) sum += s.chips + s.wagered - s.paidOut;
+  return sum;
+}
+
+describe('事件套用', () => {
+  it('開火扣押注、記冷卻與 client_seq；擊殺派彩並入庫', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 0, 5, 0, 7), spawned(1, Kind.SSD, 0)]));
+    const seat = m.state.seats[0];
+    expect(seat?.chips).toBe(995);
+    expect(seat?.nextFireTick).toBe(4);
+    expect(seat?.lastClientSeq).toBe(7);
+    m.applyFrame(frame(2, [hit(1, 1, true, 50)]));
+    expect(seat?.chips).toBe(1045);
+    expect(seat?.wagered).toBe(5);
+    expect(seat?.paidOut).toBe(50);
+    expect(seat?.inventory).toEqual([0, 0, 5, 0, 0]);
+    expect(m.state.targets).toHaveLength(0);
+    expect(m.state.bullets).toHaveLength(0);
+    expect(conserved(m)).toBe(TOTAL_CHIPS);
+  });
+
+  it('假貨擊殺：目標消失、不派彩、不入庫', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 1, 2, 0), spawned(1, Kind.Refurb, 0)]));
+    m.applyFrame(frame(2, [hit(1, 1, true, 0, true)]));
+    const seat = m.state.seats[1];
+    expect(seat?.chips).toBe(998);
+    expect(seat?.wagered).toBe(2);
+    expect(seat?.inventory).toEqual([0, 0, 0, 0, 0]);
+    expect(m.state.targets).toHaveLength(0);
+  });
+
+  it('未擊殺：押注歸莊、目標留下', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 2, 1, 0), spawned(1, Kind.GPUBoss, 0)]));
+    m.applyFrame(frame(2, [hit(1, 1, false, 0)]));
+    expect(m.state.seats[2]?.chips).toBe(999);
+    expect(m.state.targets).toHaveLength(1);
+  });
+
+  it('逾時退還押注', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 3, 5, 0)]));
+    m.applyFrame(frame(160, [{ type: 'bulletExpired', bulletId: 1 }]));
+    expect(m.state.seats[3]?.chips).toBe(1000);
+    expect(m.state.seats[3]?.wagered).toBe(0);
+  });
+
+  it('目標年齡達路徑時長時靜默移除', () => {
+    const m = playing();
+    const d = kindSpec(Kind.SSD).pathTicks;
+    m.applyFrame(frame(1, [spawned(1, Kind.SSD, 0)]));
+    for (let t = 2; t < d; t++) m.applyFrame(frame(t, []));
+    expect(m.state.targets).toHaveLength(1);
+    m.applyFrame(frame(d, []));
+    expect(m.state.targets).toHaveLength(0);
+  });
+
+  it('自己被拒仍推進 last_client_seq', () => {
+    const m = playing();
+    m.applyOwnReject(0, 3);
+    expect(m.state.seats[0]?.lastClientSeq).toBe(3);
+    m.applyOwnReject(0, 2);
+    expect(m.state.seats[0]?.lastClientSeq).toBe(3);
+  });
+
+  it('PlayerPresence 不影響雜湊', () => {
+    const m = playing();
+    const before = m.hash();
+    m.applyFrame(frame(0, [{ type: 'playerPresence', seat: 1, connected: false, isBot: true }]));
+    expect(m.state.seats[1]?.connected).toBe(false);
+    expect(m.hash()).toBe(before);
+  });
+
+  it('舊的 Frame 被丟棄並計數', () => {
+    const m = playing();
+    m.applyFrame(frame(1, []));
+    m.applyFrame(frame(2, []));
+    m.applyFrame(frame(1, [fired(1, 0, 5, 0)]));
+    expect(m.state.bullets).toHaveLength(0);
+    expect(m.staleFrames).toBe(1);
+  });
+});
+
+describe('顯示時間軸', () => {
+  it('被擊殺的目標保留到事件 tick − 0.5，並排入特效', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 0, 1, 0), spawned(1, Kind.MemoryCard, 0)]));
+    m.applyFrame(frame(2, [hit(1, 1, true, 2)]));
+    expect(m.displayTargets[0]?.despawnTick).toBe(1.5);
+    expect(m.displayBullets[0]?.despawnTick).toBe(1.5);
+    const fx = m.fx.get(m.fx.next - 1);
+    expect(fx?.type).toBe(FxType.Kill);
+    expect(fx?.tick).toBe(1.5);
+    expect(fx?.x).toBe(100);
+    m.pruneDisplay(1.4);
+    expect(m.displayTargets).toHaveLength(1);
+    m.pruneDisplay(1.5);
+    expect(m.displayTargets).toHaveLength(0);
+    expect(m.displayBullets).toHaveLength(0);
+  });
+});
+
+describe('快照', () => {
+  it('雜湊一致時不取代；不一致時計數並整個取代', () => {
+    const v = vectors[1];
+    if (v === undefined) throw new Error('向量不足');
+    const m = new Mirror();
+    m.loadSnapshot(snapshotOf(v));
+    expect(m.reconcile(snapshotOf(v))).toBe(true);
+    m.state.seats[0] = { ...(m.state.seats[0] ?? m.state.seats[1]!), chips: 1 };
+    expect(m.reconcile(snapshotOf(v))).toBe(false);
+    expect(m.desyncCount).toBe(1);
+    expect(m.lastDesync?.remote).toBe(v.hash);
+    expect(m.hash()).toBe(v.hash);
+  });
+});
+
+describe('守恆性質', () => {
+  it('任意合法事件序列下 Σchips + escrow + house = 4000 且 chips ≥ 0', () => {
+    const op = fc.record({
+      kind: fc.constantFrom('fire', 'hit', 'expire'),
+      seat: fc.integer({ min: 0, max: 3 }),
+      bet: fc.constantFrom(1, 2, 5),
+      target: fc.integer({ min: 1, max: 5 }),
+      killed: fc.boolean(),
+      fake: fc.boolean(),
+    });
+    fc.assert(
+      fc.property(fc.array(op, { maxLength: 200 }), (ops) => {
+        const m = playing();
+        let tick = 1;
+        let nextBullet = 1;
+        let nextTarget = 1;
+        for (const o of ops) {
+          const events: GameEvent[] = [];
+          const bullets = m.state.bullets;
+          if (o.kind === 'fire' && (m.state.seats[o.seat]?.chips ?? 0) >= o.bet) {
+            events.push(fired(nextBullet++, o.seat, o.bet, tick - 1));
+          } else if (o.kind === 'hit' && bullets.length > 0) {
+            const b = bullets[0];
+            if (b === undefined) continue;
+            const tid = nextTarget++;
+            events.push(spawned(tid, o.target, tick - 1));
+            const spec = kindSpec(o.target);
+            const fake = o.target === Kind.Refurb && o.fake;
+            events.push(
+              hit(b.id, tid, o.killed, o.killed && !fake ? b.bet * spec.multiplier : 0, fake),
+            );
+          } else if (o.kind === 'expire' && bullets.length > 0) {
+            const b = bullets[bullets.length - 1];
+            if (b !== undefined) events.push({ type: 'bulletExpired', bulletId: b.id });
+          }
+          m.applyFrame(frame(tick++, events));
+          expect(conserved(m)).toBe(TOTAL_CHIPS);
+          for (const s of m.state.seats) expect(s.chips).toBeGreaterThanOrEqual(0);
+        }
+        expect(m.inconsistencies).toBe(0);
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
