@@ -1,0 +1,102 @@
+# EXPLAIN (ANALYZE, BUFFERS)：每日排行榜、重播讀取、一局落庫
+# commit 6a33d5f6df74-dirty；2026-12-05 03:55 CST；18.7 (Debian 18.7-1.pgdg13+5)（podman，預設設定）
+# 規模：30 天 × 4000 局／天 = 120000 局、480000 筆座位、20000 位玩家；查詢日 2026-12-04
+# 查詢文字與 db/queries/store.sql 相同（PREPARE 模擬 sqlc 的參數化查詢）
+
+## DailyLeaderboard（limit 20）
+                                                                                 QUERY PLAN                                                                                  
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=12899.29..12899.34 rows=20 width=34) (actual time=49.616..55.924 rows=20.00 loops=1)
+   Buffers: shared hit=5990
+   ->  Sort  (cost=12899.29..12918.81 rows=7809 width=34) (actual time=49.614..55.919 rows=20.00 loops=1)
+         Sort Key: (max(mp.score)) DESC, mp.player_id
+         Sort Method: top-N heapsort  Memory: 27kB
+         Buffers: shared hit=5990
+         ->  HashAggregate  (cost=12593.88..12691.49 rows=7809 width=34) (actual time=45.604..54.018 rows=7991.00 loops=1)
+               Group Key: mp.player_id, p.name
+               Batches: 1  Memory Usage: 1049kB
+               Buffers: shared hit=5984
+               ->  Gather  (cost=4027.15..12515.79 rows=7809 width=30) (actual time=19.931..46.866 rows=8000.00 loops=1)
+                     Workers Planned: 2
+                     Workers Launched: 2
+                     Buffers: shared hit=5984
+                     ->  Hash Join  (cost=3027.15..10734.89 rows=3254 width=30) (actual time=16.259..38.650 rows=2666.67 loops=3)
+                           Hash Cond: (mp.player_id = p.id)
+                           Buffers: shared hit=5984
+                           ->  Parallel Hash Join  (cost=2429.15..10128.35 rows=3254 width=24) (actual time=10.762..32.041 rows=2666.67 loops=3)
+                                 Hash Cond: (mp.match_id = m.id)
+                                 Buffers: shared hit=5540
+                                 ->  Parallel Seq Scan on match_players mp  (cost=0.00..7438.00 rows=99500 width=40) (actual time=0.018..21.680 rows=80000.00 loops=3)
+                                       Filter: (player_id IS NOT NULL)
+                                       Rows Removed by Filter: 80000
+                                       Buffers: shared hit=5438
+                                 ->  Parallel Hash  (cost=2400.30..2400.30 rows=2308 width=16) (actual time=0.452..0.453 rows=1333.33 loops=3)
+                                       Buckets: 4096  Batches: 1  Memory Usage: 224kB
+                                       Buffers: shared hit=102
+                                       ->  Parallel Bitmap Heap Scan on matches m  (cost=138.83..2400.30 rows=2308 width=16) (actual time=0.309..0.745 rows=4000.00 loops=1)
+                                             Recheck Cond: (day = '2026-12-04'::date)
+                                             Heap Blocks: exact=73
+                                             Buffers: shared hit=102
+                                             ->  Bitmap Index Scan on matches_day_idx  (cost=0.00..137.85 rows=3924 width=0) (actual time=0.286..0.286 rows=4000.00 loops=1)
+                                                   Index Cond: (day = '2026-12-04'::date)
+                                                   Index Searches: 1
+                                                   Buffers: shared hit=29
+                           ->  Hash  (cost=348.00..348.00 rows=20000 width=22) (actual time=5.261..5.262 rows=20000.00 loops=3)
+                                 Buckets: 32768  Batches: 1  Memory Usage: 1320kB
+                                 Buffers: shared hit=444
+                                 ->  Seq Scan on players p  (cost=0.00..348.00 rows=20000 width=22) (actual time=0.022..1.956 rows=20000.00 loops=3)
+                                       Buffers: shared hit=444
+ Planning:
+   Buffers: shared hit=253 read=1
+ Planning Time: 1.381 ms
+ Execution Time: 56.549 ms
+(44 rows)
+
+
+## GetReplay
+                                                        QUERY PLAN                                                         
+---------------------------------------------------------------------------------------------------------------------------
+ Index Scan using replays_pkey on replays  (cost=0.28..8.30 rows=1 width=153) (actual time=0.020..0.021 rows=1.00 loops=1)
+   Index Cond: (match_id = '965f9584-8119-c89e-42dc-d7932142690e'::uuid)
+   Index Searches: 1
+   Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=56
+ Planning Time: 0.235 ms
+ Execution Time: 0.029 ms
+(8 rows)
+
+
+## SaveMatch（一局：matches 1 筆、match_players 4 筆、replays 1 筆，單一交易；量完回滾）
+                                            QUERY PLAN                                            
+--------------------------------------------------------------------------------------------------
+ Insert on matches  (cost=0.00..0.02 rows=0 width=0) (actual time=0.256..0.256 rows=0.00 loops=1)
+   Buffers: shared hit=20
+   ->  Result  (cost=0.00..0.02 rows=1 width=112) (actual time=0.002..0.002 rows=1.00 loops=1)
+ Planning Time: 0.322 ms
+ Execution Time: 0.268 ms
+(5 rows)
+
+                                                   QUERY PLAN                                                    
+-----------------------------------------------------------------------------------------------------------------
+ Insert on match_players  (cost=0.00..0.05 rows=0 width=0) (actual time=0.089..0.090 rows=0.00 loops=1)
+   Buffers: shared hit=32
+   ->  Values Scan on "*VALUES*"  (cost=0.00..0.05 rows=4 width=66) (actual time=0.002..0.005 rows=4.00 loops=1)
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.068 ms
+ Trigger for constraint match_players_match_id_fkey: time=0.247 calls=4
+ Trigger for constraint match_players_player_id_fkey: time=0.094 calls=4
+ Execution Time: 0.440 ms
+(9 rows)
+
+                                            QUERY PLAN                                            
+--------------------------------------------------------------------------------------------------
+ Insert on replays  (cost=0.00..0.01 rows=0 width=0) (actual time=0.277..0.278 rows=0.00 loops=1)
+   Buffers: shared hit=6 dirtied=1 written=1
+   ->  Result  (cost=0.00..0.01 rows=1 width=80) (actual time=0.000..0.001 rows=1.00 loops=1)
+ Planning Time: 0.049 ms
+ Trigger for constraint replays_match_id_fkey: time=0.092 calls=1
+ Execution Time: 0.376 ms
+(6 rows)
+
