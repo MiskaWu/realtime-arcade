@@ -1,0 +1,54 @@
+// Package store 是持久層：記憶體版（本機與測試）與 PostgreSQL 版（pgx + sqlc）提供同一組方法（backend.md §5）。
+package store
+
+import (
+	"errors"
+	"time"
+)
+
+// 錯誤。
+var (
+	ErrNotFound  = errors.New("not found")
+	ErrDuplicate = errors.New("duplicate")
+)
+
+// Taipei 是排行榜「每日」的時區。台灣沒有日光節約，用固定時區就不依賴系統的 tzdata。
+var Taipei = time.FixedZone("Asia/Taipei", 8*60*60)
+
+// Player 是訪客玩家。
+type Player struct {
+	ID, Name string
+}
+
+// MatchPlayer 是一個座位的局終結果；bot 的 PlayerID 為空。
+type MatchPlayer struct {
+	Seat                           uint8
+	PlayerID                       string
+	Score, Chips, Wagered, PaidOut uint64
+}
+
+// Match 是一局要落庫的內容。Replay 與 Result 是已編碼的 protobuf；Replay 為 nil 表示重播被背壓丟棄。
+type Match struct {
+	ID                 string
+	RulesVersion       int
+	Seed, Commit       [32]byte
+	FinalHash          uint64
+	StartedAt, EndedAt time.Time
+	Players            [4]MatchPlayer
+	Replay, Result     []byte
+}
+
+// LeaderRow 是排行榜一列。
+type LeaderRow struct {
+	PlayerID, Name string
+	BestScore      uint64
+	MatchesPlayed  uint32
+}
+
+// Replay 是重播檔與局終結果（皆為 protobuf 位元組）。
+type Replay struct {
+	Log, Result []byte
+}
+
+// Day 回傳某時刻在台北時區的日期（YYYY-MM-DD）。
+func Day(t time.Time) string { return t.In(Taipei).Format(time.DateOnly) }

@@ -1,0 +1,303 @@
+// Package app 把各模組組裝成一個可執行的伺服器，並負責優雅關機（backend.md §8）。
+// cmd/server 只讀設定與訊號；L3 測試直接用這個套件在進程內起整個伺服器。
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/pprof"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"google.golang.org/protobuf/proto"
+
+	"memoryrush/internal/api"
+	"memoryrush/internal/clock"
+	"memoryrush/internal/config"
+	"memoryrush/internal/ids"
+	"memoryrush/internal/match"
+	"memoryrush/internal/room"
+	"memoryrush/internal/sim/prf"
+	"memoryrush/internal/sim/rules"
+	"memoryrush/internal/store"
+	"memoryrush/internal/token"
+)
+
+// persistDrain 是關機時等落庫佇列排空的上限（backend.md §8 第 3 步）；等房間打完時會從總期限裡先留下這一段。
+const persistDrain = 10 * time.Second
+
+// Store 是 app 需要的持久層（Memory 或 Postgres）。
+type Store interface {
+	api.Store
+	store.Saver
+	Close()
+}
+
+// App 是組裝好的伺服器。
+type App struct {
+	cfg      config.Config
+	logger   *slog.Logger
+	clock    clock.Clock
+	Registry *prometheus.Registry
+	store    Store
+	writer   *store.Writer
+	Hub      *room.Hub
+	match    *match.Manager
+	api      *api.Server
+	webRoot  *os.Root // 前端目錄；nil 表示不提供靜態檔
+	public   *http.Server
+	admin    *http.Server
+
+	killRooms             context.CancelFunc // 強制結束所有房間（只在關機逾時或排空完成後）
+	matchDone, writerDone chan struct{}
+	shutdownOnce          sync.Once
+	shutdownErr           error
+}
+
+// Option 調整組裝（測試用）。
+type Option func(*App)
+
+// WithStore 指定持久層，忽略 cfg.DatabaseURL。
+func WithStore(s Store) Option { return func(a *App) { a.store = s } }
+
+// New 組裝伺服器；資料庫連不上時回錯誤。
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string, opts ...Option) (*App, error) {
+	a := &App{cfg: cfg, logger: logger, clock: clk, Registry: prometheus.NewRegistry()}
+	for _, o := range opts {
+		o(a)
+	}
+	a.Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	// 前端目錄以 os.Root 開：「..」與指到目錄外的符號連結都打不開。開不了就啟動失敗，不默默回 404。
+	// 在連資料庫之前開，失敗時沒有東西要收。
+	var web fs.FS
+	if cfg.WebDir != "" {
+		root, err := os.OpenRoot(cfg.WebDir)
+		if err != nil {
+			return nil, fmt.Errorf("開啟前端目錄: %w", err)
+		}
+		a.webRoot, web = root, root.FS()
+	}
+	switch {
+	case a.store != nil:
+	case cfg.DatabaseURL == "":
+		a.store = store.NewMemory()
+	default:
+		pg, err := store.OpenPostgres(ctx, cfg.DatabaseURL)
+		if err != nil {
+			a.closeWebRoot()
+			return nil, fmt.Errorf("open store: %w", err)
+		}
+		a.store = pg
+	}
+	signer := token.New(cfg.JWTSecret)
+	roomMetrics := room.NewMetrics(a.Registry)
+	a.writer = store.NewWriter(a.store, clk, logger, a.Registry)
+	a.Hub = room.NewHub(signer, clk, roomMetrics, logger, cfg.AllowedOrigins)
+	a.match = match.New(match.Config{
+		Wait: cfg.MatchWait, HelloWait: cfg.HelloWait, MaxRooms: cfg.MaxRooms, Clock: clk, Rooms: a.Hub,
+		Persister: persister{w: a.writer, logger: logger}, RoomMetrics: roomMetrics, Logger: logger, ServerBuild: build,
+		NewID: ids.UUID, NewSeed: func() prf.Seed { return ids.Seed32() }, NewBotSeed: ids.Uint64,
+	}, a.Registry)
+	var hash api.HashLookup
+	if cfg.TestMode {
+		hash = func(ctx context.Context, roomID string, tick uint32) (uint64, bool) {
+			r, ok := a.Hub.Get(roomID)
+			if !ok {
+				return 0, false
+			}
+			return r.HashAt(ctx, tick)
+		}
+	}
+	a.api = api.New(api.Config{
+		Signer: signer, Matcher: a.match, Store: a.store, WS: http.HandlerFunc(a.Hub.ServeWS), Hash: hash,
+		Web: web, GuestCap: cfg.GuestPerMin, Clock: clk, Logger: logger,
+	})
+	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	a.admin = &http.Server{Handler: a.adminHandler(), ReadHeaderTimeout: 5 * time.Second}
+	return a, nil
+}
+
+func (a *App) adminHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(a.Registry, promhttp.HandlerOpts{}))
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+	return mux
+}
+
+// Handler 是公開埠的路由。
+func (a *App) Handler() http.Handler { return a.public.Handler }
+
+// AdminHandler 是管理埠的路由（/metrics、/debug/pprof）。
+func (a *App) AdminHandler() http.Handler { return a.admin.Handler }
+
+// Start 啟動背景工作（配對、落庫）。之後必須呼叫 Shutdown。
+func (a *App) Start(ctx context.Context) {
+	// 房間的生命週期只在強制關機時結束；收到訊號只是開始排空。
+	roomsCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
+	a.killRooms = kill
+	a.matchDone, a.writerDone = make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(a.matchDone)
+		a.match.Run(roomsCtx)
+	}()
+	go func() {
+		defer close(a.writerDone)
+		a.writer.Run(roomsCtx)
+	}()
+}
+
+// Serve 在兩個 listener 上服務，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
+func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
+	a.Start(ctx)
+	errc := make(chan error, 2)
+	go func() { errc <- serve(a.public, public) }()
+	go func() { errc <- serve(a.admin, admin) }()
+	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
+
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-errc:
+		a.logger.ErrorContext(ctx, "listener 結束，開始關機", "err", serveErr)
+	}
+	// 第 1–4 步共用一個總期限（backend.md §8 第 5 步）。
+	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
+	defer cancel()
+	err := a.Shutdown(total)
+	// 4. 關 HTTP 與連線池；期限到了就強制關。
+	err = errors.Join(serveErr, err, closeHTTP(total, a.public), closeHTTP(total, a.admin))
+	a.Close()
+	a.logger.InfoContext(ctx, "關機完成")
+	return err
+}
+
+func closeHTTP(ctx context.Context, s *http.Server) error {
+	if err := s.Shutdown(ctx); err != nil {
+		return errors.Join(fmt.Errorf("http shutdown: %w", err), s.Close())
+	}
+	return nil
+}
+
+func serve(s *http.Server, ln net.Listener) error {
+	if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
+	}
+	return nil
+}
+
+// Shutdown 執行 backend.md §8 的第 1–3 步：停止配對、等房間打完（逾時強制關）、排空落庫佇列。
+// 公開埠在這段期間保持開著，讓斷線玩家能重連回進行中的房間。重複呼叫回傳第一次的結果。
+// 全部步驟共用 MR_SHUTDOWN_TIMEOUT 這一個總期限（ctx 若有更早的期限就用 ctx 的）。
+func (a *App) Shutdown(ctx context.Context) error {
+	a.shutdownOnce.Do(func() { a.shutdownErr = a.shutdown(ctx) })
+	return a.shutdownErr
+}
+
+func (a *App) shutdown(ctx context.Context) error {
+	total, cancel := context.WithTimeout(ctx, a.cfg.ShutdownTimeout)
+	defer cancel()
+	a.api.Drain()
+	a.match.Drain()
+	var errs []error
+	// 配對確認不再開房之後才開始等房間，新房間的登錄不會和等待競爭。
+	select {
+	case <-a.match.Drained():
+	case <-total.Done():
+		errs = append(errs, fmt.Errorf("match drain: %w", total.Err()))
+	}
+	a.logger.InfoContext(ctx, "開始排空", "rooms", a.Hub.Count())
+
+	// 2. 等房間打完；總期限裡先留下排空落庫的時間。
+	end, _ := total.Deadline()
+	rooms, cancelRooms := context.WithDeadline(total, end.Add(-persistDrain))
+	defer cancelRooms()
+	if err := a.Hub.Wait(rooms); err != nil {
+		a.logger.ErrorContext(ctx, "關機期限內房間未打完，強制關閉", "rooms", a.Hub.Count())
+		a.killRooms() // 房間對剩餘連線送 SHUTTING_DOWN 並以 1001 關線
+		errs = append(errs, fmt.Errorf("rooms: %w", err))
+		if werr := a.Hub.Wait(total); werr != nil {
+			errs = append(errs, fmt.Errorf("rooms after kill: %w", werr))
+		}
+	}
+
+	// 3. 排空落庫佇列：最多 persistDrain，也不超過總期限。
+	a.writer.Close()
+	drain, cancelDrain := context.WithTimeout(total, persistDrain)
+	defer cancelDrain()
+	if err := a.writer.Wait(drain); err != nil {
+		a.logger.ErrorContext(ctx, "落庫佇列未在期限內排空", "unpersisted", a.writer.Pending())
+		errs = append(errs, err)
+	}
+	a.killRooms()
+	select {
+	case <-a.matchDone:
+	case <-total.Done():
+		errs = append(errs, fmt.Errorf("match manager: %w", total.Err()))
+	}
+	return errors.Join(errs...)
+}
+
+// Close 關閉連線池與前端目錄；在 HTTP 伺服器關閉之後呼叫。
+func (a *App) Close() {
+	a.store.Close()
+	a.closeWebRoot()
+}
+
+func (a *App) closeWebRoot() {
+	if a.webRoot != nil {
+		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
+	}
+}
+
+// persister 把房間的局終結果轉成 store.Match 交給落庫器（room 不 import store）。
+type persister struct {
+	w      *store.Writer
+	logger *slog.Logger
+}
+
+// Enqueue 由房間在 actor 裡呼叫，沒有請求範圍的 ctx；編碼失敗的日誌用背景 ctx。
+func (p persister) Enqueue(o *room.Outcome) bool {
+	return p.w.Enqueue(p.record(context.Background(), o))
+}
+
+func (p persister) SaveNow(ctx context.Context, o *room.Outcome) error {
+	if err := p.w.SaveNow(ctx, p.record(ctx, o)); err != nil {
+		return fmt.Errorf("persist outcome: %w", err)
+	}
+	return nil
+}
+
+func (p persister) record(ctx context.Context, o *room.Outcome) *store.Match {
+	rec := &store.Match{
+		ID: o.MatchID, RulesVersion: rules.RulesVersion, Seed: o.Seed, Commit: o.Commit, FinalHash: o.FinalHash,
+		StartedAt: o.StartedAt, EndedAt: o.EndedAt,
+	}
+	for i, r := range o.Results {
+		rec.Players[i] = store.MatchPlayer{
+			Seat: r.Seat, PlayerID: o.Seats[r.Seat].PlayerID, Score: r.Score, Chips: r.Chips, Wagered: r.Wagered, PaidOut: r.PaidOut,
+		}
+	}
+	if o.Replay != nil {
+		log, err1 := proto.Marshal(o.Replay)
+		res, err2 := proto.Marshal(o.Result)
+		if err := errors.Join(err1, err2); err != nil {
+			p.logger.ErrorContext(ctx, "編碼重播失敗，只存結果", "match_id", o.MatchID, "err", err)
+		} else {
+			rec.Replay, rec.Result = log, res
+		}
+	}
+	return rec
+}
