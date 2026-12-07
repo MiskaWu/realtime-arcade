@@ -9,6 +9,8 @@ GO        ?= go
 GOTOOL    := $(GO) tool -modfile=tools/go.mod
 # actionlint 的 YAML 依賴與 tools/go.mod 其他工具衝突（編不過），獨立一個模組鎖版本。
 ACTIONLINT := $(GO) tool -modfile=tools/actionlint/go.mod actionlint
+# gitleaks 同理獨立一個模組，升級不牽動其他工具（docs/references.md §4）。
+GITLEAKS  := $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 PNPM      ?= corepack pnpm
 UV        ?= uv
 PODMAN    ?= podman
@@ -67,12 +69,17 @@ sqlc: ## 產生資料庫查詢碼
 gen-check: proto sqlc ## 產生碼漂移檢查
 	git diff --exit-code -- gen/ $(GAME_DIR)/internal/gen/ $(WEB)/src/gen/ $(PY_BOT)/gen/
 
-proto-check: ## buf lint / format / breaking
+# buf breaking 的基準（憲法第 4 條）：一律是 origin/main，不是本地 main。CI 的 checkout 沒有本地 main，
+# 舊寫法找不到就略過，等於 CI 從來沒比過。CI 上找不到 origin/main 直接失敗；本機沒有就提示先 git fetch。
+PROTO_BASE ?= refs/remotes/origin/main
+proto-check: ## buf lint / format / breaking（基準 origin/main）
 	$(GOTOOL) buf lint
 	$(GOTOOL) buf format -d --exit-code
-	@if git rev-parse --verify -q main >/dev/null && git cat-file -e main:proto 2>/dev/null; then \
-	  $(GOTOOL) buf breaking --against '.git#branch=main'; \
-	else echo "main 上還沒有 proto，略過 buf breaking"; fi
+	@if ! git rev-parse --verify -q $(PROTO_BASE) >/dev/null; then \
+	  if [ "$${CI:-}" = true ]; then echo "找不到 $(PROTO_BASE)，buf breaking 無法比對（checkout 要 fetch-depth: 0）"; exit 1; fi; \
+	  echo "本機沒有 $(PROTO_BASE)，略過 buf breaking；先 git fetch origin"; \
+	elif ! git cat-file -e $(PROTO_BASE):proto 2>/dev/null; then echo "$(PROTO_BASE) 上還沒有 proto，略過 buf breaking"; \
+	else $(GOTOOL) buf breaking --against '.git#ref=$(PROTO_BASE)'; fi
 
 ##@ 格式與靜態檢查（L0）
 # Go 的格式化走 golangci-lint fmt，套用 .golangci.yml 的 gofumpt（含 extra 規則）與 gci，各處結果一致。
@@ -126,6 +133,21 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 	scripts/check-metrics-table.sh
 	scripts/check-doc-tests.sh
 
+check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式
+	scripts/check-game-conformance.sh
+	scripts/check-no-cashout.sh
+	scripts/check-decisions.sh
+
+check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用長效金鑰
+	scripts/check-public-patterns.sh
+	scripts/check-workflow-secrets.sh
+
+check-secrets-history: ## 憲法第 15 條：gitleaks 掃全部 git 歷史（設定 .gitleaks.toml）
+	$(GITLEAKS) git --log-opts="--all" --redact --no-banner --exit-code 1 -c .gitleaks.toml .
+
+check-selftest: ## 治理檢查腳本的自我測試（每支都有一定過與一定不過的資料）
+	scripts/selftest.sh
+
 web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過預算
 	$(PNPM) -C $(WEB) build
 	scripts/check-dist.sh $(WEB)/dist
@@ -135,7 +157,7 @@ web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過�
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts web-build-check ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history check-selftest web-build-check ## 全部靜態檢查
 
 verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...

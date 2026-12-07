@@ -19,17 +19,18 @@ fake_make() { # $1 = 目錄名，$2 = 結束碼；假的 make 會印一行看起
 }
 report() { PATH="$tmp/$1:$PATH" "$dir/verify-report.sh" L0; }
 pr_body() { # 交接文件 05 規定的六個段落，「## 證據」段落放 $1
-  printf '## 做了什麼\n\n改了一些東西。\n\n## 驗收條件\n\n- A1：通過\n\n## 證據\n\n%s\n\n## 本次裁決\n\n無\n\n## 請協調線處理\n\n無\n\n## 已知限制\n\n無\n' "$1"
+  printf '## 做了什麼\n\n改了一些東西。\n\n## 驗收條件\n\n- [x] [A1 必要檢查全綠](docs/acceptance/A1.md)：通過\n\n## 證據\n\n%s\n\n## 本次裁決\n\n無\n\n## 請協調線處理\n\n無\n\n## 已知限制\n\n無\n' "$1"
 }
 expect() { # $1 = pass|fail，$2 = 情況說明，$3 = PR 本文
   n=$((n + 1))
   local out rc
-  out=$(PR_BODY="$3" "$dir/check-pr-evidence.sh" 2>&1)
+  out=$(CHECK_ROOT="$tmp/root" PR_BODY="$3" "$dir/check-pr-evidence.sh" 2>&1)
   rc=$?
   if [[ $1 == pass ]] && ((rc != 0)); then echo "失敗：$2 應該通過，卻被擋下：$out"; fail=1; fi
   if [[ $1 == fail ]] && ((rc == 0)); then echo "失敗：$2 應該被擋下，卻通過：$out"; fail=1; fi
 }
 
+mkdir -p "$tmp/root/docs/acceptance" && touch "$tmp/root/docs/acceptance/A1.md" || exit 1 # 驗收條件連到的檔要存在
 fake_make ok 0
 fake_make bad 1
 ok=$(report ok)

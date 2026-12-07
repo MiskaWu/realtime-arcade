@@ -1,6 +1,6 @@
 # 版本與來源總表
 
-> 查證日：2026-12-05（台灣）。本檔是全專案「版本號與外部事實」的唯一來源；其他文件只連到這裡，不重抄版本號。
+> 查證日：2026-12-05（台灣）；§4、§5 標「2026-12-08」的列為 G0 治理線補查。本檔是全專案「版本號與外部事實」的唯一來源；其他文件只連到這裡，不重抄版本號。
 > 升級任何工具時先改本檔，再改設定檔（見 [CONSTITUTION.md](../CONSTITUTION.md) 第 9 條）。
 
 查證方式代號：
@@ -110,6 +110,10 @@
 | actions/upload-artifact | v7.0.2（`cf430e030ddbb5b0abf93d22962f4752f3646cd9`） | D | <https://github.com/actions/upload-artifact/releases> |
 | pnpm/action-setup | v6.1.1（`73e46992e05b19abd31f2f3c20e0e7370d762115`）；`package_json_file` 指向根目錄的 `package.json`（`packageManager` 在那裡） | D | <https://github.com/pnpm/action-setup/releases> |
 | astral-sh/setup-uv | v10.4.2（`36300bab3f61b84e19f32b6bd26b7897f3c7e951`）；`working-directory` 讀 `games/memory-rush/bots/python` 的 `.python-version` | D | <https://github.com/astral-sh/setup-uv/releases> |
+| actions/download-artifact | v8.0.2（`9000827ccba6bdab643e8b6fd33ac0654aef8333`，lightweight tag）；`path` 底下每個產物一個子目錄 | D（2026-12-08） | <https://github.com/actions/download-artifact/releases> |
+| anthropics/claude-code-action | v1.0.296（`d305b0f28abc435c6c13fb5a49abec683fbfc74f`；annotated tag 物件 `74da8f1782ddf3949a4eb4625ff24645878bae2d` 解到這個 commit；移動 tag `v1` 當時指向同一個 commit）；只用官方 action，不用任何分支或包裝 | D（2026-12-08，`gh api repos/anthropics/claude-code-action/git/ref/tags/v1.0.296` 與 `git/tags/<物件>`） | <https://github.com/anthropics/claude-code-action/releases> |
+| gitleaks | 8.30.1（tag commit `83d9cd684c87d95d656c1458ef04895a7f1cbd8e`）；模組 `github.com/zricethezav/gitleaks/v8`，獨立模組 `tools/gitleaks/go.mod`（`go tool` 實跑 2026-12-08）；專案說明已功能完備，之後只做安全修補 | D + R（2026-12-08） | <https://github.com/gitleaks/gitleaks/releases>；設定 `[extend] useDefault = true` 與 `[[allowlists]]`：<https://github.com/gitleaks/gitleaks#configuration> |
+| buf breaking 的基準 | `--against '.git#ref=refs/remotes/origin/main'`：2026-12-08 實測，暫改一個欄位編號後結束碼 100 並指出被刪的欄位；舊寫法 `branch=main` 在 CI 的 checkout 找不到本地 main 而整段略過 | R（實跑） | <https://buf.build/docs/reference/inputs/#git> |
 | actionlint | 1.7.12 | D + R | <https://github.com/rhysd/actionlint/releases>；獨立模組 `tools/actionlint/go.mod`（放進 `tools/go.mod` 會因 YAML 依賴衝突編不過，2026-12-05 實測） |
 | golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |
@@ -134,6 +138,10 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 | 模型與思考等級 | 別名 `fable`→Fable 5.2、`opus`→Opus 5.5、`sonnet`→Sonnet 5.5、`haiku`→Haiku 5.5；訂閱方案預設模型 Opus 5.5，沒有任何方案預設 Fable；Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 的預設等級都是 `medium`；等級 `low/medium/high/xhigh/max`；使用者設定檔的頂層 `effortLevel` 對這幾個模型無效（專案設定檔有效），`max` 不能寫進設定且只在當前 session 有效；官方說明 `medium` 適合範圍清楚的日常功能、`high` 適合驗證重要或邊界多的工作（例如修既有程式的 bug）、`max` 收益遞減；Fable 依方案可能改扣用量點數（usage credits），`/model` 選單會標「Requires usage credits」；被安全分類器標記的請求（多為資安、生物）會自動改用其他模型。2026-12-05 重新查證 | <https://code.claude.com/docs/en/model-config> |
 | 子代理的模型 | frontmatter `model` 接受 `sonnet`／`opus`／`haiku`／`fable`／完整 ID／`inherit`；`effort` 覆寫 session 等級；不認得的欄位會被**靜默忽略**；決定順序：呼叫時傳入的 `model` → 定義檔 `model` → `CLAUDE_CODE_SUBAGENT_MODEL` → 主對話模型；子代理與 `context: fork` 的 skill 都不帶主對話歷史。2026-12-05 查證；同日實測：主對話寫下暗號後以 `/asset-review`（`context: fork`）詢問，分叉的代理回報看不到暗號，上下文只有系統提示、各層 CLAUDE.md 與規則、技能內容 | <https://code.claude.com/docs/en/sub-agents> |
 | 模型單價（API） | 每百萬 token 輸入／輸出（美元）：Fable 5.2 8／40、Opus 5.5 4／20、Sonnet 5.5 2／10、Haiku 5.5 0.10／0.50（Haiku 提示超過 100K token 另計 0.50／2.50）。訂閱方案額度的扣法沒有公開比例。Opus 5.5 的 API 也有安全分類器（資安、生物等類別）。查證方式 D：經 Claude Code 內建 claude-api 技能的價目快取（快取日 2026-11-03），未直接開價目頁 | <https://platform.claude.com/docs/en/about-claude/pricing> |
+| 權限規則語法（2026-12-08 補查） | `*` 可出現在樣式中間，且可吃到空格與斜線（`Bash(pnpm -C games/*/web typecheck)` 合法但範圍比字面寬）；尾端 ` *` 與 `*` 的差別：`Bash(ls *)` 不比對 `lsof`、`Bash(ls*)` 會；舊寫法 `:*` 只在樣式尾端才認得；Read／Edit 用 gitignore 語法，`/path` 相對設定檔所在的專案根、`//path` 才是檔案系統絕對路徑；複合指令（`&&`、`;`、`\|` 等）要每個子指令都被 allow 才放行，deny／ask 任一子指令命中就套用；`bash -c '…'`、`/bin/rm` 這類包裝擋不住，deny 不是安全邊界（真正的防線是 `main` 規則集）。由此推得：handoff 03 草案的 `Bash(gh api * statuses*)` 要求 `statuses` 前面有空格，擋不到常見的 `gh api repos/…/statuses/…`，`.claude/settings.json` 因此寫成 `Bash(gh api *statuses*)`（`check-runs`、`labels`、`pending_deployments` 同理）【推論，依上面的比對規則】 | <https://code.claude.com/docs/en/permissions> |
+| CLI 旗標（2026-12-08 補查） | `--effort low\|medium\|high\|xhigh\|max`（不寫回設定）；`--model` 接受別名 `fable`、`opus`、`sonnet`、`haiku` 或完整 ID（例如 `claude-opus-5-5`）；`--json-schema`、`--max-turns` 只在 print 模式；`--allowedTools`、`--disallowedTools`（裸工具名直接移除該工具）、`--permission-mode`、`--append-system-prompt-file`、`--agent` 都存在 | <https://code.claude.com/docs/en/cli-reference> |
+| 審查 workflow：claude-code-action（2026-12-08 查證） | 訂閱憑證輸入 `claude_code_oauth_token`（本機 `claude setup-token` 產生，綁執行者的訂閱）；預設 GitHub App 驗證要 `id-token: write`；給 `prompt` 就是自動化模式；`claude_args` 原樣傳給 CLI；預設權限模式是 auto，要把 `--allowedTools` 當嚴格清單得帶 `--permission-mode default`；`--json-schema` 的結果放在輸出 `structured_output`（單一 JSON 字串）；`allow_fork_prs` 預設 false；`pull_request` 事件下會把 `.claude/`、`CLAUDE.md`、`AGENTS.md` 從基準分支還原；`pull_request_target` 時官方要求不得把不可信的 ref checkout 到工作目錄根，PR 的檔案另放 `path: pr-head` 再 `--add-dir pr-head` | <https://code.claude.com/docs/en/github-actions>、<https://github.com/anthropics/claude-code-action/blob/main/docs/security.md>、`action.yml`（v1.0.296） |
+| GitHub：pull_request_target 與部署審核（2026-12-08 查證） | `pull_request_target` 在基準分支的情境執行、可讀秘密，不得 checkout 並執行 PR 的程式；**公開 repo 自 2026-12-02 起預設封鎖 `pull_request_target`**，要建立明確允許它的 Actions 事件政策才會跑（設定頁位置與 API 欄位未查到）；fork 來的 `pull_request` 拿不到秘密；規則集的必要檢查可帶 `integration_id` 指定來源；環境的必要審核者可設「禁止自己核准」，核准端點是 `POST /repos/{owner}/{repo}/actions/runs/{run_id}/pending_deployments` | <https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target>、<https://docs.github.com/en/actions/reference/security/secure-use>、<https://docs.github.com/en/rest/repos/rules>、<https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments>、<https://docs.github.com/en/rest/actions/workflow-runs> |
 | 獨立審查 | 內建 `/code-review` 以未看過對話的新 subagent 審 diff；審查提示要寫「skip style」，否則審查者一定會找出東西 | <https://code.claude.com/docs/en/best-practices> |
 
 ## 6. 未查證事項（X）
@@ -143,5 +151,7 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 - 第 3 項：**golangci-lint v2 的 `standard` 預設集合內容**：官方 linters 頁未明列；`.golangci.yml` 已把預期的五個（errcheck、govet、ineffassign、staticcheck、unused）顯式列入 `enable`，不依賴預設。
 - 第 8 項：**字型授權**：俐方體 11 號、Noto Sans TC 的授權條款以記憶為準（皆為 SIL OFL），下載時再確認。
 - 第 9 項：**模型速度**：單價已查證（見 §5「模型單價」），速度沒有公開數字，以實際體感為準。
-- 第 10 項：**目標公司營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
+- 第 10 項：**這類產品的營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
 - 第 11 項：**2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。
+- 第 12 項：**用 `GITHUB_TOKEN` 推的 tag 不會再觸發其他 workflow**：以記憶為準，2026-12-08 未重新查證；上架 workflow（`.github/workflows/release.yml`）依此把正式部署放在同一個 workflow 內。B 線接部署前先查證。
+- 第 13 項：**GitHub Actions 這個來源的 `integration_id` 數值**：建立規則集時把 `review-passed` 的來源限定為 GitHub Actions 要用，文件沒寫數值，建立時從既有檢查的 API 回應讀，不憑記憶填。
