@@ -1,7 +1,7 @@
 # 給程式代理的工作守則
 
 適用於任何 AI 程式代理。Claude Code 專屬的部分在 [CLAUDE.md](CLAUDE.md)。
-不可違反的原則在 [CONSTITUTION.md](CONSTITUTION.md)；本檔是慣例與指令，遇到不適用的情況可以判斷，但要在回報中說明。
+不可違反的原則在 [CONSTITUTION.md](CONSTITUTION.md)，每款遊戲另有 `games/<id>/RULES.md`；本檔是慣例與指令，遇到不適用的情況可以判斷，但要在回報中說明。
 目錄與平台抽取規則見 [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md)。
 目前狀態與待辦見 [docs/handoff.md](docs/handoff.md)，接手先讀。
 
@@ -15,7 +15,7 @@ make setup           # 安裝工具鏈與依賴（版本見 docs/references.md�
 make proto           # buf lint + 產生 Go/TS/Python 程式碼
 make fmt             # 格式化全部
 make verify-fast     # L0 快速子集 + 受影響套件的單元測試（< 60 秒，收工前必跑）
-make verify-l0       # 全部靜態檢查
+make verify-l0       # 全部靜態檢查（含治理檢查：conformance、金鑰與樣式掃描、檢查腳本的自我測試）
 make verify-l1       # sim 單元與性質測試（-race）
 make verify-l2       # 黃金重播
 make verify-l3       # 進程內整合
@@ -31,8 +31,9 @@ make dev             # 本機啟動 postgres + server + web
 ```text
 proto/memoryrush/v1/          搶記憶體協定（套件名與目錄不變）
 gen/go/                       全部 proto 的 Go 產生碼（勿手改）
-platform/                     刻意留空，只有 README；抽取規則見 ADR-0001
+platform/                     多款遊戲共用的模組（清單見 ADR-0003，P 線撰寫中；合併前只有 README）
 games/memory-rush/
+  RULES.md                    本遊戲的規章：憲法條文對應、數值、不變量，每條指向測試
   docs/                       spec/{game-rules,netcode,protocol}.md、art-direction.md、roadmap.md
   cmd/                        server、bot、replay、gentables、genvectors（進入點，不放邏輯）
   internal/                   本遊戲所有可 import 的 Go：
@@ -43,17 +44,59 @@ games/memory-rush/
   bots/python/                Python bot（gen/ 為產生碼）
   db/migrations/              goose 遷移（sqlc.yaml 在 games/memory-rush/）
   testdata/golden/            黃金重播
-  perf/                       results/（提交）、profiles/（忽略）、explain/
-scripts/                      repo 層腳本（遊戲專屬的路徑先寫死 memory-rush）
-docs/                         全 repo 共用的文件；adr/ 放架構決策
+  perf/                       results/（只收租用雲端機器的量測）、profiles/（忽略）、explain/
+games/slots/                  老虎機（C 線建立）
+release/                      上架清單 manifest.json（B 線建立；變更合併後觸發上架 workflow）
+deploy/                       部署包（B 線建立）
+art/                          美術素材；requests/ 放待生成的素材需求
+scripts/                      repo 層腳本；conformance-pending.tsv 是第 14 條的待補清單
+docs/                         全 repo 共用的文件；adr/ 架構決策、decisions/ 裁決紀錄、acceptance/ 驗收條件
+.github/                      workflows/{ci,review,release}.yml、review/ 審查範本、pull_request_template.md
 ```
 
 ## Monorepo 規則
 
 - 一個 session 只動一款遊戲，或只動 `platform/`。
-- ADR-0001 的抽取條件成立前，`platform/` 不放程式。
+- `platform/` 放 ADR-0003 列出的模組；新遊戲必須使用它們，不得複製。
 - 不得跨遊戲 import；`platform/` 不得依賴任何遊戲（憲法第 13 條）。
-- 新增一款遊戲 = `games/<id>/` + `proto/<協定套件>/v1/`（識別字不加分隔，例如 `memoryrush`）+ README 一章 + 在憲法與 depguard `games-isolation` 補上該遊戲的強制手段。
+- 新增一款遊戲 = `make new-game`（F0 線建立）產生骨架 + `games/<id>/RULES.md` 規章 + 企劃書 + 設計產物 + 通過 `scripts/check-game-conformance.sh`。
+
+## 設計取向
+
+| 情境 | 做法 | 不要 |
+|---|---|---|
+| 遊戲階段、連線狀態、下注回合 | 狀態機；轉移寫成表格；每個狀態一個處理者 | 散落各處的 `if phase == …` |
+| 老虎機機制、賠付計算、bot 行為 | 策略介面加註冊表；新增機制是加一個實作 | 在引擎裡加 `switch title` |
+| 玩家動作與結果 | 動作是指令，結果是事件；狀態只由事件推進；可重播 | 直接改狀態再補廣播 |
+| 儲存、時鐘、亂數、對外呼叫 | 介面定義在使用端，實作注入（連接埠與轉接器）；介面小；契約測試鎖行為 | 業務邏輯直接呼叫資料庫 |
+| 數值、賠付表、輪帶、網路門檻 | 資料檔加結構驗證 | 寫成程式分支 |
+| 錯誤 | 哨兵錯誤加包裝；對映到錯誤碼的表 | 比字串 |
+| 前端 | 單向資料流；狀態層不碰 DOM；元件吃符記 | 元件裡寫死顏色與尺寸 |
+| Python | 型別標註、dataclass、純函式為主 | 動態屬性與全域狀態 |
+
+新增一種情況時，先問能不能加一筆資料或一個策略；需要改到三處以上的分支就該重構成資料或策略。門檻數值見 [docs/static-analysis.md](docs/static-analysis.md)，由 lint 強制。
+
+## 先設計再實作
+
+UI 的 PR 之前要有企劃書、Design 產物與已核准的風格，流程見 `docs/ui-design.md`（UX 線建立）。
+
+## 自主決策
+
+遇到原本要等擁有者的問題或決定，不停工。先看規格、憲法、驗收條件與 [docs/decisions/](docs/decisions/) 有沒有答案；沒有就啟動全新情境的裁決代理（`judge`），依憲法、七個主張、驗收條件與期限做決定，把紀錄存進 `docs/decisions/` 並列在 PR 的「本次裁決」欄，然後繼續。
+
+只有六類事情停下來問擁有者：花費超過上限（單次演練 10 美元、每月 80 美元）、刪除或銷毀非臨時的資料與基礎設施、涉及真實金錢、資安漏洞或秘密外洩、強制推送與改寫歷史、aws-infra 的變更。
+
+上架、美術風格、追加的修憲、重寫既有黃金重播是「排隊」：代理先做到能做的地方，留給擁有者按，自己繼續做別的。違反憲法的做法永遠不是選項。
+
+## 分支與合併
+
+- PR 以 `main` 為目標；獨立審查通過（`review-passed`）且必要檢查全綠後可自動合併。
+- 不得審查自己寫的 PR；審查由審查 workflow 或另一個全新情境的 session 執行（[docs/ai-workflow.md](docs/ai-workflow.md) §4、§6）。
+- 上架需要擁有者核准 `prod` 環境的部署。
+
+## 設備
+
+開發、測試、量測只用擁有者個人的設備與專案租用的雲端機器。
 
 ## 慣例
 
@@ -63,6 +106,7 @@ docs/                         全 repo 共用的文件；adr/ 放架構決策
 - TypeScript：不用 `enum`、不用 `any`、不用非空斷言；proto 型別不得離開 `games/memory-rush/web/src/net`；`games/memory-rush/web/src/state` 不得碰 DOM、PixiJS 或時間來源。
 - 測試檔與被測檔放一起；表格驅動；性質測試用固定種子清單加隨機種子（失敗時印出種子）。
 - 提交訊息用 Conventional Commits（`feat:`、`fix:`、`test:`、`docs:`、`perf:`、`refactor:`、`chore:`）。`fix:` 必須帶 `Lesson:` 行。
+- commit 的作者與提交者信箱一律用 GitHub 的 noreply（`git -c user.name=<帳號> -c user.email=<id>+<帳號>@users.noreply.github.com commit …`），不改 git config；`scripts/check-commit-msgs.sh` 在 CI 擋其他信箱（憲法第 15 條）。
 
 ## 容易踩的地方
 
@@ -80,9 +124,13 @@ docs/                         全 repo 共用的文件；adr/ 放架構決策
 
 一項工作算完成，必須同時滿足：
 
-1. 行為符合規格；規格有變就已更新。
+1. 開工前在 `docs/acceptance/` 有對應的驗收條件；行為符合規格，規格有變就已更新。
 2. 新行為有測試，且測試在實作前曾經失敗過。
 3. `make verify-fast` 通過；變更觸及的驗證層（見 `docs/verification.md` 的對照表）全部通過。
-4. 回報附上指令與輸出（憲法第 7 條）。
-5. 修 bug 時已處理 `docs/lessons.md`（憲法第 11 條）。
-6. 沒有留下 TODO 而不建追蹤項目；沒有新增未在 `docs/references.md` 登記的依賴。
+4. 四種網路條件下的測試通過（弱網路套件由 F0 線建立；建立前列在 `scripts/conformance-pending.tsv`）。
+5. UI 變更附各視窗尺寸的截圖。
+6. 回報附上指令與輸出（憲法第 7 條）。
+7. 修 bug 時已處理 `docs/lessons.md`（憲法第 11 條）。
+8. 沒有留下 TODO 而不建追蹤項目；沒有新增未在 `docs/references.md` 登記的依賴。
+
+原則：能用機器檢查的就不靠人看。
