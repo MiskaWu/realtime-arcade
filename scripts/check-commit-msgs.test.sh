@@ -1,44 +1,80 @@
 #!/usr/bin/env bash
 # check-commit-msgs.sh 的回歸測試（lessons L-018）。
-# PR 的 CI 跑在 GitHub 合成的合併節點上（HEAD = 「Merge <PR 頭> into <基準>」），
-# 這個節點不是 PR 的 commit，不能算進要檢查的訊息；PR 自己不合格的 commit 仍然要擋。
+# PR 的 CI 跑在 GitHub 合成的合併節點上（HEAD = 「Merge <PR 頭> into <基準>」），這個節點不是 PR 的 commit。
+# 要釘住的性質：略過合併節點只略過節點本身，PR 的每一顆非合併 commit 都照樣檢查，
+# 包括 PR 中途按「Update branch」留下的合併節點之前的 commit，以及合併進來的側枝。
 # 用法：check-commit-msgs.test.sh
 set -uo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/check-commit-msgs.sh"
-tmp=$(mktemp -d) || exit 1
-trap 'rm -rf "$tmp"' EXIT
-fail=0
+root=$(mktemp -d) || exit 1
+trap 'rm -rf "$root"' EXIT
+fail=0 n=0 repo=""
 
-g() { git -C "$tmp" -c user.name=test -c user.email=test -c commit.gpgsign=false "$@" >/dev/null || exit 1; }
+fresh() { # 每個情況用一個新的暫存 repo，main 上有一顆基準 commit
+  repo="$root/$1"
+  mkdir -p "$repo" || exit 1
+  g init -q -b main
+  g commit -q --allow-empty -m 'chore: 基準'
+}
+g() { git -C "$repo" -c user.name=test -c user.email=test -c commit.gpgsign=false "$@" >/dev/null || exit 1; }
+c() { g commit -q --allow-empty -m "$1"; }
 merge_ref() { # 模擬 GitHub 的 refs/pull/N/merge：在基準上用 --no-ff 合入 PR 頭
   g switch -q --detach main
-  g merge -q --no-ff pr -m "Merge $(git -C "$tmp" rev-parse pr) into $base"
+  g merge -q --no-ff pr -m "Merge $(git -C "$repo" rev-parse pr) into $(git -C "$repo" rev-parse main)"
+}
+expect() { # $1 = pass|fail，$2 = 輸出必須包含的字串，$3 = 情況說明，$4 = 基準
+  n=$((n + 1))
+  local out rc
+  out=$(cd "$repo" && "$script" "$4" 2>&1)
+  rc=$?
+  if [[ $1 == pass ]] && ((rc != 0)); then echo "失敗：$3 應該通過，卻被擋下：$out"; fail=1; return; fi
+  if [[ $1 == fail ]] && ((rc == 0)); then echo "失敗：$3 應該被擋下，卻通過：$out"; fail=1; return; fi
+  [[ $out == *"$2"* ]] || { echo "失敗：$3 的輸出沒有「$2」：$out"; fail=1; }
 }
 
-g init -q -b main
-g commit -q --allow-empty -m 'chore: 基準'
-base=$(git -C "$tmp" rev-parse HEAD)
+fresh simple
 g switch -q -c pr
-g commit -q --allow-empty -m 'docs: PR 的 commit'
+c 'docs: PR 的 commit'
 merge_ref
+expect pass "提交訊息：1 個 commit 通過" "合成的合併節點不算 PR 的 commit" main
 
-out=$(cd "$tmp" && "$script" "$base" 2>&1)
-rc=$?
-if ((rc != 0)) || [[ $out != *"1 個 commit 通過"* ]]; then
-  echo "失敗：合成的合併節點被當成要檢查的 commit（結束碼 $rc）：$out"
-  fail=1
-fi
-
+fresh update-ok
+g switch -q -c pr
+c 'docs: 第一顆'
+g switch -q main
+c 'chore: main 往前走'
 g switch -q pr
-g commit -q --allow-empty -m '沒有類型的訊息'
+g merge -q --no-ff main -m "Merge branch 'main' into pr"
+c 'docs: 第二顆'
 merge_ref
+expect pass "提交訊息：2 個 commit 通過" "PR 中途按了 Update branch，全部合格" main
 
-out=$(cd "$tmp" && "$script" "$base" 2>&1)
-rc=$?
-if ((rc == 0)); then
-  echo "失敗：PR 裡不合格的 commit 沒有被擋下：$out"
-  fail=1
-fi
+fresh update-bad
+g switch -q -c pr
+c '不合格的第一顆'
+g switch -q main
+c 'chore: main 往前走'
+g switch -q pr
+g merge -q --no-ff main -m "Merge branch 'main' into pr"
+c 'docs: 合格的最新一顆'
+merge_ref
+expect fail "不合格的第一顆" "Update branch 之前有不合格的 commit" main
+
+fresh side-bad
+g switch -q -c pr
+c 'docs: PR 的 commit'
+g switch -q -c side
+c '側枝上不合格的 commit'
+g switch -q pr
+g merge -q --no-ff side -m "Merge branch 'side' into pr"
+merge_ref
+expect fail "側枝上不合格的 commit" "合併進 PR 的側枝上有不合格的 commit" main
+
+fresh no-base
+g switch -q -c pr
+c 'docs: PR 的 commit'
+merge_ref
+expect fail "找不到要檢查的 commit" "基準參照不存在" origin/no-such-branch
 
 ((fail)) && exit 1
-echo "check-commit-msgs 測試：2 個情況通過"
+echo "check-commit-msgs 測試：$n 個情況通過"
