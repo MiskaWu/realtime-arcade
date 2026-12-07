@@ -26,6 +26,7 @@
 | 走訪 `games/*` | conformance 已走訪；`verify-fast`、`perf-report.sh`、`bench-report.sh` 仍寫死 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
 | L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
 | `make new-game` | 未建；`/new-game` 技能會先檢查它存在 | 腳手架產生的空遊戲 L0 全綠 |
+| 規章的「待建」列 | 規格階段的遊戲登記一列 `spec-stage`，只查規章存在（裁決 [D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)）；離開規格階段後每列都要有反引號參照 | 「待建」可以寫成「待建（待補 `<項目鍵>`）」，由檢查核對同一款遊戲的待補清單有這個鍵，門檻數字不必為了過檢查移出規章；`/new-game` 的「沒有測試的項目不寫進表」與保留待建列兩種寫法收斂成一種 |
 
 ### 請協調線處理（G0 做不到，要 GitHub 設定或擁有者）
 
@@ -35,6 +36,7 @@
 | Actions 的事件政策允許 `pull_request_target` | GitHub 自 2026-12-02 起在公開 repo 預設封鎖它（references §5）；審查 workflow 要用它才能以基準分支的版本審查 |
 | 設定 repo 秘密 `CLAUDE_CODE_OAUTH_TOKEN` | 擁有者本機執行 `claude setup-token` 產生；不設的話審查 workflow 會失敗，只能走本機退路 |
 | `prod` 環境設擁有者為必要審核者 | 上架 workflow 的正式部署 job 綁在 `prod` |
+| 轉告 H 與 C 線規格階段的做法（[D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)） | 一、只有規格的遊戲登記一列 `spec-stage`，也回應老虎機規章裡「已請協調線決定」那一句；G0 先合併時，C 在自己的 PR 加 slots 那一列。二、現在就補上「## 憲法條文對應」第 1、2、3 條各一列，測試欄可先寫待建。三、離開規格階段後每列都要有自己的反引號參照，「同上」不算 |
 
 ## 已決定
 
