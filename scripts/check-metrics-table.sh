@@ -1,21 +1,54 @@
 #!/usr/bin/env bash
-# 憲法第 8 條：README 搶記憶體章節的指標表（<!-- metrics:memory-rush:begin/end --> 之間）「實測」欄只能是 TBD，或出現在 games/memory-rush/perf/results/*.json 裡的數字（由 make perf-report 產生）。
-# 用法：check-metrics-table.sh [README 路徑]
+# 憲法第 8 條：效能數字必附量測環境，README 的數字只來自專案租用的雲端機器。
+# 1. 每份結果檔（games/<id>/perf/results/*.json）的 env 要有 instance_type（雲端機型）、os、go、commit、command 與時間；
+#    commit 不得是 -dirty，且要存在於 git 歷史。
+# 2. README 每款遊戲的指標表（<!-- metrics:<id>:begin/end --> 之間）「實測」欄只能是 TBD，或出現在該遊戲某份結果檔裡的數字；
+#    有數字的列，「環境」欄要寫出那份結果檔的 instance_type。
+# 用法：check-metrics-table.sh [README 路徑]；CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
 set -uo pipefail
-cd "$(dirname "$0")/.." || exit 1
+root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+cd "$root" || exit 1
 readme=${1:-README.md}
-table=$(awk '/^<!-- metrics:memory-rush:end -->$/{exit} on && /^\|/{print} /^<!-- metrics:memory-rush:begin -->$/{on=1}' "$readme")
-[[ -n "$table" ]] || { echo "$readme 找不到指標表" >&2; exit 1; }
-results=$(cat games/memory-rush/perf/results/*.json 2>/dev/null || true)
-bad=0
-while IFS='|' read -r _ name _target measured env _; do
-  name=$(xargs <<<"$name"); measured=$(xargs <<<"$measured"); env=$(xargs <<<"$env")
-  [[ "$measured" == "TBD" ]] && continue
-  num=$(grep -oE '[0-9]+(\.[0-9]+)?' <<<"$measured" | head -n1)
-  if [[ -z "$num" || -z "$results" ]] || ! grep -qF "$num" <<<"$results"; then
-    echo "指標「$name」的實測值 $measured 不在 games/memory-rush/perf/results 的結果檔裡"; bad=1
+bad=0 files=0 rows=0
+
+shopt -s nullglob
+for f in games/*/perf/results/*.json; do
+  files=$((files + 1))
+  missing=$(jq -r '.env as $e | ["instance_type", "os", "go", "commit", "command"] | map(select(($e[.] // "") == "")) | join("、")' "$f" 2>/dev/null) ||
+    { echo "$f 不是合法的 JSON"; bad=1; continue; }
+  has_time=$(jq -r '.env | (.started_at // .at // "") != ""' "$f")
+  [[ -n "$missing" ]] && { echo "$f 的 env 缺：$missing（量測要在專案租用的雲端機器上跑，並記下機型）"; bad=1; }
+  [[ "$has_time" == true ]] || { echo "$f 的 env 缺量測時間（started_at 或 at）"; bad=1; }
+  commit=$(jq -r '.env.commit // ""' "$f")
+  if [[ "$commit" == *-dirty ]]; then
+    echo "$f 量的是未 commit 的程式（$commit），無法重現"; bad=1
+  elif [[ -n "$commit" ]] && ! git cat-file -e "$commit^{commit}" 2>/dev/null; then
+    echo "$f 的 commit $commit 不在 git 歷史裡"; bad=1
   fi
-  if [[ -z "$env" || "$env" == "TBD" ]]; then echo "指標「$name」有數字但沒寫量測環境"; bad=1; fi
-done < <(tail -n +3 <<<"$table")
+done
+
+for id in $(grep -oE '^<!-- metrics:[a-z0-9-]+:begin -->$' "$readme" 2>/dev/null | sed -E 's/<!-- metrics:(.*):begin -->/\1/'); do
+  table=$(awk -v b="<!-- metrics:$id:begin -->" -v e="<!-- metrics:$id:end -->" '$0 == e {exit} on && /^\|/ {print} $0 == b {on = 1}' "$readme")
+  [[ -n "$table" ]] || { echo "$readme 的 $id 指標表是空的"; bad=1; continue; }
+  results=(games/"$id"/perf/results/*.json)
+  while IFS='|' read -r _ name _target measured env _; do
+    rows=$((rows + 1))
+    name=$(xargs <<<"$name"); measured=$(xargs <<<"$measured"); env=$(xargs <<<"$env")
+    [[ "$measured" == "TBD" ]] && continue
+    num=$(grep -oE '[0-9]+(\.[0-9]+)?' <<<"$measured" | head -n1)
+    src=""
+    if [[ -n "$num" ]]; then
+      for f in "${results[@]}"; do grep -qF "$num" "$f" && { src=$f; break; }; done
+    fi
+    if [[ -z "$src" ]]; then
+      echo "[$id] 指標「$name」的實測值 $measured 不在 games/$id/perf/results 的結果檔裡"; bad=1; continue
+    fi
+    it=$(jq -r '.env.instance_type // ""' "$src")
+    if [[ -z "$it" || "$env" != *"$it"* ]]; then
+      echo "[$id] 指標「$name」的環境欄要寫出結果檔 $src 的雲端機型（${it:-結果檔沒有}），目前是：${env:-空白}"; bad=1
+    fi
+  done < <(tail -n +3 <<<"$table")
+done
+
 ((bad)) && exit 1
-echo "README 指標表：$(tail -n +3 <<<"$table" | wc -l) 列，數字都有結果檔與環境"
+echo "效能數字：$files 份結果檔都有雲端機型與可重現的 commit；指標表 $rows 列，數字都有結果檔"

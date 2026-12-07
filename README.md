@@ -2,7 +2,7 @@
 
 > 即時多人 H5 遊戲平台（作品集 monorepo）
 
-這是應徵「遊戲工程師」職缺的作品集。目標公司一類的團隊每個月都在推新遊戲，所以這裡不只做一款：
+這是一份即時多人 H5 遊戲平台的作品集。這一類產品（H5 魚機、老虎機、棋牌）常常每個月推出新遊戲，所以這裡不只做一款：
 每款遊戲是 `games/` 底下的一個資料夾，憲法、驗證金字塔、AI 開發流程、靜態檢查與 CI 全部共用，
 用「後續遊戲的開發天數有沒有變短」來證明這套 AI 開發流程有效。所有遊戲都是**純積分，無任何金流**。
 
@@ -75,7 +75,7 @@ flowchart TB
 四人同房、捕魚機式射擊的 H5 即時對戰遊戲。伺服器權威 20 Hz 確定性模擬、Protobuf over WebSocket、
 開局承諾種子、局終公開，玩家可以按「我要驗牌」自己重算每一筆擲骰與行情。**純積分，無任何金流。**
 
-這是應徵「遊戲工程師」職缺的作品集：用一個從零開始的專案，示範高併發遊戲伺服器、狀態同步、H5 前端效能、
+這份作品集用一個從零開始的專案，示範高併發遊戲伺服器、狀態同步、H5 前端效能、
 資料庫設計，以及把 AI 放進開發流程而不讓品質失控的做法。
 
 > 狀態：**D1–D5 完成，D6、D7 部分完成**（Python bot、行動版、壓測數字、截圖有了；AI 素材、真人手感調校、示範影片延後，畫面仍是程式繪製的占位）。
@@ -183,22 +183,20 @@ flowchart LR
 <!-- metrics:memory-rush:begin -->
 | 指標 | 目標 | 實測 | 環境 |
 |---|---|---|---|
-| 單機同時房間數（tick p99 < 10 ms） | TBD | 600 房以上（下一階因 errors 停止）；至此登入重試 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 單機同時 WebSocket 連線數 | TBD | 2400 條以上（下一階因 errors 停止） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| `sim.Step` 耗時（典型負載） | TBD | 11099 ns（10 次的中位數） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| `sim.Step` 每次配置數 | 0 | 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| tick 抖動 p99 | TBD | 72.173 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](games/memory-rush/docs/spec/protocol.md)） | 1803 B/s | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 每房記憶體 | TBD | 967830.1866666666 B（RSS 差 ÷ 房數差） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 落庫延遲 p99 | TBD | 235.687 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 單機同時房間數（tick p99 < 10 ms） | TBD | TBD | TBD |
+| 單機同時 WebSocket 連線數 | TBD | TBD | TBD |
+| `sim.Step` 耗時（典型負載） | TBD | TBD | TBD |
+| `sim.Step` 每次配置數 | 0 | TBD | TBD |
+| tick 抖動 p99 | TBD | TBD | TBD |
+| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](games/memory-rush/docs/spec/protocol.md)） | TBD | TBD |
+| 每房記憶體 | TBD | TBD | TBD |
+| 落庫延遲 p99 | TBD | TBD | TBD |
 | 前端 FPS（中階手機，150 物件） | 60 | TBD | TBD |
-| 首次載入 JS gzip 大小 | TBD | 232352 B | gzip -9，index.html 直接載入與 modulepreload 的分塊；commit 6a33d5f6df74-dirty |
+| 首次載入 JS gzip 大小 | TBD | TBD | TBD |
 <!-- metrics:memory-rush:end -->
 
-房間數停在 600，判斷是測試機的上限而不是 tick 本身（推論，尚未分機驗證）：bot、伺服器與 PostgreSQL 擠在同一台 16 核的開發機上，
-下一階 750 房（3000 個 bot）時每 tick 只花 6 ms（p99），但排程延遲 p99 升到 190.031 ms、
-127 條連線因為讀得太慢被伺服器依設計踢掉，壓測照規則在第一個錯誤就停。數字在
-[games/memory-rush/perf/results/](games/memory-rush/perf/results/) 的結果檔裡；分機器量的上限列在路線圖「之後」。
+效能數字改為只採用專案租用的雲端機器量測（憲法第 8 條）；量完由 `make perf-report` 從
+[games/memory-rush/perf/results/](games/memory-rush/perf/results/) 的結果檔填入，結果檔要記下雲端機型與 commit。在那之前全部是 TBD。
 
 ### 7 天路線圖
 
@@ -272,27 +270,27 @@ make bot-py       # Python bot 跨語言冒煙
 
 依時間序記錄。每一步誰做、用什麼模型、做了什麼取捨，都寫出來——這本身就是「AI 導入開發流程」的示範。
 
-### 1. 研究：從招募方的角度讀職缺
+### 1. 研究：從產品形態讀需求
 
-研究代理先從招募方的角度整理：目標公司營收主力是海外 H5 魚機與老虎機授權，所以 JD 裡的「高併發」「H5 前端效能」「狀態同步」「Protobuf」不是泛稱，而是對應到真實產品形態。
+研究代理先整理這一類產品的形態：以海外 H5 魚機與老虎機為主，所以「高併發」「H5 前端效能」「狀態同步」「Protobuf」不是泛稱，而是對應到真實的產品形態。
 結論：作品要能直接對上「多人同房、伺服器權威、H5、可營運的數學模型」。（研究結論未在本階段重新查證，見 [references.md §6](docs/references.md)。）
 
 ### 2. 選玩法
 
 比較四個候選：
 
-| 候選 | 對上 JD 的程度 | 結論 |
+| 候選 | 對上需求的程度 | 結論 |
 |---|---|---|
 | 捕魚機式多人射擊 | 高併發、即時同步、H5 渲染壓力、RTP 數學全部都有 | **採用** |
 | Crash（爆點） | 同步簡單、數學漂亮，但畫面與同步的挑戰太小 | 不採用 |
 | 大老二 | 回合制，展示不了即時同步與渲染效能 | 不採用 |
-| 2v2 對戰 | 偏競技，與公司產品線距離較遠 | 不採用 |
+| 2v2 對戰 | 偏競技，與這類產品的形態距離較遠 | 不採用 |
 
 後註（2026-12-07）：Crash 與大老二當時是以「唯一一款作品」的標準被否決。改成平台後，它們正好補上捕魚機展示不到的能力：Crash 是大房間廣播，棋牌是隱藏資訊、事件溯源與斷線重連，所以列為後續候選（見[遊戲一覽](#遊戲一覽)）。
 
 ### 3. 定主題
 
-英文年度詞（太抽象）→ 台灣流行梗（時效短、外國面試官看不懂）→ 定案 **「2026 記憶體／SSD／顯卡漲價」**：
+英文年度詞（太抽象）→ 台灣流行梗（時效短、外國讀者看不懂）→ 定案 **「2026 記憶體／SSD／顯卡漲價」**：
 一看就懂、全球通用、直接呼應「AI 吃掉記憶體產能」的新聞（背景報導見 [references.md §6](docs/references.md)），而且「漲價」天然變成一條全房共用的行情。
 
 ### 4. 讓目標物好認
@@ -317,7 +315,7 @@ make bot-py       # Python bot 跨語言冒煙
 ### 8. 從單一專案改成平台 monorepo
 
 - **決策**：repo 改名為中性的 realtime-arcade，搶記憶體移進 `games/memory-rush/`，`platform/` 先留空。
-- **理由**：目標公司每月推多款新遊戲，作品要證明的是「能穩定量產」，不是只做出一款。憲法、CI、驗證金字塔、AI 流程只維護一份，每款遊戲直接沿用；各遊戲從第一個 commit 到可玩、到 v1 的天數放在同一張表上，看得出後續遊戲有沒有變快。
+- **理由**：這類產品每月推多款新遊戲，作品要證明的是「能穩定量產」，不是只做出一款。憲法、CI、驗證金字塔、AI 流程只維護一份，每款遊戲直接沿用；各遊戲從第一個 commit 到可玩、到 v1 的天數放在同一張表上，看得出後續遊戲有沒有變快。
 - **刻意不做**：不提前抽象，等第二款遊戲真的需要同一個能力才抽到 `platform/`；proto 不拆，`memoryrush.v1` 原封保留。
 - 決策、考慮過的選項與抽取規則見 [ADR-0001](docs/adr/0001-monorepo-platform.md)。
 
