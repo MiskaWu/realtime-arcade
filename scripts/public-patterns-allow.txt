@@ -1,2 +1,2 @@
 # check-public-patterns.sh 的整檔略過清單：路徑<TAB>原因。只放測試資料與確認過的誤判。
-scripts/selftest.sh	檢查腳本的自我測試，內含故意違規的樣本（假的帳號識別碼、信箱、私有網域）
+scripts/check-public-patterns.test.sh	樣式掃描自己的測試，內含故意違規的樣本（假的帳號識別碼、信箱、私有網域）
