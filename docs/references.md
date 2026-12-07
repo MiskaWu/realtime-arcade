@@ -1,12 +1,12 @@
 # 版本與來源總表
 
-> 查證日：2026-12-05（台灣）。本檔是全專案「版本號與外部事實」的唯一來源；其他文件只連到這裡，不重抄版本號。
+> 查證日：2026-12-05 起，個別列另標日期（台灣）。本檔是全專案「版本號與外部事實」的唯一來源；其他文件只連到這裡，不重抄版本號。
 > 升級任何工具時先改本檔，再改設定檔（見 [CONSTITUTION.md](../CONSTITUTION.md) 第 9 條）。
 
 查證方式代號：
 
 - **R** = 直接查套件登錄（npm registry / PyPI 的 `latest` 與發佈時間）
-- **D** = 讀官方文件或官方發佈頁
+- **D** = 讀官方文件或官方發佈頁（含網頁擷取摘要；其中已另標「未抽驗」者，只看過摘要）
 - **P** = 只在 pkg.go.dev 版本頁看到，頁面同時顯示「非此模組最新版」警示，視為**部分查證**，D1 以 `go list -m -versions` 再確認
 - **X** = 未查證（見 §6）
 
@@ -114,6 +114,14 @@
 | golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |
 | ruff / pytest | 0.17.6 / 9.2.0 | R | PyPI |
+| anthropics/claude-code-action（GitHub Actions 整合） | 訂閱權杖的輸入名稱是 `claude_code_oauth_token`（對應 secret `CLAUDE_CODE_OAUTH_TOKEN`，用 `claude setup-token` 產生）；範例 job 帶 `id-token: write`；`claude_args` 可傳 `--max-turns`。2026-12-08 查證。另讀一次抽驗的只有「權杖輸入名稱」與「`id-token: write`」兩點；`claude_args` 傳 `--max-turns` 與 secret 產生方式未抽驗 | D | <https://code.claude.com/docs/en/github-actions> |
+| GitHub rulesets | 有「合併前必須通過 status checks」的規則，可限定只接受特定 GitHub App 的檢查。只查證 rulesets，沒查舊制分支保護。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets> |
+| GitHub auto-merge | 需先在 repo 啟用；PR 要處於尚不能立即合併的狀態才會出現選項；操作者需 write 權限；可選 squash。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request> |
+| GitHub deployment environments | 必要審核者最多 6 位人員或團隊，一位核准即可；核准前 job 不會執行；另有可選的禁止自己核准自己的 run。2026-12-08，並另讀一次抽驗 | D | <https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/managing-environments-for-deployment> |
+| buf breaking | 將目前 schema 與較早版本比對；基準以 `--against` 指定，可指到 git 分支，例如 `--against '.git#branch=main'`（shell 中要加引號）。2026-12-08，並另讀一次抽驗 | D | <https://buf.build/docs/breaking/> |
+| Playwright 影片與 trace | 設定項 `use.video`、`use.trace`，可選 `on`、`off`、`retain-on-failure` 等。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://playwright.dev/docs/test-use-options> |
+| Playwright 無障礙測試 | 官方頁面的範例依賴 `@axe-core/playwright` 的 `AxeBuilder`。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://playwright.dev/docs/accessibility-testing> |
+| GitHub OIDC 與 AWS | OIDC 讓 workflow 存取 AWS 時不必把 AWS 憑證存成長效的 GitHub secrets；頁面點名 `aws-actions/configure-aws-credentials`。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services> |
 
 Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `commits/<tag>` 查得（2026-12-05）。`ci.yml` 一律寫 `@<SHA> # <tag>`，`check-versions` 會擋沒釘 SHA 的 `uses:`。
 | Fly.io 東京區域代碼 | `nrt` | D | <https://docs.fly.io/reference/regions>（清單中無香港；亞太另有 `sin`、`syd`） |
