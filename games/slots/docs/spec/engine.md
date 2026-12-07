@@ -97,7 +97,8 @@ strips:
 
 ### 3.6 版本雜湊（version hash）
 
-每個 RTP 版本有一個雜湊，只涵蓋**會影響結果的欄位**；顯示名稱、註解、YAML 排版都不影響它。局紀錄存它，驗算與數學複核紀錄都用它指向確切的資料。
+每個 RTP 版本有一個雜湊，涵蓋**會影響停點、盤面或倍數的欄位**，加上格式版本與款式 id 作為區隔；顯示名稱、註解、YAML 排版都不影響它。局紀錄存它，驗算與數學複核紀錄都用它指向確切的資料。
+線注選項**不在**雜湊內：贏分 = 倍數 × 線注，線注是每局的輸入、記在局紀錄上；增減線注選項不改變任何倍數或機率，不需要重新複核（但要更新說明頁的最小與最大押注）。`rules_version` 也不在雜湊內，另記在局紀錄（[game-rules.md](game-rules.md) §9）。
 
 ```text
 version_hash = hex( SHA-256( 標準文字 ) )
@@ -107,7 +108,6 @@ version_hash = hex( SHA-256( 標準文字 ) )
   id=<款式 id>
   grid=<reels>x<rows>
   symbol=<code>,<id>,<kind>                    每個符號一行，照 symbols 的順序
-  line_bet_options=<以逗號分隔>
   mechanic=<機制 id>;<機制的標準參數>          每個機制一行，照 mechanics 的順序；標準參數由機制定義（§5）
   pay=<符號 id>,<連線數>,<倍數>                照符號順序、連線數由小到大；倍數為 0 的不列
   version=<版本 id>;rtp=<既約分數 p/q>
@@ -137,6 +137,7 @@ version_hash = hex( SHA-256( 標準文字 ) )
 | V10 | 每個版本的輪帶數等於 `grid.reels`；每條長度在 `grid.rows`–1000；只含已宣告的代碼；每個非 scatter 的符號至少出現在一條輪帶上 | `ErrReels` |
 | V11 | `rtp` 是既約分數 `p/q`，`0 < p/q < 1` | `ErrVersion` |
 | V12 | 每個版本由機制算出的理論 RTP（§5、§8）與宣告值**精確相等** | `ErrRTPMismatch` |
+| V13 | 每局名目抽樣次數（停點 `grid.reels` 次，加上各機制在 `Validate` 宣告的上限，不含拒絕重抽）總和 ≤ 2^15（[game-rules.md](game-rules.md) §4、§16） | `ErrMechanic` |
 
 V10 的長度上限 1000 遠小於亂數的 `n ≤ 2^32`；第一款每輪 30 格。
 款式自己的設計性質（例如第一款「相鄰兩格不同」）不是引擎規則，寫在該款的規章並由該款的測試檢查。
@@ -152,8 +153,9 @@ V10 的長度上限 1000 遠小於亂數的 `n ≤ 2^32`；第一款每輪 30 �
 type Mechanic interface {
 	// ID 對應資料檔的 mechanics[].id。
 	ID() string
-	// Validate 在載入時檢查參數與款式資料（§4 的 V8），並回傳標準參數字串（§3.6）。
-	Validate(t *TitleSpec, params Params) (canonical string, err error)
+	// Validate 在載入時檢查參數與款式資料（§4 的 V8），回傳標準參數字串（§3.6）
+	// 與這個機制每局最多再抽幾次（名目值，不含拒絕重抽；判獎機制通常為 0），供 V13 檢查。
+	Validate(t *TitleSpec, params Params) (v Validated, err error)
 	// Apply 是純函式：讀取目前的局狀態（盤面、已抽的停點、已有的贏分與事件），
 	// 追加這個機制產生的贏分與事件；需要更多亂數時經 st.Draw(n) 依序抽取。
 	Apply(st *SpinState) error
@@ -196,8 +198,8 @@ ExpectedReturn = Σ_{t ∈ S^reels} pay_line(t) × Π_r c_{v,r}(t_r)  /  Π_r L_
 
 ## 6. 一局的計算管線（sim）
 
-1. 輸入：款式模型、版本 id、`K`、`nonce`、線注。
-2. 依 [game-rules.md](game-rules.md) §4，第 1 到第 `reels` 輪依序抽停點。
+1. 輸入：款式模型、版本 id（種子期固定的那一個）、`K`、`nonce`、線注。
+2. 依 [game-rules.md](game-rules.md) §4，第 1 到第 `reels` 輪依序抽停點。任何一次抽樣使 `draw` 到達 2^16 時，回傳哨兵錯誤 `ErrDrawBudget`，不產生結果（處理方式見 game-rules §4「抽樣次數用完」）。
 3. 組盤面。
 4. 依 `mechanics` 的順序呼叫 `Apply`。
 5. 彙總：總贏分 = 所有贏分之和；輸出停點、盤面、贏分明細、事件、用掉的抽樣次數。
@@ -229,5 +231,5 @@ V12 在載入時以解析式計算，第一款是 3 個版本 × 32,768 種組�
 ## 9. 版本與相容
 
 - `schema: slots.title/v1`：欄位只增不改；不相容的格式開 `v2`，引擎同時支援到舊款式全部遷移。
-- `rules_version`（[game-rules.md](game-rules.md) §13）改變時，既有款式的數學報告全部重新產生並重新複核。
+- `rules_version`（[game-rules.md](game-rules.md) §13）改變時，既有款式的數學報告全部重新產生並重新複核；線上的種子期照 game-rules §10 換期。
 - 已經出現在局紀錄裡的版本雜湊，其資料永遠可以從 repo 歷史取回，驗算才做得到；所以不刪除、不改寫已上線版本的資料檔，要改就加新版本。

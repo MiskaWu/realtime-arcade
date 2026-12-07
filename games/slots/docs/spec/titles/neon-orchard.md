@@ -318,9 +318,10 @@ RTP：    (ΣX_i − n × RTP_v)²            ≤ 25 × n × Var_v
 這個檢查抓的是「開獎路徑與數學模型不一致」（例如停點取錯列、拒絕取樣寫錯），不是用來證明 RTP；RTP 的證明是 §7 的精確值。
 種子清單固定，另加一個隨機種子，失敗時印出種子。
 
-## 11. 測試向量（rtp96）
+## 11. 測試向量
 
-亂數定義見 [../game-rules.md](../game-rules.md) §4。這些值用驗算程式產生，並以 `shasum -a 256` 與 `bc` 獨立重算過承諾值、金鑰 `K`、序號 5 的兩個亂數與停點。
+亂數定義見 [../game-rules.md](../game-rules.md) §4。這些值用驗算程式產生，並以 `shasum -a 256` 與 `bc` 獨立重算過承諾值、金鑰 `K`、序號 5 與 6901 的第一個亂數與停點。
+三個版本每輪都是 30 格，同一個 `(K, nonce)` 抽出的亂數與停點在三個版本相同，只有盤面不同。
 
 ```text
 server_seed = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
@@ -332,25 +333,31 @@ K           = SHA-256("slots/v1" ‖ server_seed ‖ client_seed)
 2^64 mod 30 = 16（u ≥ 2^64 − 16 時丟棄重抽；以下各局都沒有發生）
 ```
 
-| nonce | 五個亂數 u（16 進位，draw 0–4） | 停點 | 盤面（上／中／下） | 中獎 | 贏分（線注） |
-|---|---|---|---|---|---|
-| 0 | ff7c1c5590a288da 86f600f2fb70aefa 73820a0e545bb43c 166b4d750bc22b14 e9d93b7a3f25ab27 | 12 14 24 6 11 | G M M M C ／ P C C C P ／ L P G L L | 無 | 0 |
-| 5 | 8fdb4b95601ea077 97b64c43bd3e37a0 868e7cc1a8214300 8f80b2797294bfae d096c3cfd0a42be9 | 1 12 6 12 13 | W B M B L ／ 7 L C L M ／ M M L M G | 線 4：LEMON 5 連（W 代替）100 | 100 |
-| 42 | 24a2c2dd784625f0 7e19c1cfe533f45c d4c470097da2b166 f6c60073701504f8 6077664f3439d9c4 | 0 12 0 14 18 | B B W M B ／ W L 7 C P ／ 7 M B P L | 線 2：BELL 3 連 30；線 6：BELL 3 連 30 | 60 |
-| 51 | ac6148f3e1169ef0 361e6888b22bfd60 efec3be7b3d91498 b6d33fb04edf279f 09622ccf594f34a1 | 14 24 28 21 19 | L M L P P ／ C C C B L ／ B G W L P | 線 1：CHERRY 3 連 8 | 8（小於總押注 10，呈現為「回收」） |
+| 版本 | nonce | 五個亂數 u（16 進位，draw 0–4） | 停點 | 盤面（上／中／下） | 中獎 | 贏分（線注） |
+|---|---|---|---|---|---|---|
+| rtp96 | 0 | ff7c1c5590a288da 86f600f2fb70aefa 73820a0e545bb43c 166b4d750bc22b14 e9d93b7a3f25ab27 | 12 14 24 6 11 | G M M M C ／ P C C C P ／ L P G L L | 無 | 0 |
+| rtp96 | 5 | 8fdb4b95601ea077 97b64c43bd3e37a0 868e7cc1a8214300 8f80b2797294bfae d096c3cfd0a42be9 | 1 12 6 12 13 | W B M B L ／ 7 L C L M ／ M M L M G | 線 4：LEMON 5 連（W 代替）100 | 100 |
+| rtp96 | 42 | 24a2c2dd784625f0 7e19c1cfe533f45c d4c470097da2b166 f6c60073701504f8 6077664f3439d9c4 | 0 12 0 14 18 | B B W M B ／ W L 7 C P ／ 7 M B P L | 線 2：BELL 3 連 30；線 6：BELL 3 連 30 | 60 |
+| rtp96 | 51 | ac6148f3e1169ef0 361e6888b22bfd60 efec3be7b3d91498 b6d33fb04edf279f 09622ccf594f34a1 | 14 24 28 21 19 | L M L P P ／ C C C B L ／ B G W L P | 線 1：CHERRY 3 連 8 | 8（小於總押注 10，呈現為「回收」） |
+| rtp96 | 6901 | 9444419656b338d1 8b0f2b684651cfa6 bf2852e7d8993be3 6335d0d768bfc9cf ef074e1d19eccc69 | 1 0 29 3 23 | W W C L L ／ 7 7 W P M ／ M B 7 G B | 線 1：SEVEN 3 連 50；線 2：CHERRY 3 連 8；線 4：SEVEN 3 連（W 開頭）50；線 8：`W W W G B` 同分，記 WILD 3 連 50；線 10：SEVEN 3 連 50 | 208 |
+| rtp94 | 0 | 同 rtp96 nonce 0 | 12 14 24 6 11 | M M M M G ／ G C C C C ／ P P G L P | 線 2：MELON 4 連 80 | 80 |
+| rtp94 | 11885 | 8d79b513ceae07ba 93836b411a88ccea a102df53bb705a84 3f8399f7dae0e6fd 4dce51acb30b8abd | 0 0 0 19 3 | G W W G G ／ W 7 7 C L ／ 7 B B P M | 線 1：SEVEN 3 連（W 開頭）50；線 2：GRAPE 5 連（W 代替）150；線 5：SEVEN 3 連 50；線 6：`W W W G L` 同分，記 WILD 3 連 50；線 7：BELL 3 連（W 開頭）30 | 330 |
+| rtp92 | 0 | 同 rtp96 nonce 0 | 12 14 24 6 11 | C M M M G ／ B C C C B ／ P P G L P | 線 10：CHERRY 4 連 20 | 20 |
+
+同分的兩列（rtp96 nonce 6901 線 8、rtp94 nonce 11885 線 6）檢查 §5 第 3 步「同分記為 Wild」；W 開頭的各列檢查第 2 步「第一個非 Wild 符號」。
 
 拒絕取樣的分支在真實種子下幾乎不會發生（每次抽樣機率 16 / 2⁶⁴），第 2 項以可注入的亂數來源另寫測試，強制走到重抽。
 
 ### 11.1 版本雜湊
 
-依 [../engine.md](../engine.md) §3.6 的標準文字計算（每版 1,100 位元組），以 `shasum -a 256` 獨立重算過。
+依 [../engine.md](../engine.md) §3.6 的標準文字計算（每版 1,074 位元組；線注選項不在內），以 `shasum -a 256` 獨立重算過。
 第 4 項建立的資料檔算出的雜湊必須等於下表；不等就是資料檔抄錯，或標準文字的實作與規格不一致。
 
 | 版本 | `version_hash` |
 |---|---|
-| `rtp96` | `d23b0bf19b6a5abe6cbc1238f8f2da165a7e29914e7665050b740d483dd6d7f9` |
-| `rtp94` | `9784529c8b97901f6bc169f790c153ca8eef6359123969624a8e744ff34025df` |
-| `rtp92` | `b4526308aa8bfe3dcbca2ed97c0a289517a9961cd92582650474b0087233b1b9` |
+| `rtp96` | `b5837e5a18a0422cb0177cf2cadc51e3e90da91401d1665de5ef8ed5a18088b5` |
+| `rtp94` | `9fd8a3529d0e13b3870274b66f389a36b67a8ec50564e68b7316bef22ff8a98a` |
+| `rtp92` | `8782c05eb901caeed5b29bee6b5180f99f8bf65163ea008a325f096c377ddb9a` |
 
 `rtp96` 的標準文字全文（其他兩版只差 `version=` 一行與第 1、5 輪的 `strip=` 兩行）：
 
@@ -366,7 +373,6 @@ symbol=G,GRAPE,normal
 symbol=P,PLUM,normal
 symbol=L,LEMON,normal
 symbol=C,CHERRY,normal
-line_bet_options=1,2,5,10
 mechanic=lines;min_count=3;lines=1,1,1,1,1/0,0,0,0,0/2,2,2,2,2/0,1,2,1,0/2,1,0,1,2/1,0,0,0,1/1,2,2,2,1/0,0,1,2,2/2,2,1,0,0/0,1,1,1,0
 pay=WILD,3,50
 pay=WILD,4,250
@@ -409,6 +415,6 @@ strip=5,W B P L M C G 7 P L B C P L M G W C B P L P C L M B G P L C
 
 ## 13. 數學複核
 
-- 狀態：**待複核**（math-reviewer，Fable 5.2 high，見 docs/handoff 的模型對照表）。
+- 狀態：**待複核**（`math-reviewer`；模型與等級照 [docs/ai-workflow.md](../../../../../docs/ai-workflow.md) 「規則數學」那一列，由協調線安排）。
 - 結論存 `games/slots/docs/math-review/neon-orchard-<日期>.md`，並記下被複核的三個版本雜湊（§11.1，[../engine.md](../engine.md) §3.6）。資料檔的版本雜湊與複核紀錄不一致時，conformance 失敗。
 - 複核對象是本檔與 §11.1 的雜湊所指的資料；複核之後若要改輪帶或賠付表，雜湊會變，要重新複核。
