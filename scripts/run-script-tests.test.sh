@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # run-script-tests.sh 自己的測試（lessons L-020）。
 # 要釘住的性質：測試不論沿用 GIT_DIR、還是忘了 -C 直接寫所在目錄的 repo，執行器都要抓到，
-# 改到的不論是分支、設定檔還是工作樹；一支失敗不能遮住其他支的結果；目錄裡沒有測試時要失敗。
+# 改到的不論是分支、HEAD、reflog、設定檔還是工作樹；一支失敗不能遮住其他支的結果；目錄裡沒有測試時要失敗；
+# 在 git hook 的環境裡跑時，執行器自己建誘餌、提交誘餌的操作也不能落到 GIT_DIR 指向的 repo。
+# 執行器把失敗吞掉時，這支經由執行器跑的結果也會一起被吞掉，所以 make test-scripts 會先在執行器外直接跑這支。
 # 每個情況把執行器複製到暫存目錄的 scripts/ 底下、旁邊只放那個情況的假測試再跑，
 # 所以執行器再怎麼壞，也跑不到真的 scripts/*.test.sh（包括這支），不會遞迴。
 # 用法：run-script-tests.test.sh
@@ -58,11 +60,41 @@ expect fail config "只改了所在 repo 的設定檔" "a-config.test.sh 不封�
 mk worktree a-file.test.sh 'echo 外洩 >leak.txt'
 expect fail worktree "在所在目錄留下檔案" "a-file.test.sh 不封閉"
 
+# 下面兩種外洩各只改到一項：同值的 update-ref 只多一筆 reflog，切成分離 HEAD 只動 HEAD 與 reflog。
+mk reflog a-reflog.test.sh 'git update-ref -m 外洩 refs/heads/main HEAD'
+expect fail reflog "只多寫一筆 reflog（分支指向不變）" "a-reflog.test.sh 不封閉"
+
+mk detach a-detach.test.sh 'git checkout -q --detach'
+expect fail detach "只把 HEAD 切成分離" "a-detach.test.sh 不封閉"
+
 mk exitcode a-exit.test.sh 'exit 3'
 mk exitcode b-after.test.sh 'echo 後面那支有跑到'
 expect fail exitcode "一支失敗，後面照跑" "a-exit.test.sh（結束碼 3）" "後面那支有跑到" "2 支中 1 支失敗"
 
 expect fail empty "目錄裡沒有任何測試" "沒有找到任何 *.test.sh"
+
+# 在 git hook 裡跑的是執行器本身（pre-push 跑 verify-l0），它自己也會 git init、git commit 誘餌。
+# 執行器沒先清掉 hook 匯出的 GIT_DIR 時，這些操作會落到 GIT_DIR 指向的 repo，也就是真的 repo（lessons L-020）。
+# 這裡用一個哨兵 repo 扮演真的 repo：工作目錄、GIT_DIR、GIT_WORK_TREE 都指向它，跑完它必須不變。
+n=$((n + 1))
+mk hook ok.test.sh 'echo 乾淨的測試'
+cp "$runner" "$tmp/hook/scripts/" || exit 1
+sentinel="$tmp/hook-sentinel"
+{ git init -q -b main "$sentinel" &&
+  git -C "$sentinel" -c user.name=t -c user.email=t -c commit.gpgsign=false commit -q --allow-empty -m 哨兵; } || exit 1
+snapshot() {
+  git -C "$1" for-each-ref --format='%(refname) %(objectname)'
+  git -C "$1" symbolic-ref -q HEAD || echo "HEAD 分離"
+  git -C "$1" reflog --all --format='%H %gs'
+}
+before=$(snapshot "$sentinel")
+out=$(cd "$sentinel" && GIT_DIR="$sentinel/.git" GIT_WORK_TREE="$sentinel" "$tmp/hook/scripts/run-script-tests.sh" 2>&1)
+rc=$?
+if [[ $(snapshot "$sentinel") != "$before" ]]; then
+  echo "失敗：在 git hook 的環境裡跑，執行器自己改到了 GIT_DIR 指向的 repo：$out"; fail=1
+elif ((rc != 0)); then
+  echo "失敗：在 git hook 的環境裡跑乾淨的測試應該通過，卻失敗：$out"; fail=1
+fi
 
 ((fail)) && exit 1
 echo "run-script-tests 測試：$n 個情況通過"
