@@ -234,4 +234,15 @@ flowchart LR
 - 狀態：已強制
 - 相關：backend.md §7、`games/memory-rush/internal/api/http.go` `staticHandler`
 
+### L-018　檢查腳本擋下「照規定原樣貼上」的產出：產生端與檢查端各自定義格式
+
+- 日期：2026-12-08　發現於：G0 開 PR 前，用 `scripts/check-pr-evidence.sh` 驗自己的 PR 說明
+- 症狀：憲法第 7 條要求把 `scripts/verify-report.sh` 的表原樣貼進 PR 的「## 證據」段，但那支腳本的輸出自帶「## 驗證結果」標題；檢查腳本把任何 `## ` 開頭的行都當成下一段，證據段被切斷，回報「沒有證據表」。照規定做的人會被擋，只有改寫輸出（違反「原樣」）才過得了。
+- 根因：產生端（verify-report）與檢查端（check-pr-evidence）各自假設 Markdown 的段落結構，沒有共用的定義，也沒有一條測試拿產生端的真實輸出去餵檢查端。檢查端「任何二級標題都分段」的假設比範本寫的還寬。
+- 為什麼沒有更早被抓到：selftest 的證據 fixture 只有表格本身，沒有腳本輸出的標題與 commit 行；檢查腳本是同一批新寫的，第一次拿真實輸出跑就是這次。
+- 修正：檢查腳本只以範本的六個段名分段，其他標題留在段內。
+- 強制手段：`scripts/selftest.sh` 的「PR 說明：證據原樣貼上腳本輸出（自帶「## 驗證結果」標題）」（實作前失敗：修前的腳本對同一份 PR 說明回 1）。之後新增「產出要貼進某處、再由腳本檢查」的組合時，selftest 要拿產生端的真實輸出格式當 fixture。
+- 狀態：已強制
+- 相關：`scripts/check-pr-evidence.sh`、`scripts/verify-report.sh`、`.github/pull_request_template.md`
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

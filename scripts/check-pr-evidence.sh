@@ -10,7 +10,9 @@ root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 body=$(perl -0pe 's/<!--.*?-->//gs' <<<"${PR_BODY:-}")
 bad=0
 
-section() { awk -v h="## $1" '$0 == h {on = 1; next} /^## / {on = 0} on' <<<"$body" | sed '/^[[:space:]]*$/d'; }
+# 段落只以範本的六個段名切開：證據表腳本的輸出自帶「## 驗證結果」標題，原樣貼上時不能把「證據」段切斷。
+heads='^## (做了什麼|驗收條件|證據|本次裁決|請協調線處理|已知限制)$'
+section() { awk -v h="## $1" -v re="$heads" '$0 == h {on = 1; next} $0 ~ re {on = 0} on' <<<"$body" | sed '/^[[:space:]]*$/d'; }
 links_to() { grep -oE "\(($1/[^)[:space:]]+\.md)\)" <<<"$2" | tr -d '()' | sort -u; }
 
 for h in 做了什麼 驗收條件 證據 本次裁決 請協調線處理 已知限制; do
