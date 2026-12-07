@@ -117,8 +117,9 @@ check-no-payment: ## 憲法第 12 條：依賴與鎖檔不得出現金流或廣�
 
 test-scripts: ## repo 層腳本的回歸測試：scripts/*.test.sh 全部跑（新增的自動納入），每支在誘餌 repo 裡跑，確認不碰工作中的 repo
 # 執行器自己的測試先在執行器外直接跑：執行器把失敗吞掉時，經由它跑的結果也會一起被吞（lessons L-020）。
-	scripts/run-script-tests.test.sh
-	scripts/run-script-tests.sh
+# 兩支都跑完才判定，執行器的測試紅了，其他腳本測試的結果也要看得到（lessons L-014）；
+# 配方在 bash -e 底下跑，所以用 `|| 變數=$$?` 接住失敗，不能寫成 `指令; 變數=$$?`。
+	a=0; scripts/run-script-tests.test.sh || a=$$?; b=0; scripts/run-script-tests.sh || b=$$?; exit $$((a || b))
 
 check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文件提到的測試名
 	scripts/check-lessons.sh
