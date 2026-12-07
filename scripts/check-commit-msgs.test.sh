@@ -103,6 +103,12 @@ GIT_COMMITTER_EMAIL=someone@example.com git -C "$repo" -c user.name=test -c user
 merge_ref
 expect fail "的 committer 信箱不是 GitHub noreply" "只有提交者信箱不是 noreply" main
 
+fresh bot-noreply
+g switch -q -c pr
+git -C "$repo" -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' -c commit.gpgsign=false commit -q --allow-empty -m 'chore: 機器人帳號提交' >/dev/null || exit 1
+merge_ref
+expect pass "提交訊息與作者信箱：1 個 commit 通過" "機器人帳號的 noreply（帳號帶 [bot]）" main
+
 fresh empty
 expect fail "沒有任何非合併的 commit" "基準就是 HEAD，範圍裡一顆 commit 都沒有" HEAD
 
