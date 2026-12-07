@@ -116,6 +116,8 @@ check-no-payment: ## 憲法第 12 條：依賴與鎖檔不得出現金流或廣�
 	scripts/check-no-payment.sh
 
 test-scripts: ## repo 層腳本的回歸測試：scripts/*.test.sh 全部跑（新增的自動納入），每支在誘餌 repo 裡跑，確認不碰工作中的 repo
+# 執行器自己的測試先在執行器外直接跑：執行器把失敗吞掉時，經由它跑的結果也會一起被吞（lessons L-020）。
+	scripts/run-script-tests.test.sh
 	scripts/run-script-tests.sh
 
 check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文件提到的測試名

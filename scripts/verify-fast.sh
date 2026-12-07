@@ -82,7 +82,7 @@ if [[ -n "$ci_changed" ]]; then
 fi
 
 if [[ -n "$scripts_changed" ]]; then
-  step "腳本測試" scripts/run-script-tests.sh
+  step "腳本測試" "${MAKE:-make}" -s test-scripts
 fi
 
 if ((fail)); then

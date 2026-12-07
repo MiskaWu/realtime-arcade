@@ -3,7 +3,9 @@
 # 每支測試都在一個誘餌 repo 裡跑：工作目錄是誘餌，GIT_DIR、GIT_WORK_TREE 也指向誘餌，模擬 git hook 裡的環境
 # （lefthook 的 pre-push 會跑 verify-l0）。測試不論沿用 GIT_DIR、還是忘了 -C 直接寫目前目錄的 repo，
 # 寫到的都是誘餌；跑完誘餌的分支、HEAD、reflog、設定檔與工作樹必須不變（lessons L-020）。一支失敗不中斷，全部跑完才判定。
-# 執行器自己的測試：scripts/run-script-tests.test.sh。
+# 範圍：只看得到誘餌；測試用絕對路徑寫回 repo 根目錄，這裡看不到。
+# 執行器自己的測試是 scripts/run-script-tests.test.sh。執行器把失敗吞掉時，經由它跑的結果也會被吞，
+# 所以 make test-scripts 先在執行器外直接跑那支，再跑這支。
 set -uo pipefail
 shopt -s nullglob
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
