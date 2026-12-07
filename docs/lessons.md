@@ -234,4 +234,15 @@ flowchart LR
 - 狀態：已強制
 - 相關：backend.md §7、`games/memory-rush/internal/api/http.go` `staticHandler`
 
+### L-060　depguard 的套件規則只做前綴比對，「通用化」寫成萬用字元會整批失效
+
+- 日期：2026-12-08　發現於：F0 把 `.golangci.yml` 的 sim-pure 等規則從搶記憶體改成對 `games/*` 通用時
+- 症狀：把 `games/memory-rush/internal/sim` 換成 `games/*/internal/sim` 之後，sim 底下的每個 import 都被 sim-pure 擋下（16 筆誤報）；反過來，若 deny 規則寫成萬用字元，會變成「永遠不匹配、什麼都沒擋」而沒有任何報錯。
+- 根因：depguard 的 `pkg`、`allow` 是前綴比對，不是 glob（只有 `files` 是 glob）。設定檔讀得懂、`config verify` 也過，行為卻和字面不同。
+- 為什麼沒有更早被抓到：之前只有一款遊戲，規則寫死路徑，沒有人需要通用化。同一次還發現一個更早就有的洞：`**/internal/sim/**/*.go` 這個 glob 至少要一層子目錄，sim 最上層的檔案（例如 `hash.go`）完全沒被 depguard 檢查，引入 `time` 也不會報；沒有任何測試故意放一個違規 import 看它擋不擋。
+- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
+- 強制手段：`scripts/test-scaffold.sh`（`make test-scaffold`：暫時產生空遊戲，在 sim 放 `import "time"`，確認 depguard 真的擋下；實作前失敗：最上層檔案不報）；`scripts/gen-golangci.sh`（`--check` 由 `make lint-games` 在 `make verify-l0` 執行，新遊戲沒重產就失敗）。
+- 狀態：已強制
+- 相關：`scripts/templates/golangci-game.yml.tmpl`、docs/static-analysis.md §2
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
