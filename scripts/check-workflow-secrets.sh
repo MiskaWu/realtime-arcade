@@ -3,7 +3,7 @@
 # 允許：GITHUB_TOKEN（每次執行自動產生、執行完失效）、CLAUDE_CODE_OAUTH_TOKEN（審查 workflow 用的訂閱憑證，
 #       docs/handoff/11「審查的執行方式與憑證」）。要加新的秘密，先改這份清單並在 PR 說明理由（會加資安審查）。
 # 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。
-# CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
+# CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1

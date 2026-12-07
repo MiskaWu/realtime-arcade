@@ -3,7 +3,7 @@
 # - 檔名 docs/decisions/<YYYY-MM-DD>-<線>-<序號>.md，標題「# D-<同一個主幹> <一句話的決定>」；
 # - 欄位都在：時間、問題、選項、決定、理由、可否復原、復原方法與成本、影響的檔案或 PR、請擁有者回看的重點、擁有者的回應；
 # - 選項至少兩個（編號清單）；可否復原只能是 可、部分、否。
-# CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
+# CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 dir=$root/docs/decisions

@@ -4,7 +4,7 @@
 # 範圍：git 追蹤的檔案（鎖檔除外）。歷史裡的舊內容不改寫（改寫歷史要擁有者決定，docs/handoff/12）。
 # 允許：noreply@anthropic.com、*@users.noreply.github.com、noreply@github.com（GitHub 網頁操作的提交者）、git@github.com、example.com／.org／.net。
 # 誤判或測試資料：在 scripts/public-patterns-allow.txt 逐條寫「路徑<TAB>原因」，該檔整檔略過。
-# CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
+# CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1

@@ -94,9 +94,9 @@ jobs:
       - name: 憲法第 12 條：無金流
         if: ${{ !cancelled() }}
         run: make check-no-payment
-      - name: 憲法第 12、14、15 條與治理檢查（全歷史金鑰掃描、樣式掃描、workflow 長效金鑰、檢查腳本的自我測試）
+      - name: 憲法第 12、14、15 條與治理檢查（全歷史金鑰掃描、樣式掃描、workflow 長效金鑰）
         if: ${{ !cancelled() }}
-        run: make check-governance check-public check-secrets-history check-selftest
+        run: make check-governance check-public check-secrets-history
 
   l1-unit:
     needs: changes

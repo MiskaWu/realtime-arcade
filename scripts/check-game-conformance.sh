@@ -17,7 +17,7 @@
 #      不查第 2、3 項，並逐項警告第 14 條還缺什麼；目錄樹一出現其他檔就失敗（離開規格階段要刪掉這一列）。
 #      spec-stage 不得與同一款遊戲的其他待補列並存。沒登記的遊戲不論有沒有程式碼，一律照完整規則。
 # F0 補完某一項的檢查時，把對應的待補列刪掉，並在這裡加上那項檢查。
-# CHECK_ROOT 指定 repo 根目錄（selftest 用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
+# CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1

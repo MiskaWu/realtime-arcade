@@ -4,7 +4,7 @@
 # 掃：proto/、games/*/（internal、cmd、web/src、bots）、platform/；不掃文件、產生碼、node_modules。
 # 遊戲內帳本的用語（payout、派彩、escrow、bet、押注、settle）不是關鍵字。
 # 誤判：在 scripts/no-cashout-allow.txt 逐條寫「路徑<TAB>原因」，該路徑整檔略過；不准用萬用字元。
-# CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
+# CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1
