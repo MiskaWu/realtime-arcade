@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# make perf-report：用最新一份 L5 結果檔（games/memory-rush/perf/results/<時間>-<commit>.json，schema 1）與
-# 最新一份 benchmark 結果檔（games/memory-rush/perf/results/bench-*.json，schema "bench-1"）更新 README 指標表的「實測」與「環境」欄。
+# make perf-report：用最新一份 L5 結果檔（games/<id>/perf/results/<時間>-<commit>.json，schema 1）與
+# 最新一份 benchmark 結果檔（games/<id>/perf/results/bench-*.json，schema "bench-1"）更新 README 指標表的「實測」與「環境」欄。
 # 只填結果檔裡有的指標，其他列不動（維持 TBD 或原值）；寫進表格的數字照結果檔原樣，
 # check-metrics-table.sh 才對得回來源（憲法第 8 條）。
 # 用法：perf-report.sh [L5 結果檔] [benchmark 結果檔]；README 路徑可用 MR_README 覆寫（測試用）。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 readme=${MR_README:-README.md}
-l5=${1:-$(ls -1 games/memory-rush/perf/results/[0-9]*.json 2>/dev/null | sort | tail -n1)}
-bench=${2:-$(ls -1 games/memory-rush/perf/results/bench-*.json 2>/dev/null | sort | tail -n1)}
+l5=${1:-$(ls -1 games/$G/perf/results/[0-9]*.json 2>/dev/null | sort | tail -n1)}
+bench=${2:-$(ls -1 games/$G/perf/results/bench-*.json 2>/dev/null | sort | tail -n1)}
 [[ -n "$l5" || -n "$bench" ]] || { echo "找不到結果檔（先跑 make verify-l5 或 make bench-report）" >&2; exit 1; }
 
 parts=()
@@ -53,10 +55,10 @@ rows=$(printf '%s\n' "${parts[@]}")
 tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 # awk 的單字元 FS 是字面比對，不會被當成正規式的「或」（lessons L-002）。
-awk -F'|' -v rows="$rows" '
+awk -F'|' -v rows="$rows" -v g="$G" '
   BEGIN { n = split(rows, lines, "\n"); for (i = 1; i <= n; i++) { split(lines[i], f, "\t"); m[f[1]] = f[2]; e[f[1]] = f[3] } }
-  /^<!-- metrics:memory-rush:begin -->$/ { on = 1 }
-  /^<!-- metrics:memory-rush:end -->$/ { on = 0 }
+  $0 == "<!-- metrics:" g ":begin -->" { on = 1 }
+  $0 == "<!-- metrics:" g ":end -->" { on = 0 }
   on && /^\| / {
     name = $2; gsub(/^ +| +$/, "", name)
     if (name in m) { print "| " name " |" $3 "| " m[name] " | " e[name] " |"; done[name] = 1; next }

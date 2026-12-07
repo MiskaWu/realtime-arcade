@@ -18,11 +18,11 @@ layers_for_changes() {
     case "$f" in docs/*|games/*/docs/*|platform/*.md) continue ;; esac
     l0=1
     case "$f" in
-      platform/*|games/memory-rush/internal/sim/*|games/memory-rush/shared/*|proto/*) l1=1 l2=1 l3=1 l4=1 ;;
-      games/memory-rush/internal/room/*|games/memory-rush/internal/match/*|games/memory-rush/cmd/*) l1=1 l3=1 l4=1 ;;
-      games/memory-rush/internal/api/*|games/memory-rush/internal/store/*|games/memory-rush/db/*) l3=1 ;;
-      games/memory-rush/web/src/state/*|games/memory-rush/web/src/net/*) l1=1 l4=1 ;;
-      games/memory-rush/web/src/view/*|games/memory-rush/web/src/ui/*) l4=1 ;;
+      platform/*|games/*/internal/sim/*|games/*/shared/*|proto/*) l1=1 l2=1 l3=1 l4=1 ;;
+      games/*/internal/room/*|games/*/internal/match/*|games/*/cmd/*) l1=1 l3=1 l4=1 ;;
+      games/*/internal/api/*|games/*/internal/store/*|games/*/db/*) l3=1 ;;
+      games/*/web/src/state/*|games/*/web/src/net/*) l1=1 l4=1 ;;
+      games/*/web/src/view/*|games/*/web/src/ui/*) l4=1 ;;
     esac
   done <<<"$changed"
   local out=()
