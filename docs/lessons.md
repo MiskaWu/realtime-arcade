@@ -234,4 +234,15 @@ flowchart LR
 - 狀態：已強制
 - 相關：backend.md §7、`games/memory-rush/internal/api/http.go` `staticHandler`
 
+### L-018　腳本以為 HEAD 就是 PR 頭，CI 卻在 GitHub 合成的合併節點上跑
+
+- 日期：2026-12-08　發現於：審查代理（PR #2 的流程審查）
+- 症狀：第一個走 CI 的 PR（#2）`l0-static` 紅：「提交訊息不符 Conventional Commits：Merge d6be6b5… into ba7a212…」。PR 唯一的 commit 格式正確；本機在分支上跑同一支腳本是綠的。同一步後面的檢查因此都沒跑到。
+- 根因：`pull_request` 事件的 checkout 是 GitHub 合成的合併參照，HEAD 是「把 PR 頭合入基準」的合併節點；`check-commit-msgs.sh` 用 `rev-list base..HEAD`，假設 HEAD 就是 PR 頭，於是把不屬於 PR 的節點也算進去。腳本與 CI 對「PR 的 commit 是哪些」各有一套理解；凡是在 CI 上數 PR commit 的腳本都會踩到。
+- 為什麼沒有更早被抓到：腳本只在本機分支上跑過（那裡 HEAD 就是 PR 頭）；PR #2 之前 CI 沒跑過任何 PR；腳本本身沒有測試。
+- 修正：`rev-list --no-merges`。main 要求線性歷史，PR 本身不會有合併節點，略過合併節點不會漏掉 PR 的 commit。
+- 強制手段：`scripts/check-commit-msgs.test.sh`（在暫存 repo 模擬合併參照；實作前失敗：合併節點被當成要檢查的 commit；另驗 PR 裡不合格的 commit 仍會被擋），由 `.github/workflows/ci.yml` 的 l0-static 每次執行。
+- 狀態：已強制
+- 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
