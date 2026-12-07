@@ -267,4 +267,26 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-018、L-019（同一批腳本測試）
 
+### L-019　本機的 workflow 檢查比 CI 寬：外部工具不在 PATH 上時安靜略過
+
+- 日期：2026-12-08　發現於：G0 PR 的 CI（l0-static 的 `make lint-ci`）
+- 症狀：審查 workflow 的 plan 步驟在同一個指令裡讀寫 `$GITHUB_OUTPUT`，CI 的 actionlint 回報 shellcheck SC2094 而失敗；同一份檔在本機跑 `make lint-ci` 通過，結束碼 0。
+- 根因：actionlint 只在 PATH 上找得到 shellcheck 時才檢查 `run:` 的腳本，找不到就不做也不提示。CI 的執行環境預裝 shellcheck，本機沒有，所以同一個目標在兩處檢查的範圍不同，版本也沒釘。凡是「依 PATH 決定要不要做」的檢查，都要把工具釘版並明確指定，不讓環境決定範圍。
+- 為什麼沒有更早被抓到：`make lint-ci` 在本機一直是綠的，沒有任何輸出提到 shellcheck 被略過；也沒有一條測試拿一個一定有 shellcheck 問題的 workflow 去餵它。
+- 修正：新增 `scripts/shellcheck.sh`，用 `uv tool run` 取釘版的 `shellcheck-py`；Makefile 與 `scripts/verify-fast.sh` 的 actionlint 一律帶 `-shellcheck=scripts/shellcheck.sh`；版本登記在 references 並由 `check-versions` 比對。plan 步驟改成先寫暫存檔再讀。
+- 強制手段：`scripts/selftest.sh` 的「actionlint：shellcheck 抓到同一指令讀寫同一檔（SC2094）」（以突變確認：把 `-shellcheck=` 設成空字串時這案失敗）；`scripts/check-versions.sh` 的 shellcheck 列。
+- 狀態：已強制
+- 相關：L-014、`.github/workflows/review.yml` plan 步驟、`Makefile` `ACTIONLINT`
+
+### L-020　必要檢查只看名稱與結論：被略過算通過，同名的檢查別人也做得出來
+
+- 日期：2026-12-08　發現於：G0 PR 的流程審查（code-reviewer 與 security-reviewer 各自提出）
+- 症狀：審查 workflow 的 `review-passed` 依賴 plan；fork 來的 PR 或草稿讓 plan 被條件略過時，`review-passed` 也跟著略過，而規則集把略過當成通過。另外，同 repo 的 PR 可以在自己的 workflow 加一個叫 `review-passed` 的 job（或要 `checks: write` 自己寫檢查結果），必要檢查只比對名稱，分不出是誰產生的。`check-workflow-secrets.sh` 只認 `secrets.<名稱>`，`toJSON(secrets)`、`secrets[...]`、`secrets: inherit` 都繞得過。
+- 根因：把「檢查跑過且綠」當成「檢查的目的達成」，沒有從攻擊者的角度問：這個綠燈還能怎麼得到。必要檢查是名稱加結論的比對，任何會影響名稱或讓 job 不執行的路徑都是缺口；擋特定寫法的掃描，也要先問「不寫成那個樣子還拿得到嗎」。
+- 為什麼沒有更早被抓到：selftest 只餵「正常的審查 workflow」與「明顯違規」兩種資料，沒有「被略過」與「另一個 workflow 冒名」的資料；秘密掃描的 fixture 只有具名引用。
+- 修正：`review-passed` 改成 `if: always()`，前置沒成功就失敗；用基準分支的 `scripts/check-review-check.sh` 掃 PR 的 workflow，別的 workflow 出現 `review-passed`、要 `checks`／`statuses` 寫入權、job 名稱用運算式拼字就失敗，`review.yml` 的觸發只能是 `pull_request_target`。秘密掃描在去掉註解、具名引用與 `secrets:` 對映鍵後，只要還出現 `secrets` 就失敗。
+- 強制手段：`scripts/selftest.sh` 的「審查檢查：…」六案與「workflow 金鑰：…」三案（實作前失敗：修前的秘密掃描對 `toJSON(secrets)` 回 0；冒名的 workflow 沒有任何檢查）；`.github/workflows/review.yml` 的「PR 不得偽造 review-passed」步驟。
+- 狀態：已強制（規則集要求 `review-passed` 的來源是 GitHub Actions，仍待擁有者設定，見 `docs/handoff.md`「請協調線處理」）
+- 相關：憲法第 10 條、`scripts/check-review-check.sh`、`scripts/check-workflow-secrets.sh`
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

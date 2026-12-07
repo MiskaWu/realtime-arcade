@@ -46,6 +46,7 @@ check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' 
 check "Node.js |" 1 "CI NODE_VERSION" "$(grep -oE 'NODE_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
 check "actionlint |" 1 "actionlint" "$(gomod tools/actionlint/go.mod github.com/rhysd/actionlint)"
 check "Go |" 1 "tools/actionlint/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/actionlint/go.mod)"
+check "shellcheck |" 1 "shellcheck（actionlint 用）" "$(grep -oE '^SHELLCHECK_PY=[0-9.]+' scripts/shellcheck.sh | cut -d= -f2 | cut -d. -f1-3)"
 check "gitleaks |" 1 "gitleaks" "$(gomod tools/gitleaks/go.mod github.com/zricethezav/gitleaks/v8)"
 check "Go |" 1 "tools/gitleaks/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/gitleaks/go.mod)"
 check "pnpm |" 1 "packageManager" "$(jq -r '.packageManager' package.json | sed -E 's/^pnpm@([0-9.]+).*/\1/')"
