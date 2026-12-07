@@ -146,7 +146,7 @@ message EconomyValues {
   optional double event_wager_sq_sum = 4;
   // 純退款總額：扣了押注、沒有開出結果就全額退回（百家樂作廢局的退回、搶記憶體未命中的子彈）。
   int64 refund_total = 5;
-  // 這一格有押注的不同玩家數；公開頁面用它決定能不能顯示這一格（SPEC §11）。
+  // 這一格有押注的不同玩家數（SPEC §6.4）。
   uint64 distinct_players = 6;
 }
 
