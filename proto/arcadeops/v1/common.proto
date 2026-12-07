@@ -1,0 +1,97 @@
+// 營運統計介面的共用型別：維度、直方圖、錯誤。
+// 語意、單位、限制與合併規則見 platform/opsmetrics/SPEC.md；設計理由見 docs/adr/0002-ops-backoffice.md。
+syntax = "proto3";
+
+package arcadeops.v1;
+
+// 玩家種類。由伺服器從工作階段判定，不由用戶端宣告（SPEC §3）。
+enum PlayerKind {
+  PLAYER_KIND_UNSPECIFIED = 0;
+  PLAYER_KIND_HUMAN = 1;
+  PLAYER_KIND_BOT = 2;
+}
+
+// 可用來分組的維度（SPEC §3 的表列出每個維度適用哪些列）。
+enum Dimension {
+  DIMENSION_UNSPECIFIED = 0;
+  DIMENSION_GAME_ID = 1;
+  DIMENSION_PLAYER_KIND = 2;
+  DIMENSION_DRILL_ID = 3;
+  DIMENSION_BOT_COHORT = 4;
+  DIMENSION_RTP_VERSION = 5;
+  DIMENSION_BUILD_VERSION = 6;
+  DIMENSION_BET_TYPE = 7;
+}
+
+// 一列資料的維度值。只有請求的 group_by 列出的維度有意義；其餘維度一律是零值，意思是「全部加總」。
+message Dimensions {
+  // 遊戲代號，等於 games/<id> 的目錄名，例如 "memory-rush"。
+  string game_id = 1;
+  PlayerKind player_kind = 2;
+  // 演練編號；空字串表示不屬於任何演練。
+  string drill_id = 3;
+  // bot 族群；真人一律是空字串。
+  string bot_cohort = 4;
+  // RTP 版本，等於該遊戲規章與數學報告裡的版本名。
+  string rtp_version = 5;
+  // 部署版本（伺服器的版本字串，與 Describe 的 build_version 同一個來源）。
+  string build_version = 6;
+  // 下注種類，由遊戲定義。同一（RTP 版本, 下注種類）內，每單位押注的派彩分佈必須相同（SPEC §6.1、裁決 D-02）：
+  // 例如百家樂的 "banker"、"player"、"tie"，搶記憶體的五種目標；只有一種派彩分佈的遊戲固定為 "base"。
+  string bet_type = 7;
+}
+
+// 過濾條件：每個欄位有值才過濾，等值比對；同一維度只能給一個值（要比較多個值就用 group_by）。
+message DimensionFilter {
+  optional string game_id = 1;
+  // PLAYER_KIND_UNSPECIFIED 表示不過濾。
+  PlayerKind player_kind = 2;
+  // 有值且為空字串時，只取不屬於任何演練的資料。
+  optional string drill_id = 3;
+  optional string bot_cohort = 4;
+  // 指定 rtp_version 或 bet_type 時，回應的 operations_rows 是空的（SPEC §4）。
+  optional string rtp_version = 5;
+  optional string build_version = 6;
+  optional string bet_type = 7;
+}
+
+// 直方圖的邊界版面。邊界寫死在 SPEC §6，同一版面的直方圖可以逐格相加；要換邊界就加新的版面值，不改舊的。
+// 接收端遇到不認得的版面，那一個直方圖當成不帶。
+enum HistogramLayout {
+  HISTOGRAM_LAYOUT_UNSPECIFIED = 0;
+  // 延遲，毫秒，16 格。
+  HISTOGRAM_LAYOUT_LATENCY_MS_V1 = 1;
+  // 工作階段長度，秒，11 格。
+  HISTOGRAM_LAYOUT_DURATION_S_V1 = 2;
+  // 重連耗時，毫秒，12 格。
+  HISTOGRAM_LAYOUT_RECONNECT_MS_V1 = 3;
+}
+
+message Histogram {
+  HistogramLayout layout = 1;
+  // 第 i 格是落在（第 i-1 個邊界, 第 i 個邊界] 的次數；長度固定為該版面的邊界數加一（最後一格是溢出）。
+  repeated uint64 counts = 2;
+}
+
+// 錯誤碼。HTTP 狀態碼與錯誤碼的對照見 SPEC §7；接收端以 HTTP 狀態碼為準，本文只是補充。
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_INVALID_ARGUMENT = 1;
+  ERROR_CODE_RANGE_TOO_LARGE = 2;
+  ERROR_CODE_TOO_MANY_ROWS = 3;
+  ERROR_CODE_PAYLOAD_TOO_LARGE = 4;
+  ERROR_CODE_RATE_LIMITED = 5;
+  ERROR_CODE_UNAUTHENTICATED = 6;
+  ERROR_CODE_UNSUPPORTED_VERSION = 7;
+  ERROR_CODE_UNAVAILABLE = 8;
+  // 有效的 token，但這位玩家目前沒有進行中（或剛結束）的工作階段，不收回報（SPEC §5）。
+  ERROR_CODE_FORBIDDEN = 9;
+}
+
+// 非 2xx 回應的本文。message 只給人看，不含玩家識別資訊與內部細節。
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+  // 限流或暫時不可用時，建議多久後再試（毫秒）；其他錯誤為 0。
+  uint32 retry_after_ms = 3;
+}

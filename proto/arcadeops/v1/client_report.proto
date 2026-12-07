@@ -1,0 +1,43 @@
+// 用戶端（瀏覽器或 bot）回報連線品質。掛在各遊戲的公開埠，需要該遊戲發的 Bearer token；只收 application/x-protobuf。
+// 收集端由 platform/opsmetrics 提供（裁決 D-01）。送出方式、大小與速率限制見 platform/opsmetrics/SPEC.md §5。
+syntax = "proto3";
+
+package arcadeops.v1;
+
+import "arcadeops/v1/common.proto";
+
+service ClientReportService {
+  // POST /arcadeops/v1/client-reports
+  rpc SubmitClientReport(SubmitClientReportRequest) returns (SubmitClientReportResponse);
+}
+
+// 一份回報是「上一份送出後到現在」的累計值（不是逐事件）。維度不在本文裡：伺服器從 token 對應的工作階段取得。
+message SubmitClientReportRequest {
+  uint32 interface_version = 1;
+  // 用戶端產生的隨機識別碼（UUID v4 的 36 字元字串）；重送同一個 id 只採計一次。
+  string report_id = 2;
+  ClientCounters counters = 3;
+  // 成功的重連的耗時（HISTOGRAM_LAYOUT_RECONNECT_MS_V1），總次數等於 counters.reconnect_successes；沒有就不帶。
+  Histogram reconnect_duration = 4;
+  // HISTOGRAM_LAYOUT_LATENCY_MS_V1；沒有下注就不帶。
+  Histogram bet_confirm_rtt = 5;
+}
+
+// 次數。每個欄位上限見 SPEC §5，超過整份回報被拒。
+message ClientCounters {
+  // 一次重連在結束（成功或放棄；離開頁面時還在重連算放棄）時才計入 attempts，成功的同時計入 successes。
+  uint32 reconnect_attempts = 1;
+  uint32 reconnect_successes = 2;
+  uint32 false_reconnects = 3;
+  uint32 desyncs = 4;
+  uint32 freezes = 5;
+  uint32 visible_corrections = 6;
+  uint32 clock_jumps = 7;
+}
+
+message SubmitClientReportResponse {
+  // 這個 report_id 之前已經採計過（本次沒有再加）。
+  bool duplicate = 1;
+  // 下一份回報最早可以在幾毫秒後送出。
+  uint32 next_report_after_ms = 2;
+}
