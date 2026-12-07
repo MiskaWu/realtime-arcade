@@ -1,0 +1,233 @@
+# 老虎機引擎規格：資料格式、結構驗證、機制策略
+
+狀態：**待數學複核**（§5 的 `lines` 語意與 §7 的報告方法一併複核）。
+本檔讓第 2 項（引擎）與第 3 項（數學報告產生器）可以照著寫測試與實作；第二款只加資料與機制，不改引擎。
+玩家規則、亂數與結算見 [game-rules.md](game-rules.md)；第一款的數值見 [titles/neon-orchard.md](titles/neon-orchard.md)。
+
+## 1. 目標與邊界
+
+- **一款老虎機 = 一份資料**：`games/slots/titles/<id>/` 底下的輪帶、賠付表、機制與 RTP 版本。
+- **可替換的規則是策略**：判獎（線數、路數）與追加流程（免費遊戲）各是一個實作機制介面的套件，經註冊表依 id 取用。新增一種機制 = 加一個套件並註冊；引擎其他部分不動。
+- **引擎內不得出現依款式名稱或款式 id 的分支**。款式之間的差異只能來自資料與機制參數。
+- 數值與輪帶只寫在資料檔；程式與測試從資料讀，不抄數字（憲法第 5 條：規則數值只有一個來源）。規格裡的數字是設計稿與複核對象，資料檔建立後以資料檔為準（§3.6 的版本雜湊把兩者綁住）。
+
+## 2. 套件切分
+
+| 套件 | 內容 | 純度 |
+|---|---|---|
+| `games/slots/internal/sim` | 一局的計算：抽停點、組盤面、依序套用機制、彙總贏分。介面（§5）定義在這裡。 | 憲法第 2 條：零 I/O、零時鐘、零 goroutine、零浮點、零全域可變狀態；輸出只由（款式模型、版本、`K`、`nonce`）決定 |
+| `games/slots/internal/mech/<機制>` | 每種機制一個套件，實作 §5 的介面（判獎與理論期望值）；目錄名是機制 id 去掉連字號（`lines`、第二款的 `ways`、`freegames`） | 同 sim；另允許 `math/big`（精確有理數，只用在 §5 的期望值計算） |
+| `games/slots/internal/engine` | 讀資料檔、結構驗證（§4）、建立不可變的款式模型、算版本雜湊、載入時的 RTP 檢查（§8）、註冊表 | 有 I/O；不放判獎邏輯 |
+| `games/slots/internal/mathreport` | 數學報告：理論 RTP、全窮舉、蒙地卡羅（§7） | 離線工具，不進伺服器的請求路徑 |
+| `games/slots/titles/<id>/` | 款式資料（§3） | 資料 |
+
+註冊表不是全域變數：伺服器與工具在 `main` 明確建立（例如 `engine.NewRegistry(lines.New(), …)`），再傳進載入器；測試可以只註冊需要的機制。
+亂數的 PRF 用 `platform/fairness`（模組未就緒時用介面替身，標記待遷移）；拒絕取樣（[game-rules.md](game-rules.md) §4）在 sim 內，經一個可注入的抽樣介面，讓測試能強制走到重抽的分支。
+
+## 3. 資料格式
+
+設定檔用 YAML（專案的預設）。分數一律寫成字串 `"p/q"`，不經過浮點。YAML 解析套件在第 2 項查證後登記到 `docs/references.md`。
+
+### 3.1 目錄
+
+```text
+games/slots/titles/<id>/
+  title.yaml          款式定義：盤面、符號、押注、機制、版本清單
+  paytable.yaml       賠付表
+  lines.yaml          線（lines 機制的參數檔；其他機制有自己的參數檔或不需要）
+  reels/<版本 id>.yaml  每個 RTP 版本一份輪帶
+  math-report.md      數學報告（§7 產生，提交進 repo）
+```
+
+### 3.2 `title.yaml`
+
+```yaml
+schema: slots.title/v1
+id: neon-orchard            # 等於目錄名，^[a-z0-9]+(-[a-z0-9]+)*$
+name: 霓虹果園               # 顯示用；不進版本雜湊
+grid: {reels: 5, rows: 3}
+symbols:                    # 順序有意義：報告與雜湊都照這個順序
+  - {code: W, id: WILD, name: 百搭星, kind: wild}
+  - {code: "7", id: SEVEN, name: 七, kind: normal}
+  - {code: B, id: BELL, name: 鈴鐺, kind: normal}
+  # …其餘一般符號
+bet:
+  line_bet_options: [1, 2, 5, 10]
+mechanics:                  # 依序套用；第一個必須是判獎機制
+  - id: lines
+    params: {min_count: 3, lines_file: lines.yaml}
+paytable: paytable.yaml
+versions:
+  - {id: rtp96, reels: reels/rtp96.yaml, rtp: "24/25"}
+  - {id: rtp94, reels: reels/rtp94.yaml, rtp: "47/50"}
+  - {id: rtp92, reels: reels/rtp92.yaml, rtp: "23/25"}
+default_version: rtp96
+```
+
+### 3.3 `paytable.yaml`
+
+```yaml
+# 線注倍數；未列出的連線數為 0
+pays:
+  WILD:   {3: 50, 4: 250, 5: 1000}
+  SEVEN:  {3: 50, 4: 200, 5: 1000}
+  # …
+```
+
+### 3.4 `lines.yaml`
+
+```yaml
+# 每條線在各輪取哪一列（0 = 上）
+lines:
+  - [1, 1, 1, 1, 1]
+  - [0, 0, 0, 0, 0]
+  # …
+```
+
+### 3.5 `reels/<版本 id>.yaml`
+
+```yaml
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起
+strips:
+  - "B W 7 M L G P C L B M C G P L C B 7 M L G P C L B M G P L C"
+  # …共 grid.reels 條
+```
+
+用字串而不是 YAML 清單，是為了讓一條輪帶在 diff 與複核時佔一行。
+
+### 3.6 版本雜湊（version hash）
+
+每個 RTP 版本有一個雜湊，只涵蓋**會影響結果的欄位**；顯示名稱、註解、YAML 排版都不影響它。局紀錄存它，驗算與數學複核紀錄都用它指向確切的資料。
+
+```text
+version_hash = hex( SHA-256( 標準文字 ) )
+
+標準文字：以下各行依序，每行以 "\n" 結尾，UTF-8，無多餘空白
+  slots.title/v1
+  id=<款式 id>
+  grid=<reels>x<rows>
+  symbol=<code>,<id>,<kind>                    每個符號一行，照 symbols 的順序
+  line_bet_options=<以逗號分隔>
+  mechanic=<機制 id>;<機制的標準參數>          每個機制一行，照 mechanics 的順序；標準參數由機制定義（§5）
+  pay=<符號 id>,<連線數>,<倍數>                照符號順序、連線數由小到大；倍數為 0 的不列
+  version=<版本 id>;rtp=<既約分數 p/q>
+  strip=<輪號 1 起>,<以單一空白分隔的代碼>     每輪一行
+```
+
+`lines` 機制的標準參數：`min_count=<n>;lines=<每條線以逗號分隔、線與線以 / 分隔>`，例如 `min_count=3;lines=1,1,1,1,1/0,0,0,0,0/…`。
+
+加一個新版本不會改變既有版本的雜湊；改賠付表或線會改變全部版本的雜湊（因為結果改變了）。
+第一款三個版本的雜湊與一份標準文字全文在 [titles/neon-orchard.md](titles/neon-orchard.md) §11.1，第 2 項的實作以它當測試向量。
+
+## 4. 結構驗證
+
+載入時全部檢查，任何一條不成立就拒絕載入，錯誤訊息帶檔名與欄位路徑。錯誤用哨兵錯誤包裝（`errors.Is` 比對），不比字串。
+
+| # | 規則 | 哨兵錯誤 |
+|---|---|---|
+| V1 | `schema` 是已知的版本；`id` 符合格式且等於目錄名 | `ErrSchema` |
+| V2 | `grid.reels` 在 3–6、`grid.rows` 在 1–5 | `ErrSchema` |
+| V3 | 符號的 `code` 唯一，且是單一字元 `[0-9A-Z]`；`id` 唯一，符合 `^[A-Z][A-Z0-9_]*$`；`kind` 是 `normal`、`wild`、`scatter` 之一 | `ErrSymbol` |
+| V4 | `wild` 至多一個；`scatter` 只有在某個機制宣告使用時才允許 | `ErrSymbol` |
+| V5 | `line_bet_options` 非空、正整數、嚴格遞增、最大不超過 1000 | `ErrBet` |
+| V6 | 賠付表只引用已宣告的符號；連線數在 1–`grid.reels`；倍數是非負整數；同一符號的倍數隨連線數不遞減 | `ErrPaytable` |
+| V7 | 每個機制 id 都已註冊；第一個是判獎機制，其後只能是追加流程；判獎機制恰好一個 | `ErrMechanic` |
+| V8 | 機制參數由該機制驗證（例：`lines` 的每條線長度等於 `grid.reels`、每格在 `0…rows−1`、線兩兩不同、`min_count` 在 2–`grid.reels`、賠付表中小於 `min_count` 的連線數倍數必須為 0） | `ErrMechanic` |
+| V9 | 至少一個版本；版本 id 唯一，符合 `^[a-z0-9]+$`；`default_version` 存在 | `ErrVersion` |
+| V10 | 每個版本的輪帶數等於 `grid.reels`；每條長度在 `grid.rows`–1000；只含已宣告的代碼；每個非 scatter 的符號至少出現在一條輪帶上 | `ErrReels` |
+| V11 | `rtp` 是既約分數 `p/q`，`0 < p/q < 1` | `ErrVersion` |
+| V12 | 每個版本由機制算出的理論 RTP（§5、§8）與宣告值**精確相等** | `ErrRTPMismatch` |
+
+V10 的長度上限 1000 遠小於亂數的 `n ≤ 2^32`；第一款每輪 30 格。
+款式自己的設計性質（例如第一款「相鄰兩格不同」）不是引擎規則，寫在該款的規章並由該款的測試檢查。
+
+## 5. 機制策略介面與註冊表
+
+### 5.1 介面
+
+以下是語意；Go 的命名與參數型別第 2 項可以調整，但方法不得超過 5 個（`interfacebloat`），也不得把款式 id 傳進機制做分支。
+
+```go
+// 定義在使用端 games/slots/internal/sim。
+type Mechanic interface {
+	// ID 對應資料檔的 mechanics[].id。
+	ID() string
+	// Validate 在載入時檢查參數與款式資料（§4 的 V8），並回傳標準參數字串（§3.6）。
+	Validate(t *TitleSpec, params Params) (canonical string, err error)
+	// Apply 是純函式：讀取目前的局狀態（盤面、已抽的停點、已有的贏分與事件），
+	// 追加這個機制產生的贏分與事件；需要更多亂數時經 st.Draw(n) 依序抽取。
+	Apply(st *SpinState) error
+	// ExpectedReturn 是這個機制對某個版本的理論 RTP 的貢獻（每單位總押注的期望贏分），精確有理數。
+	ExpectedReturn(t *TitleSpec, v VersionID) (*big.Rat, error)
+}
+```
+
+- **判獎機制**（`lines`、第二款的 `ways`）：`Apply` 依盤面產生基本局的贏分；`ExpectedReturn` 以解析式計算（`lines` 見 §5.3）。
+- **追加流程**（第二款的 `free-games`）：`Apply` 在判獎之後執行，可以再抽停點、組新盤面、呼叫判獎機制計算子局的贏分；`ExpectedReturn` 以解析式計算（第二款的規格要寫出推導），並以蒙地卡羅交叉驗證。
+- 一個版本的理論 RTP = 所有機制的 `ExpectedReturn` 加總。
+
+### 5.2 註冊表
+
+`id → Mechanic`。重複註冊同一個 id 是程式錯誤（建立註冊表時回傳錯誤）。資料引用未註冊的 id 時載入失敗（V7）。
+第一款只需要 `lines`。第二款加 `ways` 與 `free-games`，引擎其他部分不改；若真的需要改引擎，先向協調線說明資料與策略為什麼不夠。
+
+### 5.3 `lines` 機制
+
+參數：`min_count`（2–`grid.reels`）、`lines_file`（線的定義，§3.4）。線數固定等於檔中的線數；總押注 = 線數 × 線注。
+
+判獎（每條線）：
+
+1. `w` = 從第 1 輪起連續的 wild 個數（沒有 wild 符號時為 0）。Wild 連線贏分 = `pay(wild, w)`，`w < min_count` 時為 0。
+2. `w < reels` 時，`x` = 第 `w+1` 輪的符號；`n` = 從第 1 輪起連續「等於 `x` 或是 wild」的個數；符號連線贏分 = `pay(x, n)`，`n < min_count` 時為 0。
+3. 這條線的贏分 = 兩者取大；輸出記下付錢的符號與連線數（取大時同分，記 wild）。
+4. 輸出每一條贏分大於 0 的線：線號、符號、連線數、倍數、贏分（倍數 × 線注）。
+
+`scatter` 符號不參與 `lines` 判獎（第一款沒有 scatter）。
+
+理論期望值（每單位總押注）：
+
+```text
+ExpectedReturn = Σ_{t ∈ S^reels} pay_line(t) × Π_r c_{v,r}(t_r)  /  Π_r L_{v,r}
+```
+
+`pay_line(t)` 是上面 1–3 步對符號組合 `t` 的倍數。成立的理由：每條線在每一輪取的位置都是均勻停點的平移，所以符號分布是 `c_{v,r}(s)/L_{v,r}`，各輪獨立；
+每條線的期望值相同，總押注是線數 × 線注，兩者的線數相消（推導見 [titles/neon-orchard.md](titles/neon-orchard.md) §7）。
+實作可以逐一走過 `|S|^reels` 種組合（第一款 8⁵ = 32,768），或依輪遞迴並在權重為 0 時剪枝。
+
+## 6. 一局的計算管線（sim）
+
+1. 輸入：款式模型、版本 id、`K`、`nonce`、線注。
+2. 依 [game-rules.md](game-rules.md) §4，第 1 到第 `reels` 輪依序抽停點。
+3. 組盤面。
+4. 依 `mechanics` 的順序呼叫 `Apply`。
+5. 彙總：總贏分 = 所有贏分之和；輸出停點、盤面、贏分明細、事件、用掉的抽樣次數。
+
+所有走訪都依宣告的順序（符號、線、機制、輪），不走訪 Go 的 map。同一組輸入在任何機器上產生逐位元相同的輸出；L1 以固定種子清單與隨機種子檢查「同輸入同輸出」。
+
+## 7. 數學報告（第 3 項）
+
+產生器 `games/slots/cmd/mathreport`（名稱第 3 項定），對每一款的每一個版本輸出 `titles/<id>/math-report.md`，開頭寫明「參照 GLI-19 v4.0，未經認證」。內容：
+
+| 段落 | 方法 | 結果的形式 |
+|---|---|---|
+| 理論 RTP | 各機制 `ExpectedReturn` 加總 | 既約分數與百分比；與宣告值是否精確相等 |
+| 賠付組合表 | 判獎機制依符號與連線數分解 | 組合數與貢獻（整數），合計等於 RTP 的分子 |
+| 全窮舉 | 只有判獎機制時：走過 `Π L_r` 個停輪組合，每個組合跑真正的 `Apply` | 命中頻率、贏分 ≥ 總押注的比例、變異數（精確分數）、最大贏分與組合數、贏分分布 |
+| 蒙地卡羅 | 走真實的開獎路徑（含拒絕取樣），固定種子清單加一個隨機種子 | RTP 與命中頻率是否落在容許範圍（各款規格的判準；第一款見 neon-orchard §10） |
+| 版本雜湊 | §3.6 | 十六進位 |
+
+- 窮舉的 RTP 必須與 `ExpectedReturn` 的結果逐位相等；這是判獎實作與解析式互相驗證。
+- 有追加流程時（第二款），無法窮舉的部分以解析式為準、蒙地卡羅交叉驗證，報告寫明哪些數字是精確值、哪些是估計。
+- CI 重新產生報告並 `git diff --exit-code`；資料改了報告沒更新就失敗。
+- 複核紀錄（`games/slots/docs/math-review/`）記下被複核的版本雜湊；conformance 檢查每個上架版本的雜湊都有對應的複核紀錄。
+
+## 8. 載入時的檢查
+
+伺服器啟動時載入全部款式；任何一款不通過 §4（含 V12）就拒絕啟動，並在日誌寫明款式、版本與原因。
+V12 在載入時以解析式計算，第一款是 3 個版本 × 32,768 種組合，成本可以忽略；追加流程的解析式若成本高，改為比對數學報告中記錄的精確值與版本雜湊。
+
+## 9. 版本與相容
+
+- `schema: slots.title/v1`：欄位只增不改；不相容的格式開 `v2`，引擎同時支援到舊款式全部遷移。
+- `rules_version`（[game-rules.md](game-rules.md) §13）改變時，既有款式的數學報告全部重新產生並重新複核。
+- 已經出現在局紀錄裡的版本雜湊，其資料永遠可以從 repo 歷史取回，驗算才做得到；所以不刪除、不改寫已上線版本的資料檔，要改就加新版本。
