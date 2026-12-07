@@ -2,7 +2,7 @@
 # 跑全部腳本測試（scripts/*.test.sh，新增的測試檔自動納入）。用法：run-script-tests.sh
 # 每支測試都在一個誘餌 repo 裡跑：工作目錄是誘餌，GIT_DIR、GIT_WORK_TREE 也指向誘餌，模擬 git hook 裡的環境
 # （lefthook 的 pre-push 會跑 verify-l0）。測試不論沿用 GIT_DIR、還是忘了 -C 直接寫目前目錄的 repo，
-# 寫到的都是誘餌；跑完誘餌的 HEAD、分支與 reflog 必須不變（lessons L-020）。一支失敗不中斷，全部跑完才判定。
+# 寫到的都是誘餌；跑完誘餌的分支、HEAD、reflog、設定檔與工作樹必須不變（lessons L-020）。一支失敗不中斷，全部跑完才判定。
 # 執行器自己的測試：scripts/run-script-tests.test.sh。
 set -uo pipefail
 shopt -s nullglob
@@ -12,11 +12,13 @@ root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 
-state() { # $1 = 誘餌 repo；分支、HEAD 與 reflog 任何一項變了都算改到
+state() { # $1 = 誘餌 repo；分支、HEAD、reflog、設定檔、暫存區與工作樹任何一項變了都算改到
   git -C "$1" for-each-ref --format='%(refname) %(objectname)'
   git -C "$1" symbolic-ref -q HEAD || echo "HEAD 分離"
   git -C "$1" rev-parse HEAD
   git -C "$1" reflog --all --format='%H %gs'
+  git -C "$1" config --local --list
+  git -C "$1" status --porcelain --untracked-files=all
 }
 
 tests=("$root"/scripts/*.test.sh)
