@@ -4,6 +4,8 @@
 # 所以這裡用真的 verify-report.sh 產生報表（make 換成假的，秒過），照原樣貼進 PR 範本，再跑檢查。
 # 用法：check-pr-evidence.test.sh
 set -uo pipefail
+# git hook 會匯出 GIT_DIR 等變數，優先於 git -C；不清掉，暫存 repo 的操作會做到真的 repo 上（lessons L-020）。
+while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
 dir="$(cd "$(dirname "$0")" && pwd)"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT

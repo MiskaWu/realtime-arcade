@@ -5,6 +5,8 @@
 # 包括 PR 中途按「Update branch」留下的合併節點之前的 commit，以及合併進來的側枝。
 # 用法：check-commit-msgs.test.sh
 set -uo pipefail
+# git hook 會匯出 GIT_DIR 等變數，優先於 git -C；不清掉，暫存 repo 的操作會做到真的 repo 上（lessons L-020）。
+while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
 script="$(cd "$(dirname "$0")" && pwd)/check-commit-msgs.sh"
 root=$(mktemp -d) || exit 1
 trap 'rm -rf "$root"' EXIT
@@ -14,6 +16,8 @@ fresh() { # 每個情況用一個新的暫存 repo，main 上有一顆基準 com
   repo="$root/$1"
   mkdir -p "$repo" || exit 1
   g init -q -b main
+  [[ $(cd "$(git -C "$repo" rev-parse --absolute-git-dir)" && pwd -P) == "$(cd "$repo" && pwd -P)/.git" ]] ||
+    { echo "失敗：暫存 repo 沒有建在 $repo，停止以免改到別的 repo"; exit 1; }
   g commit -q --allow-empty -m 'chore: 基準'
 }
 g() { git -C "$repo" -c user.name=test -c user.email=test -c commit.gpgsign=false "$@" >/dev/null || exit 1; }
