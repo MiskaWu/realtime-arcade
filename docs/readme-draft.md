@@ -2,6 +2,8 @@
 
 給協調線合入 README 用。`【待量：…】`、`【待擁有者提供：…】` 是**還不能發布**的佔位標記：合入前必須全部換成結果檔的數字或擁有者提供的事實。I1 要求首屏沒有 TBD，所以任何一個標記還在，就不能合入。
 
+**連結前綴**：本檔放在 `docs/` 下，檔內的相對連結以 `docs/` 為基準（例如 `../games/…`、`roles.md`）。合入根目錄 README 時，`../` 要拿掉、同在 `docs/` 的檔案要加 `docs/` 前綴，合入後逐一確認連結存在。
+
 寫作規則：不寫倍數；數字只來自結果檔；效能數字只用專案租用的雲端機器量到的。
 
 ---
@@ -37,7 +39,7 @@
 ## 請試著弄斷它
 
 1. 開啟試玩網址，打一局《搶記憶體》。
-2. 中途開關一次飛航模式，看畫面如何回到同一座位。
+2. 中途開關一次飛航模式，看畫面如何回到同一座位。**規劃中，現在不成立**：搶記憶體的重連驗收（離線後回到同一座位、重新整理後回座位）還沒做完，已知重連約 5 秒就放棄、憑證只存在記憶體。等驗收報告顯示通過後才能留下這一步，否則拿掉。
 3. 局終按「我要驗牌」，看瀏覽器自己重算的 6 項是否全部吻合。
 4. 想找證據：被擋下的 PR 與審查結論見 【待量：連結】；每款的驗收報告見 【待量：連結】。
 
@@ -56,9 +58,9 @@
 
 ## 合併與上架怎麼把關
 
-- 合併到 `main`：必要檢查全綠，且由另一個全新環境的審查代理審過。
-- 上架：擁有者試玩後，在 GitHub 的 `prod` 環境按「核准部署」。
-- 誠實說明：AI 代理使用擁有者的 GitHub 身分。審查與核准是流程規則加減速帶，不是技術隔離。
+- 合併到 `main`（**規劃中，現在還不是這樣**）：規劃是必要檢查全綠，且由另一個全新環境的審查代理審過。現在 `main` 上還沒有審查 workflow，已合併的 PR 沒有經過這道審查。合入 README 時，只有在審查 workflow 已合併、且有一個實際被它擋下的 PR 可連結時，才能改成現在式。
+- 上架（**規劃中**）：擁有者試玩後，在 GitHub 的 `prod` 環境按「核准部署」。上架 workflow 合併前不能寫成現況。
+- 誠實說明：AI 代理使用擁有者的 GitHub 身分。審查與核准是流程規則加減速帶，不是技術隔離。目前還沒有審查把關就合併過 PR，這件事會記在開發紀錄裡。
 
 ## 已知限制
 
@@ -84,6 +86,6 @@ Realtime Arcade is a monorepo for real-time multiplayer H5 games, built by one p
 
 The first game, Memory Rush, is a four-player real-time shooter with a server-authoritative, deterministic simulation. After each round, the player's browser can recompute the whole round from a published seed and check it.
 
-The repository is organised in layers: one constitution for the whole repo, one rules file per game, and shared platform modules. Each rule is meant to be enforced by a script, a test or CI. Pull requests are reviewed by a separate AI reviewer that has not seen how the code was written; merging needs green checks, and releasing a game needs the owner to play it and approve the deployment. The AI agents act under the owner's GitHub identity, so these gates are process rules and speed bumps, not technical isolation.
+The repository is organised in layers: one constitution for the whole repo, one rules file per game, and shared platform modules. Each rule is meant to be enforced by a script, a test or CI. Planned (not yet in place): pull requests reviewed by a separate AI reviewer that has not seen how the code was written, merging only on green checks, and releasing a game only after the owner plays it and approves the deployment. There is no review workflow on the main branch yet, and some pull requests have already been merged without that review. The AI agents act under the owner's GitHub identity, so these gates will be process rules and speed bumps, not technical isolation.
 
 Numbers (time from spec to playable, marginal cost of adding a game, measured RTP, capacity on rented cloud machines) will be added from result files only: [pending measurement]. Known limitations are listed in the README. See [roles.md](roles.md) for who or what did which job, and [viewpoint.md](viewpoint.md) for the working notes on how AI changes the game development process (outline only for now).
