@@ -1,5 +1,3 @@
-source scripts/lib/games.sh
-G=$(one_game) || exit 1
 #!/usr/bin/env bash
 # make explain：在 podman 的 PostgreSQL 開一個暫時 schema，套遷移、灌一份接近上線規模的假資料，
 # 對每日排行榜、重播讀取與一局落庫跑 EXPLAIN (ANALYZE, BUFFERS)，結果存 games/<id>/perf/explain/<日期>-<commit>.txt。
@@ -7,6 +5,8 @@ G=$(one_game) || exit 1
 # 用容器內的 psql，主機不用裝 client。成功時最後一行印「explain：完成」。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 PODMAN=${PODMAN:-podman}
 PG_NAME=${PG_NAME:-memoryrush-pg}
 DAYS=${DAYS:-30}

@@ -6,7 +6,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/games.sh
 readme=${1:-README.md}
-mapfile -t ids < <(list_games) || exit 1
+ids_out=$(list_games) || exit 1
+mapfile -t ids <<<"$ids_out"
 bad=0 total=0 seen=0
 for id in "${ids[@]}"; do
   grep -qxF "<!-- metrics:$id:begin -->" "$readme" || continue
