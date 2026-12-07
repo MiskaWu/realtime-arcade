@@ -177,13 +177,13 @@ message OperationsValues {
   Histogram schedule_lateness = 9;
   // 伺服器端的下注確認延遲（收到下注到送出確認，含落庫，HISTOGRAM_LAYOUT_LATENCY_MS_V1）。
   Histogram bet_ack_latency = 10;
-  // 重複結算：同一個結算鍵第二次以後生效的次數，應為 0（SPEC §6.2）。不帶表示這款遊戲還沒實作這項檢查。
+  // 重複結算：同一個結算鍵第二次以後生效的次數，應為 0（SPEC §6.2）。有沒有實作看 Describe.metric_sources 是否為 SOURCE_KIND_NOT_PROVIDED；有實作時不帶等於 0（SPEC §6）。
   optional uint64 duplicate_settlements = 11;
-  // 帳本端的押注、派彩、退款總額，與結算紀錄獨立計算（SPEC §6.3）。不帶表示這款遊戲還沒實作帳本對帳。
+  // 帳本端的押注、派彩、退款總額，與結算紀錄獨立計算（SPEC §6.3）。有沒有實作看 Describe.metric_sources；有實作時不帶等於 0（SPEC §6）。
   optional int64 ledger_wager_total = 12;
   optional int64 ledger_payout_total = 13;
   optional int64 ledger_refund_total = 14;
-  // 用戶端回報的彙總。不帶表示這款遊戲還沒收集（後台顯示「無資料」，不是 0）。
+  // 用戶端回報的彙總。有沒有收集看 Describe.metric_sources（未收集時後台顯示「無資料」，不是 0）；有收集時不帶等於 0（SPEC §5、§6）。
   ClientValues client = 15;
 }
 

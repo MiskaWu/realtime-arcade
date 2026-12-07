@@ -11,7 +11,7 @@ service ClientReportService {
   rpc SubmitClientReport(SubmitClientReportRequest) returns (SubmitClientReportResponse);
 }
 
-// 一份回報是「上一份送出後到現在」的累計值（不是逐事件）。維度不在本文裡：伺服器從 token 對應的工作階段取得。
+// 一份回報是「上一份產生後到現在」的累計值（不是逐事件；斷線期間照樣產生、排隊，SPEC §5）。維度不在本文裡：伺服器從 token 對應的工作階段取得。
 message SubmitClientReportRequest {
   uint32 interface_version = 1;
   // 用戶端產生的隨機識別碼（UUID v4 的 36 字元字串）；重送同一個 id 只採計一次。
