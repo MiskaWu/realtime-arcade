@@ -82,7 +82,7 @@ fresh no-base
 g switch -q -c pr
 c 'docs: PR 的 commit'
 merge_ref
-expect fail "找不到要檢查的 commit" "基準參照不存在" origin/no-such-branch
+expect fail "讀不到" "基準參照不存在" origin/no-such-branch
 
 fresh empty
 expect fail "沒有任何非合併的 commit" "基準就是 HEAD，範圍裡一顆 commit 都沒有" HEAD
