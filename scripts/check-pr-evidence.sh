@@ -1,10 +1,38 @@
 #!/usr/bin/env bash
-# 憲法第 7 條：PR 本文的「證據」段落不得為空，且要含 verify-report 的表格。讀環境變數 PR_BODY。
+# 憲法第 7 條與自主決策：PR 說明的欄位要齊，且不能只剩範本。讀環境變數 PR_BODY；欄位定義在 .github/pull_request_template.md。
+# - 六段都要在：做了什麼、驗收條件、證據、本次裁決、請協調線處理、已知限制。
+# - 驗收條件：至少一個連到 docs/acceptance/ 底下存在的檔。
+# - 證據：含 scripts/verify-report.sh 產生的表（表頭「| 層 |」）。
+# - 本次裁決：寫「無」，或連到 docs/decisions/ 底下存在的紀錄。
+# HTML 註解（範本裡的說明）先去掉再判斷，只留註解等於空白。CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
 set -uo pipefail
-body=${PR_BODY:-}
-section=$(awk '/^## 證據/{on=1; next} /^## /{on=0} on' <<<"$body")
-if ! grep -q '^| 層 |' <<<"$section"; then
-  echo "PR 本文缺少「## 證據」段落或其中沒有 scripts/verify-report.sh 產生的表格（憲法第 7 條）"
-  exit 1
+root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+body=$(perl -0pe 's/<!--.*?-->//gs' <<<"${PR_BODY:-}")
+bad=0
+
+section() { awk -v h="## $1" '$0 == h {on = 1; next} /^## / {on = 0} on' <<<"$body" | sed '/^[[:space:]]*$/d'; }
+links_to() { grep -oE "\(($1/[^)[:space:]]+\.md)\)" <<<"$2" | tr -d '()' | sort -u; }
+
+for h in 做了什麼 驗收條件 證據 本次裁決 請協調線處理 已知限制; do
+  grep -qx "## $h" <<<"$body" || { echo "PR 說明缺少「## $h」段（照 .github/pull_request_template.md）"; bad=1; }
+  [[ -z "$(section "$h")" ]] && grep -qx "## $h" <<<"$body" && { echo "「## $h」段是空的；沒有內容就寫「無」"; bad=1; }
+done
+
+accept=$(section 驗收條件)
+mapfile -t acc < <(links_to docs/acceptance "$accept")
+if ((${#acc[@]} == 0)); then
+  echo "「## 驗收條件」要連到 docs/acceptance/ 的項目（開工前先訂驗收條件）"; bad=1
 fi
-echo "PR 證據欄已填"
+for f in "${acc[@]}"; do [[ -f "$root/$f" ]] || { echo "驗收條件連到的 $f 不存在"; bad=1; }; done
+
+grep -q '^| 層 |' <<<"$(section 證據)" || { echo "「## 證據」裡沒有 scripts/verify-report.sh 產生的表（憲法第 7 條）"; bad=1; }
+
+decisions=$(section 本次裁決)
+mapfile -t dec < <(links_to docs/decisions "$decisions")
+if ((${#dec[@]} == 0)) && [[ "$(xargs <<<"$decisions")" != 無 ]]; then
+  echo "「## 本次裁決」寫「無」，或連到 docs/decisions/ 的紀錄"; bad=1
+fi
+for f in "${dec[@]}"; do [[ -f "$root/$f" ]] || { echo "本次裁決連到的 $f 不存在"; bad=1; }; done
+
+((bad)) && exit 1
+echo "PR 說明：六段齊全；驗收條件 ${#acc[@]} 項、裁決 ${#dec[@]} 筆都連到存在的檔；證據表已附"
