@@ -1,92 +1,134 @@
-# AI 開發流程：模型與思考等級分工
+# AI 開發流程：模型、思考等級與審查
 
-本檔決定「哪種工作交給哪個模型、用什麼思考等級」。模型別名、等級與單價的事實見 [references.md](references.md) §5；代理定義在 [`.claude/agents/`](../.claude/agents/)；流程技能在 [`.claude/skills/`](../.claude/skills/)。
+本檔決定「哪種工作交給哪個模型、用什麼思考等級、審查怎麼跑」。內容依 [docs/handoff/11](handoff/11-models-and-effort.md)（2026-12-07 擁有者授權），取代 2026-12-05 的分工表與「開發途中不用 Fable」的規則。
+模型別名、等級與單價的事實見 [references.md](references.md) §5；代理定義在 [`.claude/agents/`](../.claude/agents/)；流程技能在 [`.claude/skills/`](../.claude/skills/)。
+可用模型：Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5。等級：low、medium、high、xhigh、max。各方案的實際額度沒有公開數字，以下是相對取捨【推論】，以 `/usage` 的實測為準。
 
 ## 1. 原則
 
-1. **預設偏省**。使用者的用量有限：模式化工作預設 Sonnet 5.5 + `medium`；只有「錯了最貴、而且錯了很難發現」的工作才往上升。官方對等級的說明：`medium` 適合範圍清楚的日常功能，`high` 適合驗證重要、邊界多的工作（references §5）。
-2. **Fable 5.2 不在開發途中使用，先登記、最後統一處理**（使用者 2026-12-05 決定：擔心用量不夠）。原本要交給 Fable 的工作（改規則數學、改同步模型、兩輪修不掉的去同步），由 Opus 5.5 `xhigh` 做出暫行結論讓開發繼續，同時登記到 [fable-queue.md](fable-queue.md)；收尾時依剩餘用量由 Fable 5.2 `high` 逐項複核。派子代理時不得指定 `fable`。
-3. **便宜的工作給便宜的模型**：lint 修正、格式化、執行驗證腳本這類機械工作用 Haiku 5.5。
-4. **審查者獨立**：審查代理不看實作對話，只看 diff、規格與測試結果（憲法第 10 條）；審查用的模型不低於撰寫用的模型。
-5. **等級是旋鈕不是身分**：先用表中等級；同一問題兩輪沒解決才升一級（`high` → `xhigh`），並記錄。`xhigh` 花費較高、收益不穩，要有升級理由才用。`max` 只能在當前 session 手動切換，不寫進設定。
-6. **證據比模型重要**：任何等級的產出都要附指令與輸出（憲法第 7 條）。
-7. **證據表由腳本產生，不由模型轉述**：驗證結果表由 `scripts/verify-report.sh` 依每條指令的結束碼產生（規格見 [verification.md](verification.md)「證據表」）；代理只負責執行並原樣轉貼。模型摘要測試輸出會漏報失敗，而這份表是合併的依據。
+1. 錯了最貴、而且錯了很難發現的工作用最強的模型：數學、同步、帳本、核心路徑的審查、高風險裁決。
+2. 審查者的模型不低於撰寫者；核心路徑盡量用與撰寫者不同的模型，降低相同盲點。
+3. 有測試與 lint 兜底的模式化工作用較省的模型。
+4. 機械工作（跑驗證、格式、改名、彙整）用最省的模型。
+5. 等級先用表中的值；同一問題兩輪沒解決才升一級並記錄。`max` 只在人工介入時手動使用，不寫進設定。
+6. 派子代理時明確指定模型與等級，不沿用預設。
+7. 證據比模型重要：任何等級的產出都要附指令與輸出（憲法第 7 條）。驗證結果表由 `scripts/verify-report.sh` 依每條指令的結束碼產生（規格見 [verification.md](verification.md)「證據表」），代理只負責執行並原樣轉貼；模型摘要測試輸出會漏報失敗。
 
 ## 2. 分工表
 
+### 實作
+
 | 工作 | 模型 | 等級 | 理由 |
 |---|---|---|---|
-| 架構與規格（規則數學、同步模型、協定破壞性決策） | Opus 5.5（暫行） | xhigh | 錯一次要重寫黃金重播、驗牌與前後端。依原則 2 先由 Opus 決定讓開發繼續，同時登記 Fable 待辦，收尾時由 Fable 5.2 `high` 複核 |
-| 架構與規格（一般增修、治理文件） | Opus 5.5 | high | 有既有規格可對照，Opus 足夠 |
-| monorepo 結構變更、平台抽取 | Opus 5.5 | high | 影響所有遊戲的邊界；有編譯器、depguard 與各遊戲 L0–L4 兜底 |
-| sim 核心（Step、命中掃掠、帳本、PRF） | Opus 5.5 | high | 確定性與定點運算的錯很隱蔽，但有 L1/L2 把關；同一問題兩輪未解再升 `xhigh` |
-| netcode（時鐘、預測/回滾、重連、雜湊） | Opus 5.5 | high | 狀態機多、邊界條件多 |
-| 一般除錯（有重現步驟的 bug） | Opus 5.5 | high | 官方建議修既有程式的 bug 用 `high` |
-| 疑難除錯（去同步、race、洩漏查不到根因） | Opus 5.5 | xhigh | `high` 兩輪未解才到這裡；再兩輪未解就登記 Fable 待辦（附重現種子與 trace），能繞過就先繞過，繞不過就回報人 |
-| 一般功能（api、match、store、bot、Makefile） | Sonnet 5.5 | medium | 模式化工作，有測試與 lint 兜底 |
-| 前端 UI（HUD、結算、驗牌畫面、特效） | Sonnet 5.5 | medium | 規格在 art-direction；靠 L4 與截圖驗收 |
-| 前端 state/net 層 | Opus 5.5 | medium | 與 Go 逐位元一致的部分（雜湊、PRF、路徑） |
-| 測試撰寫（從規格推導） | Sonnet 5.5 | high | 測試要從規格而非實作推導，需要讀懂規格的細節 |
-| sim 性質測試、黃金情境設計 | Opus 5.5 | high | 決定什麼「該被證明」 |
-| 程式審查（sim、room、proto） | Opus 5.5 | high | `code-reviewer` 代理；獨立情境 |
-| 程式審查（其他） | Sonnet 5.5 | high | 同一代理以 `model` 參數覆寫 |
-| 安全審查（token、限流、輸入驗證、依賴） | Opus 5.5 | high | `security-reviewer`。這個規模的 token、限流與輸入驗證 Opus 足夠。安全分類器各模型都有（Opus 5.5 含資安類，references §5），不是選模型的理由 |
-| 效能分析（profile、壓測解讀） | Opus 5.5 | high | `perf-analyst`；要能從 pprof 推回設計 |
-| 驗證執行（跑 L0–L5） | Haiku 5.5 | low | `test-verifier`；只執行 `scripts/verify-report.sh` 並原樣轉貼它產生的表（原則 7） |
-| 文件（README 更新、註解、lessons 條目） | Sonnet 5.5 | low | 有範本 |
-| 素材生成提示詞微調 | Sonnet 5.5 | medium | 依 art-direction §10 |
-| 素材審查 | Sonnet 5.5 | medium | `asset-reviewer`；看圖並跑自動檢查 |
-| lint 修正、格式、改名 | Haiku 5.5 | low | 機械性工作 |
+| Z 協調與整合 | Opus 5.5 | high | 要判斷衝突與優先序；錯了影響所有線 |
+| G0 治理（憲法、權限、審查 workflow） | Opus 5.5 | high | 文字已定稿，重點在強制手段接得對；workflow 有資安面 |
+| F0 地基：腳本、Makefile、腳手架 | Sonnet 5.5 | medium | 模式化，有既有腳本可循 |
+| F0 地基：品質門檻、弱網路套件、UI 檢查套件 | Sonnet 5.5 | high | 要查證工具行為，邊界多 |
+| P 平台模組：抽取 | Opus 5.5 | high | 不能改變行為；有黃金重播兜底 |
+| P 平台模組：帳本與冪等結算 | Opus 5.5 | xhigh | 積分正確性的核心 |
+| C、H、S2：數學規格撰寫 | Opus 5.5 | xhigh | 之後由 Fable 複核 |
+| C、H：sim、引擎、結算 | Opus 5.5 | high | 確定性與整數運算的錯很隱蔽，有 L1、L2 兜底 |
+| C、H、S2：協定、伺服器其餘部分、bot | Sonnet 5.5 | high | 有規格與測試 |
+| C、H、S2、FA：前端狀態與連線 | Opus 5.5 | medium | 與伺服器逐位元一致的部分 |
+| C、H、S2、FA：前端畫面與 HUD | Sonnet 5.5 | medium | 依版面稿與符記；靠 UI 檢查驗收 |
+| S2：只加資料與一個策略 | Sonnet 5.5 | high | 量產的常態工作，刻意用較省的模型來量邊際成本 |
+| FA 捕魚修正與驗收 | Opus 5.5 | high | 同步與重連的狀態機多 |
+| B 部署 | Opus 5.5 | high | 權限、秘密、排空；錯了影響其他租戶 |
+| D 營運後台：介面與對帳 | Opus 5.5 | high | 介面定錯三款都要改 |
+| D 營運後台：頁面與查詢 | Sonnet 5.5 | medium | 模式化 |
+| M GM 後台 | Opus 5.5 | high | 權限與稽核 |
+| E 演練：執行器與劇本 | Sonnet 5.5 | high | 有既有壓測工具可循 |
+| E、K：結果解讀與瓶頸分析 | Opus 5.5 | high | 要從數字推回設計 |
+| X EKS | Opus 5.5 | high | 不熟的環境，要查證 |
+| W 文件：角色總覽、README 草稿 | Sonnet 5.5 | medium | 有範本 |
+| W 文件：觀點文 | Opus 5.5 | high | 論點品質直接影響讀者判斷 |
+| lint 修正、格式、改名 | Haiku 5.5 | low | 機械性 |
+
+### 設計與美術
+
+| 工作 | 模型 | 等級 | 理由 |
+|---|---|---|---|
+| UX：版面、狀態稿、符記 | Opus 5.5 | high | 設計判斷；要看圖 |
+| UX：`ui-kit` 元件實作 | Sonnet 5.5 | medium | 依稿實作 |
+| ART：提示詞、自檢、素材審查 | Opus 5.5 | medium | 要看圖比對風格；圖本身由擁有者本機的 Codex 產生，走另一份額度 |
+| `asset-reviewer` | Sonnet 5.5 | medium | 清單式檢查 |
+| `design-reviewer` | Opus 5.5 | high | 逐畫面比對設計稿，要看圖 |
+
+### 審查、驗證、裁決
+
+| 工作 | 模型 | 等級 | 理由 |
+|---|---|---|---|
+| PR 獨立審查：sim、帳本、結算、協定、platform、同步 | Fable 5.2 | high | 核心路徑；與撰寫者（Opus）不同模型 |
+| PR 獨立審查：其餘程式 | Opus 5.5 | high | 不低於撰寫者 |
+| PR 獨立審查：純文件、素材清單 | Sonnet 5.5 | high | 風險低 |
+| `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 判斷模式與耦合 |
+| `math-reviewer` | Fable 5.2 | high | 推導錯誤最難發現 |
+| `security-reviewer` | Opus 5.5 | high | token、權限、workflow |
+| 紅隊 | Opus 5.5 | xhigh | 要有創意地找破口。不用 Fable：它的安全防護可能拒絕攻擊性的測試請求【推論】 |
+| `test-verifier` | Haiku 5.5 | low | 只執行腳本並原樣轉貼 |
+| 裁決代理（`judge`）：一般 | Opus 5.5 | high | 要快、要一致 |
+| 裁決代理：涉及數學、同步模型、架構邊界，或兩個選項很接近 | Fable 5.2 | high | 錯了最貴；呼叫方以 `model: fable` 覆寫 |
+| 每晚摘要：蒐集資料 | Haiku 5.5 | low | 機械性 |
+| 每晚摘要：撰寫與套用閘門 | Sonnet 5.5 | medium | 要準確、不粉飾；數字來自腳本 |
+| 查證：版本、API 欄位 | Haiku 5.5 | low | 查一個事實 |
+| 查證：雲端限制、授權條款、工具行為 | Sonnet 5.5 | medium | 要讀文件並比對 |
+| `perf-analyst` | Opus 5.5 | high | 要能從 pprof 推回設計 |
 
 ## 3. 代理一覽
 
-| 代理 | 模型／等級 | 工具 | 能改檔？ | 何時用 |
-|---|---|---|---|---|
-| `code-reviewer` | opus／high | Read, Grep, Glob, Bash | 否 | 每個 PR；`/review-independent` |
-| `test-verifier` | haiku／low | Read, Grep, Glob, Bash | 否 | `/verify-pyramid`；收工前 |
-| `perf-analyst` | opus／high | Read, Grep, Glob, Bash | 否 | `/perf-run`；L5 結果解讀 |
-| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 否 | 動到 `api`、token、限流、依賴時 |
-| `asset-reviewer` | sonnet／medium | Read, Glob, Bash | 否 | `/asset-review` |
+| 代理 | 模型／等級 | 工具 | 何時用 |
+|---|---|---|---|
+| `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 每個 PR；`/review-independent` |
+| `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 每個 PR；設計評分表 |
+| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、api、token、限流、依賴、部署時 |
+| `math-reviewer` | fable／high | Read, Grep, Glob, Bash | 動到 sim、帳本、結算或規則規格時 |
+| `design-reviewer` | opus／high | Read, Glob, Bash | 動到畫面、HUD、樣式或美術時 |
+| `judge` | opus／high（見上表覆寫條件） | Read, Grep, Glob | 原本要等擁有者決定的事（docs/handoff/12），紀錄寫進 `docs/decisions/` |
+| `test-verifier` | haiku／low | Read, Grep, Glob, Bash | `/verify-pyramid`；收工前 |
+| `perf-analyst` | opus／high | Read, Grep, Glob, Bash | `/perf-run`；L5 結果解讀 |
+| `asset-reviewer` | sonnet／medium | Read, Glob, Bash | `/asset-review` |
 
-所有代理都是唯讀（不給 Edit／Write）。Bash 的使用限制寫在代理提示詞中（只跑檢查與測試指令），並由 `.claude/settings.json` 的 deny 規則擋下 `git push`、`rm -rf` 等。代理 frontmatter 的 `model`、`effort` 會覆寫 session 的設定（references §5）。
+所有代理都是唯讀（不給 Edit／Write）。Bash 的使用限制寫在代理提示詞中，並由 `.claude/settings.json` 的 deny 規則擋下 `git push`、`rm -rf` 等。代理 frontmatter 的 `model`、`effort` 會覆寫 session 的設定（references §5）。
 
-## 4. 獨立審查怎麼做
+## 4. 審查組合
 
-1. 實作 session 完成後 `/review-independent [範圍]`；技能以 `context: fork` 在分叉情境執行 `code-reviewer`，看不到主對話歷史（2026-12-05 實測，見 references §5「子代理的模型」）。
-2. 審查者拿到：`git diff main...HEAD`、相關規格章節、L0–L3 結果。拿不到：實作過程的對話與推理。
-3. 審查清單第一項：有沒有證據、證據是否對應這次的 diff。其次：規格一致性、不變量、併發、錯誤處理、測試是否從規格推導。**跳過風格**（格式交給 linter）。
-4. 輸出分「必須修／建議／疑問」三級；「必須修」為零才可合併。結論貼進 PR。
+`scripts/review-plan.sh` 依變更檔決定一個 PR 要哪些審查者、各用什麼模型，審查 workflow 與本機退路共用同一份判斷：
 
-## 5. 一個典型交付項的流程
-
-```mermaid
-sequenceDiagram
-    participant H as 人
-    participant M as 主 session（Sonnet/Opus）
-    participant V as test-verifier（Haiku）
-    participant R as code-reviewer（Opus）
-    H->>M: roadmap 的一個交付項
-    M->>M: 讀規格 → 寫失敗測試 → 實作（hook 自動格式化/型別檢查）
-    M->>V: /verify-pyramid
-    V-->>M: 證據表（腳本產生，原樣轉貼）
-    M->>R: /review-independent
-    R-->>M: 必須修 / 建議 / 疑問
-    M->>M: 修正；遇到一類 bug → /lesson；要 Fable 的 → 登記 fable-queue
-    M-->>H: 摘要 + 證據 + 審查結論
-    H->>H: 核准合併
-```
-
-## 6. 用量與速度取捨
-
-官方 API 單價（每百萬 token，輸入／輸出，美元）：Fable 5.2 8／40、Opus 5.5 4／20、Sonnet 5.5 2／10、Haiku 5.5 0.1／0.5（references §5）。訂閱方案的額度怎麼扣沒有公開比例，以 `/usage` 為準；Fable 在部分方案改扣另外付費的用量點數，`/model` 選單會標示。
-
-| 取捨 | 做法 |
+| 變更範圍 | 審查者 |
 |---|---|
-| 省用量 | 一個 session 一個交付項，做完 `/clear`；大檔用 `Grep` 定位再讀片段；驗證交給 Haiku 代理執行腳本，只回傳腳本產生的表 |
-| 省時間 | 可平行的審查（code + security）同時派出；L0 用 `verify-fast` 子集 |
-| 升級時機 | 同一問題兩輪未解 → 升一級等級；再兩輪 → 登記 Fable 待辦、先做別的 |
-| 降級時機 | 有清楚範本、已有測試兜底、錯了會被 L0/L1 立刻抓到的工作 |
-| 用量見底 | 優先保留：sim 核心、netcode、審查。可延後：素材、文件潤飾、Python bot、驗牌二級、Fable 待辦複核 |
+| 任何 PR | `code-reviewer`（核心路徑 Fable、其他程式 Opus、純文件 Sonnet）、`architecture-reviewer`（純文件 Sonnet，其他 Opus） |
+| `.github/`、`.claude/`、api、token、限流、依賴、部署、`scripts/` | 加 `security-reviewer` |
+| sim、帳本、結算、規則規格 | 加 `math-reviewer` |
+| 前端 view／ui、美術、樣式 | 加 `design-reviewer` |
+
+每位審查者輸出「必須修／建議／疑問」三級；全部的「必須修」為 0 才可合併（`scripts/review-gate.sh`）。審查者只拿 PR 編號與固定範本 [`.github/review/prompt.md`](../.github/review/prompt.md)，自己讀差異、規格與 CI 結果，拿不到實作過程的對話（憲法第 10 條）。跳過風格，格式交給 linter。
+
+## 5. 用量見底時的退路
+
+| 情況 | 處置 |
+|---|---|
+| Fable 見底 | 核心路徑的審查與數學複核改用 Opus 5.5 `xhigh`，在 PR 標示「降級複核」，並登記到 [fable-queue.md](fable-queue.md) 待 Fable 補做；補做前該款遊戲不上架 |
+| Opus 見底 | 暫停核心路徑的新工作（sim、帳本、結算、同步、部署）；其餘實作改 Sonnet 5.5 `high`；審查不得低於撰寫者，所以核心路徑的 PR 排隊不合併 |
+| Sonnet 見底 | 模式化工作改由 Opus `medium`（若還有）或暫停；Haiku 只做機械工作 |
+| 整體用量到本週六成 | `xhigh` 全部降為 `high`；停掉 X、M；不開新遊戲 |
+| 整體用量到本週八成 | 只做必做項目與已開 PR 的收尾 |
+
+協調線每天向擁有者要一次 `/usage` 的數字；拿不到就在摘要寫「未取得」。
+省用量的日常做法照舊：一個 session 一個交付項，做完 `/clear`；大檔用 `Grep` 定位再讀片段；驗證交給 Haiku 代理執行腳本，只回傳腳本產生的表。
+
+## 6. 審查的執行方式與退路
+
+**主要做法**：審查在 GitHub Actions 的 [`.github/workflows/review.yml`](../.github/workflows/review.yml) 執行，用訂閱的憑證（官方文件 code.claude.com/docs/en/github-actions，references §5）。
+
+- 擁有者在本機執行 `claude setup-token`，把憑證存成 repo 秘密 `CLAUDE_CODE_OAUTH_TOKEN`；workflow 以 `claude_code_oauth_token` 傳入，需要 `id-token: write`。
+- 憑證綁定執行 `setup-token` 的人；方案變動後若 action 失敗，重新產生憑證。審查的用量算進每晚閘門的用量數字。
+- 只用官方 `anthropics/claude-code-action`，釘 commit SHA（登記在 references §4）；不用任何第三方分支或包裝。
+- 只在 PR 開啟、更新、轉為待審時觸發，帶 `--max-turns` 與 job 逾時。
+- 觸發事件是 `pull_request_target`：workflow 與審查範本都用基準分支的版本，PR 的檔案只 checkout 到 `pr-head/` 供閱讀，不執行任何 PR 分支的程式；PR 來自 fork 時不執行，草稿不執行。
+- 憑證只存在 GitHub 秘密，只給審查 workflow 使用，不寫進 repo、不貼進對話。
+- 不採用 API 金鑰（按量計費），只列為備用選項，預設不設定。
+
+**退路（流程規則，不是技術保證）**：workflow 故障或用量吃緊時，由全新情境的本機子代理審查。提示用 `scripts/review-prompt.sh fallback <角色> <PR>` 產生，只給 PR 編號與檢查清單，工具只讀不改。結論貼成 PR 留言，第一行標示「流程審查，非 workflow」；README 也要如實說明哪些 PR 走了退路。
 
 ## 7. 規格階段的實際分工（已完成）
 
