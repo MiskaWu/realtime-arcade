@@ -17,7 +17,7 @@ if [[ -n "$l5" ]]; then
   # 取「最多房且全部達標」的那一階；沒有任何達標的階就不寫數字。
   r=$(jq -r '
     def num: if . == null or . < 0 then "" else tostring end;
-    (.env | "\(.cpu)，\(.cores) 核，\(.os)，\(.go)，commit \(.commit)") as $env
+    (.env | "\(.instance_type // "未記雲端機型")，\(.cpu)，\(.cores) 核，\(.os)，\(.go)，commit \(.commit)") as $env
     | .max_rooms_ok as $max
     # 只有因 tick p99 超標而停，才算量到上限；時間到或其他原因停下時，房數與連線數只是下限。
     | (if .stop_reason == "tick_p99" then ""
@@ -41,10 +41,10 @@ fi
 if [[ -n "$bench" ]]; then
   [[ -f "$bench" && "$(jq -r '.schema' "$bench")" == "bench-1" ]] || { echo "$bench 不是 schema bench-1 的結果檔" >&2; exit 1; }
   r=$(jq -r '
-    (.env | "\(.cpu)，\(.cores) 核，\(.os)，\(.go)，commit \(.commit)") as $env
+    (.env | "\(.instance_type // "未記雲端機型")，\(.cpu)，\(.cores) 核，\(.os)，\(.go)，commit \(.commit)") as $env
     | ["`sim.Step` 耗時（典型負載）", "\(.sim_step.ns_per_op_median) ns（\(.sim_step.ns_per_op_runs | length) 次的中位數）", $env],
       ["`sim.Step` 每次配置數", "\(.sim_step.allocs_per_op_max) 次", $env],
-      ["首次載入 JS gzip 大小", "\(.web.initial_js_gzip_bytes) B", "gzip -9，index.html 直接載入與 modulepreload 的分塊；commit \(.env.commit)"]
+      ["首次載入 JS gzip 大小", "\(.web.initial_js_gzip_bytes) B", "\(.env.instance_type // "未記雲端機型")，gzip -9，index.html 直接載入與 modulepreload 的分塊；commit \(.env.commit)"]
     | @tsv' "$bench") || { echo "解析 $bench 失敗" >&2; exit 1; }
   parts+=("$r")
 fi
