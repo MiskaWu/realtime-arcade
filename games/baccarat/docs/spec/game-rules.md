@@ -286,7 +286,7 @@ for i = 0…5:
 
 ## 11. 送複核的主張
 
-給 math-reviewer（Fable 5.2 high）逐項確認，結論存 `games/baccarat/docs/math-review/`：
+給數學複核逐項確認，結論存 `games/baccarat/docs/math-review/`：
 
 1. §3 的補牌規則等於標準 punto banco（對照 §7.4 的來源）。
 2. §7.2 的列舉方法正確：權重、延伸到共同分母的乘數、三者之和等於分母的檢查足以排除漏列與重列。
