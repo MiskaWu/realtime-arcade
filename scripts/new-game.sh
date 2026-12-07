@@ -18,6 +18,9 @@ proto=${id//-/}
 [[ ! -e games/$id ]] || { echo "games/$id 已存在，拒絕覆寫" >&2; exit 1; }
 [[ ! -e proto/$proto ]] || { echo "proto/$proto 已存在，拒絕覆寫" >&2; exit 1; }
 t=scripts/templates/game
+# 中途失敗就清掉這次建立的半套目錄（上面已確認它們原本不存在）。
+ok=0
+trap 'if ((ok == 0)); then rm -r "games/$id" "proto/$proto" "gen/go/$proto" 2>/dev/null; scripts/gen-golangci.sh >/dev/null 2>&1; fi' EXIT
 
 render() { # $1 範本 $2 目的
   mkdir -p "$(dirname "$2")" || exit 1
@@ -32,10 +35,11 @@ render $t/docs/conformance.md games/$id/docs/conformance.md
 render $t/docs/design/README.md games/$id/docs/design/README.md
 render $t/docs/spec/game-rules.md games/$id/docs/spec/game-rules.md
 sed -e "s/@ID@/$id/g" -e "s/@KIND_ZH@/$kind_zh/g" "$t/kind/$kind.md" >>games/$id/docs/spec/game-rules.md || exit 1
-render $t/internal-sim-doc.go games/$id/internal/sim/doc.go
+render $t/internal-sim-doc.go.tmpl games/$id/internal/sim/doc.go
 render $t/proto.proto proto/$proto/v1/$proto.proto
 
 scripts/gen-golangci.sh || exit 1
 # 協定的 Go 產生碼（gen/go/<協定套件>）：與 CI 的 gen-check 一致，一起提交。
 go tool -modfile=tools/go.mod buf generate || exit 1
+ok=1
 echo "new-game：games/$id（$kind_zh）已建立。下一步：寫企劃書與規格，再開始實作；docs/conformance.md 是驗收清單。"

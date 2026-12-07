@@ -5,7 +5,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/games.sh
-mapfile -t ids < <(list_games) || exit 1
+ids_out=$(list_games) || exit 1
+mapfile -t ids <<<"$ids_out"
 files=()
 for id in "${ids[@]}"; do
   [[ -d "games/$id/internal/sim" ]] || continue

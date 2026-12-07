@@ -1,5 +1,3 @@
-source scripts/lib/games.sh
-G=$(one_game) || exit 1
 #!/usr/bin/env bash
 # make verify-l5：起一個連 PostgreSQL 的伺服器，跑 bot loadtest，同時抓 30 秒 CPU profile 與 heap，最後優雅關機。
 # 所有 bot 都從本機連線，所以把每 IP 的訪客登入上限調高（預設每分鐘 10 次，會讓九成 bot 登入失敗）。
@@ -7,6 +5,8 @@ G=$(one_game) || exit 1
 # 每一步自己檢查結束碼；成功時最後一行印「verify-l5：完成」。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 ADDR=${MR_L5_ADDR:-127.0.0.1:$(port 28080)}
 ADMIN=${MR_L5_ADMIN:-127.0.0.1:$(port 29090)}
 DURATION=${DURATION:-5m}

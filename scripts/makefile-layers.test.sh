@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# 根 Makefile 的逐款層測試：某一款失敗時整個 make 必須回非 0（舊的 shell 迴圈會吞掉前面的失敗）。
+# 封閉：在 mktemp 的暫存目錄放一份 Makefile、兩款假遊戲（排前面的那款失敗）與假的 go／pnpm，不碰工作中的 repo。
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+tmp=$(mktemp -d) || exit 1
+trap 'rm -r "$tmp"' EXIT
+fail() { echo "makefile-layers.test 失敗：$1"; exit 1; }
+
+cp "${MAKEFILE_UNDER_TEST:-$root/Makefile}" "$tmp/Makefile" || exit 1
+mkdir -p "$tmp/bin" "$tmp/games/aaa-first/internal/sim" "$tmp/games/zzz-second/internal/sim" "$tmp/games/spec-only"
+for g in aaa-first zzz-second; do
+  printf 'CAPS_%s := sim web golden\n' "$g" >"$tmp/games/$g/game.mk"
+done
+# spec-only：只有規格、沒有 game.mk，沒有任何能力，任何層都不該走訪它。
+echo spec >"$tmp/games/spec-only/RULES.md"
+
+# 假 go：依環境變數決定成功或失敗，並記下被呼叫的參數。
+cat >"$tmp/bin/go" <<'EOF'
+#!/usr/bin/env bash
+echo "go $*" >>"$FAKE_LOG"
+[[ ${FAKE_GO_FAIL:-} == 1 && $* == *aaa-first* ]] && exit 1
+exit 0
+EOF
+cat >"$tmp/bin/pnpm" <<'EOF'
+#!/usr/bin/env bash
+echo "pnpm $*" >>"$FAKE_LOG"
+[[ ${FAKE_PNPM_FAIL:-} == 1 && $* == *aaa-first* ]] && exit 1
+exit 0
+EOF
+chmod +x "$tmp/bin/go" "$tmp/bin/pnpm"
+
+run() { # 在暫存目錄跑 make，輸出留在 $out，回傳它的結束碼
+  : >"$tmp/log"
+  out=$(cd "$tmp" && FAKE_LOG="$tmp/log" make --no-print-directory "$@" GO="$tmp/bin/go" PNPM="$tmp/bin/pnpm" 2>&1)
+}
+
+# 對照：全部成功時結束碼為 0，且兩款宣告了 sim 的遊戲都走訪到，spec-only 沒有。
+run verify-l1 || fail "全部成功時 make verify-l1 應該回 0：$out"
+grep -q 'aaa-first/internal/sim' "$tmp/log" && grep -q 'zzz-second/internal/sim' "$tmp/log" || fail "兩款宣告了 sim 的遊戲都該被走訪"
+! grep -q 'spec-only' "$tmp/log" || fail "沒有 game.mk 的遊戲不該被走訪"
+
+# 排前面的一款 go test 失敗：整個 make 要失敗。
+FAKE_GO_FAIL=1 run verify-l1 && fail "aaa-first 的 go test 失敗時 make verify-l1 卻回 0（失敗被吞掉）"
+! grep -q 'zzz-second/internal/sim' "$tmp/log" || fail "前一款失敗後不該繼續跑下一款"
+
+# 排前面的一款前端 lint 失敗。
+FAKE_PNPM_FAIL=1 run lint-web && fail "aaa-first 的前端檢查失敗時 make lint-web 卻回 0（失敗被吞掉）"
+
+echo "makefile-layers.test：通過"

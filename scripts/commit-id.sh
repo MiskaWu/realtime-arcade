@@ -4,6 +4,6 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 id=$(git rev-parse --short=12 HEAD) || exit 1
-changes=$(git status --porcelain -- . ':(exclude,glob)games/*/perf' ':(exclude,glob)games/*/docs/images') || exit 1
+changes=$(git status --porcelain -- . ':(exclude,glob)games/*/perf/**' ':(exclude,glob)games/*/docs/images/**') || exit 1
 [[ -n "$changes" ]] && id+="-dirty"
 echo "$id"
