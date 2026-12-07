@@ -1,6 +1,8 @@
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 #!/usr/bin/env bash
 # make bench-report：量典型負載下 sim.Step 的耗時與配置、首次載入 JS 的 gzip 大小，
-# 寫 games/memory-rush/perf/results/bench-<時間>-<commit>.json（schema "bench-1"）。
+# 寫 games/<id>/perf/results/bench-<時間>-<commit>.json（schema "bench-1"）。
 # make perf-report 由此填 README 指標表的「sim.Step 耗時」「每次配置數」「首次載入 JS gzip 大小」三列。
 # 每一步自己檢查結束碼；成功時最後一行印「bench-report：完成」。
 set -uo pipefail
@@ -10,13 +12,13 @@ PNPM=${PNPM:-corepack pnpm}
 COUNT=${COUNT:-10}
 
 commit=$(scripts/commit-id.sh) || exit 1
-mkdir -p games/memory-rush/perf/results || exit 1
-out="games/memory-rush/perf/results/bench-$(date +%Y-%m-%dT%H%M)-$commit.json"
+mkdir -p games/$G/perf/results || exit 1
+out="games/$G/perf/results/bench-$(date +%Y-%m-%dT%H%M)-$commit.json"
 raw=$(mktemp) || exit 1
 trap 'rm -f "$raw"' EXIT
 
-cmd="go test -run='^\$' -bench='^BenchmarkStep\$' -benchmem -count=$COUNT ./games/memory-rush/internal/sim/"
-if ! $GO test -run='^$' -bench='^BenchmarkStep$' -benchmem -count="$COUNT" ./games/memory-rush/internal/sim/ >"$raw" 2>&1; then
+cmd="go test -run='^\$' -bench='^BenchmarkStep\$' -benchmem -count=$COUNT ./games/$G/internal/sim/"
+if ! $GO test -run='^$' -bench='^BenchmarkStep$' -benchmem -count="$COUNT" ./games/$G/internal/sim/ >"$raw" 2>&1; then
   cat "$raw"; echo "benchmark 失敗"; exit 1
 fi
 mapfile -t ns < <(awk '$1 ~ /^BenchmarkStep/ { for (i = 1; i <= NF; i++) if ($i == "ns/op") print $(i-1) }' "$raw" | sort -n)
@@ -25,8 +27,8 @@ mapfile -t allocs < <(awk '$1 ~ /^BenchmarkStep/ { for (i = 1; i <= NF; i++) if 
 median=${ns[$((COUNT / 2))]}
 cpu=$(awk -F': ' '/^cpu:/ { print $2; exit }' "$raw")
 
-if ! $PNPM -C games/memory-rush/web build >/dev/null 2>&1; then echo "前端建置失敗"; exit 1; fi
-bundle=$($PNPM -C games/memory-rush/web exec node ../../../scripts/check-bundle-size.mjs dist --json) || { echo "量首次載入大小失敗"; exit 1; }
+if ! $PNPM -C games/$G/web build >/dev/null 2>&1; then echo "前端建置失敗"; exit 1; fi
+bundle=$($PNPM -C games/$G/web exec node ../../../scripts/check-bundle-size.mjs dist --json) || { echo "量首次載入大小失敗"; exit 1; }
 
 # 憲法第 8 條：README 的數字只採用專案租用的雲端機器。機型由呼叫者給（PERF_INSTANCE_TYPE，例如 c7g.large）；
 # 沒給就照樣寫檔，但 check-metrics-table.sh 會擋下這份結果檔進 repo。
