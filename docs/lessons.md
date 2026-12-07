@@ -236,7 +236,7 @@ flowchart LR
 
 ### L-060　depguard 的套件規則只做前綴比對，「通用化」寫成萬用字元會整批失效
 
-- 日期：2026-12-08　發現於：F0 把 `.golangci.yml` 的 sim-pure 等規則從搶記憶體改成對 `games/*` 通用時
+- 日期：2026-12-08（編號暫定：F0 用協調線範圍 L-018～L-099，合併前最後一次 rebase 時改成該範圍的下一個空號）　發現於：F0 把 `.golangci.yml` 的 sim-pure 等規則從搶記憶體改成對 `games/*` 通用時
 - 症狀：把 `games/memory-rush/internal/sim` 換成 `games/*/internal/sim` 之後，sim 底下的每個 import 都被 sim-pure 擋下（16 筆誤報）；反過來，若 deny 規則寫成萬用字元，會變成「永遠不匹配、什麼都沒擋」而沒有任何報錯。
 - 根因：depguard 的 `pkg`、`allow` 是前綴比對，不是 glob（只有 `files` 是 glob）。設定檔讀得懂、`config verify` 也過，行為卻和字面不同。
 - 為什麼沒有更早被抓到：之前只有一款遊戲，規則寫死路徑，沒有人需要通用化。同一次還發現一個更早就有的洞：`**/internal/sim/**/*.go` 這個 glob 至少要一層子目錄，sim 最上層的檔案（例如 `hash.go`）完全沒被 depguard 檢查，引入 `time` 也不會報；沒有任何測試故意放一個違規 import 看它擋不擋。
@@ -244,5 +244,16 @@ flowchart LR
 - 強制手段：`scripts/scaffold.test.sh`（`make test-scaffold`，在暫存副本產生空遊戲，sim 最上層檔案放 `import "time"`，斷言輸出含 `(depguard)` 與 `sim-pure-<id>`；自檢：拿掉範本的最上層 glob 後同一違規不再被擋，也就是舊寫法下這條測試會紅）；`scripts/gen-golangci.sh`（`--check` 由 `make lint-games` 在 `make verify-l0` 執行，新遊戲沒重產就失敗）。
 - 狀態：已強制
 - 相關：`scripts/templates/golangci-game.yml.tmpl`、docs/static-analysis.md §2
+
+### L-061　產生碼漂移檢查用 git diff，忘了加入的新產生檔看不到
+
+- 日期：2026-12-08　發現於：F0 修 `gen-check` 時，協調線指出 D 線新增協定後，產生的新檔是未追蹤的
+- 症狀：`make gen-check` 在重新產生之後只看已追蹤檔的差異；產生碼出現新檔（新協定、新遊戲）卻沒 `git add` 時，檢查回 0，漂移被安靜放行。
+- 根因：`git diff --exit-code` 看不到未追蹤檔。換成 `git status --porcelain` 還不夠：路徑寫成 `games/*/internal/gen/`（含萬用字元又以斜線結尾）時，`git status` 照樣不列出未追蹤檔；使用者設了 `status.showUntrackedFiles=no` 也一樣。
+- 為什麼沒有更早被抓到：只有一款遊戲時，產生碼的新檔都出現在已追蹤的目錄，沒有人試過「新檔、新目錄」；沒有測試故意放一個未追蹤的產生檔看檢查會不會紅。
+- 修正：`scripts/check-gen-clean.sh` 用 `git status --porcelain --untracked-files=all`，路徑一律寫成 `:(glob)…/**`。
+- 強制手段：`scripts/check-gen-clean.test.sh`（暫存 repo 裡逐一在四個產生碼目錄放未追蹤新檔，斷言檢查失敗；先斷言 `git diff` 看不到它；另測 `showUntrackedFiles=no`；改回舊寫法或拿掉 `--untracked-files=all` 都會紅）；`scripts/check-gen-clean.sh`（由 `make gen-check` 執行）。
+- 狀態：已強制
+- 相關：Makefile 的 `gen-check`
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->

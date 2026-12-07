@@ -19,20 +19,21 @@ echo spec >"$tmp/games/spec-only/RULES.md"
 cat >"$tmp/bin/go" <<'EOF'
 #!/usr/bin/env bash
 echo "go $*" >>"$FAKE_LOG"
-[[ ${FAKE_GO_FAIL:-} == 1 && $* == *aaa-first* ]] && exit 1
+[[ -n ${FAKE_GO_FAIL:-} && $* == *"$FAKE_GO_FAIL"* ]] && exit 1
 exit 0
 EOF
 cat >"$tmp/bin/pnpm" <<'EOF'
 #!/usr/bin/env bash
 echo "pnpm $*" >>"$FAKE_LOG"
-[[ ${FAKE_PNPM_FAIL:-} == 1 && $* == *aaa-first* ]] && exit 1
+[[ -n ${FAKE_PNPM_FAIL:-} && $* == *"$FAKE_PNPM_FAIL"* ]] && exit 1
 exit 0
 EOF
 chmod +x "$tmp/bin/go" "$tmp/bin/pnpm"
 
 run() { # 在暫存目錄跑 make，輸出留在 $out，回傳它的結束碼
   : >"$tmp/log"
-  out=$(cd "$tmp" && FAKE_LOG="$tmp/log" make --no-print-directory "$@" GO="$tmp/bin/go" PNPM="$tmp/bin/pnpm" 2>&1)
+  # env -u：從 make 裡呼叫這支測試時，外層的 GAME、MAKEFLAGS 不能滲進內層 make。
+  out=$(cd "$tmp" && env -u GAME -u MAKEFLAGS -u MAKELEVEL -u MFLAGS FAKE_LOG="$tmp/log" make --no-print-directory "$@" GO="$tmp/bin/go" PNPM="$tmp/bin/pnpm" 2>&1)
 }
 
 # 對照：全部成功時結束碼為 0，且兩款宣告了 sim 的遊戲都走訪到，spec-only 沒有。
@@ -40,11 +41,22 @@ run verify-l1 || fail "全部成功時 make verify-l1 應該回 0：$out"
 grep -q 'aaa-first/internal/sim' "$tmp/log" && grep -q 'zzz-second/internal/sim' "$tmp/log" || fail "兩款宣告了 sim 的遊戲都該被走訪"
 ! grep -q 'spec-only' "$tmp/log" || fail "沒有 game.mk 的遊戲不該被走訪"
 
-# 排前面的一款 go test 失敗：整個 make 要失敗。
-FAKE_GO_FAIL=1 run verify-l1 && fail "aaa-first 的 go test 失敗時 make verify-l1 卻回 0（失敗被吞掉）"
+# 逐行斷言：每款每個指令都各自出現一次（把某一行加 || true 或併進同一行，這裡會抓到）。
+for g in aaa-first zzz-second; do
+  grep -qxF "go test -race -count=1 ./games/$g/internal/sim/..." "$tmp/log" || fail "缺 $g 的第一個 go test 指令"
+  grep -qxF "go test -race -count=20 -run TestDeterminism ./games/$g/internal/sim/" "$tmp/log" || fail "缺 $g 的第二個 go test 指令"
+done
+
+# 只讓排前面那款的「第一個」go test 失敗：整個 make 要失敗，而且那一款的第二個指令與下一款都不該再跑。
+FAKE_GO_FAIL='-count=1 ./games/aaa-first/' run verify-l1 && fail "aaa-first 的第一個 go test 失敗時 make verify-l1 卻回 0（失敗被吞掉）"
+! grep -q 'count=20.*aaa-first' "$tmp/log" || fail "同一款的第一個指令失敗後不該繼續跑第二個指令"
 ! grep -q 'zzz-second/internal/sim' "$tmp/log" || fail "前一款失敗後不該繼續跑下一款"
 
-# 排前面的一款前端 lint 失敗。
-FAKE_PNPM_FAIL=1 run lint-web && fail "aaa-first 的前端檢查失敗時 make lint-web 卻回 0（失敗被吞掉）"
+# 只讓第二個指令失敗（確保失敗不只在第一行才被看見）。
+FAKE_GO_FAIL='-count=20 -run TestDeterminism ./games/aaa-first/' run verify-l1 && fail "aaa-first 的第二個 go test 失敗時 make verify-l1 卻回 0"
+
+# 排前面的一款前端 lint 失敗（只讓 lint 那個指令失敗）。
+FAKE_PNPM_FAIL='games/aaa-first/web lint' run lint-web && fail "aaa-first 的前端檢查失敗時 make lint-web 卻回 0（失敗被吞掉）"
+! grep -q 'zzz-second/web' "$tmp/log" || fail "前一款失敗後不該繼續跑下一款的前端檢查"
 
 echo "makefile-layers.test：通過"

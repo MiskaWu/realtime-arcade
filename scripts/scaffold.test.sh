@@ -7,6 +7,9 @@
 # 封閉：只複製 git 追蹤的檔案到 mktemp 的暫存目錄，所有改動都在副本裡；工作中的 repo 不動。
 # 未提交的新檔要先 git add，副本才看得到。
 set -uo pipefail
+# 在 git hook 裡跑時 GIT_DIR 等變數指向真的 repo；清掉，這支只會讀 git ls-files（lessons L-020）。
+while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 1
 trap 'rm -r "$tmp"' EXIT
