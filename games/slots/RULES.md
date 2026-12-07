@@ -5,7 +5,7 @@
 
 **目前階段：路線圖第 1 項（企劃書、規格、規章）。** 下列各表「測試或腳本」欄標「待建（第 N 項）」的格子，測試還不存在，寫的是預定位置與要斷言什麼，N 是 [路線圖](docs/roadmap.md) 的項次。
 
-**規格先行期間的 conformance 約定**（協調線 2026-12-08 裁決，與百家樂相同）：
+**規格先行期間的 conformance 約定**（PR #9 審查裁決，與百家樂相同）：
 
 - 標「待建（第 N 項）」的列，conformance 只**警告**、不擋。
 - 第 N 項的 PR 要把那一格改成實際的測試名稱或腳本路徑，拿掉「待建」。該 PR 合併後，那一列由 conformance **擋**。
@@ -14,9 +14,9 @@
 ## 基本資料
 
 - 類型：**請求回應**。每局一個下注請求、一個結果；沒有房間、沒有 tick、玩家之間沒有互動。
-- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款由 S2 線加入，只加資料與機制。
+- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款之後加入，只加資料與機制。
 - 規格：[docs/spec/game-rules.md](docs/spec/game-rules.md)（玩家規則、亂數、結算、斷線、前端）、[docs/spec/engine.md](docs/spec/engine.md)（資料格式、結構驗證、機制介面）、[docs/spec/titles/neon-orchard.md](docs/spec/titles/neon-orchard.md)（第一款數學）。
-- 企劃書：[docs/design-brief.md](docs/design-brief.md)　路線圖：[docs/roadmap.md](docs/roadmap.md)　設計產物：`docs/design/`（UX 線產出後建立）
+- 企劃書：[docs/design-brief.md](docs/design-brief.md)　路線圖：[docs/roadmap.md](docs/roadmap.md)　設計產物：`docs/design/`（介面設計產出後建立）
 - 使用的 platform 模組（未就緒時用介面替身，PR 標記待遷移）：
 
 | 模組 | 用途 |
@@ -35,12 +35,12 @@
 | 條文 | 本遊戲怎麼滿足 | 測試或腳本 |
 |---|---|---|
 | 第 1 條　伺服器權威 | 用戶端訊息只有意圖（Hello、Spin、Ack、ActivateSeed、History），沒有任何可宣告結果的欄位；判獎、扣注、派彩只在伺服器的原子操作內（[game-rules §6、§11](docs/spec/game-rules.md)） | 待建（第 6 項）：L3 惡意用戶端：偽造、重放、超限、格式錯的請求全數被拒，積分不變，其他玩家不受影響 |
-| 第 2 條　sim 是純函式 | `games/slots/internal/sim` 與 `games/slots/internal/mech/...` 零 I/O、零時鐘、零浮點、零全域可變狀態；`mech` 另允許 `math/big`（[engine §2](docs/spec/engine.md)） | 待建（第 2 項）：depguard `sim-pure` 延伸到這兩處（請協調線處理）；同輸入同輸出以 `-count=20 -race` 執行 |
+| 第 2 條　sim 是純函式 | `games/slots/internal/sim` 與 `games/slots/internal/mech/...` 零 I/O、零時鐘、零浮點、零全域可變狀態；`mech` 另允許 `math/big`（[engine §2](docs/spec/engine.md)） | 待建（第 2 項）：depguard `sim-pure` 延伸到這兩處（專案擁有者處理）；同輸入同輸出以 `-count=20 -race` 執行 |
 | 第 3 條　守恆、非負、RTP、單次結算 | [game-rules §6](docs/spec/game-rules.md) 定理 1–4；理論 RTP 的解析值與窮舉值（[neon-orchard §7、§8](docs/spec/titles/neon-orchard.md)） | 見下方「數值」表的帳本不變量、每局只結算一次、理論 RTP、蒙地卡羅各列（目前都是待建） |
 | 第 4 條　協定只做向後相容變更 | `proto/slots/v1`，語意照 [game-rules §11](docs/spec/game-rules.md) | 待建（第 6 項）：CI 的 `buf breaking` 涵蓋 `proto/slots` |
 | 第 12 條　只有遊戲內積分 | 沒有儲值、購買、兌換、提領、轉讓；每個畫面有聲明（[game-rules §12.3、§14](docs/spec/game-rules.md)） | `scripts/check-no-payment.sh`（已有，涵蓋 Go 依賴；`games/slots/web` 的 package.json 要在第 7 項加進它的預設清單）；待建（第 9 項）：L4 聲明檢查 |
-| 第 13 條　遊戲之間互不依賴 | 只 import `platform/` 與自己的套件 | 待建（第 2 項的前提，協調線處理）：depguard `games-isolation` 加上老虎機 |
-| 第 14 條　每款必備的門檻 | 本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面 | 待建（協調線提供）：`scripts/check-game-conformance.sh`；規格先行期間的處理見本檔開頭的約定 |
+| 第 13 條　遊戲之間互不依賴 | 只 import `platform/` 與自己的套件 | 待建（第 2 項的前提，專案擁有者處理）：depguard `games-isolation` 加上老虎機 |
+| 第 14 條　每款必備的門檻 | 本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面 | 待建（專案擁有者提供）：`scripts/check-game-conformance.sh`；規格先行期間的處理見本檔開頭的約定 |
 
 ## 數值（唯一來源指向規格）
 
@@ -57,21 +57,23 @@
 | 版本雜湊 | neon-orchard §11.1 的三個值 | [engine §3.6](docs/spec/engine.md)、[neon-orchard §11.1](docs/spec/titles/neon-orchard.md) | 待建（第 2、4 項）：`games/slots/internal/engine`：標準文字與雜湊等於 §11.1（第 2 項）；資料檔算出的雜湊等於 §11.1（第 4 項） |
 | 帳本不變量 | 所有帳戶（玩家加各莊家帳戶）的餘額加總 = 平台發出的總積分；每局分錄加總為 0；玩家餘額恆 ≥ 0；莊家帳戶允許為負 | [game-rules §6](docs/spec/game-rules.md) 定理 1、2 | 待建（第 5 項）：結算套件 `games/slots/internal/settle` 的 L1 性質測試：記憶體內帳本替身跑隨機操作序列，每一步斷言加總等於累計發放、每局分錄加總為 0、玩家餘額 ≥ 0；固定種子清單加隨機種子 |
 | 每局只結算一次 | 同一（玩家、局號）最多一筆紀錄、一組分錄 | [game-rules §6](docs/spec/game-rules.md) 定理 3、§7 | 待建（第 5、6 項）：結算套件：重複、亂序、並行送同一局號（L1，第 5 項）；經真實連線重送（L3，第 6 項） |
-| 限制值與時間 | [game-rules §16](docs/spec/game-rules.md) 整張表（同時連線、未確認的局、重算與重送次數、換種子速率、筆數、轉動與確認中的時間） | [game-rules §16](docs/spec/game-rules.md) | 待建（第 5、6、7 項）：伺服器端的邊界測試（第 5、6 項）；`games/slots/web` 以注入的時鐘驗證時間（第 7 項） |
+| 限制值與時間 | [game-rules §16](docs/spec/game-rules.md) 整張表（同時連線、未確認的局、重算與重送次數、換種子速率、版本切換頻率、筆數、轉動與確認中的時間） | [game-rules §16](docs/spec/game-rules.md) | 待建（第 5、6、7 項）：伺服器端的邊界測試（第 5、6 項）；`games/slots/web` 以注入的時鐘驗證時間（第 7 項） |
 
 ## 本遊戲額外的不變量
 
 | 規則 | 為什麼 | 測試或腳本 |
 |---|---|---|
-| 伺服器能影響結果的選擇（`server_seed` 與版本組合）在玩家選定該期 `client_seed` 之前固定，承諾涵蓋它們 | 定理 4 的前提 (a)；伺服器看了玩家種子之後換不了自己的種子或版本（[game-rules §4、§8](docs/spec/game-rules.md)） | 待建（第 2、5 項）：`games/slots/internal/sim`：承諾等於 neon-orchard §11 的三個值（第 2 項）。結算套件：ActivateSeed 帶的期望承諾與待啟用種子的不同（含版本不同）時拒絕且種子狀態不變；啟用後種子期與每一局紀錄的版本組合，等於待啟用種子建立時的版本組合；驗算第 1 步能偵測被換掉的版本（第 5 項） |
-| 待啟用的種子只在生效中的版本組合改變時更換，換上的帶不同的版本組合；伺服器看過的 `client_seed` 不配上新的待啟用種子 | 堵住「看過玩家種子不滿意就換一個待啟用種子」（[game-rules §2.3、§8](docs/spec/game-rules.md)，定理 4 的前提 (d)） | 待建（第 5、6、7 項）：結算套件：版本組合沒變時，Hello、Spin、ActivateSeed 任何路徑都不更換待啟用承諾；換上的待啟用種子版本組合與被換掉的不同；被拒的 ActivateSeed 計入每分鐘 5 次的上限（第 5 項）。`games/slots/web` 狀態層：ActivateSeed 被拒、伺服器換上新的待啟用種子 P 之後，**這個新 P 不得配上已經看過的 X**；同版本組合的 `SEED_COMMIT_MISMATCH` 不自動重試、進入種子警示；連續 2 次後不再提供重試（第 7 項）。L3：假冒的伺服器在版本沒變時換掉待啟用種子，用戶端停在種子警示、不送出任何 ActivateSeed（第 6 項） |
+| 伺服器能影響結果的選擇（`server_seed` 與版本組合）在玩家選定該期 `client_seed` 之前固定，承諾涵蓋它們 | 定理 4 的前提 (a)；伺服器看了玩家種子之後換不了自己的種子或版本（[game-rules §4、§8](docs/spec/game-rules.md)） | 待建（第 2、5 項）：`games/slots/internal/sim`：承諾等於 neon-orchard §11 的三個值（第 2 項）。結算套件：啟用後種子期與每一局紀錄的版本組合，等於待啟用種子建立時的版本組合；驗算第 1 步能偵測被換掉的版本（第 5 項） |
+| ActivateSeed 帶的期望承諾與待啟用種子的不同時拒絕：生效版本組合沒變時種子狀態完全不變；有變時唯一的變化是換掉待啟用種子 | 拒絕時狀態不變，唯一的例外是 [game-rules §8](docs/spec/game-rules.md) ActivateSeed 第 2 步（§11.3） | 待建（第 5 項）：結算套件的 L1 表格測試，兩列。版本組合沒變：回 `SEED_COMMIT_MISMATCH`，種子狀態（含待啟用承諾與版本計數）與請求前相同。版本組合有變：回 `SEED_COMMIT_MISMATCH`，唯一的變化是待啟用種子換成生效版本組合的新種子、版本計數加一，已啟用種子期與序號不變，附帶的種子狀態已經是換過的 |
+| 待啟用的種子只在生效中的版本組合改變時更換，換上的帶不同的版本組合；伺服器看過的 `client_seed` 不配上新的待啟用種子 | 堵住「看過玩家種子不滿意就換一個待啟用種子」（[game-rules §2.3、§8](docs/spec/game-rules.md)，定理 4 的前提 (d)） | 待建（第 5、6、7 項）：結算套件：版本組合沒變時，Hello、Spin、ActivateSeed 任何路徑都不更換待啟用承諾；換上的待啟用種子版本組合與被換掉的不同；被拒的 ActivateSeed 計入每分鐘 5 次的上限（第 5 項）。`games/slots/web` 狀態層：ActivateSeed 被拒、伺服器換上新的待啟用種子 P 之後，**這個新 P 不得配上已經看過的 X**；同版本組合的 `SEED_COMMIT_MISMATCH` 不自動重試、進入種子警示；連續 2 次後不再提供重試；[game-rules §2.3](docs/spec/game-rules.md) 第 4 點的三個例子各一列表格測試（第 7 項）。L3：假冒的伺服器在版本沒變時換掉待啟用種子，用戶端停在種子警示、不送出任何 ActivateSeed（第 6 項） |
+| 已有種子期的玩家換到新版本（新的 RTP）之前，一定先看到版本更新提示並確認；提示由已啟用種子期與生效版本推出，不另外設定或清除 | 權重的變更不得誤導玩家（GLI-19 v4.0 §6.6.2(c)(iii)；[game-rules §2.1、§2.3、§10](docs/spec/game-rules.md)） | 待建（第 7 項）：`games/slots/web` 狀態層表格測試：已有舊版種子期時，ActivateSeed 收到版本組合不同的 `SEED_COMMIT_MISMATCH`，斷言版本更新提示出現、回待機、不自動送出第二個 ActivateSeed；`SEED_EXHAUSTED` 附帶版本不同的待啟用種子時同樣斷言，且待決的局清掉；沒有已啟用種子期時，同樣的不符改為自動啟用；收到 SeedActivated 或 Welcome 之後，提示存在與否恰好等於「已啟用種子期的版本組合 ≠ 生效版本組合」；新的待啟用種子與同一則訊息的生效版本組合不同時進入種子警示 |
 | 啟用的種子期帶著玩家送出的 `client_seed` | 伺服器不得自行設定或修改玩家種子（GLI-19 v4.0 §5.5.3(b)(i)；[game-rules §2.3](docs/spec/game-rules.md)） | 待建（第 7 項）：`games/slots/web` 狀態層：SeedActivated、Welcome 或 Spin 被拒附帶的種子狀態中，`client_seed` 或版本組合與換種子紀錄不同時，進入種子警示、不允許旋轉 |
 | 種子期內版本組合固定 | 不能逐局切換版本（[game-rules §10](docs/spec/game-rules.md)） | 待建（第 5 項）：結算套件：切換版本後，舊種子期的 Spin 收到 `VERSION_CHANGED`、積分不變；同一個請求裡換掉的待啟用種子在拒絕後仍保留（§11.3 的唯一例外） |
 | 同一種子期的序號從 0 起連續、不跳號（含並行衝突與換種子交錯） | 能跳號就能看了結果再決定用不用（GLI-19 v4.0 §5.5.3(c)） | 待建（第 5 項）：結算套件：Spin 與 Spin、Spin 與 ActivateSeed 反覆交錯後，每個種子期的序號仍是 0…n−1，所有局都通過驗算 |
 | 每（玩家、款式）最多 1 局未確認 | [game-rules §6](docs/spec/game-rules.md) 不變量 5 | 待建（第 5 項）：結算套件：並行與重送下的性質測試 |
 | 拒絕的檢查有固定順序；已結算的局號在任何狀況下重送都拿回原結果 | 用戶端要能依錯誤碼決定重送或放棄（[game-rules §6](docs/spec/game-rules.md)） | 待建（第 5、6 項）：結算套件：每種條件組合對應唯一錯誤碼的表格測試（第 5 項）；L3：已結算的局在每種拒絕條件下重送，都回原結果、餘額不變（第 6 項） |
 | 局紀錄寫入後位元組不變；確認另記為 Ack 紀錄 | 只增不改；驗算要依紀錄的 `rules_version` 取規則（[game-rules §9](docs/spec/game-rules.md)） | 待建（第 5 項）：結算套件：Ack 前後局紀錄相同 |
-| 用戶端局的狀態機：事件是封閉清單，每個（狀態、事件）都有唯一的下一個狀態，未列出的忽略並計數 | [game-rules §2](docs/spec/game-rules.md) | 待建（第 7 項）：`games/slots/web` 狀態層：全部狀態 × 全部事件的表格測試，每格斷言唯一的下一個狀態，未列出的組合斷言為不改狀態且計數；另有明確案例：`SEED_EXHAUSTED` 只走換種子那一列、`UNAVAILABLE` 與 `RATE_LIMITED` 用完次數後要求重建連線、換種子中逾時與 `UNAVAILABLE` 都有出口、`UNSEEN_RESULTS` 帶回已呈現的局時只送 Ack、`VERSION_CHANGED` 設定版本更新提示並擋住旋轉 |
+| 用戶端局的狀態機：事件是封閉清單，每個（狀態、事件）都有唯一的下一個狀態，未列出的忽略並計數 | [game-rules §2](docs/spec/game-rules.md) | 待建（第 7 項）：`games/slots/web` 狀態層：全部狀態 × 全部事件的表格測試，每格斷言唯一的下一個狀態，未列出的組合斷言為不改狀態且計數；另有明確案例：`SEED_EXHAUSTED` 依待啟用種子的版本組合相同或不同，只走兩列之一、`UNAVAILABLE` 與 `RATE_LIMITED` 用完次數後要求重建連線、換種子中逾時與 `UNAVAILABLE` 都有出口、`UNSEEN_RESULTS` 帶回已呈現的局時只送 Ack、`VERSION_CHANGED` 讓版本更新提示出現並擋住旋轉 |
 | 同一玩家、同一款式同時只有一條連線 | 避免兩個分頁各自補看與換種子（[game-rules §7](docs/spec/game-rules.md)） | 待建（第 6 項）：L3：第二條連線建立後，第一條以 `SESSION_REPLACED` 關閉 |
 | 局號以玩家為範圍 | 別人送出同一個局號只會開自己的新局，拿不到別人的結果 | 待建（第 5 項）：結算套件：兩個玩家用同一個局號各得一筆紀錄 |
 | 結果與網路無關 | 同一局號重送只會拿到同一個結果（GLI-19 v4.0 §6.7.2） | 待建（第 6 項）：L3：結算後斷線、重連、重送同一局號，結果與餘額不變 |
@@ -79,7 +81,7 @@
 | 停輪節奏與結果無關 | 不製造「差一格」的演出（GLI-19 v4.0 §6.7.1(a)(iii)） | 待建（第 7 項）：`games/slots/web`：同一個到達時間下，不同結果的停輪時間完全相同 |
 | 贏分大於 0 但小於總押注時呈現為「回收」，不用中獎演出 | 不把淨輸呈現成贏 | 待建（第 7 項）：`games/slots/web`：結果呈現的表格驅動測試 |
 | 引擎內沒有依款式名稱或 id 的分支 | 新款只加資料與機制 | 待建（第 2 項）：腳本：在 `games/slots/internal/` 的非測試檔搜尋各款式 id 字串，出現即失敗；建立後接進 L0 |
-| 每個上架版本的版本雜湊都有對應的數學複核紀錄 | 改了資料沒複核不能上線 | 待建（第 3 項）：conformance：`docs/math-review/` 裡找得到每個上架版本的雜湊（本遊戲在第 3 項提出，協調線接進 conformance） |
+| 每個上架版本的版本雜湊都有對應的數學複核紀錄 | 改了資料沒複核不能上線 | 待建（第 3 項）：conformance：`docs/math-review/` 裡找得到每個上架版本的雜湊（本遊戲在第 3 項提出，專案擁有者接進 conformance） |
 | 已出現在局紀錄的版本資料不刪、不改 | 驗算要能取回當時的資料 | 待建（第 4 項）：腳本：已發布版本的資料檔只能新增 |
 | 第一款每輪相鄰兩格（含頭尾）符號不同 | 同一輪的視窗裡同一符號最多兩次、Wild 最多一個 | 待建（第 4 項）：第一款資料的測試 |
 | 惡意與格式錯誤的請求全數被拒，積分不變，其他玩家不受影響 | 憲法第 1 條、驗收條件 B7 | 待建（第 6 項）：L3 惡意用戶端 |
@@ -136,12 +138,12 @@
 | U11 首次載入 | 首次載入 JS gzip 合計 ≤ 240,000 B；首屏圖集與字型 ≤ 300 KB gzip（兩者都是暫定值，沿用搶記憶體的預算與量法） | 待建（第 7 項）：建置檢查，比照 `scripts/check-bundle-size.mjs`；L6 |
 | U12 影格時間 | 轉輪動畫期間 p95 ≤ 20 ms（Chromium、1280×720、CPU 降速 4 倍；暫定，第 7 項實測後改） | 待建（第 9 項）：Playwright 加效能追蹤 |
 | U13 素材 | 尺寸、透明背景、風格一致、可辨識、無品牌 | 待建（第 7 項，素材進來時）：`asset-reviewer` 清單 |
-| U14 弱網路 | 四種網路條件下畫面可操作，降級狀態正確出現 | 待建（第 9 項）：L4 弱網路套件 |
+| U14 弱網路 | 四種網路條件下畫面可操作，降級狀態正確出現；換種子遇到 `RATE_LIMITED` 時等待後重送同一個請求，不卡住 | 待建（第 9 項）：L4 弱網路套件 |
 | U15 聲明 | 每個畫面都有「純積分遊戲：無儲值、無兌換」 | 待建（第 9 項）：L4 |
 | U16 與設計稿一致 | 實作截圖對照 Design 產物，差異都有理由 | 待建（第 7 項）：`design-reviewer` 對照設計稿 |
 
 ## 數學複核紀錄
 
 - 狀態：**待複核**。複核通過前不寫引擎程式（[路線圖](docs/roadmap.md) 第 1 項）。
-- 對象：[neon-orchard.md](docs/spec/titles/neon-orchard.md) 全文，加上 [game-rules §2.3、§4、§6（含定理 4）、§8](docs/spec/game-rules.md) 與 [engine §5.3、§7](docs/spec/engine.md)；版本雜湊見 neon-orchard §11.1。
-- 複核者：`math-reviewer`（模型與等級見 [docs/ai-workflow.md](../../docs/ai-workflow.md)），由協調線安排。結論檔：`docs/math-review/neon-orchard-<日期>.md`，記下被複核的三個版本雜湊。
+- 對象：[neon-orchard.md](docs/spec/titles/neon-orchard.md) 全文，加上 [game-rules §2.3、§4、§6（含定理 4 的殘留通道）、§8、§16 的版本切換頻率](docs/spec/game-rules.md) 與 [engine §5.3、§7](docs/spec/engine.md)；版本雜湊見 neon-orchard §11.1。
+- 複核者：`math-reviewer`（模型與等級見 [docs/ai-workflow.md](../../docs/ai-workflow.md)），由專案擁有者安排。結論檔：`docs/math-review/neon-orchard-<日期>.md`，記下被複核的三個版本雜湊。

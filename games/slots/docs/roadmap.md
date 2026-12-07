@@ -1,21 +1,21 @@
-# 老虎機路線圖（C 線：引擎與第一款）
+# 老虎機路線圖（引擎與第一款）
 
 交付項依序、各自成 PR；一個交付項對應一個 session（[CLAUDE.md](../../../CLAUDE.md)）。
-驗收條件 B1–B18 是全 repo 共用的驗收清單，還沒進 repo（落地後連到 `docs/acceptance/`，由協調線處理）；回報一律附指令與輸出（憲法第 7 條）。整條線的門檻：B1–B17 全過、`make verify GAME=slots` 全綠、conformance 通過。
+驗收條件 B1–B18 是全 repo 共用的驗收清單，還沒進 repo（落地後連到 `docs/acceptance/`，由專案擁有者處理）；回報一律附指令與輸出（憲法第 7 條）。整份路線圖的門檻：B1–B17 全過、`make verify GAME=slots` 全綠、conformance 通過。
 
 | # | 交付項 | 對應驗收條件 | 前提 | 狀態 |
 |---|---|---|---|---|
 | 1 | 企劃書、規格、規章：[design-brief.md](design-brief.md)、[spec/](spec/)、[../RULES.md](../RULES.md)；送數學複核，結論存 `docs/math-review/` | B1、B4 | 無 | 文件完成，**待數學複核** |
-| 2 | 引擎 `games/slots/internal/{engine,sim,mech/lines}`：資料格式、結構驗證 V1–V12、機制介面與註冊表、純函式的一局計算、版本雜湊 | B2（載入時 RTP 精確相等） | 第 1 項複核通過；depguard 延伸（協調線） | 未開始 |
+| 2 | 引擎 `games/slots/internal/{engine,sim,mech/lines}`：資料格式、結構驗證 V1–V12、機制介面與註冊表、純函式的一局計算、版本雜湊 | B2（載入時 RTP 精確相等） | 第 1 項複核通過；depguard 延伸（專案擁有者） | 未開始 |
 | 3 | 數學報告產生器：理論 RTP、賠付組合表、全窮舉、蒙地卡羅、低波動門檻；CI 重新產生並比對 | B2、B3 | 第 2 項 | 未開始 |
 | 4 | 第一款資料 `games/slots/titles/neon-orchard/`：照抄規格；版本雜湊等於 [neon-orchard §11.1](spec/titles/neon-orchard.md) | B2、B4 | 第 2、3 項 | 未開始 |
-| 5 | 結算套件 `games/slots/internal/settle`：`platform/ledger`（MongoDB 轉接器）、局紀錄唯一索引、帶條件的原子更新、序號連續、未確認的局、加總守恆的性質測試；附 explain 輸出 | B5、B6 | 第 2 項；`platform/ledger`（P 線，未就緒用介面替身） | 未開始 |
-| 6 | 協定 `proto/slots/v1`；登入 `platform/session`；連線 `platform/wsconn` 與 `platform/web/net`；L3 重送與惡意用戶端 | B6、B7 | 第 5 項；buf 與產生碼設定（協調線） | 未開始 |
-| 7 | 前端：依 UX 線的版面與符記；轉輪遮延遲、確認中、只重送同一局號、降級時停用旋轉；說明、紀錄、驗算面板；素材請求檔 | B12、B13 | 第 6 項；Design 產物與符記（UX 線）；風格（ART-S 線，未核准用占位） | 未開始 |
-| 8 | bot（Go）：自己記總帳以便對帳；arcadeops 統計端點 | B15 的前提 | 第 6 項；`proto/arcadeops`（P 線） | 未開始 |
-| 9 | 測試：B2–B13 全部到位，含四種網路條件、各斷線時機、UI 檢查 | B8–B13 | 第 7 項；`tools/netsim` | 未開始 |
+| 5 | 結算套件 `games/slots/internal/settle`：`platform/ledger`（MongoDB 轉接器）、局紀錄唯一索引、帶條件的原子更新、序號連續、未確認的局、加總守恆的性質測試；附 explain 輸出 | B5、B6 | 第 2 項；`platform/ledger`（帳本模組，未就緒用介面替身） | 未開始 |
+| 6 | 協定 `proto/slots/v1`；登入 `platform/session`；連線 `platform/wsconn` 與 `platform/web/net`；L3 重送與惡意用戶端 | B6、B7 | 第 5 項；buf 與產生碼設定（專案擁有者） | 未開始 |
+| 7 | 前端：依介面設計的版面與符記；轉輪遮延遲、確認中、只重送同一局號、降級時停用旋轉；說明、紀錄、驗算面板；素材請求檔 | B12、B13 | 第 6 項；Design 產物與符記（介面設計）；美術風格（未核准用占位） | 未開始 |
+| 8 | bot（Go）：自己記總帳以便對帳；arcadeops 統計端點 | B15 的前提 | 第 6 項；`proto/arcadeops`（平台模組） | 未開始 |
+| 9 | 測試：B2–B13 全部到位，含四種網路條件（含換種子遇到 `RATE_LIMITED`）、各斷線時機、UI 檢查 | B8–B13 | 第 7 項；`tools/netsim` | 未開始 |
 
-不在 C 線的條件：B14（預備環境冒煙，部署線）、B15（營運後台與演練，D、E 線）、B16（紅隊與突變測試，R 線）、B17（時數腳本；起點記在 [企劃書 §12](design-brief.md)）、B18（擁有者試玩）。
+不在本路線圖的條件：B14（預備環境冒煙）、B15（營運後台與演練）、B16（紅隊與突變測試）、B17（時數腳本；起點記在 [企劃書 §12](design-brief.md)）、B18（擁有者試玩）。
 
 ## 第 1 項的出口條件
 
@@ -25,4 +25,4 @@
 
 ## 落後時
 
-第 1 項卡在數學複核，後面各項都以它為前提。落後時照協調線排的砍除順序處理，不降低驗收條件的門檻。
+第 1 項卡在數學複核，後面各項都以它為前提。落後時照專案擁有者排的砍除順序處理，不降低驗收條件的門檻。
