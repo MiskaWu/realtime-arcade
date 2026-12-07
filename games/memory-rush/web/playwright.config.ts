@@ -2,8 +2,10 @@
 // 執行前要先有 bin/server 與 `VITE_TEST_HOOK=1 pnpm build --outDir dist-test`（make verify-l4 會做）。
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 18080;
-/** repo 根目錄（webServer 的 cwd）。不用 process：tsconfig 沒有 Node 型別。 */
+// tsconfig 沒有 Node 型別，只宣告用到的環境變數。PORT_OFFSET 由 Makefile 匯出，同時跑多份 L4（多個 worktree）時各給不同位移。
+declare const process: { env: { PORT_OFFSET?: string } };
+const PORT = 18080 + Number(process.env.PORT_OFFSET ?? '0');
+/** repo 根目錄（webServer 的 cwd）。 */
 const repoRoot = decodeURIComponent(new URL('../../..', import.meta.url).pathname);
 
 export default defineConfig({
@@ -47,6 +49,7 @@ export default defineConfig({
     stdout: 'pipe',
     env: {
       MR_ADDR: `127.0.0.1:${String(PORT)}`,
+      MR_ADMIN_ADDR: `127.0.0.1:${String(9090 + Number(process.env.PORT_OFFSET ?? '0'))}`,
       MR_WEB_DIR: 'games/memory-rush/web/dist-test',
       MR_TEST_MODE: '1',
       MR_MATCH_WAIT_MS: '3000',
