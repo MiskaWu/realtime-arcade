@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>重連中</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2236px; height: 860px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 844px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 844×390</div>
+    <div style="width: 844px; height: 390px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="844" vh="390" state="reconnecting" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="844px,390px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">重連中</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">玩家看到</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">藍色提示條「正在重新連線…你的座位會保留」與已過秒數；場地停在最後一格並暗下來，中央一個小轉圈；自己名牌加「重連中」。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">自動處理</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">依時間預算自動重試；瀏覽器回報恢復上網時立刻再試，不等下一次。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">接回之後</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">提示條換成「已重新連線」後淡出，畫面直接追上；不補播錯過的特效。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">能做什麼</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">暫停開火；押注按鈕停用。</div></div>
+    </div>
+  </div>
+  <div style="width: 1280px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1280×720</div>
+    <div style="width: 1280px; height: 720px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1280" vh="720" state="reconnecting" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="1280px,720px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2236,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

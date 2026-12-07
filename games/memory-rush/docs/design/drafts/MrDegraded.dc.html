@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>網路不穩</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2236px; height: 860px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 844px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 844×390</div>
+    <div style="width: 844px; height: 390px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="844" vh="390" state="degraded" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="844px,390px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">網路不穩</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">玩家看到</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">上方黃色提示條「網路不穩，可能延遲」（手機短版；桌機是「網路不穩，畫面可能延遲。操作照常送出。」）；連線膠囊變黃 ▲ 並顯示延遲；押注照常可選。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">點場地時</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">照常開火：輸入照常送出、由伺服器判定；延遲大時命中特效可能晚一點出現。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">為什麼停用</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">停用會讓惡劣網路下整局都玩不了（09 U14），也等於丟掉玩家的操作（07 B9）。延遲只影響特效出現的時間，不影響結算。中等網路不會進入這一級。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">畫面</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">場地照常更新，名牌與倒數照常。</div></div>
+    </div>
+  </div>
+  <div style="width: 1280px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1280×720</div>
+    <div style="width: 1280px; height: 720px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1280" vh="720" state="degraded" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="1280px,720px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2236,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

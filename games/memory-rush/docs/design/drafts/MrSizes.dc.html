@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>另外兩個尺寸：915×412 與 1920×1080</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2952px; height: 1176px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 915px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 915×412</div>
+    <div style="width: 915px; height: 412px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="915" vh="412" state="normal" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="915px,412px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">另外兩個尺寸：915×412 與 1920×1080</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">三組尺寸</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">手機橫向（高 480 以下）、一般、大螢幕（寬 1600 以上且高 1000 以上）。大螢幕的字級全部至少 18 px，倒數 48 px，面板與按鈕跟著放大。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">同一套分區</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">三組尺寸都照同兩條規則；分區檢查涵蓋 5 種視窗、左右座位與瀏海安全區。</div></div>
+    </div>
+  </div>
+  <div style="width: 1920px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1920×1080</div>
+    <div style="width: 1920px; height: 1080px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1920" vh="1080" state="normal" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="1920px,1080px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2952,"height":1176}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

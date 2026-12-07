@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>載入（二）：等待玩家</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2236px; height: 860px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 844px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 844×390</div>
+    <div style="width: 844px; height: 390px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="844" vh="390" state="waitPlayers" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="844px,390px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">載入（二）：等待玩家</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">玩家看到</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">四個砲台與名牌先畫出；還沒到的座位名牌寫「連線中…」，到了就換成名稱。中央一行「等待其他玩家連線…最多再 5 秒」。電腦玩家在配對時就已補上，這裡直接標「電腦」；5 秒到了還沒連上的真人，名牌改成離線外觀、座位保留，直接進倒數。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">逾時</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">5 秒內沒有任何真人到場時，房間直接關閉，見「房間沒有開成」那張。</div></div>
+    </div>
+  </div>
+  <div style="width: 1280px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1280×720</div>
+    <div style="width: 1280px; height: 720px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1280" vh="720" state="waitPlayers" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="1280px,720px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2236,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>平台大廳</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="position: relative; overflow: hidden; box-sizing: border-box; width: {{vw}}px; height: {{vh}}px; background: #0A0F14; color: #F1F5F9; font-family: Inter, 'Noto Sans TC', system-ui, sans-serif; display: flex; flex-direction: column">
+  <header style="flex: none; height: {{L.bar}}px; box-sizing: border-box; padding: 0 {{L.pad}}px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #2A3746; background: #111821">
+    <div style="display: flex; align-items: center; gap: 10px">
+      <svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22"><rect x="1" y="1" width="9" height="9" rx="2" fill="#3B9EFF"></rect><rect x="12" y="1" width="9" height="9" rx="2" fill="#22D3C5"></rect><rect x="1" y="12" width="9" height="9" rx="2" fill="#22D3C5"></rect><rect x="12" y="12" width="9" height="9" rx="2" fill="#7A8CA5"></rect></svg>
+      <span style="font-weight: 800; letter-spacing: -0.02em; font-size: {{L.brand}}px">{{brand}}</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px; font-size: {{L.body}}px; color: #B6C2CF">
+      <span>訪客　玩家 4821</span>
+      <span style="display: inline-flex; align-items: center; gap: 6px; height: {{L.pillH}}px; padding: 0 10px; border-radius: 999px; border: 1px solid {{conn.c}}; color: #F1F5F9; font-size: {{L.pill}}px; white-space: nowrap"><span style="color: {{conn.c}}; font-weight: 700">{{conn.icon}}</span>{{conn.text}}</span>
+    </div>
+  </header>
+
+  <sc-if value="{{showBanner}}" hint-placeholder-val="{{ false }}">
+    <div role="status" style="flex: none; margin: {{L.gap}}px {{L.pad}}px 0; box-sizing: border-box; min-height: 36px; padding: 6px 12px; border-radius: 6px; display: flex; align-items: center; gap: 8px; background: {{banner.bg}}; border: 1px solid {{banner.c}}; font-size: {{L.small}}px"><span style="color: {{banner.c}}; font-weight: 700">{{banner.icon}}</span><span>{{banner.text}}</span></div>
+  </sc-if>
+
+  <main style="flex: 1; min-height: 0; box-sizing: border-box; width: 100%; max-width: {{L.mainMax}}px; margin: 0 auto; padding: {{L.gap}}px {{L.pad}}px; display: flex; flex-direction: column; justify-content: {{L.mainJustify}}; gap: {{L.gap}}px">
+    <sc-if value="{{showHeading}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: {{L.rowW}}px; align-self: center">
+        <h1 style="margin: 0; font-size: {{L.h1}}px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">挑一款開始</h1>
+        <p style="margin: 0; font-size: {{L.lead}}px; color: #B6C2CF">每一局都只用遊戲內積分；結果在開局前就鎖定，你可以自己驗算。</p>
+      </div>
+    </sc-if>
+    <sc-if value="{{showCards}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; justify-content: {{L.rowJustify}}; gap: {{L.gap}}px; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 2px">
+        <sc-for list="{{cards}}" as="c" hint-placeholder-count="3">
+          <article style="flex: none; scroll-snap-align: start; width: {{L.cardW}}px; box-sizing: border-box; border-radius: 12px; background: #111821; border: 1px solid #64748B; overflow: hidden; display: flex; flex-direction: column; opacity: {{c.op}}">
+            <div style="position: relative; height: {{L.thumbH}}px; background: {{c.thumb}}; overflow: hidden">
+              <sc-if value="{{c.isMr}}" hint-placeholder-val="{{ false }}">
+                <div style="position: absolute; left: 12%; top: 30%; width: 40%; height: 3px; background: #C8763A; opacity: 0.6"></div>
+                <div style="position: absolute; left: 52%; top: 30%; width: 3px; height: 40%; background: #C8763A; opacity: 0.6"></div>
+                <div style="position: absolute; left: 60%; top: 52%; width: 26%; height: 14%; border-radius: 3px; background: #1F6C63; box-shadow: inset 0 -4px 0 #F2C14E"></div>
+                <div style="position: absolute; left: 20%; top: 52%; width: 12%; height: 22%; border-radius: 3px; background: #C8763A"></div>
+              </sc-if>
+              <span style="position: absolute; left: 8px; bottom: 8px; padding: 2px 6px; border-radius: 4px; background: rgba(10,15,20,0.8); color: #B6C2CF; font-size: {{L.tag}}px">占位縮圖</span>
+            </div>
+            <div style="padding: {{L.cardPad}}px; display: flex; flex-direction: column; gap: 6px; flex: 1">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+                <h2 style="margin: 0; font-size: {{L.title}}px; font-weight: 700; white-space: nowrap">{{c.name}}</h2>
+                <span style="padding: 2px 8px; border-radius: 999px; border: 1px solid #64748B; color: #B6C2CF; font-size: {{L.tag}}px; white-space: nowrap">{{c.type}}</span>
+              </div>
+              <sc-if value="{{L.desc}}" hint-placeholder-val="{{ true }}"><p style="margin: 0; font-size: {{L.body}}px; line-height: 1.5; color: #B6C2CF">{{c.desc}}</p></sc-if>
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto">
+                <span style="font-size: {{L.tag}}px; color: {{c.statusC}}; white-space: nowrap">{{c.status}}</span>
+                <sc-if value="{{c.hasBtn}}" hint-placeholder-val="{{ true }}">
+                  <button type="button" disabled="{{c.btnOff}}" style="min-height: {{L.btnH}}px; padding: 0 18px; border-radius: 6px; border: {{c.btnBd}}; background: {{c.btnBg}}; color: {{c.btnFg}}; font: inherit; font-size: {{L.btn}}px; font-weight: {{c.btnW}}; white-space: nowrap">{{c.btn}}</button>
+                </sc-if>
+              </div>
+            </div>
+          </article>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isResult}}" hint-placeholder-val="{{ false }}">
+      <section aria-label="上一局" style="margin-top: auto; width: 100%; max-width: {{L.rowW}}px; align-self: center; box-sizing: border-box; padding: {{L.cardPad}}px; border-radius: 12px; background: #1A2430; border: 1px solid #64748B; display: flex; align-items: center; justify-content: space-between; gap: 12px">
+        <div style="display: flex; align-items: baseline; gap: 12px; font-size: {{L.small}}px; white-space: nowrap; min-width: 0; overflow: hidden"><span style="color: #B6C2CF">上一局</span><strong style="font-size: {{L.title}}px">搶記憶體</strong><span>第 <span style="font-family: 'JetBrains Mono', monospace; color: #FBBF24">1</span> 名</span><span>分數 <span style="font-family: 'JetBrains Mono', monospace">1,388</span></span></div>
+        <div style="display: flex; gap: 8px; flex: none">
+          <button type="button" style="min-height: {{L.btnH}}px; min-width: 44px; padding: 0 10px; border-radius: 6px; border: 0; background: transparent; color: #B6C2CF; font: inherit; font-size: {{L.btn}}px">收起</button>
+          <button type="button" style="min-height: {{L.btnH}}px; padding: 0 14px; border-radius: 6px; border: 1px solid #64748B; background: transparent; color: #F1F5F9; font: inherit; font-size: {{L.btn}}px">看結算</button>
+          <button type="button" style="min-height: {{L.btnH}}px; padding: 0 16px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: {{L.btn}}px; font-weight: 700">再來一局</button>
+        </div>
+      </section>
+    </sc-if>
+    <sc-if value="{{isLoading}}" hint-placeholder-val="{{ false }}">
+      <div aria-busy="true" style="display: flex; justify-content: {{L.rowJustify}}; gap: {{L.gap}}px">
+        <sc-for list="{{skeletons}}" as="k" hint-placeholder-count="3">
+          <div style="flex: none; width: {{L.cardW}}px; height: {{L.skelH}}px; border-radius: 12px; background: #111821; border: 1px solid #2A3746; display: flex; flex-direction: column; gap: 10px; padding: 0 0 {{L.cardPad}}px; box-sizing: border-box; overflow: hidden">
+            <div style="height: {{L.thumbH}}px; background: #1A2430"></div>
+            <div style="margin: 0 {{L.cardPad}}px; height: 16px; width: 50%; border-radius: 4px; background: #1A2430"></div>
+            <div style="margin: 0 {{L.cardPad}}px; height: 12px; width: 80%; border-radius: 4px; background: #1A2430"></div>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isEmpty}}" hint-placeholder-val="{{ false }}">
+      <div style="flex: 1; border-radius: 12px; border: 1px dashed #64748B; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; padding: 16px">
+        <h2 style="margin: 0; font-size: {{L.h2}}px; font-weight: 700">目前沒有開放的遊戲</h2>
+        <p style="margin: 0; font-size: {{L.lead}}px; color: #B6C2CF">維護結束後會自動出現在這裡，不用重新整理。</p>
+        <a href="#ops" style="min-height: 44px; display: inline-flex; align-items: center; font-size: {{L.lead}}px">看營運後台（唯讀）</a>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isError}}" hint-placeholder-val="{{ false }}">
+      <div role="alert" style="width: 100%; max-width: {{L.rowW}}px; align-self: center; box-sizing: border-box; border-radius: 12px; background: #1A2430; border: 1px solid #F87171; padding: {{L.cardPad}}px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <h2 style="margin: 0; font-size: {{L.h2}}px; font-weight: 700">遊戲清單暫時載入不了</h2>
+          <p style="margin: 0; font-size: {{L.lead}}px; color: #B6C2CF">伺服器那邊出了問題，不是你的網路。可以稍後再試，或先看看營運後台。</p>
+          <p style="margin: 0; font-size: {{L.tag}}px; color: #B6C2CF">錯誤代碼：伺服器暫時無法服務（503）</p>
+        </div>
+        <div style="display: flex; justify-content: flex-end"><button type="button" style="min-height: {{L.btnH}}px; padding: 0 20px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: {{L.btn}}px; font-weight: 700">重試</button></div>
+      </div>
+    </sc-if>
+  </main>
+
+  <footer style="flex: none; height: {{L.foot}}px; box-sizing: border-box; padding: 0 {{L.pad}}px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #2A3746; font-size: {{L.tag}}px; color: #B6C2CF">
+    <span style="display: inline-flex; align-items: center">純積分，無儲值、無兌換　<a href="#about" style="display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px">說明</a></span>
+    <span style="display: flex; gap: 8px">
+      <a href="#source" style="display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 4px">原始碼</a>
+      <sc-if value="{{wideFoot}}" hint-placeholder-val="{{ true }}"><a href="#ops" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px">營運後台（唯讀）</a><a href="#verify" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px">怎麼驗牌</a></sc-if>
+      <sc-if value="{{phoneFoot}}" hint-placeholder-val="{{ false }}"><a href="#more" aria-haspopup="menu" style="display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 4px">更多</a></sc-if>
+    </span>
+  </footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"vw":{"editor":"int","default":1280},"vh":{"editor":"int","default":720},"state":{"editor":"enum","options":["normal","loading","empty","degraded","refetch","offline","error","result"],"default":"normal"},"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const vw = Number(this.props.vw ?? 1280), vh = Number(this.props.vh ?? 720), state = this.props.state ?? 'normal';
+    // 三組尺寸，和遊戲畫面相同：手機橫向（高 ≤ 480）、大螢幕（寬 ≥ 1600 且高 ≥ 1000）、其他。
+    const tier = vh <= 480 ? 'phone' : vw >= 1600 && vh >= 1000 ? 'large' : 'wide';
+    const phone = tier === 'phone', big = tier === 'large';
+    const banners = {
+      degraded: { c: '#FBBF24', bg: 'rgba(251,191,36,0.14)', icon: '▲', text: phone ? '網路不穩，載入可能較慢' : '網路不穩，載入可能較慢；按「開始」時會再確認一次連線。' },
+      refetch: { c: '#3B9EFF', bg: 'rgba(59,158,255,0.14)', icon: '↻', text: '正在重新取得遊戲清單…先顯示上次的清單。' },
+      offline: { c: '#F87171', bg: 'rgba(248,113,113,0.14)', icon: '✕', text: phone ? '目前沒有網路，恢復後自動更新' : '目前沒有網路。恢復上網後會自動更新清單，不用重新整理。' },
+    };
+    const showBanner = Boolean(banners[state]);
+    const isResult = state === 'result';
+    const bar = phone ? 44 : big ? 72 : 60, foot = phone ? 44 : big ? 56 : 44, gap = phone ? 8 : big ? 24 : 20, pad = phone ? 12 : 48;
+    const btnH = big ? 52 : 44;
+    const used = bar + foot + gap * 2 + (showBanner ? 36 + gap : 0) + (isResult ? btnH + (phone ? 20 : 32) + gap : 0) + (!phone && !isResult ? (big ? 96 : 74) + gap : 0);
+    // 卡寬：手機 240 橫向捲動；其他三張一排，上限 size.lobbyCard（360，大螢幕 480），整排置中。
+    const cardMax = big ? 480 : 360;
+    const mainMax = big ? 1600 : 1280;
+    const cardW = phone ? 240 : Math.min(cardMax, Math.floor((Math.min(vw, mainMax) - pad * 2 - gap * 2) / 3));
+    const avail = vh - used;
+    const body = phone ? 104 : big ? 210 : 150;
+    const thumbH = Math.max(56, Math.min(Math.round((cardW * 9) / 16), avail - body));
+    const L = { bar, foot, gap, pad, cardW, thumbH, skelH: thumbH + 60, cardPad: phone ? 10 : big ? 20 : 16, h1: big ? 44 : 32, h2: big ? 26 : 20, lead: big ? 20 : 15, title: phone ? 16 : big ? 24 : 20,
+      small: phone ? 12 : big ? 18 : 14, body: big ? 18 : 14, tag: big ? 18 : 12, pill: big ? 18 : 12, pillH: big ? 40 : 28, btn: big ? 18 : 14, btnH, brand: phone ? 15 : big ? 22 : 18, desc: true,
+      mainMax, rowW: phone ? 9999 : cardW * 3 + gap * 2, mainJustify: big ? 'center' : 'flex-start', rowJustify: phone ? 'flex-start' : 'center' };
+    const offline = state === 'offline';
+    const cards = [
+      { name: '搶記憶體', type: '即時多人', desc: '四人同場射擊電路板上的零件，局終依行情計分。', status: '線上 12 人', live: true, thumb: '#0F3B3F', isMr: true },
+      { name: '老虎機', type: '老虎機', desc: '轉軸、連線與可驗算的機率表。', status: '即將推出', live: false, thumb: '#1A2430', isMr: false },
+      { name: '百家樂', type: '共用牌桌', desc: '多人同桌下注，牌靴可事後驗證。', status: '即將推出', live: false, thumb: '#14382A', isMr: false },
+    ].map((c) => {
+      const off = c.live && offline, second = isResult;
+      return { ...c, op: c.live ? 1 : 0.72, statusC: c.live ? (off ? '#F87171' : '#34D399') : '#B6C2CF', status: off ? '恢復上網後可開始' : c.status,
+        hasBtn: c.live, btn: '開始', btnOff: off, btnW: second ? 400 : 700,
+        // 從遊戲回來時，主要動作是摘要卡的「再來一局」；卡上的「開始」降為次要外觀，同一畫面只有一個主要按鈕。
+        btnBg: off || second ? 'transparent' : '#1F6FD1', btnFg: off ? '#8695A7' : second ? '#F1F5F9' : '#FFFFFF', btnBd: off ? '1px solid #2A3746' : second ? '1px solid #64748B' : '0' };
+    });
+    // 大廳沒有常駐連線：膠囊只顯示四級的名稱，不顯示延遲（延遲只在遊戲中有意義）。重新取得清單算「重連中」。
+    const conns = { ok: { c: '#34D399', icon: '●', text: '良好' }, degraded: { c: '#FBBF24', icon: '▲', text: '不穩' }, refetch: { c: '#3B9EFF', icon: '↻', text: '重連中' }, offline: { c: '#F87171', icon: '✕', text: '離線' } };
+    return {
+      vw, vh, L, cards, banner: banners[state] ?? banners.degraded, showBanner, isResult,
+      conn: conns[state] ?? conns.ok, brand: phone ? 'RA' : 'Realtime Arcade',
+      showHeading: !phone && !isResult, showCards: ['normal', 'degraded', 'refetch', 'offline', 'result'].includes(state),
+      isLoading: state === 'loading', isEmpty: state === 'empty', isError: state === 'error', skeletons: [1, 2, 3],
+      wideFoot: !phone, phoneFoot: phone,
+    };
+  }
+}
+</script>
+</body>
+</html>
