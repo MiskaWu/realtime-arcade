@@ -170,6 +170,39 @@ expect 1 "conformance：還有降級複核待 Fable 補做的遊戲進了上架�
 fable_queue "$d" other
 expect 0 "conformance：別款遊戲的降級複核不影響上架" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
 
+# 規格階段（裁決 D-2026-12-08-G0-02）：只有 RULES.md 與 docs/ 的遊戲登記一列 spec-stage，只查規章存在、不得上架。
+# 規章故意不合完整規則（測試欄寫「待建」「同上」、沒有條文對應），證明放寬的只有登記過的規格階段。
+# 不用 sed -i：它留下的 .bak 會被當成程式碼。
+# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格就算過）。
+conf_err() {
+  local out
+  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
+  grep -qF -- "$2" <<<"$out"
+}
+spec_fixture() { # $1 目錄 $2 是否登記 spec-stage（1／0）
+  local d=$1
+  conformance_fixture "$d"
+  mkdir -p "$d/games/card-game/docs/spec"
+  printf '# Card 規章\n\n## 數值\n| 項目 | 值 | 測試 |\n|---|---|---|\n| 抽水 | 5%% | 待建 |\n| 上限 | 10 | 同上 |\n' >"$d/games/card-game/RULES.md"
+  echo '# 企劃書' >"$d/games/card-game/docs/design-brief.md"
+  echo '# 規則' >"$d/games/card-game/docs/spec/game-rules.md"
+  touch "$d/docs/decisions/2026-12-08-G0-02.md"
+  [[ $2 == 1 ]] && printf 'card-game\tspec-stage\t規格階段\tH\t2026-12-10\tdocs/decisions/2026-12-08-G0-02.md\n' >>"$d/scripts/conformance-pending.tsv"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+}
+d=$(newrepo s1); spec_fixture "$d" 1
+expect 0 "conformance：規格階段已登記，只查規章存在" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo s2); spec_fixture "$d" 0
+expect 0 "conformance：只有規格、沒登記 spec-stage，照完整規則擋下" conf_err "$d" "[card-game] games/card-game/RULES.md 的「## 憲法條文對應」缺第 1 條"
+d=$(newrepo s3); spec_fixture "$d" 1; mkdir -p "$d/games/card-game/internal/sim" && echo 'package sim' >"$d/games/card-game/internal/sim/sim.go"
+expect 0 "conformance：登記了 spec-stage 但遊戲目錄已有程式碼" conf_err "$d" "[card-game] 已離開規格階段（出現 games/card-game/internal/sim/sim.go）"
+d=$(newrepo s4); spec_fixture "$d" 1; mkdir -p "$d/proto/cardgame/v1" && echo 'syntax = "proto3";' >"$d/proto/cardgame/v1/card.proto"
+expect 0 "conformance：登記了 spec-stage 但已有 proto（識別字去掉連字號）" conf_err "$d" "[card-game] 已離開規格階段（出現 proto/cardgame/）"
+d=$(newrepo s5); spec_fixture "$d" 1; mkdir -p "$d/release" && echo '{"games":["card-game"]}' >"$d/release/manifest.json"
+expect 0 "conformance：規格階段的遊戲進了上架清單" conf_err "$d" "release/manifest.json 列了 card-game"
+d=$(newrepo s6); spec_fixture "$d" 1; printf 'card-game\tui-check\t還沒有\tH\t2026-12-10\tdocs/decisions/2026-12-08-G0-02.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：spec-stage 與其他待補列並存" conf_err "$d" "不得再有其他待補列"
+
 # ---------- check-commit-msgs（憲法第 11、15 條） ----------
 d=$(newrepo m1); echo a >"$d/a" && commit_all "$d" base && git -C "$d" update-ref refs/remotes/origin/main HEAD
 nr=37805889+demo@users.noreply.github.com
