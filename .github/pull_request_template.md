@@ -9,9 +9,9 @@ CI（scripts/check-pr-evidence.sh）會擋：缺段、只剩這些註解、驗�
 
 ## 驗收條件
 
-<!-- 開工前就訂好。連到 docs/acceptance/ 的項目，逐項標結果，例如：
-- [x] [A1 必要檢查全綠](docs/acceptance/A-common.md)：CI 連結
-- [ ] [C3 …](docs/acceptance/…)：未達成，原因 -->
+<!-- 開工前就訂好。連到 docs/acceptance/ 的項目（每項一檔，檔名是項目編號），逐項標結果，例如：
+- [x] [A1 必要檢查全綠](docs/acceptance/A1.md)：CI 連結
+- [ ] [C3 …](docs/acceptance/C3.md)：未達成，原因 -->
 
 ## 證據
 
