@@ -46,6 +46,8 @@ check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' 
 check "Node.js |" 1 "CI NODE_VERSION" "$(grep -oE 'NODE_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
 check "actionlint |" 1 "actionlint" "$(gomod tools/actionlint/go.mod github.com/rhysd/actionlint)"
 check "Go |" 1 "tools/actionlint/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/actionlint/go.mod)"
+check "gitleaks |" 1 "gitleaks" "$(gomod tools/gitleaks/go.mod github.com/zricethezav/gitleaks/v8)"
+check "Go |" 1 "tools/gitleaks/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/gitleaks/go.mod)"
 check "pnpm |" 1 "packageManager" "$(jq -r '.packageManager' package.json | sed -E 's/^pnpm@([0-9.]+).*/\1/')"
 check "TypeScript（原生版" 1 "typescript-native" "$(npm_ver typescript-native)"
 check "TypeScript（JS 版" 2 "typescript（6.x）" "$(npm_ver typescript)"
@@ -73,6 +75,11 @@ check "ruff / pytest" 2 "pytest" "$(pyproj pytest)"
 unpinned=$(grep -nE '^\s*(- )?uses: ' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40} # v[0-9]')
 n=$((n + 1))
 if [[ -n "$unpinned" ]]; then echo "沒釘 SHA 的 action："; echo "$unpinned"; bad=1; fi
+# 每個釘住的 SHA 都要登記在 references（憲法第 9 條）：換版本時兩邊一起改。
+while read -r sha; do
+  n=$((n + 1))
+  grep -qF "$sha" "$REF" || { echo "references.md 沒登記 action 的 SHA $sha"; bad=1; }
+done < <(grep -ohE '@[0-9a-f]{40}' .github/workflows/*.yml | tr -d @ | sort -u)
 
 ((bad)) && exit 1
 echo "版本一致：檢查 $n 項"
