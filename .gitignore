@@ -8,14 +8,14 @@
 *.test
 *.out
 coverage.txt
-/perf/profiles/
+games/*/perf/profiles/
 
 # 前端
 node_modules/
-web/dist/
-web/coverage/
-web/playwright-report/
-web/test-results/
+games/*/web/dist/
+games/*/web/coverage/
+games/*/web/playwright-report/
+games/*/web/test-results/
 *.tsbuildinfo
 
 # Python
@@ -34,4 +34,4 @@ __pycache__/
 .vscode/*
 !.vscode/extensions.json
 
-# 注意：gen/、web/src/gen/、bots/python/gen/、testdata/golden/、perf/results/ 要提交，不可忽略
+# 注意：gen/、games/*/internal/gen/、games/*/web/src/gen/、games/*/bots/python/gen/、games/*/testdata/golden/、games/*/perf/results/ 要提交，不可忽略

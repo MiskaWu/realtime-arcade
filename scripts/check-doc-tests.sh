@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 # 文件提到的 Go 測試名（Test…、Fuzz…、Benchmark…）必須真的存在（lessons L-011）。
 # 驗證層對照表與規格裡的「強制」標記常寫成測試名；名字寫了、測試卻沒寫，等於宣稱有一道不存在的防線。
-# 用法：check-doc-tests.sh [要掃的檔案…]（預設 docs/**/*.md、AGENTS.md、CONSTITUTION.md、README.md）
+# 用法：check-doc-tests.sh [要掃的檔案…]（預設 docs/**/*.md、games/*/docs/**/*.md、platform/*.md、AGENTS.md、CONSTITUTION.md、README.md）
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 if (($#)); then
   docs=("$@")
 else
-  mapfile -t docs < <(find docs -name '*.md' | sort)
+  mapfile -t docs < <(find docs games/*/docs platform -name '*.md' | sort)
   docs+=(AGENTS.md CONSTITUTION.md README.md)
 fi
 # 範例用的佔位名，不是指某一支測試。
 allow=' TestName '
 mapfile -t names < <(grep -ohE '\b(Test|Fuzz|Benchmark)[A-Z][A-Za-z0-9_]*' "${docs[@]}" | sort -u)
 ((${#names[@]})) || { echo "文件裡找不到任何測試名，檢查本身可能壞了" >&2; exit 1; }
-mapfile -t tests < <(find internal cmd -name '*_test.go' | sort)
+mapfile -t tests < <(find games/*/internal games/*/cmd -name '*_test.go' | sort)
 ((${#tests[@]})) || { echo "找不到任何 Go 測試檔" >&2; exit 1; }
 bad=0 n=0
 for name in "${names[@]}"; do

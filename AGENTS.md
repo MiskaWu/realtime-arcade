@@ -2,8 +2,11 @@
 
 適用於任何 AI 程式代理。Claude Code 專屬的部分在 [CLAUDE.md](CLAUDE.md)。
 不可違反的原則在 [CONSTITUTION.md](CONSTITUTION.md)；本檔是慣例與指令，遇到不適用的情況可以判斷，但要在回報中說明。
+目錄與平台抽取規則見 [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md)。
 
 ## 指令
+
+遊戲相關目標預設 `GAME=memory-rush`。
 
 ```bash
 make help            # 列出所有目標
@@ -20,41 +23,51 @@ make verify          # L0–L4
 make dev             # 本機啟動 postgres + server + web
 ```
 
-單一測試：`go test ./internal/sim/... -run TestName -count=1`；`pnpm -C web vitest run path/to/file.test.ts`。
+單一測試：`go test ./games/memory-rush/internal/sim/... -run TestName -count=1`；`pnpm -C games/memory-rush/web exec vitest run path/to/file.test.ts`。
 
 ## 目錄地圖
 
 ```text
-cmd/server  cmd/bot  cmd/replay     進入點（組裝，不放邏輯）
-internal/sim        純函式模擬（ledger / combat / market / spawn / view）
-internal/room       房間 actor、WebSocket 連線、廣播
-internal/match      配對與 bot 補位
-internal/api        HTTPS 路由
-internal/store      PostgreSQL（pgx + sqlc）
-internal/botai      bot 決策（只看公開視圖）
-gen/go              proto 產生碼（勿手改）
-proto/              協定來源
-shared/             Go 與前端共用的資料（paths.json、測試向量）
-web/src/{net,state,view,ui,app,shared,gen}
-bots/python         Python bot
-db/migrations       goose 遷移
-docs/               規格與治理文件
+proto/memoryrush/v1/          搶記憶體協定（套件名與目錄不變）
+gen/go/                       全部 proto 的 Go 產生碼（勿手改）
+platform/                     刻意留空，只有 README；抽取規則見 ADR-0001
+games/memory-rush/
+  docs/                       spec/{game-rules,netcode,protocol}.md、art-direction.md、roadmap.md
+  cmd/                        server、bot、replay、gentables、genvectors（進入點，不放邏輯）
+  internal/                   本遊戲所有可 import 的 Go：
+                                sim（純函式模擬）、room（房間 actor、WebSocket、廣播）、match（配對與 bot 補位）、
+                                api（HTTPS 路由）、store（PostgreSQL）、botai（bot 決策，只看公開視圖）、gen/sqlc（產生碼）…
+  web/                        H5 前端 pnpm 套件：src/{gen,net,state,view,ui,app,shared}、e2e/、設定檔
+  shared/                     Go 與前端共用的資料（paths.json、trig.json、testdata/*_vectors.json）
+  bots/python/                Python bot（gen/ 為產生碼）
+  db/migrations/              goose 遷移（sqlc.yaml 在 games/memory-rush/）
+  testdata/golden/            黃金重播
+  perf/                       results/（提交）、profiles/（忽略）、explain/
+scripts/                      repo 層腳本（遊戲專屬的路徑先寫死 memory-rush）
+docs/                         全 repo 共用的文件；adr/ 放架構決策
 ```
+
+## Monorepo 規則
+
+- 一個 session 只動一款遊戲，或只動 `platform/`。
+- ADR-0001 的抽取條件成立前，`platform/` 不放程式。
+- 不得跨遊戲 import；`platform/` 不得依賴任何遊戲（憲法第 13 條）。
+- 新增一款遊戲 = `games/<id>/` + `proto/<協定套件>/v1/`（識別字不加分隔，例如 `memoryrush`）+ README 一章 + 在憲法與 depguard `games-isolation` 補上該遊戲的強制手段。
 
 ## 慣例
 
-- 改行為前先讀對應規格：規則 → `docs/spec/game-rules.md`；訊息 → `docs/spec/protocol.md`；同步 → `docs/spec/netcode.md`。規格與程式衝突時，規格為準；若規格錯了，先改規格（`/spec-change`）。
-- 規則數值只定義在 game-rules.md 與 `internal/sim/rules.go`，其他地方一律引用。
+- 改行為前先讀對應規格：規則 → `games/memory-rush/docs/spec/game-rules.md`；訊息 → `games/memory-rush/docs/spec/protocol.md`；同步 → `games/memory-rush/docs/spec/netcode.md`。規格與程式衝突時，規格為準；若規格錯了，先改規格（`/spec-change`）。
+- 規則數值只定義在 game-rules.md 與 `games/memory-rush/internal/sim/rules/rules.go`，其他地方一律引用。
 - Go：錯誤用 `fmt.Errorf("做什麼: %w", err)` 包裝；哨兵錯誤以 `errors.Is` 比對；日誌只用 `log/slog` 且帶 context；介面定義在使用端。
-- TypeScript：不用 `enum`、不用 `any`、不用非空斷言；proto 型別不得離開 `web/src/net`；`web/src/state` 不得碰 DOM、PixiJS 或時間來源。
+- TypeScript：不用 `enum`、不用 `any`、不用非空斷言；proto 型別不得離開 `games/memory-rush/web/src/net`；`games/memory-rush/web/src/state` 不得碰 DOM、PixiJS 或時間來源。
 - 測試檔與被測檔放一起；表格驅動；性質測試用固定種子清單加隨機種子（失敗時印出種子）。
 - 提交訊息用 Conventional Commits（`feat:`、`fix:`、`test:`、`docs:`、`perf:`、`refactor:`、`chore:`）。`fix:` 必須帶 `Lesson:` 行。
 
 ## 容易踩的地方
 
-- `gen/`、`web/src/gen/`、`bots/python/gen/` 是產生碼：改 proto 後跑 `make proto`，不要手改。
-- `testdata/golden/` 不能直接編輯；規則真的變了才跑 `make golden-update`，並在 PR 說明原因。
-- `internal/sim` 不能 import `time`、`math`、`math/rand`、`sync`、`os`、`net`、`log/slog`；要亂數用 `prf`，要時間用 tick。
+- `gen/`、`games/*/internal/gen/`、`games/*/web/src/gen/`、`games/*/bots/python/gen/` 是產生碼：改 proto 後跑 `make proto`（sqlc 跑 `make sqlc`），不要手改。
+- `games/memory-rush/testdata/golden/` 不能直接編輯；規則真的變了才跑 `make golden-update`，並在 PR 說明原因。
+- `games/memory-rush/internal/sim` 不能 import `time`、`math`、`math/rand`、`sync`、`os`、`net`、`log/slog`；要亂數用 `prf`，要時間用 tick。
 - `testing/synctest` 的 bubble 內不能用真實網路；L3 用 `httptest.NewTestServer` 的記憶體網路。
 - TypeScript 有兩個版本並存：`tsc` 是 7.x（型別檢查），ESLint 用的是 6.x 的 API。升級時兩個一起看。
 - 行情的中間值必須維持在 2^53 以內，前端驗牌才能用 `number` 重算。

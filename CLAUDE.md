@@ -27,12 +27,12 @@
 ## Subagents
 
 `code-reviewer`、`test-verifier`、`perf-analyst`、`security-reviewer`、`asset-reviewer`，定義在 `.claude/agents/`。
-哪種工作用哪個模型與思考等級，見 `docs/ai-workflow.md`；碰到 `internal/sim`、`internal/room`、`proto/` 的變更一律走獨立審查。
+哪種工作用哪個模型與思考等級，見 `docs/ai-workflow.md`；碰到 `games/*/internal/sim`、`games/*/internal/room`、`proto/`、`platform/` 的變更一律走獨立審查。
 開發途中不用 Fable：派子代理時不指定 `fable`，原本該交給 Fable 的工作登記到 `docs/fable-queue.md`，收尾時統一處理。
 
 ## 工作方式
 
-- 一個 session 做一件事，對應 `docs/roadmap.md` 的一個交付項；做完 `/clear`。
+- 一個 session 做一件事，對應 `games/<遊戲>/docs/roadmap.md` 的一個交付項；做完 `/clear`。目錄與抽取規則見 docs/adr/0001-monorepo-platform.md。
 - 先寫會失敗的測試，再寫實作；測試從規格推導，不從實作推導。
 - 回報時貼指令與輸出，不要只說「通過」。
 - 需要外部事實（版本、API 行為）時先查證，結果登記到 `docs/references.md`。

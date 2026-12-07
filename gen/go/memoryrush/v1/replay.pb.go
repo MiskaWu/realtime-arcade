@@ -402,8 +402,8 @@ const file_memoryrush_v1_replay_proto_rawDesc = "" +
 	"\x0eHashCheckpoint\x12\x12\n" +
 	"\x04tick\x18\x01 \x01(\rR\x04tick\x12\x1d\n" +
 	"\n" +
-	"state_hash\x18\x02 \x01(\x06R\tstateHashB\xa3\x01\n" +
-	"\x11com.memoryrush.v1B\vReplayProtoP\x01Z,memoryrush/gen/go/memoryrush/v1;memoryrushv1\xa2\x02\x03MXX\xaa\x02\rMemoryrush.V1\xca\x02\rMemoryrush\\V1\xe2\x02\x19Memoryrush\\V1\\GPBMetadata\xea\x02\x0eMemoryrush::V1b\x06proto3"
+	"state_hash\x18\x02 \x01(\x06R\tstateHashB\xbb\x01\n" +
+	"\x11com.memoryrush.v1B\vReplayProtoP\x01ZDgithub.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1;memoryrushv1\xa2\x02\x03MXX\xaa\x02\rMemoryrush.V1\xca\x02\rMemoryrush\\V1\xe2\x02\x19Memoryrush\\V1\\GPBMetadata\xea\x02\x0eMemoryrush::V1b\x06proto3"
 
 var (
 	file_memoryrush_v1_replay_proto_rawDescOnce sync.Once

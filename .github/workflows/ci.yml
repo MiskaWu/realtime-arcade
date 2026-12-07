@@ -1,4 +1,4 @@
-# CI：L0–L4 為合併門檻，L5 夜間／手動；不含部署（docs/roadmap.md「之後」）。
+# CI：L0–L4 為合併門檻，L5 夜間／手動；不含部署（games/memory-rush/docs/roadmap.md「之後」）。
 # 對應見 docs/verification.md。版本來源見 docs/references.md §4。
 # 第三方 action 一律釘完整 commit SHA（註解是對應的 tag）；工具版本鎖在 repo（tools/、package.json、pyproject.toml），
 # CI 只呼叫 make，本機與 CI 跑的是同一條指令。改這個檔後跑 `make lint-ci`。
@@ -26,10 +26,13 @@ permissions:
 
 env:
   GO_VERSION: "1.27.4"
-  NODE_VERSION: "24.23.0" # 與 web/package.json 的 devEngines.runtime 相同（check-versions 會比對）
+  NODE_VERSION: "24.23.0" # 與 games/memory-rush/web/package.json 的 devEngines.runtime 相同（check-versions 會比對）
 
 jobs:
   changes:
+    # CI 預設關閉：擁有者在本機確認 L0 通過後，到 GitHub Settings → Variables 設定 CI_ENABLED=true 才會跑。
+    # 其餘工作都經 needs 依賴 changes，跟著一起略過。
+    if: vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     outputs:
       go: ${{ steps.f.outputs.go }}
@@ -49,6 +52,7 @@ jobs:
         run: scripts/ci-changes.sh "$EVENT_NAME" "$BASE_REF" >> "$GITHUB_OUTPUT"
 
   l0-static:
+    if: vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,11 +60,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "${{ env.GO_VERSION }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { package_json_file: web/package.json }
+        with: { package_json_file: package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { working-directory: bots/python }
+        with: { working-directory: games/memory-rush/bots/python }
       - run: make setup-ci
       - run: make fmt-check lint-go lint-sim staticcheck vuln lint-py lint-ci
       - run: make proto-check gen-check check-versions
@@ -85,11 +89,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "${{ env.GO_VERSION }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { package_json_file: web/package.json }
+        with: { package_json_file: package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { working-directory: bots/python }
+        with: { working-directory: games/memory-rush/bots/python }
       - run: make setup-ci
       - run: make verify-l1
       - name: fuzz（PR 30 秒，夜間 10 分鐘）
@@ -130,7 +134,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "${{ env.GO_VERSION }}" }
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with: { working-directory: bots/python }
+        with: { working-directory: games/memory-rush/bots/python }
       - run: make migrate-check
       - run: make verify-l3
       - run: make bot-py
@@ -145,16 +149,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: "${{ env.GO_VERSION }}" }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { package_json_file: web/package.json }
+        with: { package_json_file: package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: web/pnpm-lock.yaml }
-      - run: make setup-ci && pnpm -C web exec playwright install --with-deps chromium
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
+      - run: make setup-ci && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
       - run: make verify-l4
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
-          path: web/playwright-report/
+          path: games/memory-rush/web/playwright-report/
           retention-days: 7
 
   l5-perf:
@@ -184,4 +188,4 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: perf-${{ github.sha }}
-          path: perf/results/
+          path: games/memory-rush/perf/results/

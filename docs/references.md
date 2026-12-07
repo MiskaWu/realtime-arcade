@@ -42,7 +42,7 @@
 - 互斥鎖、真實網路 I/O、系統呼叫**不算**「持久阻塞」，會讓 bubble 無法前進假時鐘。
 - bubble 內不可呼叫 `T.Run`、`T.Parallel`、`T.Deadline`。
 - 假時鐘從 2000-01-01 00:00 UTC 起算。
-- 2026-12-05 實測：`coder/websocket` 在 `httptest.NewTestServer` 的記憶體網路＋bubble 內能握手與收發（`internal/app/round_integration_test.go`，四個用戶端打完 1800 tick，`-race` 下約 1.3 秒）。記憶體網路的連線緩衝預設無上限，要模擬對端不讀，得對底層連線呼叫 `SetReadBufferSize`。
+- 2026-12-05 實測：`coder/websocket` 在 `httptest.NewTestServer` 的記憶體網路＋bubble 內能握手與收發（`games/memory-rush/internal/app/round_integration_test.go`，四個用戶端打完 1800 tick，`-race` 下約 1.3 秒）。記憶體網路的連線緩衝預設無上限，要模擬對端不讀，得對底層連線呼叫 `SetReadBufferSize`。
 
 ## 2. 前端（H5）
 
@@ -79,7 +79,7 @@
 - `ParticleContainer`／`Particle`：無子物件、無事件、無濾鏡；官方標示 API「穩定但實驗性」（<https://pixijs.com/8.x/guides/components/scene-objects/particle-container>）。
 - `Ticker`：`deltaTime` 受 `speed` 影響、`deltaMS` 為真實毫秒；`minFPS` 限制單幀最大時間步（<https://pixijs.com/8.x/guides/components/ticker>）。
 
-### 前端實作時以本機套件確認的事實（2026-12-05，讀 `web/node_modules` 的型別定義或實跑）
+### 前端實作時以本機套件確認的事實（2026-12-05，讀 `games/memory-rush/web/node_modules` 的型別定義或實跑）
 
 - Vite 8.4.1：分塊用 `build.rolldownOptions.output.codeSplitting.groups`（`{ name, test }`，`test` 為比對模組路徑的正規式）；pixi 分塊未壓縮約 582 KB，超過預設 500 KB 警告門檻，`chunkSizeWarningLimit` 設 650（正式預算仍由 gzip 量）。
 - @noble/hashes 2.4.0：同步 SHA-256 由 `@noble/hashes/sha2.js` 匯出 `sha256`（2.x 的子路徑要帶 `.js`）。
@@ -108,8 +108,8 @@
 | actions/setup-go | v7.1.0（`d8cbb8045d7f43706b9177cceb36c1f91a6644d5`） | D | <https://github.com/actions/setup-go/releases> |
 | actions/setup-node | v7.2.0（`8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`） | D | <https://github.com/actions/setup-node/releases> |
 | actions/upload-artifact | v7.0.2（`cf430e030ddbb5b0abf93d22962f4752f3646cd9`） | D | <https://github.com/actions/upload-artifact/releases> |
-| pnpm/action-setup | v6.1.1（`73e46992e05b19abd31f2f3c20e0e7370d762115`）；`package_json_file` 指向 `web/package.json` | D | <https://github.com/pnpm/action-setup/releases> |
-| astral-sh/setup-uv | v10.4.2（`36300bab3f61b84e19f32b6bd26b7897f3c7e951`）；`working-directory` 讀 `bots/python` 的 `.python-version` | D | <https://github.com/astral-sh/setup-uv/releases> |
+| pnpm/action-setup | v6.1.1（`73e46992e05b19abd31f2f3c20e0e7370d762115`）；`package_json_file` 指向根目錄的 `package.json`（`packageManager` 在那裡） | D | <https://github.com/pnpm/action-setup/releases> |
+| astral-sh/setup-uv | v10.4.2（`36300bab3f61b84e19f32b6bd26b7897f3c7e951`）；`working-directory` 讀 `games/memory-rush/bots/python` 的 `.python-version` | D | <https://github.com/astral-sh/setup-uv/releases> |
 | actionlint | 1.7.12 | D + R | <https://github.com/rhysd/actionlint/releases>；獨立模組 `tools/actionlint/go.mod`（放進 `tools/go.mod` 會因 YAML 依賴衝突編不過，2026-12-05 實測） |
 | golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |

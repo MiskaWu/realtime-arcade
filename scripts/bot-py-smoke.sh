@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.." || exit 1
 ADDR=${MR_SMOKE_ADDR:-127.0.0.1:38080}
 ADMIN=${MR_SMOKE_ADMIN:-127.0.0.1:39090}
 
-go build -o bin/server ./cmd/server || exit 1
+go build -o bin/server ./games/memory-rush/cmd/server || exit 1
 mkdir -p bin/logs || exit 1
 
 MR_ADDR=$ADDR MR_ADMIN_ADDR=$ADMIN MR_TEST_MODE=1 MR_DATABASE_URL= bin/server >"bin/logs/bot-py-server.log" 2>&1 &
@@ -22,7 +22,7 @@ for _ in $(seq 1 50); do
 done
 [[ ${ready:-0} == 1 ]] || { echo "伺服器 10 秒內沒有起來"; tail -n 20 bin/logs/bot-py-server.log; exit 1; }
 
-if ! (cd bots/python && uv run python -m memoryrush_bot --base "http://$ADDR" --count 2 --assert-commit); then
+if ! (cd games/memory-rush/bots/python && uv run python -m memoryrush_bot --base "http://$ADDR" --count 2 --assert-commit); then
   echo "Python bot 沒有正常打完一局"; tail -n 20 bin/logs/bot-py-server.log; exit 1
 fi
 kill -TERM $server && wait $server

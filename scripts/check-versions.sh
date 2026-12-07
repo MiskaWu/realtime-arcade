@@ -12,8 +12,8 @@ expected() { # $1 = 列名開頭，$2 = 第幾個版本號（1 起算）
   grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' <<<"$row" | sed -n "${2}p"
 }
 gomod() { awk -v m="$2" '$1 == m && $2 ~ /^v/ { sub(/^v/, "", $2); print $2; exit }' "$1"; }
-npm_ver() { jq -r --arg p "$1" '(.dependencies[$p] // .devDependencies[$p] // "") | sub("^npm:[^@]+@"; "") | sub("^npm:@[^@]+@"; "")' web/package.json; }
-pyproj() { [[ -f bots/python/pyproject.toml ]] && grep -oE "\"$1==[0-9.]+" bots/python/pyproject.toml | sed -E 's/.*==//'; }
+npm_ver() { jq -r --arg p "$1" '(.dependencies[$p] // .devDependencies[$p] // "") | sub("^npm:[^@]+@"; "") | sub("^npm:@[^@]+@"; "")' games/memory-rush/web/package.json; }
+pyproj() { [[ -f games/memory-rush/bots/python/pyproject.toml ]] && grep -oE "\"$1==[0-9.]+" games/memory-rush/bots/python/pyproject.toml | sed -E 's/.*==//'; }
 
 check() { # $1 列名 $2 第幾個 $3 說明 $4 實際值
   local want got=$4
@@ -42,11 +42,11 @@ check "github.com/jackc/pgx/v5 |" 1 "pgx" "$(gomod go.mod github.com/jackc/pgx/v
 check "github.com/prometheus/client_golang |" 1 "client_golang" "$(gomod go.mod github.com/prometheus/client_golang)"
 check "google.golang.org/protobuf |" 1 "Go protobuf 執行期" "$(gomod go.mod google.golang.org/protobuf)"
 check "PostgreSQL |" 1 "postgres 映像" "$(grep -oE 'postgres:[0-9.]+' Makefile | head -n1 | cut -d: -f2)"
-check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' web/package.json)"
+check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' games/memory-rush/web/package.json)"
 check "Node.js |" 1 "CI NODE_VERSION" "$(grep -oE 'NODE_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
 check "actionlint |" 1 "actionlint" "$(gomod tools/actionlint/go.mod github.com/rhysd/actionlint)"
 check "Go |" 1 "tools/actionlint/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/actionlint/go.mod)"
-check "pnpm |" 1 "packageManager" "$(jq -r '.packageManager' web/package.json | sed -E 's/^pnpm@([0-9.]+).*/\1/')"
+check "pnpm |" 1 "packageManager" "$(jq -r '.packageManager' package.json | sed -E 's/^pnpm@([0-9.]+).*/\1/')"
 check "TypeScript（原生版" 1 "typescript-native" "$(npm_ver typescript-native)"
 check "TypeScript（JS 版" 2 "typescript（6.x）" "$(npm_ver typescript)"
 check "typescript-eslint |" 1 "typescript-eslint" "$(npm_ver typescript-eslint)"

@@ -8,8 +8,8 @@ if [[ "$event" != pull_request || -z "$base" ]]; then
 fi
 files=$(git diff --name-only "origin/$base...HEAD") || exit 1
 has() { grep -qE "$1" <<<"$files" && echo true || echo false; }
-echo "go=$(has '\.go$|^go\.(mod|sum)$|^tools/|^db/|^shared/')"
-echo "web=$(has '^web/|^shared/')"
+echo "go=$(has '\.go$|^go\.(mod|sum)$|^tools/|^games/memory-rush/db/|^games/memory-rush/shared/|^platform/.+\.(go|ts|tsx|json|ya?ml)$')"
+echo "web=$(has '^package\.json$|^pnpm-(lock|workspace)\.yaml$|^games/memory-rush/web/|^games/memory-rush/shared/|^platform/.+\.(go|ts|tsx|json|ya?ml)$')"
 echo "proto=$(has '^proto/|^buf\.')"
-echo "sim=$(has '^internal/sim/|^shared/|^proto/')"
-echo "py=$(has '^bots/python/')"
+echo "sim=$(has '^games/memory-rush/internal/sim/|^games/memory-rush/shared/|^proto/|^platform/.+\.(go|ts|tsx|json|ya?ml)$')"
+echo "py=$(has '^games/memory-rush/bots/python/')"

@@ -12,11 +12,15 @@ ACTIONLINT := $(GO) tool -modfile=tools/actionlint/go.mod actionlint
 PNPM      ?= corepack pnpm
 UV        ?= uv
 PODMAN    ?= podman
-WEB       := web
+# 目前只有 memory-rush；新增遊戲後以 make GAME=<id> 切換
+GAME      ?= memory-rush
+GAME_DIR  := games/$(GAME)
+WEB       := $(GAME_DIR)/web
+PY_BOT    := $(GAME_DIR)/bots/python
 GO_PKGS   := ./...
 FUZZTIME  ?= 30s
 N         ?= 3
-PKG       ?= ./internal/sim
+PKG       ?= ./$(GAME_DIR)/internal/sim
 
 PG_IMAGE  := docker.io/library/postgres:18.7
 PG_NAME   := memoryrush-pg
@@ -32,36 +36,36 @@ help: ## 列出所有目標
 setup: ## 安裝工具鏈與依賴（版本見 docs/references.md）
 	$(GO) mod download
 	$(GO) mod download -modfile=tools/go.mod
-	$(PNPM) -C $(WEB) install
+	$(PNPM) install
 	$(PNPM) -C $(WEB) exec playwright install chromium
-	cd bots/python && $(UV) sync
+	cd $(PY_BOT) && $(UV) sync
 	$(GOTOOL) lefthook install
 
 setup-ci: ## CI 用：安裝依賴（不裝 git hooks）
 	$(GO) mod download
 	$(GO) mod download -modfile=tools/go.mod
 	$(GO) mod download -modfile=tools/actionlint/go.mod
-	$(PNPM) -C $(WEB) install --frozen-lockfile
+	$(PNPM) install --frozen-lockfile
 
 dev: db-up migrate ## 本機啟動 postgres + server + web（測試模式的預設密鑰；Vite 代理保留 Host，同源檢查會過）
-	MR_TEST_MODE=1 $(GO) run ./cmd/server & $(PNPM) -C $(WEB) dev; wait
+	MR_TEST_MODE=1 $(GO) run ./$(GAME_DIR)/cmd/server & $(PNPM) -C $(WEB) dev; wait
 
 bots: ## 開 N 個無頭 bot 進同一房（make bots N=3）
-	$(GO) run ./cmd/bot play --count $(N)
+	$(GO) run ./$(GAME_DIR)/cmd/bot play --count $(N)
 
 ##@ 產生碼
 gen-tables: ## 重產三角函數表與路徑檔（受保護檔，規則改變時才跑）
-	cd internal/sim/geom && $(GO) generate ./...
+	cd $(GAME_DIR)/internal/sim/geom && $(GO) generate ./...
 
 proto: ## buf lint + 產生 Go/TS/Python
 	$(GOTOOL) buf lint
 	$(GOTOOL) buf generate
 
 sqlc: ## 產生資料庫查詢碼
-	$(GOTOOL) sqlc generate
+	$(GOTOOL) sqlc generate -f $(GAME_DIR)/sqlc.yaml
 
 gen-check: proto sqlc ## 產生碼漂移檢查
-	git diff --exit-code -- gen/ $(WEB)/src/gen/ bots/python/gen/
+	git diff --exit-code -- gen/ $(GAME_DIR)/internal/gen/ $(WEB)/src/gen/ $(PY_BOT)/gen/
 
 proto-check: ## buf lint / format / breaking
 	$(GOTOOL) buf lint
@@ -100,7 +104,7 @@ lint-web: ## tsc + eslint + dependency-cruiser + knip
 	$(PNPM) -C $(WEB) knip
 
 lint-py: ## ruff
-	cd bots/python && $(UV) run ruff check . && $(UV) run ruff format --check .
+	cd $(PY_BOT) && $(UV) run ruff check . && $(UV) run ruff format --check .
 
 lint-ci: ## actionlint（GitHub Actions 工作流程）
 	$(ACTIONLINT)
@@ -119,7 +123,7 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過預算
 	$(PNPM) -C $(WEB) build
 	scripts/check-dist.sh $(WEB)/dist
-	$(PNPM) -C $(WEB) exec node ../scripts/check-bundle-size.mjs dist
+	$(PNPM) -C $(WEB) exec node ../../../scripts/check-bundle-size.mjs dist
 
 ##@ 驗證金字塔
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
@@ -128,31 +132,31 @@ verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前�
 verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs web-build-check ## 全部靜態檢查
 
 verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
-	$(GO) test -race -count=1 ./internal/sim/... ./internal/botai/...
-	$(GO) test -race -count=20 -run 'TestDeterminism' ./internal/sim/
+	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...
+	$(GO) test -race -count=20 -run 'TestDeterminism' ./$(GAME_DIR)/internal/sim/
 	$(PNPM) -C $(WEB) exec vitest run
 
 test-py: ## Python bot 單元測試
-	cd bots/python && $(UV) run pytest -q
+	cd $(PY_BOT) && $(UV) run pytest -q
 
 fuzz: ## fuzz（FUZZTIME=30s）
-	$(GO) test -run='^$$' -fuzz=FuzzStep -fuzztime=$(FUZZTIME) ./internal/sim
-	$(GO) test -run='^$$' -fuzz=FuzzDecodeClientMessage -fuzztime=$(FUZZTIME) ./internal/room
+	$(GO) test -run='^$$' -fuzz=FuzzStep -fuzztime=$(FUZZTIME) ./$(GAME_DIR)/internal/sim
+	$(GO) test -run='^$$' -fuzz=FuzzDecodeClientMessage -fuzztime=$(FUZZTIME) ./$(GAME_DIR)/internal/room
 
 verify-l2: ## 黃金重播
-	$(GO) run ./cmd/replay verify testdata/golden/*.replay.pb
+	$(GO) run ./$(GAME_DIR)/cmd/replay verify $(GAME_DIR)/testdata/golden/*.replay.pb
 
 verify-l3: $(DB_DEPS) ## 進程內整合（-race、synctest、洩漏；本機用 podman 的 postgres）
-	$(GO) test -race -count=1 -tags=integration ./internal/... ./cmd/...
+	$(GO) test -race -count=1 -tags=integration $(GO_PKGS)
 
 verify-l4: ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存）
-	$(GO) build -o bin/server ./cmd/server
+	$(GO) build -o bin/server ./$(GAME_DIR)/cmd/server
 	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build --outDir dist-test
 	MR_DATABASE_URL= $(PNPM) -C $(WEB) exec playwright test
 
 verify: verify-l0 verify-l1 verify-l2 verify-l3 verify-l4 ## L0–L4（合併門檻）
 
-verify-l5: $(DB_DEPS) migrate ## 壓測與 profile，輸出 perf/results/*.json（DURATION、STEP_ROOMS、STEP_EVERY 可調）
+verify-l5: $(DB_DEPS) migrate ## 壓測與 profile，輸出 games/memory-rush/perf/results/*.json（DURATION、STEP_ROOMS、STEP_EVERY 可調）
 	scripts/loadtest.sh
 
 verify-l6: ## 部署後冒煙（保留，部署後啟用）
@@ -162,22 +166,22 @@ bot-py: ## Python bot 跨語言冒煙（自己起 server，兩個 Python bot 打
 	scripts/bot-py-smoke.sh
 
 ##@ 效能
-bench: ## benchmark + profile（PKG=./internal/sim）
-	mkdir -p perf/profiles
-	$(GO) test -run='^$$' -bench=. -benchmem -cpuprofile perf/profiles/cpu.out -memprofile perf/profiles/mem.out $(PKG)
+bench: ## benchmark + profile（PKG=./games/memory-rush/internal/sim）
+	mkdir -p $(GAME_DIR)/perf/profiles
+	$(GO) test -run='^$$' -bench=. -benchmem -cpuprofile $(GAME_DIR)/perf/profiles/cpu.out -memprofile $(GAME_DIR)/perf/profiles/mem.out $(PKG)
 
-readme-shots: ## 四個瀏覽器打一局，截 README 用的遊戲中與驗牌畫面到 docs/images/
-	$(GO) build -o bin/server ./cmd/server
+readme-shots: ## 四個瀏覽器打一局，截 README 用的遊戲中與驗牌畫面到 games/memory-rush/docs/images/
+	$(GO) build -o bin/server ./$(GAME_DIR)/cmd/server
 	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build --outDir dist-test
 	MR_DATABASE_URL= $(PNPM) -C $(WEB) exec playwright test -c playwright.readme.config.ts
 
-bench-report: ## sim.Step 耗時與配置、首次載入 JS 大小，存 perf/results/bench-*.json（COUNT 可調）
+bench-report: ## sim.Step 耗時與配置、首次載入 JS 大小，存 games/memory-rush/perf/results/bench-*.json（COUNT 可調）
 	scripts/bench-report.sh
 
-perf-report: ## 由 perf/results 更新 README 指標表
+perf-report: ## 由 games/memory-rush/perf/results 更新 README 指標表
 	scripts/perf-report.sh
 
-explain: db-up ## 假資料上的 EXPLAIN (ANALYZE, BUFFERS)，存 perf/explain/（DAYS、MATCHES_PER_DAY、PLAYERS 可調）
+explain: db-up ## 假資料上的 EXPLAIN (ANALYZE, BUFFERS)，存 games/memory-rush/perf/explain/（DAYS、MATCHES_PER_DAY、PLAYERS 可調）
 	scripts/explain.sh
 
 ##@ 資料庫（podman）
@@ -197,15 +201,15 @@ db-down: ## 停掉並移除本機 postgres 容器
 	-$(PODMAN) rm -f $(PG_NAME)
 
 migrate: ## goose up
-	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir $(GAME_DIR)/db/migrations postgres "$$MR_DATABASE_URL" up
 
 migrate-check: ## up → down-to 0 → up 可重複
-	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
-	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" down-to 0
-	$(GOTOOL) goose -dir db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir $(GAME_DIR)/db/migrations postgres "$$MR_DATABASE_URL" up
+	$(GOTOOL) goose -dir $(GAME_DIR)/db/migrations postgres "$$MR_DATABASE_URL" down-to 0
+	$(GOTOOL) goose -dir $(GAME_DIR)/db/migrations postgres "$$MR_DATABASE_URL" up
 
 ##@ 黃金重播
 golden-update: ## 重產黃金重播（規則改變時才用，PR 需說明）
-	$(GO) run ./cmd/replay record --out testdata/golden
+	$(GO) run ./$(GAME_DIR)/cmd/replay record --out $(GAME_DIR)/testdata/golden
 
 .PHONY: $(shell awk -F: '/^[a-zA-Z0-9_-]+:/{print $$1}' $(MAKEFILE_LIST))

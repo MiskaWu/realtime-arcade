@@ -1,5 +1,5 @@
 // WSS 即時訊息。每個 WebSocket binary frame 恰為一則 ClientMessage 或 ServerMessage。
-// 時序與同步語意見 docs/spec/netcode.md。
+// 時序與同步語意見 games/memory-rush/docs/spec/netcode.md。
 syntax = "proto3";
 
 package memoryrush.v1;

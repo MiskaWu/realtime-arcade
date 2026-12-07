@@ -15,14 +15,14 @@ layers_for_changes() {
   local l0=0 l1=0 l2=0 l3=0 l4=0
   while IFS= read -r f; do
     [[ -z "$f" ]] && continue
-    case "$f" in docs/*) continue ;; esac
+    case "$f" in docs/*|games/*/docs/*|platform/*.md) continue ;; esac
     l0=1
     case "$f" in
-      internal/sim/*|shared/*|proto/*) l1=1 l2=1 l3=1 l4=1 ;;
-      internal/room/*|internal/match/*|cmd/*) l1=1 l3=1 l4=1 ;;
-      internal/api/*|internal/store/*|db/*) l3=1 ;;
-      web/src/state/*|web/src/net/*) l1=1 l4=1 ;;
-      web/src/view/*|web/src/ui/*) l4=1 ;;
+      platform/*|games/memory-rush/internal/sim/*|games/memory-rush/shared/*|proto/*) l1=1 l2=1 l3=1 l4=1 ;;
+      games/memory-rush/internal/room/*|games/memory-rush/internal/match/*|games/memory-rush/cmd/*) l1=1 l3=1 l4=1 ;;
+      games/memory-rush/internal/api/*|games/memory-rush/internal/store/*|games/memory-rush/db/*) l3=1 ;;
+      games/memory-rush/web/src/state/*|games/memory-rush/web/src/net/*) l1=1 l4=1 ;;
+      games/memory-rush/web/src/view/*|games/memory-rush/web/src/ui/*) l4=1 ;;
     esac
   done <<<"$changed"
   local out=()

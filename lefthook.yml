@@ -5,20 +5,20 @@ pre-commit:
   jobs:
     - name: golangci-lint fmt
       glob: "*.go"
-      exclude: ["gen/**"]
+      exclude: ["gen/**", "games/*/internal/gen/**"]
       run: go tool -modfile=tools/go.mod golangci-lint fmt {staged_files}
       stage_fixed: true
     - name: golangci-lint (fast)
       glob: "*.go"
       run: go tool -modfile=tools/go.mod golangci-lint run --fast-only --new-from-rev=HEAD
     - name: prettier
-      root: web/
+      root: games/memory-rush/web/
       glob: "*.{ts,js,json,css,html}"
       exclude: ["src/gen/**"]
       run: corepack pnpm exec prettier --write {staged_files}
       stage_fixed: true
     - name: eslint
-      root: web/
+      root: games/memory-rush/web/
       glob: "*.ts"
       exclude: ["src/gen/**"]
       run: corepack pnpm exec eslint --max-warnings 0 {staged_files}

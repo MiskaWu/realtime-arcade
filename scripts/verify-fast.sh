@@ -22,10 +22,10 @@ step() {
 # 變更範圍：相對 main 的提交 + 未提交 + 未追蹤。
 base=$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)
 changed=$({ git diff --name-only "$base" -- 2>/dev/null; git ls-files --others --exclude-standard; } | sort -u)
-go_changed=$(grep -E '\.go$' <<<"$changed" | grep -vE '^gen/' || true)
-web_changed=$(grep -E '^web/' <<<"$changed" | grep -vE '^web/src/gen/' || true)
-sim_changed=$(grep -E '^(internal/sim|shared)/' <<<"$changed" || true)
-py_changed=$(grep -E '^bots/python/' <<<"$changed" | grep -vE '^bots/python/gen/' || true)
+go_changed=$(grep -E '\.go$' <<<"$changed" | grep -vE '^(gen|games/[^/]+/internal/gen)/' || true)
+web_changed=$(grep -E '^(package\.json|pnpm-(lock|workspace)\.yaml)$|^games/memory-rush/web/' <<<"$changed" | grep -vE '^games/memory-rush/web/src/gen/' || true)
+sim_changed=$(grep -E '^(games/memory-rush/internal/sim|games/memory-rush/shared)/' <<<"$changed" || true)
+py_changed=$(grep -E '^games/memory-rush/bots/python/' <<<"$changed" | grep -vE '^games/memory-rush/bots/python/gen/' || true)
 ci_changed=$(grep -E '^\.github/workflows/' <<<"$changed" || true)
 
 existing_go=()
@@ -37,7 +37,7 @@ gofmt_check() { "${GOTOOL[@]}" golangci-lint fmt --diff "${existing_go[@]}"; }
 affected_pkgs() {
   local dirs pkgs
   dirs=$(for f in "${existing_go[@]}"; do dirname "$f"; done | sort -u)
-  [[ -n "$sim_changed" ]] && dirs+=$'\n'internal/sim
+  [[ -n "$sim_changed" ]] && dirs+=$'\n'games/memory-rush/internal/sim
   pkgs=$(for d in $dirs; do go list "./$d" 2>/dev/null; done | sort -u)
   [[ -z "$pkgs" ]] && return 0
   go list -f '{{.ImportPath}} {{join .Deps " "}}' ./... | awk -v want="$(tr '\n' ' ' <<<"$pkgs")" '
@@ -52,7 +52,7 @@ if [[ -f go.mod ]]; then
   if ((${#existing_go[@]})) || [[ -n "$sim_changed" ]]; then
     mapfile -t pkgs < <(affected_pkgs)
     if ((${#pkgs[@]})); then
-      # golangci-lint 收的是目錄，不是匯入路徑（memoryrush/x → ./x），否則每個套件都報「directory not found」。
+      # golangci-lint 收的是目錄，不是匯入路徑（github.com/MiskaWu/realtime-arcade/x → ./x），否則每個套件都報「directory not found」。
       mod=$(go list -m)
       dirs=("${pkgs[@]/#"$mod"\//./}")
       for i in "${!dirs[@]}"; do [[ "${dirs[$i]}" == "$mod" ]] && dirs[i]=.; done
@@ -63,17 +63,17 @@ if [[ -f go.mod ]]; then
   if [[ -n "$sim_changed" ]]; then step "sim 純度" scripts/check-sim-purity.sh; fi
 fi
 
-if [[ -n "$web_changed" && -d web/node_modules ]]; then
-  step "tsc --noEmit" "${PNPM[@]}" -C web typecheck
-  mapfile -t rel < <(grep -E '\.ts$' <<<"$web_changed" | sed 's|^web/||' | while read -r f; do [[ -f "web/$f" ]] && echo "$f"; done)
+if [[ -n "$web_changed" && -d games/memory-rush/web/node_modules ]]; then
+  step "tsc --noEmit" "${PNPM[@]}" -C games/memory-rush/web typecheck
+  mapfile -t rel < <(grep -E '\.ts$' <<<"$web_changed" | sed 's|^games/memory-rush/web/||' | while read -r f; do [[ -f "games/memory-rush/web/$f" ]] && echo "$f"; done)
   if ((${#rel[@]})); then
-    step "vitest related（${#rel[@]} 個變更檔）" "${PNPM[@]}" -C web exec vitest related --run --passWithNoTests "${rel[@]}"
+    step "vitest related（${#rel[@]} 個變更檔）" "${PNPM[@]}" -C games/memory-rush/web exec vitest related --run --passWithNoTests "${rel[@]}"
   fi
 fi
 
 if [[ -n "$py_changed" ]] && command -v uv >/dev/null; then
-  step "ruff（Python bot）" bash -c 'cd bots/python && uv run ruff check . && uv run ruff format --check .'
-  step "pytest（Python bot）" bash -c 'cd bots/python && uv run pytest -q'
+  step "ruff（Python bot）" bash -c 'cd games/memory-rush/bots/python && uv run ruff check . && uv run ruff format --check .'
+  step "pytest（Python bot）" bash -c 'cd games/memory-rush/bots/python && uv run pytest -q'
 fi
 
 if [[ -n "$ci_changed" ]]; then

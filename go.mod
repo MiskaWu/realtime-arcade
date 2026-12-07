@@ -1,4 +1,4 @@
-module memoryrush
+module github.com/MiskaWu/realtime-arcade
 
 go 1.27.4
 

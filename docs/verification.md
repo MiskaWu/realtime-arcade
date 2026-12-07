@@ -31,13 +31,14 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | 變更觸及 | 必跑 |
 |---|---|
 | `docs/**` 以外的任何檔案 | L0 |
-| `internal/sim/**`、`shared/**` | L0、L1、L2、L3、L4 |
-| `internal/room/**`、`internal/match/**`、`cmd/**` | L0、L1、L3、L4 |
-| `internal/api/**`、`internal/store/**`、`db/**` | L0、L3 |
+| `games/memory-rush/internal/sim/**`、`games/memory-rush/shared/**` | L0、L1、L2、L3、L4 |
+| `games/memory-rush/internal/room/**`、`games/memory-rush/internal/match/**`、`games/memory-rush/cmd/**` | L0、L1、L3、L4 |
+| `games/memory-rush/internal/api/**`、`games/memory-rush/internal/store/**`、`games/memory-rush/db/**` | L0、L3 |
 | `proto/**` | L0（含 buf breaking）、全部 |
-| `web/src/state/**`、`web/src/net/**` | L0、L1（Vitest）、L4 |
-| `web/src/view/**`、`web/src/ui/**` | L0、L4 |
-| `bots/python/**` | L0（ruff）、L1（pytest）、L3（`make bot-py`） |
+| `platform/**` | 所有遊戲的 L0–L4 |
+| `games/memory-rush/web/src/state/**`、`games/memory-rush/web/src/net/**` | L0、L1（Vitest）、L4 |
+| `games/memory-rush/web/src/view/**`、`games/memory-rush/web/src/ui/**` | L0、L4 |
+| `games/memory-rush/bots/python/**` | L0（ruff）、L1（pytest）、L3（`make bot-py`） |
 | 效能相關（PR 標題 `perf:`） | 上述 + L5，並附結果檔 |
 
 CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
@@ -50,10 +51,10 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | golangci-lint v2（含 depguard、staticcheck） | 0 個問題 | `make lint-go` |
 | govulncheck | 0 個可達漏洞 | `make vuln` |
 | `scripts/check-sim-purity.sh` | sim 無浮點、無 goroutine、無 map 走訪 | `make lint-sim` |
-| `tsc`（7.x）`--noEmit` | 0 個錯誤 | `pnpm -C web typecheck` |
-| ESLint（typescript-eslint，6.x API） | 0 錯 0 警告 | `pnpm -C web lint` |
-| dependency-cruiser | 0 違規 | `pnpm -C web depcheck` |
-| knip | 無未使用檔案／匯出／依賴；無金流 SDK | `pnpm -C web knip` |
+| `tsc`（7.x）`--noEmit` | 0 個錯誤 | `pnpm -C games/memory-rush/web typecheck` |
+| ESLint（typescript-eslint，6.x API） | 0 錯 0 警告 | `pnpm -C games/memory-rush/web lint` |
+| dependency-cruiser | 0 違規 | `pnpm -C games/memory-rush/web depcheck` |
+| knip | 無未使用檔案／匯出／依賴；無金流 SDK | `pnpm -C games/memory-rush/web knip` |
 | buf lint / buf breaking | 0 問題；對 `main` 無破壞性變更 | `make proto-check` |
 | 產生碼漂移 | `make proto sqlc` 後 `git diff --exit-code` | `make gen-check` |
 | `check-versions.sh` | 設定檔釘選版本 = references.md | `make check-versions` |
@@ -67,9 +68,9 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 
 ## L1 sim 單元與性質
 
-對應 [game-rules.md](spec/game-rules.md) §10 的四個定理，以及跨語言一致性。
+對應 [game-rules.md](../games/memory-rush/docs/spec/game-rules.md) §10 的四個定理，以及跨語言一致性。
 
-| 斷言 | 測試 | 規格 |
+| 斷言（搶記憶體） | 測試 | 規格 |
 |---|---|---|
 | 每 tick 結束 `Σchips + escrow + house = 4000` | `TestLedgerConservation`（性質：200 個種子 × 隨機輸入 × 1800 tick） | 定理 1 |
 | `chips ≥ 0` | 同上 | 定理 2 |
@@ -82,27 +83,27 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 同種子同輸入 → 同雜湊 | `TestDeterminism`，`-count=20 -race` | 憲法第 2 條 |
 | 穩態 `Step` 零配置 | `TestStepAllocs`（`testing.AllocsPerRun == 0`） | 憲法第 2 條 |
 | 三角表、路徑檔內容固定 | `TestTablesHash`（SHA-256 比對） | §3、§5 |
-| PRF、uniform、路徑公式、子彈 fold、雜湊：Go = TS | 共用向量 `shared/testdata/{prf,path,bullet,hash}_vectors.json`，Go 與 Vitest 各跑一次 | netcode §7 |
+| PRF、uniform、路徑公式、子彈 fold、雜湊：Go = TS | 共用向量 `games/memory-rush/shared/testdata/{prf,path,bullet,hash}_vectors.json`，Go 與 Vitest 各跑一次 | netcode §7 |
 | 行情（每一 tick，含事件漸變）、生成序列、擲骰、翻新貨真假：Go = TS | `market_vectors.json`：每 100 tick 抽樣（失敗時好讀）＋整條曲線的 SHA-256（`market.Curve.Digest`，鎖住抽樣之間的漸變） | §8 |
 | 開火驗證每個拒絕原因 | 表格驅動 `TestFireValidation` | §4 |
 | 生成排程只依 `(seed, tick)` | 隨機輸入兩組，比對 `Spawned` 序列 | §5 |
-| 解碼與 Step 不會 panic；開火欄位原樣進模擬 | `FuzzDecodeClientMessage`（`internal/room`）、`FuzzStep`（CI 30 秒） | — |
+| 解碼與 Step 不會 panic；開火欄位原樣進模擬 | `FuzzDecodeClientMessage`（`games/memory-rush/internal/room`）、`FuzzStep`（CI 30 秒） | — |
 
-指令：`go test -race -count=1 ./internal/sim/... ./internal/botai/...`、`go test -run=^$ -fuzz=FuzzStep -fuzztime=30s ./internal/sim`、`pnpm -C web vitest run`。
+指令：`go test -race -count=1 ./games/memory-rush/internal/sim/... ./games/memory-rush/internal/botai/...`、`go test -run=^$ -fuzz=FuzzStep -fuzztime=30s ./games/memory-rush/internal/sim`、`pnpm -C games/memory-rush/web exec vitest run`。
 
 ## L2 黃金重播
 
-- `testdata/golden/*.replay.pb`：至少 5 局（無人開火、bot 全速、全押 5、頻繁被拒、Boss 期間集中射擊）。
+- `games/memory-rush/testdata/golden/*.replay.pb`：至少 5 局（無人開火、bot 全速、全押 5、頻繁被拒、Boss 期間集中射擊）。
 - 斷言：`replay(log)` 在每個 20 tick 檢查點與最終雜湊都一致；表頭 `rules_version` 與 `sim.RulesVersion` 一致，不一致直接失敗並提示走 `/spec-change`。
 - 更新只能經 `make golden-update`（Claude Code `ask` 規則保護），PR 必須說明哪條規則改了。
-- 指令：`go run ./cmd/replay verify testdata/golden/*.replay.pb`；前端同樣以 TS 重算一級驗牌項目比對（D4 起）。
-- 重產要在 linux/amd64、預設 `GOAMD64=v1` 上做（CI 的架構）。錄製時的開火輸入由 `internal/botai` 決定，它用浮點與 `math.Atan2`／`math.Hypot`：arm64 的編譯器會把 `a + x*y` 自動合併成單一乘加指令，amd64 在 `GOAMD64>=3` 時也會（Go 1.27.4 `src/cmd/compile/internal/ssa/_gen/{ARM64,AMD64}.rules`），`math.Hypot` 也有各架構的組合語言版本。換機器重產，輸入序列可能不同、檔案整批變動。**驗證**不受影響：輸入已錄在檔裡，模擬本身是整數。
+- 指令：`go run ./games/memory-rush/cmd/replay verify games/memory-rush/testdata/golden/*.replay.pb`；前端同樣以 TS 重算一級驗牌項目比對（D4 起）。
+- 重產要在 linux/amd64、預設 `GOAMD64=v1` 上做（CI 的架構）。錄製時的開火輸入由 `games/memory-rush/internal/botai` 決定，它用浮點與 `math.Atan2`／`math.Hypot`：arm64 的編譯器會把 `a + x*y` 自動合併成單一乘加指令，amd64 在 `GOAMD64>=3` 時也會（Go 1.27.4 `src/cmd/compile/internal/ssa/_gen/{ARM64,AMD64}.rules`），`math.Hypot` 也有各架構的組合語言版本。換機器重產，輸入序列可能不同、檔案整批變動。**驗證**不受影響：輸入已錄在檔裡，模擬本身是整數。
 
 ## L3 進程內整合
 
-在單一 `go test` 進程內啟動完整伺服器（`internal/app`），用 `cmd/bot` 的同一套用戶端程式（`internal/botclient`）連線。測試在 `internal/app/*_integration_test.go`，以 `-tags=integration` 開啟。
+在單一 `go test` 進程內啟動完整伺服器（`games/memory-rush/internal/app`），用 `games/memory-rush/cmd/bot` 的同一套用戶端程式（`games/memory-rush/internal/botclient`）連線。測試在 `games/memory-rush/internal/app/*_integration_test.go`，以 `-tags=integration` 開啟。
 
-| 情境 | 斷言 |
+| 情境（搶記憶體） | 斷言 |
 |---|---|
 | 4 bot 打完一局 | 收到 `RoundResult`；`sha256(seed) == seed_commit`；伺服器重播雜湊 = 用戶端鏡像雜湊；去同步 = 0；結果已落庫 |
 | 惡意 bot：非法角度、超速、押注 3、偽造 `client_seq`、超大訊息、未知 oneof | 全數被拒或關線（碼依 protocol.md §5–6）；籌碼不變；其他玩家不受影響 |
@@ -126,15 +127,15 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 - bubble 內不能用真實網路，所以 PostgreSQL 不進 bubble：落庫情境在 bubble 內打完一局並記下要落庫的內容，離開 bubble 後再寫進資料庫驗證。
 - bubble 內不能呼叫 `t.Run`；表格情境改用迴圈加 `t.Log` 標出情境名稱。
 
-資料庫：用 `make db-up` 起的 podman PostgreSQL（`MR_DATABASE_URL`），每個測試開一個新 schema 套用遷移、結束時刪掉（`internal/store/storetest`），可平行跑。不用 testcontainers：這台開發機只有 rootless podman，少一層相依。CI 用 service container 提供同一個 `MR_DATABASE_URL`；GitHub Actions 會設 `CI=true`，Makefile 據此不起 podman（`DB_DEPS`）。記憶體版與 Postgres 版跑同一組契約測試；單元測試（不帶 tag）只跑記憶體版。
+資料庫：用 `make db-up` 起的 podman PostgreSQL（`MR_DATABASE_URL`），每個測試開一個新 schema 套用遷移、結束時刪掉（`games/memory-rush/internal/store/storetest`），可平行跑。不用 testcontainers：這台開發機只有 rootless podman，少一層相依。CI 用 service container 提供同一個 `MR_DATABASE_URL`；GitHub Actions 會設 `CI=true`，Makefile 據此不起 podman（`DB_DEPS`）。記憶體版與 Postgres 版跑同一組契約測試；單元測試（不帶 tag）只跑記憶體版。
 
-指令：`go test -race -count=1 -tags=integration ./internal/... ./cmd/...`、`make bot-py`。
+指令：`go test -race -count=1 -tags=integration ./...`、`make bot-py`。
 
 ## L4 瀏覽器端到端（Playwright）
 
-`VITE_TEST_HOOK=1` 建置（`web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體儲存、`MR_MATCH_WAIT_MS=3000`），由 `web/playwright.config.ts` 的 `webServer` 啟動；`workers: 1`。四個 browser context 同房（不足由 bot 補）。
+`VITE_TEST_HOOK=1` 建置（`games/memory-rush/web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體儲存、`MR_MATCH_WAIT_MS=3000`），由 `games/memory-rush/web/playwright.config.ts` 的 `webServer` 啟動；`workers: 1`。四個 browser context 同房（不足由 bot 補）。
 
-| 測試 | 斷言 |
+| 測試（搶記憶體） | 斷言 |
 |---|---|
 | `four-players.spec.ts` | 四頁同房、座位各不相同；每秒取四頁都已套用的快照 tick `t`，四頁的 `hashAt(t)` 都等於伺服器 `/debug/hash?room=…&tick=t`（只在測試模式開啟），整局至少比到 60 個點；全程 `desyncCount() == 0`；`hashAt(1800)` 等於 `RoundResult.final_state_hash`；錯誤計數 0；按「我要驗牌」六項全過 |
 | `fire-predict.spec.ts` | `fire()` 的同一個 JS 工作內 `displayChips` 已扣押注、預測狀態為 `pending`；1 秒內綁定 `bullet_id`；連發 5 顆全被接受；過一個快照後去同步 0、`displayChips` 等於權威籌碼 |
@@ -142,23 +143,23 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `reconnect.spec.ts` | (1) `context.setOffline(true)` 斷網 3 秒：tick 停住、1 秒看門狗觸發重連；恢復後連線回到 open、下一個快照點雜湊等於伺服器、去同步 0。(2) 有一發在途時以 `dropConnection()` 主動斷線 → 重連成功、雜湊一致；重連後的序號大於斷線前送出的任何一發且被接受（lessons L-003） |
 | `verify-seed.spec.ts` | 打完一局 → 結算面板出現（自己那一列高亮）→ 按「我要驗牌」→ `commit`、`market`、`spawn`、`roll`、`refurb`、`score` 六項 `data-ok="true"`；去同步 0 |
 | `mobile.spec.ts` | `iPhone 15 landscape`、`Pixel 7 landscape` 裝置描述檔（以 Chromium 執行）：押注按鈕 ≥ 44×44、點選押注生效、觸控放開即開火並被接受；改成直向時顯示「請轉橫向」 |
-| `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
+| `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `games/memory-rush/web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
 
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
-指令：`corepack pnpm -C web exec playwright test`（瀏覽器：`corepack pnpm -C web exec playwright install chromium`）。
+指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
 
 ## L5 壓測與 profile
 
-- `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`internal/loadtest` 的 `judge`，lessons L-006）。
+- `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`games/memory-rush/internal/loadtest` 的 `judge`，lessons L-006）。
 - 所有 bot 從本機連線，伺服器以 `MR_GUEST_PER_MIN=100000` 啟動（預設每 IP 每分鐘 10 次）。
 - 訪客登入的錯誤照 protocol.md §6 處理：伺服器內部錯誤（500）等 0.5 秒重試一次；伺服器忙（503）照 Retry-After 等完再試，最多 4 次；每階的重試次數記在 `login_retries`，README 指標表的房數一列會列出。限流（429）刻意不重試、直接算錯誤：同一個來源打到上限代表壓測設定錯了（`TestLoginRetriesServerErrors`，lessons L-015）。
-- 第二階中段抓 30 秒 CPU profile 與 heap，存 `perf/profiles/<commit>-{cpu,heap}.pb.gz`。
-- 輸出 `perf/results/<時間>-<commit>.json`，含環境欄位（硬體、OS、Go 版本、commit、指令、參數、時間；憲法第 8 條）。
-- `make bench-report`：`BenchmarkStep` 跑 10 次取中位數，加上首次載入 JS 的 gzip 大小，輸出 `perf/results/bench-<時間>-<commit>.json`。
+- 第二階中段抓 30 秒 CPU profile 與 heap，存 `games/memory-rush/perf/profiles/<commit>-{cpu,heap}.pb.gz`。
+- 輸出 `games/memory-rush/perf/results/<時間>-<commit>.json`，含環境欄位（硬體、OS、Go 版本、commit、指令、參數、時間；憲法第 8 條）。
+- `make bench-report`：`BenchmarkStep` 跑 10 次取中位數，加上首次載入 JS 的 gzip 大小，輸出 `games/memory-rush/perf/results/bench-<時間>-<commit>.json`。
 - `make perf-report` 由這兩種結果檔更新 README 指標表；`scripts/check-metrics-table.sh` 檢查表上每個數字都出自結果檔。
 - 不做自動的基準比較：本機與 CI 的機器不同，數字不能直接相比。效能變更照 `/perf-run` 前後各跑一次，用 benchstat 比較。
 - 由 `perf-analyst` 代理解讀（[ai-workflow.md](ai-workflow.md)）。
 
 ## L6 部署後冒煙（保留）
 
-部署（Fly.io 東京，見 [roadmap.md](roadmap.md)「之後」）完成後才啟用：對正式網址跑 `/healthz`、一局 Python bot、一局 Playwright 單頁 + 3 bot、`/metrics` 不可從公網存取。細節屆時補。
+部署（Fly.io 東京，見 [roadmap.md](../games/memory-rush/docs/roadmap.md)「之後」）完成後才啟用：對正式網址跑 `/healthz`、一局 Python bot、一局 Playwright 單頁 + 3 bot、`/metrics` 不可從公網存取。細節屆時補。

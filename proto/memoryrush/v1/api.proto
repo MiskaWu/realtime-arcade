@@ -1,5 +1,5 @@
 // HTTPS API 的請求／回應型別。傳輸：POST/GET + application/x-protobuf（除錯可用 application/json，
-// 以 protojson 編碼）。service 定義僅作為契約文件與 lint 對象；路由對照見 docs/spec/protocol.md §4。
+// 以 protojson 編碼）。service 定義僅作為契約文件與 lint 對象；路由對照見 games/memory-rush/docs/spec/protocol.md §4。
 syntax = "proto3";
 
 package memoryrush.v1;

@@ -34,7 +34,7 @@ L0 的完整內容。指令與 CI 對應見 [verification.md](verification.md) �
 | nolintlint | `//nolint` 必須指定 linter 並附理由 |
 | testifylint 以外的測試檢查：`thelper`、`tparallel` | 測試輔助函式與平行化 |
 | prealloc、perfsprint | 熱路徑上的小效能問題 |
-| gofumpt、gci（formatters） | 格式與 import 分組；gofumpt 要指定 `module-path: memoryrush`，否則 lint 模式把本模組當標準函式庫（lessons L-013） |
+| gofumpt、gci（formatters） | 格式與 import 分組；gofumpt 明寫 `module-path`，lint 與 fmt 兩種模式的分組判斷才一致（lessons L-013） |
 
 staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立跑。
 
@@ -42,16 +42,18 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 
 | 規則名 | 套用檔案 | 內容 |
 |---|---|---|
-| `sim-pure` | `internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `memoryrush/internal/sim/...` |
-| `ledger-no-market` | `internal/sim/ledger/**`、`internal/sim/combat/**` | 禁止 `memoryrush/internal/sim/market`（[game-rules.md](spec/game-rules.md) 定理 4） |
-| `botai-public-only` | `internal/botai/**` | 只允許 `memoryrush/internal/sim/view`，禁止其他 `internal/sim/*` |
-| `room-no-store` | `internal/room/**` | 禁止 `internal/store`、`internal/api` |
-| `match-no-store` | `internal/match/**` | 禁止 `internal/store`、`internal/api`（落庫經 `room` 的 Persister 介面，由 `internal/app` 接線） |
-| `client-public-only` | `internal/botclient/**`、`internal/loadtest/**`、`cmd/bot/**` | 禁止 `internal/room`、`internal/store` 與 `internal/sim` 除 `view`、`rules`、`geom` 以外的子套件：無頭用戶端與壓測只看伺服器送出的公開資訊，跟瀏覽器一樣 |
-| `api-no-sim` | `internal/api/**` | 禁止 `internal/sim` |
-| `store-leaf` | `internal/store/**` | 禁止 `internal/room`、`internal/sim` |
+| `sim-pure` | `games/memory-rush/internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/...` |
+| `ledger-no-market` | `games/memory-rush/internal/sim/ledger/**`、`games/memory-rush/internal/sim/combat/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market`（[game-rules.md](../games/memory-rush/docs/spec/game-rules.md) 定理 4） |
+| `botai-public-only` | `games/memory-rush/internal/botai/**` | 只允許 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view`，禁止其他 `games/memory-rush/internal/sim/*` |
+| `room-no-store` | `games/memory-rush/internal/room/**` | 禁止 `games/memory-rush/internal/store`、`games/memory-rush/internal/api` |
+| `match-no-store` | `games/memory-rush/internal/match/**` | 禁止 `games/memory-rush/internal/store`、`games/memory-rush/internal/api`（落庫經 `room` 的 Persister 介面，由 `games/memory-rush/internal/app` 接線） |
+| `client-public-only` | `games/memory-rush/internal/botclient/**`、`games/memory-rush/internal/loadtest/**`、`games/memory-rush/cmd/bot/**` | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/store` 與 `games/memory-rush/internal/sim` 除 `view`、`rules`、`geom` 以外的子套件：無頭用戶端與壓測只看伺服器送出的公開資訊，跟瀏覽器一樣 |
+| `api-no-sim` | `games/memory-rush/internal/api/**` | 禁止 `games/memory-rush/internal/sim` |
+| `store-leaf` | `games/memory-rush/internal/store/**` | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/sim` |
 | `no-payment` | 全部 | 禁止 `github.com/stripe/*`（憲法第 12 條）；完整的依賴掃描在 `scripts/check-no-payment.sh` |
 | `no-legacy-ws` | 全部 | 禁止 `github.com/gorilla/websocket`（統一用 coder/websocket） |
+| `platform-no-games` | `platform/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games` 與遊戲協定產生碼 `github.com/MiskaWu/realtime-arcade/gen/go/memoryrush`（憲法第 13 條）。遊戲之間的隔離由 Go 的 `internal/` 規則與下一列保證 |
+| `games-isolation` | `games/memory-rush/**` 與 `gen/go/memoryrush/**` 以外的全部 | 禁止 import `github.com/MiskaWu/realtime-arcade/games/memory-rush`（`internal/` 擋不到的 `shared`）與 `github.com/MiskaWu/realtime-arcade/gen/go/memoryrush`（憲法第 13 條）。新增遊戲時照樣補一條 |
 
 `scripts/check-sim-purity.sh` 補 depguard 抓不到的：`float32`／`float64` 字樣、`go ` 敘述、`select`、對 map 的 `range`。
 
@@ -59,17 +61,17 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 
 | 工具 | 設定 | 防什麼 |
 |---|---|---|
-| `tsc` 7（`--noEmit`） | [`web/tsconfig.json`](../web/tsconfig.json) | 型別錯誤；strict 細項見 [frontend.md](frontend.md) §2 |
-| ESLint + typescript-eslint | [`web/eslint.config.js`](../web/eslint.config.js) | `any`、浮動 Promise、非窮舉 switch、`enum`、非空斷言、state 層使用時間與亂數 |
-| dependency-cruiser | `web/.dependency-cruiser.cjs` | 分層違規（[frontend.md](frontend.md) §1） |
-| knip | `web/knip.json` | 未使用的檔案、匯出、依賴 |
-| `check-no-payment.sh` | `go.mod`、`go.sum`、`web/package.json`、`web/pnpm-lock.yaml`、`bots/python` 的宣告與鎖檔 | 憲法第 12 條：比對已知的金流、應用程式內購與廣告變現 SDK 名單（含間接依賴）。名單是絆線、不是完備清單；knip 只管「有沒有用到」，擋不了特定套件 |
-| Prettier | `web/.prettierrc` | 格式 |
+| `tsc` 7（`--noEmit`） | [`games/memory-rush/web/tsconfig.json`](../games/memory-rush/web/tsconfig.json) | 型別錯誤；strict 細項見 [frontend.md](frontend.md) §2 |
+| ESLint + typescript-eslint | [`games/memory-rush/web/eslint.config.js`](../games/memory-rush/web/eslint.config.js) | `any`、浮動 Promise、非窮舉 switch、`enum`、非空斷言、state 層使用時間與亂數 |
+| dependency-cruiser | `games/memory-rush/web/.dependency-cruiser.cjs` | 分層違規（[frontend.md](frontend.md) §1）；`no-escape-package`：以相對路徑跨出遊戲套件（憲法第 13 條） |
+| knip | `games/memory-rush/web/knip.json` | 未使用的檔案、匯出、依賴 |
+| `check-no-payment.sh` | `go.mod`、`go.sum`、根目錄與 `games/memory-rush/web/` 的 `package.json`、`pnpm-lock.yaml`、`games/memory-rush/bots/python` 的宣告與鎖檔 | 憲法第 12 條：比對已知的金流、應用程式內購與廣告變現 SDK 名單（含間接依賴）。名單是絆線、不是完備清單；knip 只管「有沒有用到」，擋不了特定套件 |
+| Prettier | `games/memory-rush/web/.prettierrc` | 格式 |
 
 ## 4. 協定與產生碼
 
 - `buf lint`（`STANDARD`）、`buf format -d --exit-code`、`buf breaking --against '.git#branch=main'`（`FILE`）。設定見 [`buf.yaml`](../buf.yaml)。
-- `make proto && make sqlc && git diff --exit-code gen/ web/src/gen/ bots/python/gen/`。
+- `make gen-check`（`make proto && make sqlc` 後 `git diff --exit-code -- gen/ games/memory-rush/internal/gen/ games/memory-rush/web/src/gen/ games/memory-rush/bots/python/gen/`）。
 
 ## 5. 其他
 

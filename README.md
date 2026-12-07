@@ -1,4 +1,73 @@
-# 搶記憶體（Memory Rush）
+# Realtime Arcade
+
+> 即時多人 H5 遊戲平台（作品集 monorepo）
+
+這是應徵「遊戲工程師」職缺的作品集。目標公司一類的團隊每個月都在推新遊戲，所以這裡不只做一款：
+每款遊戲是 `games/` 底下的一個資料夾，憲法、驗證金字塔、AI 開發流程、靜態檢查與 CI 全部共用，
+用「後續遊戲的開發天數有沒有變短」來證明這套 AI 開發流程有效。所有遊戲都是**純積分，無任何金流**。
+
+> 狀態：第一款《搶記憶體》本機可玩（D1–D5 完成，D6、D7 部分完成），`platform/` 刻意留空，等第二款遊戲再抽。
+> 表格裡的 TBD 都是「還沒量」，不是「忘了寫」。
+
+---
+
+## 目錄
+
+1. [遊戲一覽](#遊戲一覽)
+2. [平台](#平台)
+3. [搶記憶體（Memory Rush）](#搶記憶體memory-rush)
+4. [技術選型與理由](#技術選型與理由)
+5. [驗證金字塔](#驗證金字塔)
+6. [AI 開發流程](#ai-開發流程)
+7. [靜態檢查](#靜態檢查)
+8. [本地執行](#本地執行)
+9. [這個專案是怎麼做出來的](#這個專案是怎麼做出來的)
+10. [路線圖](#路線圖)
+11. [無金流聲明](#無金流聲明)
+12. [目錄導覽](#目錄導覽)
+
+---
+
+## 遊戲一覽
+
+| 遊戲 | 類型 | 展示的技術重點 | 狀態 | Demo | 規格天數 | 到可玩天數 | 到 v1 天數 |
+|---|---|---|---|---|---|---|---|
+| [搶記憶體](#搶記憶體memory-rush) | 四人同房捕魚機式射擊 | 伺服器權威確定性模擬、只送原因的同步、可驗牌的 RTP 數學、H5 渲染效能 | 本機可玩（D1–D5 完成，D6、D7 部分完成） | TBD | TBD | TBD | TBD |
+| Crash 類（候選） | 千人同房看同一條倍率曲線 | 大房間廣播與扇出 | 候選 | — | — | — | — |
+| 4 人棋牌（候選） | 回合制 | 隱藏手牌、事件溯源、斷線重連 | 候選 | — | — | — | — |
+
+天數的定義：以 git 為證據，從 `games/<id>/` 的第一個 commit 算到 tag `<id>/playable`（本機 4 人加 bot 打完一局）與 `<id>/v1`（L0–L4 全綠）的日曆天，不寫估計值。
+這張表用來檢驗後續遊戲是否變快；tag 還沒打的欄位寫 TBD。
+
+## 平台
+
+現在共用的是**方法**，不是程式：憲法（[CONSTITUTION.md](CONSTITUTION.md)）、驗證金字塔、AI 開發流程、靜態檢查、CI 與目錄慣例都只維護一份，每款遊戲直接沿用。
+
+程式的共用等第二款遊戲才抽：只有一個用例時抽出來的介面一定會猜錯。候選是連線層、房間 actor 與 tick 迴圈、配對與 bot 補位、訪客登入、
+重播與黃金重播框架、bot 用戶端框架、觀測與優雅關機、前端 net／state 骨架與 app 殼、驗證框架。抽取條件與步驟見
+[ADR-0001](docs/adr/0001-monorepo-platform.md)；依賴方向由憲法第 13 條強制：`platform/` 不依賴任何遊戲，遊戲之間互不依賴。
+
+```mermaid
+flowchart TB
+    subgraph Repo["realtime-arcade（單一 Go module、單一 pnpm workspace、單一 buf module）"]
+        PROTO["proto/&lt;id&gt;/v1<br/>各遊戲協定"]
+        GEN["gen/go<br/>產生碼"]
+        PLATFORM["platform/<br/>刻意留空，第二款遊戲時抽取"]
+        subgraph Games["games/"]
+            MR["memory-rush/<br/>docs、cmd、internal、web、bots、db、testdata、perf"]
+            NEXT["&lt;下一款&gt;/<br/>（候選）"]
+        end
+        SHARED["CONSTITUTION、AGENTS、CLAUDE、.claude/、docs/、scripts/、Makefile、CI<br/>共用的方法"]
+    end
+    PROTO --> GEN --> MR
+    PLATFORM -. 第二款遊戲後 .-> MR
+    PLATFORM -. 第二款遊戲後 .-> NEXT
+    SHARED -.-> Games
+```
+
+## 搶記憶體（Memory Rush）
+
+> Demo：TBD（部署列在路線圖「之後」）。
 
 > 2026 年，AI 伺服器把記憶體產能吃光：記憶卡、記憶體、SSD、顯示卡全面漲價。
 > 四個人搶同一批貨，行情每 50 毫秒跳一次。90 秒後，誰手上的庫存最值錢？
@@ -10,37 +79,16 @@
 資料庫設計，以及把 AI 放進開發流程而不讓品質失控的做法。
 
 > 狀態：**D1–D5 完成，D6、D7 部分完成**（Python bot、行動版、壓測數字、截圖有了；AI 素材、真人手感調校、示範影片延後，畫面仍是程式繪製的占位）。
-> 本機四個瀏覽器加 bot 能打完一局並通過驗牌；部署列在「之後」。進度與延後項目見 [docs/roadmap.md](docs/roadmap.md)。
+> 本機四個瀏覽器加 bot 能打完一局並通過驗牌；部署列在「之後」。進度與延後項目見 [games/memory-rush/docs/roadmap.md](games/memory-rush/docs/roadmap.md)。
 > 表格裡的 TBD 都是「還沒量」，不是「忘了寫」。
 
-![遊戲中：四人同房，左下是即時行情與自己的庫存](docs/images/gameplay.png)
+![遊戲中：四人同房，左下是即時行情與自己的庫存](games/memory-rush/docs/images/gameplay.png)
 
-![局終驗牌：用公開的種子在瀏覽器重算一整局，6 項全部吻合](docs/images/verify.png)
+![局終驗牌：用公開的種子在瀏覽器重算一整局，6 項全部吻合](games/memory-rush/docs/images/verify.png)
 
 截圖由 `make readme-shots` 讓四個瀏覽器實際打一局後擷取。
 
----
-
-## 目錄
-
-1. [賣點](#賣點)
-2. [玩法](#玩法)
-3. [架構](#架構)
-4. [技術選型與理由](#技術選型與理由)
-5. [同步與防作弊](#同步與防作弊)
-6. [高併發設計與指標](#高併發設計與指標)
-7. [驗證金字塔](#驗證金字塔)
-8. [AI 開發流程](#ai-開發流程)
-9. [靜態檢查](#靜態檢查)
-10. [本地執行](#本地執行)
-11. [這個專案是怎麼做出來的](#這個專案是怎麼做出來的)
-12. [路線圖](#路線圖)
-13. [無金流聲明](#無金流聲明)
-14. [目錄導覽](#目錄導覽)
-
----
-
-## 賣點
+### 賣點
 
 | 給誰看 | 看什麼 |
 |---|---|
@@ -48,7 +96,7 @@
 | 營運 | 魚機核心循環（押注 → 射擊 → 擲骰 → 派彩）＋ 每局不同的行情事件，RTP 以數學證明固定在 96%，與玩家策略無關。 |
 | 工程 | 伺服器權威、確定性模擬、只送「原因」不送「位置」的同步設計、可重播、可驗牌、每一條原則都有機器強制手段。 |
 
-## 玩法
+### 玩法
 
 1. 按「開始」→ 3 秒內湊滿 4 人，不足由 bot 補位（bot 沒有任何特權，規則與驗證和真人相同）。
 2. 每人 1000 籌碼，押注 1／2／5，拖曳瞄準、點擊射擊，每秒最多 5 發。
@@ -66,9 +114,9 @@
    結算時 `排名分數 = 籌碼 + 庫存 × 倍率 × 結算行情`。
 5. 結算畫面公開本局種子，按「我要驗牌」由瀏覽器自己重算一遍。
 
-完整數值、狀態機與數學論證見 [docs/spec/game-rules.md](docs/spec/game-rules.md)。
+完整數值、狀態機與數學論證見 [games/memory-rush/docs/spec/game-rules.md](games/memory-rush/docs/spec/game-rules.md)。
 
-## 架構
+### 架構
 
 ```mermaid
 flowchart LR
@@ -107,7 +155,54 @@ flowchart LR
 
 - 前端三層的依賴方向由 dependency-cruiser 強制（`view` 不得碰 `net`），見 [docs/frontend.md](docs/frontend.md)。
 - 後端模組邊界與 `sim` 純度由 depguard 強制，goroutine 模型見 [docs/backend.md](docs/backend.md)。
-- 協定與訊息見 [docs/spec/protocol.md](docs/spec/protocol.md) 與 [proto/memoryrush/v1/](proto/memoryrush/v1/)。
+- 協定與訊息見 [games/memory-rush/docs/spec/protocol.md](games/memory-rush/docs/spec/protocol.md) 與 [proto/memoryrush/v1/](proto/memoryrush/v1/)。
+
+### 同步與防作弊
+
+摘要（細節在 [games/memory-rush/docs/spec/netcode.md](games/memory-rush/docs/spec/netcode.md)）：
+
+- **只送原因不送位置**：目標只送 `Spawned{path_id, spawn_tick}`、子彈只送 `BulletFired{angle, fire_tick}`，位置是雙方都會算的純函式。頻寬與場上物件數無關。
+- **延遲渲染時間軸**：畫面落後估計伺服器時間 D tick（2–6，自適應），命中特效與子彈消失對得準。
+- **只預測自己的子彈**：開火立即出膛，以「時間扭曲」在 400 ms 內收斂到權威時間軸；被拒就回滾。
+- **每秒一次狀態雜湊**：FNV-1a 64，Go 與 TS 共用測試向量；不符時以快照自我修復並計數。
+- **防作弊**：協定裡沒有「我打中了」這種訊息；冷卻、押注、角度、序號全在伺服器以伺服器 tick 驗證；翻新貨真假與未來行情在揭露前不存在於任何下行資料。
+- **我要驗牌**：開局下發 `sha256(seed)`，局終公開 `seed`，前端逐項重算生成、擲骰、真假、行情、分數（[game-rules.md §12](games/memory-rush/docs/spec/game-rules.md)）。誠實聲明：承諾只證明局中沒換種子，不證明種子沒被事先挑過。
+
+### 高併發設計與指標
+
+設計重點（細節在 [docs/backend.md](docs/backend.md)）：
+
+- 每房一個 goroutine 擁有全部房間狀態，無鎖；連線讀寫各一個 goroutine，以有界 channel 溝通。
+- 每 tick 只編碼一次 `Frame`，全房共用同一份位元組。
+- 慢用戶端不丟幀，佇列滿就踢掉讓它以快照重連（背壓有上界、記憶體有上界）。
+- 落庫走非同步有界佇列，DB 慢不會拖慢 tick。
+- `sim.Step` 穩態零配置（以 `testing.AllocsPerRun` 鎖定）。
+
+**指標表**（依憲法第 8 條：每個數字都要有量測環境；此表由 `make perf-report` 從 `games/memory-rush/perf/results/*.json` 產生，未量測一律 TBD）
+
+<!-- metrics:memory-rush:begin -->
+| 指標 | 目標 | 實測 | 環境 |
+|---|---|---|---|
+| 單機同時房間數（tick p99 < 10 ms） | TBD | 600 房以上（下一階因 errors 停止）；至此登入重試 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 單機同時 WebSocket 連線數 | TBD | 2400 條以上（下一階因 errors 停止） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| `sim.Step` 耗時（典型負載） | TBD | 11099 ns（10 次的中位數） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| `sim.Step` 每次配置數 | 0 | 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| tick 抖動 p99 | TBD | 72.173 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](games/memory-rush/docs/spec/protocol.md)） | 1803 B/s | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 每房記憶體 | TBD | 967830.1866666666 B（RSS 差 ÷ 房數差） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 落庫延遲 p99 | TBD | 235.687 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
+| 前端 FPS（中階手機，150 物件） | 60 | TBD | TBD |
+| 首次載入 JS gzip 大小 | TBD | 232352 B | gzip -9，index.html 直接載入與 modulepreload 的分塊；commit 6a33d5f6df74-dirty |
+<!-- metrics:memory-rush:end -->
+
+房間數停在 600，判斷是測試機的上限而不是 tick 本身（推論，尚未分機驗證）：bot、伺服器與 PostgreSQL 擠在同一台 16 核的開發機上，
+下一階 750 房（3000 個 bot）時每 tick 只花 6 ms（p99），但排程延遲 p99 升到 190.031 ms、
+127 條連線因為讀得太慢被伺服器依設計踢掉，壓測照規則在第一個錯誤就停。數字在
+[games/memory-rush/perf/results/](games/memory-rush/perf/results/) 的結果檔裡；分機器量的上限列在路線圖「之後」。
+
+### 7 天路線圖
+
+7 天里程碑、延後項目與「之後」見 [games/memory-rush/docs/roadmap.md](games/memory-rush/docs/roadmap.md)。
 
 ## 技術選型與理由
 
@@ -123,47 +218,6 @@ flowchart LR
 | PixiJS v8 | WebGL/WebGPU 2D 渲染成熟，合批與圖集是魚機類畫面的效能關鍵 | Phaser（附帶不需要的物理與場景系統） |
 | PostgreSQL + pgx + sqlc | SQL 寫在 `.sql`、產生型別安全的 Go；查詢可直接 `EXPLAIN` | ORM（查詢不可見，難調校） |
 | 計數器式 SHA-256 PRF | 每一筆抽樣都能單獨驗算，且無法由公開行情反推 | 串流式 PRNG（不可逐筆驗、可反推） |
-
-## 同步與防作弊
-
-摘要（細節在 [docs/spec/netcode.md](docs/spec/netcode.md)）：
-
-- **只送原因不送位置**：目標只送 `Spawned{path_id, spawn_tick}`、子彈只送 `BulletFired{angle, fire_tick}`，位置是雙方都會算的純函式。頻寬與場上物件數無關。
-- **延遲渲染時間軸**：畫面落後估計伺服器時間 D tick（2–6，自適應），命中特效與子彈消失對得準。
-- **只預測自己的子彈**：開火立即出膛，以「時間扭曲」在 400 ms 內收斂到權威時間軸；被拒就回滾。
-- **每秒一次狀態雜湊**：FNV-1a 64，Go 與 TS 共用測試向量；不符時以快照自我修復並計數。
-- **防作弊**：協定裡沒有「我打中了」這種訊息；冷卻、押注、角度、序號全在伺服器以伺服器 tick 驗證；翻新貨真假與未來行情在揭露前不存在於任何下行資料。
-- **我要驗牌**：開局下發 `sha256(seed)`，局終公開 `seed`，前端逐項重算生成、擲骰、真假、行情、分數（[game-rules.md §12](docs/spec/game-rules.md)）。誠實聲明：承諾只證明局中沒換種子，不證明種子沒被事先挑過。
-
-## 高併發設計與指標
-
-設計重點（細節在 [docs/backend.md](docs/backend.md)）：
-
-- 每房一個 goroutine 擁有全部房間狀態，無鎖；連線讀寫各一個 goroutine，以有界 channel 溝通。
-- 每 tick 只編碼一次 `Frame`，全房共用同一份位元組。
-- 慢用戶端不丟幀，佇列滿就踢掉讓它以快照重連（背壓有上界、記憶體有上界）。
-- 落庫走非同步有界佇列，DB 慢不會拖慢 tick。
-- `sim.Step` 穩態零配置（以 `testing.AllocsPerRun` 鎖定）。
-
-**指標表**（依憲法第 8 條：每個數字都要有量測環境；此表由 `make perf-report` 從 `perf/results/*.json` 產生，未量測一律 TBD）
-
-| 指標 | 目標 | 實測 | 環境 |
-|---|---|---|---|
-| 單機同時房間數（tick p99 < 10 ms） | TBD | 600 房以上（下一階因 errors 停止）；至此登入重試 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 單機同時 WebSocket 連線數 | TBD | 2400 條以上（下一階因 errors 停止） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| `sim.Step` 耗時（典型負載） | TBD | 11099 ns（10 次的中位數） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| `sim.Step` 每次配置數 | 0 | 0 次 | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，Linux 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| tick 抖動 p99 | TBD | 72.173 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 每用戶端下行頻寬 | 估計 ≈ 4.2 KB/s（[protocol.md §7](docs/spec/protocol.md)） | 1803 B/s | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 每房記憶體 | TBD | 967830.1866666666 B（RSS 差 ÷ 房數差） | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 落庫延遲 p99 | TBD | 235.687 ms | Intel(R) Xeon(R) Gold 5122 CPU @ 3.60GHz，16 核，linux/amd64 6.6.87.2-microsoft-standard-WSL2，go1.27.4，commit 6a33d5f6df74-dirty |
-| 前端 FPS（中階手機，150 物件） | 60 | TBD | TBD |
-| 首次載入 JS gzip 大小 | TBD | 232352 B | gzip -9，index.html 直接載入與 modulepreload 的分塊；commit 6a33d5f6df74-dirty |
-
-房間數停在 600，判斷是測試機的上限而不是 tick 本身（推論，尚未分機驗證）：bot、伺服器與 PostgreSQL 擠在同一台 16 核的開發機上，
-下一階 750 房（3000 個 bot）時每 tick 只花 6 ms（p99），但排程延遲 p99 升到 190.031 ms、
-127 條連線因為讀得太慢被伺服器依設計踢掉，壓測照規則在第一個錯誤就停。數字在
-[perf/results/](perf/results/) 的結果檔裡；分機器量的上限列在路線圖「之後」。
 
 ## 驗證金字塔
 
@@ -185,7 +239,7 @@ flowchart LR
 
 | 機制 | 做什麼 | 檔案 |
 |---|---|---|
-| 憲法 | 12 條不可違反的原則，每條都附「如何被機器強制」；沒有強制手段的不寫進憲法 | [CONSTITUTION.md](CONSTITUTION.md) |
+| 憲法 | 13 條不可違反的原則，每條都附「如何被機器強制」；沒有強制手段的不寫進憲法 | [CONSTITUTION.md](CONSTITUTION.md) |
 | 工作守則 | 指令、目錄地圖、完成定義 | [AGENTS.md](AGENTS.md)、[CLAUDE.md](CLAUDE.md) |
 | Hooks | 編輯後自動格式化與型別檢查；收工前強制 `make verify-fast`；產生碼與黃金檔禁止直接編輯 | [.claude/settings.json](.claude/settings.json) |
 | 技能 | `/verify-pyramid`、`/review-independent`、`/lesson` 等固定流程 | [.claude/skills/](.claude/skills/) |
@@ -202,6 +256,7 @@ TypeScript：`tsc --strict`、typescript-eslint `strictTypeChecked`、dependency
 ## 本地執行
 
 > 需要 Go、Node（透過 corepack 的 pnpm）、uv 與 podman（本機 PostgreSQL）。指令定義在 [Makefile](Makefile)，`make help` 列出全部。
+> 遊戲相關的目標預設 `GAME=memory-rush`（目前唯一的一款）；前端依賴在 repo 根目錄以單一 pnpm workspace 安裝。
 
 ```bash
 make setup        # 安裝工具鏈與依賴
@@ -233,6 +288,8 @@ make bot-py       # Python bot 跨語言冒煙
 | 大老二 | 回合制，展示不了即時同步與渲染效能 | 不採用 |
 | 2v2 對戰 | 偏競技，與公司產品線距離較遠 | 不採用 |
 
+後註（2026-12-07）：Crash 與大老二當時是以「唯一一款作品」的標準被否決。改成平台後，它們正好補上捕魚機展示不到的能力：Crash 是大房間廣播，棋牌是隱藏資訊、事件溯源與斷線重連，所以列為後續候選（見[遊戲一覽](#遊戲一覽)）。
+
 ### 3. 定主題
 
 英文年度詞（太抽象）→ 台灣流行梗（時效短、外國面試官看不懂）→ 定案 **「2026 記憶體／SSD／顯卡漲價」**：
@@ -241,7 +298,7 @@ make bot-py       # Python bot 跨語言冒煙
 ### 4. 讓目標物好認
 
 原本的目標物是 DDR4／DDR5，但兩者在畫面上分不出來。改成記憶卡／記憶體／SSD／翻新貨／顯示卡，
-每一種輪廓都不同（小方塊切角、長條金手指、扁長條、閃爍的假貨、雙風扇大塊頭），見 [docs/art-direction.md](docs/art-direction.md)。
+每一種輪廓都不同（小方塊切角、長條金手指、扁長條、閃爍的假貨、雙風扇大塊頭），見 [games/memory-rush/docs/art-direction.md](games/memory-rush/docs/art-direction.md)。
 
 ### 5. 規格代理
 
@@ -251,24 +308,36 @@ make bot-py       # Python bot 跨語言冒煙
 
 ### 6. 交給 Claude Code 實作
 
-依 [docs/roadmap.md](docs/roadmap.md) 一天一個里程碑，一個 session 一個交付項，先寫失敗測試再寫實作，每項附驗證證據。
+依 [games/memory-rush/docs/roadmap.md](games/memory-rush/docs/roadmap.md) 一天一個里程碑，一個 session 一個交付項，先寫失敗測試再寫實作，每項附驗證證據。
 
 ### 7. 素材
 
-開發時才由 AI 生成，生成後依 [art-direction.md](docs/art-direction.md) 的自審清單逐項檢查；素材完成前用程式繪製的幾何占位，遊戲照樣可玩、可測。
+開發時才由 AI 生成，生成後依 [art-direction.md](games/memory-rush/docs/art-direction.md) 的自審清單逐項檢查；素材完成前用程式繪製的幾何占位，遊戲照樣可玩、可測。
+
+### 8. 從單一專案改成平台 monorepo
+
+- **決策**：repo 改名為中性的 realtime-arcade，搶記憶體移進 `games/memory-rush/`，`platform/` 先留空。
+- **理由**：目標公司每月推多款新遊戲，作品要證明的是「能穩定量產」，不是只做出一款。憲法、CI、驗證金字塔、AI 流程只維護一份，每款遊戲直接沿用；各遊戲從第一個 commit 到可玩、到 v1 的天數放在同一張表上，看得出後續遊戲有沒有變快。
+- **刻意不做**：不提前抽象，等第二款遊戲真的需要同一個能力才抽到 `platform/`；proto 不拆，`memoryrush.v1` 原封保留。
+- 決策、考慮過的選項與抽取規則見 [ADR-0001](docs/adr/0001-monorepo-platform.md)。
 
 ### 階段紀錄
 
-| 階段 | 日期 | 做了什麼 | 用了哪些模型／代理 | 遇到的問題與 lessons | 證據 |
-|---|---|---|---|---|---|
-| 開發 | 2026-12-05 | 照路線圖做完 D1–D6：sim、房間與配對、HTTPS API、落庫、Go 與 Python bot、PixiJS 前端（預測、回滾、驗牌）、行動版。AI 素材延後 | 主對話 Claude Opus 5.5（Claude Code，無人值守）；前端與 Playwright 規格交給一個 Opus 子代理 | L-001～L-007：憑記憶寫版本、正則改表格、序號重用、雜湊含私下欄位、`-0`、壓測失敗落在量測窗外、局末寫入已關的連線 | [docs/lessons.md](docs/lessons.md) |
-| 驗證 | 2026-12-05 | L0–L4 全套；三個沒看過實作過程的審查代理（模擬核心、執行期與資料庫、資安）各審一遍全部程式，「必須修」全部修掉並補上先紅後綠的測試，其餘列進路線圖「之後」；壓測與 lint 之後的改動再審一輪，「必須修」0 項、8 項建議全改，複核兩次後沒有新問題 | 審查代理三個：Opus 5.5、思考等級 high，指示沿用 [.claude/agents/](.claude/agents/)；第二輪一個（code + security 合併） | L-008～L-011：重試規則寫兩份、關機沒有總期限、配對可灌房、對照表上的測試不存在；L-013、L-014：lint 模式的格式檢查把本模組當成標準函式庫、一個已知原因的失敗遮住了 78 個 lint 問題；L-017：註解宣稱的安全性質（讀不到網站目錄外）沒有測試釘住 | [docs/verification.md](docs/verification.md)、[docs/lessons.md](docs/lessons.md) |
-| 壓測 | 2026-12-05 | L5 階梯壓測（bot 與伺服器同機）、CPU profile、`sim.Step` benchmark；壓測數字揭露房間漏掉的 tick 不會補回，改成房間只有一條時間軸、依排程補跑；壓測端改成照協定重試登入、修掉時間到之後 bot 卡住不回的問題 | 主對話 | L-006、L-012、L-015、L-016：壓測失敗落在量測窗外、漏掉的 tick 不補、資料庫一卡就量不到容量、協程有一條退出路徑沒回報 | [perf/results/](perf/results/)、本頁指標表 |
-| 上線 | TBD | 部署列在路線圖「之後」 | — | — | — |
+| 階段 | 遊戲 | 日期 | 做了什麼 | 用了哪些模型／代理 | 遇到的問題與 lessons | 證據 |
+|---|---|---|---|---|---|---|
+| 開發 | 搶記憶體 | 2026-12-05 | 照路線圖做完 D1–D6：sim、房間與配對、HTTPS API、落庫、Go 與 Python bot、PixiJS 前端（預測、回滾、驗牌）、行動版。AI 素材延後 | 主對話 Claude Opus 5.5（Claude Code，無人值守）；前端與 Playwright 規格交給一個 Opus 子代理 | L-001～L-007：憑記憶寫版本、正則改表格、序號重用、雜湊含私下欄位、`-0`、壓測失敗落在量測窗外、局末寫入已關的連線 | [docs/lessons.md](docs/lessons.md) |
+| 驗證 | 搶記憶體 | 2026-12-05 | L0–L4 全套；三個沒看過實作過程的審查代理（模擬核心、執行期與資料庫、資安）各審一遍全部程式，「必須修」全部修掉並補上先紅後綠的測試，其餘列進路線圖「之後」；壓測與 lint 之後的改動再審一輪，「必須修」0 項、8 項建議全改，複核兩次後沒有新問題 | 審查代理三個：Opus 5.5、思考等級 high，指示沿用 [.claude/agents/](.claude/agents/)；第二輪一個（code + security 合併） | L-008～L-011：重試規則寫兩份、關機沒有總期限、配對可灌房、對照表上的測試不存在；L-013、L-014：lint 模式的格式檢查把本模組當成標準函式庫、一個已知原因的失敗遮住了 78 個 lint 問題；L-017：註解宣稱的安全性質（讀不到網站目錄外）沒有測試釘住 | [docs/verification.md](docs/verification.md)、[docs/lessons.md](docs/lessons.md) |
+| 壓測 | 搶記憶體 | 2026-12-05 | L5 階梯壓測（bot 與伺服器同機）、CPU profile、`sim.Step` benchmark；壓測數字揭露房間漏掉的 tick 不會補回，改成房間只有一條時間軸、依排程補跑；壓測端改成照協定重試登入、修掉時間到之後 bot 卡住不回的問題 | 主對話 | L-006、L-012、L-015、L-016：壓測失敗落在量測窗外、漏掉的 tick 不補、資料庫一卡就量不到容量、協程有一條退出路徑沒回報 | [games/memory-rush/perf/results/](games/memory-rush/perf/results/)、本頁指標表 |
+| 上線 | 搶記憶體 | TBD | 部署列在路線圖「之後」 | — | — | — |
+| 平台化 | （平台） | 2026-12-07 | 改成遊戲平台 monorepo：搶記憶體與全部程式移入 `games/memory-rush/`、Go 模組改為 `github.com/MiskaWu/realtime-arcade`、根目錄單一 pnpm workspace、憲法新增第 13 條、ADR-0001；L0–L4 重跑 | 主對話 Claude Opus 5.5（Claude Code）；審查：`code-reviewer` 子代理 | README 第一行誤接了一段重複的階段紀錄文字（前一階段改表格時留下），重排時一併拿掉 | [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md) |
 
 ## 路線圖
 
-7 天里程碑，D3 止損線是「本機 4 視窗 + bot 可玩」。部署（Fly.io 東京）列為之後。詳見 [docs/roadmap.md](docs/roadmap.md)。
+1. **搶記憶體** D1–D7（[games/memory-rush/docs/roadmap.md](games/memory-rush/docs/roadmap.md)）：D1–D5 完成，D6、D7 部分完成。
+2. **第二款**：Crash 類或 4 人棋牌二選一；實作時依 [ADR-0001](docs/adr/0001-monorepo-platform.md) 把兩款都需要的能力抽到 `platform/`。
+3. **第三款**：直接用 `platform/`，看天數有沒有再變短。
+
+部署（Fly.io 東京）列在「之後」。
 
 ## 無金流聲明
 
@@ -278,25 +347,36 @@ make bot-py       # Python bot 跨語言冒煙
 ## 目錄導覽
 
 ```text
-README.md            你正在讀的這份
-CONSTITUTION.md      不可違反的原則與強制手段
-AGENTS.md            給任何程式代理的工作守則
-CLAUDE.md            Claude Code 專屬設定說明
-.claude/             settings、hooks、skills、agents
+README.md              你正在讀的這份
+CONSTITUTION.md        不可違反的原則與強制手段
+AGENTS.md              給任何程式代理的工作守則
+CLAUDE.md              Claude Code 專屬設定說明
+Makefile               全部指令（遊戲相關目標預設 GAME=memory-rush）
+go.mod                 單一 Go module
+package.json           單一 pnpm workspace（成員 games/*/web）
+proto/memoryrush/v1/   搶記憶體協定
+gen/go/                全部 proto 的 Go 產生碼
+platform/              刻意留空；抽取規則見 ADR-0001
+games/
+  memory-rush/
+    docs/              規則、同步、協定規格（spec/）、美術方向、路線圖
+    cmd/ internal/     Go 伺服器、bot、重播工具
+    web/               H5 前端（TS + Vite + PixiJS）
+    shared/            Go 與前端共用的資料與測試向量
+    bots/python/       Python bot
+    db/                資料庫遷移與查詢
+    testdata/golden/   黃金重播
+    perf/              壓測結果與 EXPLAIN
+scripts/               repo 層腳本
 docs/
-  spec/              遊戲規則、同步、協定（規格的唯一來源）
-  references.md      版本與外部事實來源
-  frontend.md        H5 前端規範
-  backend.md         Go 後端規範
-  verification.md    驗證金字塔 L0–L6
-  static-analysis.md 靜態檢查與豁免政策
-  lessons.md         錯誤 → 規則紀錄
-  art-direction.md   美術方向與素材規格
-  ai-workflow.md     模型與思考等級分工
-  roadmap.md         7 天里程碑
-proto/               Protobuf 定義
-cmd/ internal/       Go 伺服器（實作中）
-web/                 H5 前端（實作中）
-bots/python/         Python bot（實作中）
-db/migrations/       資料庫遷移（實作中）
+  adr/                 架構決策紀錄
+  references.md        版本與外部事實來源
+  frontend.md          H5 前端規範
+  backend.md           Go 後端規範
+  verification.md      驗證金字塔 L0–L6
+  static-analysis.md   靜態檢查與豁免政策
+  lessons.md           錯誤 → 規則紀錄
+  ai-workflow.md       模型與思考等級分工
+.claude/               settings、hooks、skills、agents
+.github/workflows/     CI
 ```

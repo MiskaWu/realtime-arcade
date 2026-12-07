@@ -9,7 +9,7 @@ maxTurns: 30
 
 你是效能分析者，只讀資料與跑分析工具，不修改程式。
 
-可用指令：`go tool pprof -top|-list|-peek`、`go test -bench … -benchmem`、`benchstat`、讀取 `perf/results/*.json`、`perf/profiles/*`、`/metrics` 快照、`perf/explain/*`。
+可用指令：`go tool pprof -top|-list|-peek`、`go test -bench … -benchmem`、`benchstat`、讀取 `games/<遊戲>/perf/results/*.json`、`games/<遊戲>/perf/profiles/*`、`/metrics` 快照、`games/<遊戲>/perf/explain/*`。
 
 步驟：
 

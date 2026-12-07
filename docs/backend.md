@@ -1,11 +1,13 @@
 # 後端規範（Go）
 
-Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](references.md) §1；規則見 [spec/game-rules.md](spec/game-rules.md)；同步見 [spec/netcode.md](spec/netcode.md)；協定見 [spec/protocol.md](spec/protocol.md)。
+Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](references.md) §1；規則見 [spec/game-rules.md](../games/memory-rush/docs/spec/game-rules.md)；同步見 [spec/netcode.md](../games/memory-rush/docs/spec/netcode.md)；協定見 [spec/protocol.md](../games/memory-rush/docs/spec/protocol.md)。
 【強制】標出由什麼機器檢查；lint 設定細節見 [static-analysis.md](static-analysis.md)。
 
-## 1. 結構
+## 1. 結構（搶記憶體）
 
-模組路徑 `memoryrush`（草案；上 GitHub 後改為 repo 路徑，同步改 `.golangci.yml` 與 `buf.gen.yaml`）。
+模組路徑 `github.com/MiskaWu/realtime-arcade`（單一 Go module，見 [ADR-0001](adr/0001-monorepo-platform.md)）。下表的套件路徑相對於 `games/memory-rush/`。
+第二款遊戲時的抽取候選（連線層、房間 actor、配對、登入、重播框架等）見 ADR-0001 的抽取規則；
+抽出去之前，下表的套件都只屬於搶記憶體。
 
 | 套件 | 職責 | 可以 import | 不可以 import |
 |---|---|---|---|
@@ -34,7 +36,7 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 
 ### 2.1 sim 的純度
 
-`internal/sim` 允許的標準庫：`crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`（僅 `Errorf`）、`slices`、`cmp`、`hash/fnv`、`embed`、`encoding/json`（僅解析嵌入路徑檔，於 `init` 期間）。
+`games/memory-rush/internal/sim` 允許的標準庫：`crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`（僅 `Errorf`）、`slices`、`cmp`、`hash/fnv`、`embed`、`encoding/json`（僅解析嵌入路徑檔，於 `init` 期間）。
 其餘一律禁止，特別是 `time`、`math`、`math/rand*`、`sync*`、`os`、`net*`、`io`、`log*`、`context`、`runtime`、`unsafe`。
 
 【強制】depguard 白名單（L0）＋ `scripts/check-sim-purity.sh`（搜尋 `float32`、`float64`、`go ` 敘述、`range` 一個 map、`select`）＋ 憲法第 2 條列的 L1 測試。
@@ -52,7 +54,7 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 - 包裝：`fmt.Errorf("load player %s: %w", id, err)`；訊息小寫、不加句號、描述「正在做什麼」。【強制：`errorlint`、`wrapcheck`（只對跨套件邊界）、`err113`（禁止動態建立哨兵錯誤）】
 - 比對：`errors.Is`／`errors.As`，不比字串。
 - 只處理一次：要嘛回傳、要嘛記錄，不要兩者都做。
-- 對外：`api` 把內部錯誤對映到 `ErrorCode`（[protocol.md](spec/protocol.md) §6），`Error.message` 不含 SQL、堆疊、token。
+- 對外：`api` 把內部錯誤對映到 `ErrorCode`（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §6），`Error.message` 不含 SQL、堆疊、token。
 - 不用 `panic` 做流程控制；房間 goroutine 頂層 `recover`，記錄後以 `INTERNAL` 關閉該房，其他房不受影響。
 
 **日誌：`log/slog`**
@@ -64,16 +66,16 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 **設定**
 
 - 單一 `config.Config` struct，從環境變數讀（`MR_` 前綴），啟動時驗證並印出遮罩後的值；缺必要值直接結束（exit 1）。
-- 規則數值**不是**設定，它們是 `internal/sim/rules.go` 的常數（[game-rules.md](spec/game-rules.md) 是唯一來源）。
+- 規則數值**不是**設定，它們是 `games/memory-rush/internal/sim/rules/rules.go` 的常數（[game-rules.md](../games/memory-rush/docs/spec/game-rules.md) 是唯一來源）。
 - 祕密（`MR_JWT_SECRET`、`MR_DATABASE_URL`）只從環境變數來，`.env` 不進版控、受 Claude Code deny 規則保護。
-- 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕（主機名照用，例如部署平台的內網名稱）；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`internal/config/config_test.go:TestBindAddressGuards`】
-- `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
+- 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕（主機名照用，例如部署平台的內網名稱）；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`games/memory-rush/internal/config/config_test.go:TestBindAddressGuards`】
+- `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
 
 ## 4. goroutine 模型
 
 ```mermaid
 flowchart TB
-    subgraph Process["cmd/server"]
+    subgraph Process["games/memory-rush/cmd/server"]
         HTTP["http.Server（每請求一個 goroutine）"]
         MM["match.Manager<br/>1 goroutine"]
         subgraph Room["每房一組"]
@@ -103,7 +105,7 @@ flowchart TB
 - Actor 每 tick：排空 `inputs` → 呼叫 bot 決策產生輸入 → `sim.Step` → 編碼一次 `Frame` → 對每條連線 `select { case out <- b: default: 踢掉 }`。
 - Actor 永遠不阻塞在寫入上（`select` + `default`）；進行中永遠不阻塞在 DB 上（`persist` 滿時丟棄**重播**並計數 `mr_persist_dropped_total`，局終結果改走同步寫入：房間先送完結算、以 1000 關線，再呼叫 `SaveNow`，玩家不必等資料庫）。
 - 重試規則只有一份，在落庫器（`store.Writer.persist`），非同步與同步兩條路共用：每次嘗試最多等 5 秒（`AttemptTimeout`），失敗依 100／400／1600 ms 退避重試 3 次，仍失敗計 `mr_persist_failed_total` 並記錄 `match_id`。主鍵衝突（`ErrDuplicate`）代表上一次其實已寫入（例如提交成功但回應逾時），視為完成。房間與組裝層不另寫重試。
-- 每個 goroutine 都有明確的擁有者與結束條件（ctx 取消或 channel 關閉）。【強制：L3 的 synctest bubble 在離開前等所有 goroutine 結束；整個 L3 套件結束時再寫一次 Go 1.27 的 `goroutineleak` profile，數量須為 0（`internal/app/leak_integration_test.go`）】
+- 每個 goroutine 都有明確的擁有者與結束條件（ctx 取消或 channel 關閉）。【強制：L3 的 synctest bubble 在離開前等所有 goroutine 結束；整個 L3 套件結束時再寫一次 Go 1.27 的 `goroutineleak` profile，數量須為 0（`games/memory-rush/internal/app/leak_integration_test.go`）】
 
 ### 4.1 背壓與慢用戶端
 
@@ -116,14 +118,14 @@ flowchart TB
 | 配對 | 房間上限 `MR_MAX_ROOMS` | 503 `SERVER_BUSY` + `Retry-After` | `mr_match_rejected_total` |
 | 落庫 | 1024 | 見上 | `mr_persist_dropped_total` |
 
-理由見 [netcode.md](spec/netcode.md) §9：事件幀不可丟，與其補送不如重連。
+理由見 [netcode.md](../games/memory-rush/docs/spec/netcode.md) §9：事件幀不可丟，與其補送不如重連。
 
-## 5. 資料庫
+## 5. 資料庫（搶記憶體）
 
-PostgreSQL 18；pgx v5 連線池；sqlc 產生查詢；goose 管遷移（`db/migrations/NNNN_name.sql`，`-- +goose Up/Down`）。
+PostgreSQL 18；pgx v5 連線池；sqlc 產生查詢；goose 管遷移（`games/memory-rush/db/migrations/NNNN_name.sql`，`-- +goose Up/Down`）。
 
 ```sql
--- db/migrations/0001_init.sql（以檔案為準）
+-- games/memory-rush/db/migrations/0001_init.sql（以檔案為準）
 CREATE TABLE players (
   id          uuid PRIMARY KEY,
   name        text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 16),
@@ -164,7 +166,7 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 ```
 
 - **排行榜的成本只跟當天的量有關。** `match_players.day` 在寫入時以子查詢從同一交易先寫入的 `matches.day` 複製（日期只有一個定義；局寫入後不再修改，不會脫鉤）。查詢先在當天的座位裡算出前 N 名，最後才查 N 個名字。
-  `make explain`（`scripts/explain.sh`）在假資料上量 `EXPLAIN (ANALYZE, BUFFERS)`，結果存 `perf/explain/`。2026-12-05、每天 4000 局：
+  `make explain`（`scripts/explain.sh`）在假資料上量 `EXPLAIN (ANALYZE, BUFFERS)`，結果存 `games/memory-rush/perf/explain/`。2026-12-05、每天 4000 局：
 
   | 寫法 | 歷史 | 讀取的資料頁 | 耗時 |
   |---|---|---|---|
@@ -176,7 +178,7 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 - 一局的落庫在單一交易內（`matches` → `match_players` → `replays`），用 sqlc 產生的查詢加 `WithTx`，一局 6 次往返。每房 90 秒才落庫一次，往返數不是瓶頸；L5 的 `persist_p99_ms` 若超過 50 ms 再改 `pgx.Batch`。
 - `replays` 另存 `result`（`RoundResult` 的 protobuf），`GET /v1/replays/{match_id}` 一併回傳；重播被背壓丟棄的局沒有這一列，回 404。
 - 遷移只往前；`Down` 僅供本機。CI 對空資料庫跑 `goose up` → `goose down-to 0` → `goose up` 確認可重複。
-- sqlc 產生碼在 `gen/sqlc/`，CI 檢查漂移（同 proto）。
+- sqlc 產生碼在 `games/memory-rush/internal/gen/sqlc/`，CI 檢查漂移（同 proto）。
 
 ## 6. 測試
 
@@ -189,9 +191,9 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 | Benchmark | `sim.Step`、`Frame` 編碼、雜湊、廣播 | `-benchmem`；`b.ReportAllocs()`；與 `main` 以 `benchstat` 比較 |
 | `testing.AllocsPerRun` | `sim.Step` 穩態 | 斷言 = 0 |
 
-**profile 流程**：`make bench PKG=./internal/sim` 產出 `cpu.out`、`mem.out` → `go tool pprof -http` 檢視 → 結論與 profile 路徑寫進 PR（憲法第 7、8 條）。線上用管理埠 `/debug/pprof/profile?seconds=30`。
+**profile 流程**：`make bench PKG=./games/memory-rush/internal/sim` 產出 `cpu.out`、`mem.out` → `go tool pprof -http` 檢視 → 結論與 profile 路徑寫進 PR（憲法第 7、8 條）。線上用管理埠 `/debug/pprof/profile?seconds=30`。
 
-## 7. 觀測
+## 7. 觀測（搶記憶體）
 
 管理埠（`MR_ADMIN_ADDR`，預設 `127.0.0.1:9090`，只綁內部介面）提供 `/metrics`（Prometheus）與 `/debug/pprof/*`（含 `goroutineleak`）。公開埠不掛這些路徑。【強制：L3 測試斷言公開埠 `/metrics` 回 404】
 
@@ -229,4 +231,4 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
    - 第 4 步期限到了就強制關閉 HTTP。
 
 【強制：L3 測試以 synctest 假時鐘驗證「關機時進行中的局會打完並落庫」（`TestGracefulShutdownFinishesRoundsAndRejectsNewMatches`）、「資料庫卡住時關機不超過總期限」（`TestShutdownStaysWithinTotalDeadline`）、「排不空時記錄未落庫局數」（`TestShutdownLogsUnpersistedMatches`）】
-部署平台的 kill timeout 必須 ≥ 此值（部署時處理，見 [roadmap.md](roadmap.md)「之後」）。
+部署平台的 kill timeout 必須 ≥ 此值（部署時處理，見 [roadmap.md](../games/memory-rush/docs/roadmap.md)「之後」）。

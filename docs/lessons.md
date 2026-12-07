@@ -77,7 +77,7 @@ flowchart LR
 - 根因：快照描述的是「伺服器處理到這個 tick 為止」的狀態，必然落後於用戶端已送出、還沒被處理的輸入。拿落後的權威值去**覆寫**本地單調遞增的計數器，就會倒退。凡是「本地領先、權威落後」的單調量（序號、預測子彈）都屬於這一類：只能用權威值往上調，不能覆寫。
 - 為什麼沒有更早被抓到：bot 單元測試只測單一次決策；整局測試原本只斷言「至少接受一發」，太寬鬆。
 - 修正：`botai.Bot.SetSeq` 改成只往上調。
-- 強制手段：`internal/botai/botai_test.go:TestSetSeqNeverRewinds`；`internal/app/round_integration_test.go:TestFourBotsPlayFullRound` 斷言守規矩的用戶端被拒 0 發；前端 `web/src/state/predict.test.ts` 的性質測試（快照序號落後本地時下一發仍大於本地最後一發）；Python bot `bots/python/tests/test_protocol.py:test_snapshot_never_rewinds_seq`。
+- 強制手段：`games/memory-rush/internal/botai/botai_test.go:TestSetSeqNeverRewinds`；`games/memory-rush/internal/app/round_integration_test.go:TestFourBotsPlayFullRound` 斷言守規矩的用戶端被拒 0 發；前端 `games/memory-rush/web/src/state/predict.test.ts` 的性質測試（快照序號落後本地時下一發仍大於本地最後一發）；Python bot `games/memory-rush/bots/python/tests/test_protocol.py:test_snapshot_never_rewinds_seq`。
 - 狀態：已強制（Go、前端、Python 三個用戶端各一條；2026-12-05 各做過突變確認會失敗）
 - 相關：netcode §6
 
@@ -88,7 +88,7 @@ flowchart LR
 - 根因：被拒的開火也會推進 `last_client_seq`，而這個欄位算在狀態雜湊裡；但 `FireRejected` 只送給開火者，其他用戶端無從得知。雜湊的定義沒有寫明「只涵蓋所有用戶端都能從公開訊息推導的狀態」，於是一個走私下通道的欄位混了進去。同類：任何「只通知部分用戶端」的狀態變化進到共同比對的雜湊或鏡像裡。
 - 為什麼沒有更早被抓到：L3 整局測試要求守規矩的 bot 被拒 0 發，L4 四人測試裡也沒有人被拒；兩層測試剛好都避開了被拒的情況。第一次補上被拒的開火時，射手接著又有被接受的開火，其他頁從 `BulletFired` 補上序號、雜湊碰巧對上，突變版照樣通過——要讓被拒之後到下一份快照之間沒有被接受的開火才測得到。
 - 修正：雜湊格式由 MRH1 改為 MRH2，拿掉 `last_client_seq`（仍留在 Snapshot 供本人重連對齊）；netcode §7 寫明進雜湊的條件。
-- 強制手段：`internal/sim/public_trace_test.go:TestRejectedInputsLeaveNoPublicTrace`（每 tick 複製狀態，拿掉被拒輸入後雜湊必須相同）；`internal/sim/sim_test.go:FuzzStep` 隨機輸入做同一個比對；`web/e2e/four-players.spec.ts` 讓一頁送出被拒的開火、之後一秒半不再開火，四頁去同步仍須為 0。三者都以「把欄位放回雜湊」的突變確認會失敗。
+- 強制手段：`games/memory-rush/internal/sim/public_trace_test.go:TestRejectedInputsLeaveNoPublicTrace`（每 tick 複製狀態，拿掉被拒輸入後雜湊必須相同）；`games/memory-rush/internal/sim/sim_test.go:FuzzStep` 隨機輸入做同一個比對；`games/memory-rush/web/e2e/four-players.spec.ts` 讓一頁送出被拒的開火、之後一秒半不再開火，四頁去同步仍須為 0。三者都以「把欄位放回雜湊」的突變確認會失敗。
 - 狀態：已強制
 - 相關：netcode §2、§7；protocol `FireRejected`
 
@@ -100,7 +100,7 @@ flowchart LR
 - 修正：產生器改寫成 `0 - x`（x = 0 時得 +0）。
 - 強制手段：無法用 lint 精準抓（`-x` 本身合法）；寫進 AGENTS.md「容易踩的地方」。
 - 狀態：僅慣例
-- 相關：`web/src/net/codec.test.ts`
+- 相關：`games/memory-rush/web/src/net/codec.test.ts`
 
 ### L-006　壓測端自己的失敗落在量測窗外，結果檔寫成「零錯誤、合格」
 
@@ -109,9 +109,9 @@ flowchart LR
 - 根因：錯誤計數從暖身結束才開始；合格條件只看 tick p99 與錯誤數，不檢查「負載有沒有真的加上去」，連 tick 沒有樣本（p99 換算成 -1）也算合格。壓測端與受測端的失敗走兩條路，只有後者被看見。
 - 修正：錯誤從每階開 bot 之前就算；合格判定收成一個 `judge`，加上「實際房數 ≥ 目標 80%」與「有 tick 樣本」；伺服器的登入上限改成 `MR_GUEST_PER_MIN`，壓測腳本調高。
 - 後續（同日第三次 L5）：結果檔的錯誤分類照原始訊息歸類，訊息裡帶每條連線不同的來源埠，同一種「連線被重置」拆成 5 類各 1 筆；截斷訊息時按位元組切，可能切開中文字。改成歸類前把連線位址換成「<位址>」、截斷後丟掉切壞的尾巴。
-- 強制手段：`internal/loadtest/run_test.go`（假伺服器一律回 429，壓測必須以 `errors` 停下；`TestJudge` 表格釘住各停止原因）；`internal/loadtest/run_test.go:TestErrorKindsIgnoreAddresses`（實作前失敗：3 筆歸成 3 類）。
+- 強制手段：`games/memory-rush/internal/loadtest/run_test.go`（假伺服器一律回 429，壓測必須以 `errors` 停下；`TestJudge` 表格釘住各停止原因）；`games/memory-rush/internal/loadtest/run_test.go:TestErrorKindsIgnoreAddresses`（實作前失敗：3 筆歸成 3 類）。
 - 狀態：已強制
-- 相關：`internal/loadtest/loadtest.go`、`scripts/loadtest.sh`、`internal/config/config.go`
+- 相關：`games/memory-rush/internal/loadtest/loadtest.go`、`scripts/loadtest.sh`、`games/memory-rush/internal/config/config.go`
 
 ### L-007　局末送出碰到已關的連線，bot 把正常結束的一局記成失敗
 
@@ -119,20 +119,20 @@ flowchart LR
 - 症狀：結果檔的錯誤分類全是 `play: ws write: failed to write msg: use of closed network connection`，約 8% 的局；伺服器日誌沒有任何錯誤。Python bot 同樣的情況會丟 `ConnectionClosedOK`，`make bot-py` 冒煙會無故變紅。
 - 根因：伺服器送完最後一幀與 RoundResult 就以 1000 關線。bot 還在處理最後一幀、照常送開火或心跳時，讀取端已經收到關線，寫入失敗；bot 把「寫入失敗」直接當成這一局的結果，而不是看伺服器實際送來了什麼。結果由兩條路決定（寫入的錯誤、讀到的結算），先發生的那條贏。
 - 修正：寫入失敗後不再送、只把下行讀完；一局算不算正常結束，只看有沒有拿到 RoundResult、關線碼是不是 1000（Go `botclient.PlayOn`、Python `memoryrush_bot.session`）。瀏覽器端送出前本來就檢查 `readyState`，不受影響。
-- 強制手段：`internal/botclient/botclient_test.go`（假伺服器送完結算就關線、bot 故意在關線後才送，跑 20 次都要正常結束；另一個測試確認以 4008 關線、沒有結算時仍回錯誤）；`bots/python/tests/test_session.py`（同樣的情境，用閘門讓關線後的送出每次都發生）。
+- 強制手段：`games/memory-rush/internal/botclient/botclient_test.go`（假伺服器送完結算就關線、bot 故意在關線後才送，跑 20 次都要正常結束；另一個測試確認以 4008 關線、沒有結算時仍回錯誤）；`games/memory-rush/bots/python/tests/test_session.py`（同樣的情境，用閘門讓關線後的送出每次都發生）。
 - 狀態：已強制
-- 相關：`internal/botclient/botclient.go`、`bots/python/memoryrush_bot/session.py`
+- 相關：`games/memory-rush/internal/botclient/botclient.go`、`games/memory-rush/bots/python/memoryrush_bot/session.py`
 
 ### L-008　同一套重試規則寫了兩份，房間那份不認主鍵衝突、還擋住關線
 
 - 日期：2026-12-05　發現於：審查代理（runtime 審查，未 commit 的全量審查）
 - 症狀：落庫佇列滿時，房間在 actor 裡自己重試同步寫入最多 3 次、每次等 5 秒，期間不關線，重連的玩家拿到結算中的快照卻沒有結算；主鍵衝突（其實已寫入）也照樣重試；全部失敗不計 `mr_persist_failed_total`。
 - 根因：重試規則（退避、主鍵衝突視為完成、最後失敗計數）原本只寫在落庫器的非同步路徑，同步路徑由房間另寫一份；兩份各自演化，第二份漏掉了第一份的語意，又把「等資料庫」放到「關線」之前。凡是「同一個規則在兩處各寫一份」都屬於這一類。
-- 為什麼沒有更早被抓到：落庫器的測試只走非同步路徑；`internal/room` 沒有任何單元測試，佇列滿的分支從沒被執行過。
+- 為什麼沒有更早被抓到：落庫器的測試只走非同步路徑；`games/memory-rush/internal/room` 沒有任何單元測試，佇列滿的分支從沒被執行過。
 - 修正：規則收成 `store.Writer.persist` 一處，非同步與同步共用，並加上每次嘗試的等待上限；房間先關線，再把局終結果交給落庫器一次。
-- 強制手段：`internal/store/writer_test.go:TestSaveNowSharesRetryPolicy`（同步路徑的主鍵衝突、退避、失敗計數）與 `TestWriterAttemptTimeout`（資料庫卡住時每次嘗試會放棄）；`internal/room/finish_test.go:TestFinishClosesBeforeSyncPersist`（同步寫入時房間已關線、只交一次、不帶重播）。四者在實作前都失敗過。
+- 強制手段：`games/memory-rush/internal/store/writer_test.go:TestSaveNowSharesRetryPolicy`（同步路徑的主鍵衝突、退避、失敗計數）與 `TestWriterAttemptTimeout`（資料庫卡住時每次嘗試會放棄）；`games/memory-rush/internal/room/finish_test.go:TestFinishClosesBeforeSyncPersist`（同步寫入時房間已關線、只交一次、不帶重播）。四者在實作前都失敗過。
 - 狀態：已強制
-- 相關：backend.md §4、`internal/room/room.go` `finish`
+- 相關：backend.md §4、`games/memory-rush/internal/room/room.go` `finish`
 
 ### L-009　規格寫「總期限」，實作讓每一步各自計時，加起來超過總期限
 
@@ -141,7 +141,7 @@ flowchart LR
 - 根因：每一步各自 `context.WithTimeout(背景, 自己的上限)`，沒有一個貫穿全程的期限往下傳。凡是「總預算拆給多個步驟」的情況，各步驟都應從同一個 ctx 衍生、只能縮短不能另起。
 - 為什麼沒有更早被抓到：唯一的關機測試走「房間很快打完、資料庫正常」的路，各步驟都遠低於上限。
 - 修正：`Serve` 建一個總期限 ctx 傳給 `Shutdown` 與 HTTP 關閉；等房間的期限是「總期限 − 10 秒」；排空落庫從總期限衍生；逾時記錄 `unpersisted`。落庫器 `Close` 之後的 `Enqueue` 改回 false（關機逾時時可能還有房間沒停），不再 panic。
-- 強制手段：`internal/app/shutdown_integration_test.go:TestShutdownStaysWithinTotalDeadline`（資料庫卡住、局快打完時關機，耗時不得超過總期限）與 `TestShutdownLogsUnpersistedMatches`；`internal/store/writer_test.go:TestWriterEnqueueAfterClose`。前兩者實作前失敗（31 秒、沒有欄位），第三者以突變確認會失敗。
+- 強制手段：`games/memory-rush/internal/app/shutdown_integration_test.go:TestShutdownStaysWithinTotalDeadline`（資料庫卡住、局快打完時關機，耗時不得超過總期限）與 `TestShutdownLogsUnpersistedMatches`；`games/memory-rush/internal/store/writer_test.go:TestWriterEnqueueAfterClose`。前兩者實作前失敗（31 秒、沒有欄位），第三者以突變確認會失敗。
 - 狀態：已強制
 - 相關：backend.md §8
 
@@ -152,14 +152,14 @@ flowchart LR
 - 根因：配對只檢查「排隊中」有沒有同一位玩家，不檢查他是否已經坐在進行中的房間；房間開局也不要求任何真人真的連上。凡是「一個請求就配置一份長時間資源」的入口，都要回答「同一個身分最多能同時佔幾份、不用就何時收回」。
 - 為什麼沒有更早被抓到：L3 測試的玩家都照正常流程配對一次、連上、打完；沒有測試重複配對或配對後不連線。
 - 修正：已入座的玩家再配對回原座位（`match.Manager.seated`，以 `Hub.Active` 判斷房間是否還在進行，房間一關線就不算）；WAITING 逾時時若沒有任何真人連上過，房間直接關閉。配對排空另加確認（`Drained`），關機時等房間之前先確定不會再開房。
-- 強制手段：`internal/match/match_test.go:TestRejoinWhileSeatedReturnsSameSeat`、`TestNoRoomStartsAfterDrained`；`internal/room/finish_test.go:TestRoomClosesWhenNoHumanConnects`、`TestFinishClosesBeforeSyncPersist`（同步落庫期間已標成結束）；`internal/app/scenarios_integration_test.go:TestRepeatedJoinDoesNotOpenRooms`。前四者實作前失敗過（配對兩條各 30/30）。
+- 強制手段：`games/memory-rush/internal/match/match_test.go:TestRejoinWhileSeatedReturnsSameSeat`、`TestNoRoomStartsAfterDrained`；`games/memory-rush/internal/room/finish_test.go:TestRoomClosesWhenNoHumanConnects`、`TestFinishClosesBeforeSyncPersist`（同步落庫期間已標成結束）；`games/memory-rush/internal/app/scenarios_integration_test.go:TestRepeatedJoinDoesNotOpenRooms`。前四者實作前失敗過（配對兩條各 30/30）。
 - 狀態：部分強制（同一個 IP 可以每分鐘換 10 個訪客帳號，各佔一間有人連線的房；按 IP 限制同時房數列在 roadmap「之後」）
 - 相關：protocol §4、game-rules §2
 
 ### L-011　驗證對照表寫了測試名，測試本身卻不存在
 
 - 日期：2026-12-05　發現於：審查代理（sim 核心審查）
-- 症狀：verification.md 的 L1 表列出 `TestRTPExhaustive`、`TestRTPConvergence`、`FuzzDecodeClientMessage`，`combat.go` 的註解也引用前者，但三支都不存在；`internal/sim/combat` 沒有任何測試，命中判定只被「有命中、有擊殺」的寬鬆斷言碰到。把某種目標的擊殺門檻（Go 與 TS 一起）改掉，沒有任何測試會失敗；CI 的 fuzz 步驟也指向不存在的目標。
+- 症狀：verification.md 的 L1 表列出 `TestRTPExhaustive`、`TestRTPConvergence`、`FuzzDecodeClientMessage`，`combat.go` 的註解也引用前者，但三支都不存在；`games/memory-rush/internal/sim/combat` 沒有任何測試，命中判定只被「有命中、有擊殺」的寬鬆斷言碰到。把某種目標的擊殺門檻（Go 與 TS 一起）改掉，沒有任何測試會失敗；CI 的 fuzz 步驟也指向不存在的目標。
 - 根因：對照表先於實作寫好，之後沒有任何機制回頭核對「表上的名字是否存在」；文件宣稱的防線和實際的防線走兩條路。
 - 為什麼沒有更早被抓到：`check-lessons.sh` 只核對 lessons 的強制手段，沒有涵蓋 verification.md 與規格裡的測試名。
 - 修正：補上三支測試，以及命中判定的規格測試（`TestSweep`、`TestCrossing`、`TestPiecesFoldAtWalls`、`TestHitPicksEarliestIntersection`、`TestHitTieGoesToSmallerTargetID`、`TestBulletsSettleInIDOrder`）；結算收成 `combat.Settle` 一處，模擬與窮舉測試共用；解碼收成 `room.decodeClient` 一處。新增 `scripts/check-doc-tests.sh`，文件提到的 Go 測試名都必須存在。
@@ -175,7 +175,7 @@ flowchart LR
 - 為什麼沒有更早被抓到：L3 全在 synctest 的假時鐘裡跑，時間只在所有 goroutine 都阻塞時前進，ticker 永遠不會丟格；壓測的延遲數字沒有和 tick 耗時對照過。
 - 修正：每次喚醒依牆上時間補跑到期的 tick（一次最多 10 個）；用醒來的實際時刻；延遲指標每跑一個 tick 記一筆。
 - 第一版修正仍留著兩條時間（同日獨立審查發現）：喚醒來自固定節拍的 ticker，排程起點卻是「開局那次醒來的時刻」。開局那次晚了 25–50 ms 時，之後每個 tick 都要等下一個節拍才到期，整局固定晚一截，延遲指標被墊高最多約 25 ms；當時用「半個 tick 內也算到期」的容許量遮掩，晚 25 ms 附近反而變成 1、0、2 個交替。WAITING 與 COUNTDOWN 也還在數喚醒次數。終局：房間只有一條時間軸——WAITING、COUNTDOWN 的截止時刻與 `t0 + n × 50 ms`——下一次喚醒由它算出（`nextWake`），用單次計時器設在那個時刻；計時器不會早醒，容許量一併拿掉。通則補一句：排程與喚醒必須出自同一條時間，不能各有起點。
-- 強制手段：`internal/room/catchup_test.go:TestRoomCatchesUpMissedTicks`（實作前失敗：卡住後 400 ms 醒來只到 tick 3；拿掉一次 10 個的上限以突變確認會失敗）；`internal/room/timeline_test.go:TestRoomTicksStayOnScheduleAfterLateStart`（開局晚 30 ms，之後 20 個 tick 延遲都要是 0；ticker 版本只跑到 tick 19、延遲總和 0.38 秒）；`internal/room/timeline_test.go:TestRoomPhaseDeadlinesFollowWallClock`（倒數與等真人期間卡住，仍在 3 秒、5 秒整結束；ticker 版本 3 秒時還沒開局、7.95 秒才關房）。
+- 強制手段：`games/memory-rush/internal/room/catchup_test.go:TestRoomCatchesUpMissedTicks`（實作前失敗：卡住後 400 ms 醒來只到 tick 3；拿掉一次 10 個的上限以突變確認會失敗）；`games/memory-rush/internal/room/timeline_test.go:TestRoomTicksStayOnScheduleAfterLateStart`（開局晚 30 ms，之後 20 個 tick 延遲都要是 0；ticker 版本只跑到 tick 19、延遲總和 0.38 秒）；`games/memory-rush/internal/room/timeline_test.go:TestRoomPhaseDeadlinesFollowWallClock`（倒數與等真人期間卡住，仍在 3 秒、5 秒整結束；ticker 版本 3 秒時還沒開局、7.95 秒才關房）。
 - 狀態：已強制
 - 相關：netcode §2、backend.md §7 指標表
 
@@ -185,7 +185,7 @@ flowchart LR
 - 症狀：`golangci-lint run` 對 41 個檔案報「File is not properly formatted (gofumpt)」，指在匯入區；`golangci-lint fmt --diff` 卻說沒有差異，`--fix` 之後檔案也不變。CI 的 L0 會因此紅。
 - 根因：gofumpt 判斷標準函式庫的方法是「第一段路徑沒有點」，本專案的模組路徑 `memoryrush` 剛好也沒有點；`fmt` 指令會告訴它模組路徑，`run` 不會。於是 lint 模式的 gofumpt 要把 `memoryrush/…` 併進 std 那一組，gci 的 `localmodule` 分組又把它排回去：兩個格式器各自檢查時互相打架，依序套用時又互相抵銷，所以只有 `run` 看得到。
 - 為什麼沒有更早被抓到：三角表檔還沒產生，任何一個套件型別檢查失敗時 golangci-lint 只回報那一筆，其他問題全被蓋掉；落庫套件不依賴三角表，單獨跑才現形。
-- 修正：`.golangci.yml` 的 gofumpt 指定 `module-path: memoryrush`（`golangci-lint config verify` 通過；副本裡單獨跑落庫套件由 4 筆變 0 筆）。
+- 修正：`.golangci.yml` 的 gofumpt 指定 `module-path: memoryrush`（`golangci-lint config verify` 通過；副本裡單獨跑落庫套件由 4 筆變 0 筆）。2026-12-07 模組改名為 `github.com/MiskaWu/realtime-arcade`（有網域，原本的根因不再成立），`module-path` 跟著改成新名字繼續明寫。
 - 強制手段：`.golangci.yml`（`make lint-go`、CI `l0-static` 的 golangci-lint 本身）。
 - 狀態：已強制
 - 相關：static-analysis.md §2
@@ -208,7 +208,7 @@ flowchart LR
 - 根因：壓測端的「錯誤」混了兩種東西：協定本來就允許重試的暫時錯誤，和重試也救不回來的失敗。L-006 為了不讓失敗被藏起來，把所有登入失敗都算進停止條件，卻沒有照協定（protocol.md §6）區分哪些失敗該重試。
 - 為什麼沒有更早被抓到：之前每階只加 25 房，100 次登入在檢查點之外就做完了；登入失敗的測試只用限流（429）情境。
 - 修正：登入照 protocol.md §6 重試，每階記 `login_retries`：500 只重試一次；503 照 Retry-After 等完再試，最多 4 次；429 刻意不重試、算錯誤（壓測設定錯了才會碰到）。第一版寫成「5xx 一律退避重試 4 次」、註解說「像真人用戶端一樣」，同日審查指出前端的登入根本不重試、協定也不是這樣寫；重試規則要從協定推，不從「感覺合理」推。README 指標表的房數一列同時列出登入重試次數，靠重試才合格的一階看得出來。
-- 強制手段：`internal/loadtest/run_test.go:TestLoginRetriesServerErrors`（實作前失敗：500 時只請求 1 次、沒有重試；照協定改寫後，舊版在「兩次 500」與「照 Retry-After 等」兩格失敗）；L-006 的 `TestRunCountsLoginFailures` 照舊通過，限流仍算錯誤。
+- 強制手段：`games/memory-rush/internal/loadtest/run_test.go:TestLoginRetriesServerErrors`（實作前失敗：500 時只請求 1 次、沒有重試；照協定改寫後，舊版在「兩次 500」與「照 Retry-After 等」兩格失敗）；L-006 的 `TestRunCountsLoginFailures` 照舊通過，限流仍算錯誤。
 - 狀態：已強制
 - 相關：verification.md §L5、L-006
 
@@ -219,9 +219,9 @@ flowchart LR
 - 根因：bot 的讀取協程有兩條退出路徑：讀取失敗時先回報原因再退出；被取消時若正卡在「把訊息交給主迴圈」，就直接退出、不回報。主迴圈看到佇列關了就去讀原因，於是永遠等。凡是「關閉通道 + 另一個通道送原因」的寫法，原因的回報都要放在唯一的退出點（defer），不能散在各條路徑上。
 - 為什麼沒有更早被抓到：卡住要同時滿足「主迴圈正在處理訊息、佇列已滿 64 則、此刻被取消」；之前的壓測每階 25 房，時間到時很少有 bot 剛好落在這個窗口，或卡住了但數量少、沒人發現程式結束得慢。
 - 修正：讀取協程改成單一退出點，在 defer 裡先回報原因、再關佇列；被取消時回報 `ctx.Err()`。
-- 強制手段：`internal/botclient/botclient_test.go:TestPlayOnReturnsWhenCanceledMidDelivery`（實作前失敗：取消後 5 秒沒回來）。
+- 強制手段：`games/memory-rush/internal/botclient/botclient_test.go:TestPlayOnReturnsWhenCanceledMidDelivery`（實作前失敗：取消後 5 秒沒回來）。
 - 狀態：已強制
-- 相關：L-007、`internal/botclient/botclient.go` `PlayOn`
+- 相關：L-007、`games/memory-rush/internal/botclient/botclient.go` `PlayOn`
 
 ### L-017　註解宣稱「結構上做不到」，實際只擋了一半，也沒有測試釘住
 
@@ -230,8 +230,8 @@ flowchart LR
 - 根因：`os.DirFS` 只讓名稱含「..」的路徑無效，不管符號連結；ServeMux 依原始路徑比對，編碼過的斜線讓 `/v1%2f…` 不進 `/v1/` 的路由。兩處都是把「我以為的性質」寫進註解，卻沒有一條測試去試著打破它。凡是宣稱「結構上不可能」的安全性質，都要有一條測試從攻擊者的角度試一次。
 - 為什麼沒有更早被抓到：`TestStaticAndUnknownPaths` 只試了 `..` 與一般路徑，沒有符號連結、沒有編碼過的斜線；lint（gosec）的提示被當成「改用 fs.FS 就好」處理掉。
 - 修正：啟動時以 `os.OpenRoot` 開前端目錄（開不了就啟動失敗），HTTP 層只拿到這個受限的 `fs.FS`；退回首頁前用解碼後的路徑再擋一次 `/v1/`。
-- 強制手段：`internal/api/api_test.go:TestStaticAndUnknownPaths`（實作前失敗：兩個符號連結回 200 和外部內容、編碼過斜線的 v1 路徑回首頁）；`internal/app/webdir_integration_test.go:TestServedWebDirBlocksSymlinkEscape`（經正式組裝流程打符號連結；第二輪審查發現原本只有 api 套件自己開目錄的測試，把 New 改回 os.DirFS 所有測試照過，補上後以同一個突變確認會失敗）；`internal/app/webdir_integration_test.go:TestNewFailsWhenWebDirMissing`（以突變確認：不檢查目錄時會失敗）。
+- 強制手段：`games/memory-rush/internal/api/api_test.go:TestStaticAndUnknownPaths`（實作前失敗：兩個符號連結回 200 和外部內容、編碼過斜線的 v1 路徑回首頁）；`games/memory-rush/internal/app/webdir_integration_test.go:TestServedWebDirBlocksSymlinkEscape`（經正式組裝流程打符號連結；第二輪審查發現原本只有 api 套件自己開目錄的測試，把 New 改回 os.DirFS 所有測試照過，補上後以同一個突變確認會失敗）；`games/memory-rush/internal/app/webdir_integration_test.go:TestNewFailsWhenWebDirMissing`（以突變確認：不檢查目錄時會失敗）。
 - 狀態：已強制
-- 相關：backend.md §7、`internal/api/http.go` `staticHandler`
+- 相關：backend.md §7、`games/memory-rush/internal/api/http.go` `staticHandler`
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->

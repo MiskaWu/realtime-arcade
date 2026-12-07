@@ -1,5 +1,5 @@
-// 共用列舉與型別。規則數值的唯一來源是 docs/spec/game-rules.md；
-// 版本規則見 docs/spec/protocol.md §2（v1 內只允許向後相容變更）。
+// 共用列舉與型別。規則數值的唯一來源是 games/memory-rush/docs/spec/game-rules.md；
+// 版本規則見 games/memory-rush/docs/spec/protocol.md §2（v1 內只允許向後相容變更）。
 syntax = "proto3";
 
 package memoryrush.v1;
@@ -19,7 +19,7 @@ enum TargetKind {
   TARGET_KIND_GPU_BOSS = 5;
 }
 
-// 房間階段，對應 docs/spec/game-rules.md §2 狀態機。
+// 房間階段，對應 games/memory-rush/docs/spec/game-rules.md §2 狀態機。
 enum RoomPhase {
   ROOM_PHASE_UNSPECIFIED = 0;
   ROOM_PHASE_WAITING = 1;
@@ -41,7 +41,7 @@ enum RejectReason {
   REJECT_REASON_STALE_SEQ = 6;
 }
 
-// 應用層錯誤碼；HTTP 與 WS 共用。對照表見 docs/spec/protocol.md §6。
+// 應用層錯誤碼；HTTP 與 WS 共用。對照表見 games/memory-rush/docs/spec/protocol.md §6。
 enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_UNAUTHENTICATED = 1;

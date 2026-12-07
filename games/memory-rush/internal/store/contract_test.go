@@ -1,0 +1,12 @@
+package store_test
+
+import (
+	"testing"
+
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store/storetest"
+)
+
+func TestMemoryContract(t *testing.T) {
+	storetest.RunContract(t, func(*testing.T) storetest.Store { return store.NewMemory() })
+}

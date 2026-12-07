@@ -50,7 +50,7 @@ linters:
         sim-pure:
           list-mode: strict
           files:
-            - "**/internal/sim/**/*.go"
+            - "**/games/memory-rush/internal/sim/**/*.go"
             - "!$test"
           allow:
             - crypto/sha256
@@ -63,13 +63,13 @@ linters:
             - embed
             - encoding/json
             - hash/fnv
-            - memoryrush/internal/sim
-            - memoryrush/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared # 只有 go:embed 的路徑檔
         sim-pure-test:
           # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）。
           list-mode: strict
           files:
-            - "**/internal/sim/**/*_test.go"
+            - "**/games/memory-rush/internal/sim/**/*_test.go"
           allow:
             - crypto/sha256
             - encoding/binary
@@ -87,88 +87,109 @@ linters:
             - math
             - encoding/hex
             - path/filepath
-            - memoryrush/internal/sim
-            - memoryrush/shared
+            - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared
         ledger-no-market:
           files:
-            - "**/internal/sim/ledger/**/*.go"
-            - "**/internal/sim/combat/**/*.go"
+            - "**/games/memory-rush/internal/sim/ledger/**/*.go"
+            - "**/games/memory-rush/internal/sim/combat/**/*.go"
           deny:
-            - pkg: memoryrush/internal/sim/market
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market
               desc: "行情不得影響籌碼帳本（game-rules 定理 4）"
         botai-public-only:
           files:
-            - "**/internal/botai/**/*.go"
+            - "**/games/memory-rush/internal/botai/**/*.go"
           deny:
-            - pkg: memoryrush/internal/sim/ledger
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/combat
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/combat
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/market
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/spawn
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/prf
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/rules
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/geom
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim$
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim$
               desc: "bot 只能看公開視圖（sim/view）"
         room-no-store:
           files:
-            - "**/internal/room/**/*.go"
+            - "**/games/memory-rush/internal/room/**/*.go"
           deny:
-            - pkg: memoryrush/internal/store
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
               desc: "落庫透過注入的介面"
-            - pkg: memoryrush/internal/api
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
               desc: "room 不依賴 api"
         api-no-sim:
           files:
-            - "**/internal/api/**/*.go"
+            - "**/games/memory-rush/internal/api/**/*.go"
           deny:
-            - pkg: memoryrush/internal/sim
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
               desc: "api 只能透過 room/match"
         match-no-store:
           files:
-            - "**/internal/match/**/*.go"
+            - "**/games/memory-rush/internal/match/**/*.go"
           deny:
-            - pkg: memoryrush/internal/store
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
               desc: "match 不碰持久層（backend.md §1）"
-            - pkg: memoryrush/internal/api
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
               desc: "match 不依賴 api"
         client-public-only:
           # 無頭用戶端與壓測只能看伺服器送出的公開資訊，跟瀏覽器一樣。
           files:
-            - "**/internal/botclient/**/*.go"
-            - "**/internal/loadtest/**/*.go"
-            - "**/cmd/bot/**/*.go"
+            - "**/games/memory-rush/internal/botclient/**/*.go"
+            - "**/games/memory-rush/internal/loadtest/**/*.go"
+            - "**/games/memory-rush/cmd/bot/**/*.go"
           deny:
-            - pkg: memoryrush/internal/room
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
               desc: "用戶端只走 WebSocket"
-            - pkg: memoryrush/internal/store
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
               desc: "用戶端只走 HTTPS"
-            - pkg: memoryrush/internal/sim$
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim$
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/ledger
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/combat
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/combat
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/spawn
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/market
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: memoryrush/internal/sim/prf
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf
               desc: "用戶端只能看公開視圖（sim/view）"
         store-leaf:
           files:
-            - "**/internal/store/**/*.go"
+            - "**/games/memory-rush/internal/store/**/*.go"
           deny:
-            - pkg: memoryrush/internal/room
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
               desc: "store 是葉節點"
-            - pkg: memoryrush/internal/sim
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
               desc: "store 是葉節點"
+        platform-no-games:
+          # 憲法第 13 條：平台不依賴任何遊戲。遊戲之間的隔離靠 Go 的 internal 規則與下方 games-isolation（ADR-0001）。
+          files:
+            - "**/platform/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games
+              desc: "平台不得依賴遊戲（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+              desc: "平台不得依賴遊戲協定"
+        games-isolation:
+          # 憲法第 13 條：遊戲之間互不依賴。internal/ 擋不到的兩處（internal/ 外的 games/memory-rush/shared 與
+          # 根目錄的協定產生碼）只准本遊戲 import（ADR-0001）。新增遊戲時照樣補一條。
+          files:
+            - $all
+            - "!**/games/memory-rush/**"
+            - "!**/gen/go/memoryrush/**"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush
+              desc: "只有搶記憶體自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+              desc: "只有搶記憶體自己能 import 它的協定產生碼（憲法第 13 條）"
         global:
           files:
             - $all
@@ -222,7 +243,7 @@ linters:
   exclusions:
     generated: strict
     paths:
-      - gen/
+      - (^|/)gen/
     rules:
       - path: _test\.go
         linters:
@@ -240,9 +261,8 @@ formatters:
     - gci
   settings:
     gofumpt:
-      # 模組路徑沒有網域（memoryrush/…）：不指定的話，lint 模式的 gofumpt 把本模組的套件當成標準函式庫，
-      # 要求併進 std 那一組，與 gci 的 localmodule 分組互相打架（`fmt` 會過、`run` 會報，lessons L-013）。
-      module-path: memoryrush
+      # 明寫模組路徑，lint（run）與 fmt 兩種模式對「哪些是本模組」的判斷才一致（lessons L-013）。
+      module-path: github.com/MiskaWu/realtime-arcade
       extra:
         group-params: true
         clothe-returns: true
@@ -253,7 +273,7 @@ formatters:
         - localmodule
   exclusions:
     paths:
-      - gen/
+      - (^|/)gen/
 
 issues:
   max-issues-per-linter: 0

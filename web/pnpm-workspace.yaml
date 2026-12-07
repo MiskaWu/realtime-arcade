@@ -1,6 +1,0 @@
-minimumReleaseAgeExclude:
-  - globster@1.0.1
-  - knip@6.51.1
-permissions:
-  pixi.js:
-    skills: false

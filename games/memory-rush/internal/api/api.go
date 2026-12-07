@@ -1,0 +1,405 @@
+// Package api 是 HTTPS 路由（protocol.md §4）：訪客登入、配對、排行榜、重播、健康檢查與靜態檔。
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+)
+
+// 參數。
+const (
+	JoinTimeout       = 5 * time.Second // 長輪詢的伺服器端上限
+	LeaderboardTTL    = 5 * time.Second
+	LeaderboardLimit  = 20
+	LeaderboardMax    = 100
+	MaxNameRunes      = 16
+	maxBodyBytes      = 4 << 10
+	bodyReadTimeout   = 5 * time.Second // 讀請求本文的期限（公開埠不設 ReadTimeout，見 decode）
+	busyRetryAfterSec = 2
+)
+
+// Matcher 是配對器（match.Manager）。
+type Matcher interface {
+	Join(ctx context.Context, p match.Player) (match.Ticket, error)
+}
+
+// Store 是 api 用到的持久層方法。
+type Store interface {
+	CreatePlayer(ctx context.Context, p store.Player) error
+	DailyLeaderboard(ctx context.Context, day string, limit int) ([]store.LeaderRow, error)
+	GetReplay(ctx context.Context, matchID string) (store.Replay, error)
+	Ping(ctx context.Context) error
+}
+
+// HashLookup 查某房某 tick 的狀態雜湊（只在測試模式掛上 /debug/hash）。
+type HashLookup func(ctx context.Context, roomID string, tick uint32) (uint64, bool)
+
+// Config 是 api 的依賴。
+type Config struct {
+	Signer   *token.Signer
+	Matcher  Matcher
+	Store    Store
+	WS       http.Handler // GET /v1/ws（room.Hub）
+	Hash     HashLookup   // nil 表示不掛 /debug/hash
+	Web      fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
+	Clock    clock.Clock
+	Logger   *slog.Logger
+	GuestCap int // 每 IP 每分鐘的訪客登入次數（預設 10）
+}
+
+// Server 是 HTTP 處理器。
+type Server struct {
+	cfg      Config
+	guests   *limiter
+	draining atomic.Bool
+
+	lbMu    sync.Mutex
+	lbCache map[string]lbEntry
+}
+
+type lbEntry struct {
+	at   time.Time
+	resp *pb.GetDailyLeaderboardResponse
+}
+
+// New 建立處理器。
+func New(cfg Config) *Server {
+	if cfg.GuestCap == 0 {
+		cfg.GuestCap = 10
+	}
+	return &Server{cfg: cfg, guests: newLimiter(cfg.GuestCap, time.Minute), lbCache: map[string]lbEntry{}}
+}
+
+// Drain 讓 /readyz 回 503（backend.md §8 第 1 步）。
+func (s *Server) Drain() { s.draining.Store(true) }
+
+// Handler 回傳路由。
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/auth/guest", s.guestLogin)
+	mux.HandleFunc("POST /v1/match/join", s.joinMatch)
+	mux.HandleFunc("GET /v1/leaderboard/daily", s.leaderboard)
+	mux.HandleFunc("GET /v1/replays/{match_id}", s.getReplay)
+	if s.cfg.WS != nil {
+		mux.Handle("GET /v1/ws", s.cfg.WS)
+	}
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeText(w, http.StatusOK, "ok") })
+	mux.HandleFunc("GET /readyz", s.readyz)
+	if s.cfg.Hash != nil {
+		mux.HandleFunc("GET /debug/hash", s.debugHash)
+	}
+	apiNotFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND) })
+	mux.Handle("/v1/", apiNotFound)
+	mux.Handle("/", staticHandler(s.cfg.Web, apiNotFound))
+	return securityHeaders(mux)
+}
+
+func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.guests.allow(clientIP(r), s.cfg.Clock.Now()) {
+		w.Header().Set("Retry-After", "60")
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_RATE_LIMITED)
+		return
+	}
+	var req pb.GuestLoginRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	name := cleanName(req.GetDisplayName())
+	if name == "" {
+		name = fmt.Sprintf("Guest-%04d", ids.Uint64()%10000)
+	}
+	p := store.Player{ID: ids.UUID(), Name: name}
+	if err := s.cfg.Store.CreatePlayer(r.Context(), p); err != nil {
+		s.internal(w, r, "建立玩家失敗", err)
+		return
+	}
+	now := s.cfg.Clock.Now()
+	tok, err := s.cfg.Signer.Sign(token.Claims{Kind: token.KindAccess, Sub: p.ID, Name: name}, now, token.AccessTTL)
+	if err != nil {
+		s.internal(w, r, "簽發 access token 失敗", err)
+		return
+	}
+	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
+		PlayerId: p.ID, DisplayName: name, AccessToken: tok, ExpiresAt: now.Add(token.AccessTTL).Unix(),
+	})
+}
+
+// cleanName 去掉控制字元與前後空白，截到 16 個字元（proto 註解：伺服器會過濾）。
+func cleanName(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "")
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > MaxNameRunes {
+		s = strings.TrimSpace(string([]rune(s)[:MaxNameRunes]))
+	}
+	return s
+}
+
+func (s *Server) joinMatch(w http.ResponseWriter, r *http.Request) {
+	claims, ok := s.bearer(w, r)
+	if !ok {
+		return
+	}
+	var req pb.JoinMatchRequest
+	if !s.decode(w, r, &req) {
+		return
+	}
+	if req.GetProtocolVersion() != replay.ProtocolVersion {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), JoinTimeout)
+	defer cancel()
+	t, err := s.cfg.Matcher.Join(ctx, match.Player{ID: claims.Sub, Name: claims.Name})
+	switch {
+	case err == nil:
+	case errors.Is(err, match.ErrBusy), errors.Is(err, context.DeadlineExceeded):
+		w.Header().Set("Retry-After", strconv.Itoa(busyRetryAfterSec))
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_SERVER_BUSY)
+		return
+	case errors.Is(err, match.ErrShuttingDown):
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN)
+		return
+	case errors.Is(err, match.ErrSuperseded):
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_REPLACED)
+		return
+	case r.Context().Err() != nil:
+		return // 用戶端已離開
+	default:
+		s.internal(w, r, "配對失敗", err)
+		return
+	}
+	tok, err := s.cfg.Signer.Sign(token.Claims{
+		Kind: token.KindRoom, Sub: claims.Sub, Room: t.RoomID, Match: t.MatchID, Seat: uint32(t.Seat),
+	}, s.cfg.Clock.Now(), token.RoomTTL)
+	if err != nil {
+		s.internal(w, r, "簽發 room token 失敗", err)
+		return
+	}
+	s.write(w, r, http.StatusOK, &pb.JoinMatchResponse{
+		RoomId: t.RoomID, MatchId: t.MatchID, Seat: uint32(t.Seat), WsUrl: "/v1/ws", RoomToken: tok,
+	})
+}
+
+func (s *Server) leaderboard(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	now := s.cfg.Clock.Now()
+	day := q.Get("day")
+	if day == "" {
+		day = store.Day(now)
+	} else if _, err := time.Parse(time.DateOnly, day); err != nil {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT)
+		return
+	}
+	limit := LeaderboardLimit
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > LeaderboardMax {
+			s.fail(w, r, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT)
+			return
+		}
+		limit = n
+	}
+	key := day + "/" + strconv.Itoa(limit)
+	s.lbMu.Lock()
+	e, ok := s.lbCache[key]
+	s.lbMu.Unlock()
+	if !ok || now.Sub(e.at) >= LeaderboardTTL {
+		rows, err := s.cfg.Store.DailyLeaderboard(r.Context(), day, limit)
+		if err != nil {
+			s.internal(w, r, "查排行榜失敗", err)
+			return
+		}
+		resp := &pb.GetDailyLeaderboardResponse{Day: day, Entries: make([]*pb.LeaderboardEntry, len(rows))}
+		for i, row := range rows {
+			resp.Entries[i] = &pb.LeaderboardEntry{
+				Rank: uint32(i + 1), PlayerId: row.PlayerID, DisplayName: row.Name, // 最多 100 列
+				BestScore: row.BestScore, MatchesPlayed: row.MatchesPlayed,
+			}
+		}
+		e = lbEntry{at: now, resp: resp}
+		s.lbMu.Lock()
+		if len(s.lbCache) > 256 {
+			clear(s.lbCache)
+		}
+		s.lbCache[key] = e
+		s.lbMu.Unlock()
+	}
+	w.Header().Set("Cache-Control", "public, max-age=5")
+	s.write(w, r, http.StatusOK, e.resp)
+}
+
+func (s *Server) getReplay(w http.ResponseWriter, r *http.Request) {
+	rec, err := s.cfg.Store.GetReplay(r.Context(), r.PathValue("match_id"))
+	if errors.Is(err, store.ErrNotFound) {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND)
+		return
+	}
+	if err != nil {
+		s.internal(w, r, "讀重播失敗", err)
+		return
+	}
+	resp := &pb.GetReplayResponse{Replay: &pb.ReplayLog{}, Result: &pb.RoundResult{}}
+	if err := proto.Unmarshal(rec.Log, resp.GetReplay()); err != nil {
+		s.internal(w, r, "解碼重播失敗", err)
+		return
+	}
+	if err := proto.Unmarshal(rec.Result, resp.GetResult()); err != nil {
+		s.internal(w, r, "解碼局終結果失敗", err)
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+	s.write(w, r, http.StatusOK, resp)
+}
+
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	if s.draining.Load() {
+		writeText(w, http.StatusServiceUnavailable, "draining")
+		return
+	}
+	if err := s.cfg.Store.Ping(r.Context()); err != nil {
+		writeText(w, http.StatusServiceUnavailable, "store unavailable")
+		return
+	}
+	writeText(w, http.StatusOK, "ready")
+}
+
+// debugHash 回 16 個十六進位字元；查不到回 404（frontend.md：e2e 比對雜湊用）。
+func (s *Server) debugHash(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tick, err := strconv.ParseUint(q.Get("tick"), 10, 32)
+	if err != nil {
+		writeText(w, http.StatusBadRequest, "bad tick")
+		return
+	}
+	h, ok := s.cfg.Hash(r.Context(), q.Get("room"), uint32(tick))
+	if !ok {
+		writeText(w, http.StatusNotFound, "not found")
+		return
+	}
+	writeText(w, http.StatusOK, fmt.Sprintf("%016x", h))
+}
+
+// bearer 驗 access_token。
+func (s *Server) bearer(w http.ResponseWriter, r *http.Request) (token.Claims, bool) {
+	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)
+		return token.Claims{}, false
+	}
+	c, err := s.cfg.Signer.Verify(strings.TrimSpace(raw), token.KindAccess, s.cfg.Clock.Now())
+	if err != nil {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)
+		return token.Claims{}, false
+	}
+	return c, true
+}
+
+// --- 編解碼與錯誤 ---
+
+func wantsJSON(h string) bool { return strings.Contains(h, "application/json") }
+
+func (s *Server) decode(w http.ResponseWriter, r *http.Request, m proto.Message) bool {
+	// 公開埠不設 http.Server.ReadTimeout（會連升級後的 WebSocket 一起切掉），慢慢送本文的連線在這裡斷。
+	// 不支援的 ResponseWriter（單元測試的 recorder）回錯誤，照常讀。
+	_ = http.NewResponseController(w).SetReadDeadline(s.cfg.Clock.Now().Add(bodyReadTimeout))
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err == nil {
+		if wantsJSON(r.Header.Get("Content-Type")) {
+			err = protojson.Unmarshal(b, m)
+		} else {
+			err = proto.Unmarshal(b, m)
+		}
+	}
+	if err != nil {
+		s.fail(w, r, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT)
+		return false
+	}
+	return true
+}
+
+func (s *Server) write(w http.ResponseWriter, r *http.Request, status int, m proto.Message) {
+	var (
+		b   []byte
+		err error
+	)
+	if wantsJSON(r.Header.Get("Accept")) {
+		w.Header().Set("Content-Type", "application/json")
+		b, err = protojson.Marshal(m)
+	} else {
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		b, err = proto.Marshal(m)
+	}
+	if err != nil {
+		s.cfg.Logger.ErrorContext(r.Context(), "編碼回應失敗", "err", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+}
+
+// httpStatus 是 protocol.md §6 的對照表。
+var httpStatus = map[pb.ErrorCode]int{
+	pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED:     http.StatusUnauthorized,
+	pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT:    http.StatusBadRequest,
+	pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION: http.StatusUpgradeRequired,
+	pb.ErrorCode_ERROR_CODE_ROOM_NOT_FOUND:      http.StatusNotFound,
+	pb.ErrorCode_ERROR_CODE_ROOM_FULL:           http.StatusConflict,
+	pb.ErrorCode_ERROR_CODE_RATE_LIMITED:        http.StatusTooManyRequests,
+	pb.ErrorCode_ERROR_CODE_SERVER_BUSY:         http.StatusServiceUnavailable,
+	pb.ErrorCode_ERROR_CODE_REPLACED:            http.StatusConflict,
+	pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN:       http.StatusServiceUnavailable,
+	pb.ErrorCode_ERROR_CODE_NOT_FOUND:           http.StatusNotFound,
+	pb.ErrorCode_ERROR_CODE_INTERNAL:            http.StatusInternalServerError,
+}
+
+// fail 寫出 Error 本文；message 只放列舉名稱，不含個資、SQL 或堆疊（protocol.md §6）。
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, code pb.ErrorCode) {
+	status, ok := httpStatus[code]
+	if !ok {
+		status = http.StatusInternalServerError
+	}
+	s.write(w, r, status, &pb.Error{Code: code, Message: code.String()})
+}
+
+func (s *Server) internal(w http.ResponseWriter, r *http.Request, what string, err error) {
+	s.cfg.Logger.ErrorContext(r.Context(), what, "path", r.URL.Path, "err", err)
+	s.fail(w, r, pb.ErrorCode_ERROR_CODE_INTERNAL)
+}
+
+func writeText(w http.ResponseWriter, status int, s string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, s)
+}

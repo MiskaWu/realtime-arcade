@@ -1,4 +1,4 @@
-# buf v2 設定。版本與來源見 docs/references.md；規則說明見 docs/spec/protocol.md §2。
+# buf v2 設定。版本與來源見 docs/references.md；規則說明見 games/memory-rush/docs/spec/protocol.md §2。
 version: v2
 modules:
   - path: proto

@@ -2,7 +2,7 @@
 // 首次載入 = index.html 直接載入的 module script 加上 modulepreload 的分塊；以 gzip -9 計。
 // 用法：pnpm exec node scripts/check-bundle-size.mjs <dist 目錄> [--json]
 //   不帶 --json：超過預算的 110% 就結束碼 1。
-//   帶 --json：只印量測結果（scripts/bench-report.sh 寫進 perf/results 用），不判預算。
+//   帶 --json：只印量測結果（scripts/bench-report.sh 寫進 games/memory-rush/perf/results 用），不判預算。
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';

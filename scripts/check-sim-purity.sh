@@ -3,8 +3,8 @@
 # 非測試檔不得出現浮點型別、go 敘述、select、map（不允許 map 就不可能走訪 map）。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-mapfile -t files < <(find internal/sim -name '*.go' ! -name '*_test.go' | sort)
-((${#files[@]})) || { echo "找不到 internal/sim 的原始碼" >&2; exit 1; }
+mapfile -t files < <(find games/memory-rush/internal/sim -name '*.go' ! -name '*_test.go' | sort)
+((${#files[@]})) || { echo "找不到 games/memory-rush/internal/sim 的原始碼" >&2; exit 1; }
 bad=0
 check() {
   local desc=$1 pattern=$2 hits

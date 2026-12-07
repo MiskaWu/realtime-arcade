@@ -1,6 +1,6 @@
 ---
 name: asset-review
-description: 依 docs/art-direction.md §11 審查 AI 生成的素材。生成或替換素材後使用。
+description: 依 games/memory-rush/docs/art-direction.md §11 審查 AI 生成的素材。生成或替換素材後使用。
 argument-hint: "<檔案或目錄>"
 context: fork
 agent: asset-reviewer
