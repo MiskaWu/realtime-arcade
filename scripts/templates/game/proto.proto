@@ -1,0 +1,7 @@
+// @ID@ 的協定。空骨架的占位訊息；規格 PR 之後由協定線取代（v1 內只允許向後相容變更）。
+syntax = "proto3";
+
+package @PROTO@.v1;
+
+// Ping 是占位訊息，讓空遊戲的協定目錄能通過 buf lint。
+message Ping {}
