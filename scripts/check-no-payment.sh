@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # 憲法第 12 條：不得引入金流、儲值或廣告變現的 SDK。掃所有依賴宣告與鎖檔（含間接依賴），比對已知名單。
 # 名單是絆線，不是完備清單：新增依賴時仍要人看（憲法第 9 條的 references.md 登記）。
-# 用法：check-no-payment.sh [要掃的檔案…]（預設 go.mod、go.sum、tools/go.mod、根目錄與 games/*/web 的 package.json、pnpm-lock.yaml、games/memory-rush/bots/python 的宣告與鎖檔）
+# 用法：check-no-payment.sh [要掃的檔案…]（預設 go.mod、go.sum、tools/go.mod、根目錄的 package.json 與 pnpm-lock.yaml，以及每款遊戲的 web/package.json、bots/python 的宣告與鎖檔）
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 if (($#)); then
   files=("$@")
 else
   files=()
-  for f in go.mod go.sum tools/go.mod games/memory-rush/web/package.json package.json pnpm-lock.yaml games/memory-rush/bots/python/pyproject.toml games/memory-rush/bots/python/uv.lock; do
+  for f in go.mod go.sum tools/go.mod package.json pnpm-lock.yaml games/*/web/package.json games/*/bots/python/pyproject.toml games/*/bots/python/uv.lock; do
     [[ -f $f ]] && files+=("$f")
   done
 fi
