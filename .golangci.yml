@@ -47,9 +47,12 @@ linters:
   settings:
     depguard:
       rules:
-        sim-pure:
+        # 逐款規則（sim 純度、層次、遊戲隔離）由 scripts/gen-golangci.sh 依 games/* 產生；depguard 只能前綴比對，沒辦法用萬用字元。
+        # games:begin（scripts/gen-golangci.sh 產生，不要手改；make new-game 與 make gen-lint 會重產）
+        sim-pure-memory-rush:
           list-mode: strict
           files:
+            - "**/games/memory-rush/internal/sim/*.go"
             - "**/games/memory-rush/internal/sim/**/*.go"
             - "!$test"
           allow:
@@ -65,10 +68,11 @@ linters:
             - hash/fnv
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared # 只有 go:embed 的路徑檔
-        sim-pure-test:
-          # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）。
+        sim-pure-test-memory-rush:
+          # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
           list-mode: strict
           files:
+            - "**/games/memory-rush/internal/sim/*_test.go"
             - "**/games/memory-rush/internal/sim/**/*_test.go"
           allow:
             - crypto/sha256
@@ -87,8 +91,60 @@ linters:
             - math
             - encoding/hex
             - path/filepath
+            - strings
+            - strconv
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared
+        room-no-store-memory-rush:
+          files:
+            - "**/games/memory-rush/internal/room/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
+              desc: "落庫透過注入的介面"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
+              desc: "room 不依賴 api"
+        api-no-sim-memory-rush:
+          files:
+            - "**/games/memory-rush/internal/api/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
+              desc: "api 只能透過 room/match"
+        match-no-store-memory-rush:
+          files:
+            - "**/games/memory-rush/internal/match/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
+              desc: "match 不碰持久層（backend.md §1）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
+              desc: "match 不依賴 api"
+        store-leaf-memory-rush:
+          files:
+            - "**/games/memory-rush/internal/store/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
+              desc: "store 是葉節點"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
+              desc: "store 是葉節點"
+        platform-no-protocol-memory-rush:
+          files:
+            - "**/platform/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+              desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+        games-isolation-memory-rush:
+          # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/memory-rush/shared 與
+          # 協定產生碼 gen/go/memoryrush 只准本遊戲 import（ADR-0001）。
+          files:
+            - $all
+            - "!**/games/memory-rush/**"
+            - "!**/gen/go/memoryrush/**"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush
+              desc: "只有 memory-rush 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+              desc: "只有 memory-rush 自己能 import 它的協定產生碼（憲法第 13 條）"
+        # games:end
+        # 以下是搶記憶體自己的設計規則（子套件層次），不通用。
         ledger-no-market:
           files:
             - "**/games/memory-rush/internal/sim/ledger/**/*.go"
@@ -116,28 +172,6 @@ linters:
               desc: "bot 只能看公開視圖（sim/view）"
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim$
               desc: "bot 只能看公開視圖（sim/view）"
-        room-no-store:
-          files:
-            - "**/games/memory-rush/internal/room/**/*.go"
-          deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
-              desc: "落庫透過注入的介面"
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
-              desc: "room 不依賴 api"
-        api-no-sim:
-          files:
-            - "**/games/memory-rush/internal/api/**/*.go"
-          deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
-              desc: "api 只能透過 room/match"
-        match-no-store:
-          files:
-            - "**/games/memory-rush/internal/match/**/*.go"
-          deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
-              desc: "match 不碰持久層（backend.md §1）"
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api
-              desc: "match 不依賴 api"
         client-public-only:
           # 無頭用戶端與壓測只能看伺服器送出的公開資訊，跟瀏覽器一樣。
           files:
@@ -161,35 +195,13 @@ linters:
               desc: "用戶端只能看公開視圖（sim/view）"
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf
               desc: "用戶端只能看公開視圖（sim/view）"
-        store-leaf:
-          files:
-            - "**/games/memory-rush/internal/store/**/*.go"
-          deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
-              desc: "store 是葉節點"
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
-              desc: "store 是葉節點"
         platform-no-games:
-          # 憲法第 13 條：平台不依賴任何遊戲。遊戲之間的隔離靠 Go 的 internal 規則與下方 games-isolation（ADR-0001）。
+          # 憲法第 13 條：平台不依賴任何遊戲。遊戲之間的隔離靠 Go 的 internal 規則與 games 區塊的 games-isolation、platform-no-protocol（ADR-0001）。
           files:
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games
               desc: "平台不得依賴遊戲（憲法第 13 條）"
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
-              desc: "平台不得依賴遊戲協定"
-        games-isolation:
-          # 憲法第 13 條：遊戲之間互不依賴。internal/ 擋不到的兩處（internal/ 外的 games/memory-rush/shared 與
-          # 根目錄的協定產生碼）只准本遊戲 import（ADR-0001）。新增遊戲時照樣補一條。
-          files:
-            - $all
-            - "!**/games/memory-rush/**"
-            - "!**/gen/go/memoryrush/**"
-          deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush
-              desc: "只有搶記憶體自己能 import 它的套件（憲法第 13 條）"
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
-              desc: "只有搶記憶體自己能 import 它的協定產生碼（憲法第 13 條）"
         global:
           files:
             - $all

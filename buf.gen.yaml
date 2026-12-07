@@ -1,5 +1,6 @@
-# buf v2 產生設定。版本與來源見 docs/references.md §3。
-# 目前只有 memory-rush：TS 與 Python 的輸出寫死到它的目錄。第二款遊戲時改成依 proto 路徑分別產生（docs/adr/0001-monorepo-platform.md）。
+# buf v2 產生設定（Go 部分，全部協定）。版本與來源見 docs/references.md §3。
+# TypeScript 與 Python 依遊戲分別輸出：games/<id>/buf.gen.yaml 各自指定輸入的協定目錄與輸出目錄；
+# make proto 會逐款執行（新增遊戲由 make new-game 產生該檔，不必改這裡）。
 version: v2
 clean: true
 managed:
@@ -14,14 +15,3 @@ plugins:
   - local: ["go", "tool", "protoc-gen-go"]
     out: gen/go
     opt: paths=source_relative
-  # TypeScript：protobuf-es v2（games/memory-rush/web/package.json 釘選 @bufbuild/protoc-gen-es）
-  - local: games/memory-rush/web/node_modules/.bin/protoc-gen-es
-    out: games/memory-rush/web/src/gen
-    opt:
-      - target=ts
-      - import_extension=js
-  # Python：BSR 遠端外掛（本機沒有 protoc）；版本對應 games/memory-rush/bots/python 的 protobuf 執行期
-  - remote: buf.build/protocolbuffers/python:v33.2
-    out: games/memory-rush/bots/python/gen
-  - remote: buf.build/protocolbuffers/pyi:v33.2
-    out: games/memory-rush/bots/python/gen
