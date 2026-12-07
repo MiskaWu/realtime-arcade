@@ -15,7 +15,7 @@ make setup           # 安裝工具鏈與依賴（版本見 docs/references.md�
 make proto           # buf lint + 產生 Go/TS/Python 程式碼
 make fmt             # 格式化全部
 make verify-fast     # L0 快速子集 + 受影響套件的單元測試（< 60 秒，收工前必跑）
-make verify-l0       # 全部靜態檢查（含治理檢查：conformance、金鑰與樣式掃描、檢查腳本的自我測試）
+make verify-l0       # 全部靜態檢查（含治理檢查：conformance、金鑰與樣式掃描；腳本測試 make test-scripts）
 make verify-l1       # sim 單元與性質測試（-race）
 make verify-l2       # 黃金重播
 make verify-l3       # 進程內整合

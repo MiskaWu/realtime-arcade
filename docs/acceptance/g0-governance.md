@@ -12,10 +12,10 @@
 | G6 | `docs/decisions/` 有格式檢查；PR 範本有「本次裁決」欄 | `scripts/check-decisions.sh`、`scripts/check-pr-evidence.sh` |
 | G7 | 審查 workflow：只對本 repo 以 main 為目標的 PR、開啟與更新時觸發；用基準分支的提示與代理定義、不執行 PR 分支的程式；工具不含 Edit 與 Write；依路徑組合審查者與模型；結論貼留言並存產物；「必須修」為 0 才讓 `review-passed` 成功；官方 action 釘 commit SHA | `make lint-ci`；審查者比對；合併後第一個 PR 實跑 |
 | G8 | 上架 workflow 骨架：manifest 變更合併後觸發，正式部署綁 `prod` 環境，核准後打 `v*` tag | `make lint-ci`；審查者比對 |
-| G9 | PR 範本與 `scripts/check-pr-evidence.sh` 一致 | `make check-selftest` |
+| G9 | PR 範本與 `scripts/check-pr-evidence.sh` 一致 | `make test-scripts`（`scripts/check-pr-evidence.test.sh`） |
 | G10 | `proto-check` 在 CI 以 `origin/main` 為基準，找不到基準時失敗而不是略過 | 本機以暫改欄位編號重現會擋 |
 | G11 | `l0-static` 加全歷史金鑰掃描、樣式掃描、workflow 長效金鑰檢查 | `make check-secrets-history check-public`；陽性對照 |
 | G12 | 收工檢查涵蓋相對 `origin/main` 的全部變更（含已 commit） | 本機以已 commit 的程式變更重現 |
 | G13 | README 與 ADR-0001 的求職與目標公司用語改中性 | `git grep` 無殘留 |
-| G14 | 檔案樹不再有 12/5 的效能結果檔與硬體描述；指標表全 TBD；`check-metrics-table.sh` 檢查環境欄位 | `make check-docs`、`make check-selftest` |
+| G14 | 檔案樹不再有 12/5 的效能結果檔與硬體描述；指標表全 TBD；`check-metrics-table.sh` 檢查環境欄位 | `make check-docs`、`make test-scripts` |
 | A | 07 A 節：必要檢查全綠、獨立審查「必須修」為 0、證據表由腳本產生、沒有秘密與識別資訊 | CI；流程審查（審查 workflow 要在這個 PR 合併後才在基準分支上） |

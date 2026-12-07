@@ -44,5 +44,20 @@ expect fail "表格放在別的段落，證據段落是空的" "$(printf '## 做
 expect fail "「## 證據」只出現在程式碼區塊裡，表格在它後面" "$(printf '## 做了什麼\n\n```text\n## 證據\n```\n\n%s\n' "$ok")"
 expect fail "沒有證據段落" "$(printf '## 做了什麼\n\n改了一些東西。\n')"
 
+# 六段齊全，驗收條件與本次裁決要連到存在的檔（憲法第 7 條與自主決策）
+mkdir -p "$tmp/root/docs/decisions" && touch "$tmp/root/docs/decisions/2026-12-08-G0-01.md" || exit 1
+body6() { # $1 驗收條件 $2 本次裁決；證據段落用全部通過的報表
+  printf '## 做了什麼\n\n改了東西\n\n## 驗收條件\n\n%s\n\n## 證據\n\n%s\n\n## 本次裁決\n\n%s\n\n## 請協調線處理\n\n無\n\n## 已知限制\n\n無\n' "$1" "$ok" "$2"
+}
+acc='- [x] [A1 必要檢查全綠](docs/acceptance/A1.md)：全部成立'
+expect pass "本次裁決連到存在的紀錄" "$(body6 "$acc" '- [D-2026-12-08-G0-01](docs/decisions/2026-12-08-G0-01.md)')"
+expect fail "驗收條件只剩範本註解" "$(body6 '<!-- 連到 docs/acceptance/ -->' 無)"
+expect fail "驗收條件沒連到 docs/acceptance/" "$(body6 '- 都做完了' 無)"
+expect fail "驗收條件連到不存在的檔" "$(body6 '- [x](docs/acceptance/nope.md)' 無)"
+expect fail "本次裁決留空" "$(body6 "$acc" '')"
+expect fail "本次裁決連到不存在的紀錄" "$(body6 "$acc" '- [x](docs/decisions/2026-12-08-G0-99.md)')"
+expect fail "缺「已知限制」段" "$(body6 "$acc" 無 | sed '/^## 已知限制/,$d')"
+expect fail "「已知限制」只出現在程式碼區塊裡" "$(body6 "$acc" 無 | sed '/^## 已知限制/,$d'; printf '```text\n## 已知限制\n無\n```\n')"
+
 ((fail)) && exit 1
 echo "check-pr-evidence 測試：$n 個情況通過"

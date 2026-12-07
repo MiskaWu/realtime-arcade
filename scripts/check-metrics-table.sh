@@ -4,7 +4,7 @@
 #    commit 不得是 -dirty，且要存在於 git 歷史。
 # 2. README 每款遊戲的指標表（<!-- metrics:<id>:begin/end --> 之間）「實測」欄只能是 TBD，或出現在該遊戲某份結果檔裡的數字；
 #    有數字的列，「環境」欄要寫出那份結果檔的 instance_type。
-# 用法：check-metrics-table.sh [README 路徑]；CHECK_ROOT 可指定 repo 根目錄（selftest 用）。
+# 用法：check-metrics-table.sh [README 路徑]；CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1

@@ -2,7 +2,7 @@
 # 審查 workflow 的最後一步（review-passed）：每個審查者都要有結論，且「必須修」全部為 0 才成功（憲法第 6、10 條）。
 # 用法：review-gate.sh <結論目錄> "<審查者…>" [PR 編號]
 #   結論目錄底下是 <審查者>/result.json：{"verdict": "通過|不通過", "must_fix": <整數>, "body": "<完整審查>"}。
-#   給 PR 編號時，把每份結論貼成 PR 留言（需要 GH_TOKEN 與 pull-requests: write）；不給就只判定（selftest 用）。
+#   給 PR 編號時，把每份結論貼成 PR 留言（需要 GH_TOKEN 與 pull-requests: write）；不給就只判定（腳本測試用）。
 set -uo pipefail
 dir=${1:?用法：review-gate.sh <結論目錄> "<審查者…>" [PR]} reviewers=${2:?} pr=${3:-}
 bad=0 summary=()

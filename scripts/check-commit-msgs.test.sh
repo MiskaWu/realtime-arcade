@@ -85,6 +85,12 @@ c 'docs: PR 的 commit'
 merge_ref
 expect fail "讀不到" "基準參照不存在" origin/no-such-branch
 
+fresh fix-no-lesson
+g switch -q -c pr
+c 'fix(x): 修了東西但沒有教訓行'
+merge_ref
+expect fail "fix 提交必須有一行" "fix 沒有 Lesson 行" main
+
 fresh author-not-noreply
 g switch -q -c pr
 git -C "$repo" -c user.name=test -c user.email=someone@example.com -c commit.gpgsign=false commit -q --allow-empty -m 'docs: 用了個人信箱' >/dev/null || exit 1

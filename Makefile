@@ -146,9 +146,6 @@ check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用�
 check-secrets-history: ## 憲法第 15 條：gitleaks 掃全部 git 歷史（設定 .gitleaks.toml）
 	$(GITLEAKS) git --log-opts="--all" --redact --no-banner --exit-code 1 -c .gitleaks.toml .
 
-check-selftest: ## 治理檢查腳本的自我測試（每支都有一定過與一定不過的資料）
-	scripts/selftest.sh
-
 web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過預算
 	$(PNPM) -C $(WEB) build
 	scripts/check-dist.sh $(WEB)/dist
@@ -158,7 +155,7 @@ web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過�
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history check-selftest web-build-check ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
 
 verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...
