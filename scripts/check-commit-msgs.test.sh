@@ -7,6 +7,7 @@
 set -uo pipefail
 # git hook 會匯出 GIT_DIR 等變數，優先於 git -C；不清掉，暫存 repo 的操作會做到真的 repo 上（lessons L-020）。
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 # 使用者的設定（預設分支名、簽章、hooksPath）不能影響結果
 script="$(cd "$(dirname "$0")" && pwd)/check-commit-msgs.sh"
 root=$(mktemp -d) || exit 1
 trap 'rm -rf "$root"' EXIT
@@ -15,6 +16,9 @@ fail=0 n=0 repo=""
 fresh() { # 每個情況用一個新的暫存 repo，main 上有一顆基準 commit
   repo="$root/$1"
   mkdir -p "$repo" || exit 1
+  if git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "失敗：$repo 已經落在某個 repo 裡（GIT_DIR 沒清掉，或暫存目錄在 repo 底下），停止以免改到別的 repo"; exit 1
+  fi
   g init -q -b main
   [[ $(cd "$(git -C "$repo" rev-parse --absolute-git-dir)" && pwd -P) == "$(cd "$repo" && pwd -P)/.git" ]] ||
     { echo "失敗：暫存 repo 沒有建在 $repo，停止以免改到別的 repo"; exit 1; }
@@ -79,6 +83,9 @@ g switch -q -c pr
 c 'docs: PR 的 commit'
 merge_ref
 expect fail "找不到要檢查的 commit" "基準參照不存在" origin/no-such-branch
+
+fresh empty
+expect fail "沒有任何非合併的 commit" "基準就是 HEAD，範圍裡一顆 commit 都沒有" HEAD
 
 ((fail)) && exit 1
 echo "check-commit-msgs 測試：$n 個情況通過"

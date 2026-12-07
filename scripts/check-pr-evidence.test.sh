@@ -6,6 +6,7 @@
 set -uo pipefail
 # git hook 會匯出 GIT_DIR 等變數，優先於 git -C；不清掉，暫存 repo 的操作會做到真的 repo 上（lessons L-020）。
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 dir="$(cd "$(dirname "$0")" && pwd)"
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
@@ -39,6 +40,7 @@ expect pass "有失敗層的報表原樣貼上（失敗輸出裡有二級標題�
 expect pass "報表包在程式碼區塊裡貼上" "$(pr_body $'```text\n'"$ok"$'\n```')"
 expect pass "證據段落的程式碼區塊裡先出現二級標題，表格在後" "$(pr_body $'```text\n## 終端機印出的二級標題\n```\n\n'"$ok")"
 expect fail "表格放在別的段落，證據段落是空的" "$(printf '## 做了什麼\n\n%s\n\n## 證據\n\n之後補\n' "$ok")"
+expect fail "「## 證據」只出現在程式碼區塊裡，表格在它後面" "$(printf '## 做了什麼\n\n```text\n## 證據\n```\n\n%s\n' "$ok")"
 expect fail "沒有證據段落" "$(printf '## 做了什麼\n\n改了一些東西。\n')"
 
 ((fail)) && exit 1
