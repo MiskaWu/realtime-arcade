@@ -56,7 +56,7 @@ message DimensionFilter {
 }
 
 // 直方圖的邊界版面。邊界寫死在 SPEC §6，同一版面的直方圖可以逐格相加；要換邊界就加新的版面值，不改舊的。
-// 接收端遇到不認得的版面，那一個直方圖當成不帶。
+// 接收端遇到不認得的版面，那一個直方圖當成不帶，顯示「無資料」而不是 0（SPEC §6 的例外）。
 enum HistogramLayout {
   HISTOGRAM_LAYOUT_UNSPECIFIED = 0;
   // 延遲，毫秒，16 格。
