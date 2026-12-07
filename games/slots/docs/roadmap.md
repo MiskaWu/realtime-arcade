@@ -9,7 +9,7 @@
 | 2 | 引擎 `games/slots/internal/{engine,sim,mech/lines}`：資料格式、結構驗證 V1–V12、機制介面與註冊表、純函式的一局計算、版本雜湊 | B2（載入時 RTP 精確相等） | 第 1 項複核通過；depguard 延伸（協調線） | 未開始 |
 | 3 | 數學報告產生器：理論 RTP、賠付組合表、全窮舉、蒙地卡羅、低波動門檻；CI 重新產生並比對 | B2、B3 | 第 2 項 | 未開始 |
 | 4 | 第一款資料 `games/slots/titles/neon-orchard/`：照抄規格；版本雜湊等於 [neon-orchard §11.1](spec/titles/neon-orchard.md) | B2、B4 | 第 2、3 項 | 未開始 |
-| 5 | 結算：`platform/ledger`（MongoDB 轉接器）、局紀錄唯一索引、帶條件的原子更新、序號連續、未確認的局；附 explain 輸出 | B5、B6 | 第 2 項；`platform/ledger`（P 線，未就緒用介面替身） | 未開始 |
+| 5 | 結算套件 `games/slots/internal/settle`：`platform/ledger`（MongoDB 轉接器）、局紀錄唯一索引、帶條件的原子更新、序號連續、未確認的局、加總守恆的性質測試；附 explain 輸出 | B5、B6 | 第 2 項；`platform/ledger`（P 線，未就緒用介面替身） | 未開始 |
 | 6 | 協定 `proto/slots/v1`；登入 `platform/session`；連線 `platform/wsconn` 與 `platform/web/net`；L3 重送與惡意用戶端 | B6、B7 | 第 5 項；buf 與產生碼設定（協調線） | 未開始 |
 | 7 | 前端：依 UX 線的版面與符記；轉輪遮延遲、確認中、只重送同一局號、降級時停用旋轉；說明、紀錄、驗算面板；素材請求檔 | B12、B13 | 第 6 項；Design 產物與符記（UX 線）；風格（ART-S 線，未核准用占位） | 未開始 |
 | 8 | bot（Go）：自己記總帳以便對帳；arcadeops 統計端點 | B15 的前提 | 第 6 項；`proto/arcadeops`（P 線） | 未開始 |
