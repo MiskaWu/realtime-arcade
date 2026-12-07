@@ -41,11 +41,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
-        # 變更檔清單從 API 取（只有路徑字串），不 checkout PR。
+        # 變更檔清單從 API 取（只有路徑字串），不 checkout PR；改名的檔連舊路徑一起算，移走的檔不會漏判。
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' >changed.txt
-          scripts/review-plan.sh changed.txt >>"$GITHUB_OUTPUT"
-          jq -r 'map(.reviewer) | join(" ") | "reviewers=" + .' <<<"$(sed -n 's/^matrix=//p' "$GITHUB_OUTPUT")" >>"$GITHUB_OUTPUT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)' >changed.txt
+          scripts/review-plan.sh changed.txt >plan.txt
+          cat plan.txt >>"$GITHUB_OUTPUT"
+          jq -r 'map(.reviewer) | join(" ") | "reviewers=" + .' <<<"$(sed -n 's/^matrix=//p' plan.txt)" >>"$GITHUB_OUTPUT"
 
   review:
     needs: plan
@@ -92,7 +93,7 @@ jobs:
             --permission-mode default
             --add-dir pr-head
             --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
-            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task"
+            --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task,Skill"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["通過","不通過"]},"must_fix":{"type":"integer","minimum":0},"body":{"type":"string"}},"required":["verdict","must_fix","body"],"additionalProperties":false}'
       - name: 存結論
         if: always()
@@ -117,7 +118,8 @@ jobs:
 
   review-passed:
     needs: [plan, review]
-    if: always() && needs.plan.result == 'success'
+    # 一律執行：被條件略過的 job 在必要檢查裡等於成功，所以 fork、草稿、plan 失敗都要在這裡明確失敗（憲法第 10 條）。
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -125,8 +127,25 @@ jobs:
       pull-requests: write # 貼審查留言
       issues: write
     steps:
+      - name: 前置沒成功就不通過（fork、草稿、plan 失敗）
+        env:
+          PLAN: ${{ needs.plan.result }}
+        run: |
+          if [[ "$PLAN" != success ]]; then
+            echo "::error::plan 的結果是 $PLAN：fork 來的 PR、草稿或審查組合失敗都不算審查通過"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, sparse-checkout: scripts }
+      - name: 取 PR 的 workflow 檔（只讀，不執行）
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-head
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: PR 不得偽造 review-passed（用基準分支的腳本掃 PR 的 workflow）
+        run: scripts/check-review-check.sh pr-head
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { path: results }
       - env:
