@@ -79,6 +79,7 @@ fi
 
 if [[ -n "$ci_changed" ]]; then
   step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh
+  step "workflow shell（帶 pipefail 的 bash）" scripts/check-workflow-shell.sh
 fi
 
 if [[ -n "$scripts_changed" ]]; then

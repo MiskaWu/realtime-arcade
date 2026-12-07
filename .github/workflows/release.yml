@@ -16,6 +16,11 @@ concurrency:
 
 permissions: {}
 
+# 每個 run 步驟都用帶 pipefail 的 bash：沒寫 shell 時 GitHub 跑 `bash -e`，管線前段的失敗會被吞掉（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
 jobs:
   check:
     runs-on: ubuntu-24.04

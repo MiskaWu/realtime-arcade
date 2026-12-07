@@ -113,8 +113,9 @@ lint-web: ## tsc + eslint + dependency-cruiser + knip
 lint-py: ## ruff
 	cd $(PY_BOT) && $(UV) run ruff check . && $(UV) run ruff format --check .
 
-lint-ci: ## actionlint（GitHub Actions 工作流程）
+lint-ci: ## actionlint 與 workflow 的 shell 規則（GitHub Actions 工作流程）
 	$(ACTIONLINT)
+	scripts/check-workflow-shell.sh
 
 check-versions: ## 釘選版本與 docs/references.md 一致
 	scripts/check-versions.sh

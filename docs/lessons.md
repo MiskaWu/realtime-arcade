@@ -289,4 +289,15 @@ flowchart LR
 - 狀態：已強制（規則集要求 `review-passed` 的來源是 GitHub Actions，仍待擁有者設定，見 `docs/handoff.md`「請協調線處理」）
 - 相關：憲法第 10 條、`scripts/check-review-check.sh`、`scripts/check-workflow-secrets.sh`
 
+### L-023　workflow 沒寫 shell 時不帶 pipefail：管線後段的 tee 把審查不通過蓋成綠燈
+
+- 日期：2026-12-08　發現於：PR #14 的審查（必須修第一項）
+- 症狀：審查 workflow 的 `review-passed` 最後一步是 `scripts/review-gate.sh … | tee -a "$GITHUB_STEP_SUMMARY"`。審查不通過、逾時或沒有任何審查者時 `review-gate.sh` 回 1，但這一步照樣綠，`review-passed` 就綠，再配上自動合併，沒過審查的 PR 會被合進 main。
+- 根因：GitHub 在 run 步驟沒寫 `shell` 時跑 `bash -e {0}`，不帶 `pipefail`；明確寫 `shell: bash` 才是 `bash --noprofile --norc -eo pipefail {0}`。本 repo 的腳本都自己 `set -o pipefail`，寫 workflow 時就以為步驟也是，但步驟的 shell 是平台的預設值，不是腳本的。「看不見的預設值」決定了結果，卻沒有任何一處把它寫成明文、也沒有檢查。
+- 為什麼沒有更早被抓到：`review-gate.sh` 自己的測試只驗它的結束碼，沒有驗「結束碼傳到 job 的結論」這一段；actionlint 與 shellcheck 都不檢查 `shell` 有沒有寫，本機也沒辦法跑 workflow。L-022 修 `review-passed` 時補了「被略過算通過」的路，同一個 job 的最後一步卻沒有問「這一步的失敗會不會真的讓 job 紅」。
+- 修正：三個 workflow 頂層都加 `defaults: run: shell: bash`；新增 `scripts/check-workflow-shell.sh`，用釘版的 yq 解析每個 workflow，頂層預設必須是 bash，job 的 `defaults` 與步驟的 `shell` 只能不寫或寫 bash，解析不了就失敗；接進 `make lint-ci`（CI 的 l0）與 `scripts/verify-fast.sh`。行為登記在 `docs/references.md` §4「GitHub Actions 的預設 shell」。
+- 強制手段：`scripts/check-workflow-shell.test.sh` 的六案（實作前失敗：腳本不存在時「頂層預設 bash」案回 127；加上檢查後、補 `defaults` 之前，本 repo 三個 workflow 都被擋下）；`Makefile` `lint-ci`。
+- 狀態：已強制
+- 相關：L-022、L-014、`.github/workflows/review.yml` 的 `review-passed`
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

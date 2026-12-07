@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# check-workflow-shell.sh 的回歸測試：每個 workflow 的 run 步驟都要用帶 pipefail 的 bash（lessons L-023）
+# 由 make test-scripts（scripts/run-script-tests.sh）在誘餌 repo 裡執行；每支至少一組「一定過」與一組「一定不過」的資料，
+# 證明檢查真的會擋（lessons L-014）。資料在暫存目錄現做，不放進 repo。用法：check-workflow-shell.test.sh
+source "$(dirname "$0")/lib/script-test.sh" || exit 1
+
+d=$work/ws && mkdir -p "$d/.github/workflows"
+w=$d/.github/workflows/ci.yml
+printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n      - shell: bash\n        run: true\n  b:\n    uses: ./.github/workflows/other.yml\n' >"$w"
+expect 0 "workflow shell：頂層預設 bash，步驟沒覆寫或寫 bash" "$here/check-workflow-shell.sh" "$d"
+printf 'on: [pull_request]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n' >"$w"
+expect 1 "workflow shell：沒寫頂層預設（GitHub 會用不帶 pipefail 的 bash -e）" "$here/check-workflow-shell.sh" "$d"
+printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: sh\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n' >"$w"
+expect 1 "workflow shell：頂層預設不是 bash" "$here/check-workflow-shell.sh" "$d"
+printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    defaults:\n      run:\n        shell: sh\n    steps:\n      - run: true\n' >"$w"
+expect 1 "workflow shell：job 的 defaults 覆寫成 sh" "$here/check-workflow-shell.sh" "$d"
+printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    steps:\n      - shell: bash -e {0}\n        run: false | tee out\n' >"$w"
+expect 1 "workflow shell：步驟自己指定不帶 pipefail 的 shell" "$here/check-workflow-shell.sh" "$d"
+printf 'on: [pull_request\n' >"$w"
+expect 1 "workflow shell：解析不了的 workflow 不放行" "$here/check-workflow-shell.sh" "$d"
+
+finish check-workflow-shell
