@@ -305,7 +305,7 @@ expect 1 "審查閘門：結論說通過但必須修不是 0" "$here/review-gate
 echo 'not json' >"$g/architecture-reviewer/result.json"
 expect 1 "審查閘門：結論不是 JSON" "$here/review-gate.sh" "$g" "code-reviewer architecture-reviewer"
 
-# ---------- actionlint 的 shellcheck（L-019：PATH 上沒有 shellcheck 時 actionlint 會安靜略過） ----------
+# ---------- actionlint 的 shellcheck（L-021：PATH 上沒有 shellcheck 時 actionlint 會安靜略過） ----------
 # 用 Makefile 同一個寫法（-shellcheck=scripts/shellcheck.sh），不靠 PATH；
 # 「會擋」那案比對輸出裡的規則編號，不只看結束碼，免得因為別的原因失敗也算過。
 d=$work/actionlint && mkdir -p "$d"
