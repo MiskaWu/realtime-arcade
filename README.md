@@ -321,6 +321,13 @@ make bot-py       # Python bot 跨語言冒煙
 - **刻意不做**：不提前抽象，等第二款遊戲真的需要同一個能力才抽到 `platform/`；proto 不拆，`memoryrush.v1` 原封保留。
 - 決策、考慮過的選項與抽取規則見 [ADR-0001](docs/adr/0001-monorepo-platform.md)。
 
+### 9. 多條 AI 工作線並行開發（2026-12-07 起）
+
+- **做法**：先把計畫寫成交接包（`docs/handoff/`：分工、驗收條件、品質門檻、模型配置、自主決策規則），再由一條協調線開多條 Claude Code 工作線。每條線在自己的 worktree 與分支上工作，經 PR、CI 與獨立審查合併；只改自己擁有的路徑，共用檔只有協調線能改，沒有線能審自己的 PR。
+- **人只做少數決定**：核准美術風格、試玩後核准上架、憲法修改，以及六類一定要停下來問的事（超支、刪除非臨時資料、真實金錢、資安、改寫歷史、雲端基礎設施）；其餘由代理照書面規則決定並留紀錄。
+- **照實記錄**：第一晚就有兩個 PR 在閘門生效前未經審查合併，事後補審都不通過；CI 也在第一批 PR 上暴露三道縫。經過與修法都寫進紀錄與 lessons。
+- 規劃、分工、模型配置、時間軸與遇到的問題見 [開發紀錄](docs/build-log.md)，每到一個里程碑更新。
+
 ### 階段紀錄
 
 | 階段 | 遊戲 | 日期 | 做了什麼 | 用了哪些模型／代理 | 遇到的問題與 lessons | 證據 |
@@ -330,6 +337,7 @@ make bot-py       # Python bot 跨語言冒煙
 | 壓測 | 搶記憶體 | 2026-12-05 | L5 階梯壓測（bot 與伺服器同機）、CPU profile、`sim.Step` benchmark；壓測數字揭露房間漏掉的 tick 不會補回，改成房間只有一條時間軸、依排程補跑；壓測端改成照協定重試登入、修掉時間到之後 bot 卡住不回的問題 | 主對話 | L-006、L-012、L-015、L-016：壓測失敗落在量測窗外、漏掉的 tick 不補、資料庫一卡就量不到容量、協程有一條退出路徑沒回報 | [games/memory-rush/perf/results/](games/memory-rush/perf/results/)、本頁指標表 |
 | 上線 | 搶記憶體 | TBD | 部署列在路線圖「之後」 | — | — | — |
 | 平台化 | （平台） | 2026-12-07 | 改成遊戲平台 monorepo：搶記憶體與全部程式移入 `games/memory-rush/`、Go 模組改為 `github.com/MiskaWu/realtime-arcade`、根目錄單一 pnpm workspace、憲法新增第 13 條、ADR-0001；L0–L4 重跑 | 主對話 Claude Opus 5.5（Claude Code）；審查：`code-reviewer` 子代理 | README 第一行誤接了一段重複的階段紀錄文字（前一階段改表格時留下），重排時一併拿掉 | [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md) |
+| 多線並行 | （平台）、百家樂、老虎機 | 2026-12-07 起 | 依交接包開第 0 波：治理、地基、文件、設計、百家樂與老虎機規格、營運後台介面共 7 條線並行；開啟無人值守（伺服器端規則集加本機拒絕清單） | 協調線 Claude Opus 5.5（high）；各線依交接 11 用 Sonnet 5.5 或 Opus 5.5；審查：每個 PR 一個全新子代理（治理 PR 合併前） | L-018～L-020：CI 把合成的合併節點當成 PR 的 commit、照規定貼的證據表必紅、腳本測試在 git hook 裡不封閉；PR #3、#4 在閘門生效前合併；commit 帶到個人信箱 | [docs/build-log.md](docs/build-log.md) |
 
 ## 路線圖
 
