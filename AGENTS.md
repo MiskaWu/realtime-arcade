@@ -3,6 +3,7 @@
 適用於任何 AI 程式代理。Claude Code 專屬的部分在 [CLAUDE.md](CLAUDE.md)。
 不可違反的原則在 [CONSTITUTION.md](CONSTITUTION.md)；本檔是慣例與指令，遇到不適用的情況可以判斷，但要在回報中說明。
 目錄與平台抽取規則見 [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md)。
+目前狀態與待辦見 [docs/handoff.md](docs/handoff.md)，接手先讀。
 
 ## 指令
 
