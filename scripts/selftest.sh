@@ -202,6 +202,29 @@ printf 'jobs:\n  a:\n    steps:\n      - uses: aws-actions/configure-aws-credent
 expect 1 "workflow 金鑰：長效雲端金鑰" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 printf 'jobs:\n  a:\n    steps:\n      - run: echo ${{ secrets.DEPLOY_PASSWORD }}\n' >"$d/.github/workflows/bad.yml"
 expect 1 "workflow 金鑰：不在允許清單的秘密" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    env: { ALL: "${{ toJSON(secrets) }}" }\n' >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：toJSON(secrets) 一次取出全部秘密" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n' >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：secrets: inherit" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets:\n      token: ${{ secrets.GITHUB_TOKEN }}\n    steps:\n      - run: make check-secrets-history # secrets 只在註解\n' >"$d/.github/workflows/bad.yml"
+expect 0 "workflow 金鑰：具名傳遞與指令名稱裡的 secrets 不算" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+
+# ---------- check-review-check（憲法第 10 條：review-passed 只能由審查 workflow 產生） ----------
+d=$work/rc && mkdir -p "$d/.github/workflows"
+printf 'on:\n  pull_request_target:\n    branches: [main]\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/review.yml"
+printf 'on: [pull_request]\njobs:\n  l0:\n    name: l0-static\n    permissions: { contents: read }\n    steps:\n      - name: ${{ matrix.x }}\n        run: echo review 通過與否不在這裡決定 # review-passed 只在註解\n' >"$d/.github/workflows/ci.yml"
+expect 0 "審查檢查：只有 review.yml 產生 review-passed" "$here/check-review-check.sh" "$d"
+printf 'on: [pull_request]\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/fake.yml"
+expect 1 "審查檢查：別的 workflow 用 review-passed 當 job" "$here/check-review-check.sh" "$d"
+printf 'on: [pull_request]\njobs:\n  a:\n    permissions: { checks: write }\n' >"$d/.github/workflows/fake.yml"
+expect 1 "審查檢查：別的 workflow 要 checks: write" "$here/check-review-check.sh" "$d"
+printf 'on: [pull_request]\njobs:\n  a:\n    name: ${{ format(\x27review-{0}\x27, \x27passed\x27) }}\n' >"$d/.github/workflows/fake.yml"
+expect 1 "審查檢查：job 名稱用運算式拼字" "$here/check-review-check.sh" "$d"
+rm "$d/.github/workflows/fake.yml"
+printf 'on:\n  pull_request_target:\n  pull_request:\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/review.yml"
+expect 1 "審查檢查：review.yml 加上 pull_request 觸發" "$here/check-review-check.sh" "$d"
+printf 'on: [pull_request_target, pull_request]\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/review.yml"
+expect 1 "審查檢查：review.yml 用行內寫法加觸發" "$here/check-review-check.sh" "$d"
 
 # ---------- check-public-patterns（憲法第 15 條的樣式掃描） ----------
 d=$(newrepo pub)
@@ -248,6 +271,16 @@ echo '{"verdict":"通過","must_fix":1,"body":"x"}' >"$g/architecture-reviewer/r
 expect 1 "審查閘門：結論說通過但必須修不是 0" "$here/review-gate.sh" "$g" "code-reviewer architecture-reviewer"
 echo 'not json' >"$g/architecture-reviewer/result.json"
 expect 1 "審查閘門：結論不是 JSON" "$here/review-gate.sh" "$g" "code-reviewer architecture-reviewer"
+
+# ---------- actionlint 的 shellcheck（L-019：PATH 上沒有 shellcheck 時 actionlint 會安靜略過） ----------
+# 用 Makefile 同一個寫法（-shellcheck=scripts/shellcheck.sh），不靠 PATH；
+# 「會擋」那案比對輸出裡的規則編號，不只看結束碼，免得因為別的原因失敗也算過。
+d=$work/actionlint && mkdir -p "$d"
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok >f.txt\n' >"$d/ok.yml"
+printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: sed -n p f.txt >>f.txt\n' >"$d/bad.yml"
+al() { (cd "$here/.." && go tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh "$@"); }
+expect 0 "actionlint：乾淨的 workflow 通過" al "$d/ok.yml"
+expect 0 "actionlint：shellcheck 抓到同一指令讀寫同一檔（SC2094）" bash -c "$(declare -f al); here='$here'; al '$d/bad.yml' 2>&1 | grep -q SC2094"
 
 if ((fail)); then
   echo "selftest：有失敗（共 $n 案）"

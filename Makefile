@@ -8,7 +8,7 @@ SHELL := bash
 GO        ?= go
 GOTOOL    := $(GO) tool -modfile=tools/go.mod
 # actionlint 的 YAML 依賴與 tools/go.mod 其他工具衝突（編不過），獨立一個模組鎖版本。
-ACTIONLINT := $(GO) tool -modfile=tools/actionlint/go.mod actionlint
+ACTIONLINT := $(GO) tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh
 # gitleaks 同理獨立一個模組，升級不牽動其他工具（docs/references.md §4）。
 GITLEAKS  := $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 PNPM      ?= corepack pnpm
@@ -138,9 +138,10 @@ check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門�
 	scripts/check-no-cashout.sh
 	scripts/check-decisions.sh
 
-check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用長效金鑰
+check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用長效金鑰；第 10 條：review-passed 只能由審查 workflow 產生
 	scripts/check-public-patterns.sh
 	scripts/check-workflow-secrets.sh
+	scripts/check-review-check.sh
 
 check-secrets-history: ## 憲法第 15 條：gitleaks 掃全部 git 歷史（設定 .gitleaks.toml）
 	$(GITLEAKS) git --log-opts="--all" --redact --no-banner --exit-code 1 -c .gitleaks.toml .

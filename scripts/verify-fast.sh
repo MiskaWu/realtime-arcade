@@ -78,7 +78,7 @@ if [[ -n "$py_changed" ]] && command -v uv >/dev/null; then
 fi
 
 if [[ -n "$ci_changed" ]]; then
-  step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint
+  step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh
 fi
 
 if [[ -n "$scripts_changed" ]]; then

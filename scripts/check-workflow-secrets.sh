@@ -21,7 +21,11 @@ for f in "${files[@]}"; do
     ok=0; for a in "${allowed[@]}"; do [[ "$name" == "$a" ]] && ok=1; done
     ((ok)) || { echo "$f 引用了不在允許清單的秘密 secrets.$name"; bad=1; }
   done < <(grep -oE 'secrets\.[A-Za-z0-9_]+' "$f" | sed 's/^secrets\.//' | sort -u)
-  grep -qE 'secrets\[' "$f" && { echo "$f 用 secrets[...] 動態取秘密，無法檢查"; bad=1; }
+  # 不具名的取用（toJSON(secrets)、secrets[…]、secrets: inherit）會繞過允許清單：去掉註解、具名引用與「secrets:」對映鍵後，
+  # 只要還看得到 secrets 這個字就擋。
+  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | sed -E 's/secrets\.[A-Za-z0-9_]+//g; /^[[:space:]]*secrets:[[:space:]]*$/d' | grep -nE '(^|[^A-Za-z0-9_-])secrets([^A-Za-z0-9_.-]|$)'); then
+    echo "$f 不具名地取用秘密（toJSON(secrets)、secrets[…]、secrets: inherit 都無法檢查）："; sed 's/^/  /' <<<"$hits"; bad=1
+  fi
 done
 ((bad)) && exit 1
 echo "workflow 秘密：${#files[@]} 個檔只引用 ${allowed[*]}，沒有長效金鑰"
