@@ -267,7 +267,7 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-018、L-019（同一批腳本測試）
 
-### L-019　本機的 workflow 檢查比 CI 寬：外部工具不在 PATH 上時安靜略過
+### L-021　本機的 workflow 檢查比 CI 寬：外部工具不在 PATH 上時安靜略過
 
 - 日期：2026-12-08　發現於：G0 PR 的 CI（l0-static 的 `make lint-ci`）
 - 症狀：審查 workflow 的 plan 步驟在同一個指令裡讀寫 `$GITHUB_OUTPUT`，CI 的 actionlint 回報 shellcheck SC2094 而失敗；同一份檔在本機跑 `make lint-ci` 通過，結束碼 0。
@@ -278,7 +278,7 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-014、`.github/workflows/review.yml` plan 步驟、`Makefile` `ACTIONLINT`
 
-### L-020　必要檢查只看名稱與結論：被略過算通過，同名的檢查別人也做得出來
+### L-022　必要檢查只看名稱與結論：被略過算通過，同名的檢查別人也做得出來
 
 - 日期：2026-12-08　發現於：G0 PR 的流程審查（code-reviewer 與 security-reviewer 各自提出）
 - 症狀：審查 workflow 的 `review-passed` 依賴 plan；fork 來的 PR 或草稿讓 plan 被條件略過時，`review-passed` 也跟著略過，而規則集把略過當成通過。另外，同 repo 的 PR 可以在自己的 workflow 加一個叫 `review-passed` 的 job（或要 `checks: write` 自己寫檢查結果），必要檢查只比對名稱，分不出是誰產生的。`check-workflow-secrets.sh` 只認 `secrets.<名稱>`，`toJSON(secrets)`、`secrets[...]`、`secrets: inherit` 都繞得過。
