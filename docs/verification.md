@@ -15,7 +15,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | L5 | 壓測與 profile | `make verify-l5`、`make bench-report` | `l5-perf`（夜間／手動） | 10–30 分 | 不是合併門檻；效能變更以 benchstat 前後比較 |
 | L6 | 部署後冒煙 | `make verify-l6 URL=…` | 保留 | — | 部署後再定 |
 
-`make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
+`make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint，改到 `scripts/` 或 `Makefile` 時加腳本測試）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
 ## 證據表
 
@@ -60,7 +60,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `check-versions.sh` | 設定檔釘選版本 = references.md | `make check-versions` |
 | 無金流（憲法第 12 條） | 依賴與鎖檔不含已知的金流、內購、廣告 SDK（`check-no-payment.sh`） | `make check-no-payment` |
 | 文件與程式一致 | lessons「已強制」的強制手段存在；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
-| repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在 `GIT_DIR` 指向誘餌 repo 的環境下跑完，誘餌不變（`run-script-tests.sh`） | `make test-scripts` |
+| repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在誘餌 repo 裡跑（工作目錄與 `GIT_DIR` 都是誘餌），跑完誘餌不變；一支失敗不中斷，全部跑完才判定（`run-script-tests.sh`，它自己的測試是 `run-script-tests.test.sh`） | `make test-scripts` |
 | 正式建置無 test hook | `dist/` 內 `__MR_TEST__` 0 筆 | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |
 | actionlint | GitHub Actions 工作流程 0 問題；`uses:` 全部釘 commit SHA（`check-versions` 檢查） | `make lint-ci` |

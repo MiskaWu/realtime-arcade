@@ -240,8 +240,8 @@ flowchart LR
 - 症狀：第一個走 CI 的 PR（#2）`l0-static` 紅：「提交訊息不符 Conventional Commits：Merge d6be6b5… into ba7a212…」。PR 唯一的 commit 格式正確；本機在分支上跑同一支腳本是綠的。下一步的文件檢查（`scripts/check-lessons.sh` 等）因此被略過。
 - 根因：`pull_request` 事件的 checkout 是 GitHub 合成的合併參照，HEAD 是「把 PR 頭合入基準」的合併節點；`check-commit-msgs.sh` 用 `rev-list base..HEAD`，假設 HEAD 就是 PR 頭，於是把不屬於 PR 的節點也算進去。腳本與 CI 對「PR 的 commit 是哪些」各有一套理解；凡是在 CI 上數 PR commit 的腳本都會踩到。
 - 為什麼沒有更早被抓到：腳本只在本機分支上跑過（那裡 HEAD 就是 PR 頭）；PR #2 之前 CI 沒跑過任何 PR；腳本本身沒有測試。
-- 修正（PR #6）：`rev-list --no-merges`。它只略過合併節點本身，PR 的每一顆非合併 commit 照樣檢查，包括 PR 中途按「Update branch」留下的合併節點之前的 commit，以及合併進 PR 的側枝；這個性質由測試釘住，不靠「PR 不會有合併節點」的假設（main 的線性歷史管不到 PR 分支）。同時補上舊缺口：基準讀不到或數到 0 顆時改為失敗，原本回「0 個 commit 通過」。CI 的各項檢查拆成各自一步，前一項紅了後面照跑。
-- 強制手段：`scripts/check-commit-msgs.test.sh`（五個情況；實作前失敗：合併節點被當成要檢查的 commit；把腳本改成只看最新一顆，或拿掉 `--no-merges`，測試都會紅），由 `scripts/run-script-tests.sh` 執行（`Makefile` 的 test-scripts 目標：verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
+- 修正：PR #6。`rev-list --no-merges`。它只略過合併節點本身，PR 的每一顆非合併 commit 照樣檢查，包括 PR 中途按「Update branch」留下的合併節點之前的 commit，以及合併進 PR 的側枝；這個性質由測試釘住，不靠「PR 不會有合併節點」的假設（main 的線性歷史管不到 PR 分支）。同時補上舊缺口：基準讀不到或數到 0 顆時改為失敗，原本回「0 個 commit 通過」。CI 的各項檢查拆成各自一步，前一項紅了後面照跑。
+- 強制手段：`scripts/check-commit-msgs.test.sh`（六個情況，含基準讀不到與範圍裡沒有 commit；實作前失敗：合併節點被當成要檢查的 commit；把腳本改成只看最新一顆，或拿掉 `--no-merges`，測試都會紅），由 `scripts/run-script-tests.sh` 執行（`Makefile` 的 test-scripts 目標：verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
 - 狀態：已強制
 - 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）
 
@@ -251,8 +251,8 @@ flowchart LR
 - 症狀：PR #3、#4 的 `l0-static` 紅：「PR 本文缺少「## 證據」段落或其中沒有 … 表格」。兩個 PR 都照交接文件把 `verify-report.sh` 的輸出原樣貼在「## 證據」底下，表格明明在。同一步後面的提交訊息檢查因此沒跑到。
 - 根因：`verify-report.sh` 的第一行是 `## 驗證結果：…`（`docs/verification.md` 也這樣規定），`check-pr-evidence.sh` 則把證據段落切在下一個 `## `。兩支腳本各自照自己的規格寫，沒有任何一處把「報表貼進 PR 範本」這條路接起來跑過；交接文件又要求原樣貼上，所以照規定做的 PR 必紅。檢查腳本也把程式碼區塊裡貼上的 `## ` 當成標題。
 - 為什麼沒有更早被抓到：兩支腳本都沒有測試；PR #3、#4 在 ruleset 生效前、CI 還沒跑完就合併，紅燈沒人看。
-- 修正（PR #6）：報表標題降成三級（失敗輸出降成四級），規格一起改；檢查腳本略過程式碼區塊裡的行。腳本測試改由執行器依檔名自動收集（`scripts/*.test.sh`），不再靠人在 CI 那一行接名字。
-- 強制手段：`scripts/check-pr-evidence.test.sh`（用真的 `scripts/verify-report.sh` 加假的 make 產生報表，照原樣貼進 PR 範本再檢查；實作前失敗：四個該過的情況全被擋下；只還原檢查腳本時，程式碼區塊那個情況會紅），由 `scripts/run-script-tests.sh` 執行（`Makefile` 的 test-scripts 目標：verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
+- 修正：PR #6。報表標題降成三級（失敗輸出降成四級），規格一起改；檢查腳本略過程式碼區塊裡的行。腳本測試改由執行器依檔名自動收集（`scripts/*.test.sh`），不再靠人在 CI 那一行接名字。
+- 強制手段：`scripts/check-pr-evidence.test.sh`（用真的 `scripts/verify-report.sh` 加假的 make 產生報表，照原樣貼進 PR 範本再檢查；實作前失敗：四個該過的情況全被擋下；只還原檢查腳本時，程式碼區塊那個情況會紅；「## 證據」只出現在程式碼區塊裡時要擋下），由 `scripts/run-script-tests.sh` 執行（`Makefile` 的 test-scripts 目標：verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
 - 狀態：已強制
 - 相關：L-018（同一類：腳本與 CI 對同一份輸入各有理解）
 
@@ -262,8 +262,8 @@ flowchart LR
 - 症狀：審查代理在暫存 repo 重現：從 worktree 的 pre-push hook 執行 `scripts/check-commit-msgs.test.sh`，真的 repo 被重新 init、worktree 的分支多了一顆「chore: 基準」、共用 repo 多了 `pr` 分支、worktree 停在合成的合併節點上，測試照樣回報通過。這台機器沒裝 pre-push hook，實際沒有發生。
 - 根因：git 執行 hook 時會匯出 `GIT_DIR` 等變數，優先於 `git -C <目錄>`；測試假設 `-C` 就能把操作關在暫存目錄。`lefthook.yml` 的 pre-push 跑 `make verify-l0`，腳本測試一接進 L0，每次推送都會在 hook 環境裡跑。凡是在暫存 repo 裡操作 git 的測試都有同一道縫。
 - 為什麼沒有更早被抓到：測試只在一般 shell 與 CI 跑過，兩處都沒有 `GIT_DIR`。
-- 修正（PR #6）：每支腳本測試開頭清掉 `git rev-parse --local-env-vars` 列出的變數，並在第一次寫入前確認暫存 repo 真的建在暫存目錄裡。腳本測試改由執行器跑：每支都在 `GIT_DIR` 指向誘餌 repo 的環境下跑，跑完誘餌的 HEAD、分支與 reflog 必須不變，之後新增的測試自動受這道檢查。
-- 強制手段：`scripts/run-script-tests.sh`（實作前失敗：沒清變數的 `scripts/check-commit-msgs.test.sh` 改掉了誘餌，執行器報「不封閉」），由 `Makefile` 的 test-scripts 目標執行（verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
+- 修正：PR #6。每支腳本測試開頭清掉 `git rev-parse --local-env-vars` 列出的變數，建暫存 repo 之前確認那個目錄不在任何 repo 裡，建好後確認 git 目錄真的在暫存目錄裡；也不讀使用者與系統的 git 設定。腳本測試改由執行器跑：每支都在誘餌 repo 裡跑，工作目錄、`GIT_DIR`、`GIT_WORK_TREE` 都指向誘餌，測試不論沿用變數、還是清了變數卻忘了 `-C` 直接寫所在目錄，寫到的都是誘餌；跑完誘餌的 HEAD、分支與 reflog 必須不變，一支失敗不中斷，全部跑完才判定。之後新增的測試自動受這道檢查。第二輪審查發現第一版執行器在 repo 根目錄跑測試，「忘了 `-C`」那一型會直接寫進真的 repo、執行器看不到，因此改成工作目錄也是誘餌。
+- 強制手段：`scripts/run-script-tests.sh`（實作前失敗：沒清變數的 `scripts/check-commit-msgs.test.sh` 改掉了誘餌，執行器報「不封閉」）；`scripts/run-script-tests.test.sh`（執行器自己的測試：沿用 `GIT_DIR` 與忘了 `-C` 兩型都要報「不封閉」、一支失敗後面照跑、沒有測試要失敗；每個情況把執行器複製到暫存目錄再跑，執行器壞掉也不會遞迴跑到真的測試。實作前失敗：在第一版執行器上 9 項斷言有 5 項紅；突變確認：工作目錄改回 repo 根目錄、第一支失敗就停、拿掉 nullglob，各自會紅），由 `Makefile` 的 test-scripts 目標執行（verify-l0 與 `.github/workflows/ci.yml` 的 l0-static 都會跑）。
 - 狀態：已強制
 - 相關：L-018、L-019（同一批腳本測試）
 

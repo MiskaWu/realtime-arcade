@@ -27,6 +27,7 @@ web_changed=$(grep -E '^(package\.json|pnpm-(lock|workspace)\.yaml)$|^games/memo
 sim_changed=$(grep -E '^(games/memory-rush/internal/sim|games/memory-rush/shared)/' <<<"$changed" || true)
 py_changed=$(grep -E '^games/memory-rush/bots/python/' <<<"$changed" | grep -vE '^games/memory-rush/bots/python/gen/' || true)
 ci_changed=$(grep -E '^\.github/workflows/' <<<"$changed" || true)
+scripts_changed=$(grep -E '^(scripts/|Makefile$)' <<<"$changed" || true)
 
 existing_go=()
 while IFS= read -r f; do [[ -n "$f" && -f "$f" ]] && existing_go+=("$f"); done <<<"$go_changed"
@@ -78,6 +79,10 @@ fi
 
 if [[ -n "$ci_changed" ]]; then
   step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint
+fi
+
+if [[ -n "$scripts_changed" ]]; then
+  step "腳本測試" scripts/run-script-tests.sh
 fi
 
 if ((fail)); then
