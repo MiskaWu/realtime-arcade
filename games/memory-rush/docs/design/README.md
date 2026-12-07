@@ -9,6 +9,7 @@
   - 844×390 另有網路不穩、重連中、等待玩家、結算、離線期間結束、分區圖（左下座位、右下座位加 47 px 瀏海）、配對中、驗牌不符。
 - **可點的稿**：<https://claude.ai/artifact/5LbJFakwuQTVCBd5yebM6v>（要有權限才開得到）。「搶記憶體」那一頁是現況問題對照、分區圖、遊戲中的十一種狀態、右側座位、兩個尺寸，以及配對（七種狀態）與驗牌（五種狀態）。
 - **原始檔**：[drafts/](drafts/) 是稿的原始檔（Design canvas 格式）。`MrGame.dc.html`（遊戲中與結算，帶 `vw`、`vh`、`state` 等參數）與 `MrFlow.dc.html`（配對與驗牌）是元件，其他 `Mr*.dc.html` 是各狀態的包裝稿。`Main.dc.html` 是 Artifact 的首頁，`canvas.json` 是整個 Artifact 的排版，平台的稿在 [platform/web/ui-kit/design/drafts](../../../../platform/web/ui-kit/design/drafts/)，兩邊合起來發佈。
+  **原始檔不能直接用瀏覽器開**：要 Design canvas 的執行環境才渲染得出來。每個檔都引用執行環境的 `support.js`，`Main.dc.html` 另引用一張現況截圖，這兩樣都不在 repo。對稿請看 [screens/](screens/)。
 
 ## 檔案
 
@@ -18,6 +19,7 @@
 | [theme-proposal.md](theme-proposal.md) | 本遊戲的 `game.*` 主題符記提案與對比實測；也是兩支檢查腳本的唯一數字來源 |
 | [zones-check.mjs](zones-check.mjs) | 分區參考算法與檢查：`node games/memory-rush/docs/design/zones-check.mjs`。正組 14 組（5 種視窗 × 左右座位 × 有無安全區）全部不重疊、不超出安全區、內容裝得下，而且三個對照組都被抓到，才回 0 |
 | [contrast-check.mjs](contrast-check.mjs) | HUD 對比檢查：`node games/memory-rush/docs/design/contrast-check.mjs`。每一對取底板疊在 10 種場地物件上的最差值；舊的半透明底板當對照組 |
+| [selftest.sh](selftest.sh) | 兩支檢查的自我測試：`bash games/memory-rush/docs/design/selftest.sh`。在複本上跑 11 個情況（含空白與符號連結的路徑、對照組失效、檢查 0 組、判斷不了是否直接執行、底板改回半透明），確認檢查不會假綠 |
 | [drafts/](drafts/)、[screens/](screens/) | 稿的原始檔與截圖 |
 
 平台共用的連線面板、聲明元件、對話框見 [platform/web/ui-kit/design](../../../../platform/web/ui-kit/design/README.md)。相關裁決：[D-2026-12-08-ux-001](../../../../docs/decisions/2026-12-08-ux-001.md)。

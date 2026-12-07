@@ -226,13 +226,15 @@ function main(argv) {
 }
 
 // 直接執行時才跑（被 import 時不跑）。用真實路徑比對，路徑含空白或經過符號連結時也成立。
-const isMain = (() => {
-  if (!process.argv[1]) return false;
+// 判斷不了（realpath 丟例外）時不能默默略過：那會沒有任何輸出、結束碼 0，看起來像通過。
+export function isDirectRun(metaUrl, argv1 = process.argv[1]) {
+  if (!argv1) return false; // node -e、REPL 等沒有腳本路徑的情況只可能是被 import
   try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
-  } catch {
-    return false;
+    return realpathSync(fileURLToPath(metaUrl)) === realpathSync(argv1);
+  } catch (err) {
+    console.error(`無法判斷 ${fileURLToPath(metaUrl)} 是不是直接執行（${err.message}），當作檢查失敗`);
+    process.exit(1);
   }
-})();
+}
 
-if (isMain) process.exit(main(process.argv.slice(2)));
+if (isDirectRun(import.meta.url)) process.exit(main(process.argv.slice(2)));

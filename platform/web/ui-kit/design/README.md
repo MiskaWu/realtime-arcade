@@ -7,6 +7,7 @@
 - **不用登入**：[screens/](screens/) 有代表性截圖，用 Chromium 實際渲染 [drafts/](drafts/) 的原始檔產生。大廳一般狀態有四種尺寸（844×390、915×412、1280×720、1920×1080），844×390 另有斷線、錯誤、從遊戲回來，1920×1080 另有斷線；`kit-1280.png` 是共用元件表。
 - **可點的稿**：<https://claude.ai/artifact/5LbJFakwuQTVCBd5yebM6v>（要有權限才開得到）。「平台」那一頁是大廳八種狀態、兩個尺寸，以及共用元件表；同一個 Artifact 也放了各遊戲的稿。
 - **原始檔**：[drafts/](drafts/) 是稿的原始檔（Design canvas 格式）。`Lobby.dc.html` 是大廳元件（帶 `vw`、`vh`、`state` 參數），`Kit.dc.html` 是共用元件表，其他 `Lobby*.dc.html` 是各狀態的包裝稿。
+  **原始檔不能直接用瀏覽器開**：要 Design canvas 的執行環境才渲染得出來。每個檔都引用執行環境的 `support.js`，它不在 repo。對稿請看 [screens/](screens/)。
 
 ## 檔案
 

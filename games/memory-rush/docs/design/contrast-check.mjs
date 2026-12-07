@@ -5,9 +5,7 @@
 // 檢查必須抓到它；抓不到就整體失敗。
 // 依據：09 U5（一般文字 4.5:1，大字與圖形 3:1）；art/styles/memory-rush/tokens.json 的限制說明（PR #2）。
 
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { loadTheme } from './zones-check.mjs';
+import { isDirectRun, loadTheme } from './zones-check.mjs';
 
 const C = loadTheme().color;
 
@@ -101,13 +99,4 @@ function main() {
   return failed ? 1 : 0;
 }
 
-const isMain = (() => {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
-  } catch {
-    return false;
-  }
-})();
-
-if (isMain) process.exit(main());
+if (isDirectRun(import.meta.url)) process.exit(main());
