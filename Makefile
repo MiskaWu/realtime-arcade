@@ -115,6 +115,9 @@ check-versions: ## 釘選版本與 docs/references.md 一致
 check-no-payment: ## 憲法第 12 條：依賴與鎖檔不得出現金流或廣告變現 SDK
 	scripts/check-no-payment.sh
 
+test-scripts: ## repo 層腳本的回歸測試：scripts/*.test.sh 全部跑，新增的測試檔自動納入
+	@for t in scripts/*.test.sh; do echo "== $$t"; "$$t" || exit 1; done
+
 check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文件提到的測試名
 	scripts/check-lessons.sh
 	scripts/check-metrics-table.sh
@@ -129,7 +132,7 @@ web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過�
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs web-build-check ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts web-build-check ## 全部靜態檢查
 
 verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...

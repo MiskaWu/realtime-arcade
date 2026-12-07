@@ -78,7 +78,7 @@ jobs:
           scripts/check-sim-tests.sh "origin/$BASE_REF"
           scripts/check-pr-evidence.sh
           scripts/check-commit-msgs.sh "origin/$BASE_REF"
-      - run: scripts/check-commit-msgs.test.sh && scripts/check-lessons.sh && scripts/check-metrics-table.sh && scripts/check-doc-tests.sh && scripts/check-no-payment.sh
+      - run: make test-scripts check-docs check-no-payment
 
   l1-unit:
     needs: changes

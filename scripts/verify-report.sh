@@ -45,12 +45,12 @@ for l in "${layers[@]}"; do
   out=$(bash -c "$cmd" 2>&1); code=$?
   dur=$((SECONDS - start))
   if ((code == 0)); then res="通過"; else res="失敗"; failed=$((failed + 1))
-    snippets+=("### $l 失敗輸出（最後 30 行）"$'\n\n```text\n'"$(tail -n 30 <<<"$out")"$'\n```\n')
+    snippets+=("#### $l 失敗輸出（最後 30 行）"$'\n\n```text\n'"$(tail -n 30 <<<"$out")"$'\n```\n')
   fi
   rows+=("| $l | \`$cmd\` | $res | $code | ${dur}s |")
 done
 
-if ((failed == 0)); then echo "## 驗證結果：全部通過"; else echo "## 驗證結果：$failed 項失敗"; fi
+if ((failed == 0)); then echo "### 驗證結果：全部通過"; else echo "### 驗證結果：$failed 項失敗"; fi
 echo
 echo "| 層 | 指令 | 結果 | 結束碼 | 耗時 |"
 echo "|---|---|---|---|---|"
