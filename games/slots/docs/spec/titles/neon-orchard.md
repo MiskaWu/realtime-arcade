@@ -320,13 +320,16 @@ RTP：    (ΣX_i − n × RTP_v)²            ≤ 25 × n × Var_v
 
 ## 11. 測試向量
 
-亂數定義見 [../game-rules.md](../game-rules.md) §4。這些值用驗算程式產生，並以 `shasum -a 256` 與 `bc` 獨立重算過承諾值、金鑰 `K`、序號 5 與 6901 的第一個亂數與停點。
-三個版本每輪都是 30 格，同一個 `(K, nonce)` 抽出的亂數與停點在三個版本相同，只有盤面不同。
+亂數與承諾的定義見 [../game-rules.md](../game-rules.md) §4。這些值用驗算程式產生，並以 `shasum -a 256` 與 `bc` 獨立重算過金鑰 `K`、序號 5 與 6901 的第一個亂數與停點；三個承諾另以 `shasum -a 256` 與一支獨立的 Go 程式各算一次，結果相同。
+三個版本每輪都是 30 格，同一個 `(K, nonce)` 抽出的亂數與停點在三個版本相同，只有盤面不同。承諾涵蓋版本雜湊（§11.1）與 `rules_version`，所以三個版本的承諾不同，`K` 相同。
 
 ```text
-server_seed = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
-commit      = SHA-256(server_seed)
-            = 630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd
+server_seed   = 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+rules_version = 1（承諾裡是 4 位元組大端：00000001）
+commit_v      = SHA-256("slots/commit/v1" ‖ server_seed ‖ version_hash_v ‖ rules_version)    共 83 位元組
+  rtp96       = 5d7e1d6a4a50d685d1e8fe3a47cc4b88c02cbb3d6a4d6bbddb998506624866e9
+  rtp94       = f5e6ee4760e349cefad84a2a1fedd80922b0d7acc3c1d09e8118acf06748bf33
+  rtp92       = 6576abe9471554369a222dde74fc6d0708e61104b12b811a52c2017fe7a38bc5
 client_seed = "player-seed-01"
 K           = SHA-256("slots/v1" ‖ server_seed ‖ client_seed)
             = dc8d33d3fafc78cd8ed9339ce7e3d9dcac0cbbca01011299c8886538abeddfb3
