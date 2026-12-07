@@ -10,7 +10,7 @@ declare -A CMD=(
 
 layers_for_changes() {
   local base changed
-  base=$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)
+  base=$(scripts/verify-base.sh)
   changed=$({ git diff --name-only "$base" --; git ls-files --others --exclude-standard; } | sort -u)
   local l0=0 l1=0 l2=0 l3=0 l4=0
   while IFS= read -r f; do
