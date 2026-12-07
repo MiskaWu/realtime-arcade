@@ -12,6 +12,10 @@
 #   5. 既有遊戲的待補清單只能變短：相對 origin/main 新增的列，要附這個 PR 新增的裁決紀錄。
 #   6. release/manifest.json 存在時，裡面的遊戲不得有待補項目。
 #   7. 同上，也不得有 docs/fable-queue.md「待處理」表裡的降級複核項目（docs/ai-workflow.md §5）。
+#   8. 規格階段（裁決 docs/decisions/2026-12-08-G0-02.md）：待補清單有一列 `<id>	spec-stage` 的遊戲，
+#      只要 games/<id>/ 底下只有 RULES.md 與 docs/**、而且沒有 proto/<id 去掉連字號>/，就只查 RULES.md 存在，
+#      不查第 2、3 項，並逐項警告第 14 條還缺什麼；目錄樹一出現其他檔就失敗（離開規格階段要刪掉這一列）。
+#      spec-stage 不得與同一款遊戲的其他待補列並存。沒登記的遊戲不論有沒有程式碼，一律照完整規則。
 # F0 補完某一項的檢查時，把對應的待補列刪掉，並在這裡加上那項檢查。
 # CHECK_ROOT 指定 repo 根目錄（selftest 用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
 set -uo pipefail
@@ -48,6 +52,17 @@ resolve() { # $1 遊戲 id、$2 參照；存在就回 0
   fi
 }
 
+# 登記了 spec-stage 的遊戲
+spec_stage() { [[ -f "$pending" ]] && tail -n +2 "$pending" | awk -F'\t' -v g="$1" '$1 == g && $2 == "spec-stage" {f = 1} END {exit !f}'; }
+# 規格階段的目錄樹：games/<id>/ 只有 RULES.md 與 docs/**（允許清單，不看副檔名），且沒有 proto/<id 去掉連字號>/。
+# 不合時印出第一個多出來的東西。
+spec_tree_extra() {
+  local id=$1 extra
+  extra=$(find "games/$id" -mindepth 1 \( -type f -o -type l \) ! -path "games/$id/RULES.md" ! -path "games/$id/docs/*" | sort | head -n1)
+  [[ -n "$extra" ]] && { echo "$extra"; return; }
+  [[ -e "proto/${id//-/}" ]] && echo "proto/${id//-/}/"
+}
+
 shopt -s nullglob
 ids=()
 for d in games/*/; do ids+=("$(basename "$d")"); done
@@ -56,6 +71,15 @@ for d in games/*/; do ids+=("$(basename "$d")"); done
 for id in "${ids[@]}"; do
   rules=games/$id/RULES.md
   [[ -f "$rules" ]] || { err "[$id] 缺 $rules（憲法「適用範圍與分層」）"; continue; }
+  if spec_stage "$id"; then
+    extra=$(spec_tree_extra "$id")
+    if [[ -n "$extra" ]]; then
+      err "[$id] 已離開規格階段（出現 $extra）：刪掉 $pending 的 spec-stage 列，完整規則生效；尚缺的項目逐項列進待補清單並附這個 PR 新增的裁決"
+    else
+      echo "::warning::[$id] 規格階段：只查了規章存在。第 14 條還缺：企劃書與設計產物、第 1、2、3 條的測試、弱網路、UI 檢查、純積分聲明、統計介面；不得上架（裁決 D-2026-12-08-G0-02）"
+    fi
+    continue
+  fi
   rows=0
   while IFS=$'\t' read -r line sec first cell; do
     rows=$((rows + 1))
@@ -88,6 +112,9 @@ if [[ -f "$pending" ]]; then
     [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || err "$where 的期限要寫成 YYYY-MM-DD"
     [[ -f "$decision" ]] || err "$where 的裁決紀錄 $decision 不存在"
     echo "::warning::[$game] 第 14 條「$item」未強制：$reason（負責：$lane，期限 $due）"
+    if [[ "$item" != spec-stage ]] && spec_stage "$game"; then
+      err "$where：同一款遊戲已登記 spec-stage，不得再有其他待補列（離開規格階段時刪掉 spec-stage 再逐項列）"
+    fi
   done < <(tail -n +2 "$pending")
 fi
 
