@@ -7,7 +7,8 @@
 - 編輯檔案後自動格式化（`PostToolUse` hook）。
 - 收工前自動跑 `make verify-fast`，失敗會把輸出丟回來（`Stop` hook）。
 - 產生碼、黃金重播、`.env` 受 deny 規則保護；`git push`、編輯 `CONSTITUTION.md` 與 `.claude/settings.json` 會先詢問。
-- 2026-12-05 起，專案擁有者為了無人值守開發，放行本機 commit、加套件、改規格與協定、`make golden-update`、`make migrate*`（原本都要詢問），以及 `make gen-tables`（原本會被自動模式擋下）。憲法第 5 條寫的「`make golden-update` 需人工確認」因此暫時沒有機器強制，待擁有者決定恢復或修憲。
+- 重寫黃金重播或三角函數表的四條路都會先詢問（憲法第 5 條）：`make golden-update`、`make gen-tables`，以及它們底下的 `go run …/cmd/replay record`、`go generate`。2026-12-07 擁有者決定恢復；只改 make 目標擋不住，因為底下的指令原本直接放行。
+- 2026-12-05 起，專案擁有者為了無人值守開發，放行本機 commit、加套件、改規格與協定、`make migrate*`（原本都要詢問），目前維持放行。
 
 設定在 `.claude/settings.json`；hook 腳本在 `.claude/hooks/`。
 
