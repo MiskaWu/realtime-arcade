@@ -1,9 +1,9 @@
 # 老虎機路線圖（C 線：引擎與第一款）
 
-交付項照 `docs/handoff/05` 的 C 段落，依序、各自成 PR；一個交付項對應一個 session（[CLAUDE.md](../../../CLAUDE.md)）。
-驗收以 07 的 B 節為準（落地後改連 `docs/acceptance/`），回報一律附指令與輸出（憲法第 7 條）。整條線的門檻：B1–B17 全過、`make verify GAME=slots` 全綠、conformance 通過。
+交付項依序、各自成 PR；一個交付項對應一個 session（[CLAUDE.md](../../../CLAUDE.md)）。
+驗收條件 B1–B18 是全 repo 共用的驗收清單，還沒進 repo（落地後連到 `docs/acceptance/`，由協調線處理）；回報一律附指令與輸出（憲法第 7 條）。整條線的門檻：B1–B17 全過、`make verify GAME=slots` 全綠、conformance 通過。
 
-| # | 交付項 | 對應 07 B 節 | 前提 | 狀態 |
+| # | 交付項 | 對應驗收條件 | 前提 | 狀態 |
 |---|---|---|---|---|
 | 1 | 企劃書、規格、規章：[design-brief.md](design-brief.md)、[spec/](spec/)、[../RULES.md](../RULES.md)；送數學複核，結論存 `docs/math-review/` | B1、B4 | 無 | 文件完成，**待數學複核** |
 | 2 | 引擎 `games/slots/internal/{engine,sim,mech/lines}`：資料格式、結構驗證 V1–V12、機制介面與註冊表、純函式的一局計算、版本雜湊 | B2（載入時 RTP 精確相等） | 第 1 項複核通過；depguard 延伸（協調線） | 未開始 |
@@ -23,6 +23,6 @@
 - 結論檔記下被複核的三個版本雜湊，與 [neon-orchard §11.1](spec/titles/neon-orchard.md) 相同。
 - 之後若改了輪帶、賠付表或線，雜湊會變，要重新複核才能上架。
 
-## 時程參考
+## 落後時
 
-`docs/handoff/04` 排定 12/9 晚擁有者試玩第一款。第 1 項卡在數學複核，複核排在治理線合併之後；落後時照 04 的砍除順序處理，不降低 B 節的門檻。
+第 1 項卡在數學複核，後面各項都以它為前提。落後時照協調線排的砍除順序處理，不降低驗收條件的門檻。
