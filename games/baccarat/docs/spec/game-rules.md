@@ -248,7 +248,7 @@ for i = 0…5:
 | 補牌規則 | §3 | 維基百科〈Baccarat〉的 punto banco 補牌表 | 一致 |
 | 八副牌莊家優勢（第二來源） | 同上 | 維基百科〈Baccarat〉：莊 1.06%、閒 1.24%、和（8 倍）14.4% | 一致 |
 
-來源（2026-12-08 讀取；登記到 `docs/references.md` 由協調線處理）：
+來源（2026-12-08 讀取）：
 
 - https://wizardofodds.com/games/baccarat/basics/
 - https://wizardofodds.com/games/baccarat/
