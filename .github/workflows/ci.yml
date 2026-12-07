@@ -69,16 +69,31 @@ jobs:
       - run: make fmt-check lint-go lint-sim staticcheck vuln lint-py lint-ci
       - run: make proto-check gen-check check-versions
       - run: make lint-web web-build-check
-      - name: 憲法第 5、7、11 條檢查
-        if: github.event_name == 'pull_request'
+      # 以下各項各自一步，前一項紅了後面照跑：一個失敗不能遮住其他結果（lessons L-014、L-018）。
+      - name: 憲法第 5 條：動到 sim 要附測試
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/check-sim-tests.sh "origin/$BASE_REF"
+      - name: 憲法第 7 條：PR 附證據表
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+        run: scripts/check-pr-evidence.sh
+      - name: 憲法第 11 條：提交訊息
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
           BASE_REF: ${{ github.base_ref }}
-        run: |
-          scripts/check-sim-tests.sh "origin/$BASE_REF"
-          scripts/check-pr-evidence.sh
-          scripts/check-commit-msgs.sh "origin/$BASE_REF"
-      - run: scripts/check-lessons.sh && scripts/check-metrics-table.sh && scripts/check-doc-tests.sh && scripts/check-no-payment.sh
+        run: scripts/check-commit-msgs.sh "origin/$BASE_REF"
+      - name: 腳本測試
+        if: ${{ !cancelled() }}
+        run: make test-scripts
+      - name: 文件與程式一致
+        if: ${{ !cancelled() }}
+        run: make check-docs
+      - name: 憲法第 12 條：無金流
+        if: ${{ !cancelled() }}
+        run: make check-no-payment
 
   l1-unit:
     needs: changes

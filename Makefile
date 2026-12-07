@@ -115,6 +115,12 @@ check-versions: ## 釘選版本與 docs/references.md 一致
 check-no-payment: ## 憲法第 12 條：依賴與鎖檔不得出現金流或廣告變現 SDK
 	scripts/check-no-payment.sh
 
+test-scripts: ## repo 層腳本的回歸測試：scripts/*.test.sh 全部跑（新增的自動納入），每支在誘餌 repo 裡跑，確認不碰工作中的 repo
+# 執行器自己的測試先在執行器外直接跑：執行器把失敗吞掉時，經由它跑的結果也會一起被吞（lessons L-020）。
+# 兩支都跑完才判定，執行器的測試紅了，其他腳本測試的結果也要看得到（lessons L-014）；
+# 配方在 bash -e 底下跑，所以用 `|| 變數=$$?` 接住失敗，不能寫成 `指令; 變數=$$?`。
+	a=0; scripts/run-script-tests.test.sh || a=$$?; b=0; scripts/run-script-tests.sh || b=$$?; exit $$((a || b))
+
 check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文件提到的測試名
 	scripts/check-lessons.sh
 	scripts/check-metrics-table.sh
@@ -129,7 +135,7 @@ web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過�
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs web-build-check ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts web-build-check ## 全部靜態檢查
 
 verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...

@@ -15,7 +15,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | L5 | 壓測與 profile | `make verify-l5`、`make bench-report` | `l5-perf`（夜間／手動） | 10–30 分 | 不是合併門檻；效能變更以 benchstat 前後比較 |
 | L6 | 部署後冒煙 | `make verify-l6 URL=…` | 保留 | — | 部署後再定 |
 
-`make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
+`make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint，改到 `scripts/` 或 `Makefile` 時加腳本測試）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
 ## 證據表
 
@@ -23,7 +23,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 
 - 參數對應：`fast` = `make verify-fast`；`L0`…`L5` = `make verify-l0`…`make verify-l5`；`all` = L0–L4 逐層；不帶參數時依下一節「變更範圍 → 必跑層」以 `git diff --name-only main...HEAD` 加上未提交變更決定。
 - 每一層逐一執行並記錄：指令全文、結束碼、耗時（秒）、結果（結束碼 0 才算「通過」）、失敗時輸出的最後 30 行。
-- 輸出 Markdown：第一行 `## 驗證結果：全部通過` 或 `## 驗證結果：N 項失敗`；接著 `| 層 | 指令 | 結果 | 結束碼 | 耗時 |` 表；再來每個失敗層的輸出片段；最後一行列出 commit（`git rev-parse --short HEAD`，有未提交變更時加 `-dirty`）。
+- 輸出 Markdown：第一行 `### 驗證結果：全部通過` 或 `### 驗證結果：N 項失敗`（三級標題：報表要原樣貼進 PR 的「## 證據」段落底下，二級標題會把那個段落切斷，見 lessons L-019）；接著 `| 層 | 指令 | 結果 | 結束碼 | 耗時 |` 表；再來每個失敗層的輸出片段；最後一行列出 commit（`git rev-parse --short HEAD`，有未提交變更時加 `-dirty`）。
 - 任一層失敗時腳本結束碼為 1。
 
 ## 變更範圍 → 必跑層
@@ -60,6 +60,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `check-versions.sh` | 設定檔釘選版本 = references.md | `make check-versions` |
 | 無金流（憲法第 12 條） | 依賴與鎖檔不含已知的金流、內購、廣告 SDK（`check-no-payment.sh`） | `make check-no-payment` |
 | 文件與程式一致 | lessons「已強制」的強制手段存在；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
+| repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在誘餌 repo 裡跑（工作目錄與 `GIT_DIR` 都是誘餌），跑完誘餌的分支、HEAD、reflog、設定檔與工作樹都不變；一支失敗不中斷，全部跑完才判定（`run-script-tests.sh`）。執行器自己的測試 `run-script-tests.test.sh` 先在執行器外直接跑一次，執行器把失敗吞掉時才看得到；兩支都跑完才判定 | `make test-scripts` |
 | 正式建置無 test hook | `dist/` 內 `__MR_TEST__` 0 筆 | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |
 | actionlint | GitHub Actions 工作流程 0 問題；`uses:` 全部釘 commit SHA（`check-versions` 檢查） | `make lint-ci` |
