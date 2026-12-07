@@ -2,7 +2,7 @@
 # run-script-tests.sh 自己的測試（lessons L-020）。
 # 要釘住的性質：測試不論沿用 GIT_DIR、還是忘了 -C 直接寫所在目錄的 repo，執行器都要抓到，
 # 改到的不論是分支、HEAD、reflog、設定檔還是工作樹；一支失敗不能遮住其他支的結果；目錄裡沒有測試時要失敗；
-# 在 git hook 的環境裡跑時，執行器自己建誘餌、提交誘餌的操作也不能落到 GIT_DIR 指向的 repo。
+# 在 git hook 的環境裡跑時，執行器自己建誘餌、提交誘餌的操作也不能落到 GIT_DIR 指向的 repo；使用者的全域 git 設定不影響結果。
 # 執行器把失敗吞掉時，這支經由執行器跑的結果也會一起被吞掉，所以 make test-scripts 會先在執行器外直接跑這支。
 # 每個情況把執行器複製到暫存目錄的 scripts/ 底下、旁邊只放那個情況的假測試再跑，
 # 所以執行器再怎麼壞，也跑不到真的 scripts/*.test.sh（包括這支），不會遞迴。
@@ -72,6 +72,17 @@ mk exitcode b-after.test.sh 'echo 後面那支有跑到'
 expect fail exitcode "一支失敗，後面照跑" "a-exit.test.sh（結束碼 3）" "後面那支有跑到" "2 支中 1 支失敗"
 
 expect fail empty "目錄裡沒有任何測試" "沒有找到任何 *.test.sh"
+
+# 使用者的全域 git 設定不能影響結果：全域設定把 hook 目錄指到一支一定失敗的 pre-commit，
+# 執行器提交誘餌時不能用到它（執行器沒蓋掉 GIT_CONFIG_GLOBAL 時，建誘餌就會失敗）。
+n=$((n + 1))
+mk globalcfg ok.test.sh 'echo 乾淨的測試'
+cp "$runner" "$tmp/globalcfg/scripts/" || exit 1
+mkdir -p "$tmp/user-hooks" && printf '#!/bin/sh\nexit 1\n' >"$tmp/user-hooks/pre-commit" &&
+  chmod +x "$tmp/user-hooks/pre-commit" && printf '[core]\n\thooksPath = %s\n' "$tmp/user-hooks" >"$tmp/user-gitconfig" || exit 1
+if ! out=$(cd "$tmp/globalcfg" && GIT_CONFIG_GLOBAL="$tmp/user-gitconfig" ./scripts/run-script-tests.sh 2>&1); then
+  echo "失敗：使用者的全域 git 設定影響了執行器（全域設定指向一定失敗的 hook）：$out"; fail=1
+fi
 
 # 在 git hook 裡跑的是執行器本身（pre-push 跑 verify-l0），它自己也會 git init、git commit 誘餌。
 # 執行器沒先清掉 hook 匯出的 GIT_DIR 時，這些操作會落到 GIT_DIR 指向的 repo，也就是真的 repo（lessons L-020）。
