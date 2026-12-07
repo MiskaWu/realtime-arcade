@@ -136,7 +136,14 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, sparse-checkout: scripts }
+        with:
+          persist-credentials: false
+          # 檢查腳本用基準分支釘版的 yq 解析 PR 的 workflow（lessons L-022）
+          sparse-checkout: |
+            scripts
+            tools/yq
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: tools/yq/go.mod, cache-dependency-path: tools/yq/go.sum }
       - name: 取 PR 的 workflow 檔（只讀，不執行）
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

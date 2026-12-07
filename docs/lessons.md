@@ -284,8 +284,8 @@ flowchart LR
 - 症狀：審查 workflow 的 `review-passed` 依賴 plan；fork 來的 PR 或草稿讓 plan 被條件略過時，`review-passed` 也跟著略過，而規則集把略過當成通過。另外，同 repo 的 PR 可以在自己的 workflow 加一個叫 `review-passed` 的 job（或要 `checks: write` 自己寫檢查結果），必要檢查只比對名稱，分不出是誰產生的。`check-workflow-secrets.sh` 只認 `secrets.<名稱>`，`toJSON(secrets)`、`secrets[...]`、`secrets: inherit` 都繞得過。
 - 根因：把「檢查跑過且綠」當成「檢查的目的達成」，沒有從攻擊者的角度問：這個綠燈還能怎麼得到。必要檢查是名稱加結論的比對，任何會影響名稱或讓 job 不執行的路徑都是缺口；擋特定寫法的掃描，也要先問「不寫成那個樣子還拿得到嗎」。
 - 為什麼沒有更早被抓到：當時的腳本測試只餵「正常的審查 workflow」與「明顯違規」兩種資料，沒有「被略過」與「另一個 workflow 冒名」的資料；秘密掃描的 fixture 只有具名引用。
-- 修正：`review-passed` 改成 `if: always()`，前置沒成功就失敗；用基準分支的 `scripts/check-review-check.sh` 掃 PR 的 workflow，別的 workflow 出現 `review-passed`、要 `checks`／`statuses` 寫入權、job 名稱用運算式拼字就失敗，`review.yml` 的觸發只能是 `pull_request_target`。秘密掃描在去掉註解、具名引用與 `secrets:` 對映鍵後，只要還出現 `secrets` 就失敗。
-- 強制手段：`scripts/check-review-check.test.sh` 的六案與 `scripts/check-workflow-secrets.test.sh` 的「toJSON(secrets)」「secrets: inherit」「具名傳遞」三案（實作前失敗：修前的秘密掃描對 `toJSON(secrets)` 回 0；冒名的 workflow 沒有任何檢查）；`.github/workflows/review.yml` 的「PR 不得偽造 review-passed」步驟。
+- 修正：`review-passed` 改成 `if: always()`，前置沒成功就失敗；用基準分支的 `scripts/check-review-check.sh` 掃 PR 的 workflow，別的 workflow 出現 `review-passed`、要 `checks`／`statuses` 寫入權、job 名稱用運算式拼字就失敗，`review.yml` 的觸發只能是 `pull_request_target`。秘密掃描在去掉註解、具名引用與 `secrets:` 對映鍵後，只要還出現 `secrets` 就失敗。第二輪審查（PR #14）再找到兩種繞法：`"review-p\x61ssed":` 這類 YAML 跳脫、兩格縮排的運算式 job 名稱都躲得過字面比對與寫死縮排的 awk；改成先用釘版的 yq（`tools/yq`，用基準分支那份）解析，比對解碼後的 job id、job 名稱、權限與觸發，原本的字面比對留作第二層，解析不了的檔不放行。
+- 強制手段：`scripts/check-review-check.test.sh` 的十三案（第二輪加的跳脫字元、兩格縮排、行內物件觸發等七案，在修前的腳本上有六案回 0）與 `scripts/check-workflow-secrets.test.sh` 的「toJSON(secrets)」「secrets: inherit」「具名傳遞」三案（實作前失敗：修前的秘密掃描對 `toJSON(secrets)` 回 0；冒名的 workflow 沒有任何檢查）；`.github/workflows/review.yml` 的「PR 不得偽造 review-passed」步驟。
 - 狀態：已強制（規則集要求 `review-passed` 的來源是 GitHub Actions，仍待擁有者設定，見 `docs/handoff.md`「請協調線處理」）
 - 相關：憲法第 10 條、`scripts/check-review-check.sh`、`scripts/check-workflow-secrets.sh`
 

@@ -116,6 +116,7 @@
 | buf breaking 的基準 | `--against '.git#ref=refs/remotes/origin/main'`：2026-12-08 實測，暫改一個欄位編號後結束碼 100 並指出被刪的欄位；舊寫法 `branch=main` 在 CI 的 checkout 找不到本地 main 而整段略過 | R（實跑） | <https://buf.build/docs/reference/inputs/#git> |
 | actionlint | 1.7.12 | D + R | <https://github.com/rhysd/actionlint/releases>；獨立模組 `tools/actionlint/go.mod`（放進 `tools/go.mod` 會因 YAML 依賴衝突編不過，2026-12-05 實測） |
 | shellcheck | 0.11.0（PyPI 套件 `shellcheck-py==0.11.0.1`，第四段是打包版次） | R（2026-12-08 實跑 `--version`） | <https://pypi.org/project/shellcheck-py/>；actionlint 以 `-shellcheck=scripts/shellcheck.sh` 呼叫，經 `uv tool run` 取用、不落地安裝。PATH 上沒有 shellcheck 時 actionlint 會安靜略過這項（lessons L-021） |
+| yq | 4.54.3（mikefarah/yq，模組 `github.com/mikefarah/yq/v4`） | R（2026-12-08 實跑 `go tool yq --version`） | <https://github.com/mikefarah/yq/releases>；獨立模組 `tools/yq/go.mod`，以 `go -C tools/yq tool yq` 呼叫。實測會解碼雙引號字串的 `\x61` 跳脫、`explode(.)` 展開錨點、`on` 鍵維持字串；重複的鍵會照原樣輸出兩次（所以檢查比對 JSON 文字，不只看 jq 的結果）。審查 workflow 一律用基準分支的這份解析 PR 的 workflow（lessons L-022） |
 | golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |
 | ruff / pytest | 0.17.6 / 9.2.0 | R | PyPI |
