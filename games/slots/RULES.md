@@ -1,0 +1,121 @@
+# 老虎機規章（games/slots）
+
+位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊，不能放寬。每一條都要指向存在的測試或腳本（`scripts/check-game-conformance.sh`）。
+數值的唯一來源是規格與款式資料；本檔只摘要並指向章節，兩者不一致時以規格為準，並修正本檔。
+
+**目前階段：路線圖第 1 項（企劃書、規格、規章）。** 下列各表「測試或腳本」欄寫的是**預定位置**：套件路徑、要斷言什麼、第幾項建立。
+該項落地時，把那一格改成實際的測試名稱或腳本路徑。在那之前 conformance 對這些列不會通過，這是規格先行的預期狀態（處理方式已請協調線決定）。
+
+## 基本資料
+
+- 類型：**請求回應**。每局一個下注請求、一個結果；沒有房間、沒有 tick、玩家之間沒有互動。
+- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款由 S2 線加入，只加資料與機制。
+- 規格：[docs/spec/game-rules.md](docs/spec/game-rules.md)（玩家規則、亂數、結算、斷線、前端）、[docs/spec/engine.md](docs/spec/engine.md)（資料格式、結構驗證、機制介面）、[docs/spec/titles/neon-orchard.md](docs/spec/titles/neon-orchard.md)（第一款數學）。
+- 企劃書：[docs/design-brief.md](docs/design-brief.md)　路線圖：[docs/roadmap.md](docs/roadmap.md)　設計產物：`docs/design/`（UX 線產出後建立）
+- 使用的 platform 模組（未就緒時用介面替身，PR 標記待遷移）：
+
+| 模組 | 用途 |
+|---|---|
+| `platform/session` | 訪客登入與 token |
+| `platform/wsconn` | 伺服器連線：有界讀寫、限流、慢用戶端踢除 |
+| `platform/web/net` | 用戶端連線：重連、連線狀態三級（正常、不穩、重連中） |
+| `platform/ledger` | 積分帳本與冪等結算；儲存用 MongoDB 轉接器 |
+| `platform/fairness` | 計數器式 PRF、承諾與揭露 |
+| `platform/web/ui-kit` | 設計符記、按鈕、聲明、連線面板、降級狀態 |
+| `platform/opsmetrics` | 統計介面與用戶端回報 |
+| `platform/runtime` | 觀測與優雅關機 |
+
+## 數值（唯一來源指向規格）
+
+| 項目 | 值 | 規格章節 | 測試或腳本 |
+|---|---|---|---|
+| 理論 RTP（neon-orchard） | `rtp96` = 24/25、`rtp94` = 47/50、`rtp92` = 23/25，精確分數 | [neon-orchard §7](docs/spec/titles/neon-orchard.md) | `games/slots/internal/engine`：載入時解析式 RTP 與宣告值精確相等，否則拒絕載入（V12；第 2 項建、第 4 項接上資料）。`games/slots/internal/mathreport`：全窮舉 RTP 與解析式逐位相等（第 3 項） |
+| 蒙地卡羅容許範圍 | `z = 5`；`(ΣX − n·RTP)² ≤ 25·n·Var`，命中頻率同法 | [neon-orchard §10](docs/spec/titles/neon-orchard.md) | `games/slots/internal/mathreport`：走真實開獎路徑（含拒絕取樣），固定種子清單加一個隨機種子，失敗時印出種子（第 3 項） |
+| 低波動 | 變異數 ≤ 16 總押注²、命中頻率 ≥ 3/10、最大贏分 ≤ 500 總押注；三版都要成立 | [neon-orchard §9](docs/spec/titles/neon-orchard.md) | `games/slots/internal/mathreport`：三條門檻以精確分數比較（第 3 項） |
+| 命中頻率、變異數、最大贏分、贏分分布 | neon-orchard §8 的精確值 | [neon-orchard §8](docs/spec/titles/neon-orchard.md) | CI 重新產生 `titles/neon-orchard/math-report.md` 並 `git diff --exit-code`（第 3 項） |
+| 盤面與線 | 5 輪 × 3 列；10 條固定線 | [neon-orchard §1、§4](docs/spec/titles/neon-orchard.md) | `games/slots/internal/engine`：結構驗證 V2、V8（第 2 項） |
+| 線注 | 1、2、5、10 積分；總押注 = 10 × 線注 | [neon-orchard §1](docs/spec/titles/neon-orchard.md)、[game-rules §3](docs/spec/game-rules.md) | `games/slots/internal/engine`：V5；伺服器拒絕不在選項內的線注（第 2、6 項） |
+| 判獎 | `lines`，至少 3 連；Wild 連線與第一個非 Wild 的連線取大，同分記 Wild | [neon-orchard §5](docs/spec/titles/neon-orchard.md)、[engine §5.3](docs/spec/engine.md) | `games/slots/internal/mech/lines`：表格驅動，含 §5 的三個 Wild 開頭例子與同分例子（第 2 項） |
+| 亂數與停點 | `K`、PRF、`counter = nonce × 2^16 + draw`、拒絕取樣 | [game-rules §4](docs/spec/game-rules.md) | `games/slots/internal/sim`：neon-orchard §11 的四組測試向量；以可注入的亂數來源強制走到重抽（第 2 項） |
+| 版本雜湊 | neon-orchard §11.1 的三個值 | [engine §3.6](docs/spec/engine.md)、[neon-orchard §11.1](docs/spec/titles/neon-orchard.md) | `games/slots/internal/engine`：標準文字與雜湊等於 §11.1（第 2 項）；資料檔算出的雜湊等於 §11.1（第 4 項） |
+| 帳本不變量 | 每局分錄加總為 0；餘額恆 ≥ 0 | [game-rules §6](docs/spec/game-rules.md) 定理 1、2 | 結算套件（名稱第 5 項定，在 `games/slots/internal/` 下）：隨機操作序列的性質測試，固定種子清單加隨機種子（第 5 項） |
+| 每局只結算一次 | 同一（玩家、局號）最多一筆紀錄、一組分錄 | [game-rules §6](docs/spec/game-rules.md) 定理 3、§7 | 結算套件：重複、亂序、並行送同一局號（L1，第 5 項）；經真實連線重送（L3，第 6 項） |
+| 限制值 | 未確認的局在 Welcome 最多帶回 50 局；紀錄頁 50 局；`nonce` 上限 2^48 − 1；`client_seed` 1–64 字元 | [game-rules §4、§7、§9](docs/spec/game-rules.md) | 結算套件與伺服器的邊界測試（第 5、6 項） |
+| 前端時間 | 最短轉動 1.0 秒；停輪間隔 0.15 秒；3 秒顯示「確認中」；減少動態時 0.3 秒淡入 | [game-rules §12](docs/spec/game-rules.md) | `games/slots/web` 的單元測試，以注入的時鐘驗證（第 7 項） |
+
+## 本遊戲額外的不變量
+
+| 規則 | 為什麼 | 測試或腳本 |
+|---|---|---|
+| 同一種子期的序號從 0 起連續、不跳號（含並行衝突後重算） | 能跳號就能看了結果再決定用不用（GLI-19 v4.0 §5.5.3(c)） | 結算套件：兩個並行的局反覆衝突後，序號仍是 0…n−1 且無缺號（第 5 項） |
+| 局號以玩家為範圍 | 別人送出同一個局號只會開自己的新局，拿不到別人的結果 | 結算套件：兩個玩家用同一個局號各得一筆紀錄（第 5 項） |
+| 結果與網路無關 | 同一局號重送只會拿到同一個結果（GLI-19 v4.0 §6.7.2） | L3：結算後斷線、重連、重送同一局號，結果與餘額不變（第 6 項） |
+| 顯示的盤面就是停點算出的盤面 | 不得把輸的結果換成另一個輸的盤面（GLI-19 v4.0 §6.6.2(e)） | `games/slots/internal/sim`：盤面只由停點與輪帶算出（第 2 項）；L4 比對畫面盤面與伺服器紀錄（第 9 項） |
+| 停輪節奏與結果無關 | 不製造「差一格」的演出（GLI-19 v4.0 §6.7.1(a)(iii)） | `games/slots/web`：同一個到達時間下，不同結果的停輪時間完全相同（第 7 項） |
+| 贏分大於 0 但小於總押注時呈現為「回收」，不用中獎演出 | 不把淨輸呈現成贏 | `games/slots/web`：結果呈現的表格驅動測試（第 7 項） |
+| 引擎內沒有依款式名稱或 id 的分支 | 新款只加資料與機制 | 腳本：在 `games/slots/internal/` 的非測試檔搜尋各款式 id 字串，出現即失敗（第 2 項建立，接進 L0） |
+| `sim` 與 `mech` 是純函式；`mech` 另允許 `math/big` | 憲法第 2 條；同輸入同輸出才能驗算 | depguard `sim-pure` 延伸到這兩處（請協調線處理）；同輸入同輸出以 `-count=20 -race` 執行（第 2 項） |
+| 每個上架版本的版本雜湊都有對應的數學複核紀錄 | 改了資料沒複核不能上線 | conformance：`docs/math-review/` 裡找得到每個上架版本的雜湊（第 3 項提出，協調線接進 conformance） |
+| 已出現在局紀錄的版本資料不刪、不改 | 驗算要能取回當時的資料 | 腳本：已發布版本的資料檔只能新增（第 4 項） |
+| 第一款每輪相鄰兩格（含頭尾）符號不同 | 同一輪的視窗裡同一符號最多兩次、Wild 最多一個 | 第一款資料的測試（第 4 項） |
+| 惡意與格式錯誤的請求全數被拒，積分不變，其他玩家不受影響 | 憲法第 1 條、07 驗收條件 B7 | L3 惡意用戶端（第 6 項） |
+
+## 弱網路門檻
+
+四種網路條件照 07：基準；輕度（80 ms、0.5% 掉包）；中等（150 ms、抖動 30 ms、2%）；惡劣（300 ms、抖動 80 ms、3%）。用 `tools/netsim` 的共用套件。
+名詞：**去同步**是畫面上的餘額或盤面與伺服器紀錄不同；**輸入遺失**是按下旋轉後，既沒有對應的結算、也沒有看到拒絕原因。
+「按下到停輪」的門檻是暫定值【推論：最短轉動 1.0 秒加上各條件的來回延遲與重傳】，第 9 項實測後改成實測依據並在 PR 說明。
+
+| 網路條件 | 指標 | 門檻 | 測試 |
+|---|---|---|---|
+| 四種 | 去同步 | 0 | L4 弱網路套件（第 9 項） |
+| 四種 | 輸入遺失；重複結算 | 0；0 | L4 弱網路套件，對照伺服器局紀錄（第 9 項） |
+| 基準、輕度 | 按下到第 1 輪停下，p95 | ≤ 1.3 秒（暫定） | L4 弱網路套件（第 9 項） |
+| 中等 | 誤判重連 | 0 | L4 弱網路套件（第 9 項） |
+| 中等 | 按下到第 1 輪停下，p95 | ≤ 1.5 秒（暫定） | L4 弱網路套件（第 9 項） |
+| 惡劣 | 出現「連線失敗」 | 0 | L4 弱網路套件（第 9 項） |
+| 惡劣 | 降級提示 | 連線不穩時顯示提示並停用旋轉鍵；進行中的那一局照常完成 | L4 弱網路套件（第 9 項） |
+| 惡劣 | 按下到第 1 輪停下，p95 | ≤ 2.5 秒（暫定） | L4 弱網路套件（第 9 項） |
+| 斷線 5 秒後恢復 | 網路恢復到畫面繼續，p95 | ≤ 2 秒 | L4 弱網路套件（第 9 項） |
+
+## 斷線時的行為
+
+完整規則在 [game-rules §7](docs/spec/game-rules.md)。伺服器端的局是原子的，「中斷的局」只有「已結算、結果還沒讓玩家看到」一種。
+
+| 時機 | 伺服器行為 | 玩家回來看到什麼 | 測試 |
+|---|---|---|---|
+| 按下旋轉、請求還沒送出或還沒到伺服器 | 沒有這一局 | 用同一局號重送，照常結算並呈現 | L4（第 9 項） |
+| 已結算、結果還沒送達 | 有這一局，未確認 | 重連後直接呈現這一局，標示「斷線期間完成的局」；餘額已含這一局 | L3（第 6 項）、L4（第 9 項） |
+| 結果已送達、停輪或演出中 | 有這一局，未確認 | 演出照常完成；重連後補送確認 | L4（第 9 項） |
+| 重新整理或關分頁再開 | 同上兩列之一 | 以「上一局結果」呈現未確認的局；已呈現過的不重播 | L4（第 9 項） |
+| 伺服器重啟或換版排空 | 要嘛已結算、要嘛沒有 | 同上；排空期間的新請求收到「維護中」，積分不變 | L3（第 6 項） |
+| 網路不穩或重連中 | 不受影響 | 旋轉鍵停用並寫出原因；恢復後才能開新局 | L4（第 9 項） |
+
+## UI 門檻
+
+編號對應 `docs/handoff/09` §5 的 UI 驗收條件（之後以 `docs/acceptance/` 為準）。
+
+| 項目 | 門檻 | 測試 |
+|---|---|---|
+| U1 視窗尺寸 | 手機橫向 844×390、915×412；平板 1024×768；桌機 1280×720、1920×1080；截圖比對容許差異 1% | Playwright 截圖基準（第 7、9 項） |
+| U2 重疊 | 帶測試標記的互動元件兩兩不重疊、不被遮住、不超出畫面 | Playwright 外框交集檢查（第 9 項） |
+| U3 觸控目標 | 旋轉、線注、說明、紀錄等按鈕不小於 44×44 | Playwright 量測（第 9 項） |
+| U4 字級 | 手機尺寸下數字與主要文字不小於 12 CSS 像素；畫布內文字依縮放換算 | 腳本（第 9 項） |
+| U5 對比 | 一般文字 ≥ 4.5:1；大字與圖形 ≥ 3:1 | axe；畫布內文字以符記計算（第 9 項） |
+| U6 鍵盤 | 空白鍵或 Enter 可旋轉；焦點順序：線注、旋轉、說明、紀錄；焦點可見、不困住 | Playwright 鍵盤走訪加 axe（第 9 項） |
+| U7 減少動態 | 不播放轉動模糊，改為「轉動中」指示，結果以 0.3 秒淡入 | Playwright 模擬該設定並截圖（第 9 項） |
+| U8 狀態 | [企劃書 §6](docs/design-brief.md) 表中每個畫面的每個狀態都有設計稿與截圖基準 | 每個狀態一張截圖基準；conformance 檢查清單齊全（第 9 項） |
+| U9 符記 | 不寫死色碼與尺寸 | lint 或腳本（第 7 項） |
+| U10 共用元件 | 連線面板、聲明、按鈕用 `platform/web/ui-kit`，不另做 | 共用元件只有一份截圖基準（第 7 項） |
+| U11 首次載入 | 首次載入 JS gzip 合計 ≤ 240,000 B；首屏圖集與字型 ≤ 300 KB gzip（兩者都是暫定值，沿用搶記憶體的預算與量法） | 建置檢查，比照 `scripts/check-bundle-size.mjs`（第 7 項）；L6 |
+| U12 影格時間 | 轉輪動畫期間 p95 ≤ 20 ms（Chromium、1280×720、CPU 降速 4 倍；暫定，第 7 項實測後改） | Playwright 加效能追蹤（第 9 項） |
+| U13 素材 | 尺寸、透明背景、風格一致、可辨識、無品牌 | `asset-reviewer` 清單（素材進來時） |
+| U14 弱網路 | 四種網路條件下畫面可操作，降級狀態正確出現 | L4 弱網路套件（第 9 項） |
+| U15 聲明 | 每個畫面都有「純積分遊戲：無儲值、無兌換」 | L4（第 9 項） |
+| U16 與設計稿一致 | 實作截圖對照 Design 產物，差異都有理由 | `design-reviewer`（第 7 項之後） |
+
+## 數學複核紀錄
+
+- 狀態：**待複核**。複核通過前不寫引擎程式（[路線圖](docs/roadmap.md) 第 1 項）。
+- 對象：[neon-orchard.md](docs/spec/titles/neon-orchard.md) 全文，加上 [game-rules §4、§6](docs/spec/game-rules.md) 與 [engine §5.3、§7](docs/spec/engine.md)；版本雜湊見 neon-orchard §11.1。
+- 複核者：`math-reviewer`（Fable 5.2 high，見 `docs/handoff/11`）。結論檔：`docs/math-review/neon-orchard-<日期>.md`，記下被複核的三個版本雜湊。
