@@ -31,5 +31,11 @@ d=$(mk c8 "sim web golden"); mkdir -p "$d/games/spec/internal/sim"
 expect_out 1 "沒有 game.mk 的遊戲卻有 internal/sim：要失敗" "[spec] 有 games/spec/internal/sim" chk "$d"
 d=$(mk c9 ""); rm -r "$d/games/g/internal" "$d/games/g/web" "$d/games/g/testdata"
 expect 0 "沒有任何能力的遊戲：CAPS 寫成空的也通過" chk "$d"
+d=$(mk c10 "sim web golden"); mkdir -p "$d/games/g/cmd/server"; : >"$d/games/g/cmd/server/main.go"
+expect_out 1 "有 cmd/server/main.go 卻沒宣告 server（部署線會漏掉這款）：要失敗並點名 server" "沒宣告 server" chk "$d"
+d=$(mk c11 "sim web golden server")
+expect_out 1 "宣告了 server 卻沒有 cmd/server/main.go：要失敗並點名 server" "宣告了 server" chk "$d"
+d=$(mk c12 "sim web golden server"); mkdir -p "$d/games/g/cmd/server"; : >"$d/games/g/cmd/server/main.go"
+expect 0 "宣告了 server 且有 cmd/server/main.go：通過" chk "$d"
 
 finish check-game-caps.test

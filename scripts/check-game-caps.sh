@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# 每款遊戲 games/<id>/game.mk 的 CAPS_<id>（sim botai web py golden e2e sqlc buf）要和目錄樹對得上（lessons L-031）。
+# 每款遊戲 games/<id>/game.mk 的 CAPS_<id>（sim botai web py golden e2e sqlc buf server）要和目錄樹對得上（lessons L-031）。
 # Makefile 只走訪宣告了能力的層；漏宣告時那一層什麼都不做、結束碼是 0，是安靜的綠燈。所以兩個方向都擋：
 #   有標誌檔卻沒宣告 → 該層被略過；宣告了卻沒有標誌檔 → 該層對空氣跑。
 # 標誌檔：sim=internal/sim  botai=internal/botai  web=web/package.json  py=bots/python/pyproject.toml
 #         golden=testdata/golden/*.replay.pb  e2e=web/playwright.config.ts  sqlc=sqlc.yaml  buf=buf.gen.yaml
+#         server=cmd/server/main.go（這款有可部署的伺服器；映像與部署線依它選遊戲）
 # 沒有 game.mk 的遊戲（只有規格）不能有任何標誌檔。CHECK_ROOT 指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -11,9 +12,9 @@ cd "$root" || exit 1
 shopt -s nullglob
 declare -A marker=(
   [sim]="internal/sim" [botai]="internal/botai" [web]="web/package.json" [py]="bots/python/pyproject.toml"
-  [golden]="testdata/golden/*.replay.pb" [e2e]="web/playwright.config.ts" [sqlc]="sqlc.yaml" [buf]="buf.gen.yaml"
+  [golden]="testdata/golden/*.replay.pb" [e2e]="web/playwright.config.ts" [sqlc]="sqlc.yaml" [buf]="buf.gen.yaml" [server]="cmd/server/main.go"
 )
-caps_all=(sim botai web py golden e2e sqlc buf)
+caps_all=(sim botai web py golden e2e sqlc buf server)
 bad=0 n=0
 for d in games/*/; do
   id=$(basename "$d"); n=$((n + 1))
