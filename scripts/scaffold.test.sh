@@ -2,11 +2,14 @@
 # 腳手架自測（make test-scaffold）：在暫存副本裡產生一款空遊戲，確認
 #  1. 空遊戲的逐款規則、sim 純度、lint 全過；已存在的遊戲不會被覆寫；沒有重播工具的遊戲不能 golden-init；
 #  2. sim 最上層檔案 import "time" 時，是 depguard 的 sim-pure 規則擋下（不是別的 linter）；
-#  3. 自檢：把範本裡「sim 最上層檔案」的 glob 拿掉（L-060 的舊寫法）重產之後，同一個違規不再被 depguard 擋下，
+#  3. 自檢：把範本裡「sim 最上層檔案」的 glob 拿掉（L-025 的舊寫法）重產之後，同一個違規不再被 depguard 擋下，
 #     證明第 2 項的斷言真的依賴那兩行。
 # 封閉：只複製 git 追蹤的檔案到 mktemp 的暫存目錄，所有改動都在副本裡；工作中的 repo 不動。
 # 未提交的新檔要先 git add，副本才看得到。
 set -uo pipefail
+# 在 git hook 裡跑時 GIT_DIR 等變數指向真的 repo；清掉，這支只會讀 git ls-files（lessons L-020）。
+while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 1
 trap 'rm -r "$tmp"' EXIT
