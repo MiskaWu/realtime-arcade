@@ -237,6 +237,100 @@ linters:
               desc: "只有 memory-rush 自己能 import 它的套件（憲法第 13 條）"
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
               desc: "只有 memory-rush 自己能 import 它的協定產生碼（憲法第 13 條）"
+        sim-pure-slots:
+          list-mode: strict
+          files:
+            - "**/games/slots/internal/sim/*.go"
+            - "**/games/slots/internal/sim/**/*.go"
+            - "!$test"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/slots/shared # 只有 go:embed 的路徑檔
+        sim-pure-test-slots:
+          # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
+          list-mode: strict
+          files:
+            - "**/games/slots/internal/sim/*_test.go"
+            - "**/games/slots/internal/sim/**/*_test.go"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - testing
+            - os
+            - crypto/rand
+            - math
+            - encoding/hex
+            - path/filepath
+            - strings
+            - strconv
+            - github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/slots/shared
+        room-no-store-slots:
+          files:
+            - "**/games/slots/internal/room/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/store
+              desc: "落庫透過注入的介面"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/api
+              desc: "room 不依賴 api"
+        api-no-sim-slots:
+          files:
+            - "**/games/slots/internal/api/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
+              desc: "api 只能透過 room/match"
+        match-no-store-slots:
+          files:
+            - "**/games/slots/internal/match/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/store
+              desc: "match 不碰持久層（backend.md §1）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/api
+              desc: "match 不依賴 api"
+        store-leaf-slots:
+          files:
+            - "**/games/slots/internal/store/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/room
+              desc: "store 是葉節點"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
+              desc: "store 是葉節點"
+        platform-no-protocol-slots:
+          files:
+            - "**/platform/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots/
+              desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+        games-isolation-slots:
+          # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/slots/shared 與
+          # 協定產生碼 gen/go/slots 只准本遊戲 import（ADR-0001）。
+          files:
+            - $all
+            - "!**/games/slots/**"
+            - "!**/gen/go/slots/**"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots/
+              desc: "只有 slots 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots/
+              desc: "只有 slots 自己能 import 它的協定產生碼（憲法第 13 條）"
         # games:end
         # 以下是搶記憶體自己的設計規則（子套件層次），不通用。
         ledger-no-market:
