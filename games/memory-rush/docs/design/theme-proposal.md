@@ -1,6 +1,6 @@
 # 設計符記提案：搶記憶體主題（`game.*`）
 
-狀態：**提案**（UX 線，2026-12-08）。數值取自擁有者 2026-12-08 核准的定稿（`art/styles/memory-rush/tokens.json`，PR #2 已合併）與
+狀態：**提案**（UX 線，2026-12-08）。數值取自已核准風格的色票初稿（`art/styles/memory-rush/tokens.json`，PR #2 已合併；擁有者 2026-12-08 核准的是風格圖）與
 [art-direction.md](../art-direction.md) §2、§3、§6。本檔的新增與改動由 UX 線另開 PR 寫回那份 `tokens.json`。
 
 ## 1. 覆寫範圍
@@ -15,7 +15,7 @@
 ```json
 {
   "status": "提案：UX 線 2026-12-08，待寫回 art/styles/memory-rush/tokens.json",
-  "source": "art/styles/memory-rush/tokens.json（擁有者 2026-12-08 核准的定稿）＋ games/memory-rush/docs/design/theme-proposal.md 的新增",
+  "source": "art/styles/memory-rush/tokens.json（已核准風格的色票初稿）＋ games/memory-rush/docs/design/theme-proposal.md 的新增",
   "game": {
     "color": {
       "field": "#0F3B3F",
@@ -108,7 +108,7 @@ HUD 底板疊在場地上，底下可能經過任何物件，所以每一列取�
 
 **不採用的做法**：
 
-- 85% 半透明底板（定稿早期的版本，PR #2 合併前已改成不透明）。底板下方經過命中閃白時，銅箔只有 2.97:1、漲價紅 3.11、停用字 3.47、可疑紫 3.53，和定稿對比說明的數字一致。`contrast-check.mjs` 把它當對照組，每次都要抓得到。
+- 85% 半透明底板（定稿早期的版本，PR #2 合併前已改成不透明）。底板下方經過命中閃白時，銅箔只有 2.97:1、漲價紅 3.11、停用字 3.47、可疑紫 3.53；其中銅箔與漲價紅和色票初稿對比說明列的數字一致（另外兩個它沒有列）。`contrast-check.mjs` 把它當對照組，每次都要抓得到。
 - 新聞發生時整列換成半透明紅底：漲價紅在那個底上只有 4.13:1；所以改用 `newsOutline` 的 2 px 外框標示新聞列（圖形門檻 3:1），數字顏色不變。
 
 代價：底板不透明之後，角落面板下方的場地完全看不到（面積不變，見裁決的「請擁有者回看」）。
