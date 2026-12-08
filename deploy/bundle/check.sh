@@ -8,7 +8,7 @@
 #   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要用 JSON 陣列
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
-#   - 站台設定：每段 reverse_proxy 帶 header_up X-Real-IP、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
+#   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；根目錄用暫時性轉址；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
 #   - 有可執行的 <專案>-backup.sh
@@ -30,24 +30,33 @@ vals() {
   ' "$1"
 }
 
-# proxies <站台設定>：每個 reverse_proxy 區塊印一行「<前綴> <段> <health_uri> <xrip 或 ->」。
+# proxies <站台設定>：每個 reverse_proxy（區塊或一行寫法）印一行「<前綴> <段> <health_uri> <X-Real-IP 的設定>」。
 # 前綴取自外層的 handle_path（沒有就是 -）；段是 ws（handle /v1/ws）、rest（不帶比對條件的 handle）或 other。
+# X-Real-IP 的設定：區塊裡每一行動到它的 header_up（含 +、- 前綴）寫成「<小寫名稱>=<其餘參數以 _ 相連>」，多行以 , 相連，沒有就是 -；
+# 恰好一行 header_up X-Real-IP {client_ip} 時是 x-real-ip={client_ip}。
 # 註解先拿掉；大括號逐行計數（{client_ip} 這類佔位在同一行開合，不影響層數）。
 proxies() {
   awk '
     { sub(/#.*/, ""); line = $0; opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line) }
     $1 == "handle_path" && opens > closes { pfx = $2; pdepth = depth + 1 }
     $1 == "handle" && opens > closes { seg = ($2 == "/v1/ws") ? "ws" : (($2 == "{") ? "rest" : "other"); sdepth = depth + 1 }
-    $1 == "reverse_proxy" && opens > closes { n++; rp[n] = pfx; rs[n] = seg; rdepth = depth + 1; inrp = 1 }
+    $1 == "reverse_proxy" { n++; rp[n] = pfx; rs[n] = seg; if (opens > closes) { rdepth = depth + 1; inrp = 1 } }
     inrp && $1 == "health_uri" { hu[n] = $2 }
-    inrp && $1 == "header_up" && tolower($2) == "x-real-ip" { xr[n] = 1 }
+    inrp && $1 == "header_up" {
+      name = tolower($2); bare = name; sub(/^[+-]/, "", bare)
+      if (bare == "x-real-ip") {
+        v = name "="
+        for (k = 3; k <= NF; k++) v = v (k > 3 ? "_" : "") $k
+        xr[n] = (xr[n] == "" ? v : xr[n] "," v)
+      }
+    }
     { depth += opens - closes }
     inrp && depth < rdepth { inrp = 0 }
     seg != "" && depth < sdepth { seg = "" }
     pfx != "" && depth < pdepth { pfx = "" }
     END {
       for (i = 1; i <= n; i++)
-        printf "%s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] ? "xrip" : "-")
+        printf "%s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] == "" ? "-" : xr[i])
     }
   ' "$1"
 }
@@ -127,7 +136,8 @@ for c in "${caddy[@]}"; do
     err "$n" "不得改寫轉給上游的 Host：伺服器的 WebSocket 同源檢查靠原樣的 Host（reverse_proxy 預設就不改）"
   fi
 
-  # 每段 reverse_proxy 都帶 X-Real-IP（驗收 E4）；WebSocket 那段健康看 /healthz、其餘請求那段看 /readyz（驗收 E5）
+  # 每個 reverse_proxy（含一行寫法）都恰好一行 header_up X-Real-IP {client_ip}（驗收 E4）；
+  # WebSocket 那段健康看 /healthz、其餘請求那段看 /readyz（驗收 E5）
   rps_text=$(proxies "$c")
   rps=()
   [[ -z "$rps_text" ]] || mapfile -t rps <<<"$rps_text"
@@ -135,8 +145,11 @@ for c in "${caddy[@]}"; do
   for r in "${rps[@]}"; do
     read -r rp rs hu xr <<<"$r"
     case "$rs" in ws) seg="WebSocket 那段" ;; rest) seg="其餘請求那段" ;; *) seg="reverse_proxy（$rs）" ;; esac
-    [[ "$xr" == xrip ]] ||
+    if [[ "$xr" == - ]]; then
       err "$n" "$rp 底下 $seg沒帶 header_up X-Real-IP {client_ip}：用戶端自己帶的值會原樣轉給伺服器，伺服器又信任 edge-caddy（驗收 E4）"
+    elif [[ "$xr" != 'x-real-ip={client_ip}' ]]; then
+      err "$n" "$rp 底下 $seg的 X-Real-IP 要恰好一行 header_up X-Real-IP {client_ip}（目前 $xr）：別的值、附加（+）或多一行都會讓用戶端影響伺服器看到的來源位址（驗收 E4）"
+    fi
     if [[ "$rs" == ws && "$hu" != /healthz ]]; then
       err "$n" "$rp 底下 WebSocket 那段的健康檢查要看 /healthz（目前 $hu）：換版時排空中的舊位子 /readyz 回 503，仍要收得到重連，進行中的局才打得完（驗收 E5）"
     elif [[ "$rs" == rest && "$hu" != /readyz ]]; then
@@ -144,11 +157,11 @@ for c in "${caddy[@]}"; do
     fi
   done
 
-  # 管理路徑兩層都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
+  # 管理路徑在根目錄與每款的前綴底下都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
   # （Caddy 的正則是 RE2；這裡用到的寫法在 grep -E 的語意相同，(?i) 換成 grep -i）
   re=$(grep -E '^[[:space:]]*@internal[[:space:]]+path_regexp[[:space:]]' <<<"$body" | head -n 1 | awk '{ print $NF }')
   if [[ -z "$re" ]]; then
-    err "$n" "要用 @internal path_regexp 擋 /metrics 與 /debug（根目錄與每款的前綴底下兩層都要，驗收 E3）"
+    err "$n" "要用 @internal path_regexp 擋 /metrics 與 /debug（根目錄與每款的前綴底下都要，驗收 E3）"
   elif [[ "$re" != '(?i)'* ]]; then
     err "$n" "@internal 的正則要以 (?i) 開頭：不分大小寫，/METRICS 也要擋（驗收 E3）"
   else
@@ -162,7 +175,7 @@ for c in "${caddy[@]}"; do
       allow+=("/$g/" "/$g/v1/ws" "/$g/v1/auth/guest" "/$g/healthz" "/$g/readyz" "/$g/index.html" "/$g/debugger.js" "/$g/assets/metrics.js")
     done
     for p in "${block[@]}"; do
-      grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 要擋 $p（根目錄與每款的前綴底下兩層都要，名稱後面接任何非名稱字元都算，驗收 E3）"
+      grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 要擋 $p（根目錄與每款的前綴底下都要，名稱後面接任何非名稱字元都算，驗收 E3）"
     done
     for p in "${allow[@]}"; do
       ! grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 不能擋到 $p（遊戲自己的路徑）"

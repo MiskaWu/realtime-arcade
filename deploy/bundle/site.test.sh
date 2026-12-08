@@ -7,7 +7,7 @@
 # 排空中的位子仍收帶它 cookie 的 WebSocket 重連、其餘請求改到另一個位子（驗收 E5）；位子跟著 cookie 走。
 # check.sh 只看字面，這些行為它看不出來，所以另有這支。
 # 用法：deploy/bundle/site.test.sh；DOCKER 預設 docker（本機用 podman：DOCKER=podman）。CADDY_IMAGE 沒給就讀 image.yml 的 env。
-# 需要 docker（或 podman）與 curl；會起三個容器與一個網路，結束時收掉。
+# 需要 docker（或 podman）與 curl；會起五個容器與一個網路，結束時收掉。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -20,7 +20,7 @@ domain=arcade-next.miskawu.com
 name=site-test-$$
 tmp=$(mktemp -d)
 cleanup() {
-  "$docker" rm -f "$name-edge" "$name-a" "$name-b" >/dev/null 2>&1
+  "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-strict" "$name-a" "$name-b" >/dev/null 2>&1
   "$docker" network rm "$name" >/dev/null 2>&1
   rm -rf "$tmp"
 }
@@ -48,24 +48,27 @@ for slot in a b; do
   "$docker" run -d --name "$name-$slot" --network "$name" --network-alias "$project-memory-rush-$slot" \
     -v "$tmp/up-$slot.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的位子 $slot"
 done
-"$docker" run -d --name "$name-edge" --network "$name" -p 127.0.0.1::8080 \
-  -v "$tmp/edge.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了 Caddy"
-port=$("$docker" port "$name-edge" 8080/tcp | head -n1)
-port=${port##*:}
-[[ "$port" =~ ^[0-9]+$ ]] || die "讀不到 Caddy 對外的埠（「$port」）"
-
-# req <路徑> [curl 參數…]：印狀態碼；回應的標頭與內文留在 $tmp/hdr、$tmp/body
+# req <路徑> [curl 參數…]：對 $port 上的 Caddy 打請求，印狀態碼；回應的標頭與內文留在 $tmp/hdr、$tmp/body
 req() {
   local path=$1
   shift
   curl -sS --path-as-is --max-time 5 -o "$tmp/body" -D "$tmp/hdr" -w '%{http_code}' -H "Host: $domain" "$@" "http://127.0.0.1:$port$path" 2>"$tmp/curl.err"
 }
-ready=0
-for _ in $(seq 1 60); do
-  if [[ "$(req /memory-rush/healthz)" == 200 ]]; then ready=1; break; fi
-  sleep 0.5
-done
-((ready)) || { "$docker" logs "$name-edge" 2>&1 | tail -n 20; die "Caddy 30 秒內沒有就緒"; }
+# start_edge <容器名> <站台設定檔>：起一個 edge Caddy，等到它就緒，$port 指向它
+start_edge() {
+  "$docker" run -d --name "$1" --network "$name" -p 127.0.0.1::8080 \
+    -v "$2:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了 Caddy（$1）"
+  port=$("$docker" port "$1" 8080/tcp | head -n1)
+  port=${port##*:}
+  [[ "$port" =~ ^[0-9]+$ ]] || die "讀不到 Caddy 對外的埠（$1：「$port」）"
+  local ready=0
+  for _ in $(seq 1 60); do
+    if [[ "$(req /memory-rush/healthz)" == 200 ]]; then ready=1; break; fi
+    sleep 0.5
+  done
+  ((ready)) || { "$docker" logs "$1" 2>&1 | tail -n 20; die "Caddy 30 秒內沒有就緒（$1）"; }
+}
+start_edge "$name-edge" "$tmp/edge.caddy"
 
 fail=0
 # check <名稱> <路徑> <預期狀態碼> <內文要含（空字串不查）> [curl 參數…]；狀態碼 404 時另外確認沒有轉到上游
@@ -116,15 +119,17 @@ check "根目錄的其他路徑 404（留給大廳，不落到遊戲）" /v1/aut
 check "根目錄的前端檔名 404" /index.html 404 ""
 
 # 用戶端自己帶的 X-Real-IP 要被覆寫成 Caddy 看到的來源位址（驗收 E4）。WebSocket 與其餘請求是兩段 reverse_proxy，兩段都打。
+# 全域沒設 trusted_proxies（這支起的 edge 就是）時，用戶端帶的 X-Forwarded-For 也不影響 {client_ip}。
 for p in /memory-rush/v1/ws /memory-rush/v1/auth/guest; do
-  req "$p" -H 'X-Real-IP: 203.0.113.9' >/dev/null
+  req "$p" -H 'X-Real-IP: 203.0.113.9' -H 'X-Forwarded-For: 203.0.113.8, 198.51.100.7' >/dev/null
   real=$(sed -nE 's/.* real_ip=([^[:space:]]*).*/\1/p' "$tmp/body")
-  if [[ -n "$real" && "$real" != 203.0.113.9 ]]; then
-    echo "通過  用戶端帶的 X-Real-IP 被覆寫：$p（伺服器看到 $real）"
-  else
-    echo "未通過  $p 的 X-Real-IP 沒被覆寫：伺服器看到「$real」"
+  case "$real" in
+  '' | *203.0.113.* | *198.51.100.*)
+    echo "未通過  $p 的 X-Real-IP 沒被覆寫成 TCP 對端：伺服器看到「$real」"
     fail=1
-  fi
+    ;;
+  *) echo "通過  用戶端帶的 X-Real-IP、X-Forwarded-For 都不影響：$p（伺服器看到 $real）" ;;
+  esac
 done
 
 # Host 原樣轉給伺服器：伺服器的 WebSocket 同源檢查拿 Origin 比 Host，被改成上游名稱就會拒絕瀏覽器的連線。
@@ -199,6 +204,34 @@ else
   echo "未通過  第一次回應沒有 memory_rush_slot cookie 或讀不到位子（Set-Cookie：「$cookie」）"
   fail=1
 fi
+
+# edge-caddy 全域 trusted_proxies 的前提（deploy/README.md「待對照平台說明的假設」第 5 點，驗收 E4）。
+# 站台設定一字不改，只在前面加全域設定，信任前一跳。前一跳在這裡是容器網路的私有位址（podman 轉埠時是容器自己的位址，
+# 每個容器不同，所以寫成 private_ranges）。用戶端送「X-Forwarded-For: 203.0.113.9, 198.51.100.7」，兩個都是公網文件用位址、不在信任範圍：
+# 前者是用戶端自己偽造的，後者模擬前端代理附加的真實位址。
+# 不開 trusted_proxies_strict 時 {client_ip} 取最左的偽造值；開了才從右往左跳過信任的位址，取到真實位址。
+# 前一條是負面對照：Caddy 哪天改了行為、這裡由綠轉紅，README 的前提就要跟著改。
+for mode in loose strict; do
+  {
+    printf '%s\n' '{' '	servers {' '		trusted_proxies static private_ranges'
+    [[ "$mode" == loose ]] || printf '%s\n' '		trusted_proxies_strict'
+    printf '%s\n' '	}' '}'
+    cat "$tmp/edge.caddy"
+  } >"$tmp/edge-$mode.caddy"
+  start_edge "$name-edge-$mode" "$tmp/edge-$mode.caddy"
+  for p in /memory-rush/v1/ws /memory-rush/v1/auth/guest; do
+    req "$p" -H 'X-Forwarded-For: 203.0.113.9, 198.51.100.7' -H 'X-Real-IP: 203.0.113.10' >/dev/null
+    real=$(sed -nE 's/.* real_ip=([^[:space:]]*).*/\1/p' "$tmp/body")
+    if [[ "$mode" == loose && "$real" == 203.0.113.9 ]]; then
+      echo "通過  負面對照：信任前一跳、沒開 trusted_proxies_strict 時，$p 收到用戶端偽造的 X-Forwarded-For 最左值"
+    elif [[ "$mode" == strict && "$real" == 198.51.100.7 ]]; then
+      echo "通過  信任前一跳並開 trusted_proxies_strict 時，$p 收到前端代理附加的真實位址"
+    else
+      echo "未通過  trusted_proxies（$mode）：$p 的伺服器看到「$real」（loose 預期 203.0.113.9、strict 預期 198.51.100.7；前一跳不在私有網段時這個對照不成立）"
+      fail=1
+    fi
+  done
+done
 
 if ((fail)); then
   echo "站台設定行為測試：有失敗"

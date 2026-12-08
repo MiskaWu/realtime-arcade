@@ -2,17 +2,18 @@
 # 網址：每款遊戲在 /<遊戲>/ 底下（擁有者 2026-12-08）。剝掉前綴再轉給該款伺服器，伺服器照舊只看到 /v1/…、/healthz、/readyz 與前端檔案。
 # 網站根目錄先轉址到搶記憶體，之後由大廳接手（遊戲網址不變）；根目錄其餘路徑一律 404，留給大廳。
 # 上游是搶記憶體的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-memory-rush-%i）；沒在跑的位子查不到名字，
-# 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 edge-caddy 看到的來源位址：用戶端自己帶的同名標頭不會傳到伺服器，
-# 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。前提是 edge-caddy 的全域 trusted_proxies 沒設寬，
-# 否則 {client_ip} 會改從轉發標頭取（deploy/README.md「待對照平台說明的假設」）。
+# 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 {client_ip}：用戶端自己帶的同名標頭不會傳到伺服器，
+# 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。前提是 edge-caddy 全域不設 trusted_proxies，這時 {client_ip} 就是 TCP 對端；
+# 必須設時要同時設 trusted_proxies_strict（或前面的代理覆寫而不是附加 X-Forwarded-For）。只設 trusted_proxies 時，
+# 即使只信任前一跳，{client_ip} 也取 X-Forwarded-For 最左的值，用戶端可以偽造（deploy/README.md「待對照平台說明的假設」第 5 點，site.test.sh 有對照）。
 # Host 原樣轉給上游：reverse_proxy 預設就不改 Host，伺服器的 WebSocket 同源檢查靠它。不要加改寫 Host 的 header_up（check.sh 會擋）。
 # 字面由 check.sh 釘住，行為由 deploy/bundle/site.test.sh 實際跑 Caddy 驗。
 __DOMAIN__ {
 	encode zstd gzip
 
-	# 管理路徑不對公網（驗收 E3）：根目錄與每款的前綴底下兩層都擋。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
+	# 管理路徑不對公網（驗收 E3）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
 	# 用不分大小寫的正則而不是字面路徑：名稱後面接 ; . 空白、NUL 等任何非名稱字元（/metrics;x、/metrics%00）都算，前綴後多的斜線也算；
-	# /debugger.js 這種只是開頭像的名稱不擋。
+	# /debugger.js 這種只是開頭像的名稱不擋。代價是服務根底下 debug.*、metrics.* 的檔名也會被擋（assets/ 底下的不受影響）。
 	@internal path_regexp internal (?i)^/+(memory-rush/+)?(metrics|debug)([^a-z0-9_-]|$)
 	handle @internal {
 		respond 404
@@ -23,12 +24,6 @@ __DOMAIN__ {
 	redir /memory-rush /memory-rush/{?query} 308
 
 	handle_path /memory-rush/* {
-		# 剝掉前綴之後、轉給伺服器之前再擋一次：比對的是伺服器實際會看到的路徑
-		@internal_stripped path_regexp internal_stripped (?i)^/+(metrics|debug)([^a-z0-9_-]|$)
-		handle @internal_stripped {
-			respond 404
-		}
-
 		# WebSocket（含斷線重連）跟著 cookie 回到配對時的那個位子。健康只看 /healthz：
 		# 換版時舊位子在排空（/readyz 已回 503）期間仍收得到重連，進行中的局能打完。
 		# cookie 名稱每款不同：之後多款同網域時，各款的位子不會互相蓋掉。
