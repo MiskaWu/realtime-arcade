@@ -603,6 +603,7 @@ type QueryStatsResponse struct {
 	EconomyRows    []*EconomyRow    `protobuf:"bytes,1,rep,name=economy_rows,json=economyRows,proto3" json:"economy_rows,omitempty"`
 	OperationsRows []*OperationsRow `protobuf:"bytes,2,rep,name=operations_rows,json=operationsRows,proto3" json:"operations_rows,omitempty"`
 	// 資料完整到哪個時刻（Unix 毫秒）：之後的桶可能還在累積，後台要標示「未完成」（SPEC §4）。
+	// 0 不是界線值，表示「不提供界線」：每個桶都算未完成，也不參與「不倒退」的比較（SPEC §4 過渡規則）。
 	CompleteUntilUnixMs int64 `protobuf:"varint,3,opt,name=complete_until_unix_ms,json=completeUntilUnixMs,proto3" json:"complete_until_unix_ms,omitempty"`
 	// 範圍內每一個桶各一筆，不論有沒有資料，依時間遞增。
 	Buckets       []*BucketInfo `protobuf:"bytes,4,rep,name=buckets,proto3" json:"buckets,omitempty"`
@@ -799,7 +800,7 @@ type EconomyValues struct {
 	EventWagerSqSum *float64 `protobuf:"fixed64,4,opt,name=event_wager_sq_sum,json=eventWagerSqSum,proto3,oneof" json:"event_wager_sq_sum,omitempty"`
 	// 純退款總額：扣了押注、沒有開出結果就全額退回（百家樂作廢局的退回、搶記憶體未命中的子彈）。
 	RefundTotal int64 `protobuf:"varint,5,opt,name=refund_total,json=refundTotal,proto3" json:"refund_total,omitempty"`
-	// 這一格有押注的不同玩家數（SPEC §6.4）。
+	// 這一列有押注開出結果的不同玩家數，和 settlements 同一個母體；只有純退款的玩家不算（SPEC §6.4）。
 	DistinctPlayers uint64 `protobuf:"varint,6,opt,name=distinct_players,json=distinctPlayers,proto3" json:"distinct_players,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
@@ -944,7 +945,7 @@ type OperationsValues struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 這一列的玩家有押注開出結果的局數（遊戲定義：老虎機一轉、百家樂一手、搶記憶體一場），歸到局結束的時刻（SPEC §4）。
 	Rounds uint64 `protobuf:"varint,1,opt,name=rounds,proto3" json:"rounds,omitempty"`
-	// 桶內有押注、退款或在線取樣的不同玩家數。
+	// 在場的不同玩家數：有一段工作階段和這個桶有交集的玩家（SPEC §6.4）。
 	DistinctPlayers uint64 `protobuf:"varint,2,opt,name=distinct_players,json=distinctPlayers,proto3" json:"distinct_players,omitempty"`
 	// 第一次出現落在這個桶的玩家數。
 	NewPlayers uint64 `protobuf:"varint,3,opt,name=new_players,json=newPlayers,proto3" json:"new_players,omitempty"`
@@ -956,7 +957,7 @@ type OperationsValues struct {
 	// 同時在線（每 10 秒取樣，SPEC §6.4）：桶內各取樣時刻這一列在線數的最大值與總和；取樣時刻數在 BucketInfo。
 	OnlinePeak      uint32 `protobuf:"varint,7,opt,name=online_peak,json=onlinePeak,proto3" json:"online_peak,omitempty"`
 	OnlineSampleSum uint64 `protobuf:"varint,8,opt,name=online_sample_sum,json=onlineSampleSum,proto3" json:"online_sample_sum,omitempty"`
-	// 排程延遲（實際時刻減排定時刻，HISTOGRAM_LAYOUT_LATENCY_MS_V1）；只在分組與過濾都不含玩家維度時帶（SPEC §6.5）。
+	// 排程延遲（實際時刻減排定時刻，HISTOGRAM_LAYOUT_LATENCY_MS_V1）；group_by 或 filter 用到三個玩家維度（player_kind、drill_id、bot_cohort）任何一個時不帶，其餘都帶（SPEC §6.5）。
 	// 不帶表示這一列不適用，不是 0（SPEC §6 的例外）。
 	ScheduleLateness *Histogram `protobuf:"bytes,9,opt,name=schedule_lateness,json=scheduleLateness,proto3" json:"schedule_lateness,omitempty"`
 	// 伺服器端的下注確認延遲（收到下注到送出確認，含落庫，HISTOGRAM_LAYOUT_LATENCY_MS_V1）。
