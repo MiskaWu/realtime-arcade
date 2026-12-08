@@ -282,6 +282,13 @@ button.primary {
   border-color: var(--silk);
 }
 
+/* 籌碼不夠（還能選）與結算後停用：靜態外觀，關掉動態效果也看得到 */
+.bets button[data-look='poor'],
+.bets button:disabled,
+.panel.result button:disabled {
+  opacity: 0.45;
+}
+
 .bets.shake {
   animation: shake 200ms linear;
 }
@@ -329,9 +336,14 @@ button.primary {
   margin-top: 12px;
 }
 
-/* 動作列：主要動作在最右，次要動作在它左邊 */
+/* 動作列：主要動作在最右，次要動作在它左邊；面板要捲動時固定在底部（負邊距吃掉面板的內距） */
 .panel .row.actions {
   justify-content: flex-end;
+  position: sticky;
+  bottom: -20px;
+  margin: 0 -24px -20px;
+  padding: 12px 24px 20px;
+  background: var(--solder-dark);
 }
 
 .panel input {

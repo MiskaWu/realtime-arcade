@@ -13,6 +13,7 @@ export interface ResultHandlers {
 export class ResultPanel {
   readonly root: HTMLElement;
   private readonly body: HTMLElement;
+  private readonly againBtn: HTMLButtonElement;
   private readonly verifyBtn: HTMLButtonElement;
 
   constructor(parent: HTMLElement, handlers: ResultHandlers) {
@@ -25,10 +26,10 @@ export class ResultPanel {
     this.body = el('div');
     // 動作列靠右：主要動作「再來一局」在最右，次要的「我要驗牌」在它左邊（art-direction §7、版面與狀態稿 §5.4）
     const row = el('div', 'row actions');
-    const again = el('button', 'primary', '再來一局');
-    again.type = 'button';
-    again.dataset['testid'] = 'again';
-    again.addEventListener('click', () => {
+    this.againBtn = el('button', 'primary', '再來一局');
+    this.againBtn.type = 'button';
+    this.againBtn.dataset['testid'] = 'again';
+    this.againBtn.addEventListener('click', () => {
       handlers.onAgain();
     });
     this.verifyBtn = el('button', '', '我要驗牌');
@@ -37,12 +38,13 @@ export class ResultPanel {
     this.verifyBtn.addEventListener('click', () => {
       handlers.onVerify();
     });
-    row.append(this.verifyBtn, again);
+    row.append(this.verifyBtn, this.againBtn);
     root.append(h, this.body, row);
     root.hidden = true;
     parent.append(root);
   }
 
+  /** 顯示結算；按鈕先停用，等 arm() 才能按：上一刻還在連點的人不會誤觸。 */
   show(r: RoundResultMsg, mySeat: number): void {
     const table = el('table');
     const head = el('tr');
@@ -67,9 +69,16 @@ export class ResultPanel {
       prices.push(`${KINDS[k]?.short ?? '?'} ${formatPrice(r.finalPrices[k] ?? 0)}`);
     }
     this.body.replaceChildren(table, el('p', 'hint', `結算行情：${prices.join('  ')}`));
-    this.verifyBtn.disabled = false;
+    this.againBtn.disabled = true;
+    this.verifyBtn.disabled = true;
     this.root.hidden = false;
-    this.verifyBtn.focus();
+  }
+
+  /** 開放按鈕，焦點放在主要動作。 */
+  arm(): void {
+    this.againBtn.disabled = false;
+    this.verifyBtn.disabled = false;
+    this.againBtn.focus({ preventScroll: true });
   }
 
   hide(): void {

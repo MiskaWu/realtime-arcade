@@ -30,6 +30,23 @@ test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
     undefined,
     { timeout: 2_000 },
   );
+
+  // 第一指按著連射，第二指照樣換押注（art-direction §8）。多指時瀏覽器不合成 click；
+  // page.touchscreen 只有單指，所以直接送觸控事件。
+  const five = page.locator('[data-bet="5"]');
+  const box = await five.boundingBox();
+  if (box === null) throw new Error('量不到押注鈕');
+  const cdp = await page.context().newCDPSession(page);
+  const field = { x: vp.width / 2, y: vp.height / 3, id: 0 };
+  const second = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field, second] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [second] });
+  await expect(five).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForFunction(() => window.__MR_TEST__?.predictions().at(-1)?.bet === 5, undefined, {
+    timeout: 2_000,
+  });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [field] });
 });
 
 test('直向手機：顯示「請轉橫向」', async ({ page }) => {

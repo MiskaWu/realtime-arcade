@@ -45,6 +45,8 @@ import { log } from './log';
 const JOIN_RETRIES = 20;
 /** 結算面板在 renderTick 越過 1800 後多久出現（art-direction §7）。 */
 const RESULT_DELAY_MS = 500;
+/** 結算面板出現後多久才能按（art-direction §7）：還在連點的人不會誤觸。 */
+const RESULT_GUARD_MS = 1000;
 /** 低階裝置判定：PLAYING 開始後 3 秒內平均 FPS < 45 → 解析度降到 1（frontend §10）。 */
 const LOWEND_WINDOW_MS = 3000;
 const LOWEND_FPS = 45;
@@ -98,6 +100,8 @@ export class Game {
   private finalState: MirrorState | null = null;
   private resultAt = 0;
   private resultShown = false;
+  /** 結算面板的按鈕已經開放。 */
+  private resultArmed = false;
   private lastPhase: number = Phase.Unspecified;
   private lastFrameAt = 0;
   private lowEndStart = 0;
@@ -256,6 +260,7 @@ export class Game {
     this.finalState = null;
     this.resultAt = 0;
     this.resultShown = false;
+    this.resultArmed = false;
     this.welcomeCount = 0;
     this.expectSnapshot = false;
     this.lastPhase = Phase.Unspecified;
@@ -615,13 +620,21 @@ export class Game {
   }
 
   private checkResult(rt: number, now: number): void {
-    if (this.result === null || this.resultShown) return;
+    if (this.result === null) return;
+    if (this.resultShown) {
+      if (!this.resultArmed && now >= this.resultAt + RESULT_GUARD_MS) {
+        this.resultArmed = true;
+        this.resultPanel.arm();
+      }
+      return;
+    }
     if (this.resultAt === 0) {
       // 等渲染時間軸走到 1800（或 3 秒沒有新的 Frame）再開始計時
       if (rt < ROUND_TICKS && now - this.lastFrameAt < 3000) return;
       this.resultAt = now + RESULT_DELAY_MS;
     }
     if (now < this.resultAt) return;
+    this.resultAt = now; // 分頁在背景時會晚到，防誤觸的時間從真的出現起算
     this.resultShown = true;
     this.inRoom = false;
     this.resultPanel.show(this.result, this.seat);
