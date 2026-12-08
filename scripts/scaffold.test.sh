@@ -24,6 +24,7 @@ lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
 scripts/new-game.sh scaffold-probe request >/dev/null || fail "make new-game 沒有成功"
 scripts/gen-golangci.sh --check >/dev/null || fail "產生後 .golangci.yml 與 games/* 不同步"
 GAME=scaffold-probe scripts/check-sim-purity.sh >/dev/null || fail "空遊戲的 sim 純度沒過"
+scripts/check-game-conformance.sh >/dev/null || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：範本的 RULES.md 要指向存在的測試或腳本"
 out=$(lint) || fail "空遊戲的 golangci-lint 沒過：$out"
 if scripts/new-game.sh scaffold-probe request >/dev/null 2>&1; then fail "已存在的遊戲應該被拒絕覆寫"; fi
 if scripts/golden-init.sh scaffold-probe >/dev/null 2>&1; then fail "沒有 cmd/replay 的遊戲不該 golden-init 成功"; fi
