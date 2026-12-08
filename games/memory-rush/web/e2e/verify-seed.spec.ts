@@ -36,7 +36,15 @@ test('結算後驗牌：六項全部打勾', async ({ page }) => {
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
   await page.mouse.down();
   await page.keyboard.down(' ');
-  await page.keyboard.up(' ');
+  // 放開時按著 Option：macOS 送的 key 是不換行空白，認不出來的話會以為還按著，按鈕就永遠不開放
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: '\u00a0',
+    code: 'Space',
+    windowsVirtualKeyCode: 32,
+    modifiers: 1,
+  });
   await page.waitForTimeout(1_500);
   await expect(again).toBeDisabled();
   await page.mouse.up();
