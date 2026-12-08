@@ -169,7 +169,7 @@ jobs:
           games=$(make -s print-games CAPS="server web")
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: L6 對正式環境（驗收 E3）
-        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$PROD_DOMAIN"
+        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$PROD_DOMAIN/memory-rush/" # 每款在 /<遊戲>/ 底下，同 image.yml
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
         run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi

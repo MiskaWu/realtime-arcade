@@ -91,6 +91,12 @@ expect=("清單項目 memory-rush | 未通過")
 run "項目格式不對：未通過" 1 -- memory-rush
 expect=("清單項目 memory-rush=ftp://x | 未通過")
 run "網址不是 http(s)：未通過" 1 -- memory-rush=ftp://x
+expect=("清單項目 memory-rush=https://u:p@example.com | 未通過")
+run "網址帶帳號密碼：未通過" 1 -- memory-rush=https://u:p@example.com
+expect=("清單項目 memory-rush=https://a.test/memory-rush/?x=1 | 未通過")
+run "網址帶查詢字串：未通過" 1 -- "memory-rush=https://a.test/memory-rush/?x=1"
+expect=("清單項目 memory-rush=https://a.test/memory-rush/#x | 未通過")
+run "網址帶片段：未通過" 1 -- "memory-rush=https://a.test/memory-rush/#x"
 expect=("nope | 未通過 | 沒有宣告 server" "memory-rush | 未通過 | 宣告了 server，清單卻沒有它的網址")
 run "列了沒宣告 server 的遊戲：未通過" 1 -- nope=http://n.test
 expect=("memory-rush：GET /healthz | 通過" "memory-rush：bot 一局 | 通過 | 3 個 bot 打完" "memory-rush：正式版前端 | 通過" "memory-rush：純積分聲明 | 通過")
@@ -133,8 +139,21 @@ printf 'memory-rush\tpoints-only-notice\t待補\n' >>"$tree/scripts/conformance-
 expect=("memory-rush：純積分聲明 | 待補")
 run "聲明待補不算失敗" 0 -- memory-rush=http://a.test
 
+# 遊戲在路徑前綴底下（edge-caddy 剝掉 /<遊戲>/ 再轉給伺服器）：curl、bot、Playwright 都要接在前綴後面，不能跑回網站根目錄
+expect=("memory-rush：GET /healthz | 通過" "memory-rush：GET /metrics | 通過" "memory-rush：bot 一局 | 通過")
+run "網址帶路徑前綴：通過" 0 -- memory-rush=https://a.test/memory-rush/
+case_dir="$work/case$n"
+if grep -q '^https://a.test/memory-rush/healthz' "$case_dir/curl.log" && grep -q '^https://a.test/memory-rush/metrics' "$case_dir/curl.log" &&
+  ! grep -qE '^https://a.test/(healthz|readyz|metrics|debug)' "$case_dir/curl.log" &&
+  grep -q 'base=https://a.test/memory-rush$' "$case_dir/out/memory-rush/bot.log" && grep -q 'url=https://a.test/memory-rush$' "$case_dir/pw.log"; then
+  echo "ok   路徑前綴：curl、bot、Playwright 都接在前綴後面"
+else
+  echo "FAIL 路徑前綴：curl、bot、Playwright 沒有都接在前綴後面"
+  fail=1
+fi
+
 if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 1 項跨款檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 2 項網址檢查）"

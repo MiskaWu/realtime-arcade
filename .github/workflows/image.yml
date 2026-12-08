@@ -1,5 +1,5 @@
 # 映像與預備環境（部署線 B）。預備環境（main）在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
-# PR：建映像並在乾淨的容器裡跑 L6 冒煙，amd64 與 arm64 各一（共用主機是 arm64）；部署包與部署腳本的回歸測試、Caddy 解析。
+# PR：建映像並在乾淨的容器裡跑 L6 冒煙，amd64 與 arm64 各一（共用主機是 arm64）；部署包與部署腳本的回歸測試、站台設定的解析與行為。
 #   驗收 E2（映像含 arm64、非 root、資源上限）、E3（/metrics、/debug/* 得 404）、E6（同一份映像一行啟動）。
 # main 的推送（docs/handoff/02「image.yml」）：
 #   build-next  arm64 機器上原生建映像、存成產物（不拿 id-token：跑第三方套件的建置不和權杖同一個 job）
@@ -122,7 +122,8 @@ jobs:
           retention-days: 7
 
   bundle:
-    # 部署包（deploy/bundle）與部署腳本（deploy/ci）：回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析。
+    # 部署包（deploy/bundle）與部署腳本（deploy/ci）：回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
+    # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）。
     if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -149,6 +150,8 @@ jobs:
               caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
             echo "$p-site.caddy：Caddy 解析與驗證通過"
           done
+      - name: 站台設定的行為（遊戲在 /memory-rush/ 底下、前綴剝掉、根目錄轉址、管理路徑 404、X-Real-IP 覆寫、位子跟 cookie；驗收 E3、E4）
+        run: deploy/bundle/site.test.sh
 
   build-next:
     # 在 arm64 機器上原生建 linux/arm64 映像（共用主機是 arm64），存成這個 run 的產物交給 push-next。
@@ -269,8 +272,8 @@ jobs:
         run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
 
   l6-next:
-    # 對預備環境跑 L6（E3）。根目錄目前對應搶記憶體；第二款宣告 server 之後 L6 會因為少給網址失敗，
-    # 要先定網址分法（deploy/README.md「多款遊戲的網址怎麼分」）。
+    # 對預備環境跑 L6（E3）。每款在 /<遊戲>/ 底下（deploy/README.md「網址」）；第二款宣告 server 時，
+    # 這裡要加它的網址、站台設定加它的區塊，否則 L6 會因為少給網址失敗。
     needs: deploy-next
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ROLE != ''
     runs-on: ubuntu-24.04
@@ -292,7 +295,7 @@ jobs:
           games=$(make -s print-games CAPS="server web")
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: L6 對預備環境（驗收 E3）
-        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$NEXT_DOMAIN"
+        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$NEXT_DOMAIN/memory-rush/"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
         run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi

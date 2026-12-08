@@ -112,12 +112,15 @@ if (($# == 0)); then
   record "遊戲清單" 未通過 "沒有給任何「遊戲=網址」"
 fi
 given=" "
+# 網址：主機、可選的埠、可選的路徑前綴（遊戲在 /<遊戲>/ 底下時，各項檢查、bot、Playwright 都接在前綴後面）。
+# 不收帳號密碼（會被 curl 與 bot 當成認證送出，也會進到報告與產物）、查詢字串與片段（接上路徑後會變成別的網址）。
+url_re='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$'
 for pair in "$@"; do
   id=${pair%%=*}
   url=${pair#*=}
   url=${url%/}
-  if [[ "$pair" != *=* || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$url" =~ ^https?://[^[:space:]]+$ ]]; then
-    record "清單項目 $pair" 未通過 "要寫成 <遊戲>=<http(s) 網址>"
+  if [[ "$pair" != *=* || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$url" =~ $url_re ]]; then
+    record "清單項目 $pair" 未通過 "要寫成 <遊戲>=<http(s)://主機[:埠][/路徑]>，不帶帳號密碼、查詢字串與片段"
   elif [[ "$declared" != *" $id "* ]]; then
     record "$id" 未通過 "沒有宣告 server（games/$id/game.mk 的 CAPS_$id），不是可部署的遊戲"
   elif [[ "$given" == *" $id "* ]]; then

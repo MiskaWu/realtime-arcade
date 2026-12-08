@@ -72,14 +72,16 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會要它的網址；同時要補齊：`deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`）、
 吃同樣參數的 bot 指令、伺服器聽映像預設的 8080，部署端再在呼叫端的清單加一項 `<id>=<網址>`。
 
-### 多款遊戲的網址怎麼分（提案，大廳之前不動）
+### 網址：每款在 `/<遊戲>/` 底下
 
-目前根目錄直接是搶記憶體，L6 不測大廳。第二款上線時要選一種分法，條件是之後加大廳時各款的網址不用再改：
+擁有者 2026-12-08 拍板：第一個對外網址就是 `https://<網域>/memory-rush/`，之後加大廳時各款的網址不用改。
 
-- **路徑前綴（建議）**：每款掛在 `/<id>/`，edge-caddy 的站台設定用 `handle_path /<id>/*` 剝掉前綴再送給該款伺服器，伺服器照舊只看到 `/v1/…`、`/ws`。
-  前端目前寫死絕對路徑 `/v1/…`，要改成相對於頁面位址（vite 的 `base`、API 與 WebSocket 網址從 `document.baseURI` 算），localStorage 的鍵也要加上遊戲 id；這部分屬 FA 線。
-  前端改好後根目錄改成轉址到 `/memory-rush/`，大廳之後接手根目錄，各款網址不變。
-- **子網域**：每款一個 `<id>.<網域>`，程式不用改，但每款要多一筆 DNS 與憑證（aws-infra，擁有者操作）；兩層的子網域多半不在一般的萬用憑證範圍內【經驗法則，未查證】。
+- edge-caddy 的站台設定用 `handle_path /memory-rush/*` 剝掉前綴再送給伺服器，伺服器照舊只看到 `/v1/…`、`/healthz` 與前端檔案；`/memory-rush` 308 轉到 `/memory-rush/`。
+- 網站根目錄 302 轉到 `/memory-rush/`（大廳之後接手）；根目錄其餘路徑一律 404，不落到任何一款。
+- 管理路徑在剝掉前綴之後再擋（`/memory-rush/metrics` 也是 404）；位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
+- L6 的網址寫成 `memory-rush=https://<網域>/memory-rush/`；各項檢查、bot、Playwright 都接在前綴後面。本機的 `smoke-local` 直接打容器、沒有 Caddy，網址照舊是 `http://127.0.0.1:<埠>`。
+- 前端要改成相對路徑（API、WebSocket 網址、vite 的 `base`）才能在前綴底下玩，由 FA 線做；伺服器配對回的 `wsUrl` 維持 `/v1/ws`，語意是「接在遊戲基底網址後面」（bot 就是基底加上它）。FA 合併之前，部署上去的前綴網址打得開伺服器，但前端玩不了。
+- 第二款宣告 `server` 時：站台設定加它的 `handle_path` 區塊、兩個 workflow 的 L6 清單加它的網址、`site.test.sh` 加它的案例。
 
 ## 部署包（deploy/bundle）
 
@@ -87,6 +89,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄>   # 產生、檢查、打包成 bundle.tar.gz
 deploy/bundle/check.sh <部署包目錄> <專案>                                 # 只檢查
 deploy/bundle/check.test.sh                                                 # 檢查腳本的回歸測試
+DOCKER=podman deploy/bundle/site.test.sh                                    # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
 
 `templates/` 的檔名與內容把 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（檔名一律以專案名稱開頭）：
@@ -97,7 +100,7 @@ deploy/bundle/check.test.sh                                                 # �
 | `<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `<專案>-db.container`、`<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `<專案>-site.caddy` | edge-caddy 的站台設定：擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子 |
+| `<專案>-site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄轉址、其餘 404（見「網址」）；擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。行為由 `site.test.sh` 驗 |
 | `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
 
 `check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP` 並擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
@@ -132,7 +135,7 @@ deploy/bundle/check.test.sh                                                 # �
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
 | `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
-| `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com"`（驗收 E3） |
+| `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com/memory-rush/"`（驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
 `deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy`、E7）、`l6-prod`；
