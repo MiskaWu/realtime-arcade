@@ -1,0 +1,78 @@
+# 全部遊戲共用一份映像：每款遊戲一個伺服器執行檔，前端靜態檔由該款的伺服器提供（MR_WEB_DIR）。
+# 前端與 Go 都在建置機的架構上跑（Go 交叉編譯），最後一層只複製檔案、沒有 RUN，
+# 所以建 linux/arm64 不需要模擬器。執行層是 distroless static：非 root（65532）、沒有 shell。
+#
+# 本機：make -C deploy up（podman；見 deploy/README.md）。CI：.github/workflows/image.yml（buildx）。
+# 版本來源：Go 與 Node 同 .github/workflows/ci.yml 的 GO_VERSION、NODE_VERSION（docs/references.md）。
+#
+# 映像內的版面（遊戲 id 取自 games/<id>/cmd/server，新遊戲不用改這個檔）：
+#   /app/<id>/server       伺服器
+#   /app/<id>/web/         前端（vite build 的 dist）
+#   /app/<id>/migrations/  goose 遷移檔（有 db/migrations 的遊戲）
+#   /app/bin/healthcheck   容器健康檢查（Quadlet 的 HealthCmd）
+#   /app/bin/goose         資料庫遷移（部署包的遷移單元用）
+
+ARG GO_IMAGE=docker.io/library/golang:1.27.4
+ARG NODE_IMAGE=docker.io/library/node:24.23.0-slim
+ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot
+
+# ---- 前端 ----
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
+ENV CI=true
+RUN npm install --global --no-fund --no-audit pnpm@12.26.0
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# 前端會讀本遊戲的 shared/ 與 internal/sim/rules/rules.go（規則數值的唯一來源），所以整個 games/ 都要。
+COPY games/ games/
+RUN --mount=type=cache,id=arcade-pnpm,target=/pnpm-store \
+    pnpm install --frozen-lockfile --store-dir /pnpm-store
+RUN set -eu; \
+    for w in games/*/web; do \
+      id=${w#games/}; id=${id%/web}; \
+      pnpm -C "$w" build; \
+      mkdir -p "/out/$id"; cp -R "$w/dist" "/out/$id/web"; \
+    done
+
+# ---- Go ----
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS go
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY tools/go.mod tools/go.sum tools/
+RUN --mount=type=cache,id=arcade-gomod,target=/go/pkg/mod go mod download
+COPY gen/ gen/
+COPY platform/ platform/
+COPY games/ games/
+COPY deploy/cmd/ deploy/cmd/
+ARG TARGETOS TARGETARCH
+# goose 只留 postgres 驅動（其餘驅動用官方的 no_* 建置標籤拿掉，執行檔小很多）。
+RUN --mount=type=cache,id=arcade-gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=arcade-gobuild,target=/root/.cache/go-build \
+    set -eu; \
+    export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
+    for d in games/*/cmd/server; do \
+      id=${d#games/}; id=${id%/cmd/server}; \
+      go build -ldflags='-s -w' -o "/out/$id/server" "./$d"; \
+      if [ -d "games/$id/db/migrations" ]; then cp -R "games/$id/db/migrations" "/out/$id/migrations"; fi; \
+    done; \
+    go build -ldflags='-s -w' -o /out/bin/healthcheck ./deploy/cmd/healthcheck; \
+    go build -modfile=tools/go.mod -ldflags='-s -w' \
+      -tags 'no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb' \
+      -o /out/bin/goose github.com/pressly/goose/v3/cmd/goose
+
+# ---- 執行 ----
+FROM ${RUNTIME_IMAGE}
+ARG REVISION=unknown
+LABEL org.opencontainers.image.source="https://github.com/MiskaWu/realtime-arcade" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.description="realtime-arcade 遊戲伺服器（每款一個執行檔，前端由伺服器提供）"
+COPY --from=go /out/ /app/
+COPY --from=web /out/ /app/
+# 預設跑搶記憶體（目前唯一可玩的一款）；部署包的單元各自指定 Entrypoint 與環境變數。
+# 公開埠綁全部介面（容器網路內）；管理埠（/metrics、/debug/pprof）只綁容器內的本機，不對外。
+ENV MR_ADDR=0.0.0.0:8080 \
+    MR_ADMIN_ADDR=127.0.0.1:9090 \
+    MR_WEB_DIR=/app/memory-rush/web
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app/memory-rush/server"]
