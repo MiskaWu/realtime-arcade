@@ -311,4 +311,102 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-021（本機與 CI 的檢查範圍不同）、L-022、L-023、`scripts/lib/yq-json.sh`
 
+### L-025　depguard 的套件規則只做前綴比對，「通用化」寫成萬用字元會整批失效
+
+- 日期：2026-12-08　發現於：F0 把 `.golangci.yml` 的 sim-pure 等規則從搶記憶體改成對 `games/*` 通用時
+- 症狀：把 `games/memory-rush/internal/sim` 換成 `games/*/internal/sim` 之後，sim 底下的每個 import 都被 sim-pure 擋下（16 筆誤報）；反過來，若 deny 規則寫成萬用字元，會變成「永遠不匹配、什麼都沒擋」而沒有任何報錯。
+- 根因：depguard 的 `pkg`、`allow` 是前綴比對，不是 glob（只有 `files` 是 glob）。設定檔讀得懂、`config verify` 也過，行為卻和字面不同。
+- 為什麼沒有更早被抓到：之前只有一款遊戲，規則寫死路徑，沒有人需要通用化。同一次還發現一個更早就有的洞：`**/internal/sim/**/*.go` 這個 glob 至少要一層子目錄，sim 最上層的檔案（例如 `hash.go`）完全沒被 depguard 檢查，引入 `time` 也不會報；沒有任何測試故意放一個違規 import 看它擋不擋。
+- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步（`lint-go` 依賴 `lint-games`，CI 的 l0-static 跑 `make fmt-check lint-go …`，所以 CI 也會擋漂移）。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
+- 強制手段：`scripts/scaffold.test.sh`（`make test-scaffold`，在暫存副本產生空遊戲，sim 最上層檔案放 `import "time"`，斷言輸出含 `(depguard)` 與 `sim-pure-<id>`；自檢：拿掉範本的最上層 glob 後同一違規不再被擋，也就是舊寫法下這條測試會紅）；`scripts/gen-golangci.sh`（`--check` 由 `make lint-games` 在 `make verify-l0` 執行，新遊戲沒重產就失敗）。
+- 狀態：已強制
+- 相關：`scripts/templates/golangci-game.yml.tmpl`、docs/static-analysis.md §2
+
+### L-026　逐款的 shell 迴圈吞掉前面幾款的失敗，整層回 0
+
+- 日期：2026-12-08　發現於：F0 PR 的流程審查（#7 第一輪）
+- 症狀：把 Makefile 改成對 `games/*` 逐款執行之後，`for g in $(GAMES); do a && b; done` 這種迴圈裡，排前面的遊戲測試失敗，`make verify-l1` 照樣回 0；多一款遊戲目錄後，`lint-web`、`verify-l4` 的失敗也變成 0。改前（只有一款）同樣的失敗回 2。
+- 根因：`a && b` 的前面失敗不觸發 `bash -e`，迴圈的結束碼只取最後一個指令。「這款遊戲有沒有前端、Python、sim、Playwright」的判斷又散在十一個迴圈與 `verify-fast.sh` 裡，每處各自寫一份條件，沒有一個宣告的地方。
+- 為什麼沒有更早被抓到：只有一款遊戲時，迴圈只跑一次，結束碼就是那一款的；沒有任何測試用兩款遊戲、讓排前面的那款失敗。
+- 修正：每款遊戲在 `games/<id>/game.mk` 宣告能力（`CAPS_<id>`），Makefile 推導各層的遊戲清單，每層做成 pattern 目標（`l1-sim-%` 等），一個指令一行，失敗由 make 停下。
+- 強制手段：`scripts/makefile-layers.test.sh`（暫存目錄裡兩款假遊戲、假的 go／pnpm，只讓排前面那款的指定指令失敗，逐行斷言每款每個指令都出現、失敗後同款後面的指令與下一款都不跑；突變確認：第一行加 `|| true`、或改回 shell 迴圈，都紅在「失敗被吞掉」那條斷言），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）
+
+### L-027　產生碼漂移檢查用 git diff，忘了加入的新產生檔看不到
+
+- 日期：2026-12-08　發現於：F0 修 `gen-check` 時，協調線指出 D 線新增協定後，產生的新檔是未追蹤的
+- 症狀：`make gen-check` 在重新產生之後只看已追蹤檔的差異；產生碼出現新檔（新協定、新遊戲）卻沒 `git add` 時，檢查回 0，漂移被安靜放行。
+- 根因：`git diff --exit-code` 看不到未追蹤檔。換成 `git status --porcelain` 還不夠：路徑寫成 `games/*/internal/gen/`（含萬用字元又以斜線結尾）時，`git status` 照樣不列出未追蹤檔；使用者設了 `status.showUntrackedFiles=no` 也一樣。
+- 為什麼沒有更早被抓到：只有一款遊戲時，產生碼的新檔都出現在已追蹤的目錄，沒有人試過「新檔、新目錄」；沒有測試故意放一個未追蹤的產生檔看檢查會不會紅。
+- 修正：`scripts/check-gen-clean.sh` 用 `git status --porcelain --untracked-files=all`，路徑一律寫成 `:(glob)…/**`。
+- 強制手段：`scripts/check-gen-clean.test.sh`（暫存 repo 裡逐一在四個產生碼目錄放未追蹤新檔，斷言檢查失敗；先斷言 `git diff` 看不到它；另測 `showUntrackedFiles=no`；改回舊寫法或拿掉 `--untracked-files=all` 都會紅）；`scripts/check-gen-clean.sh`（由 `make gen-check` 執行）。
+- 狀態：已強制
+- 相關：Makefile 的 `gen-check`
+
+### L-028　本機 L0 與 CI l0 的指令清單分岔，產生設定搬家漏了受管模式只有 CI 抓得到
+
+- 日期：2026-12-08　發現於：#23 的 CI（l0-static 兩步紅），F0 與協調線先前都回報過「L0 全綠」
+- 症狀：把 TypeScript 與 Python 的產生搬到 `games/memory-rush/buf.gen.yaml` 時，沒有帶上根目錄 `buf.gen.yaml` 的 `managed: enabled: true`（含 `go_package_prefix` 的 override）。少了受管模式，描述子裡的 `java_package`、`objc_class_prefix`、`csharp_namespace` 等選項不見了，八個產生檔（TS 四、Python 四）和提交的不同；本機 `make verify-l0` 沒報錯。第二個症狀同一類：`scaffold.test.sh` 在 CI 紅、本機綠，因為 CI 設了 `CI=true`，規章檢查在 CI 下找不到 `origin/main` 基準就判失敗，而測試的暫存副本不是 git repo、本機沒設 CI。
+- 根因：兩份清單各自維護。`make verify-l0` 沒有 `gen-check` 與 `staticcheck`，CI 的 l0-static 有；`ci.yml` 開頭卻寫「本機與 CI 跑的是同一條指令」。「本機 L0 跑過」於是不等於「CI l0 會過」，而搬家這種只有產生碼會變的改動，恰好只有 `gen-check` 看得到。
+- 為什麼沒有更早被抓到：沒有東西比對兩份清單；測試也沒有固定用 CI 的環境條件跑；回報「L0 全綠」時也沒有人對照 CI 的指令。
+- 修正：`verify-l0` 補上 `staticcheck`、`gen-check`；遊戲的 `buf.gen.yaml` 帶同一段 `managed`；`scaffold.test.sh` 的副本建成有 `origin/main` 的 git repo，並固定 `export CI=true`，失敗時印出各步的實際輸出。
+- 強制手段：`scripts/ci-parity.test.sh`（讀 `.github/workflows/ci.yml` 的 l0-static，每個 `make <目標>` 都要出現在 `verify-l0`；不經 make 的 run（PR 專用的三支腳本）列成已知例外清單，新增的、`run: |` 多行與沒解析到的含 make 的行都回 2 並點名；另要求每款遊戲的 `buf.gen.yaml` 的 `managed` 區塊與根目錄的相同；突變確認：拿掉 verify-l0 的 `gen-check`、`vuln`、在 ci.yml 新增目標（含有名字、run 前沒有 `- ` 的步驟）、拿掉或改動受管模式，各自轉紅）；`scripts/scaffold.test.sh` 固定 `export CI=true`、副本建 origin/main 這個參照（第二個症狀），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）、L-027（`gen-check` 本身的漏洞）
+
+### L-029　golden-init 的「拒絕覆寫」只看工作樹，黃金檔被刪掉就能重錄
+
+- 日期：2026-12-08　發現於：#23 的資安審查
+- 症狀：憲法第 5 條要求重寫黃金重播要走 `make golden-update` 並先詢問擁有者；`golden-init.sh` 只看工作樹有沒有 `*.replay.pb`。黃金檔已進 git、只是在工作樹被刪掉時，放行清單裡的 `make golden-init` 照樣重錄，等於一條不經詢問的重寫路徑（審查者實測：刪掉後回 0、重產 5 個檔）。
+- 根因：「已有」只用一種來源判斷。可寫的狀態（工作樹）和承諾過的狀態（git 追蹤、基準分支）是兩回事，守門要看承諾過的那份。
+- 為什麼沒有更早被抓到：測試只有「沒有 cmd/replay 就失敗」，沒有任何案例是「已有黃金檔」，更沒有「已追蹤但被刪」。
+- 修正：任一成立就拒絕並提示 golden-update：工作樹有、`git ls-files` 有、基準 origin/main 上有。基準 origin/main 存在卻讀不到它的樹（`ls-tree` 失敗，例如 ref 指到 blob、或 fetch 不完整）時也拒絕，訊息說「讀不到」並提示先 `git fetch origin`：讀不到不能當成「沒有」。
+- 強制手段：`scripts/golden-init.test.sh`（暫存 repo＋假的 go：工作樹有、已追蹤被刪、基準上有而這條分支已刪、第一次放行並呼叫錄製；修之前第二、三案為紅；另有 gi6「origin/main 指到 blob，rev-parse 過但 ls-tree 失敗」要拒絕、訊息含「讀不到」、假的 go 沒被呼叫，並對 `||` 分支做突變，拿掉就轉紅；gi7「基準上沒有這個目錄」要放行，確認只有讀不到才拒絕），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：憲法第 5 條；`scripts/golden-init.sh`
+
+### L-030　逐款隔離規則只寫帶斜線的前綴，遊戲根目錄的套件不再被擋
+
+- 日期：2026-12-08　發現於：#23 的資安審查
+- 症狀：範本的 `games-isolation-<id>` 寫 `…/games/<id>/`，只擋底下的套件；`games/<id>` 根目錄的套件不在 internal/ 裡、Go 也不擋，另一款遊戲 import 它時沒有任何檢查報錯（`gen/go/<協定套件>` 根套件對 platform 同理）。改前 main 的手寫規則沒有斜線，連根套件一起擋。
+- 根因：為了避免 `slots` 與 `slots-x` 名字互撞而加斜線，同時失去了「剛好等於」的那一個套件。depguard 的 `pkg` 是前綴比對（L-025），沒有第三種寫法，兩種要並列。
+- 為什麼沒有更早被抓到：scaffold 的測試只斷言 sim-pure 擋得下，沒有任何案例是「另一款遊戲 import 這款的根套件」。
+- 修正：隔離與平台規則另加結尾 `$` 的精確比對（`…/games/<id>$`、`…/gen/go/<協定套件>$`），斜線前綴保留；重產 `.golangci.yml`。
+- 強制手段：`scripts/scaffold.test.sh`（暫存副本裡讓 memory-rush 的 api 套件 import 探針遊戲的根套件，斷言輸出含 `games-isolation-scaffold-probe`；範本只有斜線前綴時為紅），由 `make test-scaffold` 與 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-025、憲法第 13 條、`scripts/templates/golangci-game.yml.tmpl`
+
+### L-031　能力宣告沒有和目錄樹核對：漏宣告的那一層變成什麼都不跑的綠燈
+
+- 日期：2026-12-08　發現於：#23 的架構審查（M4）
+- 症狀：各層只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告過的遊戲。從 `CAPS_memory-rush` 拿掉 `golden` 或 `e2e`，L2、L4 就走訪零款遊戲、什麼都不做、結束碼 0；`ci-changes.sh` 也不把 `game.mk` 或 `Makefile` 的變更算成要跑全部的層。另外 `make verify-l1 GAME=`（空值）也是走訪零款遊戲、回 0（實測確認）。
+- 根因：「這款遊戲有哪些層」有兩份來源：目錄樹裡真的有什麼，和 `CAPS` 宣告了什麼，沒有任何東西核對兩者。宣告成了唯一的開關，漏寫就是安靜的略過；和 L-027、L-028 同一類：缺的檢查不會報錯，只會變成綠燈。
+- 為什麼沒有更早被抓到：能力模型是這個 PR 新加的，測試只驗了「宣告了就走訪」，沒有人試過「有東西卻沒宣告」。
+- 修正：新增 `scripts/check-game-caps.sh`，兩個方向都擋（有標誌檔沒宣告、宣告了沒有標誌檔、不認得的能力名、沒有 CAPS 那一行、沒有 game.mk 卻有標誌檔），掛在 `make check-governance`（CI 的 l0-static 會跑）；`GAME=` 空值在 Makefile 直接報錯；`ci-changes.sh` 把 `Makefile` 與 `games/<id>/game.mk` 的變更視為全部的層都要跑。
+- 強制手段：`scripts/check-game-caps.test.sh`（九案，每個方向各一）、`scripts/makefile-layers.test.sh`（`GAME=` 空值要失敗並說明原因、不存在的遊戲要失敗、指定一款只跑那一款；舊 Makefile 下空值那案為紅）、`scripts/ci-changes.test.sh`（改 Makefile、改 game.mk 五個輸出都是 true，只改文件都不是），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-026、L-027、L-028
+
+### L-032　腳手架範本與 new-game 的清單，沒有對照憲法與既有遊戲逐條核過
+
+- 日期：2026-12-08　發現於：#23 的數學審查（M2、M3）
+- 症狀：範本規格寫「規則數值只定義在這裡與 RULES.md」，但憲法第 5 條與 AGENTS.md 的來源是規格加 `sim/rules/rules.go`，RULES.md 只指向；範本 RULES.md 把憲法第 3 條要求的四種 L1 測試（帳本不變量、RTP、收斂、單次結算）併成一格；`make new-game` 登記的待補列沒有 memory-rush 已有的 `math-report`、`settle-once`，空遊戲看起來比 memory-rush 更完整。
+- 根因：範本是憑印象從 memory-rush 抄出來的，沒有拿憲法條文和 memory-rush 的待補清單逐條對；範本的測試只驗「產生出來的東西能通過檢查」，不驗「內容和憲法一致」。
+- 為什麼沒有更早被抓到：scaffold.test 斷言的是機制（有佔位就有待補列），沒有斷言範本的內容。
+- 修正：範本規格的來源改成「這份規格與 `sim/rules/rules.go`」；RULES.md 第 3 條拆成四列、第 2 條補決定性測試一格；new-game 登記十列（加 `math-report`、`settle-once`）。
+- 強制手段：`scripts/scaffold.test.sh`（斷言產生的 game-rules.md 指出來源是 sim/rules/rules.go 且不把 RULES.md 列為定義來源、RULES.md 第 3 條至少四列、待補清單有十列、只剩 math-report 與 settle-once 時規章檢查通過但放進 release/manifest.json 會被擋），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：憲法第 3、5 條；裁決 D-2026-12-08-F0-01 的「盤點補記」
+
+### L-033　從 make 呼叫的腳本測試，會繼承 Makefile export 的 GAME
+
+- 日期：2026-12-08　發現於：#23 第五輪架構複審（M3）
+- 症狀：`make test-scripts GAME=memory-rush`（AGENTS.md 的預設寫法）時，`check-sim-tests.test.sh` 的「非預設遊戲 zed 放 float64 要被擋」失敗：外層 `GAME` 被 Makefile export 後滲進內層的純度檢查，只走訪 memory-rush，zed 的違規看不到；不帶 `GAME` 時全綠，所以本機與 CI 都沒發現。
+- 根因：`Makefile` 對 `GAME` 做了 `export`，從 make 啟動的每支測試腳本都繼承它；測試裡呼叫「會讀 GAME」的腳本時沒有清掉。`makefile-layers.test.sh` 早就用 `env -u GAME` 處理，但這個寫法沒有變成每支測試共通的做法。
+- 為什麼沒有更早被抓到：CI 與日常驗證都不帶 `GAME`，沒有任何一格在外層設 `GAME` 跑 `make test-scripts`。
+- 修正：測試裡的 `purity()` 改成 `env -u GAME …`，要測 `GAME` 的案例自己明確帶；新增「外層 `GAME=memory-rush` 時 zed 的違規仍要被抓到」一案（舊的 `purity()` 下為紅）。
+- 強制手段：`scripts/check-sim-tests.test.sh`；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
+- 狀態：部分強制。缺口：其他會讀 `GAME` 的腳本測試，仍靠各呼叫點自己 `env -u GAME`，CI 不帶 `GAME` 所以漏了不會紅。後續：把清 `GAME` 收進 `run-script-tests.sh` 集中做（這輪不做）。
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

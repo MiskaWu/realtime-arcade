@@ -1,0 +1,27 @@
+# memory-rush 的 TypeScript 與 Python 產生碼（由根目錄的 make proto 以 --template 執行；Go 在根目錄的 buf.gen.yaml）。
+# 版本與來源見 docs/references.md §3。
+version: v2
+clean: true
+# 受管模式要和根目錄的 buf.gen.yaml 一樣：少了它，描述子裡的 java_package、objc_class_prefix、csharp_namespace 等選項就不見，
+# 產生檔和提交的不同（lessons L-028）。
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/MiskaWu/realtime-arcade/gen/go
+inputs:
+  - directory: proto
+    paths:
+      - proto/memoryrush
+plugins:
+  # TypeScript：protobuf-es v2（games/memory-rush/web/package.json 釘選 @bufbuild/protoc-gen-es）
+  - local: games/memory-rush/web/node_modules/.bin/protoc-gen-es
+    out: games/memory-rush/web/src/gen
+    opt:
+      - target=ts
+      - import_extension=js
+  # Python：BSR 遠端外掛（本機沒有 protoc）；版本對應 games/memory-rush/bots/python 的 protobuf 執行期
+  - remote: buf.build/protocolbuffers/python:v33.2
+    out: games/memory-rush/bots/python/gen
+  - remote: buf.build/protocolbuffers/pyi:v33.2
+    out: games/memory-rush/bots/python/gen

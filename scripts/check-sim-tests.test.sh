@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# check-sim-tests.sh（憲法第 5 條：動 sim 要附測試）與 check-sim-purity.sh 逐款走訪的性質（lessons L-017、L-026）：
+# 一款遊戲的測試不能替另一款的 sim 變更放行；純度檢查走訪每一款，不只預設遊戲。
+# 封閉：暫存 git repo 放一份腳本，不碰工作中的 repo。突變案例確認「任何一款的測試都算數」的舊寫法會被測試抓到。
+source "$(dirname "$0")/lib/script-test.sh" || exit 1
+
+mkrepo() { # $1 名稱：兩款遊戲 a、b，各有一個 sim 檔與一個測試檔，基準 commit 為 main
+  local d
+  d=$(newrepo "$1") || exit 1
+  mkdir -p "$d/scripts/lib"
+  cp "$here/check-sim-tests.sh" "$d/scripts/"
+  for g in a b; do
+    mkdir -p "$d/games/$g/internal/sim"
+    printf 'package sim\n\nfunc F() int { return 1 }\n' >"$d/games/$g/internal/sim/x.go"
+    printf 'package sim\n\nimport "testing"\n\nfunc TestF(t *testing.T) {}\n' >"$d/games/$g/internal/sim/x_test.go"
+  done
+  commit_all "$d" "base" && git -C "$d" branch base HEAD
+  git -C "$d" checkout -q -b work
+  echo "$d"
+}
+touch_file() { printf '// change\n' >>"$1/$2"; }
+run_check() { (cd "$1" && "${2:-scripts/check-sim-tests.sh}" base); }
+
+d=$(mkrepo t1); touch_file "$d" games/a/internal/sim/x.go; touch_file "$d" games/b/internal/sim/x_test.go; commit_all "$d" "a sim, b test"
+expect_out 1 "A 改 sim、B 改測試：要失敗，並點名 a" "a：動到 sim 原始碼但沒有動到任何測試" run_check "$d"
+
+d=$(mkrepo t2); touch_file "$d" games/a/internal/sim/x.go; touch_file "$d" games/a/internal/sim/x_test.go; commit_all "$d" "a sim, a test"
+expect 0 "A 改 sim、A 改測試：通過" run_check "$d"
+
+d=$(mkrepo t3); touch_file "$d" games/a/internal/sim/x_test.go; commit_all "$d" "only test"
+expect 0 "只改測試：通過" run_check "$d"
+
+d=$(mkrepo t4); touch_file "$d" games/a/internal/sim/x.go; touch_file "$d" games/b/internal/sim/x.go; touch_file "$d" games/a/internal/sim/x_test.go; commit_all "$d" "both sim, only a test"
+expect_out 1 "兩款都改 sim、b 沒附測試：要失敗，並點名 b" "b：動到 sim 原始碼但沒有動到任何測試" run_check "$d"
+out=$(run_check "$d" 2>&1); grep -q '^a：sim 變更附有測試' <<<"$out" || { echo "失敗  a 附了測試，輸出應該說 a 通過：$out"; fail=1; }
+
+# 突變：改回「任何一款的測試都算數」（把測試檔的比對從該款 id 改成任一款），t1 的情況就會放行，證明上面的斷言咬得到。
+d=$(mkrepo t5); touch_file "$d" games/a/internal/sim/x.go; touch_file "$d" games/b/internal/sim/x_test.go; commit_all "$d" "a sim, b test"
+sed 's#\^games/\$id/internal/sim/\.\*_test#^games/[^/]+/internal/sim/.*_test#' "$here/check-sim-tests.sh" >"$d/scripts/mutant.sh"
+chmod +x "$d/scripts/mutant.sh"
+grep -q 'games/\[^/\]+/internal/sim/.\*_test' "$d/scripts/mutant.sh" || { echo "失敗  突變前提：沒有改到比對那一行"; fail=1; }
+expect 0 "突變：任何一款的測試都算數的舊寫法，會放行 A 改 sim、B 改測試（證明斷言咬得到）" run_check "$d" scripts/mutant.sh
+
+# sim 純度：走訪每一款，不只預設遊戲（DEFAULT_GAME = memory-rush）。
+mkpurity() { # $1 名稱：memory-rush 乾淨、zed（非預設）可放違規
+  local d
+  d=$(newrepo "$1") || exit 1
+  mkdir -p "$d/scripts/lib"
+  cp "$here/check-sim-purity.sh" "$d/scripts/"; cp "$here/lib/games.sh" "$d/scripts/lib/"
+  for g in memory-rush zed; do
+    mkdir -p "$d/games/$g/internal/sim"
+    printf 'package sim\n\nfunc F() int { return 1 }\n' >"$d/games/$g/internal/sim/x.go"
+  done
+  echo "$d"
+}
+# env -u GAME：從 make 裡呼叫這支測試時（Makefile 會 export GAME），外層的 GAME 不能滲進來，
+# 否則純度檢查只走訪那一款、看不到 zed 的違規（寫法同 makefile-layers.test.sh 的 run）。要測 GAME 的案例自己明確帶。
+purity() { (cd "$1" && env -u GAME scripts/check-sim-purity.sh); }
+d=$(mkpurity p1)
+expect 0 "sim 純度：兩款都乾淨，通過" purity "$d"
+d=$(mkpurity p2); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
+expect_out 1 "sim 純度：非預設遊戲（zed）的 sim 放 float64，要失敗並點名該檔" "games/zed/internal/sim/bad.go" purity "$d"
+# 外層設了 GAME（Makefile 會 export；AGENTS.md 預設就是 GAME=memory-rush）時，p2 仍要失敗：測試用的 purity() 要把外層 GAME 清掉。
+purity_outer() { GAME=memory-rush purity "$1"; }
+d=$(mkpurity p2b); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
+expect_out 1 "sim 純度：外層 GAME=memory-rush 時，非預設遊戲（zed）的違規仍要被抓到" "games/zed/internal/sim/bad.go" purity_outer "$d"
+d=$(mkpurity p3); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
+expect 0 "sim 純度：GAME=memory-rush 只看那一款，不受 zed 影響" env GAME=memory-rush bash -c "cd '$d' && scripts/check-sim-purity.sh"
+
+finish check-sim-tests.test

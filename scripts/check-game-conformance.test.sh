@@ -93,4 +93,47 @@ expect 0 "conformance：規格階段的遊戲進了上架清單" conf_err "$d" "
 d=$(newrepo s6) || exit 1; spec_fixture "$d" 1; printf 'card-game\tui-check\t還沒有\tH\t2026-12-10\tdocs/decisions/2026-12-08-G0-02.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 0 "conformance：spec-stage 與其他待補列並存" conf_err "$d" "不得再有其他待補列"
 
+
+# 佔位（裁決 D-2026-12-08-F0-01）：規章測試欄寫反引號的 `待建` 不算參照，一定要在待補清單有 <id>／placeholder 這一列，
+# 兩個方向都擋：有佔位沒有列、有列沒有佔位。輸出訊息要對（不只看結束碼，免得規章本身不合格就算過）。
+ph_fixture() { # $1 目錄 $2 規章有佔位（1／0） $3 待補清單有 placeholder 列（1／0）
+  local d=$1
+  conformance_fixture "$d"
+  [[ $2 == 1 ]] && printf '| 守恆 | 待補 | §1 | `待建` |\n' >>"$d/games/demo/RULES.md"
+  [[ $3 == 1 ]] && printf 'demo\tplaceholder\t規章測試欄還是佔位\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+}
+d=$(newrepo p1) || exit 1; ph_fixture "$d" 1 1
+expect 0 "conformance：佔位有對應的待補列，通過（並印出警告）" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo p2) || exit 1; ph_fixture "$d" 1 0
+expect 0 "conformance：有佔位、待補清單沒有 placeholder 列" conf_err "$d" "沒有「demo／placeholder」這一列"
+d=$(newrepo p3) || exit 1; ph_fixture "$d" 0 1
+expect 0 "conformance：待補清單留著 placeholder 列、規章已沒有佔位" conf_err "$d" "已經沒有佔位"
+d=$(newrepo p4) || exit 1; ph_fixture "$d" 1 1; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
+expect 0 "conformance：還有佔位的遊戲進了上架清單" conf_err "$d" "release/manifest.json 列了 demo"
+d=$(newrepo p5) || exit 1; ph_fixture "$d" 1 1; sed 's/`待建`/`TestNotThere`/' "$d/games/demo/RULES.md" >"$d/games/demo/RULES.new" && mv "$d/games/demo/RULES.new" "$d/games/demo/RULES.md"
+expect 0 "conformance：佔位換成不存在的測試名，照樣擋下" conf_err "$d" "指向的 \`TestNotThere\` 不存在"
+d=$(newrepo p6) || exit 1; ph_fixture "$d" 1 1
+expect_out 0 "conformance：有佔位時摘要印「其中 N 處佔位」，不說全部都指向測試" "[demo] 規章 5 條，其中 1 處佔位" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo p7) || exit 1; ph_fixture "$d" 0 0
+expect_out 0 "conformance：沒有佔位時摘要照舊" "[demo] 規章 4 條都指向存在的測試或腳本" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 待補清單的期限要真的有這一天（只比樣式的話 2026-13-45 會放過）。
+d=$(newrepo q1) || exit 1; conformance_fixture "$d"; sed -i.bak 's/2026-12-09/2026-13-45/' "$d/scripts/conformance-pending.tsv"; rm -f "$d/scripts/conformance-pending.tsv.bak"
+commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+expect 0 "conformance：待補清單的期限不是真的日期（2026-13-45）要擋下" conf_err "$d" "要寫成真的有這一天"
+
+# 新遊戲不受「待補清單只能變短」限制：基準上沒有這款遊戲，新增的待補列即使指向既有的裁決也放行。
+d=$(newrepo n1) || exit 1; conformance_fixture "$d"
+cp "$d/scripts/conformance-pending.tsv" "$d/pending.full" && mv "$d/games/demo" "$d/demo.away"
+head -n1 "$d/pending.full" >"$d/scripts/conformance-pending.tsv"
+commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+mv "$d/demo.away" "$d/games/demo" && cp "$d/pending.full" "$d/scripts/conformance-pending.tsv"
+printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：基準上沒有的新遊戲，新增待補列指向既有裁決也放行" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+# 對照：同樣的待補列、遊戲已在基準上，就要擋下（c7 的情況，這裡確認 n1 的放行確實來自「新遊戲」）。
+git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m demo-in-base && git -C "$d" update-ref refs/remotes/origin/main HEAD
+printf 'demo\tstats-interface\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：遊戲已在基準上，同樣的新增就擋下" conf_err "$d" "既有遊戲 demo 新增待補項目"
+
 finish check-game-conformance

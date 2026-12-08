@@ -1,0 +1,105 @@
+        sim-pure-@ID@:
+          list-mode: strict
+          files:
+            - "**/games/@ID@/internal/sim/*.go"
+            - "**/games/@ID@/internal/sim/**/*.go"
+            - "!$test"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/@ID@/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/platform/fairness$ # 隨機只來自 platform/fairness（範本規格第 4 節）；根套件精確比對，不放行名字開頭相同的別的套件（L-030）
+            - github.com/MiskaWu/realtime-arcade/platform/fairness/
+        sim-pure-test-@ID@:
+          # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
+          list-mode: strict
+          files:
+            - "**/games/@ID@/internal/sim/*_test.go"
+            - "**/games/@ID@/internal/sim/**/*_test.go"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - testing
+            - os
+            - crypto/rand
+            - math
+            - encoding/hex
+            - path/filepath
+            - strings
+            - strconv
+            - github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/@ID@/shared
+            - github.com/MiskaWu/realtime-arcade/platform/fairness$
+            - github.com/MiskaWu/realtime-arcade/platform/fairness/
+        room-no-store-@ID@:
+          files:
+            - "**/games/@ID@/internal/room/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/store
+              desc: "落庫透過注入的介面"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/api
+              desc: "room 不依賴 api"
+        api-no-sim-@ID@:
+          files:
+            - "**/games/@ID@/internal/api/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
+              desc: "api 只能透過 room/match"
+        match-no-store-@ID@:
+          files:
+            - "**/games/@ID@/internal/match/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/store
+              desc: "match 不碰持久層（backend.md §1）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/api
+              desc: "match 不依賴 api"
+        store-leaf-@ID@:
+          files:
+            - "**/games/@ID@/internal/store/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/room
+              desc: "store 是葉節點"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
+              desc: "store 是葉節點"
+        platform-no-protocol-@ID@:
+          files:
+            - "**/platform/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@/
+              desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@$
+              desc: "平台不得依賴遊戲協定的根套件（憲法第 13 條）"
+        games-isolation-@ID@:
+          # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/@ID@/shared 與
+          # 協定產生碼 gen/go/@PROTO@ 只准本遊戲 import（ADR-0001）。
+          files:
+            - $all
+            - "!**/games/@ID@/**"
+            - "!**/gen/go/@PROTO@/**"
+          deny:
+            # 帶斜線的是前綴（避免 slots 與 slots-x 這類名字互撞），結尾 $ 的是精確比對（擋根目錄的套件）；兩種都要（lessons L-030）。
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/
+              desc: "只有 @ID@ 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@$
+              desc: "只有 @ID@ 自己能 import 它的根套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@/
+              desc: "只有 @ID@ 自己能 import 它的協定產生碼（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@$
+              desc: "只有 @ID@ 自己能 import 它的協定產生碼根套件（憲法第 13 條）"

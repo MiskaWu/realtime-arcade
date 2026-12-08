@@ -14,19 +14,46 @@ GITLEAKS  := $(GO) tool -modfile=tools/gitleaks/go.mod gitleaks
 PNPM      ?= corepack pnpm
 UV        ?= uv
 PODMAN    ?= podman
-# 目前只有 memory-rush；新增遊戲後以 make GAME=<id> 切換
-GAME      ?= memory-rush
+# 遊戲 = games/ 底下的目錄。沒指定 GAME：單款遊戲的目標（dev、bots、fuzz…）用預設值，逐款的層走訪全部遊戲；
+# 指定 GAME=<id>：單款目標與逐款的層都只對那一款（也會傳給腳本）。verify-l3、lint-go、vuln 跑 ./...，不受 GAME 影響。
+# 每款遊戲的設定與能力宣告在 games/<id>/game.mk。
+ifeq ($(origin GAME),undefined)
+GAME      := memory-rush
+GAMES     := $(patsubst games/%/,%,$(sort $(wildcard games/*/)))
+else
+$(if $(strip $(GAME)),,$(error GAME 不能是空值：要縮小到一款就寫 GAME=<id>，要全部就不要設 GAME；空值會讓每一層什麼都不跑卻回 0))
+$(if $(wildcard games/$(GAME)/),,$(error 找不到遊戲 games/$(GAME)))
+GAMES     := $(GAME)
+GAME_SET  := yes
+export GAME
+endif
 GAME_DIR  := games/$(GAME)
 WEB       := $(GAME_DIR)/web
 PY_BOT    := $(GAME_DIR)/bots/python
+# 本機服務與測試的埠號 = 各自的基準 + PORT_OFFSET；同時跑多份（多個 worktree）時各給不同位移。
+PORT_OFFSET ?= 0
+export PORT_OFFSET
+include $(wildcard games/*/game.mk)
+# 能力宣告：games/<id>/game.mk 的 CAPS_<id> 列出該款有哪些層：sim botai web py golden e2e sqlc buf。
+# 各層的遊戲清單由宣告算出，不用目錄是否存在去猜；沒有 game.mk 的遊戲（例如只有規格）沒有任何能力，各層都不走訪它。
+games_with = $(foreach g,$(GAMES),$(if $(filter $(1),$(CAPS_$(g))),$(g)))
+GAMES_sim    := $(call games_with,sim)
+GAMES_botai  := $(call games_with,botai)
+GAMES_web    := $(call games_with,web)
+GAMES_py     := $(call games_with,py)
+GAMES_golden := $(call games_with,golden)
+GAMES_e2e    := $(call games_with,e2e)
+GAMES_sqlc   := $(call games_with,sqlc)
+GAMES_buf    := $(call games_with,buf)
 GO_PKGS   := ./...
 FUZZTIME  ?= 30s
 N         ?= 3
 PKG       ?= ./$(GAME_DIR)/internal/sim
 
 PG_IMAGE  := docker.io/library/postgres:18.7
-PG_NAME   := memoryrush-pg
-PG_PORT   ?= 55432
+PG_NAME   := memoryrush-pg$(if $(filter-out 0,$(PORT_OFFSET)),-$(PORT_OFFSET))
+export PG_NAME
+PG_PORT   ?= $(shell echo $$((55432 + $(PORT_OFFSET))))
 export MR_DATABASE_URL ?= postgres://memoryrush:memoryrush@127.0.0.1:$(PG_PORT)/memoryrush?sslmode=disable
 # CI（GitHub Actions 會設 CI=true）由 postgres 服務容器提供資料庫並自帶 MR_DATABASE_URL，不起 podman。
 DB_DEPS   := $(if $(CI),,db-up)
@@ -57,18 +84,29 @@ bots: ## 開 N 個無頭 bot 進同一房（make bots N=3）
 	$(GO) run ./$(GAME_DIR)/cmd/bot play --count $(N)
 
 ##@ 產生碼
-gen-tables: ## 重產三角函數表與路徑檔（受保護檔，規則改變時才跑）
-	cd $(GAME_DIR)/internal/sim/geom && $(GO) generate ./...
+gen-tables: gen-tables-$(GAME) ## 重產三角函數表與路徑檔（受保護檔，規則改變時才跑；內容在 games/<id>/game.mk）
 
-proto: ## buf lint + 產生 Go/TS/Python
+# 根目錄的 buf.gen.yaml 產生全部協定的 Go；games/<id>/buf.gen.yaml 各自產生該款的 TS 與 Python。
+proto: proto-go $(addprefix proto-gen-,$(GAMES_buf)) ## buf lint + 產生 Go，再逐款產生 TS/Python
+
+proto-go:
 	$(GOTOOL) buf lint
 	$(GOTOOL) buf generate
 
-sqlc: ## 產生資料庫查詢碼
-	$(GOTOOL) sqlc generate -f $(GAME_DIR)/sqlc.yaml
+proto-gen-%:
+	$(GOTOOL) buf generate --template games/$*/buf.gen.yaml
 
+sqlc: $(addprefix sqlc-,$(GAMES_sqlc)) ## 產生資料庫查詢碼（宣告了 sqlc 的遊戲）
+
+sqlc-%:
+	$(GOTOOL) sqlc generate -f games/$*/sqlc.yaml
+
+# 用 git status 而不是 git diff：忘了 git add 的新產生檔也要抓到。
 gen-check: proto sqlc ## 產生碼漂移檢查
-	git diff --exit-code -- gen/ $(GAME_DIR)/internal/gen/ $(WEB)/src/gen/ $(PY_BOT)/gen/
+	scripts/check-gen-clean.sh
+
+gen-lint: ## 依 games/* 重產 .golangci.yml 的逐款 depguard 規則
+	scripts/gen-golangci.sh
 
 # buf breaking 的基準（憲法第 4 條）：一律是 origin/main，不是本地 main。CI 的 checkout 沒有本地 main，
 # 舊寫法找不到就略過，等於 CI 從來沒比過。CI 上找不到 origin/main 直接失敗；本機沒有就提示先 git fetch。
@@ -84,16 +122,24 @@ proto-check: ## buf lint / format / breaking（基準 origin/main）
 
 ##@ 格式與靜態檢查（L0）
 # Go 的格式化走 golangci-lint fmt，套用 .golangci.yml 的 gofumpt（含 extra 規則）與 gci，各處結果一致。
-fmt: ## 格式化全部
-	$(GOTOOL) golangci-lint fmt ./...
-	$(PNPM) -C $(WEB) exec prettier --write .
+fmt: fmt-go $(addprefix fmt-web-,$(GAMES_web)) ## 格式化全部
 	$(GOTOOL) buf format -w
 
-fmt-check: ## 格式檢查（不改檔）
-	$(GOTOOL) golangci-lint fmt --diff ./...
-	$(PNPM) -C $(WEB) exec prettier --check .
+fmt-go:
+	$(GOTOOL) golangci-lint fmt ./...
 
-lint-go: ## golangci-lint
+fmt-web-%:
+	$(PNPM) -C games/$*/web exec prettier --write .
+
+fmt-check: fmt-check-go $(addprefix fmt-check-web-,$(GAMES_web)) ## 格式檢查（不改檔）
+
+fmt-check-go:
+	$(GOTOOL) golangci-lint fmt --diff ./...
+
+fmt-check-web-%:
+	$(PNPM) -C games/$*/web exec prettier --check .
+
+lint-go: lint-games ## golangci-lint（先確認逐款規則與 games/* 同步，CI 的 lint-go 因此也會檢查）
 	$(GOTOOL) golangci-lint run $(GO_PKGS)
 
 lint-sim: ## sim 純度補充檢查
@@ -105,14 +151,22 @@ staticcheck: ## staticcheck 全檢查集
 vuln: ## govulncheck
 	$(GOTOOL) govulncheck $(GO_PKGS)
 
-lint-web: ## tsc + eslint + dependency-cruiser + knip
-	$(PNPM) -C $(WEB) typecheck
-	$(PNPM) -C $(WEB) lint
-	$(PNPM) -C $(WEB) depcheck
-	$(PNPM) -C $(WEB) knip
+lint-games: ## 逐款 depguard 規則與 games/* 同步（改了 games/ 的目錄要先 make gen-lint）
+	scripts/gen-golangci.sh --check
 
-lint-py: ## ruff
-	cd $(PY_BOT) && $(UV) run ruff check . && $(UV) run ruff format --check .
+lint-web: $(addprefix lint-web-,$(GAMES_web)) ## tsc + eslint + dependency-cruiser + knip（宣告了 web 的遊戲）
+
+lint-web-%:
+	$(PNPM) -C games/$*/web typecheck
+	$(PNPM) -C games/$*/web lint
+	$(PNPM) -C games/$*/web depcheck
+	$(PNPM) -C games/$*/web knip
+
+lint-py: $(addprefix lint-py-,$(GAMES_py)) ## ruff（宣告了 py 的遊戲）
+
+lint-py-%:
+	cd games/$*/bots/python && $(UV) run ruff check .
+	cd games/$*/bots/python && $(UV) run ruff format --check .
 
 lint-ci: ## actionlint 與 workflow 的 shell 規則（GitHub Actions 工作流程）
 	$(ACTIONLINT)
@@ -137,6 +191,7 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 
 check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式
 	scripts/check-game-conformance.sh
+	scripts/check-game-caps.sh
 	scripts/check-no-cashout.sh
 	scripts/check-decisions.sh
 
@@ -148,39 +203,53 @@ check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用�
 check-secrets-history: ## 憲法第 15 條：gitleaks 掃全部 git 歷史（設定 .gitleaks.toml）
 	$(GITLEAKS) git --log-opts="--all" --redact --no-banner --exit-code 1 -c .gitleaks.toml .
 
-web-build-check: ## 正式建置：不含 test hook、首次載入 JS 不超過預算
-	$(PNPM) -C $(WEB) build
-	scripts/check-dist.sh $(WEB)/dist
-	$(PNPM) -C $(WEB) exec node ../../../scripts/check-bundle-size.mjs dist
+web-build-check: $(addprefix web-build-check-,$(GAMES_web)) ## 正式建置：不含 test hook、首次載入 JS 不超過預算（宣告了 web 的遊戲）
 
-##@ 驗證金字塔
+web-build-check-%:
+	$(PNPM) -C games/$*/web build
+	scripts/check-dist.sh games/$*/web/dist
+	$(PNPM) -C games/$*/web exec node ../../../scripts/check-bundle-size.mjs dist
+
+##@ 驗證金字塔（L0–L4 對 games/* 全部執行；GAME=<id> 縮小到一款）
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-sim vuln lint-web lint-py lint-ci proto-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
+verify-l0: fmt-check lint-go lint-games lint-sim staticcheck vuln lint-web lint-py lint-ci proto-check gen-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
 
-verify-l1: test-py ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
-	$(GO) test -race -count=1 ./$(GAME_DIR)/internal/sim/... ./$(GAME_DIR)/internal/botai/...
-	$(GO) test -race -count=20 -run 'TestDeterminism' ./$(GAME_DIR)/internal/sim/
-	$(PNPM) -C $(WEB) exec vitest run
+# 每層只走訪宣告了對應能力的遊戲（GAMES_<能力>）；一個指令一行，失敗由 make 停下並回非 0。
+verify-l1: test-py $(addprefix l1-sim-,$(GAMES_sim)) $(addprefix l1-botai-,$(GAMES_botai)) $(addprefix l1-web-,$(GAMES_web)) ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試
 
-test-py: ## Python bot 單元測試
-	cd $(PY_BOT) && $(UV) run pytest -q
+l1-sim-%:
+	$(GO) test -race -count=1 ./games/$*/internal/sim/...
+	$(GO) test -race -count=20 -run 'TestDeterminism' ./games/$*/internal/sim/
 
-fuzz: ## fuzz（FUZZTIME=30s）
-	$(GO) test -run='^$$' -fuzz=FuzzStep -fuzztime=$(FUZZTIME) ./$(GAME_DIR)/internal/sim
-	$(GO) test -run='^$$' -fuzz=FuzzDecodeClientMessage -fuzztime=$(FUZZTIME) ./$(GAME_DIR)/internal/room
+l1-botai-%:
+	$(GO) test -race -count=1 ./games/$*/internal/botai/...
 
-verify-l2: ## 黃金重播
-	$(GO) run ./$(GAME_DIR)/cmd/replay verify $(GAME_DIR)/testdata/golden/*.replay.pb
+l1-web-%:
+	$(PNPM) -C games/$*/web exec vitest run
+
+test-py: $(addprefix test-py-,$(GAMES_py)) ## Python bot 單元測試（宣告了 py 的遊戲）
+
+test-py-%:
+	cd games/$*/bots/python && $(UV) run pytest -q
+
+fuzz: fuzz-$(GAME) ## fuzz（FUZZTIME=30s；內容在 games/<id>/game.mk）
+
+verify-l2: $(addprefix l2-golden-,$(GAMES_golden)) ## 黃金重播（宣告了 golden 的遊戲；新遊戲用 make golden-init GAME=<id> 建立）
+
+l2-golden-%:
+	$(GO) run ./games/$*/cmd/replay verify games/$*/testdata/golden/*.replay.pb
 
 verify-l3: $(DB_DEPS) ## 進程內整合（-race、synctest、洩漏；本機用 podman 的 postgres）
 	$(GO) test -race -count=1 -tags=integration $(GO_PKGS)
 
-verify-l4: ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存）
-	$(GO) build -o bin/server ./$(GAME_DIR)/cmd/server
-	VITE_TEST_HOOK=1 $(PNPM) -C $(WEB) build --outDir dist-test
-	MR_DATABASE_URL= $(PNPM) -C $(WEB) exec playwright test
+verify-l4: $(addprefix l4-e2e-,$(GAMES_e2e)) ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存；宣告了 e2e 的遊戲）
+
+l4-e2e-%:
+	$(GO) build -o bin/server ./games/$*/cmd/server
+	VITE_TEST_HOOK=1 $(PNPM) -C games/$*/web build --outDir dist-test
+	MR_DATABASE_URL= $(PNPM) -C games/$*/web exec playwright test
 
 verify: verify-l0 verify-l1 verify-l2 verify-l3 verify-l4 ## L0–L4（合併門檻）
 
@@ -191,7 +260,7 @@ verify-l6: ## 部署後冒煙（保留，部署後啟用）
 	@echo "L6 尚未啟用：見 docs/verification.md §L6" && exit 1
 
 bot-py: ## Python bot 跨語言冒煙（自己起 server，兩個 Python bot 打完一局）
-	scripts/bot-py-smoke.sh
+	PY_BOT_MODULE=$(PY_MODULE_$(GAME)) scripts/bot-py-smoke.sh
 
 ##@ 效能
 bench: ## benchmark + profile（PKG=./games/memory-rush/internal/sim）
@@ -239,5 +308,15 @@ migrate-check: ## up → down-to 0 → up 可重複
 ##@ 黃金重播
 golden-update: ## 重產黃金重播（規則改變時才用，PR 需說明）
 	$(GO) run ./$(GAME_DIR)/cmd/replay record --out $(GAME_DIR)/testdata/golden
+
+golden-init: ## 第一次建立黃金重播（GAME=<id>；已有黃金檔就拒絕，覆寫要用 golden-update）
+	scripts/golden-init.sh "$(if $(GAME_SET),$(GAME))"
+
+##@ 新增遊戲
+test-scaffold: ## 腳手架自測：在暫存副本產生空遊戲，確認 depguard 真的擋下 sim 的違規 import（封閉，不改工作樹）
+	scripts/scaffold.test.sh
+
+new-game: ## 產生空遊戲骨架（make new-game ID=<id> KIND=<realtime|request|table>）
+	scripts/new-game.sh "$(ID)" "$(KIND)"
 
 .PHONY: $(shell awk -F: '/^[a-zA-Z0-9_-]+:/{print $$1}' $(MAKEFILE_LIST))

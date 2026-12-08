@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # make explain：在 podman 的 PostgreSQL 開一個暫時 schema，套遷移、灌一份接近上線規模的假資料，
-# 對每日排行榜、重播讀取與一局落庫跑 EXPLAIN (ANALYZE, BUFFERS)，結果存 games/memory-rush/perf/explain/<日期>-<commit>.txt。
+# 對每日排行榜、重播讀取與一局落庫跑 EXPLAIN (ANALYZE, BUFFERS)，結果存 games/<id>/perf/explain/<日期>-<commit>.txt。
 # 規模可調：DAYS（預設 30）、MATCHES_PER_DAY（預設 4000）、PLAYERS（預設 20000）。
 # 用容器內的 psql，主機不用裝 client。成功時最後一行印「explain：完成」。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 PODMAN=${PODMAN:-podman}
 PG_NAME=${PG_NAME:-memoryrush-pg}
 DAYS=${DAYS:-30}
@@ -13,13 +15,13 @@ PLAYERS=${PLAYERS:-20000}
 
 commit=$(scripts/commit-id.sh) || exit 1
 schema="explain_$(date +%s)"
-out="games/memory-rush/perf/explain/$(TZ=Asia/Taipei date +%Y%m%d-%H%M%S)-$commit.txt"
-mkdir -p games/memory-rush/perf/explain || exit 1
+out="games/$G/perf/explain/$(TZ=Asia/Taipei date +%Y%m%d-%H%M%S)-$commit.txt"
+mkdir -p games/$G/perf/explain || exit 1
 
 psql() { "$PODMAN" exec -i "$PG_NAME" psql -U memoryrush -d memoryrush -v ON_ERROR_STOP=1 -q "$@"; }
 trap 'psql -c "DROP SCHEMA IF EXISTS $schema CASCADE" >/dev/null 2>&1' EXIT
 
-up=$(sed -n '/^-- +goose Up/,/^-- +goose Down/p' games/memory-rush/db/migrations/*.sql | grep -v '^-- +goose') || exit 1
+up=$(sed -n '/^-- +goose Up/,/^-- +goose Down/p' games/$G/db/migrations/*.sql | grep -v '^-- +goose') || exit 1
 {
   echo "CREATE SCHEMA $schema; SET search_path TO $schema;"
   echo "$up"
@@ -56,7 +58,7 @@ replay=$(psql -At -c "SELECT match_id FROM $schema.replays LIMIT 1") || exit 1
   echo "# EXPLAIN (ANALYZE, BUFFERS)：每日排行榜、重播讀取、一局落庫"
   echo "# commit $commit；$(TZ=Asia/Taipei date '+%Y-%m-%d %H:%M %Z')；$(psql -At -c 'SHOW server_version')（podman，預設設定）"
   echo "# 規模：$DAYS 天 × $MATCHES_PER_DAY 局／天 = $((DAYS * MATCHES_PER_DAY)) 局、$((DAYS * MATCHES_PER_DAY * 4)) 筆座位、$PLAYERS 位玩家；查詢日 $day"
-  echo "# 查詢文字與 games/memory-rush/db/queries/store.sql 相同（PREPARE 模擬 sqlc 的參數化查詢）；SaveMatch 的座位只量一筆（實際一局四筆）"
+  echo "# 查詢文字與 games/$G/db/queries/store.sql 相同（PREPARE 模擬 sqlc 的參數化查詢）；SaveMatch 的座位只量一筆（實際一局四筆）"
   echo
   psql <<SQL
 SET search_path TO $schema;
