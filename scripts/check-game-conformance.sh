@@ -16,6 +16,10 @@
 #      只要 games/<id>/ 底下只有 RULES.md 與 docs/**、而且沒有 proto/<id 去掉連字號>/，就只查 RULES.md 存在，
 #      不查第 2、3 項，並逐項警告第 14 條還缺什麼；目錄樹一出現其他檔就失敗（離開規格階段要刪掉這一列）。
 #      spec-stage 不得與同一款遊戲的其他待補列並存。沒登記的遊戲不論有沒有程式碼，一律照完整規則。
+#   9. 佔位（裁決 docs/decisions/2026-12-08-F0-01.md）：`make new-game` 產生的規章，測試欄寫反引號的 `待建`。
+#      它不是參照：不查存在，也不算「已指向測試」。有佔位的遊戲，待補清單一定要有 `<id>	placeholder` 這一列
+#      （new-game 會寫入），沒有就失敗；反過來，規章已經沒有佔位卻還留著那一列也失敗，要刪掉。
+#      所以佔位一定看得見：待補清單的警告逐項印出，上架檢查（第 6 項）也擋得住。
 # F0 補完某一項的檢查時，把對應的待補列刪掉，並在這裡加上那項檢查。
 # CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
 set -uo pipefail
@@ -52,6 +56,8 @@ resolve() { # $1 遊戲 id、$2 參照；存在就回 0
   fi
 }
 
+# 待補清單有沒有 <遊戲>／<項目> 這一列
+pending_has() { [[ -f "$pending" ]] && tail -n +2 "$pending" | awk -F'\t' -v g="$1" -v i="$2" '$1 == g && $2 == i {f = 1} END {exit !f}'; }
 # 登記了 spec-stage 的遊戲
 spec_stage() { [[ -f "$pending" ]] && tail -n +2 "$pending" | awk -F'\t' -v g="$1" '$1 == g && $2 == "spec-stage" {f = 1} END {exit !f}'; }
 # 規格階段的目錄樹：games/<id>/ 只有 RULES.md 與 docs/**（允許清單，不看副檔名），且沒有 proto/<id 去掉連字號>/。
@@ -80,7 +86,7 @@ for id in "${ids[@]}"; do
     fi
     continue
   fi
-  rows=0
+  rows=0 placeholders=0
   while IFS=$'\t' read -r line sec first cell; do
     rows=$((rows + 1))
     mapfile -t refs < <(grep -oE '`[^`]+`' <<<"$cell" | tr -d '`')
@@ -88,9 +94,15 @@ for id in "${ids[@]}"; do
       err "[$id] $rules:$line「$first」沒有指向測試或腳本（用反引號寫測試名或路徑）"; continue
     fi
     for r in "${refs[@]}"; do
+      if [[ "$r" == 待建 ]]; then placeholders=$((placeholders + 1)); continue; fi # 佔位不是參照（第 9 項）
       resolve "$id" "$r" || err "[$id] $rules:$line「$first」指向的 \`$r\` 不存在"
     done
   done < <(test_cells "$rules")
+  if ((placeholders > 0)) && ! pending_has "$id" placeholder; then
+    err "[$id] $rules 有 $placeholders 處佔位（\`待建\`），但 $pending 沒有「$id／placeholder」這一列；佔位一定要登記，沒登記的遊戲不得放行（裁決 D-2026-12-08-F0-01）"
+  elif ((placeholders == 0)) && pending_has "$id" placeholder; then
+    err "[$id] $rules 已經沒有佔位，但 $pending 還留著「$id／placeholder」這一列；刪掉它"
+  fi
   for n in 1 2 3; do
     test_cells "$rules" | awk -F'\t' -v n="第 $n 條" '$2 == "憲法條文對應" && $3 == n {found = 1} END {exit !found}' ||
       err "[$id] $rules 的「## 憲法條文對應」缺第 $n 條"

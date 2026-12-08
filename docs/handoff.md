@@ -25,7 +25,7 @@
 | `scripts/check-game-conformance.sh` 完整版 | 已強制：規章存在、每條指向存在的測試、第 1–3 條有對應、待補清單格式與只能變短、待補遊戲與降級複核未補的遊戲不得上架（裁決 [D-2026-12-08-G0-01](decisions/2026-12-08-G0-01.md)） | 把 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv) 每一列換成真的檢查並刪掉該列（企劃書、設計產物、弱網路、UI 檢查、只用點數提示、統計介面、每局只結算一次、數學複核、CI 數學報告、`make golden-init`） |
 | 走訪 `games/*` | conformance 已走訪；`verify-fast`、`perf-report.sh`、`bench-report.sh` 仍寫死 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
 | L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
-| `make new-game` | 未建；`/new-game` 技能會先檢查它存在 | 腳手架產生的空遊戲 L0 全綠 |
+| `make new-game ID= KIND=` | 已建（F0 PR 1）；同時在待補清單登記這款遊戲缺的項目，規章佔位是 `待建`（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)） | 腳手架產生的空遊戲 L0 全綠；留著佔位卻沒有 `placeholder` 列會失敗 |
 | 規章的「待建」列 | 規格階段的遊戲登記一列 `spec-stage`，只查規章存在（裁決 [D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)）；離開規格階段後每列都要有反引號參照 | 「待建」可以寫成「待建（待補 `<項目鍵>`）」，由檢查核對同一款遊戲的待補清單有這個鍵，門檻數字不必為了過檢查移出規章；`/new-game` 的「沒有測試的項目不寫進表」與保留待建列兩種寫法收斂成一種 |
 
 ### 請協調線處理（G0 做不到，要 GitHub 設定或擁有者）

@@ -4,8 +4,8 @@
 #  2. sim 最上層檔案 import "time" 時，是 depguard 的 sim-pure 規則擋下（不是別的 linter）；
 #  3. 自檢：把範本裡「sim 最上層檔案」的 glob 拿掉（L-025 的舊寫法）重產之後，同一個違規不再被 depguard 擋下，
 #     證明第 2 項的斷言真的依賴那兩行。
-# 封閉：只複製 git 追蹤的檔案到 mktemp 的暫存目錄，所有改動都在副本裡；工作中的 repo 不動。
-# 未提交的新檔要先 git add，副本才看得到。
+# 封閉：只複製 git 追蹤的檔案與未追蹤但沒被 .gitignore 忽略的檔案（例如剛 make new-game、還沒 commit 的新遊戲）到 mktemp 的暫存目錄，
+# 所有改動都在副本裡；工作中的 repo 不動。
 set -uo pipefail
 # 在 git hook 裡跑時 GIT_DIR 等變數指向真的 repo；清掉，這支只會讀 git ls-files（lessons L-020）。
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
@@ -16,7 +16,7 @@ trap 'rm -r "$tmp"' EXIT
 fail() { echo "scaffold.test 失敗：$1"; exit 1; }
 
 cd "$root" || exit 1
-git ls-files | while IFS= read -r f; do [[ -e $f ]] && echo "$f"; done | tar -cf - -T - | tar -xf - -C "$tmp" || fail "複製副本失敗"
+git ls-files -co --exclude-standard | while IFS= read -r f; do [[ -e $f ]] && echo "$f"; done | tar -cf - -T - | tar -xf - -C "$tmp" || fail "複製副本失敗"
 cd "$tmp" || exit 1
 GOTOOL=(go tool -modfile=tools/go.mod)
 lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
@@ -25,6 +25,27 @@ scripts/new-game.sh scaffold-probe request >/dev/null || fail "make new-game 沒
 scripts/gen-golangci.sh --check >/dev/null || fail "產生後 .golangci.yml 與 games/* 不同步"
 GAME=scaffold-probe scripts/check-sim-purity.sh >/dev/null || fail "空遊戲的 sim 純度沒過"
 scripts/check-game-conformance.sh >/dev/null || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：範本的 RULES.md 要指向存在的測試或腳本"
+
+# 佔位一定看得見（裁決 D-2026-12-08-F0-01）：待補清單有這款遊戲的列、放進上架清單會被擋、刪掉列但留著佔位會失敗。
+pend=scripts/conformance-pending.tsv
+for item in placeholder design-brief design-artifacts weak-network ui-check points-only-notice stats-interface math-review; do
+  awk -F'\t' -v g=scaffold-probe -v i="$item" '$1 == g && $2 == i {f = 1} END {exit !f}' "$pend" || fail "new-game 沒有在待補清單登記 scaffold-probe／$item"
+done
+grep -q '`待建`' games/scaffold-probe/RULES.md || fail "範本的 RULES.md 沒有佔位 \`待建\`（這支測試的前提）"
+mkdir -p release && echo '{"games":[{"id":"scaffold-probe"}]}' >release/manifest.json
+out=$(scripts/check-game-conformance.sh 2>&1) && fail "空遊戲放進 release/manifest.json 卻沒有被擋下"
+grep -q 'release/manifest.json 列了 scaffold-probe' <<<"$out" || fail "擋下的原因不是上架檢查：$out"
+rm -r release
+cp "$pend" "$tmp/pend.bak"
+awk -F'\t' '$1 != "scaffold-probe"' "$tmp/pend.bak" >"$pend"
+out=$(scripts/check-game-conformance.sh 2>&1) && fail "留著佔位、刪掉待補列，規章檢查卻沒有失敗（無聲通過）"
+grep -q 'scaffold-probe／placeholder' <<<"$out" || fail "失敗的原因不是缺 placeholder 這一列：$out"
+cp "$tmp/pend.bak" "$pend"
+cp games/scaffold-probe/RULES.md "$tmp/rules.bak"
+sed 's/`待建`/`scripts\/check-sim-purity.sh`/g' "$tmp/rules.bak" >games/scaffold-probe/RULES.md
+out=$(scripts/check-game-conformance.sh 2>&1) && fail "佔位都換掉了、placeholder 那一列還在，規章檢查卻沒有失敗"
+grep -q '已經沒有佔位' <<<"$out" || fail "失敗的原因不是多餘的 placeholder 列：$out"
+cp "$tmp/rules.bak" games/scaffold-probe/RULES.md
 out=$(lint) || fail "空遊戲的 golangci-lint 沒過：$out"
 if scripts/new-game.sh scaffold-probe request >/dev/null 2>&1; then fail "已存在的遊戲應該被拒絕覆寫"; fi
 if scripts/golden-init.sh scaffold-probe >/dev/null 2>&1; then fail "沒有 cmd/replay 的遊戲不該 golden-init 成功"; fi
