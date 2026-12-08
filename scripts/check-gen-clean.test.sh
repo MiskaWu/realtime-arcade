@@ -21,7 +21,7 @@ git -C "$tmp" init -q . || exit 1
 for d in gen/go/x games/aaa/internal/gen games/aaa/web/src/gen games/aaa/bots/python/gen; do
   mkdir -p "$tmp/$d" && echo old >"$tmp/$d/a.txt" || exit 1
 done
-git -C "$tmp" add -A && git -C "$tmp" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init || exit 1
+git -C "$tmp" add -A && git -C "$tmp" -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m init || exit 1
 cd "$tmp" || exit 1
 
 scripts/check-gen-clean.sh >/dev/null || fail "乾淨時應通過"

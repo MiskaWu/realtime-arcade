@@ -13,7 +13,7 @@ trap 'rm -r "$tmp"' EXIT
 git -C "$tmp" rev-parse --git-dir >/dev/null 2>&1 && fail "暫存目錄 $tmp 在某個 git repo 裡"
 mkdir "$tmp/scripts" && cp "$src" "$tmp/scripts/commit-id.sh"
 git -C "$tmp" init -q . && git -C "$tmp" add -A
-git -C "$tmp" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -m init || exit 1
+git -C "$tmp" -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m init || exit 1
 cd "$tmp" || exit 1
 
 id=$(scripts/commit-id.sh) || fail "乾淨工作樹執行失敗"
