@@ -59,7 +59,7 @@ func TestRealIPFromEnvOverLoopback(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := map[string]string{
-				"MR_JWT_SECRET": "l3-integration-secret-0123456789abcdef", "MR_TEST_MODE": "1",
+				"MR_JWT_SECRET": string(testConfig().JWTSecret), "MR_TEST_MODE": "1",
 				"MR_GUEST_PER_MIN": "1", "MR_TRUSTED_PROXIES": tt.trusted,
 			}
 			cfg, err := config.Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
