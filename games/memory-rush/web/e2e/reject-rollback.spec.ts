@@ -7,7 +7,7 @@ import { Phase, aimAt, joinGame, sample, sampleAround, waitPhase } from './helpe
 
 const RATE_LIMITED = 1;
 
-test('冷卻內連發：第二發被拒、預測子彈移除、顯示籌碼加回、不去同步', async ({ page }) => {
+test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回、不去同步', async ({ page }) => {
   await joinGame(page, 'e2e-reject');
   await waitPhase(page, Phase.Playing);
   await page.waitForTimeout(500);
