@@ -9,3 +9,8 @@ useDefault = true
 description = "測試用的假密鑰：0123456789abcdef 連寫兩次（games/memory-rush/internal/config/config_test.go 的 realSecret；2026-12-08 G0 確認不是真金鑰）"
 regexTarget = "secret"
 regexes = ['''^0123456789abcdef0123456789abcdef$''']
+
+[[allowlists]]
+description = "L3 整合測試的假密鑰（games/memory-rush/internal/app/harness_integration_test.go 的 testConfig；以環境變數形式寫在測試裡會被 generic-api-key 抓到，lessons L-300；2026-12-08 B 線確認不是真金鑰）"
+regexTarget = "secret"
+regexes = ['''^l3-integration-secret-0123456789abcdef$''']
