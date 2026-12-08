@@ -70,6 +70,7 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 - 祕密（`MR_JWT_SECRET`、`MR_DATABASE_URL`）只從環境變數來，`.env` 不進版控、受 Claude Code deny 規則保護。
 - 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕（主機名照用，例如部署平台的內網名稱）；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`games/memory-rush/internal/config/config_test.go:TestBindAddressGuards`】
 - `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
+- `MR_TRUSTED_PROXIES`（預設空 = 不在代理後面）是受信任的反向代理清單，以逗號分隔，每項是一個本機或私有網段的位址（跟 `MR_ADMIN_ADDR` 同一個判斷）；主機名、網段、公開位址與帶介面代號的位址都在啟動時拒絕。部署平台的 edge 網路上還有別的專案的容器：名稱可以被它們用網路別名冒用，網段會連它們一起信任，所以只收位址；平台把 edge-caddy 固定在 `172.30.0.2`，部署包照填。限流用的來源位址只在 TCP 對端是清單裡的位址時改讀 `X-Real-IP`（`X-Forwarded-For` 一律不看：用戶端自己就能填，經 Cloudflare 時最右邊是 Cloudflare 的位址）；標頭缺少、重複或不是位址時退回對端並記警告（多半是站台設定漏了 `header_up`，全站訪客會被算成同一個來源）。驗收 E4。【強制：`games/memory-rush/internal/config/config_test.go:TestTrustedProxies`、`games/memory-rush/internal/app/realip_integration_test.go:TestRealIPFromEnvOverLoopback`】
 
 ## 4. goroutine 模型
 

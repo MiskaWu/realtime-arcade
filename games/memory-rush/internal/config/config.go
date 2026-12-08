@@ -24,7 +24,8 @@ type Config struct {
 	MaxRooms        int
 	GuestPerMin     int // 每 IP 每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
 	ShutdownTimeout time.Duration
-	AllowedOrigins  []string // WebSocket Origin 白名單；空 = 只允許同源
+	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
+	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 }
 
 // 讀設定時的錯誤。
@@ -67,12 +68,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
 		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
 	}
-	if o := get("MR_ALLOWED_ORIGINS", ""); o != "" {
-		for _, s := range strings.Split(o, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				c.AllowedOrigins = append(c.AllowedOrigins, s)
-			}
-		}
+	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
+	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
+	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
+		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
 	}
 	if err := checkAdminAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
@@ -121,6 +120,35 @@ func checkAdminAddr(addr string) error {
 	return nil
 }
 
+// parseProxies 解析受信任的反向代理：只收單一位址，而且要是本機或私有網段（跟 MR_ADMIN_ADDR 同一個判斷）。
+// 不收主機名與網段：部署平台的 edge 網路上還有別的專案的容器，名稱可以被它們用網路別名冒用，網段則會連它們一起信任；
+// 平台把 edge-caddy 固定在一個位址，照填即可（docs/backend.md §3）。
+func parseProxies(items []string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for _, item := range items {
+		a, err := netip.ParseAddr(item)
+		if err != nil || a.Zone() != "" {
+			return nil, fmt.Errorf("%q 不是單一位址: %w", item, ErrInvalid)
+		}
+		if a = a.Unmap(); !a.IsLoopback() && !a.IsPrivate() {
+			return nil, fmt.Errorf("%q 不是本機或私有網段的位址: %w", item, ErrInvalid)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
+// list 把逗號分隔的值切開，去掉空白與空項。
+func list(s string) []string {
+	var out []string
+	for v := range strings.SplitSeq(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func ms(s string) (time.Duration, error) {
 	v, err := strconv.Atoi(s)
 	if err != nil || v < 0 {
@@ -138,5 +166,6 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "database", db, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies),
 	}
 }
