@@ -204,7 +204,7 @@ u32  next_target_id, u32 next_bullet_id
 | `predictions()` | 最近 32 發的預測結果 `{clientSeq, bet, status, bulletId, reason}`，`status` 為 `pending`／`bound`／`rejected`／`timeout`／`dropped` |
 | `fireUnchecked(angle, bet)` | 跳過本地預檢直接送出（只給測試觸發伺服器拒絕用） |
 | `reconnectCount()`、`connStatus()`、`dropConnection()` | 重連次數、連線狀態；主動斷線並走重連流程 |
-| `aimRange()` | 自己座位的合法角度範圍 `[lo, hi]` |
+| `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |
 

@@ -2,7 +2,7 @@
 
 來源：#68 審查留下、不擋合併的項目（追蹤單 #69）。規格是 [art-direction.md](../../games/memory-rush/docs/art-direction.md) §6、§8 與 [netcode.md](../../games/memory-rush/docs/spec/netcode.md) §6、§9。介面四項不在這次。
 
-| 編號 | 條件 | 怎麼驗 |
+| # | 條件 | 檢查方式 |
 |---|---|---|
 | F1 | 滑鼠按住左鍵、再按右鍵、先放左鍵：放開左鍵就停火；左鍵按著時點一下右鍵不影響連射 | L4（`hold-fire.spec.ts`） |
 | F2 | 重連的連線接上、但快照還沒到之前，舊的開火逾時不會再用掉一次重連額度；接上後一直收不到 Frame，看門狗照樣重連 | Vitest（`connection.test.ts`） |
