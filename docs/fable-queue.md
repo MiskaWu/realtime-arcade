@@ -17,6 +17,8 @@ Fable 用量恢復後由上而下處理，每項用 Fable 5.2 `high`。結論移
 
 | 編號 | 登記日 | 遊戲 | 原本該由 Fable 做的事 | 降級複核（PR、模型、等級、結論） | 補做材料（commit、規格、種子、trace） |
 |---|---|---|---|---|---|
+| FQ-001 | 2026-12-08 | baccarat | 規格的 RTP 窮舉、各押注的機率與賠付、帳本不變量的數學複核 | 沒有做過：#4 合併後的補審只對照文件層與公開數字（Sonnet 5.5，high），#10、#17、#19 都沒有數學審查（#10、#17 在治理合併前，那時還沒有審查組合；#19 只改規章，不觸發數學審查） | `main` 的 `34f8ef7`；`games/baccarat/docs/spec/game-rules.md`、`games/baccarat/docs/spec/table.md`、`games/baccarat/RULES.md` |
+| FQ-002 | 2026-12-08 | slots | 規格與第一款的賠付表、輪帶、RTP、種子與殘留通道的偏差上界（規格標「待數學複核」）的數學複核 | 沒有做過：#9、#16、#20、#24、#25 都沒有數學審查（#24、#25 是治理合併後漏派，見開發紀錄 7.11）；#26 的數學審查只看那次差異 | `main` 的 `34f8ef7`；`games/slots/docs/spec/game-rules.md`、`games/slots/docs/spec/engine.md`、`games/slots/docs/spec/titles/`、`games/slots/RULES.md` |
 
 ## 已處理
 
