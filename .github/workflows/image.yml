@@ -1,7 +1,8 @@
 # 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
 # 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug/* 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
 # 推映像與部署到預備環境（main）要等 aws-infra 建好角色，另一個 PR 補在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
-# 角色的信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以部署 job 也要在這個檔裡，不能拆成可重用 workflow。
+# 預備環境 arcade-next 的推映像與部署角色，信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以預備環境的部署 job 也要在這個檔裡，
+#   不能拆成可重用 workflow。正式環境 arcade 的角色綁的是 release.yml 加 prod 環境，不是這個檔。
 # 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
 name: image
 
