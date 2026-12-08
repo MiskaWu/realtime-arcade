@@ -127,7 +127,7 @@ export class Connection {
 
   /**
    * 連線可疑（例如連續 ack 逾時）：主動斷線並重連。這條連線接上、快照也到了才算數：在那之前逾時的
-   * 都是上一條連線送出的開火，理了會跳過退避把同一局的重連額度用完（lessons L-702）。
+   * 多半是上一條連線送出的開火，還沒照快照對過帳，理了會跳過退避把同一局的重連額度用完（lessons L-702）。
    */
   reconnectNow(reason: string): void {
     if (this.status === 'open' && this.synced) this.restart(reason);
