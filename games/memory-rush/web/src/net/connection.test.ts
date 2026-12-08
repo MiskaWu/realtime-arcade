@@ -180,6 +180,8 @@ describe('Connection', () => {
   it('已經在重連時再說連線可疑：不多用一次額度、不跳過退避', () => {
     const { conn, sched, sockets, last } = setup();
     last().open();
+    // 斷線前這條連線已經收過快照，才分得出是哪一道檢查擋下的
+    last().deliver({ payload: { case: 'snapshot', value: {} } });
     last().serverClose(1006);
     for (let i = 0; i < MAX_RECONNECTS * 2; i++) conn.reconnectNow('連續沒有收到開火確認');
     expect(conn.state).toBe('reconnecting');
@@ -198,6 +200,8 @@ describe('Connection', () => {
   it('重連剛接上、快照還沒到：舊的開火逾時不算連線可疑', () => {
     const { conn, sched, sockets, last } = setup();
     last().open();
+    // 斷線前這條連線已經收過快照，才分得出是哪一道檢查擋下的
+    last().deliver({ payload: { case: 'snapshot', value: {} } });
     last().serverClose(1006);
     sched.advance(400);
     expect(sockets).toHaveLength(2);
