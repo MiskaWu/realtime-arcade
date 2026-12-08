@@ -13,6 +13,7 @@ make -C deploy up
 
 建映像並在前景跑搶記憶體，開 <http://127.0.0.1:8080>，Ctrl-C 結束。用記憶體儲存（不需要資料庫），JWT 密鑰每次隨機產生，不開測試模式。
 沒有 podman 時加 `PODMAN=docker`。要讓同一個區網的手機連進來，加 `BIND=0.0.0.0` 後用電腦的區網位址開。
+不建映像、直接跑倉庫上已發佈的那一份，見下方「本機跑已發佈的映像」。
 換一款跑用 `UP_GAME=<id>`（要是宣告了 `server` 的遊戲）；`make -C deploy print` 印出會收哪些遊戲、本機各用哪個埠。
 
 不用 make 的等價指令（收哪些遊戲要自己給，值就是 `make -s print-games CAPS=server` 與 `CAPS="server web"` 的輸出）：
@@ -138,13 +139,76 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
    edge-caddy 前面還有代理、必須設時，要同時設 `trusted_proxies_strict`，或確認前面的代理覆寫而不是附加 `X-Forwarded-For`。
    只設 `trusted_proxies`、不開 strict 時，即使只信任前一跳，`{client_ip}` 也取 `X-Forwarded-For` 最左的值，那是用戶端自己填得進去的；伺服器又信任 edge-caddy 給的值，來源位址就能偽造（驗收 E4）。
    `site.test.sh` 實跑三種設法：不設、只信任前一跳（伺服器收到偽造值，負面對照）、再加 strict（收到前面代理附加的真實位址）。
+6. `TenantDeploy` 的參數是 `project=<專案>`（`deploy/ci/tenant-deploy.sh`）。
+7. `TenantDeploy` 的主機端輸出含 `/proc/meminfo` 格式的 `MemAvailable:` 一行。部署角色只能執行這份文件，沒有別的管道讀主機記憶體；
+   沒有這一行時部署後檢查判未通過（驗收 E7）。平台沒有輸出的話，要請 aws-infra 在文件結尾加印。
+8. 用同一個映像摘要再執行一次 `TenantDeploy`（重跑時）不會出錯：平台照常換版或判定沒有變動。
+
+## 推映像與部署（預備：image.yml；正式：release.yml）
+
+預備環境 `arcade-next`：`main` 每次更新（只看會影響映像或部署包的路徑）依序跑四個 job，前一個成功才跑下一個。
+
+| job | 拿 id-token | 做什麼 |
+|---|---|---|
+| `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
+| `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
+| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
+| `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com"`（驗收 E3） |
+
+正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
+`deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy`、E7）、`l6-prod`；
+`deploy-prod` 成功後 `tag` 打 `vX.Y.Z`（L6 紅了不撤回：tag 記的是「這一版部署上去了」）。
+
+拿 id-token 的 job 只做要角色的事：跑第三方套件的建置（pnpm、Go 模組）與 Playwright 都在不拿權杖的 job。
+角色的信任條件（交接 02）綁 workflow 檔名與 `refs/heads/main`：預備的 `sub` 是 `ref:refs/heads/main`（job 不掛環境），正式的 `sub` 是 `environment:prod` 再加 `ref` 條件。
+兩個檔的觸發都不得加 `workflow_call`、`pull_request_target`、`workflow_run`，`release.yml` 也不得加 `workflow_dispatch`。
+
+### 重跑
+
+在 GitHub 上對同一個 run 按 Re-run（全部或只重跑失敗的 job）；正式環境重跑要再核准一次。倉庫的標籤不可覆寫，`push-image.sh` 這樣處理：
+
+- 倉庫已有 `sha-<7>`：拉下來確認 revision 標籤等於這次的 commit，是就沿用它的摘要、不重推；不是（短 SHA 撞號）就失敗，請人工處理。
+- `vX.Y.Z` 已存在：摘要要和 `sha-<7>` 相同，否則失敗；不存在就補推。
+- 查不出標籤在不在（權限、網路）：失敗，不當成「沒有」去推。
+
+部署包每次重新產生、重新上傳。`TenantDeploy` 拿同一個摘要再跑一次會怎樣（重啟或不動）由平台決定，見「待對照平台說明的假設」第 8 點。
+
+### 要先有的 repo 變數
+
+值不寫進檔案；job 開頭把它們遮蔽，不出現在公開的執行紀錄。
+
+| 變數 | 內容 |
+|---|---|
+| `AWS_REGION` | 區域 |
+| `ARCADE_NEXT_PUSH_ROLE` | 預備環境推映像角色的 ARN；沒設時 `main` 上的四個 job 都略過 |
+| `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN；沒設時部署與 L6 略過 |
+| `ARCADE_NEXT_REPOSITORY` | 預備環境的倉庫（`<登錄位址>/<名稱>`，不帶標籤） |
+| `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項；沒設時 `deploy-prod` 在換身分那步失敗，不打 tag |
+| `DEPLOY_BUCKET` | 部署包儲存桶 |
+| `DEPLOY_HOST_ID` | 共用主機的執行個體 ID |
+| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康） |
+
+### 換身分（D-2026-12-08-B-01）
+
+用 AWS 官方的 `aws-actions/configure-aws-credentials`（v6.3.2）與 `aws-actions/amazon-ecr-login`（v2.2.0），完整 SHA 與輸入名稱已用該 commit 的 `action.yml` 核對（`docs/references.md` §4）。
+一律 `mask-aws-account-id: true`；同一個 job 換第二個角色（`deploy-prod` 從推映像換到部署）時加 `unset-current-credentials: true`。
+
+### 本機跑已發佈的映像（驗收 E6）
+
+```bash
+aws ecr get-login-password --region <區域> | podman login --username AWS --password-stdin <登錄位址>
+make -C deploy run IMAGE=<登錄位址>/<倉庫>:sha-<7>
+```
+
+要有能拉這個倉庫的 AWS 身分（擁有者操作）。發佈的映像只有 `linux/arm64`（共用主機是 arm64），Apple Silicon 的 Mac 可以直接跑。
 
 ## 已知限制
 
 - 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包。
 - 換版期間，排空中的舊位子上的玩家若重新整理頁面（不是單純斷線重連），頁面請求會把 cookie 改指到新位子，
   之後的重連就回不到舊位子上的房間。單純斷線重連沿用原本的 cookie，回得去。
-- Quadlet 單元與站台設定沒在真的 podman 與 edge-caddy 上跑過：站台設定由 image.yml 用釘版的 Caddy 映像驗語法與行為（`site.test.sh`），但不是平台上那台 edge-caddy 的版本與全域設定；
-  單元要等本機 podman 虛擬機恢復或平台的主機演練（aws-infra 的 `tests/host-sim/run.sh`）。
+- Quadlet 單元與站台設定沒在真的 systemd、podman 與 edge-caddy 上跑過：站台設定由 image.yml 用釘版的 Caddy 映像驗語法與行為（`site.test.sh`），但不是平台上那台 edge-caddy 的版本與全域設定；
+  單元要等平台的主機演練（aws-infra 的 `tests/host-sim/run.sh`）或第一次部署預備環境。
+- 推映像與部署的 job 只能在 `main` 上驗（角色只信任 `main`）：PR 上只跑得到替身測試（`deploy/ci/ci.test.sh`），第一次真正執行是合併之後。
 - 伺服器的版本字串來自 Go 的 VCS 資訊，映像建置時沒有 `.git`，所以 `Welcome.server_build` 是 `dev`；版本看映像的
   `org.opencontainers.image.revision` 標籤。要讓遊戲內也看得到，需要伺服器改讀建置參數（屬 FA 線）。
