@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -88,6 +89,52 @@ func TestBindAddressGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := Load(lookup(tt.env)); !errors.Is(err, tt.err) {
 				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+		})
+	}
+}
+
+// 部署在 edge-caddy 後面時，只採用它送來的 X-Real-IP（驗收 E4）。清單只放本機或私有網段的單一位址（逗號分隔），
+// 其餘一律在啟動時拒絕。
+func TestTrustedProxies(t *testing.T) {
+	tests := []struct {
+		name string
+		val  string
+		want []string
+		err  error
+	}{
+		{"預設：不在代理後面", "", nil, nil},
+		{"平台的 edge-caddy", "172.30.0.2", []string{"172.30.0.2"}, nil},
+		{"多個位址，去空白與空項", " 172.30.0.2 , ::1 ,", []string{"172.30.0.2", "::1"}, nil},
+		{"IPv4 對映的寫法當成 IPv4", "::ffff:172.30.0.2", []string{"172.30.0.2"}, nil},
+		// 只收單一位址：同一個 edge 網路上還有別的專案的容器，信任整段或靠名稱解析都會讓它們自報來源。
+		{"主機名", "edge-caddy", nil, ErrInvalid},
+		{"網段", "172.30.0.0/24", nil, ErrInvalid},
+		{"單一位址寫成網段", "172.30.0.2/32", nil, ErrInvalid},
+		{"公開位址", "203.0.113.5", nil, ErrInvalid},
+		{"未指定位址", "0.0.0.0", nil, ErrInvalid},
+		{"帶介面代號", "fe80::1%eth0", nil, ErrInvalid},
+		{"一項不合法就整份拒絕", "172.30.0.2,edge caddy", nil, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"MR_JWT_SECRET": realSecret}
+			if tt.val != "" {
+				env["MR_TRUSTED_PROXIES"] = tt.val
+			}
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			got := make([]string, len(c.TrustedProxies))
+			for i, a := range c.TrustedProxies {
+				got[i] = a.String()
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("TrustedProxies = %v，要 %v", got, tt.want)
 			}
 		})
 	}

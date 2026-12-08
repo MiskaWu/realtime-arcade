@@ -2,9 +2,10 @@ package api
 
 import (
 	"io/fs"
-	"net"
 	"net/http"
+	"net/netip"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -55,13 +56,31 @@ func (l *limiter) prune(now time.Time) {
 	}
 }
 
-// clientIP 只用 TCP 對端位址；不信任 X-Forwarded-For（部署到反向代理後再依平台標頭調整，見 roadmap「之後」）。
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+// realIPHeader 由 edge-caddy 一律覆寫成它算出的來源位址（部署包站台設定的 header_up）。
+const realIPHeader = "X-Real-IP"
+
+// clientIP 是限流用的來源位址：TCP 對端；對端是受信任的代理時，改用它覆寫的 X-Real-IP（驗收 E4）。
+// 標頭缺少、重複或不是位址時退回對端：寧可把代理後面的人算成同一個來源，也不讓人自報位址。
+// X-Forwarded-For 一律不看（用戶端自己就能填；經 Cloudflare 時最右邊是 Cloudflare 的位址）。
+func (s *Server) clientIP(r *http.Request) string {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	peer := ap.Addr().Unmap().WithZone("")
+	if !slices.Contains(s.cfg.Proxies, peer) {
+		return peer.String()
+	}
+	vals := r.Header.Values(realIPHeader)
+	if len(vals) == 1 {
+		if fwd, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
+			return fwd.Unmap().WithZone("").String()
+		}
+	}
+	// 多半是站台設定漏了 header_up：全站訪客會被算成同一個來源而互相擋掉，只看得到一堆 429，所以留警告。
+	// 只有受信任的代理走得到這裡，外部灌不了日誌。
+	s.cfg.Logger.WarnContext(r.Context(), "受信任的代理沒帶有效的 X-Real-IP，改用對端位址限流", "peer", peer.String(), "values", len(vals))
+	return peer.String()
 }
 
 func securityHeaders(next http.Handler) http.Handler {

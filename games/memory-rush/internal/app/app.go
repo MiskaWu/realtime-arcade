@@ -120,6 +120,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	a.api = api.New(api.Config{
 		Signer: signer, Matcher: a.match, Store: a.store, WS: http.HandlerFunc(a.Hub.ServeWS), Hash: hash,
 		Web: web, GuestCap: cfg.GuestPerMin, Clock: clk, Logger: logger,
+		Proxies: cfg.TrustedProxies,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: a.adminHandler(), ReadHeaderTimeout: 5 * time.Second}

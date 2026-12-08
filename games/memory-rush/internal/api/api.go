@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,7 +68,8 @@ type Config struct {
 	Web      fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
 	Clock    clock.Clock
 	Logger   *slog.Logger
-	GuestCap int // 每 IP 每分鐘的訪客登入次數（預設 10）
+	GuestCap int          // 每 IP 每分鐘的訪客登入次數（預設 10）
+	Proxies  []netip.Addr // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
 }
 
 // Server 是 HTTP 處理器。
@@ -118,7 +120,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.guests.allow(clientIP(r), s.cfg.Clock.Now()) {
+	if !s.guests.allow(s.clientIP(r), s.cfg.Clock.Now()) {
 		w.Header().Set("Retry-After", "60")
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_RATE_LIMITED)
 		return
