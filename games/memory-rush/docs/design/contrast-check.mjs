@@ -1,9 +1,10 @@
 // 搶記憶體 HUD 文字與圖形的對比檢查（UX 線設計稿的證據，不是遊戲程式）。
 // 用法：node games/memory-rush/docs/design/contrast-check.mjs
 // 顏色一律讀 theme-proposal.md 的 JSON。HUD 底板蓋在場地上，底下可能經過任何物件，所以每一對都取
-// 「底板疊在各種場地物件上」的最差值。對照組是定稿原本的 85% 半透明底板：漲價紅疊在金色物件上只有約 3.6:1，
-// 檢查必須抓到它；抓不到就整體失敗。
-// 依據：09 U5（一般文字 4.5:1，大字與圖形 3:1）；art/styles/memory-rush/tokens.json 的限制說明（PR #2）。
+// 「底板疊在各種場地物件上」的最差值；疊色後四捨五入到 sRGB 8 位元，和定稿 tokens.json 的算法相同。
+// 對照組是 85% 半透明的底板：最差的情況是底下經過命中閃白（#FFFFFF），漲價紅只剩 3.11:1，檢查必須抓到它；
+// 抓不到就整體失敗。
+// 依據：09 U5（一般文字 4.5:1，大字與圖形 3:1）；art/styles/memory-rush/tokens.json 的 contrast.note。
 
 import { isDirectRun, loadTheme } from './zones-check.mjs';
 
@@ -16,10 +17,11 @@ function parse(c) {
   if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
   throw new Error(`看不懂的顏色：${c}`);
 }
+// 疊色結果四捨五入到 8 位元：畫面實際顯示的就是 8 位元的顏色。
 const over = (top, under) => ({
-  r: top.r * top.a + under.r * (1 - top.a),
-  g: top.g * top.a + under.g * (1 - top.a),
-  b: top.b * top.a + under.b * (1 - top.a),
+  r: Math.round(top.r * top.a + under.r * (1 - top.a)),
+  g: Math.round(top.g * top.a + under.g * (1 - top.a)),
+  b: Math.round(top.b * top.a + under.b * (1 - top.a)),
   a: 1,
 });
 const lum = ({ r, g, b }) => {
@@ -34,9 +36,12 @@ export const ratio = (a, b) => {
   return (x + 0.05) / (y + 0.05);
 };
 
-// 場地上會經過 HUD 底板下方的東西：場地底與各種物件的主色。
+// 場地上會經過 HUD 底板下方的東西：場地底、各種物件的主色，以及命中閃白。
+// 命中閃白是全場最亮的顏色（定稿 motion.hitFlash 的 120 ms 閃光，tokens.json 的 contrast.note 以它為最差例），
+// 主題 JSON 沒有這個色鍵，所以寫死在這裡。
 const UNDER = {
   場地底: C.field,
+  命中閃白: '#FFFFFF',
   金色物件: C.gold,
   銅色物件: C.copper,
   白色物件: C.silkscreen,
@@ -87,7 +92,7 @@ function main() {
   if (sel < 4.5) failed = true;
   console.log(`${sel >= 4.5 ? '通過' : '不足'}  選中的押注字（防焊漆暗疊金手指）${sel.toFixed(2)}  門檻 4.5`);
 
-  // 對照組：定稿原本的 85% 半透明底板，漲價紅疊在金色物件上必須被抓到。
+  // 對照組：85% 半透明的底板，漲價紅疊在命中閃白上只有 3.11:1，必須被抓到。
   const control = worst('rgba(8,36,39,0.85)', C.rise);
   const caught = control.min < 4.5;
   console.log(`對照組（85% 半透明底板的漲價紅）：最差 ${control.min.toFixed(2)}（疊在${control.at}），${caught ? '被抓到' : '沒有被抓到，檢查失去作用'}`);

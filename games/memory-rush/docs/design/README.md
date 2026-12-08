@@ -18,7 +18,7 @@
 | [layout-and-states.md](layout-and-states.md) | HUD 四角分區（解決 1P 名牌被庫存面板蓋住）、名牌與低角度射擊的取捨、行情與庫存合併面板、字級、各畫面的一般／載入／網路不穩／重連中／斷線／錯誤／結果、三級連線的邊界、測試標記、交給 FA 的事 |
 | [theme-proposal.md](theme-proposal.md) | 本遊戲的 `game.*` 主題符記提案與對比實測；也是兩支檢查腳本的唯一數字來源 |
 | [zones-check.mjs](zones-check.mjs) | 分區參考算法與檢查：`node games/memory-rush/docs/design/zones-check.mjs`。正組 14 組（5 種視窗 × 左右座位 × 有無安全區）全部不重疊、不超出安全區、內容裝得下，而且三個對照組都被抓到，才回 0 |
-| [contrast-check.mjs](contrast-check.mjs) | HUD 對比檢查：`node games/memory-rush/docs/design/contrast-check.mjs`。每一對取底板疊在 10 種場地物件上的最差值；舊的半透明底板當對照組 |
+| [contrast-check.mjs](contrast-check.mjs) | HUD 對比檢查：`node games/memory-rush/docs/design/contrast-check.mjs`。每一對取底板疊在 11 種場地物件（含命中閃白）上的最差值；85% 半透明底板當對照組 |
 | [selftest.sh](selftest.sh) | 兩支檢查的自我測試：`bash games/memory-rush/docs/design/selftest.sh`。在複本上跑 11 個情況（含空白與符號連結的路徑、對照組失效、檢查 0 組、判斷不了是否直接執行、底板改回半透明），確認檢查不會假綠 |
 | [drafts/](drafts/)、[screens/](screens/) | 稿的原始檔與截圖 |
 

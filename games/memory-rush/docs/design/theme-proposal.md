@@ -1,7 +1,7 @@
 # 設計符記提案：搶記憶體主題（`game.*`）
 
-狀態：**提案**（UX 線，2026-12-08）。數值取自擁有者 2026-12-08 核准的定稿（`refs/heads/art/styles` 的 `art/styles/memory-rush/tokens.json`，PR #2 尚未合併）與
-[art-direction.md](../art-direction.md) §2、§3、§6。PR #2 合併後由 UX 線寫回 `art/styles/memory-rush/tokens.json`。
+狀態：**提案**（UX 線，2026-12-08）。數值取自擁有者 2026-12-08 核准的定稿（`art/styles/memory-rush/tokens.json`，PR #2 已合併）與
+[art-direction.md](../art-direction.md) §2、§3、§6。本檔的新增與改動由 UX 線另開 PR 寫回那份 `tokens.json`。
 
 ## 1. 覆寫範圍
 
@@ -14,7 +14,7 @@
 
 ```json
 {
-  "status": "提案：UX 線 2026-12-08，待 PR #2 合併後寫回 art/styles/memory-rush/tokens.json",
+  "status": "提案：UX 線 2026-12-08，待寫回 art/styles/memory-rush/tokens.json",
   "source": "art/styles/memory-rush/tokens.json（擁有者 2026-12-08 核准的定稿）＋ games/memory-rush/docs/design/theme-proposal.md 的新增",
   "game": {
     "color": {
@@ -83,13 +83,13 @@
 | 新增色 | — | `hudBorder`、`self`、`newsOutline`、`bet.*`、`reconnectScrim` | 押注按鈕四態、新聞列、重連遮罩 |
 | 新增動態 | — | `inventoryBump`、`refurbBlink` | 庫存跳動；翻新貨 0.6 秒閃爍原本只寫在 art-direction |
 | 分區尺寸 | — | `zone.*` | 分區表的數字 |
-| HUD 底板 | `hudPanel` 85% 不透明 | 不透明，和 `fieldEdge`（定稿的 `solderMaskDark`）同色 | 採定稿限制說明給的解法：漲價紅、銅箔當文字的底板疊在金色物件上不合格，「做不到就把該底板改成不透明的 solderMaskDark」。角落面板會被目標物經過，做不到「不疊」 |
+| HUD 底板 | `hudPanel` 不透明，與 `solderMaskDark` 同色 | 相同；改叫 `game.color.hudPanel`，和 `fieldEdge`（定稿的 `solderMaskDark`）同色 | 數值沒有差異，只有命名空間。定稿的對比說明寫明不用半透明：85% 時底下經過命中閃白，銅箔只剩 2.97、漲價紅 3.11 |
 | HUD 字級 | — | 每組多 `row`（行情表列高）與 `pad`（面板內距） | 讓 `zones-check.mjs` 驗內容高度時讀同一份數字 |
 
 ## 4. 對比實測
 
 WCAG 2.x 公式，由 [`contrast-check.mjs`](contrast-check.mjs) 讀上面的 JSON 實算（`node games/memory-rush/docs/design/contrast-check.mjs`）。
-HUD 底板疊在場地上，底下可能經過任何物件，所以每一列取「底板疊在 10 種場地物件上」的最差值；底板不透明，最差值就是對 `fieldEdge` 的值。
+HUD 底板疊在場地上，底下可能經過任何物件，所以每一列取「底板疊在 11 種場地物件上」的最差值，其中最亮的是命中閃白 `#FFFFFF`；疊色後四捨五入到 8 位元，和定稿的算法相同。底板不透明，最差值就是對 `fieldEdge` 的值。
 所有 HUD 元件（左下面板、名牌、倒數、承諾、押注按鈕）都用同一塊底板，名牌不再有「沒有底板」的情況。
 
 | 前景 | 背景 | 最差對比 | 門檻 | 用途 |
@@ -97,7 +97,7 @@ HUD 底板疊在場地上，底下可能經過任何物件，所以每一列取�
 | 絲印白 | HUD 底 | 13.70 | 4.5 | HUD 主要文字 |
 | 金手指 | HUD 底 | 9.69 | 4.5 | 籌碼數字 |
 | 漲價紅 | HUD 底 | 4.95 | 4.5 | 行情上漲（文字） |
-| 漲價紅 | HUD 底疊在金色物件上 | 4.95（底板不透明，底下是什麼都一樣） | 4.5 | 行情上漲（文字），目標物經過面板下方時 |
+| 漲價紅 | HUD 底疊在命中閃白上 | 4.95（底板不透明，底下是什麼都一樣） | 4.5 | 行情上漲（文字），目標物在面板下方被擊中時 |
 | 跌價綠 | HUD 底 | 7.62 | 4.5 | 行情下跌（文字） |
 | 銅箔 | HUD 底 | 4.73 | 4.5 | 承諾列小字、面板外框 |
 | 可疑紫 | HUD 底 | 5.61 | 4.5 | 翻新貨標記 |
@@ -108,7 +108,7 @@ HUD 底板疊在場地上，底下可能經過任何物件，所以每一列取�
 
 **不採用的做法**：
 
-- 維持定稿的 85% 半透明底板。底板下方經過白色物件時，漲價紅只有 3.26:1、銅箔 3.11、可疑紫 3.69、停用字 3.63；經過金色物件時漲價紅 3.58（定稿自己列為不合格）。`contrast-check.mjs` 把它當對照組，每次都要抓得到。
+- 85% 半透明底板（定稿早期的版本，PR #2 合併前已改成不透明）。底板下方經過命中閃白時，銅箔只有 2.97:1、漲價紅 3.11、停用字 3.47、可疑紫 3.53，和定稿對比說明的數字一致。`contrast-check.mjs` 把它當對照組，每次都要抓得到。
 - 新聞發生時整列換成半透明紅底：漲價紅在那個底上只有 4.13:1；所以改用 `newsOutline` 的 2 px 外框標示新聞列（圖形門檻 3:1），數字顏色不變。
 
 代價：底板不透明之後，角落面板下方的場地完全看不到（面積不變，見裁決的「請擁有者回看」）。

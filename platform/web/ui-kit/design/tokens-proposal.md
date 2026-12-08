@@ -1,8 +1,8 @@
 # 設計符記提案：平台基礎組
 
 狀態：**提案**（UX 線，2026-12-08）。數值取自擁有者 2026-12-08 核准的平台風格定稿
-（`refs/heads/art/styles` 的 `art/styles/platform/tokens.json`，PR #2 尚未合併）。
-PR #2 合併後，由 UX 線把本檔的「新增」部分寫回 `art/styles/platform/tokens.json`；在那之前本檔是唯一的提案來源，`ui-kit` 不從這裡讀值。
+（`art/styles/platform/tokens.json`，PR #2 已合併）。
+本檔的「新增」部分由 UX 線另開 PR 寫回那份 `tokens.json`；在那之前本檔是唯一的提案來源，`ui-kit` 不從這裡讀值。
 
 各遊戲的主題檔只覆寫 `game.*`，見 [§4 主題覆寫的範圍](#4-主題覆寫的範圍)。各遊戲的主題提案放在該遊戲自己的 `docs/design/`，由遊戲引用本檔，本檔不反過來點名遊戲（憲法第 13 條的精神：平台不依賴遊戲）。
 
@@ -26,7 +26,7 @@ PR #2 合併後，由 UX 線把本檔的「新增」部分寫回 `art/styles/pla
 
 ```json
 {
-  "status": "提案：UX 線 2026-12-08，待 PR #2 合併後寫回 art/styles/platform/tokens.json",
+  "status": "提案：UX 線 2026-12-08，待寫回 art/styles/platform/tokens.json",
   "source": "art/styles/platform/tokens.json（擁有者 2026-12-08 核准的定稿）＋ platform/web/ui-kit/design/tokens-proposal.md 的新增",
   "color": {
     "bg": { "0": "#0A0F14", "1": "#111821", "2": "#1A2430" },
@@ -146,5 +146,5 @@ WCAG 2.x 相對亮度公式，在本機用腳本算（半透明色先疊到底�
 | 項目 | 現況 | 由誰、何時 |
 |---|---|---|
 | 字型授權 | Inter、Noto Sans TC、JetBrains Mono 的授權在 `docs/references.md` 標為未查證 | 請協調線查證並登記 |
-| 寫回定稿的時機 | PR #2 未合併 | UX 線在 PR #2 合併後開一個只改 `art/styles/platform/tokens.json` 的 PR |
+| 寫回定稿的時機 | PR #2 已合併 | UX 線在本 PR 合併後開一個只改 `art/styles/*/tokens.json` 的 PR |
 | 符記產生 CSS 的工具 | 等 ADR-0003 | P 線 |
