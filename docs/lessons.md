@@ -361,8 +361,8 @@ flowchart LR
 - 症狀：憲法第 5 條要求重寫黃金重播要走 `make golden-update` 並先詢問擁有者；`golden-init.sh` 只看工作樹有沒有 `*.replay.pb`。黃金檔已進 git、只是在工作樹被刪掉時，放行清單裡的 `make golden-init` 照樣重錄，等於一條不經詢問的重寫路徑（審查者實測：刪掉後回 0、重產 5 個檔）。
 - 根因：「已有」只用一種來源判斷。可寫的狀態（工作樹）和承諾過的狀態（git 追蹤、基準分支）是兩回事，守門要看承諾過的那份。
 - 為什麼沒有更早被抓到：測試只有「沒有 cmd/replay 就失敗」，沒有任何案例是「已有黃金檔」，更沒有「已追蹤但被刪」。
-- 修正：任一成立就拒絕並提示 golden-update：工作樹有、`git ls-files` 有、基準 origin/main 上有。
-- 強制手段：`scripts/golden-init.test.sh`（暫存 repo＋假的 go：工作樹有、已追蹤被刪、基準上有而這條分支已刪、第一次放行並呼叫錄製；修之前第二、三案為紅），由 `make test-scripts` 執行。
+- 修正：任一成立就拒絕並提示 golden-update：工作樹有、`git ls-files` 有、基準 origin/main 上有。基準 origin/main 存在卻讀不到它的樹（`ls-tree` 失敗，例如 ref 指到 blob、或 fetch 不完整）時也拒絕，訊息說「讀不到」並提示先 `git fetch origin`：讀不到不能當成「沒有」。
+- 強制手段：`scripts/golden-init.test.sh`（暫存 repo＋假的 go：工作樹有、已追蹤被刪、基準上有而這條分支已刪、第一次放行並呼叫錄製；修之前第二、三案為紅；另有 gi6「origin/main 指到 blob，rev-parse 過但 ls-tree 失敗」要拒絕、訊息含「讀不到」、假的 go 沒被呼叫，並對 `||` 分支做突變，拿掉就轉紅；gi7「基準上沒有這個目錄」要放行，確認只有讀不到才拒絕），由 `make test-scripts` 執行。
 - 狀態：已強制
 - 相關：憲法第 5 條；`scripts/golden-init.sh`
 
@@ -407,6 +407,6 @@ flowchart LR
 - 為什麼沒有更早被抓到：CI 與日常驗證都不帶 `GAME`，沒有任何一格在外層設 `GAME` 跑 `make test-scripts`。
 - 修正：測試裡的 `purity()` 改成 `env -u GAME …`，要測 `GAME` 的案例自己明確帶；新增「外層 `GAME=memory-rush` 時 zed 的違規仍要被抓到」一案（舊的 `purity()` 下為紅）。
 - 強制手段：`scripts/check-sim-tests.test.sh`；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
-- 狀態：已強制（其餘測試腳本若呼叫會讀 `GAME` 的腳本，同樣要 `env -u GAME`）
+- 狀態：部分強制。缺口：其他會讀 `GAME` 的腳本測試，仍靠各呼叫點自己 `env -u GAME`，CI 不帶 `GAME` 所以漏了不會紅。後續：把清 `GAME` 收進 `run-script-tests.sh` 集中做（這輪不做）。
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->

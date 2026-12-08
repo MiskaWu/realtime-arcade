@@ -50,4 +50,26 @@ grep -q '已有黃金重播（' "$d/scripts/golden-init.sh" && { echo "失敗  �
 expect 0 "突變：拿掉拒絕那段，已有黃金檔也放行（所以上面的拒絕案例會轉紅）" run "$d"
 recorded "$d" || { echo "失敗  突變版本放行時該呼叫 go record"; fail=1; }
 
+# 基準讀不到時寧可拒絕：origin/main 存在（rev-parse 過）但讀不了樹（這裡讓它指到 blob，ls-tree 失敗），不能當成「基準上沒有」而放行。
+d=$(mkfix gi6); : >"$d/games/g/testdata/golden/.keep"; commit_all "$d"
+git -C "$d" update-ref refs/remotes/origin/main "$(git -C "$d" hash-object -w "$d/games/g/cmd/replay/main.go")"
+git -C "$d" rev-parse --verify -q refs/remotes/origin/main >/dev/null || { echo "失敗  gi6 前提：origin/main 要存在"; fail=1; }
+git -C "$d" ls-tree -r --name-only refs/remotes/origin/main >/dev/null 2>&1 && { echo "失敗  gi6 前提：ls-tree 該失敗（指到的不是 tree）"; fail=1; }
+expect_out 1 "golden-init：基準 origin/main 存在但讀不到樹，拒絕並說讀不到" "讀不到" run "$d"
+recorded "$d" && { echo "失敗  讀不到基準時不該呼叫 go"; fail=1; }
+d=$(mkfix gi6m); : >"$d/games/g/testdata/golden/.keep"; commit_all "$d"
+git -C "$d" update-ref refs/remotes/origin/main "$(git -C "$d" hash-object -w "$d/games/g/cmd/replay/main.go")"
+sed 's#|| { echo "讀不到 .*; exit 1; }##' "$here/golden-init.sh" >"$d/scripts/golden-init.sh"
+grep -q '讀不到' "$d/scripts/golden-init.sh" && { echo "失敗  突變前提：|| 拒絕分支沒有被拿掉"; fail=1; }
+expect 0 "突變：拿掉讀不到就拒絕的 || 分支，讀不到基準也放行（所以 gi6 會轉紅）" run "$d"
+recorded "$d" || { echo "失敗  突變版本放行時該呼叫 go record"; fail=1; }
+
+# 基準存在、但基準上沒有這款的黃金目錄：放行（只有「讀不到」才拒絕，不能把「沒有」也擋掉）。
+d=$(mkfix gi7); : >"$d/games/g/testdata/golden/.keep"; commit_all "$d"
+git -C "$d" update-ref refs/remotes/origin/main HEAD
+git -C "$d" rm -q -r games/g/testdata && commit_all "$d" "基準之後才有的目錄不在基準上" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+mkdir -p "$d/games/g/testdata/golden"
+expect 0 "golden-init：origin/main 存在、基準上沒有這個目錄，放行並呼叫錄製" run "$d"
+recorded "$d" || { echo "失敗  基準上沒有該目錄時該呼叫 go record"; fail=1; }
+
 finish golden-init.test
