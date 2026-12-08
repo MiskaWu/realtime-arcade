@@ -81,7 +81,7 @@
 | `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 程式 PR；`/review-independent` |
 | `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 程式 PR；設計評分表 |
 | `general-reviewer`（綜合審查） | 同 `code-reviewer` 的覆寫規則 | 同上 | 只改文件或治理檢查的 PR、第二輪起的差異複審。沒有自己的定義檔：`scripts/review-prompt.sh` 把 `code-reviewer` 與 `architecture-reviewer` 兩份清單接在一起 |
-| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、帳本、種子、api、token、限流、依賴、部署，或審查閘門、秘密、金流的檢查腳本時 |
+| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件，或 `scripts/`（排除清單上的治理檢查除外）時 |
 | `math-reviewer` | fable／high | Read, Grep, Glob, Bash | 動到 sim、帳本、結算或規則規格時 |
 | `design-reviewer` | opus／high | Read, Glob, Bash | 動到畫面、HUD、樣式或美術時 |
 | `judge` | opus／high（見上表覆寫條件） | Read, Grep, Glob | 原本要等擁有者決定的事（docs/handoff/12），紀錄寫進 `docs/decisions/` |
@@ -99,11 +99,11 @@
 |---|---|
 | 程式 PR | `code-reviewer`（核心路徑 Fable、其他程式 Opus）、`architecture-reviewer`（Opus） |
 | 只改文件，或只改治理與檢查（`scripts/`、`Makefile`、`*.mk`、`.claude/`） | 一份 `general-reviewer`（核心路徑 Fable、其他程式 Opus、純文件 Sonnet） |
-| `.github/`、`.claude/`、帳本、種子、api、token、限流、依賴、部署，以及審查閘門、秘密、金流的檢查腳本 | 加 `security-reviewer`（其他治理與檢查腳本不加） |
+| `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件（交接 02、03、憲法），以及 `scripts/` | 加 `security-reviewer`（`scripts/` 只有 `review-plan.sh` 排除清單上的治理檢查不加） |
 | sim、帳本、結算、規則規格 | 加 `math-reviewer` |
 | 前端 view／ui、美術、樣式 | 加 `design-reviewer` |
 
-第二輪起（`review-plan.sh <清單> <輪次>`，清單是上一輪之後的差異）只派一份：差異有數學推導的路徑用 `math-reviewer`，否則用 `general-reviewer`。審查 workflow 不帶輪次，每次更新都照第一輪派。
+第二輪起（`review-plan.sh <清單> <輪次> [上一輪有必須修的審查者]`，清單是上一輪之後的差異）只派一份：差異有數學推導的路徑用 `math-reviewer`，否則用 `general-reviewer`，都要看整個差異；差異碰到資安路徑、或上一輪資安有必須修時另加 `security-reviewer`。審查 workflow 不帶輪次，每次更新都照第一輪派。
 
 每位審查者輸出「必須修／建議／疑問」三級；全部的「必須修」為 0 才可合併（`scripts/review-gate.sh`）。審查者只拿 PR 編號與固定範本 [`.github/review/prompt.md`](../.github/review/prompt.md)，自己讀差異、規格與 CI 結果，拿不到實作過程的對話（憲法第 10 條）。跳過風格，格式交給 linter。
 

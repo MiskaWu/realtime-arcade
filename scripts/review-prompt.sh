@@ -24,7 +24,8 @@ case "$mode" in
     ;;
   *) echo "模式要是 workflow 或 fallback：$mode" >&2; exit 1 ;;
 esac
-agent=$(for p in "${parts[@]}"; do
+agent=$( ((${#parts[@]} > 1)) && printf '%s\n' "這是綜合審查：下面 ${#parts[@]} 份清單都要做，但只交一份審查。格式照上面的固定格式（審查結論、必須修、建議、疑問、我檢查了什麼）；各份清單自己的「輸出」段只當作要涵蓋的內容，不另外照它的格式再交一份。"
+for p in "${parts[@]}"; do
   ((${#parts[@]} > 1)) && printf '\n### 綜合審查的這一份清單：%s\n\n' "$p"
   awk 'n >= 2 {print} /^---$/ {n++}' ".claude/agents/$p.md"
 done)

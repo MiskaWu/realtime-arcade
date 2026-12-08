@@ -7,7 +7,7 @@
 
 ## 指令
 
-`GAME` 的語意：不設時，單款遊戲的目標（`dev`、`bots`…）用 memory-rush，逐款的驗證層走訪全部遊戲；`GAME=<id>` 兩者都只對那一款；`GAME=` 空值直接報錯。`verify-l3`、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，用 `PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。
+`GAME` 的語意：逐款的驗證層（L1、L2、L4）只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告了對應能力的遊戲。不設 `GAME` 時，逐款的層走訪所有宣告了該能力的遊戲，單款遊戲的目標（`dev`、`bots`…）用 memory-rush；`GAME=<id>` 兩者都只對那一款；`GAME=` 空值直接報錯。`verify-l3`、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，用 `PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。
 
 ```bash
 make help            # 列出所有目標

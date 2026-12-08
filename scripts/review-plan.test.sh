@@ -12,6 +12,13 @@ plan() {
   if [[ -z $round ]]; then "$here/review-plan.sh" "$work/changed.txt"; else "$here/review-plan.sh" "$work/changed.txt" "$round"; fi |
     sed -n 's/^matrix=//p'
 }
+# planp <輪次> <上一輪有必須修的審查者> <變更檔…>：帶第三個參數（協調線派第二輪起的差異複審時用）。
+planp() {
+  local round=$1 prev=$2
+  shift 2
+  printf '%s\n' "$@" >"$work/changed.txt" || return 1
+  "$here/review-plan.sh" "$work/changed.txt" "$round" "$prev" | sed -n 's/^matrix=//p'
+}
 has_row() { jq -e --arg r "$2" --arg m "$3" 'any(.[]; .reviewer == $r and .model == $m and .effort == "high")' <<<"$1" >/dev/null; }
 lacks() { jq -e --arg r "$2" 'all(.[]; .reviewer != $r)' <<<"$1" >/dev/null; }
 rows() { jq -e --argjson k "$2" 'length == $k' <<<"$1" >/dev/null; }
@@ -39,6 +46,30 @@ m=$(plan '' games/demo/internal/api/http.go)
 expect 0 "第一輪：對外 api 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5 && lacks '$m' math-reviewer"
 m=$(plan '' games/demo/internal/ledger/entry.go)
 expect 0 "第一輪：帳本加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5 && has_row '$m' math-reviewer claude-fable-5-2"
+# 搶記憶體實際的帳本、種子、連線限制、儲存與遷移位置（#45 資安審查的反例），每條各一案
+for f in games/memory-rush/internal/sim/ledger/ledger.go games/memory-rush/internal/sim/prf/prf.go \
+  games/memory-rush/internal/room/room.go games/memory-rush/internal/room/encode.go games/memory-rush/internal/room/conn.go \
+  games/memory-rush/internal/ids/ids.go games/memory-rush/internal/store/postgres.go games/memory-rush/db/migrations/0001_init.sql; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5"
+done
+m=$(plan '' games/memory-rush/internal/room/metrics.go)
+expect 0 "第一輪：room 的指標檔不加資安（只有種子揭露、下行編碼、連線限制那三個檔加）" bash -c "$fns; lacks '$m' security-reviewer"
+# scripts/ 預設加資安，只有排除清單上不碰閘門、秘密、金流的治理檢查不加
+for f in scripts/lib/yq-json.sh scripts/check-pr-evidence.sh scripts/check-commit-msg.sh scripts/check-commit-msgs.sh \
+  scripts/no-cashout-allow.txt scripts/check-new-gate.sh; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' general-reviewer claude-opus-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
+done
+for f in scripts/check-game-caps.sh scripts/check-game-conformance.sh scripts/ci-changes.sh; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 在排除清單，只派一份綜合" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-opus-5-5"
+done
+# 只改文件、但內容是信任邊界的：能用路徑判斷的加資安
+for f in docs/handoff/02-aws-infra-pr-spec.md docs/handoff/03-constitution-and-permissions.md CONSTITUTION.md; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' general-reviewer claude-sonnet-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
+done
 m=$(plan '' games/demo/internal/bot/move.go)
 expect 0 "第一輪：一般程式不加資安" bash -c "$fns; rows '$m' 2 && has_row '$m' code-reviewer claude-opus-5-5 && has_row '$m' architecture-reviewer claude-opus-5-5"
 m=$(plan '' games/demo/web/src/view/hud.ts)
@@ -49,8 +80,22 @@ expect 0 "明寫第 1 輪與不帶輪次相同" bash -c "$fns; has_row '$m' secu
 # 第二輪起：只派一份差異複審。變更檔是上一輪之後的差異；有數學推導的路徑用數學，否則用綜合
 m=$(plan 2 games/demo/internal/sim/step.go)
 expect 0 "第二輪：動到數學路徑只派一份數學" bash -c "$fns; rows '$m' 1 && has_row '$m' math-reviewer claude-fable-5-2"
-m=$(plan 3 games/demo/internal/api/http.go .github/workflows/ci.yml)
+m=$(plan 3 games/demo/internal/bot/move.go games/demo/docs/design-brief.md)
 expect 0 "第三輪：其他只派一份綜合" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-opus-5-5"
+# 第二輪起差異碰到資安路徑照派資安（#45 資安審查必須修 1 的四個反例）
+for f in .github/workflows/ci.yml games/memory-rush/internal/token/token.go go.mod scripts/review-gate.sh; do
+  m=$(plan 2 "$f")
+  expect 0 "第二輪：差異有 $f 加資安" bash -c "$fns; rows '$m' 2 && has_row '$m' security-reviewer claude-opus-5-5"
+done
+m=$(plan 2 games/memory-rush/internal/sim/ledger/ledger.go games/memory-rush/internal/api/http.go)
+expect 0 "第二輪：帳本加 api 派數學與資安" bash -c "$fns; rows '$m' 2 && has_row '$m' math-reviewer claude-fable-5-2 && has_row '$m' security-reviewer claude-opus-5-5"
+# 上一輪有資安必須修：差異沒碰資安路徑，也由資安核對
+m=$(planp 2 security-reviewer docs/handoff.md)
+expect 0 "第二輪：上一輪資安有必須修就派資安核對" bash -c "$fns; rows '$m' 2 && has_row '$m' general-reviewer claude-sonnet-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
+m=$(planp 2 architecture-reviewer docs/handoff.md)
+expect 0 "第二輪：上一輪只有架構有必須修，綜合就核對得到" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-sonnet-5-5"
+printf 'docs/x.md\n' >"$work/one.txt"
+expect_out 1 "上一輪的審查者名稱不認得" "審查者" "$here/review-plan.sh" "$work/one.txt" 2 nosuch-reviewer
 m=$(plan 2 docs/handoff.md)
 expect 0 "第二輪：純文件只派一份綜合（Sonnet）" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-sonnet-5-5"
 
@@ -61,6 +106,7 @@ done; }
 expect 0 "每個角色都組得出審查提示" roles
 expect_out 0 "綜合審查的提示同時帶程式與架構的清單" "設計評分表" "$here/review-prompt.sh" fallback general-reviewer 1
 expect_out 0 "綜合審查的提示同時帶程式與架構的清單（程式那份）" "審查清單（依序）" "$here/review-prompt.sh" fallback general-reviewer 1
+expect_out 0 "綜合審查的提示指定只交一份輸出" "只交一份" "$here/review-prompt.sh" fallback general-reviewer 1
 
 expect 1 "沒有變更檔" "$here/review-plan.sh" /dev/null
 printf 'docs/x.md\n' >"$work/one.txt"

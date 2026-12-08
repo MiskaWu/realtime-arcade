@@ -17,7 +17,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 
 `make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint，改到 `scripts/` 或 `Makefile` 時加腳本測試）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
-逐款的層（L1、L2、L4）只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告了對應能力的遊戲：不設 `GAME` 走訪全部遊戲，`GAME=<id>` 只跑那一款，`GAME=` 空值直接報錯。L3、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，`PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。`make new-game` 產生的空遊戲，逐款規則、sim 純度與 lint 要全過（`make test-scaffold`）。
+逐款的驗證層（L1、L2、L4）只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告了對應能力的遊戲：不設 `GAME` 時走訪所有宣告了該能力的遊戲，`GAME=<id>` 只對那一款，`GAME=` 空值直接報錯。L3、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，`PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。`make new-game` 產生的空遊戲，逐款規則、sim 純度與 lint 要全過（`make test-scaffold`）。
 
 ## 證據表
 

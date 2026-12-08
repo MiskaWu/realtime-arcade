@@ -63,7 +63,7 @@
 | 綜合審查 `general-reviewer`（只改文件或治理檢查的 PR；第二輪起沒有數學推導改動的差異複審） | 同 `code-reviewer`：核心路徑 Fable 5.2、其他程式 Opus 5.5、純文件 Sonnet 5.5 | high | 程式與架構兩份清單由一份審查做，省掉一份；派法見 `04`「審查流程」 |
 | `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 判斷模式與耦合 |
 | `math-reviewer` | Fable 5.2 | high | 推導錯誤最難發現；第二輪起有數學推導改動時，由它做唯一一份差異複審 |
-| `security-reviewer` | Opus 5.5 | high | 只在碰到帳本、種子、token、workflow 與權限、對外 API、部署、依賴，或管審查閘門、秘密、金流的檢查腳本時派；只改其他治理檢查不派（`04`「審查流程」） |
+| `security-reviewer` | Opus 5.5 | high | 碰到帳本、種子、token、連線限制、workflow 與權限、對外 API、部署、依賴、信任邊界的文件時派；`scripts/` 預設派，只有排除清單上的治理檢查不派。第二輪起差異碰到這些路徑、或上一輪資安有必須修時也派（`04`「審查流程」） |
 | 紅隊 | Opus 5.5 | xhigh | 要有創意地找破口。不用 Fable：它的安全防護可能拒絕攻擊性的測試請求【推論】 |
 | `test-verifier` | Haiku 5.5 | low | 只執行腳本並原樣轉貼 |
 | 裁決代理：一般 | Opus 5.5 | high | 要快、要一致 |
