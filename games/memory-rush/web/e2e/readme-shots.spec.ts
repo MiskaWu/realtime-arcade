@@ -2,7 +2,7 @@
 // 四個頁面同房打一局：第 1 頁在遊戲中段截一張，結算後按「我要驗牌」再截一張，存到 docs/images/。
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { Phase, autoFire, joinGame, waitPhase, waitResult } from './helpers';
+import { Phase, autoFire, joinTogether, waitPhase, waitResult } from './helpers';
 
 const OUT = '../docs/images';
 
@@ -13,9 +13,7 @@ test('README 截圖：遊戲中與驗牌', async ({ browser }) => {
   );
   const pages: Page[] = await Promise.all(contexts.map((c) => c.newPage()));
   try {
-    await Promise.all(
-      pages.map((p, i) => joinGame(p, ['小明', '阿華', 'Mina', 'Kenji'][i] ?? 'P')),
-    );
+    await joinTogether(pages, ['小明', '阿華', 'Mina', 'Kenji']);
     await Promise.all(pages.map((p) => waitPhase(p, Phase.Playing)));
     await Promise.all(pages.map((p, i) => autoFire(p, 260 + i * 35, [1, 2, 5, 2][i] ?? 1)));
 

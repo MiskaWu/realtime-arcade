@@ -12,14 +12,60 @@ export async function openGame(page: Page, query = ''): Promise<void> {
   await page.waitForFunction(() => window.__MR_TEST__ !== undefined);
 }
 
-/** 在大廳輸入名稱、按開始配對，等到拿到房間與座位。 */
-export async function joinGame(page: Page, name: string): Promise<void> {
+/** 開首頁、在大廳填好名稱，停在按「開始配對」之前。 */
+async function readyInLobby(page: Page, name: string): Promise<void> {
   await openGame(page);
   await page.getByTestId('name').fill(name);
+  await expect(page.getByTestId('start')).toBeEnabled();
+}
+
+/** 等到拿到房間與座位，回傳房間 id。 */
+async function waitRoom(page: Page): Promise<string> {
+  const handle = await page.waitForFunction(
+    () => {
+      const id = window.__MR_TEST__?.roomId() ?? '';
+      return id === '' ? null : id;
+    },
+    undefined,
+    { timeout: 20_000 },
+  );
+  const id = await handle.jsonValue();
+  await handle.dispose();
+  return id ?? '';
+}
+
+/** 單頁：在大廳輸入名稱、按開始配對，等到拿到房間與座位。多頁同房用 joinTogether。 */
+export async function joinGame(page: Page, name: string): Promise<void> {
+  await readyInLobby(page, name);
   await page.getByTestId('start').click();
-  await page.waitForFunction(() => (window.__MR_TEST__?.roomId() ?? '') !== '', undefined, {
-    timeout: 20_000,
-  });
+  await waitRoom(page);
+}
+
+/**
+ * 多頁同房（lessons L-040）：每頁都載入完、填好名稱之後，才一起按開始。
+ * 伺服器從第一個人加入配對起只等 3 秒湊人（playwright.config.ts 的 MR_MATCH_WAIT_MS），頁面載入的快慢不能算進這個窗：
+ * 各頁各自「載入 → 填名 → 按開始」的話，CI 上載入最慢的那頁會晚到、被分進新房。
+ * 回傳共同的房間 id；沒有全部分進同一房就失敗，訊息附各頁的房間與按下開始的時間。
+ */
+export async function joinTogether(
+  pages: readonly Page[],
+  names: readonly string[],
+): Promise<string> {
+  if (names.length !== pages.length) throw new Error('joinTogether：頁數與名稱數不同');
+  await Promise.all(pages.map((p, i) => readyInLobby(p, names[i] ?? '')));
+  const t0 = Date.now();
+  const pressedMs = await Promise.all(
+    pages.map(async (p) => {
+      await p.getByTestId('start').click();
+      return Date.now() - t0;
+    }),
+  );
+  const rooms = await Promise.all(pages.map((p) => waitRoom(p)));
+  expect(
+    new Set(rooms).size,
+    `房間：${rooms.join(', ')}；各頁按下開始的時間（ms）：${pressedMs.join(', ')}`,
+  ).toBe(1);
+  return rooms[0] ?? '';
 }
 
 /** 鉤子 predictions() 的一筆（netcode §12）。 */

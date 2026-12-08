@@ -94,7 +94,8 @@ export default tseslint.config(
     },
   },
 
-  // L4 測試：籌碼與鏡像狀態只經 e2e/helpers.ts 的取樣函式讀，要比較的值來自同一瞬間（lessons L-040）
+  // L4 測試的時序寫進程式（lessons L-040）：籌碼與鏡像狀態只經 e2e/helpers.ts 的取樣函式讀，
+  // 要比較的值來自同一瞬間；多頁同房用 joinTogether，全部就緒後才一起按開始。
   {
     files: ['e2e/**/*.spec.ts'],
     rules: {
@@ -105,6 +106,12 @@ export default tseslint.config(
           selector: 'CallExpression[callee.property.name=/^(displayChips|publicState)$/]',
           message:
             '用 e2e/helpers.ts 的 sample()／sampleAround() 在同一瞬間讀；分兩次 evaluate 讀再比較，會跟中間新到的 Frame 賽跑（lessons L-040）。',
+        },
+        {
+          selector:
+            ':matches(CallExpression[callee.property.name=/^(all|map|forEach)$/], ForStatement, ForOfStatement, ForInStatement, WhileStatement, DoWhileStatement) CallExpression[callee.name="joinGame"]',
+          message:
+            '多頁同房用 e2e/helpers.ts 的 joinTogether()：全部載入、填好名稱後才一起按開始；各頁各自 joinGame 會把載入時間算進 3 秒的湊人窗（lessons L-040）。',
         },
       ],
     },
