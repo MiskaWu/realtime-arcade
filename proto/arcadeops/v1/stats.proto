@@ -1,0 +1,207 @@
+// 每款遊戲都要實作的統計端點。掛在遊戲自己的統計監聽埠（只在專案內部網路可達，不與 /debug 共用），
+// 並要求後台的營運金鑰（SPEC §2）。傳輸：POST + application/x-protobuf，除錯可用 application/json（protojson）。
+// service 定義是契約文件與 lint 對象；路由、語意與每個欄位的合併規則見 platform/opsmetrics/SPEC.md。
+syntax = "proto3";
+
+package arcadeops.v1;
+
+import "arcadeops/v1/common.proto";
+
+service GameStatsService {
+  // POST /arcadeops/v1/describe
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+  // POST /arcadeops/v1/stats
+  rpc QueryStats(QueryStatsRequest) returns (QueryStatsResponse);
+}
+
+message DescribeRequest {
+  // 後台支援的最高介面版本，只供遊戲記錄；Describe 不因版本拒絕，由後台看回應的 interface_version 決定（SPEC §8）。
+  uint32 interface_version = 1;
+}
+
+message DescribeResponse {
+  string game_id = 1;
+  // 給人看的名稱，例如「搶記憶體」。
+  string display_name = 2;
+  string build_version = 3;
+  // 這個行程的啟動時間（Unix 毫秒）。部署的歷史由 QueryStats 依 build_version 分組得出（SPEC §6.6）。
+  int64 started_at_unix_ms = 4;
+  // 遊戲實作的介面語意版本（目前 1，SPEC §8）。
+  uint32 interface_version = 5;
+  // 資料裡出現過的每一個（RTP 版本, 下注種類）都要列出，含已下架的版本。
+  repeated TheoreticalRtp theoretical_rtps = 6;
+  // 每個統計欄位的來源（驗收 F1）。涵蓋 EconomyValues、OperationsValues、ClientValues 的每一個欄位；同一欄位可以有多筆。
+  repeated MetricSource metric_sources = 7;
+  // 一筆押注是各自開獎，還是多筆押注共用一個結果；決定 event_wager_sq_sum 能怎麼相加（SPEC §6.1.1）。
+  SettlementScope settlement_scope = 8;
+}
+
+// 結算事件的範圍（裁決 D-02）。後台遇到未填或不認得的值，當成 SETTLEMENT_SCOPE_SHARED_ROUND。
+enum SettlementScope {
+  SETTLEMENT_SCOPE_UNSPECIFIED = 0;
+  // 每筆押注各自開獎（老虎機一轉、搶記憶體一次命中）。
+  SETTLEMENT_SCOPE_PER_WAGER = 1;
+  // 多筆押注共用一個結果（百家樂一張桌的一手）。
+  SETTLEMENT_SCOPE_SHARED_ROUND = 2;
+}
+
+// 某個 RTP 版本、某種下注的理論值，來自該遊戲的數學報告。只用於顯示與容許帶，不參與對帳。
+message TheoreticalRtp {
+  string rtp_version = 1;
+  string bet_type = 2;
+  // 理論 RTP，例如 0.96。精確的有理數值在數學報告裡。
+  double rtp = 3;
+  // 每單位押注的派彩變異數 σ²，算在與 EconomyValues 同一批押注上（SPEC §6.1）：
+  // 老虎機是整轉（含觸發的免費遊戲），百家樂含和局時的退注，純退款不算。
+  // 還沒算出來時不帶；不帶或小於等於 0 時後台不畫容許帶。
+  optional double payout_variance_per_unit = 4;
+  // repo 內數學報告的路徑，例如 "games/slots/docs/math-report.md"。
+  string math_report_path = 5;
+}
+
+// 統計欄位的來源種類。後台遇到不認得的值，照常顯示 description 與 query。
+enum SourceKind {
+  SOURCE_KIND_UNSPECIFIED = 0;
+  // 對遊戲自己的資料庫下的查詢（SQL 或 MongoDB 聚合管線）。
+  SOURCE_KIND_STORE_QUERY = 1;
+  // 對帳本分錄下的查詢。
+  SOURCE_KIND_LEDGER_QUERY = 2;
+  // 用戶端回報的彙總（ClientReportService）。
+  SOURCE_KIND_CLIENT_REPORT = 3;
+  // 伺服器量測後落庫的直方圖或取樣。
+  SOURCE_KIND_SERVER_SAMPLE = 4;
+  // 這款遊戲不適用或還沒實作；對應欄位不帶。
+  SOURCE_KIND_NOT_PROVIDED = 5;
+}
+
+message MetricSource {
+  // 「訊息名.欄位名」，例如 "EconomyValues.wager_total"、"ClientValues.desyncs"。
+  string field = 1;
+  SourceKind kind = 2;
+  // 一句話說明怎麼算的；SOURCE_KIND_NOT_PROVIDED 寫理由。
+  string description = 3;
+  // 一段實際的查詢文字（SQL、MongoDB 聚合管線的 JSON）；一個欄位用到幾段查詢就列幾筆 MetricSource。
+  string query = 4;
+  // repo 內實作的路徑，例如 "games/slots/internal/store/stats.go"。
+  string code_path = 5;
+}
+
+// 時間桶。邊界依台北時間（UTC+8，無日光節約）對齊（SPEC §4）。
+enum Bucket {
+  BUCKET_UNSPECIFIED = 0;
+  BUCKET_MINUTE = 1;
+  BUCKET_HOUR = 2;
+  BUCKET_DAY = 3;
+  // 整個查詢範圍一個桶。
+  BUCKET_ALL = 4;
+}
+
+message QueryStatsRequest {
+  uint32 interface_version = 1;
+  // 時間範圍 [from, to)，Unix 毫秒，必須對齊 bucket 的邊界（BUCKET_ALL 只需對齊分鐘）。
+  int64 from_unix_ms = 2;
+  int64 to_unix_ms = 3;
+  Bucket bucket = 4;
+  // 分組的維度，不可重複。對 operations_rows 不適用的維度（RTP 版本、下注種類）在那一組被忽略（SPEC §3）。
+  repeated Dimension group_by = 5;
+  DimensionFilter filter = 6;
+}
+
+message QueryStatsResponse {
+  // 兩組列都依（bucket_start_unix_ms, 維度值依 Dimension 的編號順序）遞增排序；全部為零或不帶的列不回（SPEC §4）。
+  repeated EconomyRow economy_rows = 1;
+  repeated OperationsRow operations_rows = 2;
+  // 資料完整到哪個時刻（Unix 毫秒）：之後的桶可能還在累積，後台要標示「未完成」（SPEC §4）。
+  int64 complete_until_unix_ms = 3;
+  // 範圍內每一個桶各一筆，不論有沒有資料，依時間遞增。
+  repeated BucketInfo buckets = 4;
+}
+
+// 一個時間桶本身的資訊，與維度無關。
+message BucketInfo {
+  int64 bucket_start_unix_ms = 1;
+  // 桶內在線取樣的時刻數（服務有在跑的 10 秒取樣點）；平均在線 = online_sample_sum 的和 ÷ 這個數（SPEC §6.4）。
+  uint64 online_sample_count = 2;
+}
+
+// 押注與派彩：七個維度全部適用。
+message EconomyRow {
+  int64 bucket_start_unix_ms = 1;
+  Dimensions dimensions = 2;
+  EconomyValues values = 3;
+}
+
+// 積分一律是遊戲內積分的最小單位（只在遊戲內使用的虛擬積分，見憲法第 12 條）。每個欄位跨時間桶、跨維度列的合併規則見 SPEC §6 的表。
+// wager_total、payout_total、settlements、event_wager_sq_sum 只算「已成立且開出結果」的押注（SPEC §6.1 母體一致）。
+message EconomyValues {
+  // 押注總額，依結算紀錄。
+  int64 wager_total = 1;
+  // 派彩總額，依結算紀錄：玩家帳戶的入帳總額（贏時含本金），不是淨贏；屬於結果的退注（百家樂和局時莊閒退回）算派彩。
+  int64 payout_total = 2;
+  // 開出結果的結算筆數，以結算鍵計（SPEC §6.2）；純退款不算。
+  uint64 settlements = 3;
+  // Q = Σ_j W_j²：j 是這一列涵蓋的結算事件，W_j 是這一列的玩家在事件 j 上的押注合計（SPEC §6.1.1、裁決 D-02）。
+  // 只在這一列是單一（RTP 版本, 下注種類）時有值；有限、非負。只用於容許帶，不參與對帳。
+  // 不帶表示這一列不適用，不是 0（SPEC §6 的例外）。
+  optional double event_wager_sq_sum = 4;
+  // 純退款總額：扣了押注、沒有開出結果就全額退回（百家樂作廢局的退回、搶記憶體未命中的子彈）。
+  int64 refund_total = 5;
+  // 這一格有押注的不同玩家數（SPEC §6.4）。
+  uint64 distinct_players = 6;
+}
+
+// 活動、連線品質與正確性檢查：適用遊戲、真人或 bot、演練編號、bot 族群、部署版本五個維度。
+message OperationsRow {
+  int64 bucket_start_unix_ms = 1;
+  // rtp_version 與 bet_type 一律為空字串。
+  Dimensions dimensions = 2;
+  OperationsValues values = 3;
+}
+
+// 每個欄位跨時間桶、跨維度列的合併規則見 SPEC §6 的表；定義見 SPEC §6.2–§6.5。
+message OperationsValues {
+  // 這一列的玩家有押注開出結果的局數（遊戲定義：老虎機一轉、百家樂一手、搶記憶體一場），歸到局結束的時刻（SPEC §4）。
+  uint64 rounds = 1;
+  // 桶內有押注、退款或在線取樣的不同玩家數。
+  uint64 distinct_players = 2;
+  // 第一次出現落在這個桶的玩家數。
+  uint64 new_players = 3;
+  // 結束落在這個桶的工作階段數與總秒數。
+  uint64 sessions_ended = 4;
+  uint64 session_seconds_sum = 5;
+  // 工作階段長度分佈（HISTOGRAM_LAYOUT_DURATION_S_V1）。
+  Histogram session_duration = 6;
+  // 同時在線（每 10 秒取樣，SPEC §6.4）：桶內各取樣時刻這一列在線數的最大值與總和；取樣時刻數在 BucketInfo。
+  uint32 online_peak = 7;
+  uint64 online_sample_sum = 8;
+  // 排程延遲（實際時刻減排定時刻，HISTOGRAM_LAYOUT_LATENCY_MS_V1）；只在分組與過濾都不含玩家維度時帶（SPEC §6.5）。
+  // 不帶表示這一列不適用，不是 0（SPEC §6 的例外）。
+  Histogram schedule_lateness = 9;
+  // 伺服器端的下注確認延遲（收到下注到送出確認，含落庫，HISTOGRAM_LAYOUT_LATENCY_MS_V1）。
+  Histogram bet_ack_latency = 10;
+  // 重複結算：同一個結算鍵第二次以後生效的次數，應為 0（SPEC §6.2）。有沒有實作看 Describe.metric_sources 是否為 SOURCE_KIND_NOT_PROVIDED；有實作時不帶等於 0（SPEC §6；例外見 SPEC §6）。
+  optional uint64 duplicate_settlements = 11;
+  // 帳本端的押注、派彩、退款總額，與結算紀錄獨立計算（SPEC §6.3）。有沒有實作看 Describe.metric_sources；有實作時不帶等於 0（SPEC §6；例外見 SPEC §6）。
+  optional int64 ledger_wager_total = 12;
+  optional int64 ledger_payout_total = 13;
+  optional int64 ledger_refund_total = 14;
+  // 用戶端回報的彙總。有沒有收集看 Describe.metric_sources（未收集時後台顯示「無資料」，不是 0）；有收集時不帶等於 0（SPEC §5、§6；例外見 SPEC §6）。
+  ClientValues client = 15;
+}
+
+// 用戶端回報的彙總（依伺服器收到的時間分桶）。定義見 SPEC §5、§6.5。後台標成「用戶端自報」。
+message ClientValues {
+  // 收到並採計的回報數（重送的同一份只算一次）。
+  uint64 reports = 1;
+  uint64 reconnect_attempts = 2;
+  uint64 reconnect_successes = 3;
+  // 成功的重連的耗時（HISTOGRAM_LAYOUT_RECONNECT_MS_V1）；總次數等於 reconnect_successes。
+  Histogram reconnect_duration = 4;
+  uint64 false_reconnects = 5;
+  uint64 desyncs = 6;
+  uint64 freezes = 7;
+  uint64 visible_corrections = 8;
+  uint64 clock_jumps = 9;
+  // 用戶端量到的下注確認往返時間（送出下注到收到確認，HISTOGRAM_LAYOUT_LATENCY_MS_V1）。
+  Histogram bet_confirm_rtt = 10;
+}
