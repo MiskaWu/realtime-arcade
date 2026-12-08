@@ -1,0 +1,87 @@
+# 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
+# 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
+# 推映像與部署到預備環境（main）、正式環境（v* tag）要等 aws-infra 建好角色，另一個 PR 補在這個檔：
+# 角色的信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以部署 job 也要在這個檔裡，不能拆成可重用 workflow。
+# 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
+name: image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - games/**
+      - gen/**
+      - platform/**
+      - go.mod
+      - go.sum
+      - tools/go.mod
+      - tools/go.sum
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/image.yml
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  GO_VERSION: "1.27.4" # 同 ci.yml
+  NODE_VERSION: "24.23.0" # 同 ci.yml
+
+# 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  smoke:
+    # 與 ci.yml 相同：擁有者設定 CI_ENABLED=true 之後才跑。
+    if: vars.CI_ENABLED == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}" }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
+      - name: 冒煙的相依（Playwright 的 chromium；bot 用 go run）
+        run: pnpm install --frozen-lockfile && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
+      - name: 建映像（本機架構）
+        env:
+          REVISION: ${{ github.sha }}
+        run: docker build --build-arg "REVISION=$REVISION" -t localhost/realtime-arcade:ci .
+      - name: 映像檢查：非 root、架構
+        env:
+          RUNNER_LABEL: ${{ matrix.runner }}
+        run: |
+          user=$(docker image inspect --format '{{.Config.User}}' localhost/realtime-arcade:ci)
+          arch=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' localhost/realtime-arcade:ci)
+          echo "映像使用者 $user，平台 $arch"
+          [[ -n "$user" && "$user" != root && "${user%%:*}" != 0 ]] || { echo "映像以 root 執行（驗收 E2）"; exit 1; }
+          [[ "$RUNNER_LABEL" != *-arm || "$arch" == linux/arm64 ]] || { echo "arm64 機器上建出的不是 linux/arm64"; exit 1; }
+      - name: 乾淨容器一行啟動並跑 L6（驗收 E3、E6）
+        run: make -C deploy smoke-local PODMAN=docker IMAGE=localhost/realtime-arcade:ci OUT="$RUNNER_TEMP/l6"
+      - name: L6 結果寫進摘要
+        if: ${{ !cancelled() }}
+        run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: l6-${{ matrix.runner }}
+          path: ${{ runner.temp }}/l6/
+          retention-days: 7

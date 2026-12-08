@@ -1,0 +1,23 @@
+# 映像建置（Dockerfile）的排除清單：只送建置要用的東西進建置環境，產物與相依由建置階段自己產生。
+.git
+.claude
+**/node_modules
+**/dist
+**/dist-test
+**/playwright-report
+**/test-results
+**/coverage
+**/.venv
+**/__pycache__
+bin
+docs
+art
+games/*/perf
+games/*/testdata
+games/*/bots
+deploy/bundle
+deploy/smoke
+*.test
+*.out
+.env
+.env.*
