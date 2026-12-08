@@ -93,7 +93,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 `check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是暫時性轉址、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
 `site.test.sh` 實際跑 Caddy 驗行為（含一個 `/readyz` 回 503 的排空位子，以及 edge-caddy 全域 `trusted_proxies` 的三種設法）。
-第二款宣告 `server` 時：站台設定加它的 308 與 `handle_path` 區塊、`@internal` 的正則加它的前綴（`check.sh` 會照對外範本單元要這些）、L6 清單加它的網址、`site.test.sh` 加它的案例。
+第二款宣告 `server` 時：站台設定加它的 308 與 `handle_path` 區塊、`@internal` 的正則加它的前綴（`check.sh` 會照對外範本單元要這些）、兩個 workflow 的 L6 清單（`image.yml` 的 `l6-next`、`release.yml` 的 `l6-prod`）加它的網址、`site.test.sh` 加它的案例。
 
 沒選的做法：每款一個子網域，每款要多一筆 DNS 與憑證。
 
@@ -153,7 +153,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
 | `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
-| `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com"`（驗收 E3） |
+| `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com/memory-rush/"`（驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
 `deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy`、E7）、`l6-prod`；

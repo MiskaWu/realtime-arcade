@@ -273,8 +273,8 @@ jobs:
         run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
 
   l6-next:
-    # 對預備環境跑 L6（E3）。根目錄目前對應搶記憶體；第二款宣告 server 之後 L6 會因為少給網址失敗，
-    # 要先定網址分法（deploy/README.md「多款遊戲的網址怎麼分」）。
+    # 對預備環境跑 L6（E3）。每款在 /<遊戲>/ 底下（deploy/README.md「多款遊戲的網址怎麼分」）；第二款宣告 server 時，
+    # 這裡要加它的網址、站台設定加它的區塊，否則 L6 會因為少給網址失敗。
     needs: deploy-next
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ROLE != ''
     runs-on: ubuntu-24.04
@@ -296,7 +296,7 @@ jobs:
           games=$(make -s print-games CAPS="server web")
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: L6 對預備環境（驗收 E3）
-        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$NEXT_DOMAIN"
+        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$NEXT_DOMAIN/memory-rush/"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
         run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi
