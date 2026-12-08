@@ -26,6 +26,15 @@
 | staticcheck（honnef.co/go/tools） | v0.8.2 | 2026-10-12 | P | <https://pkg.go.dev/honnef.co/go/tools/cmd/staticcheck> |
 | govulncheck（golang.org/x/vuln） | v1.10.0 | 2026-11-17 | P | <https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck> |
 | PostgreSQL | 18.x（18.7） | — | D | <https://www.postgresql.org/support/versioning/>（19.0 於 2026-11-19 才發佈，本專案先用 18） |
+### PostgreSQL 18 中本專案直接依賴的事實（2026-12-08 查，D；`docs/adr/0004-bet-lifecycle-and-completeness.md` 草稿的落庫水位機制引用，該 ADR 未採納前不是現況）
+
+- `SELECT … FOR SHARE` 取的共享列鎖會擋住其他交易對同一列的 `UPDATE`，`UPDATE` 等到持有者的交易結束（列鎖衝突表：`FOR SHARE` 與 `FOR NO KEY UPDATE`、`FOR UPDATE` 互斥）。<https://www.postgresql.org/docs/18/explicit-locking.html> 13.3.2
+- REPEATABLE READ 的快照在交易的第一個非交易控制陳述式開始時取得；對快照之後被並行交易**更新或刪除**並提交的列做 `UPDATE` 或 `SELECT … FOR UPDATE/SHARE`，交易以「could not serialize access due to concurrent update」回滾，對方只鎖不改則不報錯。<https://www.postgresql.org/docs/18/transaction-iso.html> 13.2.2
+- READ COMMITTED 下，`SELECT … FOR SHARE` 遇到正被更新的列會等對方結束，對方提交時用更新後的版本**重新評估 `WHERE`**：仍符合才鎖住並回傳更新後的版本，不符合就跳過、不回傳（同頁 13.2.1 的原文與 `DELETE` 例子）。所以守門要把「查不到自己的登記列」當成拒絕。同頁 13.2.1
+- `lock_timeout`：任何陳述式等鎖超過設定值就中止，明寫涵蓋列鎖與隱含取得的鎖，每次取鎖分開計時，只在等鎖時觸發。<https://www.postgresql.org/docs/18/runtime-config-client.html>。`SET LOCAL` 對執行期設定只在目前交易內生效，<https://www.postgresql.org/docs/18/sql-set.html>；兩頁都沒有點名「`SET LOCAL lock_timeout`」，這個組合是從通則推的【推論】。逾時報哪個錯誤碼，官方文件沒有寫；錯誤碼表有 `55P03 lock_not_available`，但沒寫和 `lock_timeout` 的關係，實作時以實測為準。
+- `idle_in_transaction_session_timeout`：連線在開著的交易裡閒置（等用戶端送查詢）超過設定值，資料庫就結束那條連線；文件說用途是不讓閒置的連線佔著鎖太久（runtime-config-client，同頁）。結束連線時交易回滾、鎖放掉，文件沒有逐字寫出，是從「結束連線」推的【推論】；能不能用 `SET` 逐連線設定，文件沒有點名這個參數（`SET` 頁只寫多數執行期設定可以），實作時實測。
+- 等鎖的公平性：官方文件只寫「沒有死結就會一直等」（13.3），沒有寫等待者的順序。持續有新的 `FOR SHARE` 時，排隊中的 `UPDATE` 可能一直拿不到鎖【推論】；規格靠 `lock_timeout` 接住，只讓界線停住。13.3.4 建議交易對同一個物件第一次就取最嚴的鎖，否則可能死結，所以規格不在持有共享鎖的交易裡更新同一列。<https://www.postgresql.org/docs/18/explicit-locking.html>
+
 
 ### Go 1.27 中本專案直接依賴的事實（來源：<https://go.dev/doc/go1.27>）
 
