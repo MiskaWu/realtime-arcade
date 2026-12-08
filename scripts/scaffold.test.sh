@@ -31,6 +31,7 @@ grep -qF "DUE 要寫成真的有這一天" <<<"$step_out" || fail "DUE 不合法
 [[ ! -e games/scaffold-baddue ]] || fail "DUE 不合法時 new-game 不該留下任何東西"
 step_out=$(scripts/new-game.sh scaffold-probe request 2>&1) || fail "make new-game 沒有成功：$(tail -n 8 <<<"$step_out")"
 step_out=$(scripts/gen-golangci.sh --check 2>&1) || fail "產生後 .golangci.yml 與 games/* 不同步：$(tail -n 8 <<<"$step_out")"
+mkdir games/Bad_Name && { scripts/gen-golangci.sh --check >/dev/null 2>&1 && fail "目錄名 Bad_Name 不合規則，gen-golangci 卻放行"; rmdir games/Bad_Name; }
 step_out=$(GAME=scaffold-probe scripts/check-sim-purity.sh 2>&1) || fail "空遊戲的 sim 純度沒過：$(tail -n 8 <<<"$step_out")"
 conf_out=$(scripts/check-game-conformance.sh 2>&1) || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：$(grep -vE '^::warning|^\[.*\] 規章 [0-9]+ 條' <<<"$conf_out" | tail -n 8)"
 
@@ -70,6 +71,15 @@ GO
 out=$(lint) && fail "sim 最上層檔案 import time 卻沒有任何 linter 擋下"
 grep -q '(depguard)' <<<"$out" || fail "違規不是 depguard 擋下的：$out"
 grep -q 'sim-pure-scaffold-probe' <<<"$out" || fail "擋下的不是 sim-pure-scaffold-probe 這條規則：$out"
+
+# 遊戲之間互不依賴：另一款遊戲 import 這款遊戲「根目錄」的套件（internal/ 外面，Go 不擋）要被 games-isolation-<id> 擋下（lessons L-030）。
+rm games/scaffold-probe/internal/sim/violation.go
+printf 'package scaffoldprobe\n\n// X 讓另一款遊戲有東西可引用。\nconst X = 1\n' >games/scaffold-probe/rootpkg.go
+mkdir -p games/memory-rush/internal/api
+printf 'package api\n\nimport sp "github.com/MiskaWu/realtime-arcade/games/scaffold-probe"\n\nvar _ = sp.X\n' >games/memory-rush/internal/api/isolation_probe.go
+out=$("${GOTOOL[@]}" golangci-lint run ./games/memory-rush/internal/api/... 2>&1) && fail "另一款遊戲 import 探針遊戲的根套件，卻沒有任何 linter 擋下"
+grep -q 'games-isolation-scaffold-probe' <<<"$out" || fail "擋下的不是 games-isolation-scaffold-probe：$out"
+rm games/memory-rush/internal/api/isolation_probe.go games/scaffold-probe/rootpkg.go
 
 # 自檢：拿掉範本裡最上層檔案的 glob，同一個違規應該不再被擋。
 grep -v 'internal/sim/\*\.go"\|internal/sim/\*_test\.go"' scripts/templates/golangci-game.yml.tmpl >"$tmp/tmpl.mutated"

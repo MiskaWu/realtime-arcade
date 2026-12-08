@@ -131,6 +131,8 @@ linters:
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat/
               desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat$
+              desc: "平台不得依賴遊戲協定的根套件（憲法第 13 條）"
         games-isolation-baccarat:
           # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/baccarat/shared 與
           # 協定產生碼 gen/go/baccarat 只准本遊戲 import（ADR-0001）。
@@ -139,10 +141,15 @@ linters:
             - "!**/games/baccarat/**"
             - "!**/gen/go/baccarat/**"
           deny:
+            # 帶斜線的是前綴（避免 slots 與 slots-x 這類名字互撞），結尾 $ 的是精確比對（擋根目錄的套件）；兩種都要（lessons L-030）。
             - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/
               desc: "只有 baccarat 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat$
+              desc: "只有 baccarat 自己能 import 它的根套件（憲法第 13 條）"
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat/
               desc: "只有 baccarat 自己能 import 它的協定產生碼（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat$
+              desc: "只有 baccarat 自己能 import 它的協定產生碼根套件（憲法第 13 條）"
         sim-pure-memory-rush:
           list-mode: strict
           files:
@@ -225,6 +232,8 @@ linters:
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
               desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush$
+              desc: "平台不得依賴遊戲協定的根套件（憲法第 13 條）"
         games-isolation-memory-rush:
           # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/memory-rush/shared 與
           # 協定產生碼 gen/go/memoryrush 只准本遊戲 import（ADR-0001）。
@@ -233,10 +242,15 @@ linters:
             - "!**/games/memory-rush/**"
             - "!**/gen/go/memoryrush/**"
           deny:
+            # 帶斜線的是前綴（避免 slots 與 slots-x 這類名字互撞），結尾 $ 的是精確比對（擋根目錄的套件）；兩種都要（lessons L-030）。
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/
               desc: "只有 memory-rush 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush$
+              desc: "只有 memory-rush 自己能 import 它的根套件（憲法第 13 條）"
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
               desc: "只有 memory-rush 自己能 import 它的協定產生碼（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush$
+              desc: "只有 memory-rush 自己能 import 它的協定產生碼根套件（憲法第 13 條）"
         sim-pure-slots:
           list-mode: strict
           files:
@@ -319,6 +333,8 @@ linters:
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots/
               desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots$
+              desc: "平台不得依賴遊戲協定的根套件（憲法第 13 條）"
         games-isolation-slots:
           # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/slots/shared 與
           # 協定產生碼 gen/go/slots 只准本遊戲 import（ADR-0001）。
@@ -327,10 +343,15 @@ linters:
             - "!**/games/slots/**"
             - "!**/gen/go/slots/**"
           deny:
+            # 帶斜線的是前綴（避免 slots 與 slots-x 這類名字互撞），結尾 $ 的是精確比對（擋根目錄的套件）；兩種都要（lessons L-030）。
             - pkg: github.com/MiskaWu/realtime-arcade/games/slots/
               desc: "只有 slots 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/slots$
+              desc: "只有 slots 自己能 import 它的根套件（憲法第 13 條）"
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots/
               desc: "只有 slots 自己能 import 它的協定產生碼（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots$
+              desc: "只有 slots 自己能 import 它的協定產生碼根套件（憲法第 13 條）"
         # games:end
         # 以下是搶記憶體自己的設計規則（子套件層次），不通用。
         ledger-no-market:

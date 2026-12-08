@@ -15,7 +15,9 @@ trap 'rm -f "$body" "$new"' EXIT
 n=0
 for d in games/*/; do
   [[ -d $d ]] || continue
-  id=$(basename "$d"); n=$((n + 1))
+  id=$(basename "$d")
+  [[ $id =~ ^[a-z][a-z0-9]*(-[a-z0-9]+)*$ ]] || { echo "games/$id：目錄名不合規則（小寫英數與連字號、以字母開頭，和 make new-game 一致）" >&2; exit 1; }
+  n=$((n + 1))
   sed -e "s/@ID@/$id/g" -e "s/@PROTO@/${id//-/}/g" "$tmpl" >>"$body" || exit 1
 done
 awk -v b="$begin" -v e="$end" -v bodyfile="$body" '
