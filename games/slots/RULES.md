@@ -1,15 +1,18 @@
 # 老虎機規章（games/slots）
 
-位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊，不能放寬。每一條都要指向存在的測試或腳本（conformance 檢查）；規格先行期間的例外見下方約定。
+位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊，不能放寬。每一條都要指向存在的測試或腳本，由 `scripts/check-game-conformance.sh` 檢查（CI `l0-static`）；規格階段的例外見下方。
 數值的唯一來源是規格與款式資料；本檔只摘要並指向章節，兩者不一致時以規格為準，並修正本檔。
 
-**目前階段：路線圖第 1 項（企劃書、規格、規章）。** 下列各表「測試或腳本」欄標「待建（第 N 項）」的格子，測試還不存在，寫的是預定位置與要斷言什麼，N 是 [路線圖](docs/roadmap.md) 的項次。
+**目前階段：規格階段**（裁決 [D-2026-12-08-G0-02](../../docs/decisions/2026-12-08-G0-02.md)）。`games/slots/` 底下只有本檔與 `docs/`，也還沒有 `proto/slots/`；待補清單 `scripts/conformance-pending.tsv` 登記了老虎機的 `spec-stage` 列。這段期間 conformance 只檢查本檔存在，老虎機不得上架。
 
-**規格先行期間的 conformance 約定**（PR #9 審查裁決，與百家樂相同）：
+各表「測試或腳本」欄標「待建（第 N 項）」的格子，測試還不存在：反引號裡是預定的測試名、路徑或 `make` 目標，後面寫要斷言什麼；N 是[路線圖](docs/roadmap.md)的項次。
 
-- 標「待建（第 N 項）」的列，conformance 只**警告**、不擋。
-- 第 N 項的 PR 要把那一格改成實際的測試名稱或腳本路徑，拿掉「待建」。該 PR 合併後，那一列由 conformance **擋**。
-- 沒有標「待建」、卻指向不存在的測試或腳本，conformance 一律擋。
+**離開規格階段時**（第一個帶程式碼的 PR，預計是路線圖第 2 項），conformance 改照完整規則：
+
+- 每張有「測試」或「腳本」欄的表，每一列都要用反引號指向存在的 Go 測試名、repo 內的路徑或 `make` 目標；「同上」「見下方」不算。
+- 測試欄裡的反引號一律被當成參照檢查。其他各表測試欄裡的錯誤碼、欄位名與代理名稱（共 13 列）要拿掉反引號。
+- 那個 PR 要刪掉 `spec-stage` 列；當時還沒建好的項目逐項列進待補清單，附自己的裁決。
+- conformance 只看參照存不存在，看不出共用的檢查有沒有涵蓋老虎機。depguard 的 `sim-pure` 與 `games-isolation`、`scripts/check-sim-purity.sh`、`scripts/check-sim-tests.sh`、`scripts/check-no-payment.sh` 的預設清單目前都寫死只涵蓋 memory-rush，所以「憲法條文對應」的每一列都另外指向老虎機自己的測試；只能靠共用設定的第 13 條例外，見那一列。
 
 ## 基本資料
 
@@ -32,15 +35,18 @@
 
 ## 憲法條文對應
 
+第一欄只寫「第 N 條」：conformance 以這一欄比對第 1、2、3 條是否齊全。測試欄的每個反引號都是參照（見本檔開頭）。
+
 | 條文 | 本遊戲怎麼滿足 | 測試或腳本 |
 |---|---|---|
-| 第 1 條　伺服器權威 | 用戶端訊息只有意圖（Hello、Spin、Ack、ActivateSeed、History），沒有任何可宣告結果的欄位；判獎、扣注、派彩只在伺服器的原子操作內（[game-rules §6、§11](docs/spec/game-rules.md)） | 待建（第 6 項）：L3 惡意用戶端：偽造、重放、超限、格式錯的請求全數被拒，積分不變，其他玩家不受影響 |
-| 第 2 條　sim 是純函式 | `games/slots/internal/sim` 與 `games/slots/internal/mech/...` 零 I/O、零時鐘、零浮點、零全域可變狀態；`mech` 另允許 `math/big`（[engine §2](docs/spec/engine.md)） | 待建（第 2 項）：depguard `sim-pure` 延伸到這兩處（專案擁有者處理）；同輸入同輸出以 `-count=20 -race` 執行 |
-| 第 3 條　守恆、非負、RTP、單次結算 | [game-rules §6](docs/spec/game-rules.md) 定理 1–4；理論 RTP 的解析值與窮舉值（[neon-orchard §7、§8](docs/spec/titles/neon-orchard.md)） | 見下方「數值」表的帳本不變量、每局只結算一次、理論 RTP、蒙地卡羅各列（目前都是待建） |
-| 第 4 條　協定只做向後相容變更 | `proto/slots/v1`，語意照 [game-rules §11](docs/spec/game-rules.md) | 待建（第 6 項）：CI 的 `buf breaking` 涵蓋 `proto/slots` |
-| 第 12 條　只有遊戲內積分 | 沒有儲值、購買、兌換、提領、轉讓；每個畫面有聲明（[game-rules §12.3、§14](docs/spec/game-rules.md)） | `scripts/check-no-payment.sh`（已有，涵蓋 Go 依賴；`games/slots/web` 的 package.json 要在第 7 項加進它的預設清單）；待建（第 9 項）：L4 聲明檢查 |
-| 第 13 條　遊戲之間互不依賴 | 只 import `platform/` 與自己的套件 | 待建（第 2 項的前提，專案擁有者處理）：depguard `games-isolation` 加上老虎機 |
-| 第 14 條　每款必備的門檻 | 本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面 | 待建（專案擁有者提供）：`scripts/check-game-conformance.sh`；規格先行期間的處理見本檔開頭的約定 |
+| 第 1 條 | 伺服器權威。用戶端訊息只有意圖（Hello、Spin、Ack、ActivateSeed、History），沒有任何可宣告結果的欄位；判獎、扣注、派彩只在伺服器的原子操作內（[game-rules §6、§11](docs/spec/game-rules.md)） | 待建（第 6 項）：`TestMaliciousRequestsAreRejectedWithoutSideEffects`（L3 惡意用戶端：偽造、重放、超限、格式錯的請求全數被拒，積分不變，其他玩家不受影響） |
+| 第 2 條 | sim 是純函式。`games/slots/internal/sim` 與 `games/slots/internal/mech/...` 零 I/O、零時鐘、零 goroutine、零浮點、零全域可變狀態；`mech` 另允許 `math/big`（[engine §2](docs/spec/engine.md)）。共用的 depguard `sim-pure` 與 `scripts/check-sim-purity.sh` 目前只涵蓋 memory-rush，延伸到這兩處是第 2 項的前提（專案擁有者） | 待建（第 2 項）：`TestSpinDeterminism`（同一組金鑰、序號與參數，經 sim 與機制算出同一個盤面與贏分；以 -count=20 -race 執行） |
+| 第 3 條 | 積分守恆、玩家餘額非負（莊家帳戶允許為負）、每局只結算一次（[game-rules §6](docs/spec/game-rules.md) 定理 1–3、§7）；每個版本的理論 RTP 等於宣告的精確分數（[neon-orchard §7、§8](docs/spec/titles/neon-orchard.md)）；CI 重新產生數學報告，與提交的不同就失敗 | 待建（第 2–6 項）：`TestLedgerConservation`（第 5 項，結算套件的性質測試，含玩家餘額非負）、`TestSettleOnceUnderDuplicateReorderAndRetry`（第 5 項，重複、亂序、並行送同一局號）、`TestRetriedSpinSettlesOnce`（第 6 項，L3 經真實連線重送）、`TestDeclaredRTPMatchesAnalytic`（第 2 項，載入時的 V12）、`TestRTPExhaustive`（第 3 項，全窮舉與解析式逐位相等）、`TestRTPConvergence`（第 3 項，蒙地卡羅）、`games/slots/titles/neon-orchard/math-report.md`（第 3、4 項，CI 重新產生後比對） |
+| 第 4 條 | 協定只做向後相容變更。`slots.v1`（`proto/slots/v1/`）的語意照 [game-rules §11](docs/spec/game-rules.md)；`buf.yaml` 的模組是整個 `proto/`，建立後自動納入 `buf breaking` 與產生碼漂移檢查 | 待建（第 6 項）：`proto/slots/v1`、`make proto-check`、`make gen-check` |
+| 第 5 條 | 規格先於實作、數值只有一個來源。改行為先改規格與本規章；規則數值只在款式資料，載入時由機制算出的理論 RTP 必須與宣告值精確相等，否則拒絕啟動（[engine §4 的 V12、§8](docs/spec/engine.md)）。本遊戲沒有黃金重播，改由 [neon-orchard §11](docs/spec/titles/neon-orchard.md) 的測試向量與數學報告守住數值。「動到 sim 要同時動到測試」的 `scripts/check-sim-tests.sh` 目前只涵蓋 memory-rush，延伸到老虎機是第 2 項的前提 | 待建（第 2、3 項）：`TestDeclaredRTPMatchesAnalytic`（第 2 項）、`TestNeonOrchardVectors`（第 2 項，§11 的三個承諾與八組測試向量）、`games/slots/titles/neon-orchard/math-report.md`（第 3 項） |
+| 第 12 條 | 只有遊戲內積分。沒有儲值、購買、兌換、提領、轉讓；每個畫面有「純積分遊戲：無儲值、無兌換」聲明（[game-rules §12.3、§14](docs/spec/game-rules.md)）。`scripts/check-no-payment.sh` 的預設清單目前寫死 memory-rush，`games/slots/web` 的 package.json 要在第 7 項加進去 | `scripts/check-no-cashout.sh`（已有，涵蓋每款遊戲的程式）；待建（第 9 項）：`games/slots/web/e2e/notice.spec.ts`（L4：每個畫面都有聲明） |
+| 第 13 條 | 遊戲之間互不依賴。只 import `platform/` 與自己的套件；`games/slots/internal` 靠 Go 的 internal 規則。depguard `games-isolation` 目前只有 memory-rush 一條，`internal/` 擋不到的協定產生碼 `gen/go/slots` 要補一條，這是第 2 項的前提（專案擁有者）。這一列只能指向共用設定檔：conformance 看得到檔案存在，看不出它涵蓋老虎機，補上之前由審查把關 | 待建（第 2 項的前提）：`.golangci.yml`（games-isolation 加上老虎機） |
+| 第 14 條 | 每款必備的門檻：本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面。規格階段由待補清單的 `spec-stage` 列登記（裁決 D-2026-12-08-G0-02），離開時照本檔開頭的說明處理 | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
 
 ## 數值（唯一來源指向規格）
 
@@ -70,7 +76,7 @@
 | 版本更新提示成立時，只有「確認版本更新」能送出新的 ActivateSeed；已送出請求的重送不經這道關卡 | 已有種子期的玩家換到新版本（新的 RTP）之前，一定先看到新的回報率並確認；關卡放在唯一的出口，之後新增的入口也繞不過（GLI-19 v4.0 §6.6.2(c)(iii)；[game-rules §2.3](docs/spec/game-rules.md) 第 2 點、§12.1）。確認送出後到 SeedActivated 回來前提示仍成立，重送若也被擋，換種子永遠完成不了 | 待建（第 7 項）：`games/slots/web` 狀態層：提示成立時，除了「確認版本更新」以外的觸發都不送出 ActivateSeed，至少覆蓋要求換種子與種子警示的重試（重試鈕不顯示；收到時不改狀態並計數）；換種子的入口送出的是「確認版本更新」；提示成立、換種子紀錄是進行中時，確認中、重送與退避計時到的重送，以及 Welcome 第 1.1 步的重送，都照樣送出同一個期望承諾與 `client_seed` |
 | 已有種子期時，換種子或序號用完遇到版本切換，回待機等玩家確認，不自動啟用 | [game-rules §2.3](docs/spec/game-rules.md) 第 4 點、§2.1 的 `SEED_EXHAUSTED`、§10 | 待建（第 7 項）：`games/slots/web` 狀態層：已有舊版種子期時，ActivateSeed 收到版本組合不同的 `SEED_COMMIT_MISMATCH`，斷言提示出現、回待機、不自動送出第二個 ActivateSeed；`SEED_EXHAUSTED` 附帶版本不同的待啟用種子時同樣斷言，且待決的局清掉 |
 | 沒有已啟用種子期的第一次進入，版本切換造成的不符自動啟用 | 玩家還沒玩過任何版本，看到的第一個回報率就是新的（[game-rules §2.3](docs/spec/game-rules.md) 第 4 點、§10） | 待建（第 7 項）：`games/slots/web` 狀態層：沒有已啟用種子期時，版本組合不同的 `SEED_COMMIT_MISMATCH` 自動以新的 `client_seed` 啟用新的待啟用種子 |
-| 要啟用的待啟用種子，版本組合等於同一則訊息的生效版本組合 | 伺服器換待啟用種子前一定先換成生效版本（[game-rules §8](docs/spec/game-rules.md)） | 待建（第 7 項）：`games/slots/web` 狀態層：送出 ActivateSeed 前（[game-rules §2.3](docs/spec/game-rules.md) 第 2 點），以及待啟用種子被換掉時（第 4 點第 1 項），兩者不同就進入種子警示、不送出；這項核對排在版本更新提示的關卡之前：`SEED_EXHAUSTED` 附帶的待啟用種子與已啟用種子期同版本、卻與附帶的生效版本不同時，即使提示成立，也進入種子警示，不停在原狀態 |
+| 要啟用的待啟用種子，版本組合等於同一則訊息的生效版本組合 | 伺服器換待啟用種子前一定先換成生效版本（[game-rules §8](docs/spec/game-rules.md)） | 待建（第 7 項）：`games/slots/web` 狀態層：送出 ActivateSeed 前（[game-rules §2.3](docs/spec/game-rules.md) 第 2 點），以及待啟用種子被換掉時（第 4 點第 1 項），兩者不同就進入種子警示、不送出；這項核對排在版本更新提示的關卡之前：`SEED_EXHAUSTED` 附帶的待啟用種子與已啟用種子期同版本、卻與附帶的生效版本不同時，即使提示成立，也進入種子警示，不停在原狀態。對照列（證明擋下的是核對本身，不靠提示成立）：沒有版本更新提示時，待機、要求換種子，記住的待啟用種子與生效版本的版本組合不同（Welcome 帶來不一致的資料），同樣進入種子警示、不送出 |
 | 啟用的種子期帶著玩家送出的 `client_seed` | 伺服器不得自行設定或修改玩家種子（GLI-19 v4.0 §5.5.3(b)(i)；[game-rules §2.3](docs/spec/game-rules.md)） | 待建（第 7 項）：`games/slots/web` 狀態層：SeedActivated、Welcome 或 Spin 被拒附帶的種子狀態中，`client_seed` 或版本組合與換種子紀錄不同時，進入種子警示、不允許旋轉 |
 | 種子期內版本組合固定 | 不能逐局切換版本（[game-rules §10](docs/spec/game-rules.md)） | 待建（第 5 項）：結算套件：切換版本後，舊種子期的 Spin 收到 `VERSION_CHANGED`、積分不變；同一個請求裡換掉的待啟用種子在拒絕後仍保留（§11.3 的唯一例外） |
 | 同一種子期的序號從 0 起連續、不跳號（含並行衝突與換種子交錯） | 能跳號就能看了結果再決定用不用（GLI-19 v4.0 §5.5.3(c)） | 待建（第 5 項）：結算套件：Spin 與 Spin、Spin 與 ActivateSeed 反覆交錯後，每個種子期的序號仍是 0…n−1，所有局都通過驗算 |
