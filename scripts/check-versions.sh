@@ -10,6 +10,7 @@ REF=${MR_REFERENCES:-docs/references.md}
 # 部署映像與映像 workflow（測試用副本蓋過去：scripts/check-versions.test.sh）
 DOCKERFILE=${MR_DOCKERFILE:-Dockerfile}
 IMAGE_WF=${MR_IMAGE_WORKFLOW:-.github/workflows/image.yml}
+RELEASE_WF=${MR_RELEASE_WORKFLOW:-.github/workflows/release.yml}
 bad=0 n=0
 
 expected() { # $1 = 列名開頭，$2 = 第幾個版本號（1 起算）
@@ -98,6 +99,24 @@ while read -r sha; do
   n=$((n + 1))
   grep -qF "$sha" "$REF" || { echo "references.md 沒登記 action 的 SHA $sha"; bad=1; }
 done < <(grep -ohE '@[0-9a-f]{40}' .github/workflows/*.yml | tr -d @ | sort -u)
+
+# 部署用的映像一律釘摘要，摘要要登記在 references（憲法第 9 條；換版時兩邊一起改）。
+# 範圍：Dockerfile 的基底映像，與部署線的 workflow（image.yml、release.yml）直接拉的映像；ci.yml 的服務映像不在這次範圍。
+deploy_wfs=("$IMAGE_WF")
+[[ -f "$RELEASE_WF" ]] && deploy_wfs+=("$RELEASE_WF")
+if [[ -f "$DOCKERFILE" ]]; then
+  n=$((n + 1))
+  unpinned=$(grep -nE '^ARG [A-Z_]+_IMAGE=' "$DOCKERFILE" | grep -vE '@sha256:[0-9a-f]{64}$')
+  if [[ -n "$unpinned" ]]; then echo "Dockerfile 的基底映像沒釘摘要："; echo "$unpinned"; bad=1; fi
+fi
+n=$((n + 1))
+unpinned=$(grep -nE '(docker\.io|gcr\.io|ghcr\.io|quay\.io)/' "${deploy_wfs[@]}" 2>/dev/null |
+  grep -vE '(docker\.io|gcr\.io|ghcr\.io|quay\.io)/[^[:space:]@]+@sha256:[0-9a-f]{64}')
+if [[ -n "$unpinned" ]]; then echo "部署 workflow 裡沒釘摘要的映像："; echo "$unpinned"; bad=1; fi
+while read -r digest; do
+  n=$((n + 1))
+  grep -qF "$digest" "$REF" || { echo "references.md 沒登記映像摘要 $digest"; bad=1; }
+done < <(cat "$DOCKERFILE" "${deploy_wfs[@]}" 2>/dev/null | grep -oE 'sha256:[0-9a-f]{64}' | sort -u)
 
 ((bad)) && exit 1
 echo "版本一致：檢查 $n 項"

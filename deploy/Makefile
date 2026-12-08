@@ -1,6 +1,7 @@
 # 部署線的本機目標（驗收 E6：同一份映像可在本機一行指令啟動）。從 repo 根目錄執行：
 #   make -C deploy up               建映像並在前景跑一款（預設清單第一款，即搶記憶體；UP_GAME=<id> 換），開 http://127.0.0.1:8080
 #   make -C deploy up PODMAN=docker 沒有 podman 時用 Docker
+#   make -C deploy run IMAGE=<倉庫>:sha-<7>  不建映像，直接跑倉庫上已發佈的那一份（先登入倉庫；deploy/README.md）
 #   make -C deploy smoke-local      建映像、每款有伺服器的遊戲各起一個容器、跑 L6 冒煙（deploy/smoke/l6.sh）、停容器
 #   make -C deploy print            印出這次會收哪些遊戲、本機各用哪個埠
 PODMAN ?= podman
@@ -24,7 +25,7 @@ slot_port    = $(lastword $(subst :, ,$(1)))
 run_flags    = --name $(NAME)-$(1) -p $(BIND):$(2):8080 --memory 256m --cpus 1 \
 	--entrypoint /app/$(1)/server -e MR_WEB_DIR=/app/$(1)/web -e MR_JWT_SECRET="$$(openssl rand -hex 32)"
 
-.PHONY: help print image up start wait stop smoke smoke-local
+.PHONY: help print image up run start wait stop smoke smoke-local
 help: ## 列出目標
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{ printf "  %-12s %s\n", $$1, $$2 }'
 
@@ -37,9 +38,12 @@ image: ## 建映像：收能力宣告了 server 的遊戲，前端只建也宣�
 	  --build-arg SERVER_GAMES="$(SERVER_GAMES)" --build-arg WEB_GAMES="$(WEB_GAMES)" \
 	  -t $(IMAGE) -f $(ROOT)/Dockerfile $(ROOT)
 
-up: image ## 一行啟動：前景跑 UP_GAME，Ctrl-C 結束（容器會被移除）
+up: image ## 一行啟動：建映像後前景跑 UP_GAME，Ctrl-C 結束（容器會被移除）
+	@$(MAKE) --no-print-directory run
+
+run: ## 不建映像，前景跑 IMAGE 的 UP_GAME（例如倉庫上已發佈的 IMAGE=<倉庫>:sha-<7>；本機沒有就先拉）
 	$(if $(filter $(UP_GAME),$(SERVER_GAMES)),,$(error UP_GAME=$(UP_GAME) 沒有宣告 server（有：$(SERVER_GAMES)）))
-	$(PODMAN) run --rm $(call run_flags,$(UP_GAME),$(PORT)) $(IMAGE)
+	$(PODMAN) run --rm --pull=missing $(call run_flags,$(UP_GAME),$(PORT)) $(IMAGE)
 
 start: image ## 背景啟動每款有伺服器的遊戲（各一個容器），等到全部健康；任何一款失敗就全部停掉
 	@# 先確認沒有同名容器：失敗時的收尾會停掉全部 $(NAME)-<id>，不能停到不是這一次起的
