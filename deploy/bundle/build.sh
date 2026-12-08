@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # 產生部署包：deploy/bundle/build.sh <專案> <映像> <網域> <輸出目錄>
-#   <專案>   arcade（正式）或 arcade-next（預備），也是每個檔名的開頭（平台約定）
+#   <專案>   arcade（正式）或 arcade-next（預備），也是 quadlet/ 底下每個檔名的開頭（平台約定）
 #   <映像>   含不可覆寫的標籤或摘要，例如 <倉庫>/arcade-next:<git sha>；不收 latest
 #   <網域>   站台設定的網域
-# templates/ 底下每個檔的檔名與內容把 __PROJECT__、__IMAGE__、__DOMAIN__ 換成實際值，寫到 <輸出目錄>/<專案>/，
-# 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（檔案在壓縮檔根目錄；上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
+# templates/ 的目錄結構就是部署包的版面（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
+#   quadlet/<專案>-*.container|.volume、quadlet/<專案>.network、site.caddy、backup.sh。
+# 每個檔的路徑與內容把 __PROJECT__、__IMAGE__、__DOMAIN__ 換成實際值，寫到 <輸出目錄>/<專案>/，
+# 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
+# 打包設 COPYFILE_DISABLE=1、不存延伸屬性：macOS 的 tar 會把延伸屬性存成 ._<檔名>，平台的 tenant-deploy 看到 quadlet/ 裡的隱藏檔就整包拒收。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 die() { echo "build.sh：$*" >&2; exit 1; }
@@ -23,18 +26,23 @@ dest="$out/$project"
 # 不清除既有目錄：給一個新的輸出目錄，避免舊檔混進部署包，也不會誤刪別的東西。
 [[ ! -e "$dest" && ! -e "$out/bundle.tar.gz" ]] || die "$dest 或 $out/bundle.tar.gz 已存在，請給新的輸出目錄"
 mkdir -p "$dest" || die "建不了 $dest"
-shopt -s nullglob
-for src in "$here"/templates/*; do
-  name=${src##*/}
-  name=${name//__PROJECT__/$project}
+n=0
+while IFS= read -r -d '' src; do
+  rel=${src#"$here/templates/"}
+  rel=${rel//__PROJECT__/$project}
+  mkdir -p "$dest/$(dirname "$rel")" || die "建不了 $dest/$(dirname "$rel")"
   body=$(<"$src")
   body=${body//__PROJECT__/$project}
   body=${body//__IMAGE__/$image}
   body=${body//__DOMAIN__/$domain}
-  printf '%s\n' "$body" >"$dest/$name" || die "寫不了 $dest/$name"
-  [[ -x "$src" ]] && chmod +x "$dest/$name"
-done
+  printf '%s\n' "$body" >"$dest/$rel" || die "寫不了 $dest/$rel"
+  [[ -x "$src" ]] && chmod +x "$dest/$rel"
+  n=$((n + 1))
+done < <(find "$here/templates" -type f ! -name '.*' -print0)
 
 "$here/check.sh" "$dest" "$project" || die "部署包沒通過檢查，不打包"
-tar -C "$dest" -czf "$out/bundle.tar.gz" . || die "打包失敗"
-echo "部署包：$out/bundle.tar.gz（$(find "$dest" -type f | wc -l | tr -d ' ') 個檔，映像 $image）"
+# 只收平台認得的幾項，依字面列出：輸出目錄裡多出來的東西不會被帶進去。
+entries=()
+for e in quadlet site.caddy backup.sh hourly.sh; do [[ -e "$dest/$e" ]] && entries+=("$e"); done
+COPYFILE_DISABLE=1 tar --no-xattrs -C "$dest" -czf "$out/bundle.tar.gz" "${entries[@]}" || die "打包失敗"
+echo "部署包：$out/bundle.tar.gz（$n 個檔，映像 $image）"

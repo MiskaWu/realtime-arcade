@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # __PROJECT__ 的資料庫備份：pg_dump 自訂格式（pg_restore 可還原）。由 deploy/bundle/build.sh 產生。
-# 用法：__PROJECT__-backup.sh [輸出檔]   沒給或給「-」就寫到標準輸出，交給呼叫端決定存去哪。
+# 用法：backup.sh [輸出檔]   沒給或給「-」就寫到標準輸出。平台每天以 root 執行 /srv/__PROJECT__/backup.sh、不帶參數，把標準輸出上傳成備份。
 # 寫到檔案時先寫暫存檔、完成才改名，不會留下半份備份。
 set -euo pipefail
 out=${1:--}

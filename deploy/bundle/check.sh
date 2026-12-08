@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # 部署包檢查（驗收 E2 的「每個容器有記憶體與 CPU 上限」與交接 02 的平台約定）：deploy/bundle/check.sh <部署包目錄> <專案>
 # 逐條檢查、全部列出才結束；任何一條不合就結束碼 1。build.sh 產生後會先跑這支，不合就不打包。
-#   - 每個檔名以專案名稱開頭；不寫 PublishPort；不開測試模式
+#   - 版面照平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
+#     根目錄只有 quadlet/、site.caddy、backup.sh、hourly.sh；quadlet/ 一定要有，裡面每個檔名以「<專案>-」或「<專案>.」開頭；
+#     哪裡都不能有隱藏檔（macOS 打包夾帶的 ._<檔名>）與符號連結
+#   - 不寫 PublishPort；不開測試模式
 #   - 每個容器的 [Service] 有 MemoryMax 與 CPUQuota；映像帶標籤或摘要、不用 latest
 #   - 掛 edge.network 的只能是範本單元（a/b 位子），且有 HealthCmd、Notify=healthy、NetworkAlias，
 #     StopTimeout 大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS，預設 120 秒），systemd 的 TimeoutStopSec 又大於 StopTimeout
 #   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
-#   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要用 JSON 陣列
+#   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；根目錄用暫時性轉址；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
-#   - 有可執行的 <專案>-backup.sh
+#   - 根目錄有可執行的 backup.sh（平台每天以 root 執行、不帶參數，標準輸出就是備份）
 set -uo pipefail
 (($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
 dir=$1 project=$2
@@ -62,22 +65,44 @@ proxies() {
 }
 
 shopt -s nullglob
-files=("$dir"/*)
-((${#files[@]})) || { echo "$dir 是空的"; exit 1; }
-
-for f in "${files[@]}"; do
+# 版面：平台在動任何檔案之前先驗這幾條，不合就整包拒收（tenant-deploy 第 1 步）
+[[ -d "$dir/quadlet" ]] || { echo "$dir：沒有 quadlet/（單元檔要放在這裡；平台的 tenant-deploy 會拒收）"; exit 1; }
+shopt -s dotglob
+for f in "$dir"/*; do
+  case "${f##*/}" in
+    quadlet | site.caddy | backup.sh | hourly.sh) ;;
+    *) err "${f##*/}" "部署包根目錄只能放 quadlet/、site.caddy、backup.sh、hourly.sh（平台的 tenant-deploy）；單元檔放在 quadlet/" ;;
+  esac
+done
+for f in "$dir"/quadlet/*; do
   n=${f##*/}
-  case "$n" in "$project"-* | "$project".* | "$project"@*) ;; *) err "$n" "檔名要以專案名稱「$project」開頭（平台約定）" ;; esac
+  case "$n" in "$project"-* | "$project".*) ;; *) err "quadlet/$n" "檔名要以「$project-」或「$project.」開頭（平台的 tenant-deploy）" ;; esac
+done
+shopt -u dotglob
+while IFS= read -r f; do
+  err "${f#"$dir/"}" "不能有隱藏檔：平台的 tenant-deploy 整包拒收（macOS 打包要設 COPYFILE_DISABLE=1，否則夾帶 ._<檔名>）"
+done < <(find "$dir" -mindepth 1 -name '.*')
+while IFS= read -r f; do err "${f#"$dir/"}" "不能有符號連結（平台的 tenant-deploy）"; done < <(find "$dir" -type l)
+
+mapfile -t files < <(find "$dir" -type f | sort)
+((${#files[@]})) || { echo "$dir 是空的"; exit 1; }
+for f in "${files[@]}"; do
+  n=${f#"$dir/"}
   grep -qE '^[[:space:]]*PublishPort[[:space:]]*=' "$f" && err "$n" "不寫 PublishPort：對外只經 edge-caddy（平台約定）"
   grep -qE '^[^#]*MR_TEST_MODE' "$f" && err "$n" "不得開測試模式（MR_TEST_MODE）：正式密鑰由 podman secret 提供"
 done
 
 aliases=() # 對外範本單元的別名，%i 換成 a、b
 games=()   # 對外範本單元對應的遊戲（<專案>-<遊戲>@.container），站台設定要把它掛在 /<遊戲>/
-for f in "$dir"/*.container; do
+for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   [[ -n "$(vals "$f" Service MemoryMax)" ]] || err "$n" "[Service] 要設 MemoryMax（每個容器有記憶體上限，驗收 E2）"
   [[ -n "$(vals "$f" Service CPUQuota)" ]] || err "$n" "[Service] 要設 CPUQuota（每個容器有 CPU 上限，驗收 E2）"
+  # 平台把 Parameter Store 的 /<專案>/<名稱> 同步成 podman secret <專案>_<名稱>，名稱只收英數與底線（tenant-deploy 第 2 步）
+  while IFS= read -r s; do
+    [[ "${s%%,*}" =~ ^"$project"_[A-Za-z0-9_]+$ ]] ||
+      err "$n" "Secret=${s%%,*}：平台建的 podman secret 叫 ${project}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$project/<名稱>）"
+  done < <(vals "$f" Container Secret)
 
   img=$(vals "$f" Container Image | tail -n 1)
   last=${img##*/}
@@ -90,8 +115,10 @@ for f in "$dir"/*.container; do
   fi
 
   hc=$(vals "$f" Container HealthCmd | tail -n 1)
-  if [[ "$(vals "$f" Container Entrypoint | tail -n 1)" == /app/* && -n "$hc" && "$hc" != \[* ]]; then
-    err "$n" "本專案映像沒有 shell，HealthCmd 要用 JSON 陣列（exec 形式），目前是：$hc"
+  # podman 5.7 的 --health-cmd：只有「CMD <程式> [參數…]」會直接執行；一個元素的 JSON 陣列、不帶 CMD 的字串都交給 /bin/sh -c，
+  # 「["CMD",…]」整串被當成一個指令（主機模擬器實測，docs/references.md「podman」）。
+  if [[ "$(vals "$f" Container Entrypoint | tail -n 1)" == /app/* && -n "$hc" && ! "$hc" =~ ^CMD\ /app/ ]]; then
+    err "$n" "本專案映像沒有 shell，HealthCmd 要寫成「CMD /app/…」（podman 只有這個寫法直接執行；一般字串與一個元素的 JSON 陣列交給 /bin/sh，「[\"CMD\",…]」整串當成一個指令），目前是：$hc"
   fi
 
   if grep -qx 'edge.network' < <(vals "$f" Container Network); then
@@ -123,12 +150,13 @@ for f in "$dir"/*.container; do
   fi
 done
 
-for f in "$dir"/*.network; do
+for f in "$dir"/quadlet/*.network; do
   [[ "$(vals "$f" Network Internal | tail -n 1)" == true ]] || err "${f##*/}" "專案自己的網路要 Internal=true（資料庫只在內部網路）"
 done
 
-caddy=("$dir"/*.caddy)
-((${#caddy[@]})) || err "$dir" "沒有站台設定（$project-site.caddy）"
+caddy=()
+[[ -f "$dir/site.caddy" ]] && caddy=("$dir/site.caddy")
+((${#caddy[@]})) || err "$dir" "沒有站台設定 site.caddy（根目錄）"
 for c in "${caddy[@]}"; do
   n=${c##*/}
   body=$(grep -v '^[[:space:]]*#' "$c")
@@ -203,7 +231,7 @@ for c in "${caddy[@]}"; do
   done < <(sed -n 's/^[^#]*reverse_proxy[[:space:]]//p' "$c" | tr ' ' '\n' | grep -E '^[a-z0-9.-]+:[0-9]+$' | sort -u)
 done
 
-[[ -x "$dir/$project-backup.sh" ]] || err "$dir" "沒有可執行的 $project-backup.sh（平台約定的 backup.sh：輸出資料庫備份）"
+[[ -x "$dir/backup.sh" ]] || err "$dir" "根目錄沒有可執行的 backup.sh（平台每天執行它、把標準輸出存成資料庫備份）"
 
 if ((bad)); then
   echo "部署包檢查：有不合的項目（$dir）"

@@ -12,7 +12,7 @@ NetworkAlias=__PROJECT__-db
 Volume=__PROJECT__-db.volume:/var/lib/postgresql
 Environment=POSTGRES_USER=arcade
 Environment=POSTGRES_DB=arcade
-Secret=__PROJECT__-db-password,type=env,target=POSTGRES_PASSWORD
+Secret=__PROJECT___db_password,type=env,target=POSTGRES_PASSWORD
 HealthCmd=pg_isready -U arcade -d arcade
 HealthInterval=5s
 HealthTimeout=4s

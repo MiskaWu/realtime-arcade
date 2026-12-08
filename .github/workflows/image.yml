@@ -1,9 +1,19 @@
-# 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
-# 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug/* 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
-# 推映像與部署到預備環境（main）要等 aws-infra 建好角色，另一個 PR 補在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
-# 預備環境 arcade-next 的推映像與部署角色，信任條件綁定這個檔的路徑與 refs/heads/main（docs/handoff/02「專案部署角色」），所以預備環境的部署 job
-#   也要在這個檔裡，不能拆成可重用 workflow，也不設 environment（設了 sub 就不含 ref，扮演不了 arcade-next）。
+# 映像與預備環境（部署線 B）。預備環境（main）在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
+# PR：建映像並在乾淨的容器裡跑 L6 冒煙，amd64 與 arm64 各一（共用主機是 arm64）；部署包與部署腳本的回歸測試、Caddy 解析與站台設定的行為。
+#   驗收 E2（映像含 arm64、非 root、資源上限）、E3（/metrics、/debug/* 得 404）、E4（X-Real-IP 覆寫）、E6（同一份映像一行啟動）。
+# main 的推送（docs/handoff/02「image.yml」）：
+#   build-next  arm64 機器上原生建映像、存成產物（不拿 id-token：跑第三方套件的建置不和權杖同一個 job）
+#   push-next   扮演推映像角色，推到 arcade-next 的倉庫，輸出標籤與摘要
+#   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy-arcade-next、等結果；其他租戶健康與主機可用記憶體（E7）
+#   l6-next     對預備環境跑 L6（E3；不拿 id-token）
+# arcade-next 角色的信任條件綁這個檔：sub 為 ref:refs/heads/main、job_workflow_ref 為 image.yml@refs/heads/main（docs/handoff/02「專案部署角色」）。
+#   所以推映像與部署的 job 都要在這個檔裡，不能拆成可重用 workflow，也不掛 environment（掛了 sub 會變成 environment:…，扮演不了 arcade-next）；
+#   觸發只有 pull_request 與 push（main），不得加 workflow_call、pull_request_target、workflow_run。改檔名或拆檔要先改 aws-infra。
 #   正式環境 arcade 的角色綁的是 release.yml@refs/heads/main、environment:prod 再加 ref=refs/heads/main（docs/handoff/02），不是這個檔。
+# 重跑：對同一個 main 推送的 run 按 Re-run。標籤 sha-<7> 不可覆寫，倉庫已有、revision 又是這個 commit 就沿用（deploy/ci/push-image.sh）。
+# 角色、倉庫、儲存桶、主機、租戶網址從 repo secrets 讀（步驟標頭顯示 ***；用 vars 傳時標頭在 add-mask 之前就印出原值，
+#   D-2026-12-08-B-02、lessons L-302），區域從 repo 變數讀，都不寫進檔案（憲法第 15 條）。不用 environment secrets：掛了 environment
+#   OIDC 的 sub 會變。job 層級的 if 讀不到 secrets，所以 main 上的 job 由 repo 變數 ARCADE_NEXT_DEPLOY_ENABLED=true 打開。
 # 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
 name: image
 
@@ -26,8 +36,27 @@ on:
       - Makefile # print-games：映像與 L6 依它選遊戲
       - scripts/conformance-pending.tsv # l6.sh 讀它決定純積分聲明算待補還是要檢查
       - .github/workflows/image.yml
+  push:
+    branches: [main]
+    paths: # 與 pull_request 相同
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - games/**
+      - gen/**
+      - platform/**
+      - go.mod
+      - go.sum
+      - tools/go.mod
+      - tools/go.sum
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - Makefile
+      - scripts/conformance-pending.tsv
+      - .github/workflows/image.yml
 
-# PR 上新的推送取消舊的；之後加上 main 的推送時，main 上不取消進行中的部署（docs/handoff/02）。
+# PR 上新的推送取消舊的；main 上不取消進行中的部署（docs/handoff/02；部署文件會在主機上繼續跑，只是沒人等結果）。
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -37,6 +66,8 @@ permissions: {}
 env:
   GO_VERSION: "1.27.4" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
+  NEXT_PROJECT: arcade-next
+  NEXT_DOMAIN: arcade-next.miskawu.com
   CADDY_IMAGE: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 
 # 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
@@ -47,11 +78,13 @@ defaults:
 jobs:
   smoke:
     # 與 ci.yml 相同：擁有者設定 CI_ENABLED=true 之後才跑。
-    if: vars.CI_ENABLED == 'true'
+    if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - { runner: ubuntu-24.04, platform: linux/amd64 }
+          - { runner: ubuntu-24.04-arm, platform: linux/arm64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -74,15 +107,11 @@ jobs:
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: 建映像（本機架構；收哪些遊戲讀能力宣告，和本機同一個目標）
         run: make -C deploy print image PODMAN=docker IMAGE=localhost/realtime-arcade:ci
-      - name: 映像檢查：非 root、架構
+      - name: 映像檢查：非 root、平台、revision（驗收 E2）
         env:
-          RUNNER_LABEL: ${{ matrix.runner }}
-        run: |
-          user=$(docker image inspect --format '{{.Config.User}}' localhost/realtime-arcade:ci)
-          arch=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' localhost/realtime-arcade:ci)
-          echo "映像使用者 $user，平台 $arch"
-          [[ -n "$user" && "$user" != root && "${user%%:*}" != 0 ]] || { echo "映像以 root 執行（驗收 E2）"; exit 1; }
-          [[ "$RUNNER_LABEL" != *-arm || "$arch" == linux/arm64 ]] || { echo "arm64 機器上建出的不是 linux/arm64"; exit 1; }
+          PLATFORM: ${{ matrix.platform }}
+          SHA: ${{ github.sha }}
+        run: deploy/ci/check-image.sh localhost/realtime-arcade:ci "$PLATFORM" "$SHA"
       - name: 乾淨容器一行啟動並跑 L6（驗收 E3、E6）
         run: make -C deploy smoke-local PODMAN=docker IMAGE=localhost/realtime-arcade:ci OUT="$RUNNER_TEMP/l6"
       - name: L6 結果寫進摘要
@@ -96,9 +125,9 @@ jobs:
           retention-days: 7
 
   bundle:
-    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
+    # 部署包（deploy/bundle）與部署腳本（deploy/ci）：回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
     # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）。
-    if: vars.CI_ENABLED == 'true'
+    if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -108,6 +137,8 @@ jobs:
         with: { persist-credentials: false }
       - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
         run: deploy/bundle/check.test.sh
+      - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、部署文件的名稱與等待、部署後檢查）
+        run: deploy/ci/ci.test.sh
       - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
         env:
           SHA: ${{ github.sha }}
@@ -119,8 +150,160 @@ jobs:
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade"; do
             p=$(basename "$d")
             docker run --rm -v "$d:/bundle:ro" "$CADDY_IMAGE" \
-              caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
-            echo "$p-site.caddy：Caddy 解析與驗證通過"
+              caddy adapt --adapter caddyfile --config /bundle/site.caddy --validate >/dev/null
+            echo "$p 的 site.caddy：Caddy 解析與驗證通過"
           done
       - name: 站台設定的行為（遊戲在 /memory-rush/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
         run: deploy/bundle/site.test.sh
+
+  build-next:
+    # 在 arm64 機器上原生建 linux/arm64 映像（共用主機是 arm64），存成這個 run 的產物交給 push-next。
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 建映像（收哪些遊戲讀能力宣告；revision 標籤是這個 commit）
+        run: make -C deploy print image PODMAN=docker IMAGE=localhost/realtime-arcade:next
+      - name: 映像檢查：非 root、linux/arm64、revision（驗收 E2）
+        env:
+          SHA: ${{ github.sha }}
+        run: deploy/ci/check-image.sh localhost/realtime-arcade:next linux/arm64 "$SHA"
+      - name: 存成產物
+        run: docker save localhost/realtime-arcade:next | gzip >"$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-next
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  push-next:
+    # 推到預備環境的倉庫：標籤 sha-<7>（倉庫設定不可覆寫）。只輸出標籤與摘要：倉庫網址被遮蔽，含遮蔽值的 job 輸出會被丟掉。
+    needs: build-next
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # 只給 main 的推送上要換身分的 job（交接 02、D-2026-12-08-B-01）
+    outputs:
+      tag: ${{ steps.push.outputs.tag }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 確認部署識別碼都設了，遮蔽由它們衍生的登錄位址（公開 repo 的執行紀錄是公開的）
+        env:
+          ARCADE_NEXT_PUSH_ROLE: ${{ secrets.ARCADE_NEXT_PUSH_ROLE }}
+          ARCADE_NEXT_REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
+        run: deploy/ci/deploy-ids.sh ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_REPOSITORY
+      - name: OIDC 權杖的 sub、ref、job_workflow_ref（交接 02 驗收第 5 項：和角色的信任條件對照）
+        run: deploy/ci/oidc-claims.sh
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ARCADE_NEXT_PUSH_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-next
+          path: ${{ runner.temp }}/image
+      - name: 推映像（倉庫已有這個標籤就沿用，見檔頭「重跑」）
+        id: push
+        env:
+          REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
+          SHA: ${{ github.sha }}
+        run: deploy/ci/push-image.sh "$RUNNER_TEMP/image/image.tar.gz" "$REPOSITORY" "$SHA" >>"$GITHUB_OUTPUT"
+
+  deploy-next:
+    # 上傳部署包、執行 TenantDeploy-arcade-next（專案寫死在文件裡）、等結果；接著檢查其他租戶健康與主機可用記憶體（E7）。
+    needs: push-next
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency: # 同一時間只有一個部署在等主機
+      group: deploy-arcade-next
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # 只給 main 的推送上要換身分的 job（交接 02、D-2026-12-08-B-01）
+    env:
+      TAG: ${{ needs.push-next.outputs.tag }}
+      DIGEST: ${{ needs.push-next.outputs.digest }}
+      MEM_FLOOR_MB: "300" # 主機可用記憶體的安全線：驗收 E7 沒給數字，暫定 300 MB（2 GB 主機的 15%）
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 確認部署識別碼都設了，遮蔽由它們衍生的登錄位址與單一租戶網址（公開 repo 的執行紀錄是公開的）
+        env:
+          ARCADE_NEXT_DEPLOY_ROLE: ${{ secrets.ARCADE_NEXT_DEPLOY_ROLE }}
+          ARCADE_NEXT_REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
+          DEPLOY_BUCKET: ${{ secrets.DEPLOY_BUCKET }}
+          DEPLOY_HOST_ID: ${{ secrets.DEPLOY_HOST_ID }}
+          TENANT_HEALTH_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: deploy/ci/deploy-ids.sh ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS
+      - name: 產生部署包（映像用「標籤＋摘要」，主機拉到的一定是這次推的那一份；產生時就跑平台約定的檢查）
+        env:
+          REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
+        run: |
+          [[ "$TAG" =~ ^sha-[0-9a-f]{7}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::push-next 沒給出標籤或摘要"; exit 1; }
+          deploy/bundle/build.sh "$NEXT_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$NEXT_DOMAIN" "$RUNNER_TEMP/bundle"
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ARCADE_NEXT_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: 上傳部署包
+        env:
+          BUCKET: ${{ secrets.DEPLOY_BUCKET }}
+        run: aws s3 cp --only-show-errors "$RUNNER_TEMP/bundle/bundle.tar.gz" "s3://$BUCKET/$NEXT_PROJECT/bundle.tar.gz"
+      - name: 執行 TenantDeploy-arcade-next 並等結果
+        id: deploy
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST_ID }}
+        run: deploy/ci/tenant-deploy.sh "$NEXT_PROJECT" "$HOST" "$RUNNER_TEMP/tenant-deploy.out"
+      - name: 其他租戶健康、主機可用記憶體（驗收 E7）
+        if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
+        env:
+          TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  l6-next:
+    # 對預備環境跑 L6（E3）。每款在 /<遊戲>/ 底下（deploy/README.md「多款遊戲的網址怎麼分」）；第二款宣告 server 時，
+    # 這裡要加它的網址、站台設定加它的區塊，否則 L6 會因為少給網址失敗。
+    needs: deploy-next
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}" }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
+      - name: L6 的相依（每款各裝自己版本的 Playwright chromium；bot 由 l6.sh 先建成執行檔）
+        run: |
+          pnpm install --frozen-lockfile
+          games=$(make -s print-games CAPS="server web")
+          for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
+      - name: L6 對預備環境（驗收 E3）
+        run: L6_OUT="$RUNNER_TEMP/l6" make verify-l6 URLS="memory-rush=https://$NEXT_DOMAIN/memory-rush/"
+      - name: L6 結果寫進摘要
+        if: ${{ !cancelled() }}
+        run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: l6-arcade-next
+          path: ${{ runner.temp }}/l6/
+          retention-days: 14

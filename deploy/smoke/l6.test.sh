@@ -91,6 +91,12 @@ expect=("清單項目 memory-rush | 未通過")
 run "項目格式不對：未通過" 1 -- memory-rush
 expect=("清單項目 memory-rush=ftp://x | 未通過")
 run "網址不是 http(s)：未通過" 1 -- memory-rush=ftp://x
+expect=("清單項目 memory-rush=https://u:p@example.com | 未通過")
+run "網址帶帳號密碼：未通過" 1 -- memory-rush=https://u:p@example.com
+expect=("清單項目 memory-rush=https://a.test/memory-rush/?x=1 | 未通過")
+run "網址帶查詢字串：未通過" 1 -- "memory-rush=https://a.test/memory-rush/?x=1"
+expect=("清單項目 memory-rush=https://a.test/memory-rush/#x | 未通過")
+run "網址帶片段：未通過" 1 -- "memory-rush=https://a.test/memory-rush/#x"
 expect=("nope | 未通過 | 沒有宣告 server" "memory-rush | 未通過 | 宣告了 server，清單卻沒有它的網址")
 run "列了沒宣告 server 的遊戲：未通過" 1 -- nope=http://n.test
 expect=("memory-rush：GET /healthz | 通過" "memory-rush：bot 一局 | 通過 | 3 個 bot 打完" "memory-rush：正式版前端 | 通過" "memory-rush：純積分聲明 | 通過")

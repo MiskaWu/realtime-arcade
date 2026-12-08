@@ -1,0 +1,3 @@
+# 資料庫的資料卷。換版不會動到它；備份由部署包根目錄的 backup.sh 輸出。
+[Volume]
+VolumeName=__PROJECT__-db

@@ -444,4 +444,37 @@ flowchart LR
 - 狀態：部分強制。缺口是 commit 前不掃暫存區。建議加一個掃暫存區的目標（`gitleaks git --pre-commit --staged`）進 `verify-fast` 或 `lefthook.yml` 的 pre-commit（兩者屬協調線）；在那之前，commit 之後、推送之前補跑一次 `make check-secrets-history`。
 - 相關：L-028；憲法第 15 條
 
+### L-301　跨 repo 的部署約定只寫成我方假設，測試也只驗我方假設，部署包版面整個對不上平台
+
+- 日期：2026-12-08　發現於：審查代理（#62 第一輪，對照 aws-infra `main` 的 `infra/host/platform/tenant-deploy`）
+- 症狀：#60 合併的部署包把單元檔、站台檔、備份腳本都放在壓縮檔根目錄，站台檔叫 `<專案>-site.caddy`、備份叫 `<專案>-backup.sh`；平台的 tenant-deploy 要 `quadlet/` 子目錄與根目錄的 `site.caddy`、`backup.sh`，沒有 `quadlet/` 就整包拒收。對照時又找到三件同類：秘密名稱寫成 `<專案>-<名稱>`，平台建的是 `<專案>_<名稱>`、名稱只收英數與底線；在 macOS 打包會夾帶 `._<檔名>`（bsdtar 把延伸屬性存成 AppleDouble 項目，自己的 `tar -t` 列不出來，Ubuntu 的 GNU tar 解得出來，本機實測現行部署包有 7 個），平台擋 `quadlet/` 裡的隱藏檔；README 說 edge-caddy 的全域設定不設 `trusted_proxies`，平台實際是只信任 Cloudflare 網段、讀 `CF-Connecting-IP`。拿部署包到主機模擬器實際部署時，再抓到一件：README 假設「podman 支援 `HealthCmd=` 的 JSON 陣列」，`check.sh` 也要求 JSON 陣列，但 podman 5.7 把一個元素的陣列 `["/app/bin/healthcheck"]` 當成交給 `/bin/sh -c`，沒有 shell 的映像永遠不健康，第一次部署在等新位子健康時逾時失敗。
+- 根因：跨 repo 的約定（部署包版面、秘密命名、edge-caddy 設定）在我方只寫成 README 的「待對照平台說明的假設」，`check.sh` 與 `check.test.sh` 照這份假設寫：測試驗的是「部署包符合我方的假設」，不是「平台收得下」。平台的程式與文件早就在 aws-infra `main`，卻沒有一步去對照；列出假設清單反而成了「已經考慮過」的訊號。
+- 為什麼沒有更早被抓到：部署包只被我方自己的檢查驗過，平台那一端要等合併後第一次部署才會碰到；aws-infra 有主機模擬器，但沒有拿部署包去跑。`._` 這一項連我方的 `tar -t` 都看不到。健康檢查那一項，我方的冒煙測試用 `podman exec` 直接跑健康檢查程式，沒經過 `--health-cmd` 的解析。
+- 修正：#62（`b/deploy-pipeline-3`）：範本改成部署包的版面，`build.sh` 照目錄結構產生、打包設 `COPYFILE_DISABLE=1`；`check.sh` 加版面、隱藏檔、符號連結與秘密名稱的檢查；README 的假設清單逐條對照 tenant-deploy 與 `docs/host-platform.md`，改成附依據的「和平台的約定」；`site.test.sh` 改用平台形狀的全域設定實跑；範本改成 `HealthCmd=CMD /app/bin/healthcheck`；部署包拿到 aws-infra 的主機模擬器實際部署（第一次部署、同一包重部署、換位子、每日備份）。
+- 強制手段：`deploy/bundle/check.test.sh` 的 `layout`（解開 `build.sh` 實際打出的壓縮檔，比對根目錄與 `quadlet/` 的檔案清單、掃 `._` 項目；測試先替檔案加延伸屬性，拿掉 `COPYFILE_DISABLE=1` 就紅）與「沒有 quadlet/」「單元檔放在根目錄」「quadlet 裡有 ._ 檔」「有符號連結」「秘密名稱用連字號」各案；健康檢查寫成一般字串、一個元素的 JSON 陣列、`["CMD",…]` 三案；`deploy/bundle/check.sh` 的版面、秘密名稱與 `HealthCmd` 寫法檢查；`deploy/bundle/site.test.sh` 的 orange、gray、loose 三種全域設定。
+- 狀態：部分強制。缺口：檢查是我方照平台現在的程式另寫一份，平台改約定時不會自動跟上；平台那一端的實際行為只有手動跑的主機模擬器與第一次部署驗得到。完整做法是 CI 拿 aws-infra 釘版的 tenant-deploy 或主機模擬器驗部署包，跨兩個 repo，列在 #62 說明的後續事項。
+- 相關：L-001（依記憶寫外部事實，不查現況）；`deploy/README.md`「和平台的約定」
+
+### L-302　以為 add-mask 能遮住用 vars 傳的部署識別碼，但步驟標頭在遮蔽之前就把原值印出來
+
+- 日期：2026-12-08　發現於：審查代理（#62 第一輪）
+- 症狀：`image.yml` 與 `release.yml` 的部署 job 用 repo 變數傳角色 ARN、倉庫網址、儲存桶、主機 ID，第一步用 `::add-mask::` 遮蔽它們。但 GitHub 在每個步驟開頭印的標頭會列出 `env:` 與 `with:` 的值，遮蔽步驟自己的標頭就在遮蔽生效之前印出原值；角色 ARN 與倉庫網址含帳號編號，會進公開 repo 的執行紀錄（憲法第 15 條）。
+- 根因：把「值不寫進檔案」和「值不進紀錄」當成同一件事。repo 變數本來就是公開的設定，GitHub 不遮蔽；`add-mask` 只管它生效之後的輸出。遮蔽寫在 workflow 裡、靠每個 job 記得做，而傳值的那一刻（標頭）不在它的範圍內。
+- 為什麼沒有更早被抓到：這些 job 只在 `main` 上跑，PR 上看不到實際紀錄；`check-workflow-secrets.sh` 只看 `secrets.` 的引用，沒有規則說哪些值不能走 `vars.`。
+- 修正：#62（`b/deploy-pipeline-3`），D-2026-12-08-B-02：九個部署識別碼改成 repo secrets（標頭顯示 `***`），`AWS_REGION` 留在 vars；預備環境的開關改成 repo 變數 `ARCADE_NEXT_DEPLOY_ENABLED`（job 層級的 `if` 讀不到 secrets）。由秘密衍生、GitHub 不會自動遮蔽的值（登錄位址、單一租戶網址）由 `deploy/ci/deploy-ids.sh` 遮蔽，它同時在少了 secrets 時列出缺的名稱並失敗。
+- 強制手段：`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 或 `vars[…]` 讀允許清單裡的秘密名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的名稱；`scripts/check-workflow-secrets.test.sh` 的五案（先對舊腳本跑紅）；`deploy/ci/ci.test.sh` 的 secrets 各案（缺名稱要列出、衍生值要遮蔽、遮蔽指令以外的輸出不含值）。
+- 狀態：部分強制。缺口：名稱不像部署識別碼、又不在允許清單的新值，檢查分不出它該不該是秘密；`deploy-ids.sh` 要每個 job 自己呼叫，沒有檢查確認用到 secrets 的 job 都有這一步。
+- 相關：D-2026-12-08-B-02；憲法第 15 條；`deploy/README.md`「要先有的 repo secrets 與 repo 變數」
+
+### L-303　放寬允許清單時，長效金鑰的檢查原本靠它兜底的洞露出來：金鑰名單與名稱比對都區分大小寫
+
+- 日期：2026-12-08　發現於：審查代理（#62 第二輪 M-2，資安建議 2）
+- 症狀：L-302 的修正把九個部署識別碼加進秘密允許清單後，`run: aws configure set aws_access_key_id "${{ secrets.DEPLOY_BUCKET }}"` 通過 `check-workflow-secrets.sh`；改之前的腳本擋下它，只因為 `DEPLOY_BUCKET` 不在允許清單。同一類：`vars.arcade_next_push_role` 擋不到；B 線修的時候再找到 `${{ SECRETS.X }}` 與 `toJSON(Secrets)` 也擋不到（允許清單與不具名取用兩道檢查都只認小寫的 `secrets`）。
+- 根因：長效金鑰的名單、`secrets` 與 `vars` 的比對都區分大小寫，但 AWS CLI 的設定鍵是小寫，GitHub 的運算式也不分大小寫（字串比較有出處；context 與屬性名不分大小寫是兩份審查與 B 線的推論，沒有在 GitHub 上實跑）。小寫寫法原本靠「名稱不在允許清單」兜底，放寬允許清單時沒有回頭看其他檢查是不是靠它。
+- 為什麼沒有更早被抓到：測試案例全是大寫寫法，也沒有「借允許的名稱傳長效金鑰」的組合。
+- 修正：#62（`b/deploy-pipeline-3`）：金鑰名單與 `vars.` 規則改成不分大小寫比對；具名的 `secrets.<名稱>` 不分大小寫地抓（大小寫和允許清單不同就當成不在清單），不具名取用先轉小寫再比。
+- 強制手段：`scripts/check-workflow-secrets.test.sh` 新增五案：小寫的 `aws configure` 寫法、大小寫混寫的金鑰名、小寫的 `vars.` 名稱、大寫的 `SECRETS.` 取用、`toJSON(Secrets)`；放在改之前的腳本上 5 處失敗。檢查本身在 `scripts/check-workflow-secrets.sh`。
+- 狀態：部分強制。缺口：這是比對 workflow 文字的檢查，有寫入權限的人刻意繞開還是擋不住。已知的寫法：拆開寫法（用變數組出設定鍵）；金鑰名或整份憑證放在秘密的值裡，寫進 `$GITHUB_ENV` 或 `~/.aws/credentials`（檢查看不到秘密的值）；名單沒有的設定方式（例如 `aws configure import`、`credential_process`）；workflow 呼叫的 `.sh`（只掃 `.github/workflows/` 與 `.github/actions/` 的 YAML）。部署識別碼也還沒限定只能出現在 `image.yml`、`release.yml`（第二輪審查列為追蹤項目）。
+- 相關：L-302；憲法第 15 條
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

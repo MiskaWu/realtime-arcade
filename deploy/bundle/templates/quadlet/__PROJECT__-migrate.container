@@ -12,7 +12,7 @@ Network=__PROJECT__.network
 Entrypoint=/app/bin/goose
 Exec=-dir /app/memory-rush/migrations up
 Environment=GOOSE_DRIVER=postgres
-Secret=__PROJECT__-database-url,type=env,target=GOOSE_DBSTRING
+Secret=__PROJECT___database_url,type=env,target=GOOSE_DBSTRING
 ReadOnly=true
 NoNewPrivileges=true
 DropCapability=ALL
