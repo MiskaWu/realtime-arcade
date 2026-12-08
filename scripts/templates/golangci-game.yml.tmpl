@@ -17,6 +17,7 @@
             - hash/fnv
             - github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/@ID@/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/platform/fairness # 隨機只來自這裡的計數器式 PRF（範本規格第 4 節）
         sim-pure-test-@ID@:
           # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
           list-mode: strict
@@ -44,6 +45,7 @@
             - strconv
             - github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/@ID@/shared
+            - github.com/MiskaWu/realtime-arcade/platform/fairness
         room-no-store-@ID@:
           files:
             - "**/games/@ID@/internal/room/**/*.go"

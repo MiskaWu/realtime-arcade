@@ -68,6 +68,7 @@ linters:
             - hash/fnv
             - github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/baccarat/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/platform/fairness # 隨機只來自這裡的計數器式 PRF（範本規格第 4 節）
         sim-pure-test-baccarat:
           # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
           list-mode: strict
@@ -95,6 +96,7 @@ linters:
             - strconv
             - github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/baccarat/shared
+            - github.com/MiskaWu/realtime-arcade/platform/fairness
         room-no-store-baccarat:
           files:
             - "**/games/baccarat/internal/room/**/*.go"
@@ -169,6 +171,7 @@ linters:
             - hash/fnv
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/platform/fairness # 隨機只來自這裡的計數器式 PRF（範本規格第 4 節）
         sim-pure-test-memory-rush:
           # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
           list-mode: strict
@@ -196,6 +199,7 @@ linters:
             - strconv
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/memory-rush/shared
+            - github.com/MiskaWu/realtime-arcade/platform/fairness
         room-no-store-memory-rush:
           files:
             - "**/games/memory-rush/internal/room/**/*.go"
@@ -270,6 +274,7 @@ linters:
             - hash/fnv
             - github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/slots/shared # 只有 go:embed 的路徑檔
+            - github.com/MiskaWu/realtime-arcade/platform/fairness # 隨機只來自這裡的計數器式 PRF（範本規格第 4 節）
         sim-pure-test-slots:
           # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
           list-mode: strict
@@ -297,6 +302,7 @@ linters:
             - strconv
             - github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
             - github.com/MiskaWu/realtime-arcade/games/slots/shared
+            - github.com/MiskaWu/realtime-arcade/platform/fairness
         room-no-store-slots:
           files:
             - "**/games/slots/internal/room/**/*.go"

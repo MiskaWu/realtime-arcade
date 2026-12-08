@@ -23,7 +23,7 @@
 | 項目 | 現況 | 完成的樣子 |
 |---|---|---|
 | `scripts/check-game-conformance.sh` 完整版 | 已強制：規章存在、每條指向存在的測試、第 1–3 條有對應、待補清單格式與只能變短、待補遊戲與降級複核未補的遊戲不得上架（裁決 [D-2026-12-08-G0-01](decisions/2026-12-08-G0-01.md)） | 把 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv) 每一列換成真的檢查並刪掉該列（企劃書、設計產物、弱網路、UI 檢查、只用點數提示、統計介面、每局只結算一次、數學複核、CI 數學報告、`make golden-init`） |
-| 走訪 `games/*` | conformance 已走訪；`verify-fast`、`perf-report.sh`、`bench-report.sh` 仍寫死 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
+| 走訪 `games/*` | 已走訪（F0 PR 1）：Makefile 各層依 `CAPS_<id>` 逐款走訪，腳本吃 `GAME` 或走訪 `games/*`；`verify-fast.sh` 仍用目錄是否存在判斷要跑哪些層、`perf-report.sh`、`bench-report.sh` 單款預設 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
 | L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
 | `make new-game ID= KIND=` | 已建（F0 PR 1）；同時在待補清單登記這款遊戲缺的項目，規章佔位是 `待建`（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)） | 腳手架產生的空遊戲 L0 全綠；留著佔位卻沒有 `placeholder` 列會失敗 |
 | 規章的「待建」佔位 | 已定案（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)）：測試欄寫反引號的 `待建`，它不是參照；有佔位的遊戲，待補清單一定要有 `<id>／placeholder` 一列，沒有或多出來都失敗。規格階段的遊戲仍走 `spec-stage`（[G0-02](decisions/2026-12-08-G0-02.md)） | 「待建（待補 `<項目鍵>`）」那套設計不採用。還剩一件另案：規章測試欄禁止拿 `make verify*` 這類總目標當參照（F0-01 理由第 3 點留給審查的部分：假參照不在本機制範圍） |

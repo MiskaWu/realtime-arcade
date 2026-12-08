@@ -44,14 +44,14 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 
 | 規則名 | 套用檔案 | 內容 |
 |---|---|---|
-| `sim-pure-<id>` | `games/memory-rush/internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/...` |
+| `sim-pure-<id>` | `games/<id>/internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `github.com/MiskaWu/realtime-arcade/games/<id>/internal/sim/...`、`games/<id>/shared`（只有 `go:embed` 的路徑檔）、`platform/fairness`（隨機只來自它）。測試檔另有一組 `sim-pure-test-<id>`，再允許 `testing`、`os`、`crypto/rand`、`math`、`encoding/hex`、`path/filepath`、`strings`、`strconv` |
 | `ledger-no-market` | `games/memory-rush/internal/sim/ledger/**`、`games/memory-rush/internal/sim/combat/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market`（[game-rules.md](../games/memory-rush/docs/spec/game-rules.md) 定理 4） |
 | `botai-public-only` | `games/memory-rush/internal/botai/**` | 只允許 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view`，禁止其他 `games/memory-rush/internal/sim/*` |
-| `room-no-store-<id>` | `games/memory-rush/internal/room/**` | 禁止 `games/memory-rush/internal/store`、`games/memory-rush/internal/api` |
-| `match-no-store-<id>` | `games/memory-rush/internal/match/**` | 禁止 `games/memory-rush/internal/store`、`games/memory-rush/internal/api`（落庫經 `room` 的 Persister 介面，由 `games/memory-rush/internal/app` 接線） |
+| `room-no-store-<id>` | `games/<id>/internal/room/**` | 禁止 `games/<id>/internal/store`、`games/<id>/internal/api` |
+| `match-no-store-<id>` | `games/<id>/internal/match/**` | 禁止 `games/<id>/internal/store`、`games/<id>/internal/api`（落庫經 `room` 的 Persister 介面，由 `games/<id>/internal/app` 接線） |
 | `client-public-only` | `games/memory-rush/internal/botclient/**`、`games/memory-rush/internal/loadtest/**`、`games/memory-rush/cmd/bot/**` | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/store` 與 `games/memory-rush/internal/sim` 除 `view`、`rules`、`geom` 以外的子套件：無頭用戶端與壓測只看伺服器送出的公開資訊，跟瀏覽器一樣 |
-| `api-no-sim-<id>` | `games/memory-rush/internal/api/**` | 禁止 `games/memory-rush/internal/sim` |
-| `store-leaf-<id>` | `games/memory-rush/internal/store/**` | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/sim` |
+| `api-no-sim-<id>` | `games/<id>/internal/api/**` | 禁止 `games/<id>/internal/sim` |
+| `store-leaf-<id>` | `games/<id>/internal/store/**` | 禁止 `games/<id>/internal/room`、`games/<id>/internal/sim` |
 | `no-payment` | 全部 | 禁止 `github.com/stripe/*`（憲法第 12 條）；完整的依賴掃描在 `scripts/check-no-payment.sh` |
 | `no-legacy-ws` | 全部 | 禁止 `github.com/gorilla/websocket`（統一用 coder/websocket） |
 | `platform-no-games` | `platform/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games` 與遊戲協定產生碼 `github.com/MiskaWu/realtime-arcade/gen/go/memoryrush`（憲法第 13 條）。遊戲之間的隔離由 Go 的 `internal/` 規則與下一列保證 |
