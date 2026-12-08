@@ -99,7 +99,8 @@ export default tseslint.config(
   // L4 測試的時序寫進程式（lessons L-040）：籌碼與鏡像狀態只經 e2e/helpers.ts 的取樣函式讀；
   // 多頁同房用 joinTogether，全部就緒後才一起按開始。這兩條只擋下面寫出的語法形狀，
   // 擋不到的寫法列在 L-040 的「狀態」。一案一頁的參數化測試（for 或 forEach 裡各自 test）
-  // 也會被第二條擋下：那種情況用 eslint-disable-next-line 並寫明是單頁。
+  // 也會被第二條擋下：那種情況用 eslint-disable-next-line 並寫明是單頁。disable 關掉的是整條
+  // no-restricted-syntax（連同取樣與共用清單的各條），所以那一行只能放 joinGame 的呼叫。
   {
     files: ['e2e/**/*.spec.ts'],
     rules: {
