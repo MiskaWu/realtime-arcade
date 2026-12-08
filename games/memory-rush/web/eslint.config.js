@@ -5,6 +5,8 @@ import js from '@eslint/js';
 import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
 import tseslint from 'typescript-eslint';
 
+const noEnum = { selector: 'TSEnumDeclaration', message: '不用 enum，改用 `as const` 物件。' };
+
 export default tseslint.config(
   {
     ignores: [
@@ -41,10 +43,7 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/prefer-readonly': 'error',
       '@typescript-eslint/explicit-module-boundary-types': 'error',
-      'no-restricted-syntax': [
-        'error',
-        { selector: 'TSEnumDeclaration', message: '不用 enum，改用 `as const` 物件。' },
-      ],
+      'no-restricted-syntax': ['error', noEnum],
       'no-console': 'error',
       eqeqeq: ['error', 'always'],
       '@eslint-community/eslint-comments/require-description': ['error', { ignore: [] }],
@@ -92,6 +91,22 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
+    },
+  },
+
+  // L4 測試：籌碼與鏡像狀態只經 e2e/helpers.ts 的取樣函式讀，要比較的值來自同一瞬間（lessons L-040）
+  {
+    files: ['e2e/**/*.spec.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        noEnum,
+        {
+          selector: 'CallExpression[callee.property.name=/^(displayChips|publicState)$/]',
+          message:
+            '用 e2e/helpers.ts 的 sample()／sampleAround() 在同一瞬間讀；分兩次 evaluate 讀再比較，會跟中間新到的 Frame 賽跑（lessons L-040）。',
+        },
+      ],
     },
   },
 
