@@ -166,3 +166,15 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 - 第 11 項：**2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。
 - 第 12 項：**用 `GITHUB_TOKEN` 推的 tag 不會再觸發其他 workflow**：以記憶為準，2026-12-08 未重新查證；上架 workflow（`.github/workflows/release.yml`）依此把正式部署放在同一個 workflow 內。B 線接部署前先查證。
 - 第 13 項：**GitHub Actions 這個來源的 `integration_id` 數值**：建立規則集時把 `review-passed` 的來源限定為 GitHub Actions 要用，文件沒寫數值，建立時從既有檢查的 API 回應讀，不憑記憶填。
+
+## 7. 遊戲規則與數學
+
+只記規格引用的外部事實與出處；數值由各遊戲的規格以窮舉或計算重現。
+
+| 項目 | 事實 | 查證 | 來源 |
+|---|---|---|---|
+| 百家樂八副牌組合數與回報 | 莊勝 2,292,252,566,437,888、閒勝 2,230,518,282,592,256、和 475,627,426,473,216、總數 4,998,398,275,503,360；回報 −0.010579、−0.012351、−0.143596（和派 8 倍） | D（2026-12-08；[百家樂規格](../games/baccarat/docs/spec/game-rules.md) §7 以整數窮舉重算，逐位相同） | <https://wizardofodds.com/games/baccarat/basics/>〈Baccarat Rules for Beginners & House Edge〉的 Eight-Deck Analysis |
+| 百家樂六副、一副牌的回報 | 六副 −0.010558、−0.012374、−0.144382；一副 −0.010117、−0.012864、−0.157461 | D（2026-12-08；同上，6 位小數相同） | 同頁的 Six-Deck Analysis、One-Deck Analysis |
+| 百家樂八副牌莊家優勢（摘要） | 莊 1.06%、閒 1.24%、和（派 8 倍）14.36% | D（2026-12-08） | <https://wizardofodds.com/games/baccarat/>〈Baccarat: Rules, Odds & Strategy〉 |
+| 百家樂一局用掉 4、5、6 張的機率（八副） | 0.378868、0.303444、0.317687 | D（2026-12-08；同上，逐位相同） | <https://wizardofodds.com/games/baccarat/appendix/1/>〈The Number of Combinations of Each Possible Hand〉 |
+| punto banco 補牌表；八副牌莊家優勢（第二來源） | 莊的補牌表（莊兩張 0–7 點 × 閒第三張 0–9）；莊 1.06%、閒 1.24%、和（派 8 倍）14.4% | D（2026-12-08） | <https://en.wikipedia.org/wiki/Baccarat> 的 Tableau of drawing rules、Odds and strategy |
