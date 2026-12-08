@@ -62,8 +62,50 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 新遊戲上線前：補 `deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`），
 bot 指令吃同樣的參數，伺服器聽映像預設的 8080，再在呼叫端的清單加一項 `<id>=<網址>`。
 
+## 部署包（deploy/bundle）
+
+```bash
+deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄>   # 產生、檢查、打包成 bundle.tar.gz
+deploy/bundle/check.sh <部署包目錄> <專案>                                 # 只檢查
+deploy/bundle/check.test.sh                                                 # 檢查腳本的回歸測試
+```
+
+`templates/` 的檔名與內容把 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（檔名一律以專案名稱開頭）：
+
+| 檔 | 內容 |
+|---|---|
+| `<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network` 與專案網路，`NetworkAlias=<專案>-memory-rush-%i`；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
+| `<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
+| `<專案>-db.container`、`<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
+| `<專案>.network` | 專案的內部網路（`Internal=true`） |
+| `<專案>-site.caddy` | edge-caddy 的站台設定：擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子 |
+| `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
+
+`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP` 並擋管理路徑、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
+
+主機上要有的 podman secret（正式值放在 SSM 的 `/<專案>/` 底下，由平台建成 secret）：
+
+| secret | 內容 |
+|---|---|
+| `<專案>-jwt-secret` | 至少 32 位元組的亂數 |
+| `<專案>-db-password` | 資料庫密碼 |
+| `<專案>-database-url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
+
+### 待對照平台說明的假設
+
+這些照交接 02 的「平台約定」與 Quadlet 的慣例寫，平台說明（aws-iac-platform）的細節還沒逐條對過：
+
+1. 部署包是壓縮檔根目錄直接放單元與站台設定；`TenantDeploy` 把 `*.container`、`*.network`、`*.volume` 放進 Quadlet 目錄、`*-site.caddy` 交給 edge-caddy。
+2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
+3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`。
+4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
+
 ## 已知限制
 
-- 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包（另一個 PR）。
+- 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包。
+- 換版期間，排空中的舊位子上的玩家若重新整理頁面（不是單純斷線重連），頁面請求會把 cookie 改指到新位子，
+  之後的重連就回不到舊位子上的房間。單純斷線重連沿用原本的 cookie，回得去。
+- Quadlet 單元與站台設定沒在真的 podman 與 edge-caddy 上跑過：站台設定由 image.yml 用 Caddy 官方映像驗語法；
+  單元要等本機 podman 虛擬機恢復或平台的主機演練（aws-infra 的 `tests/host-sim/run.sh`）。
 - 伺服器的版本字串來自 Go 的 VCS 資訊，映像建置時沒有 `.git`，所以 `Welcome.server_build` 是 `dev`；版本看映像的
   `org.opencontainers.image.revision` 標籤。要讓遊戲內也看得到，需要伺服器改讀建置參數（屬 FA 線）。

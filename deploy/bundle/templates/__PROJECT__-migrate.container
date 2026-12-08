@@ -1,0 +1,25 @@
+# 資料庫遷移（goose up，冪等）：伺服器的位子啟動前跑一次。映像與伺服器同一個標籤，新版的遷移先於新版的伺服器。
+# 由 deploy/bundle/build.sh 產生；__PROJECT__、__IMAGE__ 會換成實際值。
+[Unit]
+Description=realtime-arcade 資料庫遷移（__PROJECT__）
+Requires=__PROJECT__-db.service
+After=__PROJECT__-db.service
+
+[Container]
+Image=__IMAGE__
+ContainerName=__PROJECT__-migrate
+Network=__PROJECT__.network
+Entrypoint=/app/bin/goose
+Exec=-dir /app/memory-rush/migrations up
+Environment=GOOSE_DRIVER=postgres
+Secret=__PROJECT__-database-url,type=env,target=GOOSE_DBSTRING
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+MemoryMax=128M
+CPUQuota=50%
+TimeoutStartSec=120

@@ -88,3 +88,30 @@ jobs:
           name: l6-${{ matrix.runner }}
           path: ${{ runner.temp }}/l6/
           retention-days: 7
+
+  bundle:
+    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析。
+    if: vars.CI_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
+        run: deploy/bundle/check.test.sh
+      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next"
+          deploy/bundle/build.sh arcade "localhost/realtime-arcade:$SHA" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod"
+      - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
+        run: |
+          for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade"; do
+            p=$(basename "$d")
+            docker run --rm -v "$d:/bundle:ro" docker.io/library/caddy:2 \
+              caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
+            echo "$p-site.caddy：Caddy 解析與驗證通過"
+          done
