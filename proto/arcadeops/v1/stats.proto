@@ -131,7 +131,7 @@ message EconomyRow {
   EconomyValues values = 3;
 }
 
-// 積分一律是遊戲內積分的最小單位（虛擬積分，不可兌換）。每個欄位跨時間桶、跨維度列的合併規則見 SPEC §6 的表。
+// 積分一律是遊戲內積分的最小單位（只在遊戲內使用的虛擬積分，見憲法第 12 條）。每個欄位跨時間桶、跨維度列的合併規則見 SPEC §6 的表。
 // wager_total、payout_total、settlements、event_wager_sq_sum 只算「已成立且開出結果」的押注（SPEC §6.1 母體一致）。
 message EconomyValues {
   // 押注總額，依結算紀錄。
