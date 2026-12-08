@@ -8,6 +8,14 @@ d=$work/ws && mkdir -p "$d/.github/workflows"
 w=$d/.github/workflows/ci.yml
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n      - shell: bash\n        run: true\n  b:\n    uses: ./.github/workflows/other.yml\n' >"$w"
 expect 0 "workflow shell：頂層預設 bash，步驟沒覆寫或寫 bash" "$here/check-workflow-shell.sh" "$d"
+# 解析器的替身（lessons L-024）：乾淨機器第一次跑 go tool 會在 stderr 印下載訊息，不能混進要解析的 JSON；
+# stdout 不是 JSON、解析器失敗都不能放行。
+noisy=$work/yq-noisy && printf '#!/usr/bin/env bash\necho "go: downloading github.com/mikefarah/yq/v4 v4.54.3" >&2\nexec go -C %q tool yq "$@"\n' "$here/../tools/yq" >"$noisy" && chmod +x "$noisy" || exit 1
+notjson=$work/yq-notjson && printf '#!/usr/bin/env bash\necho "這不是 JSON"\n' >"$notjson" && chmod +x "$notjson" || exit 1
+broken=$work/yq-broken && printf '#!/usr/bin/env bash\necho "解析器壞了" >&2\nexit 3\n' >"$broken" && chmod +x "$broken" || exit 1
+expect 0 "workflow shell：解析器在 stderr 印下載訊息，stdout 是正確的 JSON" env YQ="$noisy" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：解析器的輸出不是 JSON" "輸出不是 JSON" env YQ="$notjson" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：解析器失敗" "yq 結束碼 3：解析器壞了" env YQ="$broken" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n' >"$w"
 expect 1 "workflow shell：沒寫頂層預設（GitHub 會用不帶 pipefail 的 bash -e）" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: sh\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n' >"$w"
@@ -17,6 +25,6 @@ expect 1 "workflow shell：job 的 defaults 覆寫成 sh" "$here/check-workflow-
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    steps:\n      - shell: bash -e {0}\n        run: false | tee out\n' >"$w"
 expect 1 "workflow shell：步驟自己指定不帶 pipefail 的 shell" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request\n' >"$w"
-expect 1 "workflow shell：解析不了的 workflow 不放行" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：解析不了的 workflow 不放行" "yq 結束碼" "$here/check-workflow-shell.sh" "$d"
 
 finish check-workflow-shell

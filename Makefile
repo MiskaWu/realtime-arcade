@@ -47,6 +47,7 @@ setup-ci: ## CI 用：安裝依賴（不裝 git hooks）
 	$(GO) mod download
 	$(GO) mod download -modfile=tools/go.mod
 	$(GO) mod download -modfile=tools/actionlint/go.mod
+	$(GO) mod download -modfile=tools/yq/go.mod # 檢查途中不下載；下載訊息也不會混進解析（lessons L-024）
 	$(PNPM) install --frozen-lockfile
 
 dev: db-up migrate ## 本機啟動 postgres + server + web（測試模式的預設密鑰；Vite 代理保留 Host，同源檢查會過）

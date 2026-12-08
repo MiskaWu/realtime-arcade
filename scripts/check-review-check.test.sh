@@ -8,6 +8,14 @@ d=$work/rc && mkdir -p "$d/.github/workflows"
 printf 'on:\n  pull_request_target:\n    branches: [main]\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/review.yml"
 printf 'on: [pull_request]\njobs:\n  l0:\n    name: l0-static\n    permissions: { contents: read }\n    steps:\n      - name: ${{ matrix.x }}\n        run: echo review 通過與否不在這裡決定 # review-passed 只在註解\n' >"$d/.github/workflows/ci.yml"
 expect 0 "審查檢查：只有 review.yml 產生 review-passed" "$here/check-review-check.sh" "$d"
+# 解析器的替身（lessons L-024）：乾淨機器第一次跑 go tool 會在 stderr 印下載訊息，不能混進要解析的 JSON；
+# stdout 不是 JSON、解析器失敗都不能放行。
+noisy=$work/yq-noisy && printf '#!/usr/bin/env bash\necho "go: downloading github.com/mikefarah/yq/v4 v4.54.3" >&2\nexec go -C %q tool yq "$@"\n' "$here/../tools/yq" >"$noisy" && chmod +x "$noisy" || exit 1
+notjson=$work/yq-notjson && printf '#!/usr/bin/env bash\necho "這不是 JSON"\n' >"$notjson" && chmod +x "$notjson" || exit 1
+broken=$work/yq-broken && printf '#!/usr/bin/env bash\necho "解析器壞了" >&2\nexit 3\n' >"$broken" && chmod +x "$broken" || exit 1
+expect 0 "審查檢查：解析器在 stderr 印下載訊息，stdout 是正確的 JSON" env YQ="$noisy" "$here/check-review-check.sh" "$d"
+expect_out 1 "審查檢查：解析器的輸出不是 JSON" "輸出不是 JSON" env YQ="$notjson" "$here/check-review-check.sh" "$d"
+expect_out 1 "審查檢查：解析器失敗" "yq 結束碼 3：解析器壞了" env YQ="$broken" "$here/check-review-check.sh" "$d"
 printf 'on: [pull_request]\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/fake.yml"
 expect 1 "審查檢查：別的 workflow 用 review-passed 當 job" "$here/check-review-check.sh" "$d"
 printf 'on: [pull_request]\njobs:\n  a:\n    permissions: { checks: write }\n' >"$d/.github/workflows/fake.yml"
@@ -24,7 +32,7 @@ expect 1 "審查檢查：兩格縮排的 job 名稱用運算式拼字" "$here/ch
 printf 'on: [pull_request]\njobs:\n  a:\n    permissions: { "ch\\x65cks": write }\n' >"$d/.github/workflows/fake.yml"
 expect 1 "審查檢查：權限名稱用跳脫字元" "$here/check-review-check.sh" "$d"
 printf 'on: [pull_request\njobs: {}\n' >"$d/.github/workflows/fake.yml"
-expect 1 "審查檢查：解析不了的 workflow 不放行" "$here/check-review-check.sh" "$d"
+expect_out 1 "審查檢查：解析不了的 workflow 不放行" "yq 結束碼" "$here/check-review-check.sh" "$d"
 rm "$d/.github/workflows/fake.yml"
 printf 'on:\n  pull_request_target:\n  pull_request:\njobs:\n  review-passed:\n    runs-on: x\n' >"$d/.github/workflows/review.yml"
 expect 1 "審查檢查：review.yml 加上 pull_request 觸發" "$here/check-review-check.sh" "$d"

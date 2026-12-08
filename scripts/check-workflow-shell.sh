@@ -10,12 +10,11 @@ root=${1:-${CHECK_ROOT:-$here/..}}
 cd "$root" || exit 1
 shopt -s nullglob
 bad=0 n=0
-parse() { go -C "$here/../tools/yq" tool yq --yaml-fix-merge-anchor-to-spec -o=json -I=0 'explode(.)' - <"$1"; }
+# shellcheck source=scripts/lib/yq-json.sh
+source "$here/lib/yq-json.sh" || exit 1 # yq_json：解析成 JSON，stderr 不混進輸出（lessons L-024）
 for f in .github/workflows/*.yml .github/workflows/*.yaml; do
   n=$((n + 1))
-  if ! json=$(parse "$f" 2>&1) || [[ $(jq -s length <<<"$json" 2>/dev/null) != 1 ]]; then
-    echo "$f 無法解析成單一份 YAML 文件："; sed 's/^/  /' <<<"$json"; bad=1; continue
-  fi
+  if ! yq_json "$f"; then echo "$f 無法解析成單一份 YAML 文件："; sed 's/^/  /' <<<"$json_err"; bad=1; continue; fi
   hits=$(jq -r '
     (if .defaults.run.shell? == "bash" then empty else "頂層要寫 defaults: run: shell: bash（目前：\(.defaults.run.shell? // "沒寫")）" end),
     ((.jobs // {}) | to_entries[] | .key as $j | .value |

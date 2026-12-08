@@ -17,17 +17,14 @@ root=${1:-${CHECK_ROOT:-$here/..}}
 cd "$root" || exit 1
 shopt -s nullglob
 bad=0
-# 檔案從標準輸入餵進去：go -C 換了目錄，相對路徑會失效。錨點照規格合併（不加旗標時 yq 會先警告再照舊行為合併）。
-parse() { go -C "$here/../tools/yq" tool yq --yaml-fix-merge-anchor-to-spec -o=json -I=0 'explode(.)' - <"$1"; }
+# shellcheck source=scripts/lib/yq-json.sh
+source "$here/lib/yq-json.sh" || exit 1 # yq_json：解析成 JSON，stderr 不混進輸出（lessons L-024）
 strip() { sed -E 's/(^|[[:space:]])#.*$//' "$1"; } # 去掉註解再做字面比對，註解裡提到不算
 report() { echo "$1"; sed 's/^/  /' <<<"$2"; bad=1; }
 n=0
 for f in .github/workflows/*.yml .github/workflows/*.yaml; do
   n=$((n + 1))
-  # 解析失敗、或一個檔有多份文件，都當成不通過：判斷不了的檔不能放行
-  if ! json=$(parse "$f" 2>&1) || [[ $(jq -s length <<<"$json" 2>/dev/null) != 1 ]]; then
-    report "$f 無法解析成單一份 YAML 文件：" "$json"; continue
-  fi
+  if ! yq_json "$f"; then report "$f 無法解析成單一份 YAML 文件：" "$json_err"; continue; fi
   if [[ $(basename "$f") == review.yml ]]; then
     trig=$(jq -r '.on | if type == "string" then . elif type == "array" then .[] elif type == "object" then keys[] else "（沒寫）" end' <<<"$json" | sort -u)
     if [[ $trig != pull_request_target ]]; then

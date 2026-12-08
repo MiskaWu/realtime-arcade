@@ -6,6 +6,7 @@
 #
 # 提供：here（scripts/ 的絕對路徑）、work（暫存目錄，結束時刪掉）、
 #   expect <0|1> <名稱> <指令…>：0 = 要通過，1 = 要失敗；
+#   expect_out <0|1> <名稱> <輸出必須包含的字串> <指令…>：同上，另外比對輸出（擋下的原因要對）；
 #   newrepo <名稱>：在 work 底下建一個有一顆空 commit 的 repo，印出路徑；
 #   commit_all <目錄> [訊息]；finish <測試名>：有失敗就結束碼 1，否則印出案數。
 set -uo pipefail
@@ -27,6 +28,22 @@ expect() {
     echo "通過  $name"
   else
     echo "失敗  $name（預期$([[ $want == 0 ]] && echo 通過 || echo 擋下)，結束碼 $code）"
+    sed 's/^/      /' <<<"$out" | tail -n 15
+    fail=1
+  fi
+}
+
+expect_out() {
+  local want=$1 name=$2 msg=$3
+  shift 3
+  n=$((n + 1))
+  local out code
+  out=$("$@" 2>&1)
+  code=$?
+  if { [[ $want == 0 && $code == 0 ]] || [[ $want == 1 && $code != 0 ]]; } && [[ $out == *"$msg"* ]]; then
+    echo "通過  $name"
+  else
+    echo "失敗  $name（預期$([[ $want == 0 ]] && echo 通過 || echo 擋下)且輸出含「$msg」，結束碼 $code）"
     sed 's/^/      /' <<<"$out" | tail -n 15
     fail=1
   fi
