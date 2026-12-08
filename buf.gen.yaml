@@ -1,6 +1,7 @@
 # buf v2 產生設定（Go 部分，全部協定）。版本與來源見 docs/references.md §3。
 # TypeScript 與 Python 依遊戲分別輸出：games/<id>/buf.gen.yaml 各自指定輸入的協定目錄與輸出目錄；
-# make proto 會逐款執行（新增遊戲由 make new-game 產生該檔，不必改這裡）。
+# make proto 會逐款執行（只對 game.mk 宣告了 buf 的遊戲）。new-game 不產生該檔：遊戲長出前端或 bot 時自己加，
+# 並照抄下面的 managed 區塊（少了它產生檔就和提交的不同，lessons L-028；scripts/ci-parity.test.sh 釘住）。
 version: v2
 clean: true
 managed:

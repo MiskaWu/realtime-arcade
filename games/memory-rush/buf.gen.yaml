@@ -2,6 +2,13 @@
 # 版本與來源見 docs/references.md §3。
 version: v2
 clean: true
+# 受管模式要和根目錄的 buf.gen.yaml 一樣：少了它，描述子裡的 java_package、objc_class_prefix、csharp_namespace 等選項就不見，
+# 產生檔和提交的不同（lessons L-028）。
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/MiskaWu/realtime-arcade/gen/go
 inputs:
   - directory: proto
     paths:
