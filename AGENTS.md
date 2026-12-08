@@ -7,7 +7,7 @@
 
 ## 指令
 
-遊戲相關目標預設 `GAME=memory-rush`。
+`GAME` 的語意：逐款的驗證層（L1、L2、L4）只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告了對應能力的遊戲。不設 `GAME` 時，逐款的層走訪所有宣告了該能力的遊戲，單款遊戲的目標（`dev`、`bots`…）用 memory-rush；`GAME=<id>` 兩者都只對那一款；`GAME=` 空值直接報錯。`verify-l3`、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，用 `PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。
 
 ```bash
 make help            # 列出所有目標
@@ -22,6 +22,8 @@ make verify-l3       # 進程內整合
 make verify-l4       # Playwright
 make verify          # L0–L4
 make dev             # 本機啟動 postgres + server + web
+make new-game ID=<id> KIND=<realtime|request|table>  # 產生空遊戲骨架，並在待補清單登記缺的項目
+make golden-init GAME=<id>  # 新遊戲第一次建立黃金重播（已有黃金檔就拒絕；覆寫要用 golden-update）
 ```
 
 單一測試：`go test ./games/memory-rush/internal/sim/... -run TestName -count=1`；`pnpm -C games/memory-rush/web exec vitest run path/to/file.test.ts`。
@@ -60,6 +62,7 @@ docs/                         全 repo 共用的文件；adr/ 架構決策、dec
 - `platform/` 放 ADR-0003 列出的模組；新遊戲必須使用它們，不得複製。
 - 不得跨遊戲 import；`platform/` 不得依賴任何遊戲（憲法第 13 條）。
 - 新增一款遊戲 = `make new-game`（F0 線建立）產生骨架 + `games/<id>/RULES.md` 規章 + 企劃書 + 設計產物 + 通過 `scripts/check-game-conformance.sh`。
+  `make new-game` 還不會處理、要手動改的地方：該遊戲的 `buf.gen.yaml`（照抄根目錄的 `managed` 區塊，ci-parity 測試會擋）、`make setup`、`.github/workflows/ci.yml` 裡寫死 memory-rush 的路徑、lefthook 的根設定、vite dev 的後端埠 8080。
 - 只有規格、還沒有程式的遊戲，在 `scripts/conformance-pending.tsv` 登記一列 `spec-stage`：期間只查規章存在、不得上架；一出現程式碼就要刪掉這一列，完整規則生效（[D-2026-12-08-G0-02](docs/decisions/2026-12-08-G0-02.md)）。
 
 ## 設計取向

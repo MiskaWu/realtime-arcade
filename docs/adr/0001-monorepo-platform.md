@@ -21,9 +21,9 @@ repo 改用中性的名稱 realtime-arcade，之後的遊戲直接放進來、�
 2. **單一 Go module**（`github.com/MiskaWu/realtime-arcade`）、**單一 pnpm workspace**（根目錄，成員 `games/*/web`）、**單一 buf module**（`proto/`）。
 3. **不提前抽象**：`platform/` 不放程式、空套件、介面或 `go.work`；唯一的參數化是 Makefile 的 `GAME` 變數。遊戲專屬的腳本先寫死 memory-rush 的路徑。
 4. **依賴方向與命名**（憲法第 13 條）：
-   - `platform/` 不依賴任何遊戲與遊戲協定產生碼（depguard `platform-no-games`）。
+   - `platform/` 不依賴任何遊戲與遊戲協定產生碼（depguard `platform-no-games`，加上逐款的 `platform-no-protocol-<id>`）。
    - 遊戲之間互不依賴：遊戲的 Go 程式放在 `games/<id>/internal/`，跨遊戲 import 會被 Go 編譯器拒絕；前端每款遊戲是獨立的 pnpm 套件，相對路徑跨出套件由 dependency-cruiser `no-escape-package` 擋下。
-   - `internal/` 擋不到的兩處由 depguard `games-isolation` 擋：`games/memory-rush/shared/`（Go 端以 `go:embed` 讀路徑檔，Go 與前端共用，不放進 `internal/`）與根目錄的協定產生碼 `gen/go/memoryrush`，只准本遊戲 import。新增遊戲時照樣補一條。
+   - `internal/` 擋不到的兩處由 depguard 逐款的 `games-isolation-<id>` 擋：`games/<id>/` 底下 `internal/` 以外的套件（例如 `games/memory-rush/shared/`，Go 端以 `go:embed` 讀路徑檔，Go 與前端共用，不放進 `internal/`）與根目錄的協定產生碼 `gen/go/<協定套件>`，只准本遊戲 import。規則由 `scripts/gen-golangci.sh` 依 `games/*` 產生，新增遊戲時重新產生，不手寫（2026-12-08 F0 PR 1 起；規則表見 [static-analysis.md](../static-analysis.md) §2.2）。
    - 目錄用 kebab-case（`memory-rush`）；識別字不加分隔，維持原樣（proto 套件 `memoryrush`、Python 套件 `memoryrush_bot`、環境變數 `MR_`、指標 `mr_`）。
 5. **`memoryrush.v1` 保留，不拆**：
    - 內容多數是遊戲專屬：`TargetKind`、含 BOSS 的 `RoomPhase`、`Fire`、`Frame.prices`。

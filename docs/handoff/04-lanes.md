@@ -27,15 +27,25 @@
 
 1. 作者線：`scripts/verify-report.sh` 產生證據表，貼進 PR；填「驗收條件」欄，連到 `docs/acceptance/` 的項目。
 2. 審查 workflow 在 GitHub Actions 的全新環境啟動審查代理（以 `CLAUDE_CODE_OAUTH_TOKEN` 使用訂閱用量）。它使用基準分支上的提示與設定，只讀不改，看不到作者的對話。
-3. 審查內容依變更範圍組合：
-   - 一律：`code-reviewer`、`architecture-reviewer`（`08` 的評分表）。
-   - api、token、限流、後台、部署：加 `security-reviewer`。
-   - 數學規格、sim、帳本、結算：加 `math-reviewer`（Fable）。
-   - 有畫面：加 `design-reviewer`（`09` 的清單，附各尺寸與各狀態的截圖）。
-4. 結論貼成 PR 留言並存成產物。「必須修」為 0 時 `review-passed` 變綠。
-5. 作者線修正後重新觸發；審查 workflow 使用基準分支的版本，作者的 PR 改不到正在審它的那一份。
-6. 必要檢查全綠，GitHub 自動合併。
-7. 合併後紅隊線排入該範圍。
+3. 審查依風險派，只審重要的（擁有者 2026-12-08 同意）。派法由 `scripts/review-plan.sh` 決定，審查 workflow 與協調線派本機退路用同一份：
+   - 第一輪（不帶輪次）：
+     - 程式 PR：`code-reviewer`、`architecture-reviewer`（`08` 的評分表）分開派。
+     - 只改文件，或只改治理與檢查（`scripts/`、`Makefile`、`*.mk`、`.claude/`）：程式與架構只派一份綜合審查 `general-reviewer`，兩份清單由同一份審查做；資安、數學另照下面判斷。只改文件的規格 PR 因此是「數學（有推導時）＋一份綜合」。
+     - 加 `security-reviewer` 的：帳本、種子、token、連線限制（搶記憶體的 `sim/ledger`、`sim/prf`、`room` 的 `room.go`、`encode.go`、`conn.go`、`ids`、`store`、`db/migrations`，寫成對每款遊戲通用的樣式）、workflow 與權限、對外 API、後台、部署、依賴；信任邊界的文件（交接 02、03、`CONSTITUTION.md`）；`scripts/` 全部加（審查閘門、CI 與上架閘門、秘密與金流的檢查和它們在 `scripts/lib/` 的相依都在這裡）。CI 跑的是 PR 自己那份腳本，改壞任何一支被必要檢查或上架流程呼叫的腳本，就能讓那個 PR 自己的檢查變綠；要劃出 CI 跑不到的例外，得跟著 workflow 與測試執行器重算誰呼叫誰，所以不設例外（D-2026-12-08-Z-04）。
+     - 數學規格、sim、帳本、結算：加 `math-reviewer`（Fable）。
+     - 有畫面：加 `design-reviewer`（`09` 的清單，附各尺寸與各狀態的截圖）。
+     - 腳本只看路徑，看不出內容。只改文件、但內容是信任邊界的，路徑判斷不到的由協調線手動加資安：規格改到種子、帳本、token、連線限制或對外錯誤碼（例如 `docs/spec/protocol.md`、`netcode.md` 的威脅表），或其他文件改到部署角色、權限與秘密的規定。
+   - 第二輪起（帶輪次，清單給上一輪之後的差異）：只派一份差異複審，不全部重派。差異有數學推導的改動用 `math-reviewer`，否則用 `general-reviewer`；它核對上一輪的必須修解掉了沒有，並看**整個差異**有沒有犯下面四種錯（數學路徑和一般程式一起改時，數學複審也要看一般程式那部分）。
+   - 第二輪起另加資安的兩種情況：差異碰到上面的資安路徑；上一輪資安有必須修（第三個參數帶 `security-reviewer`，由資安核對解掉了沒有）。第二輪起第三個參數必填，上一輪沒有任何必須修寫 `-`：省略就當成「上一輪資安沒有必須修」會漏派（#36 第二輪就是這樣漏的），所以腳本直接失敗。
+   - 審查 workflow 不知道輪次，每次更新都照第一輪派；第二輪起的省量目前只在協調線派本機退路時生效。
+4. 必須修只限四種：結果算錯、資安問題、規則數值錯、文件前後矛盾。缺測試、措辭、其他建議一律不擋合併，需要時開追蹤單。審查者標成必須修、卻不屬於四種的，協調線改列追蹤單，並在 PR 留言寫明是哪一項、為什麼不屬於四種；屬於四種的，協調線不能降級。審查範本與代理定義還沒寫進這四種（`.github/review/prompt.md`、`.claude/agents/`），在那之前協調線派本機審查時把這一條附在提示裡。
+5. 第三輪還不過：交裁決代理（`12`），不再自動加輪。裁決只決定怎麼收尾：範圍、輪數上限、失敗後的退路（例如併進另一個 PR）；不能放行未解的必須修，最後一顆頭也一定要有獨立審查的「通過」（憲法第 6、10 條，驗收 A2；裁決 D-2026-12-08-Z-03）。協調線看過修改的過程，不能自己當最後一道審查。
+6. 結論貼成 PR 留言並存成產物。「必須修」為 0 時 `review-passed` 變綠。
+7. 作者線修正後重新觸發；審查 workflow 使用基準分支的版本，作者的 PR 改不到正在審它的那一份。
+8. 必要檢查全綠，GitHub 自動合併。
+9. 合併後紅隊線排入該範圍。
+
+依據（各代理完成通知的用量，實測）：#26 第四輪四份 61.8 萬 token、#38 第一輪四份 68.8 萬、#36 第一輪三份 36.0 萬。重派的份數多半在重複找同一件事：#38 唯一的數值錯被三份各自找到；#26 第四輪四份裡有兩組必須修是同一件。
 
 ## 波次與工作線
 
@@ -50,14 +60,14 @@
 | G0 治理 | 新憲法與規章範本、權限、模型與 Fable 政策、裁決流程、審查 workflow、上架 workflow 的環境審核、PR 範本、`buf breaking` 修正、金鑰與樣式掃描、Stop hook 修正、求職用語改中性。依 2026-12-07 的授權由代理完成 | `CONSTITUTION.md`、`.claude/**`、`.github/**`、`CLAUDE.md`、`AGENTS.md`、`docs/ai-workflow.md` | 合併且 `main` CI 綠；三個故意違規的示範 PR 為紅 |
 | F0 地基 | 腳本走訪 `games/*`；`game.mk`；`make new-game`；`make golden-init`；conformance；品質門檻進 lint 並量現況；弱網路測試工具查證與共用套件；UI 檢查的共用測試；`docs/acceptance/`；埠號參數化；天數指標 | `scripts/*`、`Makefile`、`.golangci.yml`、`buf.gen.yaml`、`docs/acceptance/**`、`tools/netsim/**`、`tools/uicheck/**` | `07` 的 A 節可被 CI 執行；腳手架產生的空遊戲 L0 全綠 |
 
-### 第 1 波（F0 的第一個 PR 合併後同時開工）
+### 第 1 波（現在就可以開工；F0 的第一個 PR 合併後才可合併，見原則第 8 條）
 
 | 線 | 內容 | 擁有的路徑 | 依賴 | 完成門檻 |
 |---|---|---|---|---|
 | P 平台模組 | ADR-0003；從捕魚抽出 `session`、`wsconn`、`web/net`、`fairness`、`runtime`；新做 `ledger`、`ui-kit` 骨架 | `platform/**`（`backoffice` 除外）、捕魚中被抽走的檔案 | F0 | `07` D 節；捕魚黃金重播與 L0–L4 不變 |
 | UX 設計 | 平台與各遊戲的版面、狀態稿（Design 產物）；設計符記；`ui-kit` 元件；連線面板；聲明元件 | `platform/web/ui-kit/**`、`games/*/docs/design/**`、`art/styles/**`（符記部分） | F0 | 每個畫面的每個狀態有稿；符記可被各前端引用 |
 | ART 美術 | 風格、素材、每晚圖庫。**只在擁有者本機（easel）** | `art/**`、各遊戲的素材目錄 | 擁有者核准風格 | `09` 的 U13；素材清單齊全 |
-| B 部署 | arm64 映像；部署包；`image.yml` 與部署、上架 workflow（內容寫好後請擁有者核准）；L6；大廳；`release/manifest.json` 機制 | `deploy/**`、`Dockerfile*`、`web-lobby/**` | F0；aws-infra PR | `07` E 節；預備環境 L6 全過 |
+| B 部署 | arm64 映像；部署包；`image.yml` 與部署、上架 workflow（內容寫好後請擁有者核准）；L6；大廳（延後：第一個手機可玩版本先直接進遊戲，擁有者 2026-12-08）；`release/manifest.json` 機制 | `deploy/**`、`Dockerfile*`、根目錄的 `.dockerignore`、`web-lobby/**` | F0；aws-infra PR | `07` E 節；預備環境 L6 全過 |
 | D 營運後台 | ADR-0002；`arcadeops` 介面（12/8 中午前先合入）；用戶端回報收集；唯讀後台 | `platform/backoffice/**`、`platform/opsmetrics/**`、`proto/arcadeops/**` | F0；UX 的符記 | `07` F 節 |
 | C 老虎機 | 企劃書、規格、規章、數學複核；引擎（策略：線數、路數、免費遊戲）；第一款；前端；bot | `games/slots/**`、`proto/slots/**` | F0；P 的 `ledger`、`session`、`web/net`（未就緒先用介面替身） | `07` B1–B17 |
 | H 百家樂 | 企劃書、規格、規章、數學複核；共用牌桌；前端；bot | `games/baccarat/**`、`proto/baccarat/**` | 同 C | `07` B1–B17 |

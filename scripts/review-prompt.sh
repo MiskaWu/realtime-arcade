@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 組出審查代理的提示：.github/review/prompt.md（docs/handoff/05「審查代理」的範本）＋該角色的代理定義（.claude/agents/<角色>.md，去掉 frontmatter）。
+# 組出審查代理的提示：.github/review/prompt.md（docs/handoff/05「審查代理」的範本）＋該角色的代理定義（.claude/agents/<角色>.md，去掉 frontmatter；
+#   綜合審查 general-reviewer 接上 code-reviewer 與 architecture-reviewer 兩份）。
 # 用法：review-prompt.sh <workflow|fallback> <角色> <PR 編號> [repo]
 #   workflow：審查 workflow 用（工作目錄根是基準分支，PR 的檔案在 pr-head/，結論走結構化輸出）。
 #   fallback：審查 workflow 不能用時，由全新情境的本機子代理執行（docs/handoff/11「退路」），結論第一行標「流程審查，非 workflow」。
@@ -7,7 +8,10 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 mode=${1:?用法：review-prompt.sh <workflow|fallback> <角色> <PR> [repo]} role=${2:?} pr=${3:?} repo=${4:-MiskaWu/realtime-arcade}
-[[ "$role" =~ ^[a-z-]+$ && -f .claude/agents/$role.md ]] || { echo "沒有這個審查角色：$role" >&2; exit 1; }
+# general-reviewer（綜合審查）不是獨立的代理定義：同一份審查做程式與架構兩份清單（docs/handoff/04「審查流程」）。
+[[ "$role" =~ ^[a-z-]+$ ]] || { echo "沒有這個審查角色：$role" >&2; exit 1; }
+if [[ $role == general-reviewer ]]; then parts=(code-reviewer architecture-reviewer); else parts=("$role"); fi
+for p in "${parts[@]}"; do [[ -f .claude/agents/$p.md ]] || { echo "沒有這個審查角色：$role" >&2; exit 1; }; done
 [[ "$pr" =~ ^[0-9]+$ ]] || { echo "PR 編號要是數字：$pr" >&2; exit 1; }
 case "$mode" in
   workflow)
@@ -20,6 +24,10 @@ case "$mode" in
     ;;
   *) echo "模式要是 workflow 或 fallback：$mode" >&2; exit 1 ;;
 esac
-agent=$(awk 'n >= 2 {print} /^---$/ {n++}' ".claude/agents/$role.md")
+agent=$( ((${#parts[@]} > 1)) && printf '%s\n' "這是綜合審查：下面 ${#parts[@]} 份清單都要做，但只交一份審查。格式照上面的固定格式（審查結論、必須修、建議、疑問、我檢查了什麼）；各份清單自己的「輸出」段只當作要涵蓋的內容，不另外照它的格式再交一份。"
+for p in "${parts[@]}"; do
+  ((${#parts[@]} > 1)) && printf '\n### 綜合審查的這一份清單：%s\n\n' "$p"
+  awk 'n >= 2 {print} /^---$/ {n++}' ".claude/agents/$p.md"
+done)
 MODE_NOTE=$mode_note OUTPUT_NOTE=$output_note REVIEWER=$role AGENT=$agent PR=$pr REPO=$repo \
   perl -pe 's/\{\{(MODE_NOTE|OUTPUT_NOTE|REVIEWER|AGENT|PR|REPO)\}\}/$ENV{$1}/g' .github/review/prompt.md
