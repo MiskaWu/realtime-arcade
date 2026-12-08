@@ -74,7 +74,7 @@ PR 的形狀：
 5. 新增代理定義：math-reviewer、architecture-reviewer、design-reviewer、judge（03 的 D 節；評分表與清單來自 08、09；judge 的提示來自 12）。所有代理定義的 model 與 effort 照 11 的對照表。docs/ai-workflow.md 依 11 全面改寫（舊的「開發途中不用 Fable」作廢），fable-queue.md 改成「Fable 用量見底時的待辦」。
 5b. AGENTS.md 加「自主決策」一節；建立 docs/decisions/ 與格式檢查；PR 範本加「本次裁決」欄。
 6. 審查 workflow：對以 main 為目標、來自本 repo 的 PR，在 GitHub Actions 的全新環境執行 Claude Code 的審查代理。照官方文件（code.claude.com/docs/en/github-actions）：以 claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }} 使用訂閱用量，job 需要 id-token: write；不設定 API 金鑰。只能用官方的 anthropics/claude-code-action，版本釘在 commit SHA；禁止任何第三方分支或包裝（例如號稱讓訂閱可用的 fork）。只在 PR 開啟與更新時觸發，不排程、不在留言觸發；claude_args 帶 --max-turns（預設 30）並設 job timeout-minutes。要求：使用基準分支上的提示與代理定義，不執行 PR 分支的程式；工具不含 Edit 與 Write；依變更路徑組合審查者與模型（docs/handoff/11）；結論貼成留言並存成產物；「必須修」為 0 才讓 review-passed 成功。查證用基準分支定義處理 PR 內容的觸發方式與其安全注意事項，登記 references。接不起來就照 11「審查的執行方式與憑證」的退路並明確回報。
-7. 上架 workflow 的骨架：manifest 變更合併後觸發；正式部署的 job 綁定 prod 環境（擁有者為必要審核者）；核准後打 v* tag。部署細節由 B 線補。
+7. 上架 workflow 的骨架：manifest 變更合併後觸發；正式部署的 job 綁定 prod 環境（擁有者為必要審核者）；核准、部署成功後才打 v* tag（tag 只是紀錄）。部署細節由 B 線補。
 8. .github/pull_request_template.md：含「驗收條件」「證據」「請協調線處理」「已知限制」；scripts/check-pr-evidence.sh 同步。
 9. Makefile 的 proto-check 在 CI 以 origin/main 為基準。
 10. l0-static 加全歷史金鑰掃描、樣式掃描（雲端帳號識別碼、私有網域、信箱）、workflow 長效金鑰檢查。
@@ -194,16 +194,16 @@ PR 6：天數指標：從該款第一個規格 PR 開啟到 <id>/playable tag �
 ## B 部署
 
 ```text
-先讀 docs/handoff/02 的「平台約定」段、公開的平台說明（MiskaWu/aws-iac-platform）、docs/backend.md §8、games/memory-rush/internal/api/http.go 的 clientIP、internal/config/config.go。
+先讀 docs/handoff/02 的「平台約定」段與「realtime-arcade 這邊要配合的 workflow 改動」段（角色信任條件綁哪個檔、哪個 ref、哪個環境，觸發禁止清單）、公開的平台說明（MiskaWu/aws-iac-platform）、docs/backend.md §8、games/memory-rush/internal/api/http.go 的 clientIP、internal/config/config.go。
 
-流程定義：main 每次更新自動部署到預備環境（專案 arcade-next，網域 arcade-next.miskawu.com）。正式環境（專案 arcade，網域 arcade.miskawu.com）只在上架 workflow 打出 v* tag 時部署。大廳只列 release/manifest.json 裡的遊戲；預備環境列全部並標示未上架。
+流程定義：main 每次更新自動部署到預備環境（專案 arcade-next，網域 arcade-next.miskawu.com）。正式環境（專案 arcade，網域 arcade.miskawu.com）只由 main 上的 release.yml 部署：release/manifest.json 的變更合併進 main 後觸發，deploy-prod 這個 job 在 prod 環境等擁有者核准，核准後在同一個 job 裡建映像、部署；部署成功才打 v* tag，tag 只是紀錄，不觸發任何 workflow、也不給任何角色。大廳只列 release/manifest.json 裡的遊戲；預備環境列全部並標示未上架。
 
 交付：
 1. 多階段 Dockerfile：非 root、含 linux/arm64；每款遊戲一個執行檔；前端靜態檔由伺服器提供。
 2. deploy/bundle/：照平台約定的 Quadlet 單元。對外服務用範本單元（a/b 位子），有 HealthCmd 與 Notify=healthy；每個容器設 MemoryMax 與 CPUQuota；資料庫只在專案內部網路；site.caddy 帶 X-Real-IP；backup.sh。
 3. 伺服器（透過 platform/runtime 或協調 P 線）：來源 IP 只在對端是 edge-caddy 的位址時讀 X-Real-IP（位址由設定給）；補測試。正式密鑰由 podman secret 提供，不開測試模式。
 4. 排空：SIGTERM 後先讓 /readyz 失敗，進行中的局打完；停止等待時間大於關機總期限。把「換版期間舊位子上的房間無法重連」列為已知限制。
-5. workflow（.github/ 可直接修改；PR 會加資安審查）：image.yml（OIDC 扮演 repo 變數裡的角色，建 arm64 映像並推送）；deploy-next（上傳部署包、執行 TenantDeploy、等結果、跑 L6、檢查其他租戶健康與主機可用記憶體）；release（manifest 的 PR 合併後打 tag、部署正式環境、跑 L6）。
+5. workflow（.github/ 可直接修改；PR 會加資安審查）：image.yml（OIDC 扮演 repo 變數裡的角色，建 arm64 映像並推送）；deploy-next（上傳部署包、執行 TenantDeploy、等結果、跑 L6、檢查其他租戶健康與主機可用記憶體）；release（manifest 的 PR 合併後，在 prod 環境經擁有者核准，再建映像、部署正式環境、跑 L6，部署成功才打 tag）。
 6. L6 冒煙（make verify-l6 URL=…）：/healthz、每款一局 bot、每款一局 Playwright、公網打 /metrics 與 /debug 得 404、聲明存在；每款錄 60–90 秒影片。
 7. 大廳（用 ui-kit）。
 8. 同一份映像可在本機以一行指令啟動，供外人重現。
