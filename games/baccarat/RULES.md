@@ -16,12 +16,13 @@
 
 | 條文 | 本遊戲怎麼滿足 | 測試或腳本 |
 |---|---|---|
-| 第 1 條 | 用戶端只送意圖：加入牌桌（Hello）、下注（PlaceBet：局號、`bet_id`、區、積分）、時鐘樣本（Ping）。牌、結果、派彩與是否晚到只由伺服器的牌桌與帳本判定；協定裡沒有可由用戶端宣告結果或送出時間的欄位（[table §5](docs/spec/table.md#5-下注指令的處理)、[§6](docs/spec/table.md#6-伺服器時鐘倒數與介面截止)、[§11](docs/spec/table.md#11-線上訊息抽象名稱)） | 待建（L3 惡意用戶端：偽造或過期的局號、截止後下注、非 20 的倍數、超過每區上限、超過注單編號上限、同一個注單編號改內容重送，全數被拒且積分不變，同桌其他玩家不受影響） |
+| 第 1 條 | 用戶端只送意圖：加入牌桌（Hello）、下注（PlaceBet：局號、`bet_id`、區、積分）、時鐘樣本（Ping）。牌、結果、派彩與是否晚到只由伺服器的牌桌與帳本判定；協定裡沒有可由用戶端宣告結果或送出時間的欄位（[table §5](docs/spec/table.md#5-下注指令的處理)、[§6](docs/spec/table.md#6-伺服器時鐘倒數與介面截止)、[§11](docs/spec/table.md#11-線上訊息抽象名稱)） | 待建（L3 惡意用戶端：偽造或過期的局號、截止後下注、非押注單位的倍數、超過每區上限、超過注單編號上限、同一個注單編號改內容重送，全數被拒且積分不變，同桌其他玩家不受影響） |
 | 第 2 條 | 發牌 `deal(seed)` 與結算函式是純函式，放在本遊戲的 `internal/sim`；種子由牌桌以 `crypto/rand` 產生，sim 不產生種子、不碰時鐘（[game-rules §5.2](docs/spec/game-rules.md#52-發牌函式)、[§5.3](docs/spec/game-rules.md#53-種子承諾與揭露的時點)，裁決 H-001 第 2 點） | 待建（第一個帶 sim 的 PR：depguard 的 sim 純度規則與 sim 純度腳本延伸到本遊戲；同種子同輸入同結果的測試以 -count=20 -race 執行；前後端共用的發牌與結算測試向量） |
 | 第 3 條 | 結算點上帳本守恆、玩家餘額非負、每注只結算一次、局結束後託管為 0（[game-rules §6](docs/spec/game-rules.md#6-帳本與結算) 定理 A–D）；閒、莊、和三區的理論 RTP 等於下方「數值」表宣告的精確分數（[game-rules §7](docs/spec/game-rules.md#7-理論-rtp窮舉方法與結果)） | 待建（L1：帳本不變量性質測試；經 sim 的補牌與結算函式做整數窮舉，三區逐位等於宣告值；蒙地卡羅收斂；帳本回覆重複、亂序、重送時每注只結算一次；CI 產生數學報告） |
-| 第 4 條 | 協定套件 `baccarat.v1`（`proto/baccarat/v1/`，第一個帶協定的 PR 建立），語意照 [table §11](docs/spec/table.md#11-線上訊息抽象名稱)。buf 模組是整個 `proto/`，建立後自動納入相容與產生碼漂移檢查 | `make proto-check`、`make gen-check` |
-| 第 5 條 | 改行為先改規格：本遊戲目前只有規格，數學複核通過前不寫 sim 與牌桌程式。規則數值只定義在 [game-rules](docs/spec/game-rules.md) 與 [table §3](docs/spec/table.md#3-時間與容量參數)，本規章只指向它們 | 待建（第一個帶 sim 的 PR：「動到 sim 非測試檔要同時動到測試」的檢查延伸到本遊戲；規則數值與規格一致的測試） |
-| 第 12 條 | 只有遊戲內積分：沒有儲值、購買、兌換、提領，積分不能在玩家之間轉移；下注只經帳本扣本人的積分（[game-rules §6](docs/spec/game-rules.md#6-帳本與結算)）。素材不出現真實品牌、商標或真人 | `scripts/check-no-cashout.sh`（掃各遊戲的程式與協定，本遊戲的程式出現後自動涵蓋）、`scripts/check-no-payment.sh`（Go 依賴在共用的 go.mod；前端的 package.json 要在前端第一個 PR 加進它的預設清單）；待建（L4：每個畫面的「純積分」聲明） |
+| 第 4 條 | 相容：協定套件 `baccarat.v1`（`proto/baccarat/v1/`，第一個帶協定的 PR 建立），語意照 [table §11](docs/spec/table.md#11-線上訊息抽象名稱)，同一主版本內只做向後相容的變更。buf 的輸入是整個 `proto/`，所以協定建立後，`buf lint`、`buf format` 與以 `origin/main` 為基準的 `buf breaking` 就涵蓋本遊戲 | `make proto-check` |
+| 第 4 條 | 產生碼漂移：現況（2026-12-08）只有 Go 產生碼（`gen/go`）涵蓋本遊戲；`buf.gen.yaml` 把 TS 與 Python 的輸出寫死在搶記憶體的目錄，產生碼漂移檢查也只比對預設遊戲，CI 只跑預設值。前提：產生設定改成逐款輸出、漂移檢查涵蓋每款遊戲（F0 #23）；在那之前，本遊戲的 TS 與 Python 產生碼不在漂移檢查內 | 待建（F0 #23 合併後，第一個帶協定的 PR 指向逐款的產生碼漂移檢查） |
+| 第 5 條 | 改行為先改規格：本遊戲目前只有規格，數學複核通過前不寫 sim 與牌桌程式。規則數值只定義在 [game-rules](docs/spec/game-rules.md) 與 [table §3](docs/spec/table.md#3-時間與容量參數)；本規章只摘要並指向章節，兩者不一致時以規格為準，並修正本規章 | 待建（第一個帶 sim 的 PR：「動到 sim 非測試檔要同時動到測試」的檢查延伸到本遊戲；規則數值與規格一致的測試） |
+| 第 12 條 | 只有遊戲內積分：沒有儲值、購買、兌換、提領，積分不能在玩家之間轉移；下注只經帳本扣本人的積分（[game-rules §6](docs/spec/game-rules.md#6-帳本與結算)）。素材不出現真實品牌、商標或真人 | `scripts/check-no-cashout.sh`（掃各遊戲的程式與協定，本遊戲的程式出現後自動涵蓋）、`scripts/check-no-payment.sh`（Go 依賴在共用的 go.mod；前端的 package.json 要在前端第一個 PR 加進它的預設清單）。畫面上的「純積分」聲明見下方 UI 門檻的「聲明」列 |
 | 第 13 條 | 只 import `platform/` 與自己的套件；`platform/` 與其他遊戲不 import 本遊戲 | 待建（第一個帶程式的 PR：depguard 的遊戲隔離規則補上本遊戲與它的協定產生碼；前端的 dependency-cruiser 規則涵蓋本遊戲） |
 | 第 14 條 | 本規章與[企劃書](docs/design-brief.md)已有；其餘門檻（設計產物、第 1–3 條的測試、弱網路、UI 檢查、聲明、統計介面）在規格階段由待補清單的一列 spec-stage 涵蓋，期間不得上架（[D-2026-12-08-G0-02](../../docs/decisions/2026-12-08-G0-02.md)） | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
 
