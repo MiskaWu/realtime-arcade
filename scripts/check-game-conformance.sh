@@ -22,8 +22,8 @@
 #      所以佔位一定看得見：待補清單的警告逐項印出，上架檢查（第 6 項）也擋得住。
 #  10. 逐項檢查（B1、B4；items 登記表，漏寫 have_ 函式或說明一開始就失敗）：企劃書（docs/design-brief.md 存在，沒有 `…` 開頭的
 #      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔（含點目錄）外有內容非空白的檔）、數學複核紀錄
-#      （docs/math-review/ 檔名以數字開頭的 .md，最新一份的第一個「結論：」嚴格是通過，後面只能接句讀、括號或行尾；
-#      不通過、範本原文「通過｜不通過」、「通過不了」、沒填都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
+#      （docs/math-review/ 檔名以數字開頭的 .md，最新一份要有剛好一行 `## 數學複核結論：通過`，
+#      格式見 have_math_review 上面的說明，以 .claude/agents/math-reviewer.md 的輸出為準；其他都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
 #      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
 #      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）；B1 的「規格」還沒檢查（追蹤在 docs/handoff.md 的 F0 表）。
 #  11. 使用 platform 模組（docs/handoff/08 第 3 節）：scripts/platform-modules.tsv 逐列寫模組、遊戲裡的自有實作路徑、
@@ -96,34 +96,44 @@ have_design_artifacts() {
   while IFS= read -r f; do nonblank "$f" && return 0; done < <(find "games/$1/docs/design" -type f ! -name 'README.md' -not -path '*/.*' 2>/dev/null)
   return 1
 }
-# 最新一份（只看檔名以數字開頭的 .md，排序後最後一個；前綴是日期）所有「行首」的結論行都要是「通過」。
-# 引用在別處的「前次結論：通過」不在行首，不算；「通過，但…」「不通過」「通過｜不通過」（範本原文）「通過不了」「待填」與沒填都不算。
+# 數學複核的格式以 .claude/agents/math-reviewer.md 的「輸出」為準：紀錄檔存的就是那段輸出，第一行是
+#   ## 數學複核結論：通過｜不通過
+# 機器只讀這一行，摘要行（「- 結論：」之類）不讀。最新一份（檔名以數字開頭的 .md，排序後最後一個）要同時滿足：
+#   一、程式碼區塊（``` 或 ~~~）與 HTML 註解之外，含「數學複核結論：」的行剛好一行；
+#   二、那一行整行是「#（1 到 6 個）、一個空格、數學複核結論：通過」，後面只能是空白或 tab。
+# 其他一律不算：不通過、範本原文「通過｜不通過」、「通過，但…」、粗體、前後多字、零寬字元、NBSP、全形空白、
+# 多行（含同一輪寫了兩次）、只出現在程式碼區塊或註解裡、完全沒有標題行。含「數學複核結論：」的行只要有一行不合格，整份就不算。
+# 用 LC_ALL=C 以位元組比對，結果不跟著執行環境的語系變。已知限制：「最新一份」靠檔名排序；每一輪原文存成一個檔。
 have_math_review() {
-  local f latest="" line rest n=0
+  local f latest=""
   for f in games/$1/docs/math-review/[0-9]*.md; do latest=$f; done
   [[ -n $latest ]] || return 1
-  # 只認「行首」的結論行（可有清單符號、粗體）；引用「前次結論」之類不在行首的不算。
-  # 行首結論行可以有好幾行，每一行都要合格。
-  while IFS= read -r line; do
-    n=$((n + 1))
-    line=${line#*結論}; line=${line#\*}; line=${line#\*}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
-    [[ $line == 通過* ]] || return 1
-    rest=${line#通過}
-    # 通過後面只能是：沒有、句點、「；必須修 0 項」、或一段不提「但」「必須」的括號說明
-    case $rest in
-      ""|"。"|".") ;;
-      "；必須修0項"|"；必須修0項。"|"，必須修0項"|"，必須修0項。") ;;
-      "（"*"）"|"（"*"）。"|"("*")"|"("*").") [[ $rest != *但* && $rest != *必須* ]] || return 1 ;;
-      *) return 1 ;;
-    esac
-  done < <(grep -E '^[[:space:]]*([-*+][[:space:]]+|#+[[:space:]]+)?\**結論\**[:：]' "$latest")
-  [[ $n -gt 0 ]]
+  LC_ALL=C awk '
+    BEGIN { label = "數學複核結論："; cmt = 0; fence = ""; n = 0; ok = 0 }
+    {
+      line = $0; sub(/\r$/, "", line)
+      if (cmt) { i = index(line, "-->"); if (!i) next; line = substr(line, i + 3); cmt = 0 }
+      while ((i = index(line, "<!--")) > 0) {
+        rest = substr(line, i + 4); j = index(rest, "-->")
+        if (j) line = substr(line, 1, i - 1) " " substr(rest, j + 3)
+        else { line = substr(line, 1, i - 1); cmt = 1 }
+      }
+      m = line; sub(/^ */, "", m); c = substr(m, 1, 3)
+      if (fence != "") { if (c == fence) fence = ""; next }
+      if (c == "```" || c == "~~~") { fence = c; next }
+      if (index(line, label)) {
+        n++
+        if (line ~ /^(#|##|###|####|#####|######) 數學複核結論：通過[ \t]*$/) ok++
+      }
+    }
+    END { exit !(n == 1 && ok == 1) }
+  ' "$latest"
 }
 missing_text() { # $1 項目、$2 遊戲
   case $1 in
     design-brief) echo "缺企劃書（games/$2/docs/design-brief.md 不存在，或還有以「…」開頭的佔位行，也就是還是範本）" ;;
     design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿；README.md、點檔、只有空白的檔、空目錄都不算）" ;;
-    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：要在行首寫「結論：通過」；不通過、「通過，但…」、範本原文、沒填、只在引用裡寫的都不算）" ;;
+    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：要有剛好一行「## 數學複核結論：通過」（math-reviewer 輸出的第一行）；不通過、「通過，但…」、範本原文「通過｜不通過」、沒有這一行、藏在程式碼區塊或註解裡的都不算）" ;;
   esac
 }
 # ---- 使用 platform 模組（第 11 項；docs/handoff/08 第 3 節）----
