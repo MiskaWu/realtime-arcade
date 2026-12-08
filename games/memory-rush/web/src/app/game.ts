@@ -23,6 +23,7 @@ import {
   TICK_MS,
   isPlayingPhase,
 } from '../shared/rules';
+import { FireInput } from '../state/fire-input';
 import { ClockSync, RenderDelay } from '../state/clock';
 import { HashHistory } from '../state/hash';
 import { Mirror } from '../state/mirror';
@@ -30,7 +31,6 @@ import type { MirrorState } from '../state/model';
 import { Predictor, SUSPICIOUS_TIMEOUTS } from '../state/predict';
 import { toHex } from '../state/prf';
 import { inventoryValue } from '../state/score';
-import { Trigger, TriggerSource } from '../state/trigger';
 import { verifyRound } from '../state/verify';
 import type { VerifyItem } from '../state/verify';
 import { Hud, newHudModel } from '../ui/hud';
@@ -79,7 +79,7 @@ export class Game {
   readonly delay = new RenderDelay();
   readonly hashes = new HashHistory(200);
   /** 扳機：按下就開、按住連射、冷卻中的那一下補開（art-direction §8）。 */
-  readonly trigger = new Trigger();
+  private readonly input = new FireInput();
   view: GameView | null = null;
   seat = 0;
   roomId = '';
@@ -108,8 +108,8 @@ export class Game {
   private lowEndFrames = 0;
   private lowEndDone = false;
   private inRoom = false;
-  /** 空白鍵是在對局中按下、還沒放開：這段期間的空白鍵都歸開火（含自動重複與放開）。 */
-  private spaceHeld = false;
+  /** 「請轉橫向」蓋住畫面時暫停輸入（frontend §10）。 */
+  private inputPaused = false;
   /** 扳機每幀用的開火動作；建一次，不在熱路徑建立閉包。 */
   private readonly fireAtAim = (): number => this.requestFire(this.aimAngle, this.bet, false);
   private readonly hudModel = newHudModel();
@@ -166,15 +166,19 @@ export class Game {
     const view = await GameView.create(
       stage,
       {
-        onAim: (a) => {
+        onPointerDown: (id, a) => {
+          if (!this.acceptsInput() || !this.input.pointerDown(id)) return;
           this.aimAngle = a;
+          this.pollTrigger(this.deps.clock.now()); // 按下的當下就試一次，不等下一幀
         },
-        onPress: (a) => {
-          this.aimAngle = a;
-          this.press(TriggerSource.Pointer);
+        onPointerMove: (id, hover, a) => {
+          if (this.input.aims(id, hover)) this.aimAngle = a;
         },
-        onRelease: () => {
-          this.trigger.release(TriggerSource.Pointer);
+        onPointerUp: (id, a) => {
+          if (this.input.pointerUp(id)) this.aimAngle = a;
+        },
+        onPointerCancel: (id) => {
+          this.input.pointerUp(id);
         },
       },
       { reducedMotion: this.deps.reducedMotion, resolution },
@@ -184,11 +188,12 @@ export class Game {
       this.tick(t.deltaMS);
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.releaseInput();
+      // 放開的事件可能收不到，一律放開
+      if (document.hidden) this.input.releaseAll();
       else view.onResume();
     });
     window.addEventListener('blur', () => {
-      this.releaseInput();
+      this.input.releaseAll();
     });
     window.addEventListener('keydown', (e) => {
       this.onKeyDown(e);
@@ -293,7 +298,7 @@ export class Game {
 
   private leaveRoom(): void {
     this.inRoom = false;
-    this.trigger.releaseAll();
+    this.input.releaseAll();
     if (this.conn !== null) {
       this.conn.close();
       this.conn = null;
@@ -323,6 +328,7 @@ export class Game {
           this.lobby.show();
           this.lobby.setError(detail);
           this.inRoom = false;
+          this.input.releaseAll();
         }
         return;
     }
@@ -482,37 +488,37 @@ export class Game {
     return p.clientSeq;
   }
 
-  /** 扣下扳機，並在按下的當下就試一次（不等下一幀）。 */
-  private press(src: TriggerSource): void {
-    if (!this.inRoom) return;
-    this.trigger.press(src);
-    this.pollTrigger(this.deps.clock.now());
+  private acceptsInput(): boolean {
+    return this.inRoom && !this.inputPaused;
+  }
+
+  /** 暫停或恢復輸入；暫停時按著的一律放開。 */
+  setInputPaused(paused: boolean): void {
+    this.inputPaused = paused;
+    if (paused) this.input.releaseAll();
   }
 
   /** 扳機要開就開；籌碼不夠被擋下時押注鈕抖一下，提示改押注（被擋就停，只會抖這一次）。 */
   private pollTrigger(now: number): void {
-    const r = this.trigger.poll(now, this.predictor.readyAt(), this.fireAtAim);
+    const r = this.input.poll(now, this.predictor.readyAt(), this.fireAtAim);
     if (r === -RejectReason.InsufficientChips) this.hud.shakeBets();
-  }
-
-  /** 視窗失焦、切到背景：放開的事件可能收不到，一律放開。 */
-  private releaseInput(): void {
-    this.spaceHeld = false;
-    this.trigger.releaseAll();
-    this.view?.cancelPress();
   }
 
   private onKeyDown(e: KeyboardEvent): void {
     if (e.key === ' ') {
       // 在對局中按下的空白鍵，一路按著到放開都歸開火：結算畫面在按著時出現，
       // 自動重複的 keydown 與放開的 keyup 也不會按到它有焦點的按鈕（art-direction §8）
-      if (!e.repeat) this.spaceHeld = this.inRoom && !(e.target instanceof HTMLInputElement);
-      if (!this.spaceHeld) return;
-      e.preventDefault();
-      if (!e.repeat) this.press(TriggerSource.Key);
+      if (!e.repeat) {
+        this.input.spaceUp(); // 新的一次按壓：上一次的放開可能沒收到
+        if (this.acceptsInput() && !(e.target instanceof HTMLInputElement)) {
+          this.input.spaceDown();
+          this.pollTrigger(this.deps.clock.now());
+        }
+      }
+      if (this.input.spaceHeld) e.preventDefault();
       return;
     }
-    if (e.target instanceof HTMLInputElement || !this.inRoom) return;
+    if (e.target instanceof HTMLInputElement || !this.acceptsInput()) return;
     const r = ANGLE_RANGE[this.seat] ?? [0, 0];
     // 座位 2、3 的世界旋轉 180°：畫面上的左右與角度增減方向相反
     const dir = this.seat >= 2 ? -1 : 1;
@@ -535,10 +541,9 @@ export class Game {
   }
 
   private onKeyUp(e: KeyboardEvent): void {
-    if (e.key !== ' ' || !this.spaceHeld) return;
-    this.spaceHeld = false;
+    if (e.key !== ' ' || !this.input.spaceHeld) return;
     e.preventDefault();
-    this.trigger.release(TriggerSource.Key);
+    this.input.spaceUp();
   }
 
   // ───────────── 主迴圈 ─────────────

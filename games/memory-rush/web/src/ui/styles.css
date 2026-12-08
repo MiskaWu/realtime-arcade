@@ -429,23 +429,17 @@ tr.me {
   font-size: 12px;
 }
 
-/* 直式手機：請轉橫向，並暫停輸入（frontend §10） */
+/* 直式手機：請轉橫向，並暫停輸入（frontend §10）；何時出現由 app/main.ts 決定 */
 .rotate-hint {
-  display: none;
-}
-
-@media (orientation: portrait) and (max-width: 900px) {
-  .rotate-hint {
-    display: flex;
-    position: absolute;
-    inset: 0;
-    align-items: center;
-    justify-content: center;
-    background: var(--solder-dark);
-    font-size: 24px;
-    font-weight: 700;
-    z-index: 10;
-  }
+  display: flex;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  background: var(--solder-dark);
+  font-size: 24px;
+  font-weight: 700;
+  z-index: 10;
 }
 
 @keyframes pulse {

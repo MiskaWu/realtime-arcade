@@ -88,7 +88,7 @@ export class Predictor {
     return sum;
   }
 
-  /** 本地冷卻到期的時間：在這之前預檢一定回 RATE_LIMITED（扳機用它決定何時再試）。 */
+  /** 本地冷卻到期的時間：在這之前預檢一定不會通過（扳機用它決定何時再試）。 */
   readyAt(): number {
     return this.lastLocalFireAt + FIRE_SPACING_MS;
   }

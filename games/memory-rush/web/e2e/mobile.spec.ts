@@ -80,6 +80,60 @@ test('觸控被系統取消：停火，之後點一下照樣只開一發', async
   expect(await shots(page), '點一下之後停不下來').toBe(held + 1);
 });
 
+test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({ page }) => {
+  await joinGame(page, 'e2e-hold');
+  await waitPhase(page, Phase.Playing);
+  await page.waitForTimeout(300);
+  const vp = page.viewportSize();
+  if (vp === null) throw new Error('no viewport');
+  const field = { x: vp.width / 2, y: vp.height / 3, id: 0 };
+  const other = { x: vp.width / 4, y: vp.height / 3, id: 1 };
+  const cdp = await page.context().newCDPSession(page);
+  type Point = typeof field;
+  const touch = async (type: 'touchStart' | 'touchEnd', touchPoints: Point[]): Promise<void> => {
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  };
+  /** 手指還按著，但不該再開火。 */
+  const expectStopped = async (why: string): Promise<void> => {
+    const n = await shots(page);
+    await page.waitForTimeout(1_000);
+    expect(await shots(page), why).toBe(n);
+  };
+
+  await test.step('第二指點場地：不改瞄準，放開它照樣連射', async () => {
+    await touch('touchStart', [field]);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(2);
+    const aim = await page.evaluate(() => window.__MR_TEST__?.aimAngle());
+    await touch('touchStart', [field, other]);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__MR_TEST__?.aimAngle()), '瞄準被第二指帶走').toBe(aim);
+    await touch('touchEnd', [other]);
+    const n = await shots(page);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
+  });
+  await test.step('失焦', async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expectStopped('失焦之後還在開火');
+    await touch('touchEnd', [field]);
+  });
+  await test.step('轉成直向', async () => {
+    await touch('touchStart', [field]);
+    const n = await shots(page);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
+    await page.setViewportSize({ width: vp.height, height: vp.width });
+    await expect(page.locator('.rotate-hint')).toBeVisible();
+    await expectStopped('「請轉橫向」蓋住畫面還在開火');
+    await touch('touchEnd', [field]);
+  });
+  await test.step('轉回橫向：點一下照樣開火', async () => {
+    await page.setViewportSize(vp);
+    await expect(page.locator('.rotate-hint')).toBeHidden();
+    const n = await shots(page);
+    await page.touchscreen.tap(field.x, field.y);
+    await expect.poll(() => shots(page)).toBe(n + 1);
+  });
+});
+
 test('直向手機：顯示「請轉橫向」', async ({ page }) => {
   const vp = page.viewportSize();
   if (vp === null) throw new Error('no viewport');
