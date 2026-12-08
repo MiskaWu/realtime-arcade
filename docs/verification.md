@@ -1,7 +1,7 @@
 # 驗證金字塔（L0–L6）
 
 「沒有驗證就不合併」（[CONSTITUTION.md](../CONSTITUTION.md) 第 6 條）的具體內容。每層列出工具、斷言、指令、CI job、失敗門檻。
-L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
+L0–L4 是合併門檻；L5 每夜與手動；L6 對起好的伺服器跑：映像 workflow 對剛建好的映像跑，部署後對預備環境再跑（見下方「L6」）。
 
 ## 總表
 
@@ -13,7 +13,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 | L3 | 進程內整合 | `make verify-l3` | `l3-integration` | < 5 分 | 任一失敗、race、洩漏 |
 | L4 | 瀏覽器端到端 | `make verify-l4` | `l4-e2e` | < 6 分 | 任一失敗、去同步 > 0 |
 | L5 | 壓測與 profile | `make verify-l5`、`make bench-report` | `l5-perf`（夜間／手動） | 10–30 分 | 不是合併門檻；效能變更以 benchstat 前後比較 |
-| L6 | 部署後冒煙 | `make verify-l6 URL=…` | 保留 | — | 部署後再定 |
+| L6 | 部署後冒煙 | `make verify-l6 URLS="<遊戲>=<網址> …"`、本機 `make -C deploy smoke-local` | `image` workflow 的 `smoke`（amd64、arm64 各一） | — | 任一項未通過；宣告了 `server` 的遊戲漏給網址也算 |
 
 `make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint，改到 `scripts/` 或 `Makefile` 時加腳本測試）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
@@ -166,6 +166,12 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 - 不做自動的基準比較：本機與 CI 的機器不同，數字不能直接相比。效能變更照 `/perf-run` 前後各跑一次，用 benchstat 比較。
 - 由 `perf-analyst` 代理解讀（[ai-workflow.md](ai-workflow.md)）。
 
-## L6 部署後冒煙（保留）
+## L6 部署後冒煙
 
-部署（Fly.io 東京，見 [roadmap.md](../games/memory-rush/docs/roadmap.md)「之後」）完成後才啟用：對正式網址跑 `/healthz`、一局 Python bot、一局 Playwright 單頁 + 3 bot、`/metrics` 不可從公網存取。細節屆時補。
+對已經起好的伺服器逐款跑冒煙：`make verify-l6 URLS="<遊戲>=<網址> …"`，底下是 `deploy/smoke/l6.sh`。
+清單要剛好涵蓋宣告了 `server` 能力的遊戲（`make -s print-games CAPS=server`）：漏一款、多一款沒宣告的、同一款給兩次、或一個網址都沒給，都算未通過。
+逐款檢查的項目（健康檢查、公網看不到的路徑、正式版前端、Playwright 單頁加伺服器 bot 各自配對打完一局）、判定與本機跑法見 [deploy/README.md](../deploy/README.md)「L6」，這裡不重抄。
+
+- 本機：`make -C deploy smoke-local`（建映像、每款起一個容器、跑 L6、收掉）。
+- CI：`image` workflow 在改到部署相關路徑的 PR 上，對剛建好的映像在 amd64 與 arm64 各跑一次。
+- 部署後對預備環境的網址再跑一次，由部署 workflow 接上。

@@ -1,8 +1,9 @@
 # 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
 # 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug/* 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
 # 推映像與部署到預備環境（main）要等 aws-infra 建好角色，另一個 PR 補在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
-# 預備環境 arcade-next 的推映像與部署角色，信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以預備環境的部署 job 也要在這個檔裡，
-#   不能拆成可重用 workflow。正式環境 arcade 的角色綁的是 release.yml 加 prod 環境，不是這個檔。
+# 預備環境 arcade-next 的推映像與部署角色，信任條件綁定這個檔的路徑與 refs/heads/main（docs/handoff/02「專案部署角色」），所以預備環境的部署 job
+#   也要在這個檔裡，不能拆成可重用 workflow，也不設 environment（設了 sub 就不含 ref，扮演不了 arcade-next）。
+#   正式環境 arcade 的角色綁的是 release.yml@refs/heads/main、environment:prod 再加 ref=refs/heads/main（docs/handoff/02），不是這個檔。
 # 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
 name: image
 
@@ -22,18 +23,21 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - Makefile # print-games：映像與 L6 依它選遊戲
       - scripts/conformance-pending.tsv # l6.sh 讀它決定純積分聲明算待補還是要檢查
       - .github/workflows/image.yml
 
+# PR 上新的推送取消舊的；之後加上 main 的推送時，main 上不取消進行中的部署（docs/handoff/02）。
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
 env:
   GO_VERSION: "1.27.4" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
+  CADDY_IMAGE: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 
 # 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
 defaults:
@@ -63,12 +67,13 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
       - name: L6 腳本本身的測試（替身，不連網）
         run: deploy/smoke/l6.test.sh
-      - name: 冒煙的相依（Playwright 的 chromium；bot 由 l6.sh 先建成執行檔）
-        run: pnpm install --frozen-lockfile && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
-      - name: 建映像（本機架構）
-        env:
-          REVISION: ${{ github.sha }}
-        run: docker build --label "org.opencontainers.image.revision=$REVISION" -t localhost/realtime-arcade:ci .
+      - name: 冒煙的相依（有伺服器又有前端的每款各裝自己版本的 Playwright chromium；bot 由 l6.sh 先建成執行檔）
+        run: |
+          pnpm install --frozen-lockfile
+          games=$(make -s print-games CAPS="server web") # 先存起來：make 失敗時這一步才會停
+          for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
+      - name: 建映像（本機架構；收哪些遊戲讀能力宣告，和本機同一個目標）
+        run: make -C deploy print image PODMAN=docker IMAGE=localhost/realtime-arcade:ci
       - name: 映像檢查：非 root、架構
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
@@ -89,3 +94,33 @@ jobs:
           name: l6-${{ matrix.runner }}
           path: ${{ runner.temp }}/l6/
           retention-days: 7
+
+  bundle:
+    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
+    # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）。
+    if: vars.CI_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
+        run: deploy/bundle/check.test.sh
+      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next"
+          deploy/bundle/build.sh arcade "localhost/realtime-arcade:$SHA" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod"
+      - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
+        run: |
+          for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade"; do
+            p=$(basename "$d")
+            docker run --rm -v "$d:/bundle:ro" "$CADDY_IMAGE" \
+              caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
+            echo "$p-site.caddy：Caddy 解析與驗證通過"
+          done
+      - name: 站台設定的行為（遊戲在 /memory-rush/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
+        run: deploy/bundle/site.test.sh

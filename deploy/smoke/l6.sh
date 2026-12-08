@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # L6 部署後冒煙：deploy/smoke/l6.sh <遊戲>=<網址> [<遊戲>=<網址> …]
-# 每款遊戲是自己的伺服器、有自己的網址，清單由呼叫端明確給（本機 deploy/Makefile、CI image.yml），不拿一個網址套到別款。
-# 清單是空的、項目格式不對、或那款遊戲沒有伺服器，都記未通過。
+# 要測的遊戲是能力宣告了 server 的每一款（make print-games CAPS=server，和映像同一個來源）；
+# 每款是自己的伺服器、有自己的網址，網址由呼叫端明確給（本機 deploy/Makefile、CI image.yml、make verify-l6），不拿一個網址套到別款。
+# 網址可以帶路徑前綴（對外是 https://<網域>/memory-rush/），結尾斜線可有可無：先去掉結尾斜線，curl 接 /healthz 這類路徑、
+# bot 的 --base 用去掉斜線的網址（bot 自己補斜線再解析），Playwright 開頁時補回斜線。
+# 清單是空的、項目格式不對、列了沒宣告 server 的遊戲、或宣告了的遊戲沒給網址，都記未通過。
 # 每款逐項檢查，每項各自記結果，一項紅不遮住其他項（lessons L-014）：
 #   1. /healthz、/readyz 回 200
 #   2. 公網打 /metrics、/debug/pprof/、/debug/hash 得 404（驗收 E3，解讀成 /debug/*；/debug/hash 只在測試模式存在，正式不能開）
@@ -12,7 +15,7 @@
 #   6. 純積分聲明（憲法第 12 條）：由各款的 Playwright 腳本檢查；該款在 scripts/conformance-pending.tsv
 #      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲本來就不得上架）
 # 產物目錄是 L6_OUT（預設 deploy/smoke/out），每款一個子目錄；結果表印到標準輸出，並寫到 <產物目錄>/l6-report.md。
-# 全部通過才結束碼 0。從 repo 根目錄執行；需要 curl、go、timeout、pnpm（各款前端的 node_modules 已安裝）與 Playwright 的 chromium。
+# 全部通過才結束碼 0。從 repo 根目錄執行；需要 make、curl、go、timeout、pnpm（各款前端的 node_modules 已安裝）與 Playwright 的 chromium。
 set -uo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -65,7 +68,8 @@ smoke_game() { # 遊戲 網址
 
   if [[ -f "$script" ]]; then
     pending "$id" points-only-notice && notice=1
-    if L6_NOTICE_PENDING=$notice pnpm -C "games/$id/web" exec node "$root/$script" "$url" "$game_out" >"$game_out/playwright.log" 2>&1; then
+    # 頁面網址要以 / 結尾（protocol.md §4「網址的基準」）：直接開補上斜線的網址，不靠站台設定的 308 轉址
+    if L6_NOTICE_PENDING=$notice pnpm -C "games/$id/web" exec node "$root/$script" "$url/" "$game_out" >"$game_out/playwright.log" 2>&1; then
       record "$id：Playwright 手機一局" 通過 "影片與截圖在 $game_out"
     else
       record "$id：Playwright 手機一局" 未通過 "見 $game_out/playwright.log：$(tail -n 1 "$game_out/playwright.log")"
@@ -99,20 +103,35 @@ smoke_game() { # 遊戲 網址
   fi
 }
 
+# 要測哪些遊戲由能力宣告決定（和映像收哪些遊戲同一個來源）；清單只負責給每款的網址。
+# 從 make 呼叫時（verify-l6、deploy/Makefile）不讓 GAME 與命令列變數把宣告縮小。
+if ! declared=$(env -u GAME -u MAKEFLAGS make -s --no-print-directory -C "$root" print-games CAPS=server 2>"$out/print-games.err") ||
+  [[ -z "$declared" ]]; then
+  record "能力宣告" 未通過 "make print-games CAPS=server 沒有給出遊戲：$(head -n 1 "$out/print-games.err")"
+fi
+declared=" $declared "
+
 if (($# == 0)); then
   record "遊戲清單" 未通過 "沒有給任何「遊戲=網址」"
 fi
+given=" "
 for pair in "$@"; do
   id=${pair%%=*}
   url=${pair#*=}
   url=${url%/}
   if [[ "$pair" != *=* || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$url" =~ ^https?://[^[:space:]]+$ ]]; then
     record "清單項目 $pair" 未通過 "要寫成 <遊戲>=<http(s) 網址>"
-  elif [[ ! -f "games/$id/cmd/server/main.go" ]]; then
-    record "$id" 未通過 "沒有 games/$id/cmd/server"
+  elif [[ "$declared" != *" $id "* ]]; then
+    record "$id" 未通過 "沒有宣告 server（games/$id/game.mk 的 CAPS_$id），不是可部署的遊戲"
+  elif [[ "$given" == *" $id "* ]]; then
+    record "$id" 未通過 "清單裡出現兩次"
   else
+    given+="$id "
     smoke_game "$id" "$url"
   fi
+done
+for id in $declared; do
+  [[ "$given" == *" $id "* ]] || record "$id" 未通過 "宣告了 server，清單卻沒有它的網址"
 done
 
 {

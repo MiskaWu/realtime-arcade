@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# 部署包檢查（驗收 E2 的「每個容器有記憶體與 CPU 上限」與交接 02 的平台約定）：deploy/bundle/check.sh <部署包目錄> <專案>
+# 逐條檢查、全部列出才結束；任何一條不合就結束碼 1。build.sh 產生後會先跑這支，不合就不打包。
+#   - 每個檔名以專案名稱開頭；不寫 PublishPort；不開測試模式
+#   - 每個容器的 [Service] 有 MemoryMax 與 CPUQuota；映像帶標籤或摘要、不用 latest
+#   - 掛 edge.network 的只能是範本單元（a/b 位子），且有 HealthCmd、Notify=healthy、NetworkAlias，
+#     StopTimeout 大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS，預設 120 秒），systemd 的 TimeoutStopSec 又大於 StopTimeout
+#   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
+#   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要用 JSON 陣列
+#   - 專案自己的網路 Internal=true（資料庫只在內部網路）
+#   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
+#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；根目錄用暫時性轉址；
+#     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
+#   - 有可執行的 <專案>-backup.sh
+set -uo pipefail
+(($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
+dir=$1 project=$2
+# 平台的 edge 單元把 edge-caddy 固定在這個位址（edge.network 的動態分配只用 .128/25），平台約定也只信任它
+EDGE_CADDY_IP=172.30.0.2
+[[ -d "$dir" ]] || { echo "$dir 不是目錄"; exit 2; }
+bad=0
+err() { echo "$1：$2"; bad=1; }
+
+# vals <檔> <段> <鍵>：印出該段裡這個鍵的每個值（一行一個）；同名的段出現多次都算。
+vals() {
+  awk -v sec="[$2]" -v key="$3" '
+    /^[[:space:]]*[#;]/ { next }
+    /^\[.*\]$/ { cur = $0; next }
+    cur == sec { i = index($0, "="); if (i > 0 && substr($0, 1, i - 1) == key) print substr($0, i + 1) }
+  ' "$1"
+}
+
+# proxies <站台設定>：每個 reverse_proxy（區塊或一行寫法）印一行「<前綴> <段> <health_uri> <X-Real-IP 的設定>」。
+# 前綴取自外層的 handle_path（沒有就是 -）；段是 ws（handle /v1/ws）、rest（不帶比對條件的 handle）或 other。
+# X-Real-IP 的設定：區塊裡每一行動到它的 header_up（含 +、- 前綴）寫成「<小寫名稱>=<其餘參數以 _ 相連>」，多行以 , 相連，沒有就是 -；
+# 恰好一行 header_up X-Real-IP {client_ip} 時是 x-real-ip={client_ip}。
+# 註解先拿掉；大括號逐行計數（{client_ip} 這類佔位在同一行開合，不影響層數）。
+proxies() {
+  awk '
+    { sub(/#.*/, ""); line = $0; opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line) }
+    $1 == "handle_path" && opens > closes { pfx = $2; pdepth = depth + 1 }
+    $1 == "handle" && opens > closes { seg = ($2 == "/v1/ws") ? "ws" : (($2 == "{") ? "rest" : "other"); sdepth = depth + 1 }
+    $1 == "reverse_proxy" { n++; rp[n] = pfx; rs[n] = seg; if (opens > closes) { rdepth = depth + 1; inrp = 1 } }
+    inrp && $1 == "health_uri" { hu[n] = $2 }
+    inrp && $1 == "header_up" {
+      name = tolower($2); bare = name; sub(/^[+-]/, "", bare)
+      if (bare == "x-real-ip") {
+        v = name "="
+        for (k = 3; k <= NF; k++) v = v (k > 3 ? "_" : "") $k
+        xr[n] = (xr[n] == "" ? v : xr[n] "," v)
+      }
+    }
+    { depth += opens - closes }
+    inrp && depth < rdepth { inrp = 0 }
+    seg != "" && depth < sdepth { seg = "" }
+    pfx != "" && depth < pdepth { pfx = "" }
+    END {
+      for (i = 1; i <= n; i++)
+        printf "%s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] == "" ? "-" : xr[i])
+    }
+  ' "$1"
+}
+
+shopt -s nullglob
+files=("$dir"/*)
+((${#files[@]})) || { echo "$dir 是空的"; exit 1; }
+
+for f in "${files[@]}"; do
+  n=${f##*/}
+  case "$n" in "$project"-* | "$project".* | "$project"@*) ;; *) err "$n" "檔名要以專案名稱「$project」開頭（平台約定）" ;; esac
+  grep -qE '^[[:space:]]*PublishPort[[:space:]]*=' "$f" && err "$n" "不寫 PublishPort：對外只經 edge-caddy（平台約定）"
+  grep -qE '^[^#]*MR_TEST_MODE' "$f" && err "$n" "不得開測試模式（MR_TEST_MODE）：正式密鑰由 podman secret 提供"
+done
+
+aliases=() # 對外範本單元的別名，%i 換成 a、b
+games=()   # 對外範本單元對應的遊戲（<專案>-<遊戲>@.container），站台設定要把它掛在 /<遊戲>/
+for f in "$dir"/*.container; do
+  n=${f##*/}
+  [[ -n "$(vals "$f" Service MemoryMax)" ]] || err "$n" "[Service] 要設 MemoryMax（每個容器有記憶體上限，驗收 E2）"
+  [[ -n "$(vals "$f" Service CPUQuota)" ]] || err "$n" "[Service] 要設 CPUQuota（每個容器有 CPU 上限，驗收 E2）"
+
+  img=$(vals "$f" Container Image | tail -n 1)
+  last=${img##*/}
+  if [[ -z "$img" ]]; then
+    err "$n" "沒有 Image"
+  elif [[ "$last" != *:* && "$img" != *@sha256:* ]]; then
+    err "$n" "映像要帶標籤或摘要（不可覆寫）：$img"
+  elif [[ "$last" == *:latest || "$last" == *:latest@* ]]; then
+    err "$n" "映像不用 latest（標籤不可覆寫）：$img"
+  fi
+
+  hc=$(vals "$f" Container HealthCmd | tail -n 1)
+  if [[ "$(vals "$f" Container Entrypoint | tail -n 1)" == /app/* && -n "$hc" && "$hc" != \[* ]]; then
+    err "$n" "本專案映像沒有 shell，HealthCmd 要用 JSON 陣列（exec 形式），目前是：$hc"
+  fi
+
+  if grep -qx 'edge.network' < <(vals "$f" Container Network); then
+    if [[ "$n" == *@.container ]]; then
+      g=${n#"$project"-}
+      games+=("${g%@.container}")
+    else
+      err "$n" "掛 edge.network 的對外服務要用範本單元（<名稱>@.container，a/b 位子）；資料庫等內部服務不得掛"
+    fi
+    [[ -n "$hc" ]] || err "$n" "對外服務要有 HealthCmd"
+    [[ "$(vals "$f" Container Notify | tail -n 1)" == healthy ]] || err "$n" "對外服務要設 Notify=healthy（健康了才算啟動完成，平台才停舊位子）"
+    mapfile -t al < <(vals "$f" Container NetworkAlias)
+    ((${#al[@]})) || err "$n" "對外服務要設 NetworkAlias（edge-caddy 用它找上游）"
+    for a in "${al[@]}"; do aliases+=("${a//%i/a}" "${a//%i/b}"); done
+    tp=$(vals "$f" Container Environment | sed -n "s/^MR_TRUSTED_PROXIES=//p" | tail -n 1)
+    [[ "$tp" == "$EDGE_CADDY_IP" ]] ||
+      err "$n" "MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址 $EDGE_CADDY_IP（只收位址：名稱可被同網路的別的專案冒用，驗收 E4），目前是：${tp:-沒設}"
+
+    shutdown=120
+    ms=$(vals "$f" Container Environment | sed -n 's/^MR_SHUTDOWN_TIMEOUT_MS=//p' | tail -n 1)
+    [[ "$ms" =~ ^[0-9]+$ ]] && shutdown=$(((ms + 999) / 1000))
+    st=$(vals "$f" Container StopTimeout | tail -n 1)
+    ts=$(vals "$f" Service TimeoutStopSec | tail -n 1)
+    if ! [[ "$st" =~ ^[0-9]+$ ]] || ((st <= shutdown)); then
+      err "$n" "StopTimeout（${st:-沒設}）要大於伺服器的關機總期限 $shutdown 秒，進行中的局才打得完"
+    elif ! [[ "$ts" =~ ^[0-9]+$ ]] || ((ts <= st)); then
+      err "$n" "[Service] TimeoutStopSec（${ts:-沒設}）要大於 StopTimeout（$st），systemd 才不會先把容器砍掉"
+    fi
+  fi
+done
+
+for f in "$dir"/*.network; do
+  [[ "$(vals "$f" Network Internal | tail -n 1)" == true ]] || err "${f##*/}" "專案自己的網路要 Internal=true（資料庫只在內部網路）"
+done
+
+caddy=("$dir"/*.caddy)
+((${#caddy[@]})) || err "$dir" "沒有站台設定（$project-site.caddy）"
+for c in "${caddy[@]}"; do
+  n=${c##*/}
+  body=$(grep -v '^[[:space:]]*#' "$c")
+  if grep -qiE 'header_up[[:space:]]+[-+]?Host([[:space:]]|$)' <<<"$body"; then
+    err "$n" "不得改寫轉給上游的 Host：伺服器的 WebSocket 同源檢查靠原樣的 Host（reverse_proxy 預設就不改）"
+  fi
+
+  # 每個 reverse_proxy（含一行寫法）都恰好一行 header_up X-Real-IP {client_ip}（驗收 E4）；
+  # WebSocket 那段健康看 /healthz、其餘請求那段看 /readyz（驗收 E5）
+  rps_text=$(proxies "$c")
+  rps=()
+  [[ -z "$rps_text" ]] || mapfile -t rps <<<"$rps_text"
+  ((${#rps[@]})) || err "$n" "沒有 reverse_proxy"
+  for r in "${rps[@]}"; do
+    read -r rp rs hu xr <<<"$r"
+    case "$rs" in ws) seg="WebSocket 那段" ;; rest) seg="其餘請求那段" ;; *) seg="reverse_proxy（$rs）" ;; esac
+    if [[ "$xr" == - ]]; then
+      err "$n" "$rp 底下 $seg沒帶 header_up X-Real-IP {client_ip}：用戶端自己帶的值會原樣轉給伺服器，伺服器又信任 edge-caddy（驗收 E4）"
+    elif [[ "$xr" != 'x-real-ip={client_ip}' ]]; then
+      err "$n" "$rp 底下 $seg的 X-Real-IP 要恰好一行 header_up X-Real-IP {client_ip}（目前 $xr）：別的值、附加（+）或多一行都會讓用戶端影響伺服器看到的來源位址（驗收 E4）"
+    fi
+    if [[ "$rs" == ws && "$hu" != /healthz ]]; then
+      err "$n" "$rp 底下 WebSocket 那段的健康檢查要看 /healthz（目前 $hu）：換版時排空中的舊位子 /readyz 回 503，仍要收得到重連，進行中的局才打得完（驗收 E5）"
+    elif [[ "$rs" == rest && "$hu" != /readyz ]]; then
+      err "$n" "$rp 底下 其餘請求那段的健康檢查要看 /readyz（目前 $hu）：新配對與登入只進就緒的位子（驗收 E5）"
+    fi
+  done
+
+  # 管理路徑在根目錄與每款的前綴底下都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
+  # （Caddy 的正則是 RE2；這裡用到的寫法在 grep -E 的語意相同，(?i) 換成 grep -i）
+  re=$(grep -E '^[[:space:]]*@internal[[:space:]]+path_regexp[[:space:]]' <<<"$body" | head -n 1 | awk '{ print $NF }')
+  if [[ -z "$re" ]]; then
+    err "$n" "要用 @internal path_regexp 擋 /metrics 與 /debug（根目錄與每款的前綴底下都要，驗收 E3）"
+  elif [[ "$re" != '(?i)'* ]]; then
+    err "$n" "@internal 的正則要以 (?i) 開頭：不分大小寫，/METRICS 也要擋（驗收 E3）"
+  else
+    ere=${re#'(?i)'}
+    block=() allow=(/ /index.html) pfxs=('')
+    for g in "${games[@]}"; do pfxs+=("/$g" "/$g/"); done # 後者是前綴後多一個斜線（/memory-rush//metrics）
+    for pfx in "${pfxs[@]}"; do
+      block+=("$pfx/metrics" "$pfx/metrics/x" "$pfx/debug" "$pfx/debug/pprof/" "$pfx/metrics;x" "$pfx/metrics." "$pfx/metrics x" "$pfx/debug;x" "$pfx/METRICS")
+    done
+    for g in "${games[@]}"; do
+      allow+=("/$g/" "/$g/v1/ws" "/$g/v1/auth/guest" "/$g/healthz" "/$g/readyz" "/$g/index.html" "/$g/debugger.js" "/$g/assets/metrics.js")
+    done
+    for p in "${block[@]}"; do
+      grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 要擋 $p（根目錄與每款的前綴底下都要，名稱後面接任何非名稱字元都算，驗收 E3）"
+    done
+    for p in "${allow[@]}"; do
+      ! grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 不能擋到 $p（遊戲自己的路徑）"
+    done
+  fi
+
+  # 每款掛在 /<遊戲>/：少結尾斜線用 308 補上並保留查詢字串，剝掉前綴再轉給伺服器；兩段 reverse_proxy 都要有
+  for g in "${games[@]}"; do
+    grep -qE "^[[:space:]]*redir[[:space:]]+/${g}[[:space:]]+/${g}/\\{\\?query\\}[[:space:]]+308([[:space:]]|$)" <<<"$body" ||
+      err "$n" "/$g 要用 308 轉到 /$g/{?query}（補結尾斜線，前端的相對路徑以它為基準；{?query} 保留查詢字串）"
+    grep -qE "^[[:space:]]*handle_path[[:space:]]+/$g/\\*[[:space:]]*\\{" <<<"$body" ||
+      err "$n" "要用 handle_path /$g/* 剝掉前綴（伺服器只認 /v1/…、/healthz、/readyz）"
+    grep -q "^/$g/\\* ws " <<<"$rps_text" || err "$n" "/$g/ 底下要有 WebSocket 那段（handle /v1/ws 的 reverse_proxy）"
+    grep -q "^/$g/\\* rest " <<<"$rps_text" || err "$n" "/$g/ 底下要有其餘請求那段（不帶比對條件的 handle 裡的 reverse_proxy）"
+  done
+  # 根目錄的轉址要暫時性：之後大廳接手根目錄，永久轉址會被瀏覽器記住
+  grep -qE '^[[:space:]]*redir[[:space:]]+\*[[:space:]]+/[a-z0-9-]+/[[:space:]]+(302|307|temporary)([[:space:]]|$)' <<<"$body" ||
+    err "$n" "根目錄要用暫時性的轉址（302、307）轉到遊戲：之後大廳接手根目錄，301、308 會被瀏覽器永久記住"
+
+  while read -r up; do
+    host=${up%:*}
+    ok=0
+    for a in "${aliases[@]}"; do [[ "$host" == "$a" ]] && ok=1; done
+    ((ok)) || err "$n" "上游 $up 對不上任何對外範本單元的 NetworkAlias（實例 a、b）"
+  done < <(sed -n 's/^[^#]*reverse_proxy[[:space:]]//p' "$c" | tr ' ' '\n' | grep -E '^[a-z0-9.-]+:[0-9]+$' | sort -u)
+done
+
+[[ -x "$dir/$project-backup.sh" ]] || err "$dir" "沒有可執行的 $project-backup.sh（平台約定的 backup.sh：輸出資料庫備份）"
+
+if ((bad)); then
+  echo "部署包檢查：有不合的項目（$dir）"
+  exit 1
+fi
+echo "部署包檢查：$dir 的 ${#files[@]} 個檔都合平台約定"

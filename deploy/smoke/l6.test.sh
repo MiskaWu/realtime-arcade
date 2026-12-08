@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# 假的 repo：兩款有伺服器、bot 與冒煙腳本的遊戲
+# 假的 repo：兩款有 bot 與冒煙腳本的遊戲；哪些宣告了 server 由 make 替身決定
 tree="$work/repo"
 mkdir -p "$tree/deploy/smoke/games" "$tree/scripts" "$work/bin"
 cp "$here/l6.sh" "$tree/deploy/smoke/l6.sh"
@@ -37,6 +37,15 @@ sleep "${FAKE_BOT_SLEEP:-0}"
 for _ in 1 2 3; do echo 一局結束; done
 BOT
 chmod +x "$3"
+EOF
+# make … print-games CAPS=server：印 FAKE_SERVER_GAMES（預設 memory-rush）；FAKE_MAKE_FAIL=1 時失敗。
+# GAME 或 MAKEFLAGS 漏進來（會把宣告縮小）就失敗。
+cat >"$work/bin/make" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " == *" print-games "* && " $* " == *" CAPS=server "* ]] || { echo "make 替身：沒預期的參數 $*" >&2; exit 3; }
+[[ -z "${GAME+x}" && -z "${MAKEFLAGS+x}" ]] || { echo "make 替身：GAME 或 MAKEFLAGS 漏進來" >&2; exit 4; }
+[[ -z "${FAKE_MAKE_FAIL:-}" ]] || { echo "make 替身：失敗" >&2; exit 2; }
+echo "${FAKE_SERVER_GAMES-memory-rush}"
 EOF
 # pnpm -C <目錄> exec node <腳本> <網址> <產物目錄>：FAKE_PW 決定結果（ok、fail、hook）
 cat >"$work/bin/pnpm" <<'EOF'
@@ -82,23 +91,50 @@ expect=("清單項目 memory-rush | 未通過")
 run "項目格式不對：未通過" 1 -- memory-rush
 expect=("清單項目 memory-rush=ftp://x | 未通過")
 run "網址不是 http(s)：未通過" 1 -- memory-rush=ftp://x
-expect=("nope | 未通過 | 沒有 games/nope/cmd/server")
-run "沒有這款遊戲的伺服器：未通過" 1 -- nope=http://n.test
+expect=("nope | 未通過 | 沒有宣告 server" "memory-rush | 未通過 | 宣告了 server，清單卻沒有它的網址")
+run "列了沒宣告 server 的遊戲：未通過" 1 -- nope=http://n.test
 expect=("memory-rush：GET /healthz | 通過" "memory-rush：bot 一局 | 通過 | 3 個 bot 打完" "memory-rush：正式版前端 | 通過" "memory-rush：純積分聲明 | 通過")
 run "一款全部通過（網址結尾的斜線去掉）" 0 -- memory-rush=http://a.test/
+expect=("memory-rush：GET /healthz | 通過" "zz | 未通過 | 宣告了 server，清單卻沒有它的網址")
+FAKE_SERVER_GAMES="memory-rush zz" run "宣告了卻沒給網址：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush | 未通過 | 清單裡出現兩次")
+run "同一款列兩次：未通過" 1 -- memory-rush=http://a.test memory-rush=http://b.test
+expect=("能力宣告 | 未通過 | make print-games CAPS=server 沒有給出遊戲" "memory-rush | 未通過 | 沒有宣告 server")
+FAKE_MAKE_FAIL=1 run "讀不到能力宣告：未通過" 1 -- memory-rush=http://a.test
+expect=("能力宣告 | 未通過 | make print-games CAPS=server 沒有給出遊戲")
+FAKE_SERVER_GAMES="" run "沒有任何遊戲宣告 server：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：GET /healthz | 通過")
+GAME=zz MAKEFLAGS=" -- GAME=zz" run "從 make 呼叫時 GAME 不會把宣告縮小" 0 -- memory-rush=http://a.test
 
 # 兩款各打自己的網址：curl、bot、Playwright 都不能跨款
 expect=("memory-rush：Playwright 手機一局 | 通過" "zz：Playwright 手機一局 | 通過")
-run "兩款都通過" 0 -- memory-rush=http://a.test zz=http://b.test
+FAKE_SERVER_GAMES="memory-rush zz" run "兩款都通過" 0 -- memory-rush=http://a.test zz=http://b.test
 case_dir="$work/case$n"
 if grep -q '^http://a.test/' "$case_dir/curl.log" && grep -q '^http://b.test/' "$case_dir/curl.log" &&
   grep -q 'base=http://a.test$' "$case_dir/out/memory-rush/bot.log" && grep -q 'base=http://b.test$' "$case_dir/out/zz/bot.log" &&
-  [[ $(grep -c 'url=http://a.test$' "$case_dir/pw.log") == 1 && $(grep -c 'url=http://b.test$' "$case_dir/pw.log") == 1 ]]; then
+  [[ $(grep -c 'url=http://a.test/$' "$case_dir/pw.log") == 1 && $(grep -c 'url=http://b.test/$' "$case_dir/pw.log") == 1 ]]; then
   echo "ok   兩款的 curl、bot、Playwright 各自打自己的網址"
 else
   echo "FAIL 兩款的 curl、bot、Playwright 沒有各自打自己的網址"
   fail=1
 fi
+
+# 網址帶路徑前綴，結尾斜線可有可無：curl 接在前綴後面（不出現 //），bot 拿不帶斜線的服務根（它自己補），
+# Playwright 開帶斜線的頁面（頁面網址要以 / 結尾，protocol.md §4「網址的基準」；不靠站台設定的 308）
+for u in https://a.test/memory-rush/ https://a.test/memory-rush; do
+  expect=("memory-rush：GET /healthz | 通過" "memory-rush：Playwright 手機一局 | 通過")
+  run "帶路徑前綴：$u" 0 -- "memory-rush=$u"
+  case_dir="$work/case$n"
+  if grep -qx 'https://a.test/memory-rush/healthz' "$case_dir/curl.log" && ! grep -qE '[^:]//' "$case_dir/curl.log" &&
+    grep -qx 'bot base=https://a.test/memory-rush' "$case_dir/out/memory-rush/bot.log" &&
+    grep -qx 'playwright url=https://a.test/memory-rush/' "$case_dir/pw.log"; then
+    echo "ok   帶路徑前綴（$u）：curl、bot、Playwright 的網址都對"
+  else
+    echo "FAIL 帶路徑前綴（$u）：curl、bot、Playwright 的網址不對"
+    cat "$case_dir/curl.log" "$case_dir/out/memory-rush/bot.log" "$case_dir/pw.log" | sed 's/^/     /'
+    fail=1
+  fi
+done
 
 expect=("memory-rush：GET /metrics | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/hash | 通過" "memory-rush：bot 一局 | 通過")
 FAKE_CODES="http://a.test/metrics=200" run "一項紅不遮住其他項" 1 -- memory-rush=http://a.test
@@ -118,4 +154,4 @@ if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 1 項跨款檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 3 項網址檢查）"
