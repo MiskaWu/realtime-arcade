@@ -2,6 +2,7 @@
 // 用法：pnpm -C games/memory-rush/web exec node <repo>/deploy/smoke/games/memory-rush.mjs <網址> <產物目錄>
 // 正式版前端沒有測試鉤子（__MR_TEST__ 只在 VITE_TEST_HOOK=1 的建置裡），所以照真人操作：
 // 輸入名稱、按開始配對、點場地開火，直到結算畫面出現；再按「我要驗牌」，要全部吻合。
+// 首頁就緒後印出 testhook absent／present：main.ts 在設 data-ready 之前就會掛好鉤子，所以這時沒有就是正式版（l6.sh 判讀）。
 // Playwright 由該款前端套件提供（版本鎖在 games/memory-rush/web/package.json），以工作目錄解析，不另裝一份。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -37,6 +38,8 @@ try {
   await page.goto(base);
   await page.waitForSelector('body[data-ready="1"]', { timeout: 30_000 });
   log('首頁就緒');
+  const hook = await page.evaluate(() => typeof window.__MR_TEST__);
+  console.log(hook === 'undefined' ? 'testhook absent' : 'testhook present');
   if (!noticePending) {
     const visible = await page
       .getByTestId('points-only-notice')

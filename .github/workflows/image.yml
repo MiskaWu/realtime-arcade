@@ -1,6 +1,6 @@
 # 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
-# 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
-# 推映像與部署到預備環境（main）、正式環境（v* tag）要等 aws-infra 建好角色，另一個 PR 補在這個檔：
+# 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug/* 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
+# 推映像與部署到預備環境（main）要等 aws-infra 建好角色，另一個 PR 補在這個檔；正式環境由 release.yml 在 prod 環境核准後部署。
 # 角色的信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以部署 job 也要在這個檔裡，不能拆成可重用 workflow。
 # 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
 name: image
@@ -21,6 +21,7 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - scripts/conformance-pending.tsv # l6.sh 讀它決定純積分聲明算待補還是要檢查
       - .github/workflows/image.yml
 
 concurrency:
@@ -59,12 +60,14 @@ jobs:
         with: { package_json_file: package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
-      - name: 冒煙的相依（Playwright 的 chromium；bot 用 go run）
+      - name: L6 腳本本身的測試（替身，不連網）
+        run: deploy/smoke/l6.test.sh
+      - name: 冒煙的相依（Playwright 的 chromium；bot 由 l6.sh 先建成執行檔）
         run: pnpm install --frozen-lockfile && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
       - name: 建映像（本機架構）
         env:
           REVISION: ${{ github.sha }}
-        run: docker build --build-arg "REVISION=$REVISION" -t localhost/realtime-arcade:ci .
+        run: docker build --label "org.opencontainers.image.revision=$REVISION" -t localhost/realtime-arcade:ci .
       - name: 映像檢查：非 root、架構
         env:
           RUNNER_LABEL: ${{ matrix.runner }}
