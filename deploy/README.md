@@ -80,7 +80,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 網站根目錄 302 轉到 `/memory-rush/`（大廳之後接手）；根目錄其餘路徑一律 404，不落到任何一款。
 - 管理路徑在剝掉前綴之後再擋（`/memory-rush/metrics` 也是 404）；位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
 - L6 的網址寫成 `memory-rush=https://<網域>/memory-rush/`；各項檢查、bot、Playwright 都接在前綴後面。本機的 `smoke-local` 直接打容器、沒有 Caddy，網址照舊是 `http://127.0.0.1:<埠>`。
-- 前端要改成相對路徑（API、WebSocket 網址、vite 的 `base`）才能在前綴底下玩，由 FA 線做；伺服器配對回的 `wsUrl` 維持 `/v1/ws`，語意是「接在遊戲基底網址後面」（bot 就是基底加上它）。FA 合併之前，部署上去的前綴網址打得開伺服器，但前端玩不了。
+- 前端要改成相對路徑（API、WebSocket 網址、vite 的 `base`）才能在前綴底下玩，由 FA 線做：伺服器配對回相對參照 `v1/ws`，前端、Go 與 Python 的 bot 都照 RFC 3986 對服務根解析（服務根結尾自動補 `/`），所以瀏覽器連的是 `wss://<網域>/memory-rush/v1/ws`。站台設定不用跟著改：剝掉前綴後伺服器看到的仍是 `/v1/ws`。FA 合併之前，部署上去的前綴網址打得開伺服器，但前端玩不了。
 - 第二款宣告 `server` 時：站台設定加它的 `handle_path` 區塊、兩個 workflow 的 L6 清單加它的網址、`site.test.sh` 加它的案例。
 
 ## 部署包（deploy/bundle）
