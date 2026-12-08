@@ -194,7 +194,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 值不寫進檔案，從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。部署識別碼放 repo secrets：步驟標頭把 `env:` 與 `with:` 的值原樣印出、而且印在 `::add-mask::` 生效之前，放 repo 變數就會把含帳號編號的值留在公開的執行紀錄（lessons L-302）；secrets 在標頭與日誌都顯示 `***`。
 不用 environment secrets：預備環境的 job 掛上 environment，OIDC 的 sub 會變，aws-infra 的信任條件就不收。
 GitHub 只遮蔽秘密的完整值，所以每個部署 job 的第一步 `deploy/ci/deploy-ids.sh` 確認要用的 secrets 都設了（少了就列出名稱、失敗；`TENANT_HEALTH_URLS` 有換行也失敗，部署後檢查只讀第一行），並另外遮蔽倉庫網址裡的登錄位址與 `TENANT_HEALTH_URLS` 裡的單一網址；換身分的 action 另外遮蔽帳號識別碼。
-`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 讀這些名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的新名稱。名稱、`secrets`、`vars` 與長效金鑰的寫法都不分大小寫比對：運算式不分大小寫，允許清單放寬後長效金鑰也不能借允許的名稱傳進來（lessons L-303）。
+`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 讀這些名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的新名稱。名稱、`secrets`、`vars` 與長效金鑰的寫法都不分大小寫比對：運算式不分大小寫。workflow 裡寫出名單上的長效金鑰名稱就擋，借允許的秘密名稱傳值也一樣（例如小寫的 `aws configure set aws_access_key_id`）；這是比對 workflow 文字的檢查，有寫入權限的人刻意繞開還是擋不住，已知的寫法列在 lessons L-303 的缺口。
 
 repo secrets（Settings → Secrets and variables → Actions → Repository secrets）：
 

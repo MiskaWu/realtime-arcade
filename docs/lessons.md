@@ -474,7 +474,7 @@ flowchart LR
 - 為什麼沒有更早被抓到：測試案例全是大寫寫法，也沒有「借允許的名稱傳長效金鑰」的組合。
 - 修正：#62（`b/deploy-pipeline-3`）：金鑰名單與 `vars.` 規則改成不分大小寫比對；具名的 `secrets.<名稱>` 不分大小寫地抓（大小寫和允許清單不同就當成不在清單），不具名取用先轉小寫再比。
 - 強制手段：`scripts/check-workflow-secrets.test.sh` 新增五案：小寫的 `aws configure` 寫法、大小寫混寫的金鑰名、小寫的 `vars.` 名稱、大寫的 `SECRETS.` 取用、`toJSON(Secrets)`；放在改之前的腳本上 5 處失敗。檢查本身在 `scripts/check-workflow-secrets.sh`。
-- 狀態：部分強制。缺口：這是比對文字的檢查，有寫入權限的人刻意拆開寫法（用變數組出設定鍵）還是擋得過；部署識別碼也還沒限定只能出現在 `image.yml`、`release.yml`（第二輪審查列為追蹤項目）。
+- 狀態：部分強制。缺口：這是比對 workflow 文字的檢查，有寫入權限的人刻意繞開還是擋不住。已知的寫法：拆開寫法（用變數組出設定鍵）；金鑰名或整份憑證放在秘密的值裡，寫進 `$GITHUB_ENV` 或 `~/.aws/credentials`（檢查看不到秘密的值）；名單沒有的設定方式（例如 `aws configure import`、`credential_process`）；workflow 呼叫的 `.sh`（只掃 `.github/workflows/` 與 `.github/actions/` 的 YAML）。部署識別碼也還沒限定只能出現在 `image.yml`、`release.yml`（第二輪審查列為追蹤項目）。
 - 相關：L-302；憲法第 15 條
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->
