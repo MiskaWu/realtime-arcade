@@ -1,46 +1,58 @@
 // L4：被拒回滾（netcode §6）。本地預檢會擋住冷卻內連發，所以用 fireUnchecked 繞過預檢、
 // 在同一個 tick 內送兩發，讓伺服器以 RATE_LIMITED 拒絕第二發。
+// 籌碼一律同一瞬間取樣再比較：被接受的那發隨時可能打中拿到派彩（lessons L-040）。
 import { expect, test } from '@playwright/test';
-import { Phase, aimAt, joinGame, waitPhase } from './helpers';
+import { BULLET_LIFETIME } from '../src/shared/rules';
+import { Phase, aimAt, joinGame, sample, sampleAround, waitPhase } from './helpers';
 
 const RATE_LIMITED = 1;
 
-test('冷卻內連發：第二發被拒、預測子彈移除、顯示籌碼加回、不去同步', async ({ page }) => {
+test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回、不去同步', async ({ page }) => {
   await joinGame(page, 'e2e-reject');
   await waitPhase(page, Phase.Playing);
   await page.waitForTimeout(500);
   const angle = await aimAt(page, 120);
-  const chipsBefore = await page.evaluate(() => window.__MR_TEST__?.displayChips() ?? 0);
 
-  const seqs = await page.evaluate((a) => {
-    const h = window.__MR_TEST__;
-    if (h === undefined) throw new Error('no hook');
-    return [h.fireUnchecked(a, 2), h.fireUnchecked(a, 2)];
-  }, angle);
-  expect(seqs[0]).toBeGreaterThan(0);
-  expect(seqs[1]).toBe((seqs[0] ?? 0) + 1);
+  // 兩發都先預測、各扣一次顯示籌碼
+  const { before, seqs, after } = await sampleAround(page, [
+    { angle, bet: 2, unchecked: true },
+    { angle, bet: 2, unchecked: true },
+  ]);
+  const [first = 0, second = 0] = seqs;
+  expect(first).toBeGreaterThan(0);
+  expect(second).toBe(first + 1);
+  expect(after.displayChips).toBe(before.displayChips - 4);
 
+  // 兩發都有結果才取樣：被拒的通知比同一 tick 的 Frame 先到，只等它的話第一發可能還沒綁定
   await page.waitForFunction(
-    (seq) =>
-      window.__MR_TEST__?.predictions().some((p) => p.clientSeq === seq && p.status === 'rejected'),
-    seqs[1],
+    (list) => {
+      const ps = window.__MR_TEST__?.predictions() ?? [];
+      return list.every((s) => ps.some((p) => p.clientSeq === s && p.status !== 'pending'));
+    },
+    seqs,
     { timeout: 2_000 },
   );
-  const outcomes = await page.evaluate(() => window.__MR_TEST__?.predictions() ?? []);
-  expect(outcomes.find((p) => p.clientSeq === seqs[0])?.status).toBe('bound');
-  expect(outcomes.find((p) => p.clientSeq === seqs[1])?.reason).toBe(RATE_LIMITED);
-  // 只扣了被接受的那一發
-  expect(await page.evaluate(() => window.__MR_TEST__?.displayChips())).toBe(chipsBefore - 2);
+  const settled = await sample(page);
+  expect(settled.predictions.find((p) => p.clientSeq === first)?.status).toBe('bound');
+  expect(settled.predictions.find((p) => p.clientSeq === second)).toMatchObject({
+    status: 'rejected',
+    reason: RATE_LIMITED,
+  });
+  // 被拒那發的押注加回：沒有未確認押注，顯示籌碼等於同一瞬間的權威籌碼
+  expect(settled.displayChips).toBe(settled.chips);
+  // 權威只扣了被接受的那一發。第一發可能已經打中，扣掉派彩再比；
+  // 到期退還不受派彩影響，所以先確認取樣時第一發還沒到期（子彈壽命，game-rules §4）。
+  expect(settled.tick - before.tick).toBeLessThan(BULLET_LIFETIME);
+  expect(settled.chips - settled.paidOut).toBe(before.chips - before.paidOut - 2);
 
   // 拒絕也會推進 last_client_seq（netcode §2）；下一個快照要對得上
-  const t = await page.evaluate(() => window.__MR_TEST__?.tick() ?? 0);
-  await page.waitForFunction((x) => (window.__MR_TEST__?.tick() ?? 0) >= x + 25, t);
+  await page.waitForFunction((x) => (window.__MR_TEST__?.tick() ?? 0) >= x + 25, settled.tick);
   expect(await page.evaluate(() => window.__MR_TEST__?.desyncCount())).toBe(0);
 
   // 被拒之後照常可以開火，序號接續
   await page.waitForTimeout(300);
   const next = await page.evaluate((a) => window.__MR_TEST__?.fire(a, 1) ?? 0, angle);
-  expect(next).toBeGreaterThan(seqs[1] ?? 0);
+  expect(next).toBeGreaterThan(second);
   await page.waitForFunction(
     (seq) =>
       window.__MR_TEST__?.predictions().some((p) => p.clientSeq === seq && p.status === 'bound'),
