@@ -239,6 +239,10 @@ export class GameView {
     app.canvas.addEventListener('pointercancel', (e) => {
       this.handlers.onPointerCancel(e.pointerId);
     });
+    // 場地上沒有右鍵選單：macOS 的 Ctrl 加左鍵會跳出選單，放開的事件就收不到
+    app.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+    });
     this.setSeat(0);
   }
 

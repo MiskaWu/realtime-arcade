@@ -44,7 +44,7 @@ export class ResultPanel {
     parent.append(root);
   }
 
-  /** 顯示結算；按鈕先停用，等 arm() 才能按：上一刻還在連點的人不會誤觸。 */
+  /** 顯示結算；按鈕先停用，等 arm() 才能按：上一刻還在按的人不會誤觸（state/result-guard.ts）。 */
   show(r: RoundResultMsg, mySeat: number): void {
     const table = el('table');
     const head = el('tr');

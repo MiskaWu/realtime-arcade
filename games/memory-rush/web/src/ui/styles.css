@@ -282,8 +282,18 @@ button.primary {
   border-color: var(--silk);
 }
 
-/* 籌碼不夠（還能選）與結算後停用：靜態外觀，關掉動態效果也看得到 */
-.bets button[data-look='poor'],
+/* 籌碼不夠：還能選，所以不透明，只換暗色；選中的留金框 */
+.bets button[data-look='poor'] {
+  background: var(--solder-dark);
+  color: color-mix(in srgb, var(--silk) 65%, var(--solder-dark));
+  border: 2px dashed currentcolor;
+}
+
+.bets button[data-look='poor'][aria-pressed='true'] {
+  border: 2px solid var(--gold);
+}
+
+/* 停用：不能按 */
 .bets button:disabled,
 .panel.result button:disabled {
   opacity: 0.45;

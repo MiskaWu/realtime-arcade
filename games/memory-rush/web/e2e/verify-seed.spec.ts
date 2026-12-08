@@ -22,38 +22,31 @@ test('結算後驗牌：六項全部打勾', async ({ page }) => {
       },
       { capture: true, once: true },
     );
-    // 還在連點時面板跳出來：出現後的 0.5 秒兩顆按鈕一直被點到
-    const panel = document.querySelector('[data-testid="result"]');
-    if (panel === null) throw new Error('找不到結算面板');
-    new MutationObserver((_, ob) => {
-      ob.disconnect();
-      let n = 0;
-      const timer = setInterval(() => {
-        for (const id of ['verify', 'again']) {
-          document.querySelector<HTMLElement>(`[data-testid="${id}"]`)?.click();
-        }
-        document.body.dataset['mashed'] = String(++n);
-        if (n === 10) clearInterval(timer);
-      }, 50);
-    }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
   });
   await page.keyboard.down(' ');
   await expect(page.locator('body')).toHaveAttribute('data-space-down-result-hidden', 'true');
   await expect(result).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('body')).toHaveAttribute('data-mashed', '10');
-  await expect(page.getByTestId('verify-panel')).toBeHidden();
-  await expect(result).toBeVisible();
-  // 防誤觸的時間過了：按鈕可以按，焦點在主要動作
+  // 防誤觸（state/result-guard.ts）：還按著就不開放，按多久都一樣；等的時間比「至少 1 秒」長就好
   const again = page.getByTestId('again');
-  await expect(again).toBeEnabled();
-  await expect(again).toBeFocused();
-  // 結算時押注鈕停用（版面與狀態稿 §5.4）
-  for (const b of await page.locator('[data-bet]').all()) await expect(b).toBeDisabled();
-  // 按著不放時瀏覽器會一直送 repeat 的 keydown，落在有焦點的按鈕上；放開時 keyup 也落在那裡
+  await page.waitForTimeout(1_500);
+  await expect(again).toBeDisabled();
+  // 換成在「再來一局」上按住滑鼠，再放開空白鍵：按著不放時瀏覽器會一直送 repeat 的 keydown
+  const target = await again.boundingBox();
+  if (target === null) throw new Error('量不到「再來一局」');
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+  await page.mouse.down();
   await page.keyboard.down(' ');
   await page.keyboard.up(' ');
-  await expect(page.getByTestId('verify-panel')).toBeHidden();
+  await page.waitForTimeout(1_500);
+  await expect(again).toBeDisabled();
+  await page.mouse.up();
+  // 停手之後才開放，焦點在主要動作；放開的那兩下都沒有按到
+  await expect(again).toBeEnabled();
+  await expect(again).toBeFocused();
   await expect(result).toBeVisible();
+  await expect(page.getByTestId('verify-panel')).toBeHidden();
+  // 結算時押注鈕停用（版面與狀態稿 §5.4）
+  for (const b of await page.locator('[data-bet]').all()) await expect(b).toBeDisabled();
 
   // 動作列靠右：「再來一局」在最右、主要外觀；「我要驗牌」在它左邊、同一列、次要外觀
   const verify = page.getByTestId('verify');

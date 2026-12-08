@@ -14,7 +14,7 @@
 | M7 | 被伺服器退回時的啞火與押注鈕抖動照舊；既有靠 `helpers.ts` 開火的 L4（`fire-predict`、`reject-rollback`、`reconnect`、`mobile`）全過 | `make verify-l4` |
 | M8 | 結算畫面動作列靠右：「再來一局」在最右、主要外觀；「我要驗牌」在它左邊、同一列、次要外觀；`art-direction.md` §7 的示意圖與程式一致 | L4（`verify-seed.spec.ts` 量兩顆按鈕的位置與外觀）；各視窗尺寸截圖；審查者核對示意圖 |
 | M9 | 第一指按著場地連射時，第二指點押注鈕照樣換，之後的子彈用新押注 | L4（`mobile.spec.ts`，兩種手機） |
-| M10 | 結算面板出現後 1 秒內怎麼點都沒反應，之後焦點在「再來一局」；結算時押注鈕停用；矮視窗（667×320）下動作列整排看得到 | L4（`verify-seed.spec.ts`） |
+| M10 | 結算面板出現至少 1 秒、而且玩家停手半秒才能按：按著滑鼠或空白鍵撐過 1 秒才放開、一直連點，都不會按到；之後焦點在「再來一局」；結算時押注鈕停用；矮視窗（667×320）下動作列整排看得到 | Vitest（`result-guard.test.ts`：三種操作）；L4（`verify-seed.spec.ts`：真的滑鼠與空白鍵） |
 | M11 | 對局中籌碼不夠付的押注鈕變暗，關掉動態效果也看得到；開局前不變暗 | Vitest（`bet-look.test.ts`） |
 | M12 | 觸控被系統取消（pointercancel）就停火：沒有手指時不再開火，之後點一下只開一發 | L4（`mobile.spec.ts`，兩種手機） |
 | M13 | 按住連射時斷網 3 秒，恢復後接回同一局，不會被踢回大廳 | Vitest（`connection.test.ts`）；L4（`reconnect.spec.ts`） |
