@@ -46,6 +46,8 @@ import { log } from './log';
 const JOIN_RETRIES = 20;
 /** 結算面板在 renderTick 越過 1800 後多久出現（art-direction §7）。 */
 const RESULT_DELAY_MS = 500;
+/** 空白鍵看實體鍵（code），不看字元（key）：macOS 按著 Option 時字元會變，按下和放開就對不起來。 */
+const SPACE = 'Space';
 
 /** 結算走到哪：還沒輪到 → 等 RESULT_DELAY_MS → 面板出現、按鈕先停用 → 按鈕開放。 */
 type ResultStage = 'none' | 'delay' | 'guarded' | 'open';
@@ -500,7 +502,8 @@ export class Game {
   private trackHeld(): void {
     const clock = this.deps.clock;
     const pointer = (id: number): string => `pointer${String(id)}`;
-    const isKey = (key: string): boolean => key === ' ' || key === 'Enter';
+    const isKey = (code: string): boolean =>
+      code === SPACE || code === 'Enter' || code === 'NumpadEnter';
     const opts = { capture: true };
     window.addEventListener(
       'pointerdown',
@@ -524,14 +527,14 @@ export class Game {
     window.addEventListener(
       'keydown',
       (e) => {
-        if (isKey(e.key)) this.held.press(e.key, clock.now());
+        if (isKey(e.code)) this.held.press(e.code, clock.now());
       },
       opts,
     );
     window.addEventListener(
       'keyup',
       (e) => {
-        if (isKey(e.key)) this.held.release(e.key, clock.now());
+        if (isKey(e.code)) this.held.release(e.code, clock.now());
       },
       opts,
     );
@@ -554,7 +557,7 @@ export class Game {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
-    if (e.key === ' ') {
+    if (e.code === SPACE) {
       // 在對局中按下的空白鍵，一路按著到放開都歸開火：結算畫面在按著時出現，
       // 自動重複的 keydown 與放開的 keyup 也不會按到它有焦點的按鈕（art-direction §8）
       if (!e.repeat) {
@@ -590,7 +593,7 @@ export class Game {
   }
 
   private onKeyUp(e: KeyboardEvent): void {
-    if (e.key !== ' ' || !this.input.spaceHeld) return;
+    if (e.code !== SPACE || !this.input.spaceHeld) return;
     e.preventDefault();
     this.input.spaceUp();
   }
