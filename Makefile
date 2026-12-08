@@ -34,7 +34,8 @@ PY_BOT    := $(GAME_DIR)/bots/python
 PORT_OFFSET ?= 0
 export PORT_OFFSET
 include $(wildcard games/*/game.mk)
-# 能力宣告：games/<id>/game.mk 的 CAPS_<id> 列出該款有哪些層：sim botai web py golden e2e sqlc buf。
+# 能力宣告：games/<id>/game.mk 的 CAPS_<id> 列出該款有哪些層：sim botai web py golden e2e sqlc buf server。
+# server 不是驗證層，表示這款有可部署的伺服器（cmd/server/main.go）；映像與部署線依它選遊戲。
 # 各層的遊戲清單由宣告算出，不用目錄是否存在去猜；沒有 game.mk 的遊戲（例如只有規格）沒有任何能力，各層都不走訪它。
 games_with = $(foreach g,$(GAMES),$(if $(filter $(1),$(CAPS_$(g))),$(g)))
 GAMES_sim    := $(call games_with,sim)

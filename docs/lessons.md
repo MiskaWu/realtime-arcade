@@ -384,7 +384,7 @@ flowchart LR
 - 根因：「這款遊戲有哪些層」有兩份來源：目錄樹裡真的有什麼，和 `CAPS` 宣告了什麼，沒有任何東西核對兩者。宣告成了唯一的開關，漏寫就是安靜的略過；和 L-027、L-028 同一類：缺的檢查不會報錯，只會變成綠燈。
 - 為什麼沒有更早被抓到：能力模型是這個 PR 新加的，測試只驗了「宣告了就走訪」，沒有人試過「有東西卻沒宣告」。
 - 修正：新增 `scripts/check-game-caps.sh`，兩個方向都擋（有標誌檔沒宣告、宣告了沒有標誌檔、不認得的能力名、沒有 CAPS 那一行、沒有 game.mk 卻有標誌檔），掛在 `make check-governance`（CI 的 l0-static 會跑）；`GAME=` 空值在 Makefile 直接報錯；`ci-changes.sh` 把 `Makefile` 與 `games/<id>/game.mk` 的變更視為全部的層都要跑。
-- 強制手段：`scripts/check-game-caps.test.sh`（九案，每個方向各一）、`scripts/makefile-layers.test.sh`（`GAME=` 空值要失敗並說明原因、不存在的遊戲要失敗、指定一款只跑那一款；舊 Makefile 下空值那案為紅）、`scripts/ci-changes.test.sh`（改 Makefile、改 game.mk 五個輸出都是 true，只改文件都不是），由 `make test-scripts` 執行。
+- 強制手段：`scripts/check-game-caps.test.sh`（十二案，每個方向各一；後來加的 server 能力兩個方向也各一案）、`scripts/makefile-layers.test.sh`（`GAME=` 空值要失敗並說明原因、不存在的遊戲要失敗、指定一款只跑那一款；舊 Makefile 下空值那案為紅）、`scripts/ci-changes.test.sh`（改 Makefile、改 game.mk 五個輸出都是 true，只改文件都不是），由 `make test-scripts` 執行。
 - 狀態：已強制
 - 相關：L-026、L-027、L-028
 
