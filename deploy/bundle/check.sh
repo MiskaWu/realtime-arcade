@@ -5,6 +5,7 @@
 #   - 每個容器的 [Service] 有 MemoryMax 與 CPUQuota；映像帶標籤或摘要、不用 latest
 #   - 掛 edge.network 的只能是範本單元（a/b 位子），且有 HealthCmd、Notify=healthy、NetworkAlias，
 #     StopTimeout 大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS，預設 120 秒），systemd 的 TimeoutStopSec 又大於 StopTimeout
+#   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要用 JSON 陣列
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 站台設定帶 header_up X-Real-IP、擋 /metrics 與 /debug，上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -12,6 +13,8 @@
 set -uo pipefail
 (($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
 dir=$1 project=$2
+# 平台的 edge 單元把 edge-caddy 固定在這個位址（edge.network 的動態分配只用 .128/25），平台約定也只信任它
+EDGE_CADDY_IP=172.30.0.2
 [[ -d "$dir" ]] || { echo "$dir 不是目錄"; exit 2; }
 bad=0
 err() { echo "$1：$2"; bad=1; }
@@ -64,6 +67,9 @@ for f in "$dir"/*.container; do
     mapfile -t al < <(vals "$f" Container NetworkAlias)
     ((${#al[@]})) || err "$n" "對外服務要設 NetworkAlias（edge-caddy 用它找上游）"
     for a in "${al[@]}"; do aliases+=("${a//%i/a}" "${a//%i/b}"); done
+    tp=$(vals "$f" Container Environment | sed -n "s/^MR_TRUSTED_PROXIES=//p" | tail -n 1)
+    [[ "$tp" == "$EDGE_CADDY_IP" ]] ||
+      err "$n" "MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址 $EDGE_CADDY_IP（只收位址：名稱可被同網路的別的專案冒用，驗收 E4），目前是：${tp:-沒設}"
 
     shutdown=120
     ms=$(vals "$f" Container Environment | sed -n 's/^MR_SHUTDOWN_TIMEOUT_MS=//p' | tail -n 1)

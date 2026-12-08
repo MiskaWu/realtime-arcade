@@ -7,6 +7,9 @@ source scripts/lib/games.sh
 # 工具鏈釘選是全 repo 共用的：以預設遊戲的 web 套件為準，不隨 GAME 變動。
 G=$DEFAULT_GAME
 REF=${MR_REFERENCES:-docs/references.md}
+# 部署映像與映像 workflow（測試用副本蓋過去：scripts/check-versions.test.sh）
+DOCKERFILE=${MR_DOCKERFILE:-Dockerfile}
+IMAGE_WF=${MR_IMAGE_WORKFLOW:-.github/workflows/image.yml}
 bad=0 n=0
 
 expected() { # $1 = 列名開頭，$2 = 第幾個版本號（1 起算）
@@ -17,6 +20,11 @@ expected() { # $1 = 列名開頭，$2 = 第幾個版本號（1 起算）
 gomod() { awk -v m="$2" '$1 == m && $2 ~ /^v/ { sub(/^v/, "", $2); print $2; exit }' "$1"; }
 npm_ver() { jq -r --arg p "$1" '(.dependencies[$p] // .devDependencies[$p] // "") | sub("^npm:[^@]+@"; "") | sub("^npm:@[^@]+@"; "")' games/$G/web/package.json; }
 pyproj() { [[ -f games/$G/bots/python/pyproject.toml ]] && grep -oE "\"$1==[0-9.]+" games/$G/bots/python/pyproject.toml | sed -E 's/.*==//'; }
+# 檔案在就一定要讀得到：改了寫法讀不到時給「讀不到」，不落進「設定檔還沒有」的略過
+need() { [[ -f "$1" ]] || return 0; if [[ -n "$2" ]]; then echo "$2"; else echo "讀不到（$1）"; fi; }
+# Dockerfile 的基底映像 ARG：取映像名稱後面 tag 的版本號；後面接 -slim 或 @sha256: 摘要都不影響
+image_ver() { need "$DOCKERFILE" "$(sed -nE "s#^ARG $1=[^ ]*/$2:([0-9]+(\.[0-9]+)*).*#\1#p" "$DOCKERFILE" | head -n1)"; }
+wf_env() { need "$IMAGE_WF" "$(grep -oE "^  $1: \"[0-9.]+\"" "$IMAGE_WF" | grep -oE '[0-9.]+')"; }
 
 check() { # $1 列名 $2 第幾個 $3 說明 $4 實際值
   local want got=$4
@@ -47,6 +55,10 @@ check "google.golang.org/protobuf |" 1 "Go protobuf 執行期" "$(gomod go.mod g
 check "PostgreSQL |" 1 "postgres 映像" "$(grep -oE 'postgres:[0-9.]+' Makefile | head -n1 | cut -d: -f2)"
 check "Node.js |" 1 "devEngines.runtime" "$(jq -r '.devEngines.runtime.version' games/$G/web/package.json)"
 check "Node.js |" 1 "CI NODE_VERSION" "$(grep -oE 'NODE_VERSION: "[0-9.]+"' .github/workflows/ci.yml | grep -oE '[0-9.]+')"
+check "Go |" 1 "Dockerfile 的 golang 映像" "$(image_ver GO_IMAGE golang)"
+check "Node.js |" 1 "Dockerfile 的 node 映像" "$(image_ver NODE_IMAGE node)"
+check "Go |" 1 "image.yml GO_VERSION" "$(wf_env GO_VERSION)"
+check "Node.js |" 1 "image.yml NODE_VERSION" "$(wf_env NODE_VERSION)"
 check "actionlint |" 1 "actionlint" "$(gomod tools/actionlint/go.mod github.com/rhysd/actionlint)"
 check "Go |" 1 "tools/actionlint/go.mod 的 go" "$(awk '$1=="go"{print $2; exit}' tools/actionlint/go.mod)"
 check "shellcheck |" 1 "shellcheck（actionlint 用）" "$(grep -oE '^SHELLCHECK_PY=[0-9.]+' scripts/shellcheck.sh | cut -d= -f2 | cut -d. -f1-3)"
