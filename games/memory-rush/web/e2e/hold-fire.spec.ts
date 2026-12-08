@@ -169,4 +169,19 @@ test('放開的事件少了一個也會停火', async ({ page }) => {
     await page.mouse.up();
     await expectStopped('放開左鍵之後還在開火');
   });
+  // macOS 按著 Option 時，空白鍵的 key 是不換行空白（U+00A0）；實體鍵的 code 不變。
+  // Playwright 用自己的鍵盤配置，按 Alt 不會換字元，所以照瀏覽器實際送的內容發
+  await test.step('按著空白鍵時按 Option，再放開空白鍵', async () => {
+    await page.keyboard.down(' ');
+    await firing();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: '\u00a0',
+      code: 'Space',
+      windowsVirtualKeyCode: 32,
+      modifiers: 1,
+    });
+    await expectStopped('空白鍵放開了還在開火');
+  });
 });
