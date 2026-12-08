@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>總覽</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 1400px; height: 824px; box-sizing: border-box; padding: 44px 48px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; flex-direction: column; gap: 24px">
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <h1 style="margin: 0; font-size: 40px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em">搶記憶體的 HUD 改成四角分區，名牌不再被蓋住</h1>
+    <p style="margin: 0; font-size: 16px; color: #B6C2CF">Realtime Arcade 版面與狀態稿　UX 線　2026-12-08　顏色與字級取自擁有者已核准的平台與搶記憶體風格</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px">
+    <figure style="margin: 0; display: flex; flex-direction: column; gap: 10px">
+      <div style="position: relative; width: 632px; height: 356px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746">
+        <img src="/_blob/ac60dfc755919f400fc3e347c2d65531" alt="現況截圖：左下角 1P 名牌被庫存面板蓋住" style="width: 632px; height: 356px; display: block">
+        <div style="position: absolute; left: 0px; top: 310px; width: 152px; height: 46px; border: 3px dashed #F87171; border-radius: 6px; box-sizing: border-box"></div>
+        <div style="position: absolute; left: 160px; top: 296px; padding: 4px 8px; background: #F87171; color: #0A0F14; font-size: 13px; font-weight: 700; border-radius: 6px">1P 名牌被蓋住</div>
+      </div>
+      <figcaption style="font-size: 15px; line-height: 1.5; color: #B6C2CF"><strong style="color: #F1F5F9">現況</strong>　名牌畫在畫布、面板是網頁元素，各自擺放，沒有保留區。手機上 HUD 的字只剩約 7 px。</figcaption>
+    </figure>
+    <figure style="margin: 0; display: flex; flex-direction: column; gap: 10px">
+      <div style="position: relative; width: 632px; height: 356px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746">
+        <div style="width: 1280px; height: 720px; transform: scale(0.49375); transform-origin: 0 0">
+          <dc-import name="MrGame" vw="1280" vh="720" state="normal" own="left" inset="0" show-zones="{{ false }}" hint-size="1280px,720px"></dc-import>
+        </div>
+      </div>
+      <figcaption style="font-size: 15px; line-height: 1.5; color: #B6C2CF"><strong style="color: #F1F5F9">改版</strong>　名牌移到砲台朝場地中央那一側，四個角落只放面板。HUD 改走網頁元素，手機上的字不小於 12 px。</figcaption>
+    </figure>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; font-size: 15px; line-height: 1.55">
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 17px; font-weight: 700">這份稿決定了什麼</h2>
+      <p style="margin: 0; color: #B6C2CF">四角分區由裁決代理選定，五種尺寸、兩個座位、有無瀏海共 14 種組合實算不重疊。行情與庫存合成一張直式表。網路分良好、不穩、重連中、斷線四級，不穩時照常操作，重連中與斷線暫停開火。</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 17px; font-weight: 700">怎麼看</h2>
+      <p style="margin: 0; color: #B6C2CF">「搶記憶體」頁：分區圖、七種狀態、換到右下座位。「平台」頁：共用元件與大廳八種狀態。每張左邊手機橫向、右邊桌機。數字字體用等寬字、目標物用幾何形狀先代替。</p>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 17px; font-weight: 700; color: #FBBF24">請你回看一件事</h2>
+      <p style="margin: 0; color: #B6C2CF">角落面板在手機上會蓋住約一成場地，換來目標物不縮小。若寧可完全不蓋，改成左右側欄，目標物會小 13 到 25%，改動約半天。</p>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":824}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

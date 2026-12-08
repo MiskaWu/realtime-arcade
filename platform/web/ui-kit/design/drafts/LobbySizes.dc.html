@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>大廳：另外兩個尺寸</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2952px; height: 1176px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 915px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 915×412</div>
+    <div style="width: 915px; height: 412px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="Lobby" vw="915" vh="412" state="normal" hint-size="915px,412px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">大廳：另外兩個尺寸</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">大螢幕</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">內容置中，卡寬上限 480（一般尺寸 360），字級跟著放大；上下的空間平均分配，不全部堆在上方。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">915×412</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">和 844×390 同一組手機版面，卡片多露出一點。</div></div>
+    </div>
+  </div>
+  <div style="width: 1920px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1920×1080</div>
+    <div style="width: 1920px; height: 1080px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="Lobby" vw="1920" vh="1080" state="normal" hint-size="1920px,1080px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2952,"height":1176}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

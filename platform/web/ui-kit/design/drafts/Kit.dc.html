@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>共用元件</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 1280px; height: 1040px; box-sizing: border-box; padding: 40px; background: #0A0F14; color: #F1F5F9; font-family: Inter, 'Noto Sans TC', system-ui, sans-serif; display: flex; flex-direction: column; gap: 28px">
+  <div style="display: flex; flex-direction: column; gap: 6px">
+    <h1 style="margin: 0; font-size: 36px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em">共用元件：各款遊戲與大廳長得一樣</h1>
+    <p style="margin: 0; font-size: 16px; color: #B6C2CF">只讀平台符記，遊戲主題改不到它們（U10）。顏色之外一律帶符號或文字。</p>
+  </div>
+  <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px">
+    <div style="display: flex; flex-direction: column; gap: 32px">
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">連線膠囊：四級</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 16px">
+          <sc-for list="{{levels}}" as="lv" hint-placeholder-count="4">
+            <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 6px">
+              <span style="display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid {{lv.c}}; background: #111821; font-size: 12px; white-space: nowrap"><span style="color: {{lv.c}}; font-weight: 700">{{lv.icon}}</span>{{lv.text}}</span>
+              <span style="font-size: 13px; color: #B6C2CF">{{lv.name}}</span>
+            </div>
+          </sc-for>
+        </div>
+        <p style="margin: 0; font-size: 14px; line-height: 1.5; color: #B6C2CF">外觀高 28，點擊範圍補到 44。不穩時照常操作，重連中暫停下注與開火；斷線改用對話框。</p>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">連線面板（點膠囊展開）</h2>
+        <div style="width: 240px; box-sizing: border-box; padding: 12px 14px; border-radius: 12px; background: #1A2430; box-shadow: 0 12px 40px rgba(0,0,0,0.5); display: flex; flex-direction: column">
+          <sc-for list="{{rows}}" as="rw" hint-placeholder-count="6">
+            <div style="display: flex; justify-content: space-between; align-items: center; height: 30px; font-size: 13px; border-bottom: 1px solid #2A3746"><span style="color: #B6C2CF">{{rw.k}}</span><span style="font-family: 'JetBrains Mono', monospace; color: {{rw.c}}">{{rw.v}}</span></div>
+          </sc-for>
+          <p style="margin: 8px 0 0; font-size: 12px; color: #8695A7">去同步次數只在開發模式顯示</p>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">聲明：三種外觀，文案寫死在元件裡</h2>
+        <div style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: #B6C2CF"><span style="width: 56px; color: #8695A7">inline</span><span>純積分，無儲值、無兌換　<a href="#about" style="display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px">說明</a></span></div>
+        <div style="display: flex; align-items: center; gap: 12px; font-size: 12px; color: #B6C2CF"><span style="width: 56px; color: #8695A7">pill</span><span aria-label="純積分，無儲值、無兌換" style="display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid #64748B; background: #111821">純積分</span></div>
+        <div style="display: flex; align-items: flex-start; gap: 12px; font-size: 12px; color: #B6C2CF"><span style="width: 56px; flex: none; color: #8695A7">block</span><p style="margin: 0; line-height: 1.5; max-width: 420px; text-wrap: pretty">這裡的遊戲只使用遊戲內積分：不能儲值、不能兌換成現金或任何有價物，也不能轉讓。</p></div>
+      </section>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 32px">
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">降級提示條</h2>
+        <sc-for list="{{banners}}" as="bn" hint-placeholder-count="3">
+          <div role="status" style="height: 44px; box-sizing: border-box; padding: 0 12px; border-radius: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: {{bn.bg}}; border: 1px solid {{bn.c}}; font-size: 14px"><span style="display: flex; gap: 8px"><span style="color: {{bn.c}}; font-weight: 700">{{bn.icon}}</span>{{bn.text}}</span><span style="font-size: 12px; color: #B6C2CF">{{bn.side}}</span></div>
+        </sc-for>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">對話框</h2>
+        <div role="alertdialog" aria-labelledby="kit-dlg" style="width: 480px; box-sizing: border-box; padding: 24px; border-radius: 12px; background: #1A2430; box-shadow: 0 12px 40px rgba(0,0,0,0.5); display: flex; flex-direction: column; gap: 10px">
+          <h3 id="kit-dlg" style="margin: 0; font-size: 20px; font-weight: 700">連線中斷</h3>
+          <p style="margin: 0; font-size: 14px; line-height: 1.5; color: #B6C2CF">你的座位保留到這一局結束（還有 52 秒）。網路恢復後會自動接回。</p>
+          <p style="margin: 0; font-size: 12px; line-height: 1.5; color: #B6C2CF; text-wrap: pretty">這裡的遊戲只使用遊戲內積分：不能儲值、不能兌換成現金或任何有價物，也不能轉讓。</p>
+          <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px">
+            <button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 6px; border: 1px solid #64748B; background: transparent; color: #F1F5F9; font: inherit; font-size: 14px">回大廳</button>
+            <button type="button" autofocus style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700">重新連線</button>
+          </div>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">按鈕：主要動作在右，次要在左</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+          <button type="button" style="min-height: 44px; padding: 0 16px; border-radius: 6px; border: 1px solid #64748B; background: transparent; color: #F1F5F9; font: inherit; font-size: 14px">次要</button>
+          <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700">主要</button>
+          <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #2575D6; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700">懸停</button>
+          <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #1A64C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700">按下</button>
+          <button type="button" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700; box-shadow: 0 0 0 2px #0A0F14, 0 0 0 4px #3B9EFF">焦點</button>
+          <button type="button" disabled="{{ true }}" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 1px solid #2A3746; background: transparent; color: #8695A7; font: inherit; font-size: 14px">停用</button>
+          <button type="button" aria-busy="true" style="min-height: 44px; padding: 0 18px; border-radius: 6px; border: 0; background: #1A64C0; color: #FFFFFF; font: inherit; font-size: 14px; font-weight: 700">處理中…</button>
+        </div>
+      </section>
+      <section style="display: flex; flex-direction: column; gap: 12px">
+        <h2 style="margin: 0; font-size: 18px; font-weight: 700">平台色票（已核准定稿＋提案新增）</h2>
+        <div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px">
+          <sc-for list="{{swatches}}" as="sw" hint-placeholder-count="14">
+            <div style="display: flex; flex-direction: column; gap: 4px"><div style="height: 32px; border-radius: 6px; background: {{sw.c}}; border: 1px solid #2A3746"></div><span style="font-size: 12px; color: #B6C2CF; overflow-wrap: anywhere">{{sw.n}}</span></div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1040}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      levels: [
+        { name: '良好', c: '#34D399', icon: '●', text: '32 ms' },
+        { name: '不穩', c: '#FBBF24', icon: '▲', text: '186 ms' },
+        { name: '重連中', c: '#3B9EFF', icon: '↻', text: '重連中' },
+        { name: '斷線', c: '#F87171', icon: '✕', text: '離線' },
+      ],
+      rows: [
+        { k: '狀態', v: '良好', c: '#34D399' }, { k: '延遲', v: '32 ms', c: '#F1F5F9' }, { k: '抖動', v: '4 ms', c: '#F1F5F9' },
+        { k: '更新頻率', v: '19／20', c: '#F1F5F9' }, { k: '本局重連', v: '0', c: '#F1F5F9' }, { k: '伺服器版本', v: 'v0.4.0', c: '#F1F5F9' },
+      ],
+      banners: [
+        { c: '#FBBF24', bg: 'rgba(251,191,36,0.14)', icon: '▲', text: '網路不穩，畫面可能延遲。操作照常送出。', side: '186 ms' },
+        { c: '#3B9EFF', bg: 'rgba(59,158,255,0.14)', icon: '↻', text: '正在重新連線…你的座位會保留。', side: '已過 4 秒' },
+        { c: '#34D399', bg: 'rgba(52,211,153,0.12)', icon: '●', text: '已重新連線。', side: '1 秒後淡出' },
+        { c: '#F87171', bg: 'rgba(248,113,113,0.14)', icon: '✕', text: '目前沒有網路。恢復後會自動更新。', side: '' },
+      ],
+      swatches: [
+        { n: 'bg.0', c: '#0A0F14' }, { n: 'bg.1', c: '#111821' }, { n: 'bg.2', c: '#1A2430' }, { n: 'border', c: '#2A3746' },
+        { n: 'borderStrong', c: '#64748B' }, { n: 'text.1', c: '#F1F5F9' }, { n: 'text.3', c: '#8695A7' },
+        { n: 'primary', c: '#3B9EFF' }, { n: 'primaryFill', c: '#1F6FD1' }, { n: 'accent', c: '#22D3C5' }, { n: 'conn.ok', c: '#34D399' },
+        { n: 'conn.degraded', c: '#FBBF24' }, { n: 'conn.offline', c: '#F87171' }, { n: 'secondary', c: '#7A8CA5' },
+      ],
+    };
+  }
+}
+</script>
+</body>
+</html>

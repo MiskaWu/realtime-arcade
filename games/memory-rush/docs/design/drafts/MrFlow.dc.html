@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>搶記憶體配對與驗牌</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="position: relative; overflow: hidden; box-sizing: border-box; width: {{vw}}px; height: {{vh}}px; background: #0A0F14; color: #F1F5F9; font-family: Inter, 'Noto Sans TC', system-ui, sans-serif; display: flex; flex-direction: column">
+  <header style="flex: none; height: {{L.bar}}px; box-sizing: border-box; padding: 0 {{L.pad}}px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #2A3746; background: #111821">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <a href="#lobby" style="display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; font-size: {{L.body}}px">← 大廳</a>
+      <span style="font-weight: 800; letter-spacing: -0.02em; font-size: {{L.title}}px">{{heading}}</span>
+    </div>
+    <span style="display: inline-flex; align-items: center; gap: 6px; height: {{L.pillH}}px; padding: 0 10px; border-radius: 999px; border: 1px solid {{conn.c}}; color: #F1F5F9; font-size: {{L.tag}}px; white-space: nowrap"><span style="color: {{conn.c}}; font-weight: 700">{{conn.icon}}</span>{{conn.text}}</span>
+  </header>
+
+  <sc-if value="{{showBanner}}" hint-placeholder-val="{{ false }}">
+    <div role="status" style="flex: none; align-self: center; width: {{L.cardW}}px; margin-top: {{L.gap}}px; box-sizing: border-box; min-height: 36px; padding: 6px 12px; border-radius: 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; background: {{banner.bg}}; border: 1px solid {{banner.c}}; font-size: {{L.small}}px"><span style="display: flex; gap: 8px"><span style="color: {{banner.c}}; font-weight: 700">{{banner.icon}}</span><span>{{banner.text}}</span></span><span style="color: #B6C2CF; font-size: {{L.tag}}px; white-space: nowrap">{{banner.side}}</span></div>
+  </sc-if>
+
+  <main style="flex: 1; min-height: 0; box-sizing: border-box; padding: {{L.gap}}px {{L.pad}}px; display: flex; flex-direction: column; align-items: center; justify-content: {{L.justify}}">
+    <sc-if value="{{isMatch}}" hint-placeholder-val="{{ true }}">
+      <section aria-labelledby="mt" style="width: {{L.cardW}}px; box-sizing: border-box; padding: {{L.cardPad}}px; border-radius: 12px; background: #111821; border: 1px solid #64748B; display: flex; flex-direction: column; gap: {{L.inner}}px">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <h1 id="mt" style="margin: 0; font-size: {{L.h1}}px; line-height: 1.2; font-weight: 800; letter-spacing: -0.02em">搶記憶體</h1>
+          <p style="margin: 0; font-size: {{L.body}}px; line-height: 1.45; color: #B6C2CF">四人同場射擊電路板上的零件，局終依行情計分。一局 90 秒。</p>
+        </div>
+        <sc-if value="{{m.showField}}" hint-placeholder-val="{{ true }}">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: {{L.small}}px; color: #B6C2CF">顯示名稱
+            <input value="{{m.name}}" aria-invalid="{{m.invalid}}" aria-describedby="name-hint" style="box-sizing: border-box; height: 44px; padding: 0 12px; border-radius: 6px; border: 1px solid {{m.fieldBd}}; background: #0A0F14; color: #F1F5F9; font: inherit; font-size: {{L.body}}px">
+            <span id="name-hint" style="font-size: {{L.tag}}px; color: {{m.hintC}}">{{m.hint}}</span>
+          </label>
+        </sc-if>
+        <sc-if value="{{m.searching}}" hint-placeholder-val="{{ false }}">
+          <div role="status" style="display: flex; flex-direction: column; gap: 8px">
+            <div style="font-size: {{L.body}}px; font-weight: 700">配對中…已找到 2／4 人</div>
+            <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px">
+              <sc-for list="{{m.slots}}" as="sl" hint-placeholder-count="4"><div style="height: 36px; border-radius: 6px; border: 2px solid {{sl.c}}; background: {{sl.bg}}; display: flex; align-items: center; justify-content: center; font-size: {{L.tag}}px; color: {{sl.fg}}">{{sl.t}}</div></sc-for>
+            </div>
+            <div style="font-size: {{L.tag}}px; color: #B6C2CF">3 秒內湊不滿四人會由電腦玩家補上。</div>
+          </div>
+        </sc-if>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <span style="font-size: {{L.tag}}px; color: #B6C2CF">{{m.note}}</span>
+          <div style="display: flex; gap: 8px; flex: none">
+            <button type="button" disabled="{{m.btnOff}}" style="min-height: {{L.btnH}}px; padding: 0 18px; border-radius: 6px; border: {{m.btnBd}}; background: {{m.btnBg}}; color: {{m.btnFg}}; font: inherit; font-size: {{L.btn}}px; font-weight: {{m.btnW}}; white-space: nowrap">{{m.btn}}</button>
+          </div>
+        </div>
+        <div style="font-size: {{L.tag}}px; color: #B6C2CF; border-top: 1px solid #2A3746; padding-top: 8px">純積分，無儲值、無兌換</div>
+      </section>
+    </sc-if>
+
+    <sc-if value="{{isVerify}}" hint-placeholder-val="{{ false }}">
+      <section aria-labelledby="vt" style="width: {{L.verifyW}}px; flex: 1; min-height: 0; box-sizing: border-box; padding: {{L.cardPad}}px; border-radius: 12px; background: #111821; border: 1px solid #64748B; display: flex; flex-direction: column; gap: {{L.inner}}px">
+        <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 12px">
+          <h1 id="vt" style="margin: 0; font-size: {{L.title}}px; font-weight: 700">{{v.head}}</h1>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: {{L.small}}px; color: #B6C2CF; white-space: nowrap">{{v.progress}}</span>
+        </div>
+        <ol style="list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: {{L.cols}}; grid-auto-flow: row dense; align-content: start; gap: 8px">
+          <sc-for list="{{v.items}}" as="it" hint-placeholder-count="6">
+            <li style="grid-column: {{it.span}}; border-radius: 6px; border: 1px solid {{it.bd}}; background: #0F151D">
+              <button type="button" aria-expanded="{{it.open}}" style="width: 100%; min-height: {{L.row}}px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border: 0; background: transparent; color: #F1F5F9; font: inherit; font-size: {{L.small}}px; text-align: left">
+                <span aria-hidden="true" style="width: 18px; text-align: center; color: {{it.c}}; font-weight: 700">{{it.icon}}</span>
+                <span style="flex: 1">{{it.name}}</span>
+                <span style="color: {{it.c}}; font-size: {{L.tag}}px">{{it.state}}</span>
+              </button>
+              <sc-if value="{{it.detail}}" hint-placeholder-val="{{ false }}"><div style="padding: 0 10px 8px 38px; font-size: {{L.tag}}px; line-height: 1.5; color: #F1F5F9"><span style="font-family: 'JetBrains Mono', monospace">第 20.6 秒（tick 412）　預期 0.4127　實際 0.6031</span><sc-if value="{{L.why}}" hint-placeholder-val="{{ true }}"><br><span style="color: #B6C2CF">用的是伺服器公布的種子；重播檔可能被改過，或伺服器的公布有誤。</span></sc-if></div></sc-if>
+            </li>
+          </sc-for>
+        </ol>
+        <sc-if value="{{v.okText}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: {{L.small}}px; line-height: 1.5; color: #F1F5F9">六項都吻合。這一局的隨機結果在開局前就已鎖定，你可以自己重算一遍。</p></sc-if>
+        <p style="margin: 0; font-size: {{L.tag}}px; line-height: 1.5; color: #B6C2CF">這裡的遊戲只使用遊戲內積分：不能儲值、不能兌換成現金或任何有價物，也不能轉讓。</p>
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+          <span style="font-size: {{L.tag}}px; color: #B6C2CF">{{v.note}}</span>
+          <div style="display: flex; gap: 8px; flex: none">
+            <button type="button" disabled="{{v.dlOff}}" style="min-height: {{L.btnH}}px; padding: 0 14px; border-radius: 6px; border: 1px solid {{v.dlBd}}; background: transparent; color: {{v.dlFg}}; font: inherit; font-size: {{L.btn}}px">下載重播</button>
+            <button type="button" style="min-height: {{L.btnH}}px; padding: 0 18px; border-radius: 6px; border: 0; background: #1F6FD1; color: #FFFFFF; font: inherit; font-size: {{L.btn}}px; font-weight: 700">回結算</button>
+          </div>
+        </div>
+      </section>
+    </sc-if>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"vw":{"editor":"int","default":1280},"vh":{"editor":"int","default":720},"screen":{"editor":"enum","options":["match","verify"],"default":"match"},"state":{"editor":"enum","options":["normal","loading","degraded","reconnecting","offline","error","busy","result"],"default":"normal"},"$preview":{"width":1280,"height":720}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const vw = Number(this.props.vw ?? 1280), vh = Number(this.props.vh ?? 720);
+    const screen = this.props.screen ?? 'match', state = this.props.state ?? 'normal';
+    const tier = vh <= 480 ? 'phone' : vw >= 1600 && vh >= 1000 ? 'large' : 'wide';
+    const phone = tier === 'phone', big = tier === 'large';
+    const L = { bar: phone ? 44 : big ? 72 : 60, pad: phone ? 12 : 48, gap: phone ? 8 : big ? 24 : 20, cardW: Math.min(vw - (phone ? 24 : 96), phone ? 560 : big ? 760 : 600),
+      cardPad: phone ? 12 : big ? 28 : 20, inner: phone ? 8 : big ? 16 : 12, h1: phone ? 20 : big ? 32 : 26, title: phone ? 16 : big ? 24 : 18, body: big ? 18 : 14, small: big ? 18 : 14,
+      tag: big ? 18 : 12, pillH: big ? 36 : 28, btn: big ? 18 : 14, btnH: big ? 52 : 44, row: big ? 52 : 44, cols: phone ? 'repeat(3, minmax(0, 1fr))' : '1fr', why: !phone, verifyW: Math.min(vw - (phone ? 24 : 96), phone ? 820 : big ? 760 : 600), justify: phone ? 'flex-start' : 'center' };
+    const isMatch = screen === 'match', isVerify = screen === 'verify';
+    const banners = {
+      degraded: { c: '#FBBF24', bg: 'rgba(251,191,36,0.14)', icon: '▲', text: '網路不穩，配對可能較慢。', side: '420 ms' },
+      reconnecting: { c: '#3B9EFF', bg: 'rgba(59,158,255,0.14)', icon: '↻', text: isVerify ? '正在重新連線…驗牌在你的裝置上算，不受影響。' : '正在重新送出配對…', side: '已過 3 秒' },
+      offline: { c: '#F87171', bg: 'rgba(248,113,113,0.14)', icon: '✕', text: isVerify ? '目前沒有網路。驗牌照常，只有下載重播要等恢復上網。' : '目前沒有網路。', side: '' },
+    };
+    const banner = banners[state] ?? banners.degraded;
+    const conns = { ok: { c: '#34D399', icon: '●', text: '良好' }, degraded: { c: '#FBBF24', icon: '▲', text: '不穩' }, reconnecting: { c: '#3B9EFF', icon: '↻', text: '重連中' }, offline: { c: '#F87171', icon: '✕', text: '離線' } };
+    const conn = conns[state] ?? conns.ok;
+    // 配對
+    const searching = isMatch && state === 'loading';
+    const primary = { btnBg: '#1F6FD1', btnFg: '#FFFFFF', btnBd: '0', btnW: 700, btnOff: false };
+    const disabled = { btnBg: 'transparent', btnFg: '#8695A7', btnBd: '1px solid #2A3746', btnW: 400, btnOff: true };
+    const second = { btnBg: 'transparent', btnFg: '#F1F5F9', btnBd: '1px solid #64748B', btnW: 400, btnOff: false };
+    const matchBy = {
+      normal: { ...primary, btn: '開始配對', note: '', name: '訪客 4821', hint: '2 到 12 個字，可以用中英文與數字。', invalid: 'false' },
+      loading: { ...second, btn: '取消', note: '', name: '', hint: '', invalid: 'false' },
+      degraded: { ...primary, btn: '開始配對', note: '', name: '訪客 4821', hint: '2 到 12 個字，可以用中英文與數字。', invalid: 'false' },
+      reconnecting: { ...disabled, btn: '送出中…', note: '自動重試，不用再按。', name: '訪客 4821', hint: '2 到 12 個字，可以用中英文與數字。', invalid: 'false' },
+      offline: { ...disabled, btn: '開始配對', note: '恢復上網後可開始。', name: '訪客 4821', hint: '2 到 12 個字，可以用中英文與數字。', invalid: 'false' },
+      error: { ...disabled, btn: '開始配對', note: '', name: '小', hint: '名稱太短：至少 2 個字。', invalid: 'true' },
+      busy: { ...disabled, btn: '2 秒後自動再試', note: '現在開始的人太多。', name: '訪客 4821', hint: '2 到 12 個字，可以用中英文與數字。', invalid: 'false' },
+    };
+    const mb = matchBy[state] ?? matchBy.normal;
+    const m = { ...mb, searching, showField: !searching, fieldBd: mb.invalid === 'true' ? '#F87171' : '#64748B', hintC: mb.invalid === 'true' ? '#F87171' : '#B6C2CF',
+      slots: [['你', '#4FC3F7', 'rgba(79,195,247,0.16)', '#F1F5F9'], ['Mina', '#F2C14E', 'rgba(242,193,78,0.16)', '#F1F5F9'], ['等待中', '#2A3746', 'transparent', '#B6C2CF'], ['等待中', '#2A3746', 'transparent', '#B6C2CF']].map(([t, c, bg, fg]) => ({ t, c, bg, fg })) };
+    // 驗牌
+    const names = ['種子承諾', '行情', '生成', '擲骰', '翻新貨', '分數'];
+    const ok = { icon: '✔', c: '#34D399', state: '吻合', bd: '#2A3746' };
+    const items0 = names.map((name, i) => {
+      if (state === 'loading') return { name, ...(i < 3 ? ok : i === 3 ? { icon: '…', c: '#3B9EFF', state: '計算中', bd: '#2A3746' } : { icon: '·', c: '#8695A7', state: '未開始', bd: '#2A3746' }), open: 'false', detail: false };
+      if (state === 'error' && i === 3) return { name, icon: '✘', c: '#F87171', state: '不一致', bd: '#F87171', open: 'true', detail: true };
+      if (state === 'normal') return { name, icon: '›', c: '#B6C2CF', state: '點開看細節', bd: '#2A3746', open: 'false', detail: false };
+      return { name, ...ok, open: 'false', detail: false };
+    });
+    const items = items0.map((it) => ({ ...it, span: it.detail ? '1 / -1' : 'auto' }));
+    const dlOff = state === 'offline' || state === 'reconnecting';
+    const v = { items, head: state === 'error' ? '第 20.6 秒的擲骰和伺服器公布的不一致' : state === 'result' ? '六項都吻合' : '我要驗牌', progress: state === 'loading' ? '3／6' : state === 'normal' ? '尚未重算' : '6／6',
+      okText: state === 'result', dlOff, dlBd: dlOff ? '#2A3746' : '#64748B', dlFg: dlOff ? '#8695A7' : '#F1F5F9', note: dlOff ? '下載重播要等恢復上網。' : '' };
+    const heading = isVerify ? '驗牌' : '配對';
+    return { vw, vh, L, isMatch, isVerify, heading, banner, conn, showBanner: Boolean(banners[state]) && !(isVerify && state === 'degraded'), m, v };
+  }
+}
+</script>
+</body>
+</html>

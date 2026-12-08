@@ -1,0 +1,437 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-07T17:49:50Z"
+  },
+  "title": "Realtime Arcade 版面與狀態稿",
+  "launch": {
+    "view": "canvas",
+    "page": "mr"
+  },
+  "pages": [
+    {
+      "id": "mr",
+      "name": "搶記憶體"
+    },
+    {
+      "id": "platform",
+      "name": "平台"
+    }
+  ],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1400,
+      "h": 824,
+      "title": "總覽：這份稿決定了什麼",
+      "page": "mr"
+    },
+    "MrZones.dc.html": {
+      "x": 1480,
+      "y": 0,
+      "w": 2236,
+      "h": 860,
+      "title": "分區圖：四角留給面板、名牌朝中央",
+      "page": "mr"
+    },
+    "MrNormal.dc.html": {
+      "x": 0,
+      "y": 1270,
+      "w": 2236,
+      "h": 860,
+      "title": "一般",
+      "page": "mr"
+    },
+    "MrLoading.dc.html": {
+      "x": 2316,
+      "y": 1270,
+      "w": 2236,
+      "h": 860,
+      "title": "載入（三）：開局倒數",
+      "page": "mr"
+    },
+    "MrDegraded.dc.html": {
+      "x": 0,
+      "y": 2250,
+      "w": 2236,
+      "h": 860,
+      "title": "網路不穩",
+      "page": "mr"
+    },
+    "MrReconnecting.dc.html": {
+      "x": 2316,
+      "y": 2250,
+      "w": 2236,
+      "h": 860,
+      "title": "重連中",
+      "page": "mr"
+    },
+    "MrOffline.dc.html": {
+      "x": 0,
+      "y": 3230,
+      "w": 2236,
+      "h": 860,
+      "title": "斷線",
+      "page": "mr"
+    },
+    "MrError.dc.html": {
+      "x": 2316,
+      "y": 3230,
+      "w": 2236,
+      "h": 860,
+      "title": "錯誤：遊戲已更新",
+      "page": "mr"
+    },
+    "MrResult.dc.html": {
+      "x": 0,
+      "y": 4210,
+      "w": 2236,
+      "h": 860,
+      "title": "結果：本局結算",
+      "page": "mr"
+    },
+    "MrSeatRight.dc.html": {
+      "x": 2316,
+      "y": 4210,
+      "w": 2236,
+      "h": 860,
+      "title": "自己坐右下、手機有瀏海、對手離線",
+      "page": "mr"
+    },
+    "MrGame.dc.html": {
+      "x": 0,
+      "y": 15316,
+      "w": 1280,
+      "h": 720,
+      "title": "元件：遊戲畫面（以參數切換尺寸與狀態）",
+      "page": "mr"
+    },
+    "Kit.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 1040,
+      "title": "共用元件：連線、聲明、提示條、對話框",
+      "page": "platform"
+    },
+    "Lobby.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 720,
+      "title": "元件：大廳（以參數切換尺寸與狀態）",
+      "page": "platform"
+    },
+    "LobbyNormal.dc.html": {
+      "x": 0,
+      "y": 1390,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：一般",
+      "page": "platform"
+    },
+    "LobbyLoading.dc.html": {
+      "x": 2316,
+      "y": 1390,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：載入",
+      "page": "platform"
+    },
+    "LobbyEmpty.dc.html": {
+      "x": 0,
+      "y": 2370,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：空資料",
+      "page": "platform"
+    },
+    "LobbyDegraded.dc.html": {
+      "x": 2316,
+      "y": 2370,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：網路不穩",
+      "page": "platform"
+    },
+    "LobbyRefetch.dc.html": {
+      "x": 0,
+      "y": 3350,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：重連中（重新取得清單）",
+      "page": "platform"
+    },
+    "LobbyOffline.dc.html": {
+      "x": 2316,
+      "y": 3350,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：斷線",
+      "page": "platform"
+    },
+    "LobbyError.dc.html": {
+      "x": 0,
+      "y": 4330,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：錯誤",
+      "page": "platform"
+    },
+    "LobbyResult.dc.html": {
+      "x": 2316,
+      "y": 4330,
+      "w": 2236,
+      "h": 860,
+      "title": "大廳：從遊戲回來",
+      "page": "platform"
+    },
+    "MrRoomClosed.dc.html": {
+      "x": 0,
+      "y": 5190,
+      "w": 2236,
+      "h": 860,
+      "title": "錯誤：房間沒有開成",
+      "page": "mr"
+    },
+    "MrResultOffline.dc.html": {
+      "x": 2316,
+      "y": 5190,
+      "w": 2236,
+      "h": 860,
+      "title": "結果：離線時這一局結束了",
+      "page": "mr"
+    },
+    "MrSizes.dc.html": {
+      "x": 0,
+      "y": 7460,
+      "w": 2952,
+      "h": 1176,
+      "title": "另外兩個尺寸：915×412 與 1920×1080",
+      "page": "mr"
+    },
+    "MrMatchNormal.dc.html": {
+      "x": 0,
+      "y": 9066,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：一般",
+      "page": "mr"
+    },
+    "MrMatchLoading.dc.html": {
+      "x": 2316,
+      "y": 9066,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：配對中",
+      "page": "mr"
+    },
+    "MrMatchDegraded.dc.html": {
+      "x": 0,
+      "y": 10046,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：網路不穩",
+      "page": "mr"
+    },
+    "MrMatchReconnecting.dc.html": {
+      "x": 2316,
+      "y": 10046,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：重新送出中",
+      "page": "mr"
+    },
+    "MrMatchOffline.dc.html": {
+      "x": 0,
+      "y": 11026,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：斷線",
+      "page": "mr"
+    },
+    "MrMatchError.dc.html": {
+      "x": 2316,
+      "y": 11026,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：名稱不合規則",
+      "page": "mr"
+    },
+    "MrMatchBusy.dc.html": {
+      "x": 0,
+      "y": 12006,
+      "w": 2236,
+      "h": 860,
+      "title": "配對：伺服器忙",
+      "page": "mr"
+    },
+    "MrVerifyNormal.dc.html": {
+      "x": 2316,
+      "y": 12006,
+      "w": 2236,
+      "h": 860,
+      "title": "驗牌：一般",
+      "page": "mr"
+    },
+    "MrVerifyLoading.dc.html": {
+      "x": 0,
+      "y": 12986,
+      "w": 2236,
+      "h": 860,
+      "title": "驗牌：重算中",
+      "page": "mr"
+    },
+    "MrVerifyError.dc.html": {
+      "x": 2316,
+      "y": 12986,
+      "w": 2236,
+      "h": 860,
+      "title": "驗牌：有一項不一致",
+      "page": "mr"
+    },
+    "MrVerifyResult.dc.html": {
+      "x": 0,
+      "y": 13966,
+      "w": 2236,
+      "h": 860,
+      "title": "驗牌：六項都吻合",
+      "page": "mr"
+    },
+    "MrVerifyOffline.dc.html": {
+      "x": 2316,
+      "y": 13966,
+      "w": 2236,
+      "h": 860,
+      "title": "驗牌：網路不穩、重連中或斷線",
+      "page": "mr"
+    },
+    "MrFlow.dc.html": {
+      "x": 1360,
+      "y": 15316,
+      "w": 1280,
+      "h": 720,
+      "title": "元件：配對與驗牌（以參數切換畫面與狀態）",
+      "page": "mr"
+    },
+    "LobbySizes.dc.html": {
+      "x": 0,
+      "y": 5560,
+      "w": 2952,
+      "h": 1176,
+      "title": "大廳：另外兩個尺寸",
+      "page": "platform"
+    },
+    "MrLoadAssets.dc.html": {
+      "x": 0,
+      "y": 6170,
+      "w": 2236,
+      "h": 860,
+      "title": "載入（一）：載入素材",
+      "page": "mr"
+    },
+    "MrWaitPlayers.dc.html": {
+      "x": 2316,
+      "y": 6170,
+      "w": 2236,
+      "h": 860,
+      "title": "載入（二）：等待玩家",
+      "page": "mr"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "MrZones.dc.html",
+    "MrNormal.dc.html",
+    "MrLoadAssets.dc.html",
+    "MrWaitPlayers.dc.html",
+    "MrLoading.dc.html",
+    "MrDegraded.dc.html",
+    "MrReconnecting.dc.html",
+    "MrOffline.dc.html",
+    "MrError.dc.html",
+    "MrRoomClosed.dc.html",
+    "MrResult.dc.html",
+    "MrResultOffline.dc.html",
+    "MrSeatRight.dc.html",
+    "MrSizes.dc.html",
+    "MrMatchNormal.dc.html",
+    "MrMatchLoading.dc.html",
+    "MrMatchDegraded.dc.html",
+    "MrMatchReconnecting.dc.html",
+    "MrMatchOffline.dc.html",
+    "MrMatchError.dc.html",
+    "MrMatchBusy.dc.html",
+    "MrVerifyNormal.dc.html",
+    "MrVerifyLoading.dc.html",
+    "MrVerifyError.dc.html",
+    "MrVerifyResult.dc.html",
+    "MrVerifyOffline.dc.html",
+    "MrGame.dc.html",
+    "MrFlow.dc.html",
+    "Kit.dc.html",
+    "Lobby.dc.html",
+    "LobbyNormal.dc.html",
+    "LobbyLoading.dc.html",
+    "LobbyEmpty.dc.html",
+    "LobbyDegraded.dc.html",
+    "LobbyRefetch.dc.html",
+    "LobbyOffline.dc.html",
+    "LobbyError.dc.html",
+    "LobbyResult.dc.html",
+    "LobbySizes.dc.html"
+  ],
+  "notes": {
+    "mrStates": {
+      "x": 0,
+      "y": 1010,
+      "text": "搶記憶體：遊戲中的十一種狀態（每張左邊手機橫向 844×390、右邊桌機 1280×720）",
+      "kind": "title1",
+      "maxW": 4552,
+      "page": "mr"
+    },
+    "mrComponent": {
+      "x": 0,
+      "y": 15066,
+      "text": "元件",
+      "kind": "title1",
+      "maxW": 2640,
+      "page": "mr"
+    },
+    "pfStates": {
+      "x": 0,
+      "y": 1130,
+      "text": "大廳：八種狀態（每張左邊手機橫向 844×390、右邊桌機 1280×720）",
+      "kind": "title1",
+      "maxW": 4552,
+      "page": "platform"
+    },
+    "mrSizes": {
+      "x": 0,
+      "y": 7210,
+      "text": "另外兩個尺寸（915×412、1920×1080）",
+      "kind": "title1",
+      "maxW": 2952,
+      "page": "mr"
+    },
+    "mrFlow": {
+      "x": 0,
+      "y": 8816,
+      "text": "配對與驗牌（每張左邊手機橫向、右邊桌機）",
+      "kind": "title1",
+      "maxW": 4552,
+      "page": "mr"
+    },
+    "pfSizes": {
+      "x": 0,
+      "y": 5310,
+      "text": "大廳：另外兩個尺寸（915×412、1920×1080）",
+      "kind": "title1",
+      "maxW": 2952,
+      "page": "platform"
+    }
+  },
+  "designSystems": []
+}

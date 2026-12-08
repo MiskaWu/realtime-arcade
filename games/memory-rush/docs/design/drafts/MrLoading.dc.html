@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>載入（三）：開局倒數</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2236px; height: 860px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 844px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 844×390</div>
+    <div style="width: 844px; height: 390px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="844" vh="390" state="loading" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="844px,390px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">載入（三）：開局倒數</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">三段的最後一段</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">前兩段是載入素材與等待玩家（各有一張）。上方的局時倒數這時先收起，只留中央的開局倒數，免得兩個計時混在一起。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">承諾先給</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">倒數時就顯示「這一局的隨機結果已經鎖定」與承諾碼，驗牌從開局就看得見。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">電腦玩家</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">電腦玩家在配對時就已補上，名牌標「電腦」。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">能做什麼</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">可以先選押注；還不能開火。</div></div>
+    </div>
+  </div>
+  <div style="width: 1280px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1280×720</div>
+    <div style="width: 1280px; height: 720px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1280" vh="720" state="loading" own="left" inset="0" show-zones="{{ false }}" opp-offline="{{ false }}" hint-size="1280px,720px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2236,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

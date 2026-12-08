@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>自己坐右下、手機有瀏海、對手離線</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Noto+Sans+TC:wght@400;500;700&amp;family=JetBrains+Mono:wght@400;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3B9EFF}a:hover{color:#7DBEFF}
+</style>
+</helmet>
+<div style="width: 2236px; height: 860px; box-sizing: border-box; padding: 32px; background: #0A0F14; color: #F1F5F9; font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif; display: flex; gap: 48px">
+  <div style="width: 844px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">手機橫向 844×390　瀏海安全區 47 px</div>
+    <div style="width: 844px; height: 390px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="844" vh="390" state="normal" own="right" inset="47" show-zones="{{ true }}" opp-offline="{{ true }}" hint-size="844px,390px"></dc-import></div>
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 24px; line-height: 1.15; font-weight: 800; letter-spacing: -0.02em">自己坐右下、手機有瀏海、對手離線</h2>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">坐右下時</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">同兩條規則：自己的名牌在砲台左邊（朝中央），右下角落照樣只放押注，不會撞到。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">瀏海</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">手機橫向時左右的面板與按鈕往內縮到安全區內；左下角落的寬度上限從 205 縮到 158 px，144 px 寬的面板仍放得下。</div></div>
+      <div style="display: flex; flex-direction: column; gap: 2px"><div style="font-size: 14px; font-weight: 700; color: #F1F5F9">對手離線</div><div style="font-size: 14px; line-height: 1.45; color: #B6C2CF">4P 阿華的名牌標「離線」，底板換成場地底色（仍不透明）、外框改虛線，字維持清楚（對比照常 4.5:1 以上）；他的砲台不動、子彈照常結算。不跳提示條。</div></div>
+    </div>
+  </div>
+  <div style="width: 1280px; display: flex; flex-direction: column; gap: 12px">
+    <div style="font-size: 15px; color: #8695A7">桌機 1280×720</div>
+    <div style="width: 1280px; height: 720px; border-radius: 12px; overflow: hidden; border: 1px solid #2A3746; box-sizing: content-box"><dc-import name="MrGame" vw="1280" vh="720" state="normal" own="right" inset="0" show-zones="{{ false }}" opp-offline="{{ true }}" hint-size="1280px,720px"></dc-import></div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2236,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
