@@ -28,9 +28,9 @@ lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
 
 DUE=2026-13-45 scripts/new-game.sh scaffold-baddue request >/dev/null 2>&1 && fail "DUE=2026-13-45 不是真的日期，new-game 卻放行"
 [[ ! -e games/scaffold-baddue ]] || fail "DUE 不合法時 new-game 不該留下任何東西"
-scripts/new-game.sh scaffold-probe request >/dev/null || fail "make new-game 沒有成功"
-scripts/gen-golangci.sh --check >/dev/null || fail "產生後 .golangci.yml 與 games/* 不同步"
-GAME=scaffold-probe scripts/check-sim-purity.sh >/dev/null || fail "空遊戲的 sim 純度沒過"
+step_out=$(scripts/new-game.sh scaffold-probe request 2>&1) || fail "make new-game 沒有成功：$(tail -n 8 <<<"$step_out")"
+step_out=$(scripts/gen-golangci.sh --check 2>&1) || fail "產生後 .golangci.yml 與 games/* 不同步：$(tail -n 8 <<<"$step_out")"
+step_out=$(GAME=scaffold-probe scripts/check-sim-purity.sh 2>&1) || fail "空遊戲的 sim 純度沒過：$(tail -n 8 <<<"$step_out")"
 conf_out=$(scripts/check-game-conformance.sh 2>&1) || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：$(grep -vE '^::warning|^\[.*\] 規章 [0-9]+ 條' <<<"$conf_out" | tail -n 8)"
 
 # 佔位一定看得見（裁決 D-2026-12-08-F0-01）：待補清單有這款遊戲的列、放進上架清單會被擋、刪掉列但留著佔位會失敗。
