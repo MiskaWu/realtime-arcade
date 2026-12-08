@@ -443,15 +443,15 @@ flowchart LR
 - 狀態：部分強制。缺口是 commit 前不掃暫存區。建議加一個掃暫存區的目標（`gitleaks git --pre-commit --staged`）進 `verify-fast` 或 `lefthook.yml` 的 pre-commit（兩者屬協調線）；在那之前，commit 之後、推送之前補跑一次 `make check-secrets-history`。
 - 相關：L-028；憲法第 15 條
 
-### L-035　能力宣告檢查讀 game.mk 的字面，make 卻取最後一次求值
+### L-035　能力宣告檢查讀 game.mk 的字面，make 卻取最後一次求值；第一版改成另外模擬 include 仍然不是各層走訪的那一份
 
-- 日期：2026-12-09　發現於：追蹤單 #51（#45 的審查），F0 在 #50 之後收
-- 症狀：`check-game-caps.sh` 只讀 `game.mk` 第一個 `CAPS_<id> :=` 那一行，make 取的是最後一次賦值。在 `game.mk` 末尾加一行 `CAPS_<id> :=`（或 `+=`、`override`、在別款的 `game.mk` 裡改這款的），L1、L2 等層就安靜變成不走訪，檢查卻照樣通過。
-- 根因：「這款有哪些層」的真相是 make 求值後的結果，檢查卻自己重新解析一次文字，兩套語意並存。make 的賦值有很多寫法（接續行、`+=`、`override`、條件式、跨檔），文字解析永遠追不完。
-- 為什麼沒有更早被抓到：L-031 的測試只驗「宣告和目錄樹不一致」，所有案例的 `game.mk` 都只有一行宣告，沒有人試過「宣告被後面的行改掉」。
-- 修正：檢查改成問 make：暫時的 makefile 用和根 Makefile 一樣的方式 include `games/*/game.mk`，印出每款的 `$(origin CAPS_<id>)` 與求值後的 `CAPS_<id>`；`game.mk` 讓 make 讀不了就失敗並說明。沒有 `game.mk` 的遊戲被別款設了 `CAPS_<id>` 也失敗。
-- 強制手段：`scripts/check-game-caps.test.sh`（末尾空宣告、`+=` 加不認得的能力、`override`、跨檔清空排在前面的另一款、接續行多出 e2e、語法錯誤各一案，修改前這七案為紅，其中用 `=` 宣告的合法寫法還被誤判成沒有 CAPS 那一行；另有條件式沒成立、求值結果不變的案例必須通過）。
-- 狀態：已強制
-- 相關：L-031；追蹤單 #51
+- 日期：2026-12-08　發現於：追蹤單 #51（#45 的審查），F0 在 #50 之後收；#53 第一輪資安審查指出第一版的修法還有縫
+- 症狀：`check-game-caps.sh` 只讀 `game.mk` 第一個 `CAPS_<id> :=` 那一行，make 取的是最後一次賦值。在 `game.mk` 末尾加一行 `CAPS_<id> :=`（或 `+=`、`override`、在別款的 `game.mk` 裡改這款的），L1、L2 等層就安靜變成不走訪，檢查卻照樣通過。第一版修法（暫時的 makefile 只 include `game.mk` 再印結果）仍有兩個洞：根 Makefile 在 include 之前設的 `GAME_DIR`、`SHELL` 等變數它沒有，`ifdef GAME_DIR` 一類條件式在兩邊走不同的分支；`game.mk` 可以給暫時的目標加配方印假行，或偵測自己正在被檢查，檢查回 0 而各層全空。
+- 根因：「這款有哪些層」的真相是各層實際走訪用的 `GAMES_<能力>`，檢查卻在別處另外算一份。不管是解析文字，還是另外模擬一次 include，都是兩份會分岔的語意；只要檢查和各層不在同一次 make 解析裡，`game.mk` 就有空間讓兩邊看到不同的東西。
+- 為什麼沒有更早被抓到：L-031 的測試只驗「宣告和目錄樹不一致」，所有案例的 `game.mk` 都只有一行宣告，沒有人試過「宣告被後面的行改掉」，也沒有人試過「game.mk 用根 Makefile 的變數或目標當條件」。
+- 修正：守門搬進根 Makefile，每一次 make 解析時都跑，核對的就是各層即將走訪的 `GAMES_<能力>`（標誌檔對照表也在那裡，`GAMES_server` 一併補上）；不一致就 `$(error)`。`GAMES_*`、`games_with`、對照表用 `override` 賦值，`game.mk` 用 `override` 也改不掉。`scripts/check-game-caps.sh` 只用乾淨的環境叫 make 跑一次 `caps-check`，輸出嚴格比對成功時剛好那一行。`game.mk` 讓 make 讀不了、找不到 make 都有各自的訊息。
+- 強制手段：`scripts/check-game-caps.test.sh（末尾空宣告、+=、override、跨檔清空、接續行、語法錯誤、用 GAME_DIR 當條件清空、override GAMES :=、配方印假行、只在目標是 caps-check 時才宣告完整、解析時印雜訊、沒有 game.mk 的遊戲被別款設了 CAPS 各一案；舊版下這些案例有 6 案為紅；另有條件式沒成立、求值結果不變、override GAMES_sim :=` 被蓋回來各層照樣走訪的案例必須通過）。
+- 狀態：已強制。殘留：`game.mk` 若直接覆寫某一層的規則或目標（例如給 `l1-sim-<id>` 另一份配方）、或在解析時改動標誌檔，檢查看不到；這類寫法屬於 Makefile 與 `game.mk` 的審查範圍，接追蹤單 #52 第 2 項。
+- 相關：L-031；追蹤單 #51、#52
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->

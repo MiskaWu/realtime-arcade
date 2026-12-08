@@ -10,6 +10,8 @@ fail() { echo "makefile-layers.test 失敗：$1"; exit 1; }
 cp "${MAKEFILE_UNDER_TEST:-$root/Makefile}" "$tmp/Makefile" || exit 1
 mkdir -p "$tmp/bin" "$tmp/games/aaa-first/internal/sim" "$tmp/games/zzz-second/internal/sim" "$tmp/games/spec-only"
 for g in aaa-first zzz-second; do
+  mkdir -p "$tmp/games/$g/web" "$tmp/games/$g/testdata/golden" # 宣告了 web、golden 就要有標誌檔，根 Makefile 的守門會核對
+  : >"$tmp/games/$g/web/package.json"; : >"$tmp/games/$g/testdata/golden/a.replay.pb"
   printf 'CAPS_%s := sim web golden\n' "$g" >"$tmp/games/$g/game.mk"
 done
 # spec-only：只有規格、沒有 game.mk，沒有任何能力，任何層都不該走訪它。
