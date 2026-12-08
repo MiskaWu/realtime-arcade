@@ -1,8 +1,14 @@
-# 映像（部署線 B）：PR 上建映像並在乾淨的容器裡跑 L6 冒煙；arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）。
-# 驗收 E2（映像含 arm64、非 root）、E3（公網 /metrics、/debug 得 404）、E6（同一份映像一行啟動，乾淨容器測試）。
-# 推映像與部署到預備環境（main）、正式環境（v* tag）要等 aws-infra 建好角色，另一個 PR 補在這個檔：
-# 角色的信任條件綁定這個檔的路徑（docs/handoff/02「專案部署角色」），所以部署 job 也要在這個檔裡，不能拆成可重用 workflow。
-# 只用 repo 已釘版的 action；映像用執行環境內建的 docker buildx 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
+# 映像（部署線 B）。
+# PR：建映像並在乾淨的容器裡跑 L6 冒煙，arm64 在 arm64 機器上原生跑一遍（共用主機是 arm64）；部署包的檢查與 Caddy 解析。
+#   驗收 E2（映像含 arm64、非 root、資源上限）、E3（/metrics、/debug 得 404）、E6（同一份映像一行啟動）。
+# main：建 linux/arm64 映像推到預備環境（arcade-next）的倉庫，上傳部署包、執行 TenantDeploy、等結果，
+#   再檢查其他租戶健康與主機可用記憶體、對預備環境跑 L6。驗收 E1、E3、E7。
+# 角色的信任條件綁定這個檔的路徑與 refs/heads/main（docs/handoff/02「專案部署角色」），所以推映像與部署都在這個檔，
+#   不能拆成可重用 workflow；部署 job 也不掛 environment（OIDC 的 sub 會變成 environment:…，對不上信任條件）。
+# 角色、區域、倉庫、儲存桶、主機都從 repo 變數讀，不寫進檔案（憲法第 15 條）；沒設角色變數之前 main 上的 job 一律略過。
+# 換身分的步驟等 action 的 SHA 查證登記後才補上（docs/decisions/2026-12-08-B-01.md、deploy/README.md），
+#   在那之前 job 走到那一步就失敗，不會無聲通過。
+# 映像用執行環境內建的 docker 建（CI 上建映像維持 buildx）。改這個檔後跑 `make lint-ci`。
 name: image
 
 on:
@@ -22,16 +28,37 @@ on:
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - .github/workflows/image.yml
+  push:
+    branches: [main]
+    paths: # 與 pull_request 相同
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - games/**
+      - gen/**
+      - platform/**
+      - go.mod
+      - go.sum
+      - tools/go.mod
+      - tools/go.sum
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/image.yml
+  workflow_dispatch: # 只在 main 上有作用：手動重新部署預備環境
 
+# PR 上新的推送取消舊的；main 上不取消進行中的部署（TenantDeploy 會在主機上繼續跑，只是沒人等結果），排隊等前一次跑完。
 concurrency:
   group: image-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
 env:
   GO_VERSION: "1.27.4" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
+  NEXT_PROJECT: arcade-next
+  NEXT_DOMAIN: arcade-next.miskawu.com
 
 # 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
 defaults:
@@ -41,7 +68,7 @@ defaults:
 jobs:
   smoke:
     # 與 ci.yml 相同：擁有者設定 CI_ENABLED=true 之後才跑。
-    if: vars.CI_ENABLED == 'true'
+    if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -87,8 +114,8 @@ jobs:
           retention-days: 7
 
   bundle:
-    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析。
-    if: vars.CI_ENABLED == 'true'
+    # 部署包（deploy/bundle）與部署腳本（deploy/ci）：回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析。
+    if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -98,6 +125,8 @@ jobs:
         with: { persist-credentials: false }
       - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
         run: deploy/bundle/check.test.sh
+      - name: 部署腳本的回歸測試（TenantDeploy 的等待、部署後檢查）
+        run: deploy/ci/ci.test.sh
       - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
         env:
           SHA: ${{ github.sha }}
@@ -112,3 +141,114 @@ jobs:
               caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
             echo "$p-site.caddy：Caddy 解析與驗證通過"
           done
+
+  publish-next:
+    # main 每次更新：在 arm64 機器上原生建 linux/arm64 映像，推到預備環境的倉庫。標籤是 commit（倉庫設定標籤不可覆寫），
+    # 部署包用「標籤＋摘要」指定，主機拉到的一定是這次建的那一份。
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.ARCADE_NEXT_PUSH_ROLE != ''
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # 只給要換身分的 job（D-2026-12-08-B-01 第 3 點）
+    outputs:
+      image: ${{ steps.push.outputs.image }}
+    steps:
+      - name: 遮蔽帳號相關的變數值（公開 repo 的執行紀錄是公開的）
+        env:
+          ROLE: ${{ vars.ARCADE_NEXT_PUSH_ROLE }}
+          REGISTRY: ${{ vars.ARCADE_NEXT_REGISTRY }}
+        run: for v in "$ROLE" "$REGISTRY" "${REGISTRY%%/*}"; do [[ -z "$v" ]] || echo "::add-mask::$v"; done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # 下面兩步換成 aws-actions/configure-aws-credentials（扮演 ARCADE_NEXT_PUSH_ROLE）與 aws-actions/amazon-ecr-login，
+      # 都釘 SHA、登記 references；寫法見 deploy/README.md「換身分的步驟」。
+      - name: 取得推映像的短效身分（待補，D-2026-12-08-B-01）
+        run: |
+          echo "::error::換身分的步驟還沒補上：等 aws-actions 兩個 action 的 SHA 查證登記（docs/decisions/2026-12-08-B-01.md）"
+          exit 1
+      - name: 登入倉庫（待補，D-2026-12-08-B-01）
+        run: exit 1
+      - name: 建映像並推送
+        id: push
+        env:
+          REGISTRY: ${{ vars.ARCADE_NEXT_REGISTRY }}
+          SHA: ${{ github.sha }}
+        run: |
+          [[ -n "$REGISTRY" ]] || { echo "::error::沒設 repo 變數 ARCADE_NEXT_REGISTRY"; exit 1; }
+          image="$REGISTRY:$SHA"
+          docker build --build-arg "REVISION=$SHA" -t "$image" .
+          user=$(docker image inspect --format '{{.Config.User}}' "$image")
+          arch=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
+          [[ -n "$user" && "$user" != root && "${user%%:*}" != 0 ]] || { echo "::error::映像以 root 執行（驗收 E2）"; exit 1; }
+          [[ "$arch" == linux/arm64 ]] || { echo "::error::映像不是 linux/arm64：$arch"; exit 1; }
+          docker push "$image"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          [[ "$digest" == *@sha256:* ]] || { echo "::error::推送後拿不到摘要"; exit 1; }
+          echo "image=$image@${digest#*@}" >>"$GITHUB_OUTPUT"
+          echo "推送完成：${digest#*@}（$arch，使用者 $user）" >>"$GITHUB_STEP_SUMMARY"
+
+  deploy-next:
+    # 上傳部署包、執行 TenantDeploy、等結果；接著驗收：其他租戶健康與主機可用記憶體（E7）、L6 對預備環境（E3）。
+    needs: publish-next
+    if: github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ROLE != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency: # 同一時間只有一個部署在等主機
+      group: deploy-arcade-next
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # 只給要換身分的 job（D-2026-12-08-B-01 第 3 點）
+    env:
+      IMAGE: ${{ needs.publish-next.outputs.image }}
+      MEM_FLOOR_MB: "300" # 主機可用記憶體的安全線：驗收 E7 沒給數字，暫定 300 MB（2 GB 主機的 15%）
+    steps:
+      - name: 遮蔽帳號相關的變數值（公開 repo 的執行紀錄是公開的）
+        env:
+          ROLE: ${{ vars.ARCADE_NEXT_DEPLOY_ROLE }}
+          BUCKET: ${{ vars.DEPLOY_BUCKET }}
+          HOST: ${{ vars.DEPLOY_HOST_ID }}
+        run: for v in "$ROLE" "$BUCKET" "$HOST" "${IMAGE%%/*}"; do [[ -z "$v" ]] || echo "::add-mask::$v"; done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 產生部署包（產生時就跑平台約定的檢查）
+        run: deploy/bundle/build.sh "$NEXT_PROJECT" "$IMAGE" "$NEXT_DOMAIN" "$RUNNER_TEMP/bundle"
+      # 下面這步換成 aws-actions/configure-aws-credentials（扮演 ARCADE_NEXT_DEPLOY_ROLE），寫法見 deploy/README.md。
+      - name: 取得部署的短效身分（待補，D-2026-12-08-B-01）
+        run: |
+          echo "::error::換身分的步驟還沒補上：等 aws-actions 的 SHA 查證登記（docs/decisions/2026-12-08-B-01.md）"
+          exit 1
+      - name: 上傳部署包
+        env:
+          BUCKET: ${{ vars.DEPLOY_BUCKET }}
+        run: aws s3 cp --only-show-errors "$RUNNER_TEMP/bundle/bundle.tar.gz" "s3://$BUCKET/$NEXT_PROJECT/bundle.tar.gz"
+      - name: 執行 TenantDeploy 並等結果
+        id: deploy
+        env:
+          HOST: ${{ vars.DEPLOY_HOST_ID }}
+        run: deploy/ci/tenant-deploy.sh "$NEXT_PROJECT" "$HOST" "$RUNNER_TEMP/tenant-deploy.out"
+      - name: 其他租戶健康、主機可用記憶體（驗收 E7）
+        if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
+        env:
+          TENANT_URLS: ${{ vars.TENANT_HEALTH_URLS }}
+        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}" }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
+      - name: L6 的相依（Playwright 的 chromium；bot 用 go run）
+        run: pnpm install --frozen-lockfile && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
+      - name: L6 對預備環境（驗收 E3）
+        run: deploy/smoke/l6.sh "https://$NEXT_DOMAIN" "$RUNNER_TEMP/l6"
+      - name: L6 結果寫進摘要
+        if: ${{ !cancelled() }}
+        run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: l6-arcade-next
+          path: ${{ runner.temp }}/l6/
+          retention-days: 14

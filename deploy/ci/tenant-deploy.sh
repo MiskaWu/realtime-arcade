@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# 在共用主機上執行 TenantDeploy（平台的 SSM 文件）並等到結束，把主機端的輸出存到檔案（部署後檢查要讀）。
+# 用法：tenant-deploy.sh <專案> <主機 ID> <輸出檔>
+# 前提：已取得部署角色的短效身分（aws CLI）。部署角色只能執行 TenantDeploy 與讀結果（docs/handoff/02「專案部署角色」）。
+# 等待上限 DEPLOY_WAIT_SECONDS（預設 900 秒）：換版要拉映像、等新位子健康、舊位子排空（停止等待 150 秒）。
+# 文件參數的名稱是假設，待對照平台說明（deploy/README.md「待對照平台說明的假設」）。
+set -uo pipefail
+
+die() { echo "tenant-deploy.sh：$*" >&2; exit 1; }
+(($# == 3)) || die "用法：tenant-deploy.sh <專案> <主機 ID> <輸出檔>"
+project=$1 host=$2 out=$3
+[[ "$project" =~ ^[a-z][a-z0-9-]*$ ]] || die "專案名稱只能是小寫英數與連字號：$project"
+[[ -n "$host" ]] || die "沒有主機 ID（repo 變數 DEPLOY_HOST_ID）"
+wait_max=${DEPLOY_WAIT_SECONDS:-900}
+interval=${DEPLOY_POLL_SECONDS:-10}
+err=$(mktemp) || die "建不了暫存檔"
+trap 'rm -f "$err"' EXIT
+
+cmd=$(aws ssm send-command --document-name TenantDeploy --instance-ids "$host" \
+  --parameters "project=$project" --comment "realtime-arcade $project" \
+  --query Command.CommandId --output text 2>"$err") || { cat "$err" >&2; die "送出 TenantDeploy 失敗"; }
+[[ "$cmd" =~ ^[0-9a-f-]{36}$ ]] || die "送出 TenantDeploy 沒拿到指令 ID：$cmd"
+echo "已送出 TenantDeploy（指令 $cmd），最多等 $wait_max 秒"
+
+# 剛送出時主機端還沒登記這筆執行，查詢會回 InvocationDoesNotExist：當成還在等。其他錯誤（例如權限）立刻停。
+status=
+waited=0
+while :; do
+  if status=$(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
+    --query Status --output text 2>"$err"); then
+    case $status in
+      Pending | InProgress | Delayed) ;;
+      *) break ;;
+    esac
+  elif grep -q InvocationDoesNotExist "$err"; then
+    status=尚未登記
+  else
+    cat "$err" >&2
+    die "查不到 TenantDeploy 的狀態"
+  fi
+  ((waited >= wait_max)) && break
+  sleep "$interval"
+  waited=$((waited + (interval > 0 ? interval : 1))) # 間隔 0（測試用）也一定會走到上限
+done
+
+if aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
+  --query StandardOutputContent --output text >"$out" 2>"$err"; then
+  echo "── 主機端輸出 ──"
+  cat "$out"
+else
+  cat "$err" >&2
+  : >"$out"
+  echo "讀不到主機端的輸出" >&2
+fi
+
+case $status in
+  Success) echo "TenantDeploy 成功（等了約 $waited 秒）" ;;
+  Pending | InProgress | Delayed | 尚未登記) die "等了 $waited 秒仍未結束（狀態 $status），指令 $cmd 可能還在主機上跑" ;;
+  *) die "TenantDeploy 結束狀態：$status" ;;
+esac

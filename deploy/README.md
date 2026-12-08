@@ -91,6 +91,60 @@ deploy/bundle/check.test.sh                                                 # �
 2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
 3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`。
 4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
+5. `TenantDeploy` 的參數是 `project=<專案>`（`deploy/ci/tenant-deploy.sh`）。
+6. `TenantDeploy` 的主機端輸出含 `/proc/meminfo` 格式的 `MemAvailable:` 一行。部署角色只能執行這份文件，沒有別的管道讀主機記憶體；
+   沒有這一行時部署後檢查判未通過（驗收 E7）。平台沒有輸出的話，要請 aws-infra 在文件結尾加印。
+
+## 推映像與部署預備環境（.github/workflows/image.yml）
+
+`main` 每次更新（只看會影響映像或部署包的路徑；也可在 `main` 上手動觸發）：
+
+1. `publish-next`：在 arm64 機器上原生建 `linux/arm64` 映像，檢查非 root 與架構，推到 arcade-next 的倉庫，標籤是 commit。
+2. `deploy-next`：用「標籤＋摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，
+   執行 `TenantDeploy` 並等結果（`deploy/ci/tenant-deploy.sh`，最多 15 分鐘），
+   接著檢查其他租戶健康與主機可用記憶體（`deploy/ci/after-deploy.sh`，安全線暫定 300 MB），最後對預備環境跑 L6。
+
+兩個 job 都只在 `main` 上、而且設了角色變數才跑；`id-token: write` 只給這兩個 job。部署 job 不掛 environment：
+OIDC 的 `sub` 會從 `ref:refs/heads/main` 變成 `environment:…`，對不上 aws-infra 的信任條件。
+
+要先有的 repo 變數（值不寫進檔案；job 開頭把它們遮蔽，不出現在公開的執行紀錄）：
+
+| 變數 | 內容 |
+|---|---|
+| `AWS_REGION` | 區域 |
+| `ARCADE_NEXT_PUSH_ROLE` | 推映像角色（`github-ecr-push-arcade-next`）的 ARN；沒設時兩個 job 都略過 |
+| `ARCADE_NEXT_DEPLOY_ROLE` | 部署角色（`github-deploy-arcade-next`）的 ARN |
+| `ARCADE_NEXT_REGISTRY` | 倉庫網址（`<登錄位址>/arcade-next`） |
+| `DEPLOY_BUCKET` | 部署包儲存桶 |
+| `DEPLOY_HOST_ID` | 共用主機的執行個體 ID |
+| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx／3xx 算健康） |
+
+### 換身分的步驟（D-2026-12-08-B-01）
+
+用 AWS 官方的兩個 action，釘完整 SHA 並登記在 `docs/references.md` 之後，取代 workflow 裡標著「待補」的步驟；在那之前 job 走到那裡就失敗，不會無聲通過。
+輸入名稱是憑記憶寫的，要用該 SHA 的 `action.yml` 核對：
+
+```yaml
+      # publish-next：取代「取得推映像的短效身分」與「登入倉庫」
+      - uses: aws-actions/configure-aws-credentials@<完整 SHA> # v<版本>
+        with:
+          role-to-assume: ${{ vars.ARCADE_NEXT_PUSH_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - uses: aws-actions/amazon-ecr-login@<完整 SHA> # v<版本>
+        with:
+          mask-password: true
+      # deploy-next：取代「取得部署的短效身分」
+      - uses: aws-actions/configure-aws-credentials@<完整 SHA> # v<版本>
+        with:
+          role-to-assume: ${{ vars.ARCADE_NEXT_DEPLOY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+```
+
+退場條件寫在裁決紀錄：aws-infra 的角色建好時或 2026-12-09 12:00（台北），SHA 還沒登記，就改用執行環境內建的 AWS CLI 自己換身分。
+
+正式環境（`arcade`，`v*` tag）還沒寫：aws-infra 規格讓 `arcade` 的角色信任 `image.yml` 的 tag，憲法第 6 條要正式部署經 `release.yml` 等擁有者在 `prod` 環境核准，兩者對不上，等協調線與擁有者決定。
 
 ## 已知限制
 
