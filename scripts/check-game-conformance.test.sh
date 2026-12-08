@@ -13,7 +13,7 @@ conformance_fixture() { # 一款合格的遊戲 demo，待補清單有一列
   mkdir -p "$d/games/demo/docs/design" "$d/games/demo/docs/math-review"
   printf "# Demo 企劃書\n\n一句話：玩家押注，看牌桌翻牌。\n" >"$d/games/demo/docs/design-brief.md"
   printf "# Demo 設計產物\n" >"$d/games/demo/docs/design/README.md"; printf "版面稿\n" >"$d/games/demo/docs/design/layout.md"
-  printf "# 複核\n\n- 結論：通過\n" >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+  printf "## 數學複核結論：通過\n### 必須修\n無\n" >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
   printf 'module\town_impl\tblock_after\treason\n' >"$d/scripts/platform-modules.tsv"
   cat >"$d/games/demo/RULES.md" <<'EOF'
 # Demo 規章
@@ -215,24 +215,104 @@ expect 0 "platform 模組：遊戲沒有自己的同功能實作時通過" plat 
 d=$(plat_repo p4); sed -i.bak 's/2026-12-11/2026-13-45/' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
 expect 0 "platform 模組：清單的日期不是真的日期，失敗" plat_err "$d" 2026-12-01 "platform-modules.tsv"
 
-# ---- #36 第一輪審查的七項（頭 1e21b66）----
-# 1) 數學複核：最新一份的結論要是「通過」；「不通過」「待填」都不算具備（baccarat 的 FQ-001 就是不通過）。
-mr() { # $1 目錄、$2 檔名、$3 結論行的內容
+# ---- #54 第一輪審查：複核格式以 .claude/agents/math-reviewer.md 的輸出為準（## 數學複核結論：通過｜不通過）----
+# 範本行直接從 math-reviewer.md 讀，不在測試裡另外手寫一份（改了代理定義，這裡會跟著紅）。
+tmpl=$here/../.claude/agents/math-reviewer.md
+tmpl_head=$(grep -m1 '^## 數學複核結論：' "$tmpl")
+[[ -n $tmpl_head ]] || { echo "找不到 math-reviewer.md 的結論範本行"; exit 1; }
+mrf() { echo "$1/games/demo/docs/math-review/$2"; }
+mr() { # $1 目錄、$2 檔名、$3 結論的值：照 math-reviewer 的輸出格式寫成一份紀錄（先清掉別的檔）
   rm -f "$1"/games/demo/docs/math-review/*.md
-  printf '# 複核\n\n- 結論：%s\n' "$3" >"$1/games/demo/docs/math-review/$2"
+  printf '%s\n### 必須修\n無\n### 建議\n無\n### 疑問\n無\n### 我重算了什麼\n全部結果空間\n' "${tmpl_head%：*}：$3" >"$(mrf "$1" "$2")"
 }
-d=$(item_repo m1); mr "$d" 2026-12-09-R-001.md '**不通過**；必須修 1 項'
-expect 0 "複核：結論是不通過（粗體），不算具備" conf_err "$d" "缺數學複核紀錄"
-mr "$d" 2026-12-09-R-001.md '待填'
-expect 0 "複核：結論還沒填（待填），不算具備" conf_err "$d" "缺數學複核紀錄"
-mr "$d" 2026-12-09-R-001.md ''
-expect 0 "複核：結論行是空的，不算具備" conf_err "$d" "缺數學複核紀錄"
-mr "$d" 2026-12-09-R-001.md '**通過**'
-expect 0 "複核：結論是粗體的通過，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-printf '# 複核\n\n- 結論：**不通過**\n' >"$d/games/demo/docs/math-review/2026-12-10-R-002.md"
-expect 0 "複核：舊的通過、最新一份是不通過，以最新為準，不算具備" conf_err "$d" "缺數學複核紀錄"
-printf '# 複核\n\n- 結論：通過\n' >"$d/games/demo/docs/math-review/2026-12-11-R-003.md"
-expect 0 "複核：不通過之後又有一份通過，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+mrraw() { # $1 目錄、$2 檔名、$3 整份原文（printf %b 展開）
+  rm -f "$1"/games/demo/docs/math-review/*.md
+  printf '%b' "$3" >"$(mrf "$1" "$2")"
+}
+ZW=$'\xe2\x80\x8b' NB=$'\xc2\xa0' FW=$'\xe3\x80\x80'
+H='## 數學複核結論'
+yes_() { expect 0 "$1" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"; }
+no_() { expect 0 "$1" conf_err "$d" "缺數學複核紀錄"; }
+
+d=$(item_repo m1); mr "$d" 2026-12-09-R-001.md '通過'
+yes_ "複核：math-reviewer 格式的「## 數學複核結論：通過」，算具備"
+mr "$d" 2026-12-09-R-001.md '通過  '; yes_ "複核：結論後面有空白，算具備"
+mrraw "$d" 2026-12-09-R-001.md "### 數學複核結論：通過\n"; yes_ "複核：標題層級是三個 #，算具備"
+mrraw "$d" 2026-12-09-R-001.md "$tmpl_head\n"; no_ "複核：範本原文「通過｜不通過」，不算具備"
+mr "$d" 2026-12-09-R-001.md '不通過'; no_ "複核：結論是不通過，不算具備"
+mr "$d" 2026-12-09-R-001.md '待填'; no_ "複核：結論還沒填（待填），不算具備"
+mr "$d" 2026-12-09-R-001.md ''; no_ "複核：結論是空的，不算具備"
+mr "$d" 2026-12-09-R-001.md '通過不了'; no_ "複核：「通過不了」不算具備"
+mr "$d" 2026-12-09-R-001.md '通過，但有兩項必須修'; no_ "複核：「通過，但有兩項必須修」不算具備"
+mr "$d" 2026-12-09-R-001.md '通過（必須修 2 項）'; no_ "複核：括號裡寫必須修 2 項，不算具備"
+mr "$d" 2026-12-09-R-001.md '通過；必須修 0 項'; no_ "複核：多寫一段說明就不算（說明請寫在內文）"
+mr "$d" 2026-12-09-R-001.md '**通過**'; no_ "複核：粗體包起來不算，要照 math-reviewer 的原樣"
+mrraw "$d" 2026-12-09-R-001.md "# 複核\n\n- 結論：通過\n"; no_ "複核：只有摘要行「- 結論：通過」、沒有標題行，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "# 複核\n\n只有過程，沒有結論行\n"; no_ "複核：沒有結論行，不算具備"
+
+# 舊版的誤放：前次結論列成摘要行寫通過、本次標題行是不通過，要判不通過（舊函式判通過）
+mrraw "$d" 2026-12-09-R-001.md "- 結論：通過\n\n$H：不通過\n"; no_ "複核：摘要行寫通過、標題行是不通過，以標題行為準，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "- 結論：不通過\n\n$H：通過\n"; yes_ "複核：摘要行寫不通過、標題行是通過，以標題行為準，算具備"
+# 「最新一份」：舊的不通過、新的通過算具備；舊的通過、新的不通過不算
+mr "$d" 2026-12-09-R-001.md '不通過'; mr_old=$(mrf "$d" 2026-12-09-R-001.md)
+printf '%s：通過\n' "$H" >"$d/games/demo/docs/math-review/2026-12-10-R-002.md"; yes_ "複核：舊的不通過、最新一份是通過，算具備"
+printf '%s：不通過\n' "$H" >"$d/games/demo/docs/math-review/2026-12-11-R-003.md"; no_ "複核：最新一份是不通過（舊的通過），不算具備"
+mrraw "$d" 2026-12-09-R-001.md "# 說明\n\n$H：不通過（這不是複核紀錄）\n"; printf '%s：通過\n' "$H" >"$d/games/demo/docs/math-review/README.md"
+no_ "複核：docs/math-review/ 裡放 README.md，不被當成最新一份"
+
+# 資安審查 M2：看起來是結論、其實機器不該採計的寫法（每案的另一行都有「結論：通過」）
+mrraw "$d" 2026-12-09-R-001.md "1. 結論：不通過\n結論：通過\n"; no_ "複核：沒有標題行，只有有序清單與行首「結論：通過」，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "\`\`\`\n$H：通過\n\`\`\`\n$H：不通過\n"; no_ "複核：標題行「通過」只在程式碼區塊裡，真正的是不通過，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "\`\`\`\n$H：通過\n\`\`\`\n"; no_ "複核：只有程式碼區塊裡的標題行，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "~~~\n$H：通過\n~~~\n"; no_ "複核：波浪線的程式碼區塊也不算"
+mrraw "$d" 2026-12-09-R-001.md "<!-- $H：通過 -->\n"; no_ "複核：只有 HTML 註解裡的標題行，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "<!--\n$H：通過\n-->\n$H：不通過\n"; no_ "複核：多行 HTML 註解裡的通過、真正的是不通過，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n$H：通過\n"; no_ "複核：同一份裡寫了兩行標題，不算具備（一輪一份紀錄）"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n上一輪的數學複核結論：不通過\n"; no_ "複核：內文另有一行含「數學複核結論：」，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n> $H：不通過\n"; no_ "複核：引用區塊裡的標題行也算一行，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "##${NB}數學複核結論：通過\n"; no_ "複核：NBSP 代替空格，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "## 數學複核結論：通過${FW}\n"; no_ "複核：結尾是全形空白，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "## 數學複核結論：通${ZW}過\n"; no_ "複核：值裡有零寬空白，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核結論：${ZW}不通過\n"; no_ "複核：另一行標題夾零寬空白，仍算一行，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "${ZW}$H：通過\n"; no_ "複核：標題行開頭有零寬空白，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\r\n"; yes_ "複核：換行是 CRLF，算具備"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n"
+expect 0 "複核：語系是 C 結果一樣，算具備" env LC_ALL=C CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+expect 0 "複核：語系是 en_US.UTF-8 結果一樣，算具備" env LC_ALL=en_US.UTF-8 CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# #54 第二輪資安審查：判通過的一側嚴格、判擋的一側寬鬆（剖析和渲染差一點，只能變成誤擋）。
+COMPAT=$'\xef\xa5\xaa' # U+F96A，相容漢字的「論」
+mrraw "$d" 2026-12-09-R-001.md "# 複核\n\n說明文字\n$H：通過\n"; yes_ "複核：標題前面只有說明文字，算具備"
+mrraw "$d" 2026-12-09-R-001.md "<!-- 草稿 -->\n$H：通過\n"; no_ "複核：標題前面有註解，不算具備（不必判斷區塊結構）"
+mrraw "$d" 2026-12-09-R-001.md "\`\`\`\n範例\n\`\`\`\n$H：通過\n"; no_ "複核：標題前面有程式碼區塊，不算具備"
+# M1：標題的變體寫法（每案都是一行合格的通過，加一行變體的不通過）
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核結論:不通過\n"; no_ "複核：另一行用 ASCII 冒號，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核${ZW}結論：不通過\n"; no_ "複核：另一行標籤裡夾零寬空白，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核結${COMPAT}：不通過\n"; no_ "複核：另一行用相容漢字的「論」，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 数学复核结论：不通过\n"; no_ "複核：另一行用簡體，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核結論&#xFF1A;不通過\n"; no_ "複核：另一行用 &#x 實體當冒號，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核結<!-- -->論：不通過\n"; no_ "複核：另一行標籤中間夾空註解，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 數學複核${NB}結論：不通過\n"; no_ "複核：另一行標籤裡夾 NBSP，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n## 結論：不通過\n"; no_ "複核：另一行是標題「結論：不通過」，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n內文提到推導的結論是正確的。\n"; yes_ "複核：內文（不是標題）提到「結論」二字，算具備"
+# M2：區塊與註解的判定和 Markdown 渲染不一致的寫法
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n\`<!--\`\n$H：不通過\n\`-->\`\n"; no_ "複核：行內程式碼的 <!-- 到 --> 之間夾了不通過的標題，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n文字 <!-- 沒有關閉\n$H：不通過\n"; no_ "複核：段落裡沒關閉的 <!-- 後面夾了不通過的標題，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n\`\`\`\n<!--\n\`\`\`\n$H：不通過\n"; no_ "複核：區塊裡一行 <!--，後面可見的不通過標題，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n    \`\`\`\n$H：不通過\n    \`\`\`\n"; no_ "複核：縮排 4 格的 \`\`\` 夾了不通過的標題，整份不算"
+mrraw "$d" 2026-12-09-R-001.md "\`\`\`\`\n\`\`\`python\n$H：通過\n\`\`\`\n\`\`\`\`\n"; no_ "複核：通過標題只出現在四反引號圍欄裡，不算具備"
+mrraw "$d" 2026-12-09-R-001.md "$H：通過\n\`\`\`python\n$H：不通過\n\`\`\`\n"; no_ "複核：區塊裡有不通過的標題（不管在不在區塊裡都看），整份不算"
+# M3：「最新一份」的挑選不隨語系變：2026-12-09.md 與 2026-12-09_x.md，C 語系排序後 _x 在後
+mrraw "$d" 2026-12-09.md "$H：不通過\n"; printf '%s：通過\n' "$H" >"$d/games/demo/docs/math-review/2026-12-09_x.md"
+expect 0 "複核：兩份檔名只差 _x，LC_ALL=C 時挑 _x（通過）" env LC_ALL=C CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+expect 0 "複核：同樣兩份檔，en_US.UTF-8 時結果一樣（挑 _x 通過）" env LC_ALL=en_US.UTF-8 CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+mrraw "$d" 2026-12-09.md "$H：通過\n"; printf '%s：不通過\n' "$H" >"$d/games/demo/docs/math-review/2026-12-09_x.md"
+conf_err_lang() { env LC_ALL="$2" CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh"; }
+expect_out 1 "複核：兩份檔 _x 是不通過，C 語系下判不具備" "缺數學複核紀錄" conf_err_lang "$d" C
+expect_out 1 "複核：兩份檔 _x 是不通過，en_US.UTF-8 下判不具備" "缺數學複核紀錄" conf_err_lang "$d" en_US.UTF-8
+# 建議：最新一份是符號連結不算（L-034：符號連結不算證據）
+rm -f "$d"/games/demo/docs/math-review/*.md; printf '%s：通過\n' "$H" >"$d/real.md"; ln -s ../../../../real.md "$d/games/demo/docs/math-review/2026-12-10-R-009.md"
+no_ "複核：最新一份是符號連結（指到通過的檔），不算具備"
 
 # 2) 路徑參照要在 repo 底下、是檔案、不是符號連結、不是空檔。
 ref_fixture() { # $1 名稱 $2 要放進測試欄的參照
@@ -307,17 +387,6 @@ printf 'demo\tdesign-brief\t還沒有\tF0\t2026-12-09' >>"$d/scripts/conformance
 expect 0 "待補清單：最後一列沒換行又缺欄，仍要被讀到並報錯（舊寫法會把它丟掉）" conf_err "$d" "六欄要齊全"
 
 # ---- #36 第二輪審查（b384b95）----
-# 2) 結論要嚴格等於「通過」（後面只能接句讀、括號或行尾）：範本原文「通過｜不通過」與「通過不了」都不算。
-d=$(item_repo v1); mr "$d" 2026-12-09-R-001.md '通過｜不通過'
-expect 0 "複核：結論是範本原文「通過｜不通過」，不算具備" conf_err "$d" "缺數學複核紀錄"
-mr "$d" 2026-12-09-R-001.md '通過不了，必須修 2 項'
-expect 0 "複核：「通過不了」不算具備" conf_err "$d" "缺數學複核紀錄"
-mr "$d" 2026-12-09-R-001.md '通過；必須修 0 項'
-expect 0 "複核：「通過；必須修 0 項」算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-mr "$d" 2026-12-09-R-001.md '**通過**（附兩項建議）'
-expect 0 "複核：粗體通過加括號說明，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-printf '# 說明\n\n結論：不通過（這不是複核紀錄）\n' >"$d/games/demo/docs/math-review/README.md"
-expect 0 "複核：docs/math-review/ 裡放 README.md，不被當成最新一份" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
 
 # 3) platform 清單：同一模組可以有多列，用「模組＋自有實作」當鍵；刪掉任何一列、改掉自有實作路徑都要附新裁決。
 two_rows_base() { # $1 名稱：基準上 session 有兩列（internal/token、internal/auth）
@@ -341,8 +410,10 @@ d=$(item_repo w1); rm "$d/games/demo/docs/design-brief.md"
 expect 0 "訊息：企劃書的說明提到「…」開頭的佔位行" conf_err "$d" "以「…」開頭的佔位行"
 d=$(item_repo w2); rm "$d/games/demo/docs/design/layout.md"
 expect 0 "訊息：設計產物的說明提到非空檔與點檔" conf_err "$d" "非空"
+expect 0 "訊息：設計產物的說明也提到空白檔與空目錄不算" conf_err "$d" "只有空白的檔、空目錄都不算"
 d=$(item_repo w3); mr "$d" 2026-12-09-R-001.md '不通過'
 expect 0 "訊息：數學複核的說明點名「最新一份的結論不是通過」" conf_err "$d" "最新一份的結論不是通過"
+
 
 # 建議收下：只有空白的檔不算稿或證據；點目錄裡的檔不算稿。
 d=$(item_repo y1); printf '\n\n' >"$d/games/demo/docs/design/layout.md"
