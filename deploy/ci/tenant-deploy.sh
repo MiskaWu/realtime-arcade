@@ -13,7 +13,7 @@ die() { echo "tenant-deploy.sh：$*" >&2; exit 1; }
 (($# == 3)) || die "用法：tenant-deploy.sh <專案> <主機 ID> <輸出檔>"
 project=$1 host=$2 out=$3
 [[ "$project" =~ ^[a-z][a-z0-9-]*$ ]] || die "專案名稱只能是小寫英數與連字號：$project"
-[[ -n "$host" ]] || die "沒有主機 ID（repo 變數 DEPLOY_HOST_ID）"
+[[ -n "$host" ]] || die "沒有主機 ID（repo secret DEPLOY_HOST_ID）"
 wait_max=${DEPLOY_WAIT_SECONDS:-1020}
 interval=${DEPLOY_POLL_SECONDS:-10}
 err=$(mktemp) || die "建不了暫存檔"

@@ -187,21 +187,34 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 
 部署包每次重新產生、重新上傳。部署文件拿同一個摘要再跑一次，平台判定單元檔與秘密都沒變，什麼都不重啟（「和平台的約定」）。
 
-### 要先有的 repo 變數
+### 要先有的 repo secrets 與 repo 變數（D-2026-12-08-B-02）
 
-值不寫進檔案。用到它們的 job 開頭先遮蔽角色、倉庫、登錄位址、儲存桶、主機 ID（`::add-mask::`），之後的日誌與摘要顯示成 `***`；換身分的 action 另外遮蔽帳號識別碼。
-區域不遮蔽。`TENANT_HEALTH_URLS` 不遮蔽，由 `after-deploy.sh` 只印序號（表裡那一列）。值從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。
+值不寫進檔案，從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。部署識別碼放 repo secrets：步驟標頭把 `env:` 與 `with:` 的值原樣印出、而且印在 `::add-mask::` 生效之前，放 repo 變數就會把含帳號編號的值留在公開的執行紀錄（lessons L-302）；secrets 在標頭與日誌都顯示 `***`。
+不用 environment secrets：預備環境的 job 掛上 environment，OIDC 的 sub 會變，aws-infra 的信任條件就不收。
+GitHub 只遮蔽秘密的完整值，所以每個部署 job 的第一步 `deploy/ci/deploy-ids.sh` 確認要用的 secrets 都設了（少了就列出名稱、失敗），並另外遮蔽倉庫網址裡的登錄位址與 `TENANT_HEALTH_URLS` 裡的單一網址；換身分的 action 另外遮蔽帳號識別碼。
+`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 讀這些名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的新名稱。
 
-| 變數 | 內容 | aws-infra 的 output |
+repo secrets（Settings → Secrets and variables → Actions → Repository secrets）：
+
+| secret | 內容 | aws-infra 的 output |
 |---|---|---|
-| `AWS_REGION` | 區域 | `region` |
-| `ARCADE_NEXT_PUSH_ROLE` | 預備環境推映像角色的 ARN；沒設時 `main` 上的四個 job 都略過 | `ecr_push_role_arns["arcade-next"]` |
-| `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN；沒設時部署與 L6 略過 | `deploy_role_arns["arcade-next"]` |
+| `ARCADE_NEXT_PUSH_ROLE` | 預備環境推映像角色的 ARN | `ecr_push_role_arns["arcade-next"]` |
+| `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN | `deploy_role_arns["arcade-next"]` |
 | `ARCADE_NEXT_REPOSITORY` | 預備環境的倉庫，`<登錄位址>/<名稱>`、不帶標籤；只填名稱時 `push-image.sh` 推之前就擋下 | `ecr_repositories["arcade-next"]` |
-| `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項；沒設時 `deploy-prod` 在換身分那步失敗，不打 tag | 同上三個 output 的 `["arcade"]` |
+| `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項 | 同上三個 output 的 `["arcade"]` |
 | `DEPLOY_BUCKET` | 部署包儲存桶 | `deploy_bucket` |
 | `DEPLOY_HOST_ID` | 共用主機的執行個體 ID | `host_instance_id` |
-| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康）。日誌與摘要只印序號：第 1 個網址是「租戶 1」，照這裡的順序往下數；網址、主機名與 curl 的錯誤訊息都不印 | 不是 output，擁有者自己填 |
+| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔、寫在同一行（部署後逐一 GET，2xx、3xx 算健康）。日誌與摘要只印序號：第 1 個網址是「租戶 1」，照這裡的順序往下數；網址、主機名與 curl 的錯誤訊息都不印 | 不是 output，擁有者自己填 |
+
+repo 變數（同一頁的 Variables）：
+
+| 變數 | 內容 | 來源 |
+|---|---|---|
+| `AWS_REGION` | 區域（不遮蔽） | aws-infra 的 `region` |
+| `ARCADE_NEXT_DEPLOY_ENABLED` | `true` 時 `main` 上的四個 job（建映像、推映像、部署、L6）才跑；其他值或沒設都略過。job 層級的 `if` 讀不到 secrets，所以開關要另用變數 | 擁有者填完預備環境的 secrets 後設 |
+| `CI_ENABLED` | `true` 時 PR 上的映像冒煙與部署包檢查才跑（和 ci.yml 共用） | 擁有者 |
+
+正式環境沒有開關變數：上架不該靜默略過。少了 secrets 時 `deploy-prod` 第一步就失敗並列出缺的名稱，不打 tag。
 
 ### 換身分（D-2026-12-08-B-01）
 

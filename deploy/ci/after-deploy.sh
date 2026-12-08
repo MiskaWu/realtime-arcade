@@ -27,8 +27,8 @@ else
   echo "| 主機可用記憶體 | 通過 | $((kb / 1024)) MB（安全線 $floor MB） |"
 fi
 
-# 其他租戶只印序號：公開 repo 的執行紀錄與摘要是公開的，別人的網址與主機名不該出現在這裡。序號照變數裡的順序，從 1 起算
-# （deploy/README.md「要先有的 repo 變數」）。連不上時也不印 curl 的錯誤訊息（裡面有主機名），只把結束碼翻成類別。
+# 其他租戶只印序號：公開 repo 的執行紀錄與摘要是公開的，別人的網址與主機名不該出現在這裡。序號照 secret 裡的順序，從 1 起算
+# （deploy/README.md「要先有的 repo secrets」）。連不上時也不印 curl 的錯誤訊息（裡面有主機名），只把結束碼翻成類別。
 why() {
   case $1 in
     6) echo "找不到主機（DNS）" ;;
@@ -43,7 +43,7 @@ why() {
 }
 read -r -a list <<<"$urls"
 if ((${#list[@]} == 0)); then
-  echo "| 其他租戶 | 未通過 | 沒有網址可查（repo 變數 TENANT_HEALTH_URLS） |"
+  echo "| 其他租戶 | 未通過 | 沒有網址可查（repo secret TENANT_HEALTH_URLS） |"
   fail=1
 fi
 i=0

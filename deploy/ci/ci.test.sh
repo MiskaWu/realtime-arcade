@@ -240,7 +240,7 @@ expect "推映像：vX.Y.Z 已指向別的映像，不覆寫" 1 "v1.2.3 已指�
 expect "推映像：額外標籤不是 vX.Y.Z" 1 "只收 vX.Y.Z" -- "$pi" "$tmp/img-ok.tar.gz" "$repo" "$sha" latest
 expect "推映像：commit 不是 40 碼" 1 "40 碼" -- "$pi" "$tmp/img-ok.tar.gz" "$repo" abc1234
 expect "推映像：倉庫帶了標籤" 1 "不帶標籤" -- "$pi" "$tmp/img-ok.tar.gz" "$repo:latest" "$sha"
-# repo 變數若只填倉庫名稱（沒有登錄位址），docker 會把它當成 Docker Hub 的映像去推：在推之前就擋下。
+# repo secret 若只填倉庫名稱（沒有登錄位址），docker 會把它當成 Docker Hub 的映像去推：在推之前就擋下。
 fresh; expect "推映像：倉庫只有名稱、沒有登錄位址" 1 "登錄位址" -- "$pi" "$tmp/img-ok.tar.gz" arcade-next "$sha"
 fresh; expect "推映像：第一段不是主機名稱" 1 "登錄位址" -- "$pi" "$tmp/img-ok.tar.gz" library/arcade-next "$sha"
 
@@ -262,6 +262,25 @@ out=$(env FAKE_OIDC="$tok" "${oidc_env[@]}" "$oc" 2>&1)
 FAKE_OIDC=$tok expect "OIDC：job 沒有 id-token 權限" 1 "id-token: write" -- env -u ACTIONS_ID_TOKEN_REQUEST_URL "$oc"
 FAKE_OIDC='{"oops":1}' expect "OIDC：回應裡沒有權杖" 1 "沒有權杖" -- env "${oidc_env[@]}" "$oc"
 expect "OIDC：端點回錯誤" 1 "取不到 OIDC 權杖" -- env "${oidc_env[@]}" "$oc"
+
+# 部署 job 的第一步：secrets 都要設了；GitHub 只遮蔽秘密的完整值，子字串要自己遮（D-2026-12-08-B-02）
+rs=$here/deploy-ids.sh
+sec_env=(ARCADE_NEXT_PUSH_ROLE=arn:role/push ARCADE_NEXT_REPOSITORY=reg.example/arcade-next
+  TENANT_HEALTH_URLS="https://a.example/healthz https://b.example/")
+expect "secrets：都設了" 0 "::add-mask::reg.example" -- env "${sec_env[@]}" "$rs" ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_REPOSITORY TENANT_HEALTH_URLS
+out=$(env "${sec_env[@]}" "$rs" ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_REPOSITORY TENANT_HEALTH_URLS 2>&1)
+[[ "$out" == *"::add-mask::https://a.example/healthz"* && "$out" == *"::add-mask::https://b.example/"* ]] ||
+  { echo "未通過  secrets：租戶網址要一個一個遮"; indent "$out"; fail=1; }
+if grep -v '^::add-mask::' <<<"$out" | grep -qE 'example|arn:'; then
+  echo "未通過  secrets：遮蔽指令以外的輸出不能有值"; indent "$out"; fail=1
+fi
+expect "secrets：少了就明確失敗並說出名稱" 1 "沒設 repo secret ARCADE_NEXT_DEPLOY_ROLE" -- \
+  env "${sec_env[@]}" ARCADE_NEXT_DEPLOY_ROLE= "$rs" ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY DEPLOY_HOST_ID
+out=$(env -u DEPLOY_HOST_ID "${sec_env[@]}" ARCADE_NEXT_DEPLOY_ROLE= "$rs" ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY DEPLOY_HOST_ID 2>&1)
+[[ "$out" == *"沒設 repo secret DEPLOY_HOST_ID"* && "$out" == *"沒設 repo secret ARCADE_NEXT_DEPLOY_ROLE"* && "$out" != *"沒設 repo secret ARCADE_NEXT_REPOSITORY"* ]] ||
+  { echo "未通過  secrets：少了幾個就列出幾個"; indent "$out"; fail=1; }
+expect "secrets：沒給名稱" 1 "用法" -- "$rs"
+expect "secrets：名稱不合格" 1 "名稱不合格" -- "$rs" 'X;rm'
 
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"

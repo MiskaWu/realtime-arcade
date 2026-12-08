@@ -18,4 +18,16 @@ expect 1 "workflow 金鑰：secrets: inherit" env CHECK_ROOT="$d" "$here/check-w
 printf 'jobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets:\n      token: ${{ secrets.GITHUB_TOKEN }}\n    steps:\n      - run: make check-secrets-history # secrets 只在註解\n' >"$d/.github/workflows/bad.yml"
 expect 0 "workflow 金鑰：具名傳遞與指令名稱裡的 secrets 不算" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 
+# 部署識別碼（角色、倉庫、儲存桶、主機、租戶網址）只能放 secrets：用 vars 傳時，步驟標頭在 add-mask 之前就把值原樣印出（lessons L-302）
+printf 'jobs:\n  a:\n    if: vars.ARCADE_NEXT_DEPLOY_ENABLED == %s\n    steps:\n      - uses: aws-actions/configure-aws-credentials@x\n        with: { role-to-assume: "${{ secrets.ARCADE_NEXT_DEPLOY_ROLE }}", aws-region: "${{ vars.AWS_REGION }}" }\n      - env: { URLS: "${{ secrets.TENANT_HEALTH_URLS }}", BUCKET: "${{ secrets.DEPLOY_BUCKET }}" }\n        run: true\n' "\"'true'\"" >"$d/.github/workflows/bad.yml"
+expect 0 "workflow 金鑰：部署識別碼從 secrets 讀，區域與開關從 vars 讀" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { ROLE: "${{ vars.ARCADE_NEXT_PUSH_ROLE }}" }\n        run: echo "::add-mask::$ROLE"\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：部署識別碼從 vars 讀" "vars.ARCADE_NEXT_PUSH_ROLE" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    if: vars.TENANT_HEALTH_URLS != %s\n' "\"''\"" >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：job 開關讀秘密名稱的 vars" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { B: "${{ vars[%s] }}" }\n        run: true\n' "'DEPLOY_BUCKET'" >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：vars[…] 讀部署識別碼" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { ROLE: "${{ vars.STAGING_DEPLOY_ROLE }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：新的角色或倉庫名稱也不能放 vars" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+
 finish check-workflow-secrets

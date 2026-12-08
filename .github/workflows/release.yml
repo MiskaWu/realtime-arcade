@@ -7,7 +7,10 @@
 # 觸發只能有 push：不得加 workflow_call、workflow_dispatch、pull_request_target、workflow_run（02「release.yml」）。
 # 注意：用 GITHUB_TOKEN 推的 tag 不會再觸發其他 workflow（docs/references.md §4），正式部署要在這個 workflow 內完成。
 # 重跑：同 image.yml（標籤 sha-<7> 與 vX.Y.Z 不可覆寫，倉庫已有且是同一份就沿用；deploy/ci/push-image.sh）。
-# 角色、區域、倉庫、儲存桶、主機都從 repo 變數讀，不寫進檔案（憲法第 15 條）。改這個檔後跑 `make lint-ci`。
+# 角色、倉庫、儲存桶、主機、租戶網址從 repo secrets 讀，區域從 repo 變數讀，都不寫進檔案（憲法第 15 條、D-2026-12-08-B-02）。
+#   用 repo secrets 不用 prod 的 environment secrets：名稱和預備環境一套，審查只看一份允許清單。
+#   正式環境不設 image.yml 那種開關變數：上架不該靜默略過；少了 secrets 時 deploy-prod 第一步就失敗並列出缺的名稱。
+# 改這個檔後跑 `make lint-ci`。
 name: release
 
 on:
@@ -90,21 +93,22 @@ jobs:
       VERSION: ${{ needs.check.outputs.tag }}
       MEM_FLOOR_MB: "300" # 主機可用記憶體的安全線，同 image.yml
     steps:
-      - name: 遮蔽帳號相關的變數值（公開 repo 的執行紀錄是公開的）
-        env:
-          PUSH_ROLE: ${{ vars.ARCADE_PUSH_ROLE }}
-          DEPLOY_ROLE: ${{ vars.ARCADE_DEPLOY_ROLE }}
-          REPOSITORY: ${{ vars.ARCADE_REPOSITORY }}
-          BUCKET: ${{ vars.DEPLOY_BUCKET }}
-          HOST: ${{ vars.DEPLOY_HOST_ID }}
-        run: for v in "$PUSH_ROLE" "$DEPLOY_ROLE" "$REPOSITORY" "${REPOSITORY%%/*}" "$BUCKET" "$HOST"; do [[ -z "$v" ]] || echo "::add-mask::$v"; done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      - name: 確認部署識別碼都設了，遮蔽由它們衍生的登錄位址與單一租戶網址（公開 repo 的執行紀錄是公開的）
+        env:
+          ARCADE_PUSH_ROLE: ${{ secrets.ARCADE_PUSH_ROLE }}
+          ARCADE_DEPLOY_ROLE: ${{ secrets.ARCADE_DEPLOY_ROLE }}
+          ARCADE_REPOSITORY: ${{ secrets.ARCADE_REPOSITORY }}
+          DEPLOY_BUCKET: ${{ secrets.DEPLOY_BUCKET }}
+          DEPLOY_HOST_ID: ${{ secrets.DEPLOY_HOST_ID }}
+          TENANT_HEALTH_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: deploy/ci/deploy-ids.sh ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS
       - name: OIDC 權杖的 sub、ref、job_workflow_ref（交接 02 驗收第 5 項：第一次上架時和角色的信任條件對照）
         run: deploy/ci/oidc-claims.sh
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.ARCADE_PUSH_ROLE }}
+          role-to-assume: ${{ secrets.ARCADE_PUSH_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
       - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
@@ -115,36 +119,34 @@ jobs:
       - name: 推映像（標籤 sha-<7> 與 vX.Y.Z，倉庫已有且是同一份就沿用）
         id: push
         env:
-          REPOSITORY: ${{ vars.ARCADE_REPOSITORY }}
+          REPOSITORY: ${{ secrets.ARCADE_REPOSITORY }}
           SHA: ${{ github.sha }}
-        run: |
-          [[ -n "$REPOSITORY" ]] || { echo "::error::沒設 repo 變數 ARCADE_REPOSITORY"; exit 1; }
-          deploy/ci/push-image.sh "$RUNNER_TEMP/image/image.tar.gz" "$REPOSITORY" "$SHA" "$VERSION" >>"$GITHUB_OUTPUT"
+        run: deploy/ci/push-image.sh "$RUNNER_TEMP/image/image.tar.gz" "$REPOSITORY" "$SHA" "$VERSION" >>"$GITHUB_OUTPUT"
       - name: 產生部署包（映像用「標籤＋摘要」；產生時就跑平台約定的檢查）
         env:
-          REPOSITORY: ${{ vars.ARCADE_REPOSITORY }}
+          REPOSITORY: ${{ secrets.ARCADE_REPOSITORY }}
           TAG: ${{ steps.push.outputs.tag }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: deploy/bundle/build.sh "$PROD_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$PROD_DOMAIN" "$RUNNER_TEMP/bundle"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.ARCADE_DEPLOY_ROLE }}
+          role-to-assume: ${{ secrets.ARCADE_DEPLOY_ROLE }}
           aws-region: ${{ vars.AWS_REGION }}
           mask-aws-account-id: true
           unset-current-credentials: true # 換成部署角色，不沿用推映像角色的憑證
       - name: 上傳部署包
         env:
-          BUCKET: ${{ vars.DEPLOY_BUCKET }}
+          BUCKET: ${{ secrets.DEPLOY_BUCKET }}
         run: aws s3 cp --only-show-errors "$RUNNER_TEMP/bundle/bundle.tar.gz" "s3://$BUCKET/$PROD_PROJECT/bundle.tar.gz"
       - name: 執行 TenantDeploy-arcade 並等結果
         id: deploy
         env:
-          HOST: ${{ vars.DEPLOY_HOST_ID }}
+          HOST: ${{ secrets.DEPLOY_HOST_ID }}
         run: deploy/ci/tenant-deploy.sh "$PROD_PROJECT" "$HOST" "$RUNNER_TEMP/tenant-deploy.out"
       - name: 其他租戶健康、主機可用記憶體（驗收 E7）
         if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
         env:
-          TENANT_URLS: ${{ vars.TENANT_HEALTH_URLS }}
+          TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
         run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
 
   l6-prod:
