@@ -13,11 +13,12 @@ make -C deploy up
 
 建映像並在前景跑搶記憶體，開 <http://127.0.0.1:8080>，Ctrl-C 結束。用記憶體儲存（不需要資料庫），JWT 密鑰每次隨機產生，不開測試模式。
 沒有 podman 時加 `PODMAN=docker`。要讓同一個區網的手機連進來，加 `BIND=0.0.0.0` 後用電腦的區網位址開。
+換一款跑用 `UP_GAME=<id>`（要是宣告了 `server` 的遊戲）；`make -C deploy print` 印出會收哪些遊戲、本機各用哪個埠。
 
-不用 make 的等價指令：
+不用 make 的等價指令（收哪些遊戲要自己給，值就是 `make -s print-games CAPS=server` 與 `CAPS="server web"` 的輸出）：
 
 ```bash
-podman build -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e MR_JWT_SECRET="$(openssl rand -hex 32)" realtime-arcade
+podman build --build-arg SERVER_GAMES=memory-rush --build-arg WEB_GAMES=memory-rush -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e MR_JWT_SECRET="$(openssl rand -hex 32)" realtime-arcade
 ```
 
 ## 映像
@@ -25,13 +26,19 @@ podman build -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e M
 `Dockerfile`（repo 根目錄）是多階段建置：前端與 Go 都在建置機的架構上跑，Go 交叉編譯，最後一層只複製檔案，
 所以建 `linux/arm64` 不需要模擬器。執行層是 distroless static，以 65532 執行（非 root），沒有 shell。
 
-| 路徑 | 內容 |
-|---|---|
-| `/app/<id>/server` | 每款遊戲的伺服器（`games/<id>/cmd/server`；新遊戲不用改 Dockerfile） |
-| `/app/<id>/web/` | 該款前端（`MR_WEB_DIR`） |
-| `/app/<id>/migrations/` | goose 遷移檔（有 `db/migrations` 的遊戲） |
+收哪些遊戲讀能力宣告（`games/<id>/game.mk` 的 `CAPS_<id>`），不走訪目錄猜：`make -s print-games CAPS=…` 印出同時宣告了每一項能力的遊戲，
+`deploy/Makefile` 與 `image.yml` 把結果當建置參數傳進 Dockerfile，L6 也讀同一個目標。新遊戲在 `game.mk` 宣告 `server`，不用改 Dockerfile。
+
+| 路徑 | 收哪些遊戲 | 內容 |
+|---|---|---|
+| `/app/<id>/server` | 宣告了 `server`（建置參數 `SERVER_GAMES`） | 該款伺服器（`games/<id>/cmd/server`） |
+| `/app/<id>/web/` | 同時宣告 `server` 與 `web`（`WEB_GAMES`） | 該款前端（`MR_WEB_DIR`）；前端由該款伺服器提供，沒有伺服器的前端進映像也沒有人送 |
+| `/app/<id>/migrations/` | 有伺服器、且有 `games/<id>/db/migrations` | goose 遷移檔；遷移檔是資料不是能力，有就帶 |
 | `/app/bin/healthcheck` | 容器健康檢查：`GET /readyz`，200 才算健康（`deploy/cmd/healthcheck`） |
 | `/app/bin/goose` | 資料庫遷移，只留 postgres 驅動 |
+
+`server` 的意思是「有可部署的伺服器」，不是「要上架」：進映像、跑 L6 的遊戲不會因此出現在玩家面前，上不上架看上架清單 `release/manifest.json`（還沒建立）。
+bot 不進映像：L6 在跑冒煙的機器上從原始碼建。
 
 預設環境變數：`MR_ADDR=0.0.0.0:8080`、`MR_ADMIN_ADDR=127.0.0.1:9090`（`/metrics`、`/debug/pprof` 只在容器內）、`MR_WEB_DIR=/app/memory-rush/web`。
 必須自己給 `MR_JWT_SECRET`（至少 32 位元組）；`MR_DATABASE_URL` 空的時候用記憶體儲存。
@@ -39,13 +46,15 @@ podman build -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e M
 ## L6 部署後冒煙
 
 ```bash
-deploy/smoke/l6.sh <遊戲>=<網址> [<遊戲>=<網址> …]   # 每款給自己的網址；產物目錄是 L6_OUT（預設 deploy/smoke/out）
-make -C deploy smoke-local                            # 建映像、背景起容器、對搶記憶體跑 L6、停容器
+make verify-l6 URLS="<遊戲>=<網址> …"                  # 從 repo 根目錄；底下是 deploy/smoke/l6.sh，產物目錄是 L6_OUT（預設 deploy/smoke/out）
+make -C deploy smoke-local                            # 建映像、每款各起一個容器（arcade-local-<id>，埠從 8080 往上排）、跑 L6、停容器
 deploy/smoke/l6.test.sh                               # 腳本本身的測試（替身，不連網、不起伺服器）
 ```
 
 每款遊戲是自己的伺服器、有自己的網址，清單由呼叫端明確給，不拿一個網址套到別款。
-清單是空的、項目格式不對、或那款沒有 `games/<id>/cmd/server`，都記未通過。
+清單要剛好涵蓋宣告了 `server` 的遊戲（腳本自己跑 `make -s print-games CAPS=server` 對照）：
+一個網址都沒給、項目格式不對、給了沒宣告 `server` 的遊戲、同一款給兩次、或宣告了 `server` 的遊戲沒給網址，都記未通過。
+讀不到能力宣告（make 失敗或清單是空的）也記未通過，不當成「沒有遊戲要測」。
 逐項記結果，一項紅不遮住其他項；結果表寫到產物目錄的 `l6-report.md`：
 
 | 項目 | 內容 |
@@ -59,8 +68,17 @@ deploy/smoke/l6.test.sh                               # 腳本本身的測試（
 
 bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間（交接 05 的 B 段只要求每款各一局）。
 
-新遊戲上線前：補 `deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`），
-bot 指令吃同樣的參數，伺服器聽映像預設的 8080，再在呼叫端的清單加一項 `<id>=<網址>`。
+新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會要它的網址；同時要補齊：`deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`）、
+吃同樣參數的 bot 指令、伺服器聽映像預設的 8080，部署端再在呼叫端的清單加一項 `<id>=<網址>`。
+
+### 多款遊戲的網址怎麼分（提案，大廳之前不動）
+
+目前根目錄直接是搶記憶體，L6 不測大廳。第二款上線時要選一種分法，條件是之後加大廳時各款的網址不用再改：
+
+- **路徑前綴（建議）**：每款掛在 `/<id>/`，edge-caddy 的站台設定用 `handle_path /<id>/*` 剝掉前綴再送給該款伺服器，伺服器照舊只看到 `/v1/…`、`/ws`。
+  前端目前寫死絕對路徑 `/v1/…`，要改成相對於頁面位址（vite 的 `base`、API 與 WebSocket 網址從 `document.baseURI` 算），localStorage 的鍵也要加上遊戲 id；這部分屬 FA 線。
+  前端改好後根目錄改成轉址到 `/memory-rush/`，大廳之後接手根目錄，各款網址不變。
+- **子網域**：每款一個 `<id>.<網域>`，程式不用改，但每款要多一筆 DNS 與憑證（aws-infra，擁有者操作）；兩層的子網域多半不在一般的萬用憑證範圍內【經驗法則，未查證】。
 
 ## 部署包（deploy/bundle）
 
@@ -81,7 +99,7 @@ deploy/bundle/check.test.sh                                                 # �
 | `<專案>-site.caddy` | edge-caddy 的站台設定：擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子 |
 | `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
 
-`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP` 並擋管理路徑、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP` 並擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret（正式值放在 SSM 的 `/<專案>/` 底下，由平台建成 secret）：
 
@@ -97,7 +115,7 @@ deploy/bundle/check.test.sh                                                 # �
 
 1. 部署包是壓縮檔根目錄直接放單元與站台設定；`TenantDeploy` 把 `*.container`、`*.network`、`*.volume` 放進 Quadlet 目錄、`*-site.caddy` 交給 edge-caddy。
 2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
-3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`。
+3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`、位址固定是 `172.30.0.2`（平台的 edge 單元寫死這個位址，動態分配只用 `.128/25`；伺服器只信任這一個位址送來的 `X-Real-IP`）。
 4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
 
 ## 已知限制

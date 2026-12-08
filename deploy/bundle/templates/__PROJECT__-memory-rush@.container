@@ -17,8 +17,9 @@ Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_ADMIN_ADDR=127.0.0.1:9090
 Environment=MR_WEB_DIR=/app/memory-rush/web
 Environment=MR_SHUTDOWN_TIMEOUT_MS=120000
-# 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4；伺服器端的支援在另一顆 commit，之前的版本會忽略這個變數）
-Environment=MR_TRUSTED_PROXIES=edge-caddy
+# 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4）。寫位址不寫名稱：平台把 edge-caddy 固定在 edge.network 的
+# 172.30.0.2（動態分配只用 .128/25），名稱則可被同網路的別的專案用網路別名冒用。伺服器支援在 b/real-ip，合併前會忽略這個變數。
+Environment=MR_TRUSTED_PROXIES=172.30.0.2
 # 正式密鑰由 podman secret 提供，不開測試模式
 Secret=__PROJECT__-jwt-secret,type=env,target=MR_JWT_SECRET
 Secret=__PROJECT__-database-url,type=env,target=MR_DATABASE_URL

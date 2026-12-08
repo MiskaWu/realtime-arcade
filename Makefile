@@ -46,6 +46,10 @@ GAMES_golden := $(call games_with,golden)
 GAMES_e2e    := $(call games_with,e2e)
 GAMES_sqlc   := $(call games_with,sqlc)
 GAMES_buf    := $(call games_with,buf)
+GAMES_server := $(call games_with,server)
+# 同時宣告了清單裡每一項能力的遊戲（print-games 用）：要的能力扣掉該款宣告的，有剩就不算
+KNOWN_CAPS   := sim botai web py golden e2e sqlc buf server
+games_with_all = $(foreach g,$(GAMES),$(if $(filter-out $(CAPS_$(g)),$(1)),,$(g)))
 GO_PKGS   := ./...
 FUZZTIME  ?= 30s
 N         ?= 3
@@ -62,6 +66,11 @@ DB_DEPS   := $(if $(CI),,db-up)
 ##@ 一般
 help: ## 列出所有目標
 	@awk 'BEGIN{FS=":.*##"} /^##@/{printf "\n%s\n",substr($$0,5)} /^[a-zA-Z0-9_-]+:.*##/{printf "  %-18s %s\n",$$1,$$2}' $(MAKEFILE_LIST)
+
+print-games: ## 印出同時宣告了 CAPS 每一項能力的遊戲（空白分隔），例如 make -s print-games CAPS="server web"；映像與部署線依它選遊戲
+	$(if $(strip $(CAPS)),,$(error 要給 CAPS，例如 make -s print-games CAPS=server))
+	$(if $(filter-out $(KNOWN_CAPS),$(CAPS)),$(error 不認得的能力：$(filter-out $(KNOWN_CAPS),$(CAPS))（認得的：$(KNOWN_CAPS)）))
+	@echo $(call games_with_all,$(CAPS))
 
 setup: ## 安裝工具鏈與依賴（版本見 docs/references.md）
 	$(GO) mod download
@@ -257,8 +266,8 @@ verify: verify-l0 verify-l1 verify-l2 verify-l3 verify-l4 ## L0–L4（合併門
 verify-l5: $(DB_DEPS) migrate ## 壓測與 profile，輸出 games/memory-rush/perf/results/*.json（DURATION、STEP_ROOMS、STEP_EVERY 可調）
 	scripts/loadtest.sh
 
-verify-l6: ## 部署後冒煙（保留，部署後啟用）
-	@echo "L6 尚未啟用：見 docs/verification.md §L6" && exit 1
+verify-l6: ## 部署後冒煙：URLS="<遊戲>=<網址> …"，每款宣告了 server 的遊戲都要給（deploy/README.md「L6」）
+	deploy/smoke/l6.sh $(URLS)
 
 bot-py: ## Python bot 跨語言冒煙（自己起 server，兩個 Python bot 打完一局）
 	PY_BOT_MODULE=$(PY_MODULE_$(GAME)) scripts/bot-py-smoke.sh

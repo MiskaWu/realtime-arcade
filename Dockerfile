@@ -5,16 +5,22 @@
 # 本機：make -C deploy up（podman；見 deploy/README.md）。CI：.github/workflows/image.yml（buildx）。
 # 版本來源：Go 與 Node 同 .github/workflows/ci.yml 的 GO_VERSION、NODE_VERSION（docs/references.md）。
 #
-# 映像內的版面（遊戲 id 取自 games/<id>/cmd/server，新遊戲不用改這個檔）：
+# 映像內的版面（收哪些遊戲由建置參數 SERVER_GAMES、WEB_GAMES 給，見下；新遊戲不用改這個檔）：
 #   /app/<id>/server       伺服器
 #   /app/<id>/web/         前端（vite build 的 dist）
-#   /app/<id>/migrations/  goose 遷移檔（有 db/migrations 的遊戲）
+#   /app/<id>/migrations/  goose 遷移檔（有 db/migrations 的遊戲；遷移檔是資料不是能力，有就帶）
 #   /app/bin/healthcheck   容器健康檢查（Quadlet 的 HealthCmd）
 #   /app/bin/goose         資料庫遷移（部署時先跑 goose up 再起伺服器）
 
 ARG GO_IMAGE=docker.io/library/golang:1.27.4
 ARG NODE_IMAGE=docker.io/library/node:24.23.0-slim
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot
+# 收哪些遊戲讀能力宣告（games/<id>/game.mk），不在這裡走訪目錄猜；由 deploy/Makefile 與 image.yml 傳入：
+#   SERVER_GAMES = make -s print-games CAPS=server         建伺服器。server 是「有可部署的伺服器」，不是「要上架」。
+#   WEB_GAMES    = make -s print-games CAPS="server web"   建前端。前端由該款的伺服器提供，沒有伺服器的前端進映像也沒有人送。
+# bot 不進映像：L6 在跑冒煙的機器上從原始碼建（deploy/smoke/l6.sh）。
+ARG SERVER_GAMES=
+ARG WEB_GAMES=
 
 # ---- 前端 ----
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
@@ -28,11 +34,12 @@ RUN corepack enable pnpm && corepack install
 COPY games/ games/
 RUN --mount=type=cache,id=arcade-pnpm,target=/pnpm-store \
     pnpm install --frozen-lockfile --store-dir /pnpm-store
+ARG WEB_GAMES
 RUN set -eu; \
-    for w in games/*/web; do \
-      id=${w#games/}; id=${id%/web}; \
-      pnpm -C "$w" build; \
-      mkdir -p "/out/$id"; cp -R "$w/dist" "/out/$id/web"; \
+    mkdir -p /out; \
+    for id in $WEB_GAMES; do \
+      pnpm -C "games/$id/web" build; \
+      mkdir -p "/out/$id"; cp -R "games/$id/web/dist" "/out/$id/web"; \
     done
 
 # ---- Go ----
@@ -47,14 +54,15 @@ COPY platform/ platform/
 COPY games/ games/
 COPY deploy/cmd/ deploy/cmd/
 ARG TARGETOS TARGETARCH
+ARG SERVER_GAMES
 # goose 只留 postgres 驅動（其餘驅動用官方的 no_* 建置標籤拿掉，執行檔小很多）。
 RUN --mount=type=cache,id=arcade-gomod,target=/go/pkg/mod \
     --mount=type=cache,id=arcade-gobuild,target=/root/.cache/go-build \
     set -eu; \
     export GOOS="$TARGETOS" GOARCH="$TARGETARCH"; \
-    for d in games/*/cmd/server; do \
-      id=${d#games/}; id=${id%/cmd/server}; \
-      go build -ldflags='-s -w' -o "/out/$id/server" "./$d"; \
+    test -n "$SERVER_GAMES" || { echo "沒有給 SERVER_GAMES（make -s print-games CAPS=server）" >&2; exit 1; }; \
+    for id in $SERVER_GAMES; do \
+      go build -ldflags='-s -w' -o "/out/$id/server" "./games/$id/cmd/server"; \
       if [ -d "games/$id/db/migrations" ]; then cp -R "games/$id/db/migrations" "/out/$id/migrations"; fi; \
     done; \
     go build -ldflags='-s -w' -o /out/bin/healthcheck ./deploy/cmd/healthcheck; \
@@ -65,7 +73,7 @@ RUN --mount=type=cache,id=arcade-gomod,target=/go/pkg/mod \
 # ---- 執行 ----
 FROM ${RUNTIME_IMAGE}
 # 版本標籤 org.opencontainers.image.revision 由建置指令的 --label 給（deploy/Makefile、image.yml），不用 ARG：
-# podman（buildah）判斷快取時不看 ARG 的值，寫成 LABEL 會在本機沿用上一次建置的 commit。
+# podman（buildah）判斷 LABEL 這一步的快取時不看 ARG 的值（RUN 會看），寫成 LABEL 會在本機沿用上一次建置的 commit。
 LABEL org.opencontainers.image.source="https://github.com/MiskaWu/realtime-arcade" \
       org.opencontainers.image.description="realtime-arcade 遊戲伺服器（每款一個執行檔，前端由伺服器提供）"
 COPY --from=go /out/ /app/

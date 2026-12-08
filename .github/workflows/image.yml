@@ -21,6 +21,7 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - Makefile # print-games：映像與 L6 依它選遊戲
       - scripts/conformance-pending.tsv # l6.sh 讀它決定純積分聲明算待補還是要檢查
       - .github/workflows/image.yml
 
@@ -62,12 +63,13 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
       - name: L6 腳本本身的測試（替身，不連網）
         run: deploy/smoke/l6.test.sh
-      - name: 冒煙的相依（Playwright 的 chromium；bot 由 l6.sh 先建成執行檔）
-        run: pnpm install --frozen-lockfile && pnpm -C games/memory-rush/web exec playwright install --with-deps chromium
-      - name: 建映像（本機架構）
-        env:
-          REVISION: ${{ github.sha }}
-        run: docker build --label "org.opencontainers.image.revision=$REVISION" -t localhost/realtime-arcade:ci .
+      - name: 冒煙的相依（有伺服器又有前端的每款各裝自己版本的 Playwright chromium；bot 由 l6.sh 先建成執行檔）
+        run: |
+          pnpm install --frozen-lockfile
+          games=$(make -s print-games CAPS="server web") # 先存起來：make 失敗時這一步才會停
+          for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
+      - name: 建映像（本機架構；收哪些遊戲讀能力宣告，和本機同一個目標）
+        run: make -C deploy print image PODMAN=docker IMAGE=localhost/realtime-arcade:ci
       - name: 映像檢查：非 root、架構
         env:
           RUNNER_LABEL: ${{ matrix.runner }}

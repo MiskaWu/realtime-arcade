@@ -39,6 +39,8 @@ cases=(
   "停止等待不比關機總期限長|sed -i.bak 's/^StopTimeout=.*/StopTimeout=60/' $project-memory-rush@.container|StopTimeout"
   "systemd 的停止期限比容器的短|sed -i.bak 's/^TimeoutStopSec=.*/TimeoutStopSec=100/' $project-memory-rush@.container|TimeoutStopSec"
   "資料庫掛上對外網路|printf '[Container]\nNetwork=edge.network\n' >>$project-db.container|edge.network"
+  "信任的代理寫成名稱|sed -i.bak 's/^Environment=MR_TRUSTED_PROXIES=.*/Environment=MR_TRUSTED_PROXIES=edge-caddy/' $project-memory-rush@.container|MR_TRUSTED_PROXIES"
+  "沒設信任的代理|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' $project-memory-rush@.container|MR_TRUSTED_PROXIES"
   "開了測試模式|printf '[Container]\nEnvironment=MR_TEST_MODE=1\n' >>$project-memory-rush@.container|MR_TEST_MODE"
   "本專案映像用 shell 形式的健康檢查|sed -i.bak 's#^HealthCmd=.*#HealthCmd=/app/bin/healthcheck#' $project-memory-rush@.container|JSON"
   "站台設定沒帶 X-Real-IP|sed -i.bak '/X-Real-IP/d' $project-site.caddy|X-Real-IP"

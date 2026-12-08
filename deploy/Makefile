@@ -1,44 +1,67 @@
 # 部署線的本機目標（驗收 E6：同一份映像可在本機一行指令啟動）。從 repo 根目錄執行：
-#   make -C deploy up             建映像並在前景跑搶記憶體（記憶體儲存、每次隨機的密鑰），開 http://127.0.0.1:8080
-#   make -C deploy up PODMAN=docker   沒有 podman 時用 Docker
-#   make -C deploy smoke-local    建映像、背景起容器、對搶記憶體跑 L6 冒煙（deploy/smoke/l6.sh memory-rush=<網址>）、停容器
-# 根 Makefile 屬協調線；要接成 make verify-l6 由協調線處理（deploy/README.md「請協調線處理」）。
+#   make -C deploy up               建映像並在前景跑一款（預設清單第一款，即搶記憶體；UP_GAME=<id> 換），開 http://127.0.0.1:8080
+#   make -C deploy up PODMAN=docker 沒有 podman 時用 Docker
+#   make -C deploy smoke-local      建映像、每款有伺服器的遊戲各起一個容器、跑 L6 冒煙（deploy/smoke/l6.sh）、停容器
+#   make -C deploy print            印出這次會收哪些遊戲、本機各用哪個埠
 PODMAN ?= podman
 IMAGE  ?= localhost/realtime-arcade:dev
 BIND   ?= 127.0.0.1
 PORT   ?= 8080
 NAME   ?= arcade-local
-OUT    ?= $(ROOT)/deploy/smoke/out
 ROOT   := $(abspath $(CURDIR)/..)
+OUT    ?= $(ROOT)/deploy/smoke/out
 REV    := $(shell git -C $(ROOT) rev-parse HEAD 2>/dev/null || echo unknown)
-# 本機容器也設資源上限，記憶體用量的問題在本機就看得到
-RUN_FLAGS = --name $(NAME) -p $(BIND):$(PORT):8080 --memory 256m --cpus 1 \
-	-e MR_JWT_SECRET="$$(openssl rand -hex 32)"
+# 收哪些遊戲讀根 Makefile 的能力宣告（和 image.yml、l6.sh 同一個來源）；不讓 GAME 與命令列變數把清單縮小
+caps         = $(shell env -u GAME -u MAKEFLAGS $(MAKE) -s --no-print-directory -C $(ROOT) print-games CAPS="$(1)")
+SERVER_GAMES := $(call caps,server)
+WEB_GAMES    := $(call caps,server web)
+UP_GAME      ?= $(firstword $(SERVER_GAMES))
+# 每款一個容器：名稱 $(NAME)-<id>，對外埠照 SERVER_GAMES 的順序從 PORT 往上排（<id>:<埠>）
+SLOTS        := $(shell p=$(PORT); for g in $(SERVER_GAMES); do echo $$g:$$p; p=$$((p + 1)); done)
+slot_id      = $(firstword $(subst :, ,$(1)))
+slot_port    = $(lastword $(subst :, ,$(1)))
+# 本機容器也設資源上限，記憶體用量的問題在本機就看得到。環境變數名稱目前是搶記憶體的約定（MR_*，docs/backend.md）。
+run_flags    = --name $(NAME)-$(1) -p $(BIND):$(2):8080 --memory 256m --cpus 1 \
+	--entrypoint /app/$(1)/server -e MR_WEB_DIR=/app/$(1)/web -e MR_JWT_SECRET="$$(openssl rand -hex 32)"
 
-.PHONY: help image up start wait stop smoke smoke-local
+.PHONY: help print image up start wait stop smoke smoke-local
 help: ## 列出目標
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{ printf "  %-12s %s\n", $$1, $$2 }'
 
-image: ## 建映像（Dockerfile 在 repo 根目錄）
-	$(PODMAN) build --label org.opencontainers.image.revision=$(REV) -t $(IMAGE) -f $(ROOT)/Dockerfile $(ROOT)
+print: ## 印出會收哪些遊戲、本機各用哪個埠
+	@echo "有伺服器（進映像、跑 L6）：$(SERVER_GAMES)"; echo "有前端（進映像）：$(WEB_GAMES)"; echo "本機容器的埠：$(SLOTS)"
 
-up: image ## 一行啟動：前景跑，Ctrl-C 結束（容器會被移除）
-	$(PODMAN) run --rm $(RUN_FLAGS) $(IMAGE)
+image: ## 建映像：收能力宣告了 server 的遊戲，前端只建也宣告了 web 的（Dockerfile 在 repo 根目錄）
+	$(if $(SERVER_GAMES),,$(error 沒有任何遊戲宣告 server（make -s print-games CAPS=server 是空的）))
+	$(PODMAN) build --label org.opencontainers.image.revision=$(REV) \
+	  --build-arg SERVER_GAMES="$(SERVER_GAMES)" --build-arg WEB_GAMES="$(WEB_GAMES)" \
+	  -t $(IMAGE) -f $(ROOT)/Dockerfile $(ROOT)
 
-start: image ## 背景啟動，等到健康；等不到就停掉容器，不留在背景佔住名稱
-	$(PODMAN) run -d --rm $(RUN_FLAGS) $(IMAGE)
+up: image ## 一行啟動：前景跑 UP_GAME，Ctrl-C 結束（容器會被移除）
+	$(if $(filter $(UP_GAME),$(SERVER_GAMES)),,$(error UP_GAME=$(UP_GAME) 沒有宣告 server（有：$(SERVER_GAMES)）))
+	$(PODMAN) run --rm $(call run_flags,$(UP_GAME),$(PORT)) $(IMAGE)
+
+start: image ## 背景啟動每款有伺服器的遊戲（各一個容器），等到全部健康；任何一款失敗就全部停掉
+	@# 先確認沒有同名容器：失敗時的收尾會停掉全部 $(NAME)-<id>，不能停到不是這一次起的
+	@for id in $(SERVER_GAMES); do if $(PODMAN) container inspect $(NAME)-$$id >/dev/null 2>&1; then \
+	  echo "已有容器 $(NAME)-$$id（上一次沒收乾淨，或別處也在跑）；確認後用 make -C deploy stop 或 $(PODMAN) stop 收掉再來" >&2; exit 1; fi; \
+	done
+	@for s in $(SLOTS); do id=$${s%%:*} port=$${s##*:}; \
+	  $(PODMAN) run -d --rm $(call run_flags,$$id,$$port) $(IMAGE) || { $(MAKE) stop; exit 1; }; \
+	done
 	$(MAKE) wait || { $(MAKE) stop; exit 1; }
 
-wait: ## 等容器的 /readyz 回 200（最多 30 秒）
-	@for i in $$(seq 1 30); do \
-	  $(PODMAN) exec $(NAME) /app/bin/healthcheck >/dev/null 2>&1 && { echo "$(NAME) 就緒"; exit 0; }; sleep 1; \
-	done; echo "$(NAME) 30 秒內沒有就緒"; $(PODMAN) logs $(NAME); exit 1
+wait: ## 等每個容器的 /readyz 回 200（各最多 30 秒）
+	@for id in $(SERVER_GAMES); do n=$(NAME)-$$id ok=0; \
+	  for i in $$(seq 1 30); do $(PODMAN) exec $$n /app/bin/healthcheck >/dev/null 2>&1 && { ok=1; break; }; sleep 1; done; \
+	  if [ $$ok = 1 ]; then echo "$$n 就緒"; else echo "$$n 30 秒內沒有就緒"; $(PODMAN) logs $$n; exit 1; fi; \
+	done
 
 stop: ## 停容器（停止等待比伺服器的關機總期限 120 秒長）
-	-$(PODMAN) stop -t 150 $(NAME)
+	-$(PODMAN) stop -t 150 $(addprefix $(NAME)-,$(SERVER_GAMES))
 
-smoke: ## 對已經在跑的本機容器跑 L6（映像預設跑搶記憶體，所以清單只有這一款）
-	cd $(ROOT) && L6_OUT=$(OUT) deploy/smoke/l6.sh memory-rush=http://$(BIND):$(PORT)
+smoke: ## 對已經在跑的本機容器跑 L6（每款打自己的埠）
+	cd $(ROOT) && L6_OUT=$(OUT) deploy/smoke/l6.sh $(foreach s,$(SLOTS),$(call slot_id,$(s))=http://$(BIND):$(call slot_port,$(s)))
 
-smoke-local: start ## 建映像、背景起容器、跑 L6、停容器
+smoke-local: start ## 建映像、每款各起一個容器、跑 L6、停容器
 	rc=0; $(MAKE) smoke || rc=$$?; $(MAKE) stop; exit $$rc
