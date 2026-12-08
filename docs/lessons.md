@@ -29,7 +29,7 @@ flowchart LR
 | 部分強制 | 只擋下部分情況，說明缺口 |
 | 僅慣例 | 無法自動化，已寫進 AGENTS.md；說明為什麼 |
 
-**commit 規則**：`fix:` 開頭的 commit 必須有一行 `Lesson: L-xxx`，或 `Lesson: none（理由）`，例如「拼字錯誤」。由 lefthook `commit-msg` 與 CI 檢查。
+**commit 規則**：`fix:` 開頭的 commit 必須有一行 `Lesson: L-xxx`，或 `Lesson: none（理由）`，例如「拼字錯誤」。由 lefthook `commit-msg` 與 CI 檢查。任何 commit 的 `Lesson:` 行裡寫到的每一個編號，都要是本檔裡存在的條目（行首的 `### L-xxx`，範本 L-000 不算）；CI 的 `scripts/check-commit-msgs.sh` 看合併後的樹檢查。
 
 ## 範本
 

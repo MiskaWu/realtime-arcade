@@ -159,6 +159,41 @@ c $'fix(x): 教訓在基準上\n\nLesson: L-001 基準上就有'
 merge_ref
 expect pass "提交訊息與作者信箱：1 個 commit 通過" "教訓寫在基準上、PR 只引用它（CI 看的是合併後的樹）" main
 
+fresh lesson-multi-same-line
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓'
+c $'fix(x): 同一行寫多個編號，後面那個不存在\n\nLesson: L-001、L-999'
+merge_ref
+expect fail "L-999" "同一行多個編號（main 上已有 Lesson: L-018、L-019、L-020 的寫法），每一個都要核對" main
+
+fresh lesson-two-lines
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓'
+c $'fix(x): 兩行 Lesson，第二行的編號不存在\n\nLesson: L-001 一\nLesson: L-999 二'
+merge_ref
+expect fail "L-999" "兩行 Lesson 時第二行也要核對" main
+
+fresh lesson-heading-mid-line
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓\n內文寫到 ### L-002 不是標題'
+c $'fix(x): 「### L-002」只出現在行中間\n\nLesson: L-002 行中間'
+merge_ref
+expect fail "L-002" "標題要在行首，行中間的「### L-002」不算" main
+
+fresh lesson-template
+g switch -q -c pr
+lessons $'# 教訓\n\n```markdown\n### L-000　<一句話描述這一類錯誤>\n```'
+c $'fix(x): 引用範本的編號\n\nLesson: L-000 範本'
+merge_ref
+expect fail "L-000" "L-000 是教訓清單的範本，不算真的教訓" main
+
+fresh lesson-multi-ok
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　一\n### L-002　二'
+c $'fix(x): 多個編號都存在\n\nLesson: L-001、L-002'
+merge_ref
+expect pass "提交訊息與作者信箱：2 個 commit 通過" "同一行多個編號都存在" main
+
 fresh lesson-none
 g switch -q -c pr
 c $'fix(x): 沒有新教訓\n\nLesson: none（打錯字，不成一類）'
