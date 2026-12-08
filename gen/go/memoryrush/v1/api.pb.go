@@ -188,7 +188,7 @@ type JoinMatchResponse struct {
 	RoomId  string                 `protobuf:"bytes,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
 	MatchId string                 `protobuf:"bytes,2,opt,name=match_id,json=matchId,proto3" json:"match_id,omitempty"`
 	Seat    uint32                 `protobuf:"varint,3,opt,name=seat,proto3" json:"seat,omitempty"`
-	// 例：wss://host/v1/ws
+	// 對服務根解析的參照（protocol.md §4「網址的基準」）：伺服器給 v1/ws；也可以是絕對網址 wss://host/…
 	WsUrl string `protobuf:"bytes,4,opt,name=ws_url,json=wsUrl,proto3" json:"ws_url,omitempty"`
 	// 房間票（JWT），綁定 player_id、room_id、seat；放進 Hello.room_token。
 	RoomToken     string `protobuf:"bytes,5,opt,name=room_token,json=roomToken,proto3" json:"room_token,omitempty"`

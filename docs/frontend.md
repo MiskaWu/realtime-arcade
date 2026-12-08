@@ -63,6 +63,7 @@ flowchart LR
 - `oneof` 以 `switch (msg.body.case)` 處理，`default` 分支用 `assertNever` 之外再**計數並忽略**（協定規則：未知成員不可當機，[protocol.md](../games/memory-rush/docs/spec/protocol.md) §2）。
 - `uint64`／`int64` 欄位為 `bigint`；轉 `number` 前檢查 `≤ Number.MAX_SAFE_INTEGER`（規則保證行情中間值 < 2^53）。
 - proto → 領域型別的轉換函式有單元測試，並以 fast-check 做「編碼 → 解碼 → 轉換」往返性質測試。
+- 網址一律對服務根解析（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4「網址的基準」）：`app/main.ts` 把 `document.baseURI` 傳進 `GameDeps.serviceRoot`，`net/api.ts` 的 API 路徑寫成不以 `/` 開頭的相對參照，伺服器給的 `ws_url` 也對它解析；Vite 的 `base` 是 `'./'`。遊戲掛在 `/memory-rush/` 底下時，資產、API、WebSocket 才都留在前綴裡（L4 `prefix.spec.ts`）。
 
 ## 4. 單向資料流
 
@@ -111,7 +112,7 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 - 首屏只載入 UI 圖集與字型子集（< 300 KB gzip，TBD 實測）；遊戲圖集在配對等待時預載（`Assets.backgroundLoad`）。
 - 字型以 `font-display: swap`；`BitmapText` 字型在建置時預先產生（數字、符號、常用中文子集）。
 - Vite `build.target` 設為 `es2022`；JS 分塊：`pixi`、`gen`、`app`；以 `rollup-plugin-visualizer`（未查證版本）產生報表。
-- 預算【強制：L0 `scripts/check-bundle-size.mjs`，由 `make web-build-check` 呼叫】：首次載入 JS（index.html 直接載入與 modulepreload 的分塊）gzip -9 合計 240,000 B，超過 10% 失敗。2026-12-05 第一次量測 232,313 B：pixi 165 KB、app 45 KB、protobuf 22 KB。
+- 預算【強制：L0 `scripts/check-bundle-size.mjs`，由 `make web-build-check` 呼叫】：首次載入 JS（index.html 直接載入與 modulepreload 的分塊）gzip -9 合計 240,000 B，超過 10% 失敗。2026-12-05 第一次量測 232,313 B：pixi 165 KB、app 45 KB、protobuf 22 KB。同一支腳本也擋 `index.html` 裡以 `/` 開頭的資產路徑（每款遊戲掛在 `/<遊戲 id>/` 底下，[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4「網址的基準」；測試 `scripts/check-bundle-size.test.sh`）。
 
 ## 9. 錯誤回報
 

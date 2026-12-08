@@ -52,9 +52,23 @@ func newHarness(t *testing.T, cfg config.Config) *harness {
 // startHarness 啟動背景工作並掛上記憶體網路的測試伺服器；測試結束時優雅關機。
 func startHarness(t *testing.T, a *App) *harness {
 	t.Helper()
+	return startHarnessAt(t, a, "")
+}
+
+// startHarnessAt 同 startHarness，但把伺服器掛在網址前綴底下（prefix 例如 "/memory-rush"；空字串 = 根目錄）。
+// 前面模擬 edge-caddy 的 handle_path：剝掉前綴再轉給伺服器，前綴以外的路徑一律 404（protocol.md §4「網址的基準」）。
+// bot 的 Base 是前綴所在的服務根；h.get 仍從網站根目錄算，用來確認根目錄沒有東西。
+func startHarnessAt(t *testing.T, a *App, prefix string) *harness {
+	t.Helper()
 	a.Start(t.Context())
-	srv := httptest.NewTestServer(t, a.Handler())
-	h := &harness{t: t, app: a, srv: srv, cli: &botclient.Client{Base: srv.URL, HTTP: srv.Client(), DialHTTP: srv.Client()}}
+	var edge http.Handler = a.Handler()
+	if prefix != "" {
+		mux := http.NewServeMux()
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, edge))
+		edge = mux
+	}
+	srv := httptest.NewTestServer(t, edge)
+	h := &harness{t: t, app: a, srv: srv, cli: &botclient.Client{Base: srv.URL + prefix, HTTP: srv.Client(), DialHTTP: srv.Client()}}
 	t.Cleanup(func() {
 		if err := a.Shutdown(context.Background()); err != nil && !h.shutdownErrOK {
 			t.Errorf("shutdown: %v", err)
@@ -119,6 +133,16 @@ func (h *harness) playAll(seats []*seat, cfg botai.Config) {
 		})
 	}
 	wg.Wait()
+}
+
+// wsURL 是伺服器給的 ws_url（v1/ws）對 bot 服務根解析的結果，給要自己撥 WebSocket 的測試用。
+func (h *harness) wsURL() string {
+	h.t.Helper()
+	u, err := h.cli.WSURL("v1/ws")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return u
 }
 
 func (h *harness) get(path string) *http.Response {

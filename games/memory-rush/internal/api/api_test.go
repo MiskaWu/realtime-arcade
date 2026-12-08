@@ -231,7 +231,8 @@ func TestJoinMatch(t *testing.T) {
 		rec := f.do(t, "POST", "/v1/match/join", ok, auth)
 		var resp pb.JoinMatchResponse
 		decodeInto(t, rec, &resp)
-		if resp.GetRoomId() != "room-1" || resp.GetSeat() != 2 || resp.GetWsUrl() != "/v1/ws" {
+		// ws_url 是對服務根解析的相對參照（protocol.md §4「網址的基準」）：以 / 開頭會讓掛在前綴底下的用戶端連到網站根目錄。
+		if resp.GetRoomId() != "room-1" || resp.GetSeat() != 2 || resp.GetWsUrl() != "v1/ws" {
 			t.Fatalf("回應不符：%v", &resp)
 		}
 		c, err := f.signer.Verify(resp.GetRoomToken(), token.KindRoom, time.Now())

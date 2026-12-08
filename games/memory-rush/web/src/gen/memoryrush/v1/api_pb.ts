@@ -111,7 +111,7 @@ export type JoinMatchResponse = Message<"memoryrush.v1.JoinMatchResponse"> & {
   seat: number;
 
   /**
-   * 例：wss://host/v1/ws
+   * 對服務根解析的參照（protocol.md §4「網址的基準」）：伺服器給 v1/ws；也可以是絕對網址 wss://host/…
    *
    * @generated from field: string ws_url = 4;
    */

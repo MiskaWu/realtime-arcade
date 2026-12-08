@@ -17,6 +17,7 @@ from websockets.asyncio.client import connect
 from memoryrush.v1 import api_pb2, common_pb2
 from memoryrush_bot import protocol
 from memoryrush_bot.session import session
+from memoryrush_bot.urls import service_url, ws_url
 
 HTTP_TIMEOUT = 30  # 配對是長輪詢（等人最多數秒）
 ROUND_TIMEOUT = 180  # 一局 93 秒，加上等人與倒數
@@ -29,7 +30,8 @@ class APIError(Exception):
 
 
 def post(base: str, path: str, body: bytes, bearer: str = "") -> bytes:
-    req = urllib.request.Request(base + path, data=body, method="POST")
+    """path 是相對參照（v1/…），對服務根 base 解析。"""
+    req = urllib.request.Request(service_url(base, path), data=body, method="POST")
     req.add_header("Content-Type", "application/x-protobuf")
     req.add_header("Accept", "application/x-protobuf")
     if bearer:
@@ -43,18 +45,12 @@ def post(base: str, path: str, body: bytes, bearer: str = "") -> bytes:
         raise APIError(e.code, common_pb2.ErrorCode.Name(err.code)) from e
 
 
-def ws_url(base: str, path: str) -> str:
-    if path.startswith(("ws://", "wss://")):
-        return path
-    return base.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + path
-
-
 async def play(base: str, name: str, seed: int) -> tuple[protocol.Bot, int | None]:
     login = api_pb2.GuestLoginResponse()
-    login.ParseFromString(await asyncio.to_thread(post, base, "/v1/auth/guest", protocol.guest_request(name)))
+    login.ParseFromString(await asyncio.to_thread(post, base, "v1/auth/guest", protocol.guest_request(name)))
     join = api_pb2.JoinMatchResponse()
     join.ParseFromString(
-        await asyncio.to_thread(post, base, "/v1/match/join", protocol.join_request(), login.access_token)
+        await asyncio.to_thread(post, base, "v1/match/join", protocol.join_request(), login.access_token)
     )
     bot = protocol.Bot(rng=random.Random(seed))
     async with connect(ws_url(base, join.ws_url), max_size=64 << 10) as ws:
@@ -83,7 +79,7 @@ async def run(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="memoryrush_bot", description=__doc__)
-    ap.add_argument("--base", default="http://127.0.0.1:8080", help="伺服器公開埠")
+    ap.add_argument("--base", default="http://127.0.0.1:8080", help="服務根：伺服器公開埠，掛在前綴底下時帶前綴")
     ap.add_argument("--count", type=int, default=1, help="同時上場幾個 bot（不滿 4 人由伺服器 bot 補位）")
     ap.add_argument("--name", default="py-bot")
     ap.add_argument("--seed", type=int, default=1)

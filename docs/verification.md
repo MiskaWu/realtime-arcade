@@ -109,6 +109,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 情境（搶記憶體） | 斷言 |
 |---|---|
 | 4 bot 打完一局 | 收到 `RoundResult`；`sha256(seed) == seed_commit`；伺服器重播雜湊 = 用戶端鏡像雜湊；去同步 = 0；結果已落庫 |
+| 掛在網址前綴底下 | 伺服器前面模擬 edge-caddy 的 `handle_path`（`http.StripPrefix`，前綴以外 404），bot 的服務根是 `…/memory-rush`：`ws_url` 不以 `/` 開頭，4 bot 打完一局、以 1000 關線、最終雜湊一致（`TestFourBotsPlayFullRoundUnderPathPrefix`，protocol.md §4「網址的基準」） |
 | 惡意 bot：非法角度、超速、押注 3、偽造 `client_seq`、超大訊息、未知 oneof | 全數被拒或關線（碼依 protocol.md §5–6）；籌碼不變；其他玩家不受影響 |
 | 慢用戶端（停止讀取） | 寫入期限 2 秒或佇列 64 則先到者觸發踢除並計數；重連後以快照追上；其他連線的 Frame 間隔恆為 50 ms |
 | 斷線重連 | 座位保留；預測子彈依 netcode §6 處理；`client_seq` 接續 |
@@ -136,7 +137,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 
 ## L4 瀏覽器端到端（Playwright）
 
-`VITE_TEST_HOOK=1` 建置（`games/memory-rush/web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體儲存、`MR_MATCH_WAIT_MS=3000`），由 `games/memory-rush/web/playwright.config.ts` 的 `webServer` 啟動；`workers: 1`。四個 browser context 同房（不足由 bot 補）。
+`VITE_TEST_HOOK=1` 建置（`games/memory-rush/web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體儲存、`MR_MATCH_WAIT_MS=3000`），由 `games/memory-rush/web/playwright.config.ts` 的 `webServer` 啟動；`workers: 1`。四個 browser context 同房（不足由 bot 補）。`prefix` 專案另外以 `go run` 起剝前綴代理（埠 19080 + `PORT_OFFSET`）。
 
 | 測試（搶記憶體） | 斷言 |
 |---|---|
@@ -147,6 +148,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `verify-seed.spec.ts` | 打完一局 → 結算面板出現（自己那一列高亮）→ 按「我要驗牌」→ `commit`、`market`、`spawn`、`roll`、`refurb`、`score` 六項 `data-ok="true"`；去同步 0 |
 | `mobile.spec.ts` | `iPhone 15 landscape`、`Pixel 7 landscape` 裝置描述檔（以 Chromium 執行）：押注按鈕 ≥ 44×44、點選押注生效、觸控放開即開火並被接受；改成直向時顯示「請轉橫向」 |
 | `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `games/memory-rush/web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
+| `prefix.spec.ts` | `prefix` 專案：頁面開在 `/memory-rush/`，中間經過剝前綴代理（`games/memory-rush/cmd/stripprefix`，模擬 edge-caddy 的 `handle_path`，前綴以外一律 404）。打完一局、驗牌六項全過、去同步 0、錯誤計數 0；沒有任何請求打到前綴以外，WebSocket 連到 `/memory-rush/v1/ws`（protocol.md §4「網址的基準」） |
 
 要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。兩條都有 ESLint 規則擋舊寫法（lessons L-040）。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。

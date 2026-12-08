@@ -32,6 +32,8 @@ async function main(): Promise<void> {
   const game = new Game(overlay, {
     clock: realClock,
     fetchFn: (input, init) => fetch(input, init),
+    // 頁面所在的目錄：在 /memory-rush/ 底下時就是 https://<網域>/memory-rush/（protocol.md §4「網址的基準」）
+    serviceRoot: document.baseURI,
     socketFactory: (url) => new WebSocket(url),
     sched,
     build: BUILD,

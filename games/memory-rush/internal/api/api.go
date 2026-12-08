@@ -42,6 +42,10 @@ const (
 	busyRetryAfterSec = 2
 )
 
+// wsURL 是 JoinMatchResponse.ws_url：對服務根解析的相對參照（protocol.md §4「網址的基準」）。
+// 不以 / 開頭：遊戲掛在網址前綴底下時（edge-caddy 剝掉前綴再轉來），用戶端才會連到前綴底下的 /v1/ws，而不是網站根目錄。
+const wsURL = "v1/ws"
+
 // Matcher 是配對器（match.Manager）。
 type Matcher interface {
 	Join(ctx context.Context, p match.Player) (match.Ticket, error)
@@ -209,7 +213,7 @@ func (s *Server) joinMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.write(w, r, http.StatusOK, &pb.JoinMatchResponse{
-		RoomId: t.RoomID, MatchId: t.MatchID, Seat: uint32(t.Seat), WsUrl: "/v1/ws", RoomToken: tok,
+		RoomId: t.RoomID, MatchId: t.MatchID, Seat: uint32(t.Seat), WsUrl: wsURL, RoomToken: tok,
 	})
 }
 

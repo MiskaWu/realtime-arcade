@@ -4,6 +4,9 @@ import { defineConfig } from 'vitest/config';
 const backend = 'http://127.0.0.1:8080';
 
 export default defineConfig({
+  // 資產路徑相對於頁面：部署在 /memory-rush/ 底下時，./assets/… 才會留在前綴裡（protocol.md §4「網址的基準」）。
+  // 開發伺服器把相對的 base 當成 /，下面的代理照舊可用。
+  base: './',
   build: {
     target: 'es2022',
     // pixi 分塊未壓縮約 580 KB；正式預算由 scripts/check-bundle-size.mjs 以 gzip 量（frontend §8，D2 設定）。

@@ -50,7 +50,7 @@ func run(logger *slog.Logger, args []string) error {
 
 func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("play", flag.ContinueOnError)
-	base := fs.String("base", "http://127.0.0.1:8080", "伺服器網址")
+	base := fs.String("base", "http://127.0.0.1:8080", "服務根：伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/memory-rush）")
 	count := fs.Int("count", 1, "同時配對的 bot 數")
 	name := fs.String("name", "Bot", "顯示名稱前綴")
 	if err := fs.Parse(args); err != nil {
@@ -99,7 +99,7 @@ func playOne(ctx context.Context, cli *botclient.Client, name string, seed uint6
 func load(ctx context.Context, logger *slog.Logger, args []string) error {
 	fs := flag.NewFlagSet("loadtest", flag.ContinueOnError)
 	cfg := loadtest.Config{Logger: logger, Command: "bot loadtest " + strings.Join(args, " ")}
-	fs.StringVar(&cfg.Base, "base", "http://127.0.0.1:8080", "公開埠")
+	fs.StringVar(&cfg.Base, "base", "http://127.0.0.1:8080", "服務根：伺服器公開埠，掛在網址前綴底下時帶前綴")
 	fs.StringVar(&cfg.Admin, "admin", "http://127.0.0.1:9090", "管理埠")
 	fs.IntVar(&cfg.StepRooms, "step-rooms", 25, "每一階加幾房")
 	fs.DurationVar(&cfg.StepEvery, "step-every", 100*time.Second, "每一階的長度")
