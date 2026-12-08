@@ -7,7 +7,8 @@
 # 排空中的位子仍收帶它 cookie 的 WebSocket 重連、其餘請求改到另一個位子（驗收 E5）；位子跟著 cookie 走。
 # check.sh 只看字面，這些行為它看不出來，所以另有這支。
 # 用法：deploy/bundle/site.test.sh；DOCKER 預設 docker（本機用 podman：DOCKER=podman）。CADDY_IMAGE 沒給就讀 image.yml 的 env。
-# 需要 docker（或 podman）與 curl；會起五個容器與一個網路，結束時收掉。
+# edge-caddy 平台的全域設定（只信任 Cloudflare 的網段、只看 CF-Connecting-IP）也實際載入，灰色雲與橘色雲各驗一次。
+# 需要 docker（或 podman）與 curl；會起六個容器與一個網路，結束時收掉。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -20,7 +21,7 @@ domain=arcade-next.miskawu.com
 name=site-test-$$
 tmp=$(mktemp -d)
 cleanup() {
-  "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-strict" "$name-a" "$name-b" >/dev/null 2>&1
+  "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-orange" "$name-edge-gray" "$name-a" "$name-b" >/dev/null 2>&1
   "$docker" network rm "$name" >/dev/null 2>&1
   rm -rf "$tmp"
 }
@@ -30,7 +31,7 @@ die() { echo "site.test.sh：$*"; exit 1; }
 "$here/build.sh" "$project" localhost/realtime-arcade:site-test "$domain" "$tmp/b" >"$tmp/build.log" 2>&1 ||
   { cat "$tmp/build.log"; die "範本產生不出部署包"; }
 # 只改站台位址：改成只聽 http 的 8080（測試不簽憑證），網域照舊，所以 Host 比對不變；其餘一字不改。
-sed "s#^$domain {#http://$domain:8080 {#" "$tmp/b/$project/$project-site.caddy" >"$tmp/edge.caddy"
+sed "s#^$domain {#http://$domain:8080 {#" "$tmp/b/$project/site.caddy" >"$tmp/edge.caddy"
 grep -q "^http://$domain:8080 {" "$tmp/edge.caddy" || die "站台設定裡找不到「$domain {」這一行"
 
 # 假的位子：每個請求都回報位子、路徑、X-Real-IP、Host。b 是排空中的舊位子：/readyz 回 503（伺服器排空時就是這樣），/healthz 照常 200。
@@ -205,31 +206,39 @@ else
   fail=1
 fi
 
-# edge-caddy 全域 trusted_proxies 的前提（deploy/README.md「待對照平台說明的假設」第 5 點，驗收 E4）。
-# 站台設定一字不改，只在前面加全域設定，信任前一跳。前一跳在這裡是容器網路的私有位址（podman 轉埠時是容器自己的位址，
-# 每個容器不同，所以寫成 private_ranges）。用戶端送「X-Forwarded-For: 203.0.113.9, 198.51.100.7」，兩個都是公網文件用位址、不在信任範圍：
-# 前者是用戶端自己偽造的，後者模擬前端代理附加的真實位址。
-# 不開 trusted_proxies_strict 時 {client_ip} 取最左的偽造值；開了才從右往左跳過信任的位址，取到真實位址。
-# 前一條是負面對照：Caddy 哪天改了行為、這裡由綠轉紅，README 的前提就要跟著改。
-for mode in loose strict; do
-  {
-    printf '%s\n' '{' '	servers {' '		trusted_proxies static private_ranges'
-    [[ "$mode" == loose ]] || printf '%s\n' '		trusted_proxies_strict'
-    printf '%s\n' '	}' '}'
-    cat "$tmp/edge.caddy"
-  } >"$tmp/edge-$mode.caddy"
+# edge-caddy 平台的全域設定（deploy/README.md「平台的約定」來源 IP 那一條，驗收 E4）：aws-infra 的 install.sh 產生
+#   servers { trusted_proxies static <Cloudflare 的網段> ; client_ip_headers CF-Connecting-IP }
+# 站台設定一字不改，前面加這段全域設定。Cloudflare 的網段在這裡換成：
+#   - 橘色雲：private_ranges（前一跳是容器網路的私有位址，扮演 Cloudflare）。伺服器要收到 CF-Connecting-IP 的值。
+#   - 灰色雲：203.0.113.0/24（文件用位址，前一跳不在裡面，等於用戶端直連）。用戶端偽造的 CF-Connecting-IP、X-Forwarded-For、
+#     X-Real-IP 都不能到伺服器，伺服器收到的是前一跳本身。
+# 另有一條負面對照：如果平台改成信任 X-Forwarded-For、又沒開 trusted_proxies_strict，{client_ip} 會取用戶端偽造的最左值。
+# Caddy 哪天改了行為、這裡由綠轉紅，README 的說法就要跟著改。
+forged=(-H 'CF-Connecting-IP: 203.0.113.9' -H 'X-Forwarded-For: 203.0.113.11, 198.51.100.7' -H 'X-Real-IP: 203.0.113.10')
+edge_global() { # edge_global <模式>：印出那個模式的全域設定
+  case $1 in
+    orange) printf '%s\n' '{' '	servers {' '		trusted_proxies static private_ranges' '		client_ip_headers CF-Connecting-IP' '	}' '}' ;;
+    gray) printf '%s\n' '{' '	servers {' '		trusted_proxies static 203.0.113.0/24' '		client_ip_headers CF-Connecting-IP' '	}' '}' ;;
+    loose) printf '%s\n' '{' '	servers {' '		trusted_proxies static private_ranges' '	}' '}' ;;
+  esac
+}
+for mode in orange gray loose; do
+  { edge_global "$mode"; cat "$tmp/edge.caddy"; } >"$tmp/edge-$mode.caddy"
   start_edge "$name-edge-$mode" "$tmp/edge-$mode.caddy"
   for p in /memory-rush/v1/ws /memory-rush/v1/auth/guest; do
-    req "$p" -H 'X-Forwarded-For: 203.0.113.9, 198.51.100.7' -H 'X-Real-IP: 203.0.113.10' >/dev/null
-    real=$(sed -nE 's/.* real_ip=([^[:space:]]*).*/\1/p' "$tmp/body")
-    if [[ "$mode" == loose && "$real" == 203.0.113.9 ]]; then
-      echo "通過  負面對照：信任前一跳、沒開 trusted_proxies_strict 時，$p 收到用戶端偽造的 X-Forwarded-For 最左值"
-    elif [[ "$mode" == strict && "$real" == 198.51.100.7 ]]; then
-      echo "通過  信任前一跳並開 trusted_proxies_strict 時，$p 收到前端代理附加的真實位址"
+    if [[ "$mode" == orange ]]; then
+      req "$p" -H 'CF-Connecting-IP: 198.51.100.7' -H 'X-Forwarded-For: 203.0.113.11' -H 'X-Real-IP: 203.0.113.10' >/dev/null
     else
-      echo "未通過  trusted_proxies（$mode）：$p 的伺服器看到「$real」（loose 預期 203.0.113.9、strict 預期 198.51.100.7；前一跳不在私有網段時這個對照不成立）"
-      fail=1
+      req "$p" "${forged[@]}" >/dev/null
     fi
+    real=$(sed -nE 's/.* real_ip=([^[:space:]]*).*/\1/p' "$tmp/body")
+    case $mode:$real in
+      orange:198.51.100.7) echo "通過  平台設定、橘色雲（前一跳是 Cloudflare）：$p 收到 CF-Connecting-IP 的值" ;;
+      gray:*203.0.113.* | gray:*198.51.100.* | gray:) echo "未通過  平台設定、灰色雲：$p 的伺服器看到「$real」，用戶端偽造的標頭傳過去了"; fail=1 ;;
+      gray:*) echo "通過  平台設定、灰色雲（用戶端直連）：$p 收到前一跳本身（$real），偽造的 CF-Connecting-IP、X-Forwarded-For、X-Real-IP 都沒傳過去" ;;
+      loose:203.0.113.11) echo "通過  負面對照：信任 X-Forwarded-For、沒開 trusted_proxies_strict 時，$p 收到用戶端偽造的最左值" ;;
+      *) echo "未通過  trusted_proxies（$mode）：$p 的伺服器看到「$real」（orange 預期 198.51.100.7；loose 預期 203.0.113.11；前一跳不在私有網段時這個對照不成立）"; fail=1 ;;
+    esac
   done
 done
 

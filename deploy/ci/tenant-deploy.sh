@@ -4,7 +4,9 @@
 # 前提：已取得部署角色的短效身分（aws CLI）。部署角色只能執行自己專案的那份文件與讀結果（docs/handoff/02「專案部署角色」）。
 # 每個專案一份文件、專案名稱寫死在文件裡，所以不帶 --parameters（aws-infra 照 #41 資安 S1：部署角色不能拿別的專案名稱去部署）。
 # 文件在部署後印出主機 /proc/meminfo 的 MemAvailable 那一行；部署失敗時文件回報失敗（deploy/README.md「部署文件」）。
-# 等待上限 DEPLOY_WAIT_SECONDS（預設 900 秒）：換版要拉映像、等新位子健康、舊位子排空（停止等待 150 秒）。
+# 等待上限 DEPLOY_WAIT_SECONDS（預設 1020 秒）：要比文件的主機端逾時長（aws-infra infra/ci-deploy.tf 的 timeoutSeconds = 900），
+# 主機端逾時後狀態才變成 TimedOut；一樣長的話，接近逾時的部署會被誤報成「仍未結束」。多出的兩分鐘給狀態更新與輪詢間隔。
+# 狀態不是 Success 時也印主機端的錯誤輸出：平台的 tenant-deploy 把失敗原因寫到 stderr。
 set -uo pipefail
 
 die() { echo "tenant-deploy.sh：$*" >&2; exit 1; }
@@ -12,7 +14,7 @@ die() { echo "tenant-deploy.sh：$*" >&2; exit 1; }
 project=$1 host=$2 out=$3
 [[ "$project" =~ ^[a-z][a-z0-9-]*$ ]] || die "專案名稱只能是小寫英數與連字號：$project"
 [[ -n "$host" ]] || die "沒有主機 ID（repo 變數 DEPLOY_HOST_ID）"
-wait_max=${DEPLOY_WAIT_SECONDS:-900}
+wait_max=${DEPLOY_WAIT_SECONDS:-1020}
 interval=${DEPLOY_POLL_SECONDS:-10}
 err=$(mktemp) || die "建不了暫存檔"
 trap 'rm -f "$err"' EXIT
@@ -53,6 +55,12 @@ else
   cat "$err" >&2
   : >"$out"
   echo "讀不到主機端的輸出" >&2
+fi
+
+if [[ "$status" != Success ]]; then
+  echo "── 主機端錯誤輸出 ──"
+  aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
+    --query StandardErrorContent --output text 2>"$err" || { cat "$err" >&2; echo "讀不到主機端的錯誤輸出" >&2; }
 fi
 
 case $status in

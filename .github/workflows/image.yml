@@ -148,8 +148,8 @@ jobs:
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade"; do
             p=$(basename "$d")
             docker run --rm -v "$d:/bundle:ro" "$CADDY_IMAGE" \
-              caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
-            echo "$p-site.caddy：Caddy 解析與驗證通過"
+              caddy adapt --adapter caddyfile --config /bundle/site.caddy --validate >/dev/null
+            echo "$p 的 site.caddy：Caddy 解析與驗證通過"
           done
       - name: 站台設定的行為（遊戲在 /memory-rush/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
         run: deploy/bundle/site.test.sh

@@ -106,40 +106,46 @@ deploy/bundle/check.test.sh                                                 # �
 DOCKER=podman deploy/bundle/site.test.sh                                    # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
 
-`templates/` 的檔名與內容把 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（檔名一律以專案名稱開頭）：
+`templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
+`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭），
+打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
 
 | 檔 | 內容 |
 |---|---|
-| `<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network` 與專案網路，`NetworkAlias=<專案>-memory-rush-%i`；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
-| `<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
-| `<專案>-db.container`、`<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
-| `<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `<專案>-site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
-| `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
+| `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network` 與專案網路，`NetworkAlias=<專案>-memory-rush-%i`；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
+| `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
+| `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
+| `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |
+| `site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
+| `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄暫時轉址、根目錄與每款前綴底下都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄暫時轉址、根目錄與每款前綴底下都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、根目錄有可執行的 `backup.sh`），`build.sh` 不合就不打包。
 
-主機上要有的 podman secret（正式值放在 SSM 的 `/<專案>/` 底下，由平台建成 secret）：
+主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 
-| secret | 內容 |
-|---|---|
-| `<專案>-jwt-secret` | 至少 32 位元組的亂數 |
-| `<專案>-db-password` | 資料庫密碼 |
-| `<專案>-database-url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
+| podman secret | Parameter Store | 內容 |
+|---|---|---|
+| `<專案>_jwt_secret` | `/<專案>/jwt_secret` | 至少 32 位元組的亂數 |
+| `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼 |
+| `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
 
-### 待對照平台說明的假設
+### 和平台的約定
 
-這些照交接 02 的「平台約定」與 Quadlet 的慣例寫，平台說明（aws-iac-platform）的細節還沒逐條對過：
+依據是 aws-infra `main` 的 `infra/host/platform/tenant-deploy`（平台的部署腳本）與 `docs/host-platform.md`（「專案的約定」「範本單元」「Cloudflare 代理」）。
+#60 時這些只照交接 02 寫成我方假設，測試也只驗我方假設，版面整個對不上平台（`docs/lessons.md` L-301）；現在每一條都對過平台的程式與文件，能用機器擋的寫進檢查與測試。
 
-1. 部署包是壓縮檔根目錄直接放單元與站台設定；部署文件（「部署文件」一節）把 `*.container`、`*.network`、`*.volume` 放進 Quadlet 目錄、`*-site.caddy` 交給 edge-caddy。
-2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
-3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`、位址固定是 `172.30.0.2`（平台的 edge 單元寫死這個位址，動態分配只用 `.128/25`；伺服器只信任這一個位址送來的 `X-Real-IP`）。
-4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
-5. edge-caddy 的全域設定不設 `trusted_proxies`：這時站台設定的 `header_up X-Real-IP {client_ip}` 等於 TCP 對端，用戶端帶的 `X-Forwarded-For` 不影響。
-   edge-caddy 前面還有代理、必須設時，要同時設 `trusted_proxies_strict`，或確認前面的代理覆寫而不是附加 `X-Forwarded-For`。
-   只設 `trusted_proxies`、不開 strict 時，即使只信任前一跳，`{client_ip}` 也取 `X-Forwarded-For` 最左的值，那是用戶端自己填得進去的；伺服器又信任 edge-caddy 給的值，來源位址就能偽造（驗收 E4）。
-   `site.test.sh` 實跑三種設法：不設、只信任前一跳（伺服器收到偽造值，負面對照）、再加 strict（收到前面代理附加的真實位址）。
-6. 用同一個映像摘要再執行一次部署文件（重跑時）不會出錯：平台照常換版或判定沒有變動。
+| 約定 | 平台的依據 | 我們這邊怎麼守 |
+|---|---|---|
+| 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | `check.sh` 擋；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面、掃 `._` 項目（測試會先替檔案加上延伸屬性，拿掉 `COPYFILE_DISABLE=1` 就紅） |
+| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>` | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `check.sh` 擋其他寫法 |
+| 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName`、`NetworkAlias` 帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `check.sh`；`site.test.sh` |
+| edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`check.sh` 擋其他寫法 |
+| edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都到不了伺服器。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
+| 同一版重新部署什麼都不重啟；單元檔、drop-in 或秘密變了才重啟或換位子 | host-platform 「只重啟需要的」；tenant-deploy 第 4 段 | 重跑時直接再執行一次部署文件（「重跑」一節） |
+| 一般單元部署後要是 active | tenant-deploy 第 5 段 | 遷移單元是 oneshot，帶 `RemainAfterExit=yes` |
+| 部署時拉每個單元的 `Image=`（主機上已有的不重拉） | tenant-deploy 第 3 段 | 本專案映像寫成「倉庫:標籤@摘要」，資料庫用 Docker Hub 的 `postgres:18.7` |
+| 備份：每天 04:17（台北）以 root 執行 `/srv/<專案>/backup.sh`、不帶參數，標準輸出整份上傳 | host-platform 「備份」那列 | `backup.sh` 沒給參數就寫到標準輸出；`check.sh` 要它可執行 |
+| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`NetworkAlias=`、`StopTimeout=` 照常；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
 
 ## 推映像與部署（預備：image.yml；正式：release.yml）
 
@@ -149,7 +155,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 |---|---|---|
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
-| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
+| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
 | `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com/memory-rush/"`（驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
@@ -162,12 +168,14 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 
 ### 部署文件
 
-依據是 aws-infra PR 1（照 #41 資安 S1 改；還沒合併，擁有者挑離峰時段套用）：
+依據是 aws-infra `main` 的 `infra/ci-deploy.tf`（照 #41 資安 S1 改）：
 
 - 每個專案一份 SSM 文件 `TenantDeploy-<專案>`，專案名稱寫死在文件裡：預備是 `TenantDeploy-arcade-next`，正式是 `TenantDeploy-arcade`。
   部署角色只能執行自己專案那一份，拿不到別的專案名稱去部署；`deploy/ci/tenant-deploy.sh` 照專案組出文件名，不帶 `--parameters`。
 - 文件在部署後印出主機 `/proc/meminfo` 的 `MemAvailable:` 那一行，部署後檢查從這裡讀（部署角色沒有別的管道讀主機記憶體）；
-  沒有這一行時部署後檢查判未通過（驗收 E7）。部署失敗時文件照樣回報失敗，`tenant-deploy.sh` 以結束狀態判斷。
+  沒有這一行時部署後檢查判未通過（驗收 E7）。部署失敗時文件照樣回報失敗（結束碼照平台的 tenant-deploy），`tenant-deploy.sh` 以結束狀態判斷；
+  不是成功時也印主機端的錯誤輸出，平台把失敗原因（例如部署包版面不合）寫在那裡。
+- 文件的主機端逾時是 900 秒（`timeoutSeconds`）。`tenant-deploy.sh` 最多等 1020 秒（`DEPLOY_WAIT_SECONDS`）：主機端逾時後狀態才變成 `TimedOut`，等一樣久會把接近逾時的部署誤報成「仍未結束」。
 
 ### 重跑
 
@@ -177,11 +185,12 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 - `vX.Y.Z` 已存在：摘要要和 `sha-<7>` 相同，否則失敗；不存在就補推。
 - 查不出標籤在不在（權限、網路）：失敗，不當成「沒有」去推。
 
-部署包每次重新產生、重新上傳。部署文件拿同一個摘要再跑一次會怎樣（重啟或不動）由平台決定，見「待對照平台說明的假設」第 6 點。
+部署包每次重新產生、重新上傳。部署文件拿同一個摘要再跑一次，平台判定單元檔與秘密都沒變，什麼都不重啟（「和平台的約定」）。
 
 ### 要先有的 repo 變數
 
-值不寫進檔案；job 開頭把它們遮蔽，不出現在公開的執行紀錄。值從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。
+值不寫進檔案。用到它們的 job 開頭先遮蔽角色、倉庫、登錄位址、儲存桶、主機 ID（`::add-mask::`），之後的日誌與摘要顯示成 `***`；換身分的 action 另外遮蔽帳號識別碼。
+區域不遮蔽。`TENANT_HEALTH_URLS` 不遮蔽，由 `after-deploy.sh` 只印序號（表裡那一列）。值從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。
 
 | 變數 | 內容 | aws-infra 的 output |
 |---|---|---|
@@ -192,7 +201,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 | `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項；沒設時 `deploy-prod` 在換身分那步失敗，不打 tag | 同上三個 output 的 `["arcade"]` |
 | `DEPLOY_BUCKET` | 部署包儲存桶 | `deploy_bucket` |
 | `DEPLOY_HOST_ID` | 共用主機的執行個體 ID | `host_instance_id` |
-| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康） | 不是 output，擁有者自己填 |
+| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康）。日誌與摘要只印序號：第 1 個網址是「租戶 1」，照這裡的順序往下數；網址、主機名與 curl 的錯誤訊息都不印 | 不是 output，擁有者自己填 |
 
 ### 換身分（D-2026-12-08-B-01）
 
@@ -213,8 +222,11 @@ make -C deploy run IMAGE=<登錄位址>/<倉庫>:sha-<7>
 - 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包。
 - 換版期間，排空中的舊位子上的玩家若重新整理頁面（不是單純斷線重連），頁面請求會把 cookie 改指到新位子，
   之後的重連就回不到舊位子上的房間。單純斷線重連沿用原本的 cookie，回得去。
-- Quadlet 單元與站台設定沒在真的 systemd、podman 與 edge-caddy 上跑過：站台設定由 image.yml 用釘版的 Caddy 映像驗語法與行為（`site.test.sh`），但不是平台上那台 edge-caddy 的版本與全域設定；
-  單元要等平台的主機演練（aws-infra 的 `tests/host-sim/run.sh`）或第一次部署預備環境。
+- 部署包在 aws-infra 的主機模擬器（`tests/host-sim/run.sh`，aws-infra `main` 的 f8c9980：Ubuntu 26.04、podman 5.7.0、同一份平台腳本與 edge-caddy 映像）實際部署過（2026-12-08，映像是這個分支的 00e1183）：
+  第一次部署起資料庫、跑遷移、位子 a 健康後站台設定通過 Caddy 驗證並載入；經 edge-caddy 打 `/memory-rush/healthz`、`readyz`、首頁 200，`/memory-rush` 308，管理路徑與其他路徑 404，根目錄 302；
+  同一包再部署，伺服器與資料庫都是原本的容器；只換映像參照時遷移重跑、位子 a 換到 b，期間每 0.1 秒打一次 `/memory-rush/readyz`，93 次全部 200；每日備份上傳 8343 位元組、開頭 `PGDMP` 的檔。
+  模擬器抓到一個這裡的檢查沒擋到的錯：podman 把一個元素的 JSON 陣列 `HealthCmd=["/app/bin/healthcheck"]` 當成交給 shell 執行，沒有 shell 的映像永遠不健康、第一次部署就失敗；已改成 `CMD /app/bin/healthcheck` 並由 `check.sh` 擋（`docs/references.md`「podman 5.7 的 `--health-cmd`」）。
+  模擬器和正式主機的差別：沒有 ECR（映像先載入再標成假的倉庫位址）、沒有 Cloudflare 與正式憑證（網域用 `arcade-next.localhost`、Caddy 自簽）、秘密是假值；WebSocket 與一整局沒有經 edge-caddy 跑過，要等第一次部署預備環境後的 L6。
 - 推映像與部署的 job 只能在 `main` 上驗（角色只信任 `main`）：PR 上只跑得到替身測試（`deploy/ci/ci.test.sh`），第一次真正執行是合併之後。
 - 伺服器的版本字串來自 Go 的 VCS 資訊，映像建置時沒有 `.git`，所以 `Welcome.server_build` 是 `dev`；版本看映像的
   `org.opencontainers.image.revision` 標籤。要讓遊戲內也看得到，需要伺服器改讀建置參數（屬 FA 線）。

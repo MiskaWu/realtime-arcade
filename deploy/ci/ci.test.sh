@@ -26,6 +26,7 @@ case "$*" in
       *) echo "$s" ;;
     esac ;;
   *StandardOutputContent*) printf '%s\n' "${FAKE_OUTPUT-}" ;;
+  *StandardErrorContent*) printf "%s\n" "${FAKE_STDERR-}" ;;
   *) echo "假 aws 不認得：$*" >&2; exit 99 ;;
 esac
 EOF
@@ -134,10 +135,22 @@ sent TenantDeploy-arcade-next
 FAKE_OUTPUT=$'MemAvailable:   512000 kB' FAKE_STATUSES="Success" \
   expect "TenantDeploy：正式專案成功" 0 "TenantDeploy-arcade 成功" -- "$td" arcade i-0abc "$o"
 sent TenantDeploy-arcade
-FAKE_OUTPUT="boom" FAKE_STATUSES="InProgress Failed" \
-  expect "TenantDeploy：主機端失敗" 1 "結束狀態：Failed" -- "$td" arcade-next i-0abc "$o"
-FAKE_OUTPUT="" FAKE_STATUSES="TimedOut" \
-  expect "TenantDeploy：主機端逾時" 1 "結束狀態：TimedOut" -- "$td" arcade-next i-0abc "$o"
+FAKE_OUTPUT="boom" FAKE_STDERR="tenant-deploy: quadlet/ 裡不能有隱藏檔" FAKE_STATUSES="InProgress Failed" \
+  expect "TenantDeploy：主機端失敗時印出主機端的錯誤輸出" 1 "quadlet/ 裡不能有隱藏檔" -- "$td" arcade-next i-0abc "$o"
+FAKE_OUTPUT="" FAKE_STDERR="timed out" FAKE_STATUSES="TimedOut" \
+  expect "TenantDeploy：主機端逾時，錯誤輸出也印" 1 "timed out" -- "$td" arcade-next i-0abc "$o"
+rm -f "$tmp/polls"
+got=$(FAKE_OUTPUT=ok FAKE_STDERR="成功時不該出現" FAKE_STATUSES=Success "$td" arcade-next i-0abc "$o" 2>&1)
+rc=$?
+# 等待上限要比部署文件的主機端逾時（aws-infra infra/ci-deploy.tf 的 timeoutSeconds = 900）長，否則接近逾時的部署會被誤報成「仍未結束」。
+w=$(sed -nE 's/.*最多等 ([0-9]+) 秒.*/\1/p' <<<"$got")
+if ((rc != 0)) || [[ "$got" == *成功時不該出現* ]]; then
+  echo "未通過  TenantDeploy 成功時不印錯誤輸出（結束碼 $rc）"; indent "$got"; fail=1
+elif ! [[ "$w" =~ ^[0-9]+$ ]] || ((w < 960)); then
+  echo "未通過  TenantDeploy 預設等待上限「$w」要 960 秒以上"; fail=1
+else
+  echo "通過    TenantDeploy：成功時不印錯誤輸出；預設等待上限 $w 秒，比主機端逾時 900 秒長"
+fi
 FAKE_OUTPUT="" FAKE_STATUSES="InProgress" DEPLOY_WAIT_SECONDS=0 \
   expect "TenantDeploy：等到上限仍在跑" 1 "仍未結束" -- "$td" arcade-next i-0abc "$o"
 FAKE_OUTPUT="" FAKE_STATUSES="NotYet" DEPLOY_WAIT_SECONDS=0 \
@@ -155,7 +168,7 @@ printf 'ok\nMemAvailable:   204800 kB\n' >"$tmp/mem-low"
 printf 'ok\n' >"$tmp/mem-none"
 both="https://a.example.com https://b.example.com"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=302" \
-  expect "部署後：記憶體夠、租戶都健康" 0 "| 主機可用記憶體 | 通過 | 500 MB" -- "$ad" "$tmp/mem-ok" 300 "$both"
+  expect "部署後：記憶體夠、租戶都健康" 0 "| 租戶 2 | 通過 | 302 |" -- "$ad" "$tmp/mem-ok" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
   expect "部署後：記憶體低於安全線" 1 "低於安全線 300 MB" -- "$ad" "$tmp/mem-low" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
@@ -163,12 +176,29 @@ FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
   expect "部署後：沒有輸出檔" 1 "沒有 MemAvailable" -- "$ad" "$tmp/missing" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=502" \
-  expect "部署後：一個租戶回 502" 1 "| https://b.example.com | 未通過 | 502" -- "$ad" "$tmp/mem-ok" 300 "$both"
+  expect "部署後：一個租戶回 502" 1 "| 租戶 2 | 未通過 | 502 |" -- "$ad" "$tmp/mem-ok" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=000" \
-  expect "部署後：一個租戶連不上" 1 "Could not resolve host" -- "$ad" "$tmp/mem-ok" 300 "$both"
+  expect "部署後：一個租戶連不上" 1 "| 租戶 2 | 未通過 | 000 找不到主機" -- "$ad" "$tmp/mem-ok" 300 "$both"
 FAKE_CODES="" expect "部署後：沒設租戶網址" 1 "TENANT_HEALTH_URLS" -- "$ad" "$tmp/mem-ok" 300 ""
-FAKE_CODES="" expect "部署後：網址不是 http(s)" 1 "不是 http(s) 網址" -- "$ad" "$tmp/mem-ok" 300 "file:///etc/passwd"
+FAKE_CODES="" expect "部署後：網址不是 http(s)" 1 "| 租戶 1 | 未通過 | 不是 http(s) 網址 |" -- "$ad" "$tmp/mem-ok" 300 "file:///etc/passwd"
 expect "部署後：安全線不是整數" 1 "安全線要是整數" -- "$ad" "$tmp/mem-ok" 3x0 "$both"
+# 公開 repo 的執行紀錄與摘要是公開的：其他租戶的網址與主機名一律不印，只印序號（照變數裡的順序）。
+# 照 workflow 的接法把輸出 tee 進摘要；標準錯誤也併進來一起查（執行紀錄裡看得到它）。
+many="https://a.example.com/healthz https://b.example.com http://c.example.com:8080/x file:///etc/passwd https://d.example.com"
+rm -f "$tmp/summary"
+got=$(FAKE_CODES="https://a.example.com/healthz=200 https://b.example.com=502 http://c.example.com:8080/x=000" \
+  "$ad" "$tmp/mem-ok" 300 "$many" 2>&1 | tee -a "$tmp/summary"; exit "${PIPESTATUS[0]}")
+rc=$?
+want=$'| 租戶 1 | 通過 | 200 |\n| 租戶 2 | 未通過 | 502 |\n| 租戶 3 | 未通過 | 000 找不到主機（DNS） |\n| 租戶 4 | 未通過 | 不是 http(s) 網址 |\n| 租戶 5 | 未通過 | 000 連不上 |'
+if ((rc != 1)); then
+  echo "未通過  部署後：不印網址，結束碼 $rc"; indent "$got"; fail=1
+elif LC_ALL=C grep -qE 'example|passwd|https?:|file:' <<<"$got" || LC_ALL=C grep -qE 'example|passwd|https?:|file:' "$tmp/summary"; then
+  echo "未通過  部署後：輸出或摘要含其他租戶的網址"; indent "$got"; fail=1
+elif [[ "$(grep '租戶 [0-9]' <<<"$got")" != "$want" ]]; then
+  echo "未通過  部署後：租戶序號要照變數裡的順序"; indent "$got"; fail=1
+else
+  echo "通過    部署後：輸出與摘要只有租戶序號，不含網址與主機名"
+fi
 
 sha=0123456789abcdef0123456789abcdef01234567
 other=fedcba9876543210fedcba9876543210fedcba98

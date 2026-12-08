@@ -11,12 +11,48 @@ image=registry.example.com/arcade-next:0123456789abcdef0123456789abcdef01234567
 domain=arcade-next.example.com
 fail=0
 
-if ! "$here/build.sh" "$project" "$image" "$domain" "$tmp/good" >"$tmp/build.log" 2>&1; then
+# 打包時替每個檔加上延伸屬性（macOS 上從 Finder 或別的程式碰過的檔都會有），macOS 的 tar 沒設 COPYFILE_DISABLE=1 時
+# 就會把它們存成 ._<檔名>；沒有 xattr 指令的系統（Linux）原樣交給真的 tar。
+real_tar=$(command -v tar)
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/tar" <<EOF
+#!/usr/bin/env bash
+if [[ " \$* " == *" -czf "* ]] && command -v xattr >/dev/null; then
+  prev=
+  for a in "\$@"; do [[ "\$prev" == -C ]] && find "\$a" -type f -exec xattr -w com.example.check-test 1 {} +; prev=\$a; done
+fi
+exec "$real_tar" "\$@"
+EOF
+chmod +x "$tmp/bin/tar"
+
+if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/good" >"$tmp/build.log" 2>&1; then
   echo "失敗：範本產生不出部署包"; cat "$tmp/build.log"; exit 1
 fi
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
 if grep -rq '__PROJECT__\|__IMAGE__\|__DOMAIN__' "$tmp/good/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+
+# 壓縮檔的版面要合平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
+# 根目錄只有 quadlet/、site.caddy、backup.sh（hourly.sh 選配，這裡沒有）；單元檔都在 quadlet/、以專案名稱開頭；沒有符號連結。
+layout() {
+  local x="$tmp/layout" got want
+  rm -rf "$x"; mkdir -p "$x"
+  tar -xzf "$tmp/good/bundle.tar.gz" -C "$x" || { echo "失敗：部署包解不開"; fail=1; return; }
+  got=$(cd "$x" && find . -mindepth 1 -maxdepth 1 | sed 's#^\./##' | sort | tr '\n' ' ')
+  want="backup.sh quadlet site.caddy "
+  [[ "$got" == "$want" ]] || { echo "失敗：部署包根目錄要是「$want」，現在是「$got」"; fail=1; }
+  got=$(cd "$x" && find quadlet -mindepth 1 2>/dev/null | sed 's#^quadlet/##' | sort | tr '\n' ' ')
+  want="$project-db.container $project-db.volume $project-memory-rush@.container $project-migrate.container $project.network "
+  [[ "$got" == "$want" ]] || { echo "失敗：quadlet/ 要是「$want」，現在是「$got」"; fail=1; }
+  [[ -x "$x/backup.sh" ]] || { echo "失敗：backup.sh 要可執行（平台以 root 直接執行它）"; fail=1; }
+  [[ -z "$(find "$x" -type l)" ]] || { echo "失敗：部署包裡不能有符號連結"; fail=1; }
+  # macOS 的 tar 列出內容時會把 ._ 項目藏起來（併回成延伸屬性），平台主機的 GNU tar 卻會把它解成檔案、整包拒收：直接掃壓縮檔裡的名稱。
+  if gzip -dc "$tmp/good/bundle.tar.gz" | LC_ALL=C grep -aqE '(^|/)\._'; then
+    echo "失敗：部署包夾帶 ._ 檔（macOS 打包要設 COPYFILE_DISABLE=1）"; fail=1
+  fi
+  ((fail)) || echo "通過：部署包的版面合平台的 tenant-deploy（quadlet/、site.caddy、backup.sh，沒有 ._ 檔）"
+}
+layout
 
 if "$here/check.sh" "$tmp/good/$project" "$project" >"$tmp/good.log" 2>&1; then
   echo "通過：範本產生的部署包"
@@ -26,50 +62,59 @@ fi
 
 # 案例：名稱｜要對產生出的目錄做的改動（在該目錄裡執行）｜擋下時輸出要包含的字
 cases=(
-  "少了記憶體上限|sed -i.bak '/^MemoryMax=/d' $project-db.container|MemoryMax"
-  "少了 CPU 上限|sed -i.bak '/^CPUQuota=/d' $project-memory-rush@.container|CPUQuota"
-  "對外發布埠|printf 'PublishPort=8080:8080\n' >>$project-db.container|PublishPort"
-  "映像用 latest|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres:latest#' $project-db.container|latest"
-  "映像沒有標籤|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres#' $project-db.container|標籤"
-  "檔名不是專案名稱開頭|mv $project-db.volume other-db.volume|開頭"
-  "對外服務不是範本單元|mv $project-memory-rush@.container $project-memory-rush.container|範本"
-  "對外服務沒有健康檢查|sed -i.bak '/^HealthCmd=/d' $project-memory-rush@.container|HealthCmd"
-  "對外服務沒有 Notify=healthy|sed -i.bak '/^Notify=/d' $project-memory-rush@.container|Notify=healthy"
-  "對外服務沒有網路別名|sed -i.bak '/^NetworkAlias=/d' $project-memory-rush@.container|NetworkAlias"
-  "停止等待不比關機總期限長|sed -i.bak 's/^StopTimeout=.*/StopTimeout=60/' $project-memory-rush@.container|StopTimeout"
-  "systemd 的停止期限比容器的短|sed -i.bak 's/^TimeoutStopSec=.*/TimeoutStopSec=100/' $project-memory-rush@.container|TimeoutStopSec"
-  "資料庫掛上對外網路|printf '[Container]\nNetwork=edge.network\n' >>$project-db.container|edge.network"
-  "信任的代理寫成名稱|sed -i.bak 's/^Environment=MR_TRUSTED_PROXIES=.*/Environment=MR_TRUSTED_PROXIES=edge-caddy/' $project-memory-rush@.container|MR_TRUSTED_PROXIES"
-  "沒設信任的代理|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' $project-memory-rush@.container|MR_TRUSTED_PROXIES"
-  "開了測試模式|printf '[Container]\nEnvironment=MR_TEST_MODE=1\n' >>$project-memory-rush@.container|MR_TEST_MODE"
-  "本專案映像用 shell 形式的健康檢查|sed -i.bak 's#^HealthCmd=.*#HealthCmd=/app/bin/healthcheck#' $project-memory-rush@.container|JSON"
-  "站台設定沒帶 X-Real-IP|sed -i.bak '/X-Real-IP/d' $project-site.caddy|X-Real-IP"
-  "站台設定沒擋管理路徑|sed -i.bak '/@internal/d' $project-site.caddy|/metrics"
-  "前綴底下沒擋管理路徑|sed -i.bak 's#(memory-rush/+)?##' $project-site.caddy|/memory-rush/metrics"
-  "管理路徑分大小寫|sed -i.bak 's#internal (?i)#internal #' $project-site.caddy|(?i)"
-  "名稱後接其他字元的管理路徑沒擋|sed -i.bak 's#\[^a-z0-9_-]#/#' $project-site.caddy|metrics;x"
-  "管理路徑擋到遊戲自己的檔案|sed -i.bak 's#(\[^a-z0-9_-]#(.#' $project-site.caddy|debugger.js"
-  "WebSocket 那段的健康檢查改看 /readyz|sed -i.bak 's#health_uri /healthz#health_uri /readyz#' $project-site.caddy|WebSocket 那段的健康檢查"
-  "其餘請求那段的健康檢查改看 /healthz|sed -i.bak 's#health_uri /readyz#health_uri /healthz#' $project-site.caddy|其餘請求那段的健康檢查"
-  "WebSocket 那段沒帶 X-Real-IP|awk '/header_up X-Real-IP/ && !d { d = 1; next } 1' $project-site.caddy >x.tmp && mv x.tmp $project-site.caddy|WebSocket 那段沒帶"
-  "一行寫法的 reverse_proxy 沒帶 X-Real-IP|awk '/^\thandle \/ \{/ { print \"\thandle /extra {\"; print \"\t\treverse_proxy $project-memory-rush-a:8080\"; print \"\t}\" } 1' $project-site.caddy >x.tmp && mv x.tmp $project-site.caddy|reverse_proxy（other）沒帶"
-  "X-Real-IP 的值不是 {client_ip}|sed -i.bak 's#header_up X-Real-IP {client_ip}#header_up X-Real-IP {http.request.header.X-Forwarded-For}#' $project-site.caddy|恰好一行 header_up X-Real-IP {client_ip}"
-  "X-Real-IP 用附加的寫法|sed -i.bak 's#header_up X-Real-IP#header_up +X-Real-IP#' $project-site.caddy|+x-real-ip"
-  "少了結尾斜線不轉址|sed -i.bak '/redir \/memory-rush /d' $project-site.caddy|308"
-  "補斜線時丟掉查詢字串|sed -i.bak 's#/memory-rush/{?query} 308#/memory-rush/ 308#' $project-site.caddy|查詢字串"
-  "前綴沒剝掉|sed -i.bak 's#handle_path /memory-rush/\*#handle /memory-rush/*#' $project-site.caddy|handle_path"
-  "根目錄改成永久轉址|sed -i.bak 's#redir \* /memory-rush/ 302#redir * /memory-rush/ 308#' $project-site.caddy|暫時性"
-  "改寫轉給上游的 Host|sed -i.bak 's#lb_try_duration 5s#header_up Host {upstream_hostport}#' $project-site.caddy|Host"
-  "站台上游對不上單元的別名|sed -i.bak 's/memory-rush-a:8080/memory-rash-a:8080/' $project-site.caddy|上游"
-  "內部網路沒設 Internal|sed -i.bak '/^Internal=/d' $project.network|Internal"
-  "沒有備份腳本|rm $project-backup.sh|backup"
+  "少了記憶體上限|sed -i.bak '/^MemoryMax=/d' quadlet/$project-db.container|MemoryMax"
+  "少了 CPU 上限|sed -i.bak '/^CPUQuota=/d' quadlet/$project-memory-rush@.container|CPUQuota"
+  "對外發布埠|printf 'PublishPort=8080:8080\n' >>quadlet/$project-db.container|PublishPort"
+  "映像用 latest|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres:latest#' quadlet/$project-db.container|latest"
+  "映像沒有標籤|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres#' quadlet/$project-db.container|標籤"
+  "quadlet/ 裡的檔名不是專案名稱開頭|mv quadlet/$project-db.volume quadlet/other-db.volume|開頭"
+  "對外服務不是範本單元|mv quadlet/$project-memory-rush@.container quadlet/$project-memory-rush.container|範本"
+  "對外服務沒有健康檢查|sed -i.bak '/^HealthCmd=/d' quadlet/$project-memory-rush@.container|HealthCmd"
+  "對外服務沒有 Notify=healthy|sed -i.bak '/^Notify=/d' quadlet/$project-memory-rush@.container|Notify=healthy"
+  "對外服務沒有網路別名|sed -i.bak '/^NetworkAlias=/d' quadlet/$project-memory-rush@.container|NetworkAlias"
+  "停止等待不比關機總期限長|sed -i.bak 's/^StopTimeout=.*/StopTimeout=60/' quadlet/$project-memory-rush@.container|StopTimeout"
+  "systemd 的停止期限比容器的短|sed -i.bak 's/^TimeoutStopSec=.*/TimeoutStopSec=100/' quadlet/$project-memory-rush@.container|TimeoutStopSec"
+  "資料庫掛上對外網路|printf '[Container]\nNetwork=edge.network\n' >>quadlet/$project-db.container|edge.network"
+  "信任的代理寫成名稱|sed -i.bak 's/^Environment=MR_TRUSTED_PROXIES=.*/Environment=MR_TRUSTED_PROXIES=edge-caddy/' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"
+  "沒設信任的代理|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"
+  "開了測試模式|printf '[Container]\nEnvironment=MR_TEST_MODE=1\n' >>quadlet/$project-memory-rush@.container|MR_TEST_MODE"
+  "本專案映像用 shell 形式的健康檢查|sed -i.bak 's#^HealthCmd=.*#HealthCmd=/app/bin/healthcheck#' quadlet/$project-memory-rush@.container|CMD /app/"
+  "健康檢查寫成一個元素的 JSON 陣列（podman 當成 shell 形式）|sed -i.bak 's#^HealthCmd=.*#HealthCmd=[\"/app/bin/healthcheck\"]#' quadlet/$project-memory-rush@.container|CMD /app/"
+  "健康檢查寫成 CMD 開頭的 JSON 陣列（podman 整串當成一個指令）|sed -i.bak 's#^HealthCmd=.*#HealthCmd=[\"CMD\",\"/app/bin/healthcheck\"]#' quadlet/$project-memory-rush@.container|CMD /app/"
+  "站台設定沒帶 X-Real-IP|sed -i.bak '/X-Real-IP/d' site.caddy|X-Real-IP"
+  "站台設定沒擋管理路徑|sed -i.bak '/@internal/d' site.caddy|/metrics"
+  "前綴底下沒擋管理路徑|sed -i.bak 's#(memory-rush/+)?##' site.caddy|/memory-rush/metrics"
+  "管理路徑分大小寫|sed -i.bak 's#internal (?i)#internal #' site.caddy|(?i)"
+  "名稱後接其他字元的管理路徑沒擋|sed -i.bak 's#\[^a-z0-9_-]#/#' site.caddy|metrics;x"
+  "管理路徑擋到遊戲自己的檔案|sed -i.bak 's#(\[^a-z0-9_-]#(.#' site.caddy|debugger.js"
+  "WebSocket 那段的健康檢查改看 /readyz|sed -i.bak 's#health_uri /healthz#health_uri /readyz#' site.caddy|WebSocket 那段的健康檢查"
+  "其餘請求那段的健康檢查改看 /healthz|sed -i.bak 's#health_uri /readyz#health_uri /healthz#' site.caddy|其餘請求那段的健康檢查"
+  "WebSocket 那段沒帶 X-Real-IP|awk '/header_up X-Real-IP/ && !d { d = 1; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|WebSocket 那段沒帶"
+  "一行寫法的 reverse_proxy 沒帶 X-Real-IP|awk '/^\thandle \/ \{/ { print \"\thandle /extra {\"; print \"\t\treverse_proxy $project-memory-rush-a:8080\"; print \"\t}\" } 1' site.caddy >x.tmp && mv x.tmp site.caddy|reverse_proxy（other）沒帶"
+  "X-Real-IP 的值不是 {client_ip}|sed -i.bak 's#header_up X-Real-IP {client_ip}#header_up X-Real-IP {http.request.header.X-Forwarded-For}#' site.caddy|恰好一行 header_up X-Real-IP {client_ip}"
+  "X-Real-IP 用附加的寫法|sed -i.bak 's#header_up X-Real-IP#header_up +X-Real-IP#' site.caddy|+x-real-ip"
+  "少了結尾斜線不轉址|sed -i.bak '/redir \/memory-rush /d' site.caddy|308"
+  "補斜線時丟掉查詢字串|sed -i.bak 's#/memory-rush/{?query} 308#/memory-rush/ 308#' site.caddy|查詢字串"
+  "前綴沒剝掉|sed -i.bak 's#handle_path /memory-rush/\*#handle /memory-rush/*#' site.caddy|handle_path"
+  "根目錄改成永久轉址|sed -i.bak 's#redir \* /memory-rush/ 302#redir * /memory-rush/ 308#' site.caddy|暫時性"
+  "改寫轉給上游的 Host|sed -i.bak 's#lb_try_duration 5s#header_up Host {upstream_hostport}#' site.caddy|Host"
+  "站台上游對不上單元的別名|sed -i.bak 's/memory-rush-a:8080/memory-rash-a:8080/' site.caddy|上游"
+  "內部網路沒設 Internal|sed -i.bak '/^Internal=/d' quadlet/$project.network|Internal"
+  "秘密名稱用連字號（平台建的是 <專案>_<名稱>）|sed -i.bak 's/^Secret=${project}_db_password,/Secret=$project-db-password,/' quadlet/$project-db.container|podman secret"
+  "秘密名稱不是這個專案的|sed -i.bak 's/^Secret=${project}_jwt_secret,/Secret=other_jwt_secret,/' quadlet/$project-memory-rush@.container|podman secret"
+  "沒有備份腳本|rm backup.sh|backup.sh"
+  "備份腳本不可執行|chmod -x backup.sh|backup.sh"
+  "沒有 quadlet/|mkdir u && mv quadlet/* u/ && rmdir quadlet && mv u/* . && rmdir u|沒有 quadlet/"
+  "單元檔放在根目錄|mv quadlet/$project-db.volume .|根目錄只能放"
+  "quadlet/ 裡有 macOS 夾帶的 ._ 檔|cp quadlet/$project-db.volume quadlet/._$project-db.volume|隱藏檔"
+  "部署包裡有符號連結|ln -s $project-db.volume quadlet/$project-db2.volume|符號連結"
 )
 
 for c in "${cases[@]}"; do
   IFS='|' read -r name mutate want <<<"$c"
   dir="$tmp/case"
   rm -rf "$dir"; cp -R "$tmp/good/$project" "$dir"
-  (cd "$dir" && eval "$mutate" && rm -f ./*.bak) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
+  (cd "$dir" && eval "$mutate" && find . -name "*.bak" -delete) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
   if "$here/check.sh" "$dir" "$project" >"$tmp/case.log" 2>&1; then
     echo "失敗：「$name」沒被擋下"; fail=1
   elif ! grep -q -- "$want" "$tmp/case.log"; then

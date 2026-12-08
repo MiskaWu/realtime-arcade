@@ -1,3 +1,0 @@
-# 資料庫的資料卷。換版不會動到它；備份由 __PROJECT__-backup.sh 輸出。
-[Volume]
-VolumeName=__PROJECT__-db
