@@ -112,6 +112,7 @@ message QueryStatsResponse {
   repeated EconomyRow economy_rows = 1;
   repeated OperationsRow operations_rows = 2;
   // 資料完整到哪個時刻（Unix 毫秒）：之後的桶可能還在累積，後台要標示「未完成」（SPEC §4）。
+  // 0 不是界線值，表示「不提供界線」：每個桶都算未完成，也不參與「不倒退」的比較（SPEC §4 過渡規則）。
   int64 complete_until_unix_ms = 3;
   // 範圍內每一個桶各一筆，不論有沒有資料，依時間遞增。
   repeated BucketInfo buckets = 4;
@@ -146,7 +147,7 @@ message EconomyValues {
   optional double event_wager_sq_sum = 4;
   // 純退款總額：扣了押注、沒有開出結果就全額退回（百家樂作廢局的退回、搶記憶體未命中的子彈）。
   int64 refund_total = 5;
-  // 這一格有押注的不同玩家數（SPEC §6.4）。
+  // 這一列有押注開出結果的不同玩家數，和 settlements 同一個母體；只有純退款的玩家不算（SPEC §6.4）。
   uint64 distinct_players = 6;
 }
 
@@ -162,7 +163,7 @@ message OperationsRow {
 message OperationsValues {
   // 這一列的玩家有押注開出結果的局數（遊戲定義：老虎機一轉、百家樂一手、搶記憶體一場），歸到局結束的時刻（SPEC §4）。
   uint64 rounds = 1;
-  // 桶內有押注、退款或在線取樣的不同玩家數。
+  // 在場的不同玩家數：有一段工作階段和這個桶有交集的玩家（SPEC §6.4）。
   uint64 distinct_players = 2;
   // 第一次出現落在這個桶的玩家數。
   uint64 new_players = 3;
@@ -174,7 +175,7 @@ message OperationsValues {
   // 同時在線（每 10 秒取樣，SPEC §6.4）：桶內各取樣時刻這一列在線數的最大值與總和；取樣時刻數在 BucketInfo。
   uint32 online_peak = 7;
   uint64 online_sample_sum = 8;
-  // 排程延遲（實際時刻減排定時刻，HISTOGRAM_LAYOUT_LATENCY_MS_V1）；只在分組與過濾都不含玩家維度時帶（SPEC §6.5）。
+  // 排程延遲（實際時刻減排定時刻，HISTOGRAM_LAYOUT_LATENCY_MS_V1）；group_by 或 filter 用到三個玩家維度（player_kind、drill_id、bot_cohort）任何一個時不帶，其餘都帶（SPEC §6.5）。
   // 不帶表示這一列不適用，不是 0（SPEC §6 的例外）。
   Histogram schedule_lateness = 9;
   // 伺服器端的下注確認延遲（收到下注到送出確認，含落庫，HISTOGRAM_LAYOUT_LATENCY_MS_V1）。
