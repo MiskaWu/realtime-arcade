@@ -20,14 +20,17 @@
 #      它不是參照：不查存在，也不算「已指向測試」。有佔位的遊戲，待補清單一定要有 `<id>	placeholder` 這一列
 #      （new-game 會寫入），沒有就失敗；反過來，規章已經沒有佔位卻還留著那一列也失敗，要刪掉。
 #      所以佔位一定看得見：待補清單的警告逐項印出，上架檢查（第 6 項）也擋得住。
-#  10. 逐項檢查（B1、B4；items 登記表）：企劃書（docs/design-brief.md 存在且不是範本）、設計產物（docs/design/ 除
-#      README.md 外有檔）、數學複核紀錄（docs/math-review/*.md 有「結論：」行）。具備了就不得留著對應的待補列（要刪）；
-#      沒具備又沒登記待補列就失敗；沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
-#      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）。
+#  10. 逐項檢查（B1、B4；items 登記表，漏寫 have_ 函式或說明一開始就失敗）：企劃書（docs/design-brief.md 存在，沒有 `…` 開頭的
+#      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔外有非空檔）、數學複核紀錄（docs/math-review/*.md 最新一份
+#      的第一個「結論：」是通過；不通過、沒填都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
+#      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
+#      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）；B1 的「規格」還沒檢查（追蹤在 docs/handoff.md 的 F0 表）。
 #  11. 使用 platform 模組（docs/handoff/08 第 3 節）：scripts/platform-modules.tsv 逐列寫模組、遊戲裡的自有實作路徑、
-#      擋下日。模組交付（platform/<模組>/ 有 .go）後，遊戲還留著自有實作又沒 import 它：擋下日（含）以前警告，之後失敗。
+#      擋下日。模組交付（platform/<模組>/ 有非測試的 .go）後，遊戲還留著自有實作、又沒有任何非測試檔真的 import 它：
+#      擋下日（含）以前警告，之後失敗。對基準刪列或延後擋下日，要附這個 PR 新增的裁決（比照待補清單）。
 #      CONFORMANCE_TODAY 可指定今天（腳本測試用，預設台北時間）。
-#  12. 規章測試欄的路徑參照要指到檔案，指到目錄不算（目錄一建立就算通過等於沒檢查）。
+#  12. 規章測試欄的路徑參照只收 repo 底下的非空實檔：目錄、絕對路徑、`..`、符號連結、空檔都不算。
+#      還沒限定只收測試或腳本檔名（lessons L-034 的缺口）。
 # 還缺的項目（弱網路、UI 檢查、純積分聲明、統計介面、第 1–3 條的數學報告與每局只結算一次）等 tools/netsim、tools/uicheck 等交付後，
 # 在 items 加一項並刪掉對應的待補列。
 # CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
@@ -36,6 +39,7 @@ here=$(cd "$(dirname "$0")" && pwd) || exit 1
 source "$here/lib/date.sh" || exit 1
 root=${CHECK_ROOT:-$(cd "$here/.." && pwd)}
 cd "$root" || exit 1
+rootp=$(pwd -P) # 路徑參照解析後要在這底下（符號連結、.. 跳不出去）
 base=${CONFORMANCE_BASE:-refs/remotes/origin/main}
 pending=scripts/conformance-pending.tsv
 bad=0
@@ -56,29 +60,41 @@ test_cells() {
     { intable = 0 }' "$1"
 }
 
-# $1 遊戲 id、$2 參照；0 = 存在，1 = 不存在，2 = 指到目錄（目錄一建立就算通過，等於沒檢查：#25 的資安審查）
+# $1 遊戲 id、$2 參照。0 = 存在且合格；1 = 不存在；2 = 目錄；3 = 絕對路徑；4 = 含 ..；5 = 符號連結或實際路徑在 repo 外；6 = 空檔。
+# 路徑參照只收 repo 底下的實檔：目錄、絕對路徑、..、符號連結、空檔都不是證據（#25、#36 的資安審查；L-034）。
+# 還沒做的：只接受測試或腳本檔名（目前任何非空檔都收），列在 L-034 的缺口。
 resolve() {
-  local id=$1 ref=$2 p
+  local id=$1 ref=$2 p dirp
   if [[ "$ref" =~ ^((Test|Fuzz|Benchmark)[A-Za-z0-9_]+)(/.*)?$ ]]; then
     grep -rqE --include='*_test.go' "^func ${BASH_REMATCH[1]}\(" "games/$id"
   elif [[ "$ref" =~ ^make\ ([a-z0-9-]+) ]]; then
     grep -qE "^${BASH_REMATCH[1]}:" Makefile 2>/dev/null
   else
     p=${ref%%#*}
-    [[ -d "$p" ]] && return 2
-    [[ -f "$p" ]]
+    [[ $p == /* ]] && return 3
+    [[ "/$p/" == */../* ]] && return 4
+    [[ -L $p ]] && return 5
+    [[ -d $p ]] && return 2
+    [[ -f $p ]] || return 1
+    dirp=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && [[ "$dirp/" == "$rootp"/* ]] || return 5
+    [[ -s $p ]] || return 6
   fi
 }
 
 # ---- 逐項檢查（第 10 項）：待補項目名 → 具備與否 ----
-# 新增一項檢查 = 在 items 加名字、寫 have_<名字>（連字號換底線）與 missing_<名字> 的說明。
+# 新增一項檢查 = 在 items 加名字，並寫 have_<名字>（連字號換底線）與 missing_text 的 case；
+# 漏寫任何一個，腳本一開始就失敗（下面的登記表自檢），不會默默少檢查。
 items=(design-brief design-artifacts math-review)
-have_design_brief() { [[ -f "games/$1/docs/design-brief.md" ]] && ! grep -q '^…（' "games/$1/docs/design-brief.md"; }
-have_design_artifacts() { [[ -n $(find "games/$1/docs/design" -type f ! -name README.md 2>/dev/null | head -n1) ]]; }
+have_design_brief() { [[ -f "games/$1/docs/design-brief.md" ]] && ! grep -q '^…' "games/$1/docs/design-brief.md"; }
+have_design_artifacts() { [[ -n $(find "games/$1/docs/design" -type f ! -name 'README.md' ! -name '.*' -size +0c 2>/dev/null | head -n1) ]]; }
+# 最新一份（檔名排序，檔名前綴是日期）的第一個「結論」行要是通過；「不通過」與沒填都不算。粗體 **通過** 也收。
 have_math_review() {
-  local f
-  for f in games/$1/docs/math-review/*.md; do grep -qE '結論[:：]' "$f" && return 0; done
-  return 1
+  local f latest="" line
+  for f in games/$1/docs/math-review/*.md; do latest=$f; done
+  [[ -n $latest ]] || return 1
+  line=$(grep -m1 -E '結論[:：]' "$latest") || return 1
+  line=${line#*結論}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
+  [[ $line == 通過* ]]
 }
 missing_text() { # $1 項目、$2 遊戲
   case $1 in
@@ -116,12 +132,31 @@ if [[ ! -f $platform_list ]]; then
   err "缺 $platform_list（沒有項目也要保留表頭）"
 else
   [[ "$(head -n1 "$platform_list")" == $'module\town_impl\tblock_after\treason' ]] || err "$platform_list 的表頭要是：module、own_impl、block_after、reason"
-  while IFS=$'\t' read -r module own block_after reason extra; do
+  while IFS=$'\t' read -r module own block_after reason extra || [[ -n ${module:-} ]]; do # 最後一列沒換行也要讀到
     [[ -z "$module$own" ]] && continue
     [[ -n $module && -n $own && -n $block_after && -n $reason && -z ${extra:-} ]] || { err "$platform_list：$module 四欄要齊全"; continue; }
     valid_ymd "$block_after" || err "$platform_list：$module 的擋下日「$block_after」要寫成真的有這一天的 YYYY-MM-DD"
   done < <(tail -n +2 "$platform_list")
+  # 只能收緊：基準上有的列，不得刪掉、不得把擋下日延後，除非這個 PR 新增了裁決紀錄（比照待補清單，不能是更弱的第二套豁免）。
+  if git rev-parse --verify -q "$base" >/dev/null && git cat-file -e "$base:$platform_list" 2>/dev/null; then
+    new_decision=0
+    for f in docs/decisions/*.md; do git cat-file -e "$base:$f" 2>/dev/null || { new_decision=1; break; }; done
+    while IFS=$'\t' read -r bm _ bb _ || [[ -n ${bm:-} ]]; do
+      [[ -z $bm ]] && continue
+      cur=$(awk -F'\t' -v m="$bm" '$1 == m { print $3 }' "$platform_list")
+      if [[ -z $cur ]]; then why="刪掉了「$bm」這一列"
+      elif [[ $cur > $bb ]]; then why="把「$bm」的擋下日從 $bb 延後到 $cur"
+      else continue; fi
+      ((new_decision)) || err "$platform_list：$why，要附這個 PR 新增的裁決紀錄（docs/decisions/）；不能默默放寬"
+    done < <(git show "$base:$platform_list" | tail -n +2)
+  fi
 fi
+
+# items 登記表自檢：登記了項目卻漏寫 have_ 函式或 missing_text 說明，一開始就失敗，不讓檢查無聲失效。
+for item in "${items[@]}"; do
+  declare -F "have_${item//-/_}" >/dev/null || err "items 登記了「$item」，但沒有 have_${item//-/_} 函式"
+  [[ -n $(missing_text "$item" x) ]] || err "items 登記了「$item」，但 missing_text 沒有它的說明"
+done
 
 for id in "${ids[@]}"; do
   rules=games/$id/RULES.md
@@ -148,6 +183,10 @@ for id in "${ids[@]}"; do
       case $? in
         0) ;;
         2) err "[$id] $rules:$line「$first」指向的 \`$r\` 是目錄；要指到具體的檔案（目錄一建立就算通過，等於沒檢查）" ;;
+        3) err "[$id] $rules:$line「$first」指向的 \`$r\` 是絕對路徑；要寫 repo 底下的相對路徑" ;;
+        4) err "[$id] $rules:$line「$first」指向的 \`$r\` 不得含 ..；要寫 repo 底下的相對路徑" ;;
+        5) err "[$id] $rules:$line「$first」指向的 \`$r\` 是符號連結，或實際路徑不在 repo 底下；要指到 repo 裡的實檔" ;;
+        6) err "[$id] $rules:$line「$first」指向的 \`$r\` 是空檔；空檔不是證據" ;;
         *) err "[$id] $rules:$line「$first」指向的 \`$r\` 不存在" ;;
       esac
     done
@@ -163,6 +202,7 @@ for id in "${ids[@]}"; do
   done
   # 逐項檢查（第 10 項）：具備了就不得留著待補列；沒具備又沒登記就失敗；沒具備但登記了，由待補清單那段警告。
   for item in "${items[@]}"; do
+    declare -F "have_${item//-/_}" >/dev/null || continue # 漏寫的已在上面的自檢報錯
     if "have_${item//-/_}" "$id"; then
       pending_has "$id" "$item" && err "[$id] 「$item」已經具備，但 $pending 還留著「$id／$item」這一列；刪掉它"
     elif ! pending_has "$id" "$item"; then
@@ -171,11 +211,12 @@ for id in "${ids[@]}"; do
   done
   # 使用 platform 模組（第 11 項）：模組已交付（platform/<模組>/ 有 .go）、這款遊戲還留著同功能的自有實作、又沒有 import 它。
   # 擋下日（含）之前只警告，之後失敗。
-  while IFS=$'\t' read -r module own block_after _; do
+  while IFS=$'\t' read -r module own block_after _ || [[ -n ${module:-} ]]; do
     [[ -z $module || $module == module ]] && continue
-    [[ -n $(compgen -G "platform/$module/*.go") ]] || continue
-    [[ -d "games/$id/$own" ]] || continue
-    grep -rqE --include='*.go' "\"github.com/MiskaWu/realtime-arcade/platform/$module(/[^\"]*)?\"" "games/$id" && continue
+    [[ -n $(find "platform/$module" -name '*.go' ! -name '*_test.go' 2>/dev/null | head -n1) ]] || continue # 交付 = 有非測試的 .go
+    [[ -e "games/$id/$own" ]] || continue
+    # 只認非測試檔裡真的 import 行（可帶別名或 import 關鍵字）；註解與測試檔不算改用
+    grep -rEq --include='*.go' --exclude='*_test.go' "^[[:space:]]*(import[[:space:]]+)?([A-Za-z_.][A-Za-z0-9_]*[[:space:]]+)?\"github.com/MiskaWu/realtime-arcade/platform/$module(/[^\"]*)?\"" "games/$id" && continue
     msg="[$id] games/$id/$own 是自己的實作，但 platform/$module 已經交付，改用它（docs/handoff/08 第 3 節；$block_after 後擋下）"
     if [[ $today > $block_after ]]; then err "$msg"; else echo "::warning::$msg"; fi
   done < <([[ -f $platform_list ]] && cat "$platform_list")
@@ -191,7 +232,7 @@ done
 header=$'game\titem\treason\tlane\tdue\tdecision'
 if [[ -f "$pending" ]]; then
   [[ "$(head -n1 "$pending")" == "$header" ]] || err "$pending 的表頭要是：${header//$'\t'/、}"
-  while IFS=$'\t' read -r game item reason lane due decision extra; do
+  while IFS=$'\t' read -r game item reason lane due decision extra || [[ -n ${game:-} ]]; do
     [[ -z "$game$item" ]] && continue
     where="$pending：$game／$item"
     [[ -n "$game" && -n "$item" && -n "$reason" && -n "$lane" && -n "$due" && -n "$decision" && -z "${extra:-}" ]] ||
@@ -210,7 +251,7 @@ fi
 if git rev-parse --verify -q "$base" >/dev/null; then
   if git cat-file -e "$base:$pending" 2>/dev/null && [[ -f "$pending" ]]; then
     old=$(git show "$base:$pending" | tail -n +2 | cut -f1,2 | sort -u)
-    while IFS=$'\t' read -r game item _ _ _ decision; do
+    while IFS=$'\t' read -r game item _ _ _ decision || [[ -n ${game:-} ]]; do
       grep -qxF "$game"$'\t'"$item" <<<"$old" && continue
       git cat-file -e "$base:games/$game" 2>/dev/null || continue # 新遊戲，不受限
       if git cat-file -e "$base:$decision" 2>/dev/null; then

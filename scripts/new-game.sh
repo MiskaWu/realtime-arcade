@@ -67,7 +67,7 @@ add_pending weak-network "沒有四種網路條件的自動測試；共用套件
 add_pending ui-check "沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付"
 add_pending points-only-notice "對外頁面還沒有純積分聲明"
 add_pending stats-interface "沒有統計介面（營運後台讀取用）"
-add_pending math-review "沒有獨立的數學複核紀錄檔"
+add_pending math-review "沒有結論為通過的數學複核紀錄（docs/math-review/ 最新一份）"
 add_pending math-report "第 3 條要求 CI 產生數學報告、未過不得合併；新遊戲還沒有報告產物（沒有押注的遊戲在規格 PR 以「不適用」加裁決刪列）"
 add_pending settle-once "缺重複、亂序、重送下每局只結算一次的測試（沒有押注的遊戲在規格 PR 以「不適用」加裁決刪列）"
 
