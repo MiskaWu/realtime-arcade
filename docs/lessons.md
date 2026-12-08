@@ -317,7 +317,7 @@ flowchart LR
 - 症狀：把 `games/memory-rush/internal/sim` 換成 `games/*/internal/sim` 之後，sim 底下的每個 import 都被 sim-pure 擋下（16 筆誤報）；反過來，若 deny 規則寫成萬用字元，會變成「永遠不匹配、什麼都沒擋」而沒有任何報錯。
 - 根因：depguard 的 `pkg`、`allow` 是前綴比對，不是 glob（只有 `files` 是 glob）。設定檔讀得懂、`config verify` 也過，行為卻和字面不同。
 - 為什麼沒有更早被抓到：之前只有一款遊戲，規則寫死路徑，沒有人需要通用化。同一次還發現一個更早就有的洞：`**/internal/sim/**/*.go` 這個 glob 至少要一層子目錄，sim 最上層的檔案（例如 `hash.go`）完全沒被 depguard 檢查，引入 `time` 也不會報；沒有任何測試故意放一個違規 import 看它擋不擋。
-- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
+- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步（CI 的 l0-static 目前還沒有 `make lint-games` 這一步，協調線在 #23 合併後補；補上之前只有本機 `verify-l0` 看得到漂移）。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
 - 強制手段：`scripts/scaffold.test.sh`（`make test-scaffold`，在暫存副本產生空遊戲，sim 最上層檔案放 `import "time"`，斷言輸出含 `(depguard)` 與 `sim-pure-<id>`；自檢：拿掉範本的最上層 glob 後同一違規不再被擋，也就是舊寫法下這條測試會紅）；`scripts/gen-golangci.sh`（`--check` 由 `make lint-games` 在 `make verify-l0` 執行，新遊戲沒重產就失敗）。
 - 狀態：已強制
 - 相關：`scripts/templates/golangci-game.yml.tmpl`、docs/static-analysis.md §2
@@ -354,5 +354,27 @@ flowchart LR
 - 強制手段：`scripts/ci-parity.test.sh`（讀 `.github/workflows/ci.yml` 的 l0-static，每個 `make <目標>` 都要出現在 `verify-l0`；不經 make 的 run（PR 專用的三支腳本）列成已知例外清單，新增的、`run: |` 多行與沒解析到的含 make 的行都回 2 並點名；另要求每款遊戲的 `buf.gen.yaml` 的 `managed` 區塊與根目錄的相同；突變確認：拿掉 verify-l0 的 `gen-check`、`vuln`、在 ci.yml 新增目標（含有名字、run 前沒有 `- ` 的步驟）、拿掉或改動受管模式，各自轉紅）；`scripts/scaffold.test.sh` 固定 `export CI=true`、副本建 origin/main 這個參照（第二個症狀），由 `make test-scripts` 執行。
 - 狀態：已強制
 - 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）、L-027（`gen-check` 本身的漏洞）
+
+### L-029　golden-init 的「拒絕覆寫」只看工作樹，黃金檔被刪掉就能重錄
+
+- 日期：2026-12-08　發現於：#23 的資安審查
+- 症狀：憲法第 5 條要求重寫黃金重播要走 `make golden-update` 並先詢問擁有者；`golden-init.sh` 只看工作樹有沒有 `*.replay.pb`。黃金檔已進 git、只是在工作樹被刪掉時，放行清單裡的 `make golden-init` 照樣重錄，等於一條不經詢問的重寫路徑（審查者實測：刪掉後回 0、重產 5 個檔）。
+- 根因：「已有」只用一種來源判斷。可寫的狀態（工作樹）和承諾過的狀態（git 追蹤、基準分支）是兩回事，守門要看承諾過的那份。
+- 為什麼沒有更早被抓到：測試只有「沒有 cmd/replay 就失敗」，沒有任何案例是「已有黃金檔」，更沒有「已追蹤但被刪」。
+- 修正：任一成立就拒絕並提示 golden-update：工作樹有、`git ls-files` 有、基準 origin/main 上有。
+- 強制手段：`scripts/golden-init.test.sh`（暫存 repo＋假的 go：工作樹有、已追蹤被刪、基準上有而這條分支已刪、第一次放行並呼叫錄製；修之前第二、三案為紅），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：憲法第 5 條；`scripts/golden-init.sh`
+
+### L-030　逐款隔離規則只寫帶斜線的前綴，遊戲根目錄的套件不再被擋
+
+- 日期：2026-12-08　發現於：#23 的資安審查
+- 症狀：範本的 `games-isolation-<id>` 寫 `…/games/<id>/`，只擋底下的套件；`games/<id>` 根目錄的套件不在 internal/ 裡、Go 也不擋，另一款遊戲 import 它時沒有任何檢查報錯（`gen/go/<協定套件>` 根套件對 platform 同理）。改前 main 的手寫規則沒有斜線，連根套件一起擋。
+- 根因：為了避免 `slots` 與 `slots-x` 名字互撞而加斜線，同時失去了「剛好等於」的那一個套件。depguard 的 `pkg` 是前綴比對（L-025），沒有第三種寫法，兩種要並列。
+- 為什麼沒有更早被抓到：scaffold 的測試只斷言 sim-pure 擋得下，沒有任何案例是「另一款遊戲 import 這款的根套件」。
+- 修正：隔離與平台規則另加結尾 `$` 的精確比對（`…/games/<id>$`、`…/gen/go/<協定套件>$`），斜線前綴保留；重產 `.golangci.yml`。
+- 強制手段：`scripts/scaffold.test.sh`（暫存副本裡讓 memory-rush 的 api 套件 import 探針遊戲的根套件，斷言輸出含 `games-isolation-scaffold-probe`；範本只有斜線前綴時為紅），由 `make test-scaffold` 與 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-025、憲法第 13 條、`scripts/templates/golangci-game.yml.tmpl`
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->
