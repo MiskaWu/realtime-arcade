@@ -1,5 +1,6 @@
 // L6：搶記憶體的手機一局（由 deploy/smoke/l6.sh 呼叫）。
 // 用法：pnpm -C games/memory-rush/web exec node <repo>/deploy/smoke/games/memory-rush.mjs <網址> <產物目錄>
+// <網址> 是頁面網址，要以 / 結尾（例如 https://<網域>/memory-rush/；l6.sh 會補上），前端以它為服務根解析 v1/…。
 // 正式版前端沒有測試鉤子（__MR_TEST__ 只在 VITE_TEST_HOOK=1 的建置裡），所以照真人操作：
 // 輸入名稱、按開始配對、點場地開火，直到結算畫面出現；再按「我要驗牌」，要全部吻合。
 // 首頁就緒後印出 testhook absent／present：main.ts 在設 data-ready 之前就會掛好鉤子，所以這時沒有就是正式版（l6.sh 判讀）。

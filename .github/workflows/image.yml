@@ -37,6 +37,7 @@ permissions: {}
 env:
   GO_VERSION: "1.27.4" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
+  CADDY_IMAGE: docker.io/library/caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
 
 # 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
 defaults:
@@ -95,7 +96,8 @@ jobs:
           retention-days: 7
 
   bundle:
-    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析。
+    # 部署包（deploy/bundle）：檢查腳本的回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
+    # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）。
     if: vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -116,7 +118,9 @@ jobs:
         run: |
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade"; do
             p=$(basename "$d")
-            docker run --rm -v "$d:/bundle:ro" docker.io/library/caddy:2 \
+            docker run --rm -v "$d:/bundle:ro" "$CADDY_IMAGE" \
               caddy adapt --adapter caddyfile --config "/bundle/$p-site.caddy" --validate >/dev/null
             echo "$p-site.caddy：Caddy 解析與驗證通過"
           done
+      - name: 站台設定的行為（遊戲在 /memory-rush/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
+        run: deploy/bundle/site.test.sh

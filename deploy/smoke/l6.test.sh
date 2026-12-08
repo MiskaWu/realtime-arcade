@@ -112,12 +112,29 @@ FAKE_SERVER_GAMES="memory-rush zz" run "兩款都通過" 0 -- memory-rush=http:/
 case_dir="$work/case$n"
 if grep -q '^http://a.test/' "$case_dir/curl.log" && grep -q '^http://b.test/' "$case_dir/curl.log" &&
   grep -q 'base=http://a.test$' "$case_dir/out/memory-rush/bot.log" && grep -q 'base=http://b.test$' "$case_dir/out/zz/bot.log" &&
-  [[ $(grep -c 'url=http://a.test$' "$case_dir/pw.log") == 1 && $(grep -c 'url=http://b.test$' "$case_dir/pw.log") == 1 ]]; then
+  [[ $(grep -c 'url=http://a.test/$' "$case_dir/pw.log") == 1 && $(grep -c 'url=http://b.test/$' "$case_dir/pw.log") == 1 ]]; then
   echo "ok   兩款的 curl、bot、Playwright 各自打自己的網址"
 else
   echo "FAIL 兩款的 curl、bot、Playwright 沒有各自打自己的網址"
   fail=1
 fi
+
+# 網址帶路徑前綴，結尾斜線可有可無：curl 接在前綴後面（不出現 //），bot 拿不帶斜線的服務根（它自己補），
+# Playwright 開帶斜線的頁面（頁面網址要以 / 結尾，protocol.md §4「網址的基準」；不靠站台設定的 308）
+for u in https://a.test/memory-rush/ https://a.test/memory-rush; do
+  expect=("memory-rush：GET /healthz | 通過" "memory-rush：Playwright 手機一局 | 通過")
+  run "帶路徑前綴：$u" 0 -- "memory-rush=$u"
+  case_dir="$work/case$n"
+  if grep -qx 'https://a.test/memory-rush/healthz' "$case_dir/curl.log" && ! grep -qE '[^:]//' "$case_dir/curl.log" &&
+    grep -qx 'bot base=https://a.test/memory-rush' "$case_dir/out/memory-rush/bot.log" &&
+    grep -qx 'playwright url=https://a.test/memory-rush/' "$case_dir/pw.log"; then
+    echo "ok   帶路徑前綴（$u）：curl、bot、Playwright 的網址都對"
+  else
+    echo "FAIL 帶路徑前綴（$u）：curl、bot、Playwright 的網址不對"
+    cat "$case_dir/curl.log" "$case_dir/out/memory-rush/bot.log" "$case_dir/pw.log" | sed 's/^/     /'
+    fail=1
+  fi
+done
 
 expect=("memory-rush：GET /metrics | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/hash | 通過" "memory-rush：bot 一局 | 通過")
 FAKE_CODES="http://a.test/metrics=200" run "一項紅不遮住其他項" 1 -- memory-rush=http://a.test
@@ -137,4 +154,4 @@ if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 1 項跨款檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 3 項網址檢查）"

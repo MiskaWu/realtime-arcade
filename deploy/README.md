@@ -47,11 +47,14 @@ bot 不進映像：L6 在跑冒煙的機器上從原始碼建。
 
 ```bash
 make verify-l6 URLS="<遊戲>=<網址> …"                  # 從 repo 根目錄；底下是 deploy/smoke/l6.sh，產物目錄是 L6_OUT（預設 deploy/smoke/out）
+make verify-l6 URLS="memory-rush=https://<網域>/memory-rush/"   # 部署後的網址寫法（見「多款遊戲的網址怎麼分」）
 make -C deploy smoke-local                            # 建映像、每款各起一個容器（arcade-local-<id>，埠從 8080 往上排）、跑 L6、停容器
 deploy/smoke/l6.test.sh                               # 腳本本身的測試（替身，不連網、不起伺服器）
 ```
 
 每款遊戲是自己的伺服器、有自己的網址，清單由呼叫端明確給，不拿一個網址套到別款。
+網址可以帶路徑前綴，結尾斜線可有可無：腳本先去掉結尾斜線，各項檢查接在後面（`https://<網域>/memory-rush/healthz`）、bot 的 `--base` 用去掉斜線的網址，
+Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local` 直接打容器、沒有 Caddy，網址是 `http://127.0.0.1:<埠>`。
 清單要剛好涵蓋宣告了 `server` 的遊戲（腳本自己跑 `make -s print-games CAPS=server` 對照）：
 一個網址都沒給、項目格式不對、給了沒宣告 `server` 的遊戲、同一款給兩次、或宣告了 `server` 的遊戲沒給網址，都記未通過。
 讀不到能力宣告（make 失敗或清單是空的）也記未通過，不當成「沒有遊戲要測」。
@@ -71,14 +74,22 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會要它的網址；同時要補齊：`deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`）、
 吃同樣參數的 bot 指令、伺服器聽映像預設的 8080，部署端再在呼叫端的清單加一項 `<id>=<網址>`。
 
-### 多款遊戲的網址怎麼分（提案，大廳之前不動）
+### 多款遊戲的網址怎麼分（已定，擁有者 2026-12-08）
 
-目前根目錄直接是搶記憶體，L6 不測大廳。第二款上線時要選一種分法，條件是之後加大廳時各款的網址不用再改：
+每款掛在 `/<遊戲>/` 底下，之後加大廳時各款的網址不用改。目前只有搶記憶體：`https://<網域>/memory-rush/`。站台設定 `<專案>-site.caddy` 的實際分法：
 
-- **路徑前綴（建議）**：每款掛在 `/<id>/`，edge-caddy 的站台設定用 `handle_path /<id>/*` 剝掉前綴再送給該款伺服器，伺服器照舊只看到 `/v1/…`、`/ws`。
-  前端目前寫死絕對路徑 `/v1/…`，要改成相對於頁面位址（vite 的 `base`、API 與 WebSocket 網址從 `document.baseURI` 算），localStorage 的鍵也要加上遊戲 id；這部分屬 FA 線。
-  前端改好後根目錄改成轉址到 `/memory-rush/`，大廳之後接手根目錄，各款網址不變。
-- **子網域**：每款一個 `<id>.<網域>`，程式不用改，但每款要多一筆 DNS 與憑證（aws-infra，擁有者操作）；兩層的子網域多半不在一般的萬用憑證範圍內【經驗法則，未查證】。
+- `handle_path /memory-rush/*` 剝掉前綴再轉給伺服器，伺服器照舊只看到 `/v1/…`、`/healthz`、`/readyz` 與前端檔案。
+- `/memory-rush`（少了結尾斜線）308 轉到 `/memory-rush/`：頁面網址要以 `/` 結尾，前端才會以它為服務根解析 `v1/…`（`games/memory-rush/docs/spec/protocol.md` §4「網址的基準」）。這個網址之後不變，所以用永久轉址。
+- 網站根目錄 `/` 302 轉到 `/memory-rush/`：用暫時性的轉址，因為大廳之後要接手根目錄，301、308 會被瀏覽器永久記住。根目錄其餘路徑一律 404，不落到任何一款。
+- `/metrics`、`/debug` 兩層都擋：根目錄的、`/memory-rush/` 底下的（含 `/memory-rush/metrics/*`、`/memory-rush/debug/*`），剝掉前綴之後再擋一次（`/memory-rush//metrics` 這類寫法）。
+- Host 原樣轉給伺服器：reverse_proxy 預設就不改，伺服器的 WebSocket 同源檢查靠它；不加改寫 Host 的 `header_up`。
+- 位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
+- 用戶端（前端、Go 與 Python bot）的請求與配對回的 `v1/ws` 都是相對參照，對服務根解析（protocol.md §4）。
+
+`check.sh` 釘住字面（308、`handle_path`、兩層的管理路徑、根目錄是暫時性轉址、不改寫 Host），`site.test.sh` 實際跑 Caddy 驗行為。
+第二款宣告 `server` 時：站台設定加它的 308 與 `handle_path` 區塊、`@internal` 加它的前綴（`check.sh` 會照對外範本單元要這些）、L6 清單加它的網址、`site.test.sh` 加它的案例。
+
+沒選的做法：每款一個子網域，每款要多一筆 DNS 與憑證。
 
 ## 部署包（deploy/bundle）
 
@@ -86,6 +97,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄>   # 產生、檢查、打包成 bundle.tar.gz
 deploy/bundle/check.sh <部署包目錄> <專案>                                 # 只檢查
 deploy/bundle/check.test.sh                                                 # 檢查腳本的回歸測試
+DOCKER=podman deploy/bundle/site.test.sh                                    # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
 
 `templates/` 的檔名與內容把 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（檔名一律以專案名稱開頭）：
@@ -96,10 +108,10 @@ deploy/bundle/check.test.sh                                                 # �
 | `<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `<專案>-db.container`、`<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `<專案>-site.caddy` | edge-caddy 的站台設定：擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子 |
+| `<專案>-site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；兩層都擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。行為由 `site.test.sh` 驗 |
 | `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
 
-`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP` 並擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP`、不改寫 Host、每款的 308 與 `handle_path`、根目錄暫時轉址、兩層都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret（正式值放在 SSM 的 `/<專案>/` 底下，由平台建成 secret）：
 
