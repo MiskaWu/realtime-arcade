@@ -11,7 +11,7 @@
 | G5 | 新增 math-reviewer、architecture-reviewer、design-reviewer、judge；所有代理的 model 與 effort 照 11；`docs/ai-workflow.md`、`docs/fable-queue.md` 依 11 改寫 | 審查者比對 |
 | G6 | `docs/decisions/` 有格式檢查；PR 範本有「本次裁決」欄 | `scripts/check-decisions.sh`、`scripts/check-pr-evidence.sh` |
 | G7 | 審查 workflow：只對本 repo 以 main 為目標的 PR、開啟與更新時觸發；用基準分支的提示與代理定義、不執行 PR 分支的程式；工具不含 Edit 與 Write；依路徑組合審查者與模型；結論貼留言並存產物；「必須修」為 0 才讓 `review-passed` 成功；官方 action 釘 commit SHA | `make lint-ci`；審查者比對；合併後第一個 PR 實跑 |
-| G8 | 上架 workflow 骨架：manifest 變更合併後觸發，正式部署綁 `prod` 環境，核准後打 `v*` tag | `make lint-ci`；審查者比對 |
+| G8 | 上架 workflow 骨架：manifest 變更合併後觸發，正式部署綁 `prod` 環境；擁有者核准、部署成功後才打 `v*` tag（tag 只是紀錄，不觸發部署） | `make lint-ci`；審查者比對 |
 | G9 | PR 範本與 `scripts/check-pr-evidence.sh` 一致 | `make test-scripts`（`scripts/check-pr-evidence.test.sh`） |
 | G10 | `proto-check` 在 CI 以 `origin/main` 為基準，找不到基準時失敗而不是略過 | 本機以暫改欄位編號重現會擋 |
 | G11 | `l0-static` 加全歷史金鑰掃描、樣式掃描、workflow 長效金鑰檢查 | `make check-secrets-history check-public`；陽性對照 |

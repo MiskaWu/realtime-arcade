@@ -59,14 +59,14 @@
 | G0 治理 | 新憲法與規章範本、權限、模型與 Fable 政策、裁決流程、審查 workflow、上架 workflow 的環境審核、PR 範本、`buf breaking` 修正、金鑰與樣式掃描、Stop hook 修正、求職用語改中性。依 2026-12-07 的授權由代理完成 | `CONSTITUTION.md`、`.claude/**`、`.github/**`、`CLAUDE.md`、`AGENTS.md`、`docs/ai-workflow.md` | 合併且 `main` CI 綠；三個故意違規的示範 PR 為紅 |
 | F0 地基 | 腳本走訪 `games/*`；`game.mk`；`make new-game`；`make golden-init`；conformance；品質門檻進 lint 並量現況；弱網路測試工具查證與共用套件；UI 檢查的共用測試；`docs/acceptance/`；埠號參數化；天數指標 | `scripts/*`、`Makefile`、`.golangci.yml`、`buf.gen.yaml`、`docs/acceptance/**`、`tools/netsim/**`、`tools/uicheck/**` | `07` 的 A 節可被 CI 執行；腳手架產生的空遊戲 L0 全綠 |
 
-### 第 1 波（F0 的第一個 PR 合併後同時開工）
+### 第 1 波（現在就可以開工；F0 的第一個 PR 合併後才可合併，見原則第 8 條）
 
 | 線 | 內容 | 擁有的路徑 | 依賴 | 完成門檻 |
 |---|---|---|---|---|
 | P 平台模組 | ADR-0003；從捕魚抽出 `session`、`wsconn`、`web/net`、`fairness`、`runtime`；新做 `ledger`、`ui-kit` 骨架 | `platform/**`（`backoffice` 除外）、捕魚中被抽走的檔案 | F0 | `07` D 節；捕魚黃金重播與 L0–L4 不變 |
 | UX 設計 | 平台與各遊戲的版面、狀態稿（Design 產物）；設計符記；`ui-kit` 元件；連線面板；聲明元件 | `platform/web/ui-kit/**`、`games/*/docs/design/**`、`art/styles/**`（符記部分） | F0 | 每個畫面的每個狀態有稿；符記可被各前端引用 |
 | ART 美術 | 風格、素材、每晚圖庫。**只在擁有者本機（easel）** | `art/**`、各遊戲的素材目錄 | 擁有者核准風格 | `09` 的 U13；素材清單齊全 |
-| B 部署 | arm64 映像；部署包；`image.yml` 與部署、上架 workflow（內容寫好後請擁有者核准）；L6；大廳；`release/manifest.json` 機制 | `deploy/**`、`Dockerfile*`、`web-lobby/**` | F0；aws-infra PR | `07` E 節；預備環境 L6 全過 |
+| B 部署 | arm64 映像；部署包；`image.yml` 與部署、上架 workflow（內容寫好後請擁有者核准）；L6；大廳（延後：第一個手機可玩版本先直接進遊戲，擁有者 2026-12-08）；`release/manifest.json` 機制 | `deploy/**`、`Dockerfile*`、根目錄的 `.dockerignore`、`web-lobby/**` | F0；aws-infra PR | `07` E 節；預備環境 L6 全過 |
 | D 營運後台 | ADR-0002；`arcadeops` 介面（12/8 中午前先合入）；用戶端回報收集；唯讀後台 | `platform/backoffice/**`、`platform/opsmetrics/**`、`proto/arcadeops/**` | F0；UX 的符記 | `07` F 節 |
 | C 老虎機 | 企劃書、規格、規章、數學複核；引擎（策略：線數、路數、免費遊戲）；第一款；前端；bot | `games/slots/**`、`proto/slots/**` | F0；P 的 `ledger`、`session`、`web/net`（未就緒先用介面替身） | `07` B1–B17 |
 | H 百家樂 | 企劃書、規格、規章、數學複核；共用牌桌；前端；bot | `games/baccarat/**`、`proto/baccarat/**` | 同 C | `07` B1–B17 |

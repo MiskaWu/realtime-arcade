@@ -17,6 +17,8 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 部署後才啟用。
 
 `make verify-fast`：L0 快速子集（格式、`go vet -tags=integration`（整合測試檔也要編得過）、受影響套件的 golangci-lint、`tsc`；改到 Python bot 時加 ruff 與 pytest，改到工作流程時加 actionlint，改到 `scripts/` 或 `Makefile` 時加腳本測試）＋ 受影響 Go 套件與 Vitest 相關檔的單元測試，目標 < 60 秒（2026-12-05 實測約 20 秒）。Claude Code 的 `Stop` hook 每次收工前執行。
 
+逐款的層（L1、L2、L4）只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告了對應能力的遊戲：不設 `GAME` 走訪全部遊戲，`GAME=<id>` 只跑那一款，`GAME=` 空值直接報錯。L3、`lint-go`、`vuln` 跑 `./...`，不受 `GAME` 影響。同時跑多份（例如多個 worktree）時，`PORT_OFFSET=<n>` 把本機服務與測試的埠號錯開。`make new-game` 產生的空遊戲，逐款規則、sim 純度與 lint 要全過（`make test-scaffold`）。
+
 ## 證據表
 
 回報與 PR「證據」欄用的表由 `scripts/verify-report.sh [fast|L0…L5|all]` 產生，不由模型整理（[ai-workflow.md](ai-workflow.md) §1 第 7 條）。
@@ -96,7 +98,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 
 - `games/memory-rush/testdata/golden/*.replay.pb`：至少 5 局（無人開火、bot 全速、全押 5、頻繁被拒、Boss 期間集中射擊）。
 - 斷言：`replay(log)` 在每個 20 tick 檢查點與最終雜湊都一致；表頭 `rules_version` 與 `sim.RulesVersion` 一致，不一致直接失敗並提示走 `/spec-change`。
-- 更新只能經 `make golden-update`（Claude Code `ask` 規則保護），PR 必須說明哪條規則改了。
+- 新遊戲第一次建立黃金重播用 `make golden-init GAME=<id>`：已有黃金檔就拒絕。之後的更新只能經 `make golden-update`（Claude Code `ask` 規則保護），PR 必須說明哪條規則改了。
 - 指令：`go run ./games/memory-rush/cmd/replay verify games/memory-rush/testdata/golden/*.replay.pb`；前端同樣以 TS 重算一級驗牌項目比對（D4 起）。
 - 重產要在 linux/amd64、預設 `GOAMD64=v1` 上做（CI 的架構）。錄製時的開火輸入由 `games/memory-rush/internal/botai` 決定，它用浮點與 `math.Atan2`／`math.Hypot`：arm64 的編譯器會把 `a + x*y` 自動合併成單一乘加指令，amd64 在 `GOAMD64>=3` 時也會（Go 1.27.4 `src/cmd/compile/internal/ssa/_gen/{ARM64,AMD64}.rules`），`math.Hypot` 也有各架構的組合語言版本。換機器重產，輸入序列可能不同、檔案整批變動。**驗證**不受影響：輸入已錄在檔裡，模擬本身是整數。
 

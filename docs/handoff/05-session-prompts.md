@@ -196,7 +196,7 @@ PR 6：天數指標：從該款第一個規格 PR 開啟到 <id>/playable tag �
 ```text
 先讀 docs/handoff/02 的「平台約定」段與「realtime-arcade 這邊要配合的 workflow 改動」段（角色信任條件綁哪個檔、哪個 ref、哪個環境，觸發禁止清單）、公開的平台說明（MiskaWu/aws-iac-platform）、docs/backend.md §8、games/memory-rush/internal/api/http.go 的 clientIP、internal/config/config.go。
 
-流程定義：main 每次更新自動部署到預備環境（專案 arcade-next，網域 arcade-next.miskawu.com）。正式環境（專案 arcade，網域 arcade.miskawu.com）只由 main 上的 release.yml 部署：release/manifest.json 的變更合併進 main 後觸發，deploy-prod 這個 job 在 prod 環境等擁有者核准，核准後在同一個 job 裡建映像、部署；部署成功才打 v* tag，tag 只是紀錄，不觸發任何 workflow、也不給任何角色。大廳只列 release/manifest.json 裡的遊戲；預備環境列全部並標示未上架。
+流程定義：main 每次更新自動部署到預備環境（專案 arcade-next，網域 arcade-next.miskawu.com）。正式環境（專案 arcade，網域 arcade.miskawu.com）只由 main 上的 release.yml 部署：release/manifest.json 的變更合併進 main 後觸發，deploy-prod 這個 job 在 prod 環境等擁有者核准，核准後在同一個 job 裡建映像、部署；部署成功才打 v* tag，tag 只是紀錄，不觸發任何 workflow、也不給任何角色。大廳延後（擁有者 2026-12-08，見第 7 項）；之後做大廳時，大廳只列 release/manifest.json 裡的遊戲，預備環境列全部並標示未上架。
 
 交付：
 1. 多階段 Dockerfile：非 root、含 linux/arm64；每款遊戲一個執行檔；前端靜態檔由伺服器提供。
@@ -205,7 +205,7 @@ PR 6：天數指標：從該款第一個規格 PR 開啟到 <id>/playable tag �
 4. 排空：SIGTERM 後先讓 /readyz 失敗，進行中的局打完；停止等待時間大於關機總期限。把「換版期間舊位子上的房間無法重連」列為已知限制。
 5. workflow（.github/ 可直接修改；PR 會加資安審查）：image.yml（OIDC 扮演 repo 變數裡的角色，建 arm64 映像並推送）；deploy-next（上傳部署包、執行 TenantDeploy、等結果、跑 L6、檢查其他租戶健康與主機可用記憶體）；release（manifest 的 PR 合併後，在 prod 環境經擁有者核准，再建映像、部署正式環境、跑 L6，部署成功才打 tag）。
 6. L6 冒煙（make verify-l6 URL=…）：/healthz、每款一局 bot、每款一局 Playwright、公網打 /metrics 與 /debug 得 404、聲明存在；每款錄 60–90 秒影片。
-7. 大廳（用 ui-kit）。
+7. 大廳（用 ui-kit）：延後，不在 B 線 PR 2、PR 3 的範圍（擁有者 2026-12-08）。第一個手機可玩版本先直接進遊戲。條件：之後加大廳時，遊戲的網址不用改；路由與部署包現在就照這個條件設計。
 8. 同一份映像可在本機以一行指令啟動，供外人重現。
 
 門檻：07 的 E 節。

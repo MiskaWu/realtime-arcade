@@ -108,6 +108,8 @@ oidc_ref           = optional(string)
    套用後的實際驗證由 realtime-arcade 做：`image.yml` 在 `main` 上第一次執行能扮演 `arcade-next` 的兩個角色；`release.yml` 第一次上架、`prod` 核准後能扮演 `arcade` 的兩個角色。這兩次 run 的 log 印出解碼後的 `sub`、`job_workflow_ref` 與 `ref`（只印這三個 claim），確認和政策一致；不一致時回報本 PR 修正。PR 上的 job 兩者都扮演不了，理由是信任政策不接受 PR 的 claim：PR 的 `sub` 是 `…:pull_request`、`job_workflow_ref` 的 `@` 後面是 `refs/pull/<N>/merge`【推論】，都對不上。不能拿「PR 的 job 沒申請 `id-token`」當理由：同 repo 分支的 PR 可以在自己的 workflow 檔寫 `id-token: write`。
 
    這一項是本規格最軟的地方：一般（非可重用）workflow 的 `job_workflow_ref` 值，以及掛了環境時 `@` 後面仍是觸發的 ref，GitHub 官方文件沒有寫（只描述可重用 workflow：<https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows>）【推論：依據是 aws-infra 現行角色都拿非可重用 workflow 比對這個 claim】。不成立時 `arcade` 的角色會在第一次上架扮演失敗，不會開出過寬的權限，代價是正式部署卡住。
+
+   `ref` 條件同樣軟：AWS 的條件鍵清單有 `token.actions.githubusercontent.com:ref`（references §4 有登記），但 #41 的資安審查沒能核對第二個來源。失敗模式：第一次上架印出的 `sub`、`job_workflow_ref`、`ref` 三個 claim 都和政策一致，扮演卻被拒，先懷疑 AWS 沒有評估 `ref` 這個鍵（請求裡沒有這個值，`StringEquals` 就不成立）。結果一樣是扮演失敗，權限不會放寬。退路：把 `arcade` 的 `oidc_ref` 拿掉，回到 `job_workflow_ref`、`prod` 環境設定加上觸發禁止清單（見下方「realtime-arcade 這邊要配合的 workflow 改動」）的組合，並把剩下的風險寫下來：`release.yml` 一旦加了 `workflow_call`，IAM 就分不出呼叫端的分支，只剩 GitHub 網頁上的 `prod` 環境設定擋著。
 6. 演練群組 `desired` 設為 1 後機器起得來、能被 SSM 指揮；設回 0 後機器終止。
 7. 本機演練（`tests/host-sim/run.sh`）對一個範例部署包仍通過。
 
