@@ -351,7 +351,7 @@ flowchart LR
 - 根因：兩份清單各自維護。`make verify-l0` 沒有 `gen-check` 與 `staticcheck`，CI 的 l0-static 有；`ci.yml` 開頭卻寫「本機與 CI 跑的是同一條指令」。「本機 L0 跑過」於是不等於「CI l0 會過」，而搬家這種只有產生碼會變的改動，恰好只有 `gen-check` 看得到。
 - 為什麼沒有更早被抓到：沒有東西比對兩份清單；測試也沒有固定用 CI 的環境條件跑；回報「L0 全綠」時也沒有人對照 CI 的指令。
 - 修正：`verify-l0` 補上 `staticcheck`、`gen-check`；遊戲的 `buf.gen.yaml` 帶同一段 `managed`；`scaffold.test.sh` 的副本建成有 `origin/main` 的 git repo，並固定 `export CI=true`，失敗時印出各步的實際輸出。
-- 強制手段：`scripts/ci-parity.test.sh`（讀 `.github/workflows/ci.yml` 的 l0-static，每個 `make <目標>` 都要出現在 `verify-l0`；不經 make 的 run（PR 專用的三支腳本）列成已知例外清單，新增的、`run: |` 多行與沒解析到的含 make 的行都回 2 並點名；另要求每款遊戲的 `buf.gen.yaml` 的 `managed` 區塊與根目錄的相同；突變確認：拿掉 verify-l0 的 `gen-check`、`vuln`、在 ci.yml 新增目標（含有名字、run 前沒有 `- ` 的步驟）、拿掉或改動受管模式，各自轉紅）；`scripts/scaffold.test.sh` 固定 `export CI=true`、副本建 `origin/main`（第二個症狀），由 `make test-scripts` 執行。
+- 強制手段：`scripts/ci-parity.test.sh`（讀 `.github/workflows/ci.yml` 的 l0-static，每個 `make <目標>` 都要出現在 `verify-l0`；不經 make 的 run（PR 專用的三支腳本）列成已知例外清單，新增的、`run: |` 多行與沒解析到的含 make 的行都回 2 並點名；另要求每款遊戲的 `buf.gen.yaml` 的 `managed` 區塊與根目錄的相同；突變確認：拿掉 verify-l0 的 `gen-check`、`vuln`、在 ci.yml 新增目標（含有名字、run 前沒有 `- ` 的步驟）、拿掉或改動受管模式，各自轉紅）；`scripts/scaffold.test.sh` 固定 `export CI=true`、副本建 origin/main 這個參照（第二個症狀），由 `make test-scripts` 執行。
 - 狀態：已強制
 - 相關：L-014（一個檢查失敗，同一步其餘結果也看不到）、L-027（`gen-check` 本身的漏洞）
 
