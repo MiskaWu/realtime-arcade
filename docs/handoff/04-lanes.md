@@ -31,7 +31,7 @@
    - 第一輪（不帶輪次）：
      - 程式 PR：`code-reviewer`、`architecture-reviewer`（`08` 的評分表）分開派。
      - 只改文件，或只改治理與檢查（`scripts/`、`Makefile`、`*.mk`、`.claude/`）：程式與架構只派一份綜合審查 `general-reviewer`，兩份清單由同一份審查做；資安、數學另照下面判斷。只改文件的規格 PR 因此是「數學（有推導時）＋一份綜合」。
-     - 加 `security-reviewer` 的：帳本、種子、token、連線限制（搶記憶體的 `sim/ledger`、`sim/prf`、`room` 的 `room.go`、`encode.go`、`conn.go`、`ids`、`store`、`db/migrations`，寫成對每款遊戲通用的樣式）、workflow 與權限、對外 API、後台、部署、依賴；信任邊界的文件（交接 02、03、`CONSTITUTION.md`）；`scripts/` 預設全部加（審查閘門、CI 與上架閘門、秘密與金流的檢查和它們在 `scripts/lib/` 的相依）。CI 跑的是 PR 自己那份腳本，改壞任何一支被必要檢查或上架流程呼叫的腳本，就能讓那個 PR 自己的檢查變綠。排除清單只放 CI 與上架流程都跑不到的腳本（腳手架、黃金重播初始化、量測報表），準則由 `scripts/review-plan.test.sh` 逐檔核對：沒有 workflow 直接呼叫、不在 workflow 跑的 make 目標展開後的指令裡、也沒有被閘門腳本以檔名引用（測試檔跟著它測的腳本）。#43 改 `check-game-caps` 時照當時較寬的排除清單只派一份綜合，現在會加資安。
+     - 加 `security-reviewer` 的：帳本、種子、token、連線限制（搶記憶體的 `sim/ledger`、`sim/prf`、`room` 的 `room.go`、`encode.go`、`conn.go`、`ids`、`store`、`db/migrations`，寫成對每款遊戲通用的樣式）、workflow 與權限、對外 API、後台、部署、依賴；信任邊界的文件（交接 02、03、`CONSTITUTION.md`）；`scripts/` 全部加（審查閘門、CI 與上架閘門、秘密與金流的檢查和它們在 `scripts/lib/` 的相依都在這裡）。CI 跑的是 PR 自己那份腳本，改壞任何一支被必要檢查或上架流程呼叫的腳本，就能讓那個 PR 自己的檢查變綠；要劃出 CI 跑不到的例外，得跟著 workflow 與測試執行器重算誰呼叫誰，所以不設例外（D-2026-12-08-Z-04）。
      - 數學規格、sim、帳本、結算：加 `math-reviewer`（Fable）。
      - 有畫面：加 `design-reviewer`（`09` 的清單，附各尺寸與各狀態的截圖）。
      - 腳本只看路徑，看不出內容。只改文件、但內容是信任邊界的，路徑判斷不到的由協調線手動加資安：規格改到種子、帳本、token、連線限制或對外錯誤碼（例如 `docs/spec/protocol.md`、`netcode.md` 的威脅表），或其他文件改到部署角色、權限與秘密的規定。

@@ -18,6 +18,8 @@ else
 fi
 prev_security=false
 if [[ -n "$prev" && "$prev" != - ]]; then
+  # 整串只收小寫名稱、連字號與逗號：換行、空白等其他分隔在拆逗號時只會讀到一部分，可能漏派資安核對。
+  [[ "$prev" =~ ^[a-z,-]+$ ]] || { echo "上一輪有必須修的審查者不認得：只收逗號分隔的名稱" >&2; exit 1; }
   IFS=, read -ra prevs <<<"$prev"
   ((${#prevs[@]})) || { echo "上一輪有必須修的審查者是空的：$prev" >&2; exit 1; }
   for r in "${prevs[@]}"; do
@@ -40,23 +42,12 @@ governance="$docs|^scripts/|^Makefile$|\\.mk$|^\\.claude/"
 # 數學：規則與數學規格、sim、帳本、結算、賠付表與輪帶、公平性。
 math='/internal/sim/|/internal/(ledger|settle|engine|paytable)/|^platform/(ledger|fairness)/|/docs/spec/(game-rules|math)|/docs/math|paytable|reels'
 # 資安：帳本、種子、token、連線限制、workflow 與權限、對外 API、後台、部署、依賴，信任邊界的文件（交接 02 的部署角色、
-# 03 的憲法與權限、憲法本身），以及 scripts/ 底下除了排除清單以外的全部（審查閘門、CI 與上架閘門、秘密與金流的檢查和它們的相依）。
+# 03 的憲法與權限、憲法本身），以及 scripts/。
 # 搶記憶體的帳本與種子在 sim 底下（sim/ledger、sim/prf），種子揭露、下行編碼與連線限制在 room 的 room.go、encode.go、conn.go。
-security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
-# scripts/ 預設加資安：新寫的閘門腳本、抽進 scripts/lib/ 的閘門邏輯不會悄悄落到沒有資安的那一邊。
-# CI 跑的是 PR 自己那份腳本：改壞任何一支被必要檢查或上架流程呼叫的腳本，就能讓那個 PR 自己的檢查變綠，所以這些都派資安。
-# 排除清單的準則（可核對，review-plan.test.sh 逐檔驗）：沒有任何 workflow 直接呼叫，也不在 workflow 跑的 make 目標
-# （含前置目標）的指令裡，也沒有被不在清單上的腳本以檔名引用；測試檔跟著它測的那支腳本。拿不準就不要放進來。
-scripts_exempt=(
-  'new-game\.sh' 'scaffold\.test\.sh' 'templates/game/.*' # make new-game 的腳手架與它的自測；CI 只經 test-scripts 跑自測
-  'golden-init(\.test)?\.sh' # make golden-init，第一次建立黃金重播；CI 的 verify-l2 不經過它
-  'bench-report\.sh' 'perf-report\.sh' # 量測報表，只由開發者手動跑
-)
-scripts_all='^scripts/'
-scripts_exempt_re="^scripts/($(IFS='|'; echo "${scripts_exempt[*]}"))$"
-# 有一個檔是「scripts/ 底下、不在排除清單」就算碰到資安。
-scripts_sensitive() { grep -E "$scripts_all" <<<"$files" | grep -qvE "$scripts_exempt_re"; }
-needs_security() { has "$security" || scripts_sensitive; }
+# scripts/ 全部派資安：審查閘門、CI 與上架閘門、秘密與金流的檢查都在這裡，CI 跑的是 PR 自己那份；
+# 要畫出「CI 跑不到」的例外，得跟著 workflow 與測試執行器重算誰呼叫誰，#45 三輪都畫不準（D-2026-12-08-Z-04）。
+security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|^scripts/|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
+needs_security() { has "$security"; }
 
 docs_only=false
 all "$docs" && docs_only=true

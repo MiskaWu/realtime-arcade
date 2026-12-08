@@ -27,8 +27,8 @@ fns=$(declare -f has_row lacks rows)
 # 第一輪：純文件與只改治理檢查的 PR 只派一份綜合審查（程式與架構合併）
 m=$(plan '' docs/handoff.md README.md)
 expect 0 "第一輪：純文件只派一份綜合（Sonnet）" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-sonnet-5-5"
-m=$(plan '' Makefile docs/lessons.md games/memory-rush/game.mk scripts/templates/game/game.mk)
-expect 0 "第一輪：只改 Makefile、能力宣告與腳手架範本只派一份綜合，不派資安" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-opus-5-5 && lacks '$m' security-reviewer"
+m=$(plan '' Makefile docs/lessons.md games/memory-rush/game.mk)
+expect 0 "第一輪：只改 Makefile 與能力宣告只派一份綜合，不派資安" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-opus-5-5 && lacks '$m' security-reviewer"
 m=$(plan '' Makefile docs/lessons.md games/memory-rush/game.mk scripts/check-game-caps.sh scripts/check-game-caps.test.sh scripts/templates/game/game.mk)
 expect 0 "第一輪：#43 的六個檔有 check-governance 跑的腳本，派綜合加資安" bash -c "$fns; rows '$m' 2 && has_row '$m' general-reviewer claude-opus-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
 m=$(plan '' games/demo/docs/spec/game-rules.md games/demo/RULES.md)
@@ -57,69 +57,20 @@ for f in games/memory-rush/internal/sim/ledger/ledger.go games/memory-rush/inter
 done
 m=$(plan '' games/memory-rush/internal/room/metrics.go)
 expect 0 "第一輪：room 的指標檔不加資安（只有種子揭露、下行編碼、連線限制那三個檔加）" bash -c "$fns; lacks '$m' security-reviewer"
-# scripts/ 預設加資安，只有排除清單上 CI 與上架流程都跑不到的腳本不加。
-# 後三組是 #45 第二輪資安審查必須修 1 的反例：ci-changes 決定必要檢查跑不跑、check-sim-tests 由 ci.yml 直接呼叫、
-# check-game-conformance 與 conformance-pending.tsv 是上架閘門。
-for f in scripts/lib/yq-json.sh scripts/check-pr-evidence.sh scripts/check-commit-msg.sh scripts/check-commit-msgs.sh \
+# scripts/ 全部加資安（D-2026-12-08-Z-04）。ci-changes 決定必要檢查跑不跑、check-sim-tests 由 ci.yml 直接呼叫、
+# check-game-conformance 與 conformance-pending.tsv 是上架閘門（#45 第二輪資安審查必須修 1 的反例）；
+# new-game、scaffold.test、腳手架範本、golden-init 經 make test-scripts 在 CI 執行（#45 第三輪必須修 1 的反例）。
+for f in scripts/lib/yq-json.sh scripts/lib/script-test.sh scripts/check-pr-evidence.sh scripts/check-commit-msg.sh scripts/check-commit-msgs.sh \
   scripts/no-cashout-allow.txt scripts/check-new-gate.sh scripts/ci-changes.sh scripts/ci-changes.test.sh \
   scripts/check-sim-tests.sh scripts/check-game-conformance.sh scripts/conformance-pending.tsv \
-  scripts/check-sim-purity.sh scripts/gen-golangci.sh scripts/templates/golangci-game.yml.tmpl scripts/check-decisions.sh scripts/check-lessons.sh; do
+  scripts/check-sim-purity.sh scripts/gen-golangci.sh scripts/templates/golangci-game.yml.tmpl scripts/check-decisions.sh scripts/check-lessons.sh \
+  scripts/new-game.sh scripts/scaffold.test.sh scripts/golden-init.sh scripts/bench-report.sh scripts/perf-report.sh; do
   m=$(plan '' "$f")
   expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' general-reviewer claude-opus-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
 done
-for f in scripts/new-game.sh scripts/scaffold.test.sh scripts/templates/game/RULES.md scripts/golden-init.sh scripts/bench-report.sh scripts/perf-report.sh; do
-  m=$(plan '' "$f")
-  expect 0 "第一輪：$f 在排除清單，只派一份綜合" bash -c "$fns; rows '$m' 1 && lacks '$m' security-reviewer"
-done
+m=$(plan '' scripts/templates/game/RULES.md)
+expect 0 "第一輪：腳手架範本的文件也加資安（綜合照純文件用 Sonnet）" bash -c "$fns; rows '$m' 2 && has_row '$m' general-reviewer claude-sonnet-5-5 && has_row '$m' security-reviewer claude-opus-5-5"
 
-# 排除清單的準則（review-plan.sh 的註解）逐檔核對：scripts/ 底下每個不派資安的檔，CI 與上架流程都不能跑到它。
-# CI 會跑的指令用 make -n 展開 workflow 點名的 make 目標（含前置目標、樣式規則、各遊戲的 game.mk），只印不執行。
-root=$(cd "$here/.." && pwd) || exit 1
-ci_targets=()
-while IFS= read -r t; do ci_targets+=("$t"); done < <(grep -ohE '(^|[^-[:alnum:]])make( +[A-Za-z0-9_.%=-]+)+' "$root"/.github/workflows/*.yml |
-  sed -E 's/^.?make +//' | tr ' ' '\n' | grep -vE '=|^$' | sort -u)
-ci_ok=0
-ci_cmds=$(CI=true make -n -C "$root" "${ci_targets[@]}" 2>&1) || ci_ok=$?
-expect 0 "make -n 展開得出 CI 的指令（${#ci_targets[@]} 個目標）" test "$ci_ok" = 0 -a "${#ci_targets[@]}" -gt 0
-expect_out 0 "對照：展開結果含直接點名的目標（lint-sim）" "scripts/check-sim-purity.sh" printf '%s' "$ci_cmds"
-expect_out 0 "對照：展開結果含前置目標（lint-go 的 lint-games）" "scripts/gen-golangci.sh --check" printf '%s' "$ci_cmds"
-expect_out 0 "對照：展開結果含樣式規則（verify-l2 的 l2-golden-<遊戲>）" "cmd/replay verify" printf '%s' "$ci_cmds"
-exempt=() gates=()
-while IFS= read -r p; do
-  f=scripts/${p#"$root"/scripts/}
-  m=$(plan '' "$f")
-  if jq -e 'all(.[]; .reviewer != "security-reviewer")' <<<"$m" >/dev/null; then exempt+=("$f")
-  elif [[ $f != *.test.sh && $f != scripts/review-plan.sh ]]; then gates+=("$f"); fi
-done < <(find "$root/scripts" -type f | sort)
-subject() { # 要核對的名字：測試檔換成它測的那支腳本，腳手架範本換成範本目錄，其他用 scripts/ 底下的相對路徑
-  local f=${1#scripts/}
-  case $f in
-    templates/game/*) echo templates/game ;;
-    *.test.sh) if [[ -e $root/scripts/${f%.test.sh}.sh ]]; then echo "${f%.test.sh}.sh"; else echo "$f"; fi ;;
-    *) echo "$f" ;;
-  esac
-}
-check_one() { # $1 = scripts/ 底下的檔；CI 或上架流程跑得到就印出原因、回 1
-  local s why g
-  s=$(subject "$1")
-  why=$(
-    grep -lF -- "$s" "$root"/.github/workflows/*.yml | sed 's|^.*/|workflow 直接引用：|'
-    grep -F -- "$s" <<<"$ci_cmds" | sed 's/^/CI 的 make 指令：/'
-    for g in "${gates[@]}"; do grep -vE '^[[:space:]]*(#|//)' "$root/$g" | grep -qF -- "$s" && echo "不在排除清單的 $g 引用它（註解行不算）"; done
-  )
-  [[ -z $why ]] || { printf '%s（核對 %s）不合排除準則：\n%s\n' "$1" "$s" "$why"; return 1; }
-}
-check_all() {
-  local bad=0 f
-  ((${#exempt[@]})) || { echo "排除清單一個實際的檔都沒對到"; return 1; }
-  for f in "${exempt[@]}"; do check_one "$f" || bad=1; done
-  return $bad
-}
-expect 0 "scripts/ 底下不派資安的 ${#exempt[@]} 個檔都合排除準則（CI、上架、閘門腳本都跑不到）" check_all
-for f in scripts/ci-changes.sh scripts/check-sim-tests.sh scripts/check-game-conformance.sh scripts/check-sim-purity.sh \
-  scripts/gen-golangci.sh scripts/templates/golangci-game.yml.tmpl scripts/check-game-caps.test.sh; do
-  expect 1 "對照：$f 放進排除清單會被準則擋下" check_one "$f"
-done
 # 只改文件、但內容是信任邊界的：能用路徑判斷的加資安
 for f in docs/handoff/02-aws-infra-pr-spec.md docs/handoff/03-constitution-and-permissions.md CONSTITUTION.md; do
   m=$(plan '' "$f")
@@ -162,6 +113,11 @@ expect_out 1 "多出第四個參數" "參數太多" "$here/review-plan.sh" "$wor
 mkdir -p "$work/glob" && : >"$work/glob/security-reviewer"
 expect_out 1 "第三個參數的 * 不展開成檔名" "不認得" bash -c "cd '$work/glob' && '$here/review-plan.sh' '$work/one.txt' 2 '*'"
 expect_out 1 "第三個參數用空白分隔不算（只認逗號）" "不認得" "$here/review-plan.sh" "$work/one.txt" 2 'security-reviewer general-reviewer'
+# 換行分隔不算：只讀第一行會結束碼 0 卻漏派資安（#45 第三輪必須修 2），兩種順序都要失敗
+expect_out 1 "第三個參數用換行分隔不算（資安在第二行）" "不認得" "$here/review-plan.sh" "$work/one.txt" 2 $'general-reviewer\nsecurity-reviewer'
+expect_out 1 "第三個參數用換行分隔不算（資安在第一行）" "不認得" "$here/review-plan.sh" "$work/one.txt" 2 $'security-reviewer\ngeneral-reviewer'
+m=$(planp 2 security-reviewer, docs/handoff.md)
+expect 0 "第二輪：第三個參數結尾多一個逗號仍派資安核對" bash -c "$fns; rows '$m' 2 && has_row '$m' security-reviewer claude-opus-5-5"
 m=$(planp 2 - docs/handoff.md)
 expect 0 "第二輪：純文件只派一份綜合（Sonnet）" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-sonnet-5-5"
 
