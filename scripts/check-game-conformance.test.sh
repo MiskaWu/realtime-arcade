@@ -341,8 +341,27 @@ d=$(item_repo w1); rm "$d/games/demo/docs/design-brief.md"
 expect 0 "訊息：企劃書的說明提到「…」開頭的佔位行" conf_err "$d" "以「…」開頭的佔位行"
 d=$(item_repo w2); rm "$d/games/demo/docs/design/layout.md"
 expect 0 "訊息：設計產物的說明提到非空檔與點檔" conf_err "$d" "非空"
+expect 0 "訊息：設計產物的說明也提到空白檔與空目錄不算" conf_err "$d" "只有空白的檔、空目錄都不算"
 d=$(item_repo w3); mr "$d" 2026-12-09-R-001.md '不通過'
 expect 0 "訊息：數學複核的說明點名「最新一份的結論不是通過」" conf_err "$d" "最新一份的結論不是通過"
+
+# ---- #50 資安建議 1：結論只認行首，「通過，但…必須修」不算 ----
+d=$(item_repo y1); mr "$d" 2026-12-09-R-001.md '通過，但有兩項必須修'
+expect 0 "複核：「通過，但有兩項必須修」不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過（必須修 2 項）'
+expect 0 "複核：括號裡寫必須修 2 項，不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過；必須修 2 項'
+expect 0 "複核：「通過；必須修 2 項」不算具備" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n> 前次結論：通過\n\n- 結論：不通過\n' >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "複核：引用前次結論通過、本次不通過，不算具備" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n前次結論：通過\n本次還沒有結論行\n' >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "複核：只有「前次結論：通過」這種不在行首的字，不算具備" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n- 結論：通過\n- 結論：不通過\n' >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "複核：兩行行首結論，有一行不通過，不算具備" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n結論：通過。\n' >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "複核：行首「結論：通過。」（沒有清單符號），算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+printf '# 複核\n\n> 前次結論：不通過\n\n**結論**：通過\n' >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "複核：引用前次不通過、本次粗體結論通過，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
 
 # 建議收下：只有空白的檔不算稿或證據；點目錄裡的檔不算稿。
 d=$(item_repo y1); printf '\n\n' >"$d/games/demo/docs/design/layout.md"

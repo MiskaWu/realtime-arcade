@@ -96,21 +96,34 @@ have_design_artifacts() {
   while IFS= read -r f; do nonblank "$f" && return 0; done < <(find "games/$1/docs/design" -type f ! -name 'README.md' -not -path '*/.*' 2>/dev/null)
   return 1
 }
-# 最新一份（只看檔名以數字開頭的 .md，排序後最後一個；前綴是日期）的第一個「結論」行要嚴格是「通過」：
-# 後面只能接句讀、括號或行尾。「不通過」「通過｜不通過」（範本原文）「通過不了」「待填」與沒填都不算。粗體 **通過** 也收。
+# 最新一份（只看檔名以數字開頭的 .md，排序後最後一個；前綴是日期）所有「行首」的結論行都要是「通過」。
+# 引用在別處的「前次結論：通過」不在行首，不算；「通過，但…」「不通過」「通過｜不通過」（範本原文）「通過不了」「待填」與沒填都不算。
 have_math_review() {
-  local f latest="" line
+  local f latest="" line rest n=0
   for f in games/$1/docs/math-review/[0-9]*.md; do latest=$f; done
   [[ -n $latest ]] || return 1
-  line=$(grep -m1 -E '結論[:：]' "$latest") || return 1
-  line=${line#*結論}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
-  [[ $line =~ ^通過(。|，|；|,|;|（|\(|$) ]]
+  # 只認「行首」的結論行（可有清單符號、粗體）；引用「前次結論」之類不在行首的不算。
+  # 行首結論行可以有好幾行，每一行都要合格。
+  while IFS= read -r line; do
+    n=$((n + 1))
+    line=${line#*結論}; line=${line#\*}; line=${line#\*}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
+    [[ $line == 通過* ]] || return 1
+    rest=${line#通過}
+    # 通過後面只能是：沒有、句點、「；必須修 0 項」、或一段不提「但」「必須」的括號說明
+    case $rest in
+      ""|"。"|".") ;;
+      "；必須修0項"|"；必須修0項。"|"，必須修0項"|"，必須修0項。") ;;
+      "（"*"）"|"（"*"）。"|"("*")"|"("*").") [[ $rest != *但* && $rest != *必須* ]] || return 1 ;;
+      *) return 1 ;;
+    esac
+  done < <(grep -E '^[[:space:]]*([-*+][[:space:]]+|#+[[:space:]]+)?\**結論\**[:：]' "$latest")
+  [[ $n -gt 0 ]]
 }
 missing_text() { # $1 項目、$2 遊戲
   case $1 in
     design-brief) echo "缺企劃書（games/$2/docs/design-brief.md 不存在，或還有以「…」開頭的佔位行，也就是還是範本）" ;;
-    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿）" ;;
-    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：不通過、範本原文、沒填都不算）" ;;
+    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿；README.md、點檔、只有空白的檔、空目錄都不算）" ;;
+    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：要在行首寫「結論：通過」；不通過、「通過，但…」、範本原文、沒填、只在引用裡寫的都不算）" ;;
   esac
 }
 # ---- 使用 platform 模組（第 11 項；docs/handoff/08 第 3 節）----
