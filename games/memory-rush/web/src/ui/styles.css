@@ -44,6 +44,10 @@ body {
   position: absolute;
   inset: 0;
   touch-action: none;
+  /* 按住連射（art-direction §8）：長按場地不能變成選字或跳出系統選單 */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #stage canvas {
@@ -278,6 +282,23 @@ button.primary {
   border-color: var(--silk);
 }
 
+/* 籌碼不夠：還能選，所以不透明，只換暗色；選中的留金框 */
+.bets button[data-look='poor'] {
+  background: var(--solder-dark);
+  color: color-mix(in srgb, var(--silk) 65%, var(--solder-dark));
+  border: 2px dashed currentcolor;
+}
+
+.bets button[data-look='poor'][aria-pressed='true'] {
+  border: 2px solid var(--gold);
+}
+
+/* 停用：不能按 */
+.bets button:disabled,
+.panel.result button:disabled {
+  opacity: 0.45;
+}
+
 .bets.shake {
   animation: shake 200ms linear;
 }
@@ -323,6 +344,16 @@ button.primary {
   align-items: center;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+/* 動作列：主要動作在最右，次要動作在它左邊；面板要捲動時固定在底部（負邊距吃掉面板的內距） */
+.panel .row.actions {
+  justify-content: flex-end;
+  position: sticky;
+  bottom: -20px;
+  margin: 0 -24px -20px;
+  padding: 12px 24px 20px;
+  background: var(--solder-dark);
 }
 
 .panel input {
@@ -408,23 +439,17 @@ tr.me {
   font-size: 12px;
 }
 
-/* 直式手機：請轉橫向，並暫停輸入（frontend §10） */
+/* 直式手機：請轉橫向，並暫停輸入（frontend §10）；何時出現由 app/main.ts 決定 */
 .rotate-hint {
-  display: none;
-}
-
-@media (orientation: portrait) and (max-width: 900px) {
-  .rotate-hint {
-    display: flex;
-    position: absolute;
-    inset: 0;
-    align-items: center;
-    justify-content: center;
-    background: var(--solder-dark);
-    font-size: 24px;
-    font-weight: 700;
-    z-index: 10;
-  }
+  display: flex;
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+  background: var(--solder-dark);
+  font-size: 24px;
+  font-weight: 700;
+  z-index: 10;
 }
 
 @keyframes pulse {

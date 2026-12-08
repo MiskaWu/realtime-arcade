@@ -64,10 +64,14 @@ export interface FrameInput {
 }
 
 export interface ViewHandlers {
-  /** 指標移動時的瞄準角度（已夾在合法範圍內）。 */
-  onAim(angle: number): void;
-  /** 放開指標：以這個角度開火。 */
-  onFire(angle: number): void;
+  // 場景只轉述指標事件，不記誰按著（state/fire-input.ts）。角度已夾在合法範圍內。
+  /** 主要按鍵按下。 */
+  onPointerDown(id: number, angle: number): void;
+  /** 移動；hover = 滑鼠（沒有按著也能瞄準）。 */
+  onPointerMove(id: number, hover: boolean, angle: number): void;
+  onPointerUp(id: number, angle: number): void;
+  /** 被系統取消（來電、系統手勢）：不會再有放開。 */
+  onPointerCancel(id: number): void;
 }
 
 export interface ViewOptions {
@@ -139,7 +143,6 @@ export class GameView {
   private traceTick = -1;
   private seat = 0;
   private flip = false;
-  private pressed = false;
   private lastW = 0;
   private lastH = 0;
   private baseX = 0;
@@ -221,21 +224,24 @@ export class GameView {
     stage.eventMode = 'static';
     stage.hitArea = app.screen;
     stage.on('pointerdown', (e: FederatedPointerEvent) => {
-      this.pressed = true;
-      this.handlers.onAim(this.aimFromPointer(e));
+      // 只有主要按鍵（滑鼠左鍵、觸控、筆）算開火：右鍵會開選單，放開的事件可能收不到，扳機就卡住了
+      if (e.button === 0) this.handlers.onPointerDown(e.pointerId, this.aimFromPointer(e));
     });
     stage.on('pointermove', (e: FederatedPointerEvent) => {
-      if (this.pressed || e.pointerType === 'mouse') this.handlers.onAim(this.aimFromPointer(e));
+      this.handlers.onPointerMove(e.pointerId, e.pointerType === 'mouse', this.aimFromPointer(e));
     });
     const release = (e: FederatedPointerEvent): void => {
-      if (!this.pressed) return;
-      this.pressed = false;
-      this.handlers.onFire(this.aimFromPointer(e));
+      this.handlers.onPointerUp(e.pointerId, this.aimFromPointer(e));
     };
     stage.on('pointerup', release);
     stage.on('pointerupoutside', release);
-    stage.on('pointercancel', () => {
-      this.pressed = false;
+    // PixiJS 的 EventSystem 沒有向瀏覽器註冊 pointercancel（8.23.0），掛在 stage 上不會被叫到，所以直接聽 canvas
+    app.canvas.addEventListener('pointercancel', (e) => {
+      this.handlers.onPointerCancel(e.pointerId);
+    });
+    // 場地上沒有右鍵選單：macOS 的 Ctrl 加左鍵會跳出選單，放開的事件就收不到
+    app.canvas.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
     });
     this.setSeat(0);
   }

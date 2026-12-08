@@ -1,5 +1,5 @@
-// L4：行動版（frontend §10）——橫向可玩、觸控放開即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
-import { expect, test } from '@playwright/test';
+// L4：行動版（frontend §10）——橫向可玩、觸控按下即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
+import { type Page, expect, test } from '@playwright/test';
 import { Phase, joinGame, waitPhase } from './helpers';
 
 test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
@@ -16,7 +16,7 @@ test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
   await page.locator('[data-bet="2"]').tap();
   await expect(page.locator('[data-bet="2"]')).toHaveAttribute('aria-pressed', 'true');
 
-  // 點在場地中央偏上：放開就開火
+  // 點在場地中央偏上：按下就開火（art-direction §8）
   const vp = page.viewportSize();
   if (vp === null) throw new Error('no viewport');
   await page.touchscreen.tap(vp.width / 2, vp.height / 3);
@@ -30,6 +30,108 @@ test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
     undefined,
     { timeout: 2_000 },
   );
+
+  // 第一指按著連射，第二指照樣換押注（art-direction §8）。多指時瀏覽器不合成 click；
+  // page.touchscreen 只有單指，所以直接送觸控事件。
+  const five = page.locator('[data-bet="5"]');
+  const box = await five.boundingBox();
+  if (box === null) throw new Error('量不到押注鈕');
+  const cdp = await page.context().newCDPSession(page);
+  const field = { x: vp.width / 2, y: vp.height / 3, id: 0 };
+  const second = { x: box.x + box.width / 2, y: box.y + box.height / 2, id: 1 };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field, second] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [second] });
+  await expect(five).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForFunction(() => window.__MR_TEST__?.predictions().at(-1)?.bet === 5, undefined, {
+    timeout: 2_000,
+  });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [field] });
+});
+
+/** 目前為止開了幾發（client_seq 從 1 起連續遞增）。 */
+function shots(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max(0, ...(window.__MR_TEST__?.predictions().map((p) => p.clientSeq) ?? [])),
+  );
+}
+
+test('觸控被系統取消：停火，之後點一下照樣只開一發', async ({ page }) => {
+  await joinGame(page, 'e2e-cancel');
+  await waitPhase(page, Phase.Playing);
+  await page.waitForTimeout(300);
+  const vp = page.viewportSize();
+  if (vp === null) throw new Error('no viewport');
+  const field = { x: vp.width / 2, y: vp.height / 3 };
+  const cdp = await page.context().newCDPSession(page);
+
+  // 來電、系統手勢、通知下拉都會取消觸控：瀏覽器送 pointercancel，不會再送 pointerup
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
+  await page.waitForTimeout(600);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  const held = await shots(page);
+  expect(held).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(1_000);
+  expect(await shots(page), '取消之後沒有手指還在開火').toBe(held);
+
+  await page.touchscreen.tap(field.x, field.y);
+  await expect.poll(() => shots(page)).toBe(held + 1);
+  await page.waitForTimeout(1_000);
+  expect(await shots(page), '點一下之後停不下來').toBe(held + 1);
+});
+
+test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({ page }) => {
+  await joinGame(page, 'e2e-hold');
+  await waitPhase(page, Phase.Playing);
+  await page.waitForTimeout(300);
+  const vp = page.viewportSize();
+  if (vp === null) throw new Error('no viewport');
+  const field = { x: vp.width / 2, y: vp.height / 3, id: 0 };
+  const other = { x: vp.width / 4, y: vp.height / 3, id: 1 };
+  const cdp = await page.context().newCDPSession(page);
+  type Point = typeof field;
+  const touch = async (type: 'touchStart' | 'touchEnd', touchPoints: Point[]): Promise<void> => {
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  };
+  /** 手指還按著，但不該再開火。 */
+  const expectStopped = async (why: string): Promise<void> => {
+    const n = await shots(page);
+    await page.waitForTimeout(1_000);
+    expect(await shots(page), why).toBe(n);
+  };
+
+  await test.step('第二指點場地：不改瞄準，放開它照樣連射', async () => {
+    await touch('touchStart', [field]);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(2);
+    const aim = await page.evaluate(() => window.__MR_TEST__?.aimAngle());
+    await touch('touchStart', [field, other]);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__MR_TEST__?.aimAngle()), '瞄準被第二指帶走').toBe(aim);
+    await touch('touchEnd', [other]);
+    const n = await shots(page);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
+  });
+  await test.step('失焦', async () => {
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expectStopped('失焦之後還在開火');
+    await touch('touchEnd', [field]);
+  });
+  await test.step('轉成直向', async () => {
+    await touch('touchStart', [field]);
+    const n = await shots(page);
+    await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
+    await page.setViewportSize({ width: vp.height, height: vp.width });
+    await expect(page.locator('.rotate-hint')).toBeVisible();
+    await expectStopped('「請轉橫向」蓋住畫面還在開火');
+    await touch('touchEnd', [field]);
+  });
+  await test.step('轉回橫向：點一下照樣開火', async () => {
+    await page.setViewportSize(vp);
+    await expect(page.locator('.rotate-hint')).toBeHidden();
+    const n = await shots(page);
+    await page.touchscreen.tap(field.x, field.y);
+    await expect.poll(() => shots(page)).toBe(n + 1);
+  });
 });
 
 test('直向手機：顯示「請轉橫向」', async ({ page }) => {

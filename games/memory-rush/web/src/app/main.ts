@@ -19,6 +19,9 @@ async function main(): Promise<void> {
   rotate.className = 'rotate-hint';
   rotate.textContent = '請把手機轉成橫向';
   app.append(stage, overlay, rotate);
+  // 直式手機：請轉橫向，並暫停輸入（frontend §10）。看得到提示和暫停輸入是同一件事，條件只寫在這裡。
+  const portrait = window.matchMedia('(orientation: portrait) and (max-width: 900px)');
+  rotate.hidden = !portrait.matches;
 
   const sched: Scheduler = {
     now: () => realClock.now(),
@@ -40,6 +43,11 @@ async function main(): Promise<void> {
     reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     showDebug: import.meta.env.DEV || testBuild,
     recordHashes: testBuild,
+  });
+  game.setInputPaused(portrait.matches);
+  portrait.addEventListener('change', () => {
+    rotate.hidden = !portrait.matches;
+    game.setInputPaused(portrait.matches);
   });
   const reporter = new ErrorReporter(
     BUILD,

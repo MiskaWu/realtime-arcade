@@ -12,6 +12,7 @@ import {
   ROUND_TICKS,
 } from '../shared/rules';
 import type { NewsInfo } from '../state/mirror';
+import { betLook } from './bet-look';
 import { NumberSlot, TextSlot, el, replayAnimation, setClass } from './dom';
 
 export interface HudModel {
@@ -206,9 +207,12 @@ export class Hud {
       btn.type = 'button';
       btn.dataset['bet'] = String(b);
       btn.title = `押注 ${String(b)}（鍵盤 ${String(i + 1)}）`;
-      btn.addEventListener('click', () => {
-        handlers.onBet(b);
-      });
+      const choose = (): void => {
+        if (!btn.disabled) handlers.onBet(b);
+      };
+      // 按下就選：第一指按著場地連射時，瀏覽器不會替第二指合成 click。click 留給鍵盤。
+      btn.addEventListener('pointerdown', choose);
+      btn.addEventListener('click', choose);
       this.betButtons.push(btn);
       this.bets.append(btn);
     });
@@ -309,6 +313,14 @@ export class Hud {
     }
 
     // 押注
+    for (let i = 0; i < this.betButtons.length; i++) {
+      const b = this.betButtons[i];
+      if (b === undefined) continue;
+      const look = betLook(m.phase, m.displayChips, BETS[i] ?? 0);
+      if (b.dataset['look'] === look) continue;
+      b.dataset['look'] = look;
+      b.disabled = look === 'off';
+    }
     if (m.bet !== this.lastBet) {
       this.lastBet = m.bet;
       for (const b of this.betButtons) {

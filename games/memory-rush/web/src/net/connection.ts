@@ -123,9 +123,12 @@ export class Connection {
     this.lastFrameAt = this.o.sched.now();
   }
 
-  /** 連線可疑（例如連續 ack 逾時）：主動斷線並重連。 */
+  /**
+   * 連線可疑（例如連續 ack 逾時）：主動斷線並重連。只對接上的連線有意義：已經在重連時不理，
+   * 否則斷線前送出的開火陸續逾時，會跳過退避把同一局的重連額度用完。
+   */
   reconnectNow(reason: string): void {
-    if (this.stopped) return;
+    if (this.stopped || this.status !== 'open') return;
     const ws = this.ws;
     this.ws = null;
     if (ws !== null) {

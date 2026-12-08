@@ -36,6 +36,7 @@ export interface MrTestHook {
   dropConnection(): void;
   connStatus(): string;
   aimRange(): [number, number];
+  aimAngle(): number;
   verify(): { key: string; ok: boolean; summary: string }[];
   errorCount(): number;
   /** 物件池成長總次數（pool_grow_total，frontend §6）。 */
@@ -81,6 +82,7 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
       const r = ANGLE_RANGE[game.seat] ?? [0, 0];
       return [r[0], r[1]];
     },
+    aimAngle: () => game.aimAngle,
     verify: () => json(game.lastVerify.map((i) => ({ key: i.key, ok: i.ok, summary: i.summary }))),
     errorCount: () => reporter.count,
     poolGrowTotal: () => poolStats.growTotal,

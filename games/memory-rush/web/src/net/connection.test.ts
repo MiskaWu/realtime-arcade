@@ -177,6 +177,24 @@ describe('Connection', () => {
     expect(statuses[statuses.length - 1]?.[0]).toBe('failed');
   });
 
+  it('已經在重連時再說連線可疑：不多用一次額度、不跳過退避', () => {
+    const { conn, sched, sockets, last } = setup();
+    last().open();
+    last().serverClose(1006);
+    for (let i = 0; i < MAX_RECONNECTS * 2; i++) conn.reconnectNow('連續沒有收到開火確認');
+    expect(conn.state).toBe('reconnecting');
+    expect(conn.reconnectCount).toBe(1);
+    sched.advance(100);
+    expect(sockets).toHaveLength(1);
+    sched.advance(300);
+    expect(sockets).toHaveLength(2);
+    // 新的連線還沒接上也一樣
+    conn.reconnectNow('連續沒有收到開火確認');
+    expect(conn.reconnectCount).toBe(1);
+    last().open();
+    expect(conn.state).toBe('open');
+  });
+
   it('退避抖動在 ±20% 內', () => {
     for (let i = 0; i < 4; i++) {
       const base = BACKOFF_MS[i] ?? 0;

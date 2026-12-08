@@ -65,7 +65,7 @@ try {
     const bet = page.locator('[data-bet="1"]');
     if (await bet.isVisible()) {
       if ((await bet.getAttribute('aria-pressed')) !== 'true') await bet.tap();
-      // 觸控放開即開火（frontend §10）：點場地中間偏上、避開下方的押注列
+      // 觸控按下即開火（frontend §10）：點場地中間偏上、避開下方的押注列
       await page.touchscreen.tap(vp.width * (0.25 + Math.random() * 0.5), vp.height * (0.2 + Math.random() * 0.3));
       shots += 1;
       if (!shotTaken && shots === 20) {

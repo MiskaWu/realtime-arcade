@@ -19,9 +19,12 @@ import {
   Phase,
   ROUND_TICKS,
   RULES_VERSION,
+  RejectReason,
   TICK_MS,
   isPlayingPhase,
 } from '../shared/rules';
+import { FireInput } from '../state/fire-input';
+import { HeldInputs, resultReady } from '../state/result-guard';
 import { ClockSync, RenderDelay } from '../state/clock';
 import { HashHistory } from '../state/hash';
 import { Mirror } from '../state/mirror';
@@ -43,6 +46,9 @@ import { log } from './log';
 const JOIN_RETRIES = 20;
 /** 結算面板在 renderTick 越過 1800 後多久出現（art-direction §7）。 */
 const RESULT_DELAY_MS = 500;
+
+/** 結算走到哪：還沒輪到 → 等 RESULT_DELAY_MS → 面板出現、按鈕先停用 → 按鈕開放。 */
+type ResultStage = 'none' | 'delay' | 'guarded' | 'open';
 /** 低階裝置判定：PLAYING 開始後 3 秒內平均 FPS < 45 → 解析度降到 1（frontend §10）。 */
 const LOWEND_WINDOW_MS = 3000;
 const LOWEND_FPS = 45;
@@ -74,6 +80,9 @@ export class Game {
   readonly clockSync = new ClockSync();
   readonly delay = new RenderDelay();
   readonly hashes = new HashHistory(200);
+  /** 扳機：按下就開、按住連射、冷卻中的那一下補開（art-direction §8）。 */
+  private readonly input = new FireInput();
+  private readonly held = new HeldInputs();
   view: GameView | null = null;
   seat = 0;
   roomId = '';
@@ -92,14 +101,19 @@ export class Game {
   private welcomeCount = 0;
   private expectSnapshot = false;
   private finalState: MirrorState | null = null;
-  private resultAt = 0;
-  private resultShown = false;
+  private resultStage: ResultStage = 'none';
+  /** 進入目前這一步的時間。 */
+  private resultStageAt = 0;
   private lastPhase: number = Phase.Unspecified;
   private lastFrameAt = 0;
   private lowEndStart = 0;
   private lowEndFrames = 0;
   private lowEndDone = false;
   private inRoom = false;
+  /** 「請轉橫向」蓋住畫面時暫停輸入（frontend §10）。 */
+  private inputPaused = false;
+  /** 扳機每幀用的開火動作；建一次，不在熱路徑建立閉包。 */
+  private readonly fireAtAim = (): number => this.requestFire(this.aimAngle, this.bet, false);
   private readonly hudModel = newHudModel();
   private readonly frame: FrameInput;
   private readonly hud: Hud;
@@ -154,12 +168,19 @@ export class Game {
     const view = await GameView.create(
       stage,
       {
-        onAim: (a) => {
+        onPointerDown: (id, a) => {
+          if (!this.acceptsInput() || !this.input.pointerDown(id)) return;
           this.aimAngle = a;
+          this.pollTrigger(this.deps.clock.now()); // 按下的當下就試一次，不等下一幀
         },
-        onFire: (a) => {
-          this.aimAngle = a;
-          this.requestFire(a, this.bet, false);
+        onPointerMove: (id, hover, a) => {
+          if (this.input.aims(id, hover)) this.aimAngle = a;
+        },
+        onPointerUp: (id, a) => {
+          if (this.input.pointerUp(id)) this.aimAngle = a;
+        },
+        onPointerCancel: (id) => {
+          this.input.pointerUp(id);
         },
       },
       { reducedMotion: this.deps.reducedMotion, resolution },
@@ -169,10 +190,19 @@ export class Game {
       this.tick(t.deltaMS);
     });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) view.onResume();
+      // 放開的事件可能收不到，一律放開
+      if (document.hidden) this.onFocusLost();
+      else view.onResume();
     });
+    window.addEventListener('blur', () => {
+      this.onFocusLost();
+    });
+    this.trackHeld();
     window.addEventListener('keydown', (e) => {
-      this.onKey(e);
+      this.onKeyDown(e);
+    });
+    window.addEventListener('keyup', (e) => {
+      this.onKeyUp(e);
     });
   }
 
@@ -236,8 +266,8 @@ export class Game {
     this.welcome = null;
     this.result = null;
     this.finalState = null;
-    this.resultAt = 0;
-    this.resultShown = false;
+    this.resultStage = 'none';
+    this.resultStageAt = 0;
     this.welcomeCount = 0;
     this.expectSnapshot = false;
     this.lastPhase = Phase.Unspecified;
@@ -270,6 +300,7 @@ export class Game {
 
   private leaveRoom(): void {
     this.inRoom = false;
+    this.input.releaseAll();
     if (this.conn !== null) {
       this.conn.close();
       this.conn = null;
@@ -299,6 +330,7 @@ export class Game {
           this.lobby.show();
           this.lobby.setError(detail);
           this.inRoom = false;
+          this.input.releaseAll();
         }
         return;
     }
@@ -458,8 +490,83 @@ export class Game {
     return p.clientSeq;
   }
 
-  private onKey(e: KeyboardEvent): void {
-    if (e.target instanceof HTMLInputElement || !this.inRoom) return;
+  private onFocusLost(): void {
+    this.input.releaseAll();
+    this.held.releaseAll();
+  }
+
+  /** 記下整個頁面會按到按鈕的輸入，結算防誤觸用（state/result-guard.ts）。 */
+  private trackHeld(): void {
+    const clock = this.deps.clock;
+    const pointer = (id: number): string => `pointer${String(id)}`;
+    const isKey = (key: string): boolean => key === ' ' || key === 'Enter';
+    const opts = { capture: true };
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        this.held.press(pointer(e.pointerId), clock.now());
+      },
+      opts,
+    );
+    const up = (e: PointerEvent): void => {
+      this.held.release(pointer(e.pointerId), clock.now());
+    };
+    window.addEventListener('pointerup', up, opts);
+    window.addEventListener('pointercancel', up, opts);
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.buttons === 0) up(e); // 在視窗外放開時收不到 pointerup
+      },
+      opts,
+    );
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (isKey(e.key)) this.held.press(e.key, clock.now());
+      },
+      opts,
+    );
+    window.addEventListener(
+      'keyup',
+      (e) => {
+        if (isKey(e.key)) this.held.release(e.key, clock.now());
+      },
+      opts,
+    );
+  }
+
+  private acceptsInput(): boolean {
+    return this.inRoom && !this.inputPaused;
+  }
+
+  /** 暫停或恢復輸入；暫停時按著的一律放開。 */
+  setInputPaused(paused: boolean): void {
+    this.inputPaused = paused;
+    if (paused) this.input.releaseAll();
+  }
+
+  /** 扳機要開就開；籌碼不夠被擋下時押注鈕抖一下，提示改押注（被擋就停，只會抖這一次）。 */
+  private pollTrigger(now: number): void {
+    const r = this.input.poll(now, this.predictor.readyAt(), this.fireAtAim);
+    if (r === -RejectReason.InsufficientChips) this.hud.shakeBets();
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (e.key === ' ') {
+      // 在對局中按下的空白鍵，一路按著到放開都歸開火：結算畫面在按著時出現，
+      // 自動重複的 keydown 與放開的 keyup 也不會按到它有焦點的按鈕（art-direction §8）
+      if (!e.repeat) {
+        this.input.spaceUp(); // 新的一次按壓：上一次的放開可能沒收到
+        if (this.acceptsInput() && !(e.target instanceof HTMLInputElement)) {
+          this.input.spaceDown();
+          this.pollTrigger(this.deps.clock.now());
+        }
+      }
+      if (this.input.spaceHeld) e.preventDefault();
+      return;
+    }
+    if (e.target instanceof HTMLInputElement || !this.acceptsInput()) return;
     const r = ANGLE_RANGE[this.seat] ?? [0, 0];
     // 座位 2、3 的世界旋轉 180°：畫面上的左右與角度增減方向相反
     const dir = this.seat >= 2 ? -1 : 1;
@@ -470,9 +577,6 @@ export class Game {
       case 'ArrowRight':
         this.aimAngle = Math.max(r[0], Math.min(r[1], this.aimAngle + KEY_AIM_STEP * dir));
         break;
-      case ' ':
-        this.requestFire(this.aimAngle, this.bet, false);
-        break;
       case '1':
       case '2':
       case '3':
@@ -482,6 +586,12 @@ export class Game {
         return;
     }
     e.preventDefault();
+  }
+
+  private onKeyUp(e: KeyboardEvent): void {
+    if (e.key !== ' ' || !this.input.spaceHeld) return;
+    e.preventDefault();
+    this.input.spaceUp();
   }
 
   // ───────────── 主迴圈 ─────────────
@@ -508,6 +618,7 @@ export class Game {
       this.renderTick = s.tick;
     }
     const rt = this.renderTick;
+    if (this.inRoom) this.pollTrigger(now);
 
     const timedOut = this.predictor.update(now);
     if (timedOut > 0) {
@@ -562,16 +673,32 @@ export class Game {
   }
 
   private checkResult(rt: number, now: number): void {
-    if (this.result === null || this.resultShown) return;
-    if (this.resultAt === 0) {
-      // 等渲染時間軸走到 1800（或 3 秒沒有新的 Frame）再開始計時
-      if (rt < ROUND_TICKS && now - this.lastFrameAt < 3000) return;
-      this.resultAt = now + RESULT_DELAY_MS;
+    if (this.result === null) return;
+    switch (this.resultStage) {
+      case 'none':
+        // 等渲染時間軸走到 1800（或 3 秒沒有新的 Frame）再開始計時
+        if (rt < ROUND_TICKS && now - this.lastFrameAt < 3000) return;
+        this.enterResult('delay', now);
+        return;
+      case 'delay':
+        if (now - this.resultStageAt < RESULT_DELAY_MS) return;
+        this.enterResult('guarded', now);
+        this.inRoom = false;
+        this.resultPanel.show(this.result, this.seat);
+        return;
+      case 'guarded':
+        if (!resultReady(this.resultStageAt, now, this.held)) return;
+        this.enterResult('open', now);
+        this.resultPanel.arm();
+        return;
+      case 'open':
+        return;
     }
-    if (now < this.resultAt) return;
-    this.resultShown = true;
-    this.inRoom = false;
-    this.resultPanel.show(this.result, this.seat);
+  }
+
+  private enterResult(stage: ResultStage, now: number): void {
+    this.resultStage = stage;
+    this.resultStageAt = now;
   }
 
   private checkLowEnd(dtMs: number, now: number): void {
