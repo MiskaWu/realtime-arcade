@@ -131,7 +131,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 
 這些照交接 02 的「平台約定」與 Quadlet 的慣例寫，平台說明（aws-iac-platform）的細節還沒逐條對過：
 
-1. 部署包是壓縮檔根目錄直接放單元與站台設定；`TenantDeploy` 把 `*.container`、`*.network`、`*.volume` 放進 Quadlet 目錄、`*-site.caddy` 交給 edge-caddy。
+1. 部署包是壓縮檔根目錄直接放單元與站台設定；部署文件（「部署文件」一節）把 `*.container`、`*.network`、`*.volume` 放進 Quadlet 目錄、`*-site.caddy` 交給 edge-caddy。
 2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
 3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`、位址固定是 `172.30.0.2`（平台的 edge 單元寫死這個位址，動態分配只用 `.128/25`；伺服器只信任這一個位址送來的 `X-Real-IP`）。
 4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
@@ -139,10 +139,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
    edge-caddy 前面還有代理、必須設時，要同時設 `trusted_proxies_strict`，或確認前面的代理覆寫而不是附加 `X-Forwarded-For`。
    只設 `trusted_proxies`、不開 strict 時，即使只信任前一跳，`{client_ip}` 也取 `X-Forwarded-For` 最左的值，那是用戶端自己填得進去的；伺服器又信任 edge-caddy 給的值，來源位址就能偽造（驗收 E4）。
    `site.test.sh` 實跑三種設法：不設、只信任前一跳（伺服器收到偽造值，負面對照）、再加 strict（收到前面代理附加的真實位址）。
-6. `TenantDeploy` 的參數是 `project=<專案>`（`deploy/ci/tenant-deploy.sh`）。
-7. `TenantDeploy` 的主機端輸出含 `/proc/meminfo` 格式的 `MemAvailable:` 一行。部署角色只能執行這份文件，沒有別的管道讀主機記憶體；
-   沒有這一行時部署後檢查判未通過（驗收 E7）。平台沒有輸出的話，要請 aws-infra 在文件結尾加印。
-8. 用同一個映像摘要再執行一次 `TenantDeploy`（重跑時）不會出錯：平台照常換版或判定沒有變動。
+6. 用同一個映像摘要再執行一次部署文件（重跑時）不會出錯：平台照常換版或判定沒有變動。
 
 ## 推映像與部署（預備：image.yml；正式：release.yml）
 
@@ -152,16 +149,25 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 |---|---|---|
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
-| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
+| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 15 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
 | `l6-next` | 否 | `make verify-l6 URLS="memory-rush=https://arcade-next.miskawu.com/memory-rush/"`（驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
-`deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy`、E7）、`l6-prod`；
+`deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy-arcade`、E7）、`l6-prod`；
 `deploy-prod` 成功後 `tag` 打 `vX.Y.Z`（L6 紅了不撤回：tag 記的是「這一版部署上去了」）。
 
 拿 id-token 的 job 只做要角色的事：跑第三方套件的建置（pnpm、Go 模組）與 Playwright 都在不拿權杖的 job。
 角色的信任條件（交接 02）綁 workflow 檔名與 `refs/heads/main`：預備的 `sub` 是 `ref:refs/heads/main`（job 不掛環境），正式的 `sub` 是 `environment:prod` 再加 `ref` 條件。
 兩個檔的觸發都不得加 `workflow_call`、`pull_request_target`、`workflow_run`，`release.yml` 也不得加 `workflow_dispatch`。
+
+### 部署文件
+
+依據是 aws-infra PR 1（照 #41 資安 S1 改；還沒合併，擁有者挑離峰時段套用）：
+
+- 每個專案一份 SSM 文件 `TenantDeploy-<專案>`，專案名稱寫死在文件裡：預備是 `TenantDeploy-arcade-next`，正式是 `TenantDeploy-arcade`。
+  部署角色只能執行自己專案那一份，拿不到別的專案名稱去部署；`deploy/ci/tenant-deploy.sh` 照專案組出文件名，不帶 `--parameters`。
+- 文件在部署後印出主機 `/proc/meminfo` 的 `MemAvailable:` 那一行，部署後檢查從這裡讀（部署角色沒有別的管道讀主機記憶體）；
+  沒有這一行時部署後檢查判未通過（驗收 E7）。部署失敗時文件照樣回報失敗，`tenant-deploy.sh` 以結束狀態判斷。
 
 ### 重跑
 
@@ -171,22 +177,22 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 - `vX.Y.Z` 已存在：摘要要和 `sha-<7>` 相同，否則失敗；不存在就補推。
 - 查不出標籤在不在（權限、網路）：失敗，不當成「沒有」去推。
 
-部署包每次重新產生、重新上傳。`TenantDeploy` 拿同一個摘要再跑一次會怎樣（重啟或不動）由平台決定，見「待對照平台說明的假設」第 8 點。
+部署包每次重新產生、重新上傳。部署文件拿同一個摘要再跑一次會怎樣（重啟或不動）由平台決定，見「待對照平台說明的假設」第 6 點。
 
 ### 要先有的 repo 變數
 
-值不寫進檔案；job 開頭把它們遮蔽，不出現在公開的執行紀錄。
+值不寫進檔案；job 開頭把它們遮蔽，不出現在公開的執行紀錄。值從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。
 
-| 變數 | 內容 |
-|---|---|
-| `AWS_REGION` | 區域 |
-| `ARCADE_NEXT_PUSH_ROLE` | 預備環境推映像角色的 ARN；沒設時 `main` 上的四個 job 都略過 |
-| `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN；沒設時部署與 L6 略過 |
-| `ARCADE_NEXT_REPOSITORY` | 預備環境的倉庫（`<登錄位址>/<名稱>`，不帶標籤） |
-| `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項；沒設時 `deploy-prod` 在換身分那步失敗，不打 tag |
-| `DEPLOY_BUCKET` | 部署包儲存桶 |
-| `DEPLOY_HOST_ID` | 共用主機的執行個體 ID |
-| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康） |
+| 變數 | 內容 | aws-infra 的 output |
+|---|---|---|
+| `AWS_REGION` | 區域 | `region` |
+| `ARCADE_NEXT_PUSH_ROLE` | 預備環境推映像角色的 ARN；沒設時 `main` 上的四個 job 都略過 | `ecr_push_role_arns["arcade-next"]` |
+| `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN；沒設時部署與 L6 略過 | `deploy_role_arns["arcade-next"]` |
+| `ARCADE_NEXT_REPOSITORY` | 預備環境的倉庫，`<登錄位址>/<名稱>`、不帶標籤；只填名稱時 `push-image.sh` 推之前就擋下 | `ecr_repositories["arcade-next"]` |
+| `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項；沒設時 `deploy-prod` 在換身分那步失敗，不打 tag | 同上三個 output 的 `["arcade"]` |
+| `DEPLOY_BUCKET` | 部署包儲存桶 | `deploy_bucket` |
+| `DEPLOY_HOST_ID` | 共用主機的執行個體 ID | `host_instance_id` |
+| `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔（部署後逐一 GET，2xx、3xx 算健康） | 不是 output，擁有者自己填 |
 
 ### 換身分（D-2026-12-08-B-01）
 

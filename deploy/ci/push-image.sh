@@ -18,6 +18,8 @@ extra=("$@")
 [[ -f "$tar" ]] || die "找不到映像壓縮檔：$tar"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "commit 要是 40 碼十六進位：$sha"
 [[ "$repo" =~ ^[a-z0-9][a-z0-9._/-]*$ ]] || die "倉庫要是不帶標籤與摘要的名稱（repo 變數）：「$repo」"
+# 第一段要是登錄位址（含「.」或「:」的主機名稱）：只填倉庫名稱時 docker 會當成 Docker Hub 的映像去推。
+[[ "$repo" == */* && "${repo%%/*}" =~ [.:] ]] || die "倉庫要寫成 <登錄位址>/<名稱>（aws-infra 的 ecr_repositories 給的完整網址）：「$repo」"
 for t in "${extra[@]}"; do [[ "$t" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "額外標籤只收 vX.Y.Z：$t"; done
 tag=sha-${sha:0:7}
 err=$(mktemp) || die "建不了暫存檔"

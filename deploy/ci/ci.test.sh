@@ -13,6 +13,7 @@ cat >"$tmp/bin/aws" <<'EOF'
 state=$FAKE_DIR/polls
 case "$*" in
   *send-command*)
+    printf '%s\n' "$@" >"$FAKE_DIR/send-args" # 一行一個參數，測試拿來查文件名與有沒有帶參數
     [[ "${FAKE_SEND:-ok}" == ok ]] || { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
     echo "0b5c4d2e-1111-2222-3333-444455556666" ;;
   *"--query Status"*)
@@ -121,6 +122,18 @@ o="$tmp/out"
 FAKE_OUTPUT=$'pulled\nMemAvailable:   512000 kB' FAKE_STATUSES="NotYet InProgress Success" \
   expect "TenantDeploy：還沒登記、進行中、成功" 0 "MemAvailable" -- "$td" arcade-next i-0abc "$o"
 grep -q "MemAvailable:   512000 kB" "$o" || { echo "未通過  TenantDeploy 成功時主機端輸出要寫進檔案"; fail=1; }
+# 每個專案一份寫死專案的文件 TenantDeploy-<專案>（aws-infra 照 #41 資安 S1）：文件名對、不帶 --parameters。
+sent() { # 用法：sent <應有的文件名>；檢查上一次 send-command 的參數
+  local doc
+  doc=$(grep -A1 -x -- --document-name "$tmp/send-args" 2>/dev/null | tail -n 1)
+  if [[ "$doc" != "$1" ]]; then echo "未通過  送出的文件名是「$doc」，要「$1」"; fail=1; return; fi
+  if grep -qx -- --parameters "$tmp/send-args"; then echo "未通過  $1 已寫死專案，不能再帶 --parameters"; fail=1; return; fi
+  echo "通過    TenantDeploy：送出 $1、不帶參數"
+}
+sent TenantDeploy-arcade-next
+FAKE_OUTPUT=$'MemAvailable:   512000 kB' FAKE_STATUSES="Success" \
+  expect "TenantDeploy：正式專案成功" 0 "TenantDeploy-arcade 成功" -- "$td" arcade i-0abc "$o"
+sent TenantDeploy-arcade
 FAKE_OUTPUT="boom" FAKE_STATUSES="InProgress Failed" \
   expect "TenantDeploy：主機端失敗" 1 "結束狀態：Failed" -- "$td" arcade-next i-0abc "$o"
 FAKE_OUTPUT="" FAKE_STATUSES="TimedOut" \
@@ -132,7 +145,7 @@ FAKE_OUTPUT="" FAKE_STATUSES="NotYet" DEPLOY_WAIT_SECONDS=0 \
 FAKE_OUTPUT="" FAKE_STATUSES="Denied" \
   expect "TenantDeploy：查狀態沒權限立刻停" 1 "AccessDenied" -- "$td" arcade-next i-0abc "$o"
 FAKE_SEND=denied FAKE_STATUSES="Success" \
-  expect "TenantDeploy：送出失敗" 1 "送出 TenantDeploy 失敗" -- "$td" arcade-next i-0abc "$o"
+  expect "TenantDeploy：送出失敗" 1 "送出 TenantDeploy-arcade-next 失敗" -- "$td" arcade-next i-0abc "$o"
 FAKE_STATUSES="Success" expect "TenantDeploy：專案名稱不合法" 1 "專案名稱" -- "$td" 'Arcade;rm' i-0abc "$o"
 FAKE_STATUSES="Success" expect "TenantDeploy：沒有主機 ID" 1 "DEPLOY_HOST_ID" -- "$td" arcade-next "" "$o"
 
@@ -197,6 +210,9 @@ expect "推映像：vX.Y.Z 已指向別的映像，不覆寫" 1 "v1.2.3 已指�
 expect "推映像：額外標籤不是 vX.Y.Z" 1 "只收 vX.Y.Z" -- "$pi" "$tmp/img-ok.tar.gz" "$repo" "$sha" latest
 expect "推映像：commit 不是 40 碼" 1 "40 碼" -- "$pi" "$tmp/img-ok.tar.gz" "$repo" abc1234
 expect "推映像：倉庫帶了標籤" 1 "不帶標籤" -- "$pi" "$tmp/img-ok.tar.gz" "$repo:latest" "$sha"
+# repo 變數若只填倉庫名稱（沒有登錄位址），docker 會把它當成 Docker Hub 的映像去推：在推之前就擋下。
+fresh; expect "推映像：倉庫只有名稱、沒有登錄位址" 1 "登錄位址" -- "$pi" "$tmp/img-ok.tar.gz" arcade-next "$sha"
+fresh; expect "推映像：第一段不是主機名稱" 1 "登錄位址" -- "$pi" "$tmp/img-ok.tar.gz" library/arcade-next "$sha"
 
 oc="$here/oidc-claims.sh"
 b64url() { base64 | tr -d '\n=' | tr '/+' '_-'; }

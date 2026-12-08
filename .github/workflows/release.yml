@@ -1,7 +1,7 @@
 # 上架（憲法第 6 條後半）：release/manifest.json 的變更合併進 main 後觸發；正式部署綁 prod 環境，
 # 由擁有者試玩後按「核准部署」（環境的必要審核者，代理不得核准）；部署成功才打 v* tag。
 # arcade 角色的信任條件綁 release.yml@refs/heads/main、sub 為 environment:prod、ref 為 refs/heads/main（docs/handoff/02）；
-#   改檔名、拆檔或改環境名稱都要先改 aws-infra。要用 arcade 角色的步驟（推映像、上傳部署包、TenantDeploy）都在 deploy-prod
+#   改檔名、拆檔或改環境名稱都要先改 aws-infra。要用 arcade 角色的步驟（推映像、上傳部署包、TenantDeploy-arcade）都在 deploy-prod
 #   這一個 job：拆成第二個掛 prod 的 job 會再等一次核准，拆成可重用 workflow 會讓 job_workflow_ref 變成被呼叫的檔。
 #   不用角色的建映像與 L6 放在不拿 id-token、不掛環境的 job（build-prod 在等核准時就先建好；l6-prod 在部署後）。
 # 觸發只能有 push：不得加 workflow_call、workflow_dispatch、pull_request_target、workflow_run（02「release.yml」）。
@@ -136,7 +136,7 @@ jobs:
         env:
           BUCKET: ${{ vars.DEPLOY_BUCKET }}
         run: aws s3 cp --only-show-errors "$RUNNER_TEMP/bundle/bundle.tar.gz" "s3://$BUCKET/$PROD_PROJECT/bundle.tar.gz"
-      - name: 執行 TenantDeploy 並等結果
+      - name: 執行 TenantDeploy-arcade 並等結果
         id: deploy
         env:
           HOST: ${{ vars.DEPLOY_HOST_ID }}

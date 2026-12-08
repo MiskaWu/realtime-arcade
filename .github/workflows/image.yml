@@ -4,7 +4,7 @@
 # main 的推送（docs/handoff/02「image.yml」）：
 #   build-next  arm64 機器上原生建映像、存成產物（不拿 id-token：跑第三方套件的建置不和權杖同一個 job）
 #   push-next   扮演推映像角色，推到 arcade-next 的倉庫，輸出標籤與摘要
-#   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy、等結果；其他租戶健康與主機可用記憶體（E7）
+#   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy-arcade-next、等結果；其他租戶健康與主機可用記憶體（E7）
 #   l6-next     對預備環境跑 L6（E3；不拿 id-token）
 # arcade-next 角色的信任條件綁這個檔：sub 為 ref:refs/heads/main、job_workflow_ref 為 image.yml@refs/heads/main（docs/handoff/02「專案部署角色」）。
 #   所以推映像與部署的 job 都要在這個檔裡，不能拆成可重用 workflow，也不掛 environment（掛了 sub 會變成 environment:…，扮演不了 arcade-next）；
@@ -54,7 +54,7 @@ on:
       - scripts/conformance-pending.tsv
       - .github/workflows/image.yml
 
-# PR 上新的推送取消舊的；main 上不取消進行中的部署（docs/handoff/02；TenantDeploy 會在主機上繼續跑，只是沒人等結果）。
+# PR 上新的推送取消舊的；main 上不取消進行中的部署（docs/handoff/02；部署文件會在主機上繼續跑，只是沒人等結果）。
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -135,7 +135,7 @@ jobs:
         with: { persist-credentials: false }
       - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
         run: deploy/bundle/check.test.sh
-      - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、TenantDeploy 的等待、部署後檢查）
+      - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、部署文件的名稱與等待、部署後檢查）
         run: deploy/ci/ci.test.sh
       - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
         env:
@@ -221,7 +221,7 @@ jobs:
           deploy/ci/push-image.sh "$RUNNER_TEMP/image/image.tar.gz" "$REPOSITORY" "$SHA" >>"$GITHUB_OUTPUT"
 
   deploy-next:
-    # 上傳部署包、執行 TenantDeploy、等結果；接著檢查其他租戶健康與主機可用記憶體（E7）。
+    # 上傳部署包、執行 TenantDeploy-arcade-next（專案寫死在文件裡）、等結果；接著檢查其他租戶健康與主機可用記憶體（E7）。
     needs: push-next
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ROLE != ''
     runs-on: ubuntu-24.04
@@ -261,7 +261,7 @@ jobs:
         env:
           BUCKET: ${{ vars.DEPLOY_BUCKET }}
         run: aws s3 cp --only-show-errors "$RUNNER_TEMP/bundle/bundle.tar.gz" "s3://$BUCKET/$NEXT_PROJECT/bundle.tar.gz"
-      - name: 執行 TenantDeploy 並等結果
+      - name: 執行 TenantDeploy-arcade-next 並等結果
         id: deploy
         env:
           HOST: ${{ vars.DEPLOY_HOST_ID }}

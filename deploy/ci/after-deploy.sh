@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 部署後檢查（驗收 E7）：其他租戶健康、主機可用記憶體高於安全線。結果印成 Markdown 表（workflow 接到摘要），任一項不過就失敗。
-# 用法：after-deploy.sh <TenantDeploy 的主機端輸出檔> <安全線 MB> "<其他租戶的網址，以空白分隔>"
-# 主機可用記憶體從 TenantDeploy 的輸出讀「MemAvailable: <數字> kB」（/proc/meminfo 的格式）：部署角色只能執行 TenantDeploy，
-# 沒有別的管道讀主機狀態。輸出沒有這一行就算未通過——這是假設，待對照平台說明（deploy/README.md）。
+# 用法：after-deploy.sh <部署文件 TenantDeploy-<專案> 的主機端輸出檔> <安全線 MB> "<其他租戶的網址，以空白分隔>"
+# 主機可用記憶體從部署文件的輸出讀「MemAvailable: <數字> kB」（/proc/meminfo 的格式）：部署角色只能執行自己專案的部署文件，
+# 沒有別的管道讀主機狀態。文件在部署後印這一行（deploy/README.md「部署文件」）；輸出沒有這一行就算未通過。
 # 其他租戶：每個網址 GET 一次（不跟隨轉址），回 2xx 或 3xx 算健康。
 set -uo pipefail
 
@@ -20,7 +20,7 @@ echo "|---|---|---|"
 kb=
 [[ -f "$out" ]] && kb=$(awk '$1 == "MemAvailable:" && $2 ~ /^[0-9]+$/ { print $2; exit }' "$out")
 if [[ -z "$kb" ]]; then
-  echo "| 主機可用記憶體 | 未通過 | TenantDeploy 的輸出沒有 MemAvailable，無法確認 |"
+  echo "| 主機可用記憶體 | 未通過 | 部署文件的輸出沒有 MemAvailable，無法確認 |"
   fail=1
 elif ((kb / 1024 < floor)); then
   echo "| 主機可用記憶體 | 未通過 | $((kb / 1024)) MB，低於安全線 $floor MB |"
