@@ -22,6 +22,74 @@ export async function joinGame(page: Page, name: string): Promise<void> {
   });
 }
 
+/** 鉤子 predictions() 的一筆（netcode §12）。 */
+export interface PredictionView {
+  clientSeq: number;
+  bet: number;
+  status: string;
+  bulletId: number;
+  reason: number;
+}
+
+/** 同一個 JS 工作內讀出的鉤子狀態：欄位之間可以互相比較。籌碼欄位都是自己座位的。 */
+export interface Sample {
+  tick: number;
+  desync: number;
+  /** 權威籌碼（鏡像的 seats[seat].chips）。 */
+  chips: number;
+  /** 累計派彩。命中派彩隨時會讓 chips 往上跳；chips − paidOut 只隨開火與到期退還變動。 */
+  paidOut: number;
+  /** 顯示用籌碼 = 權威籌碼 − 未確認押注（netcode §6）。 */
+  displayChips: number;
+  predictions: PredictionView[];
+}
+
+/** 在取樣之間送出的一發；unchecked 走 fireUnchecked（跳過本地預檢）。 */
+export interface Shot {
+  angle: number;
+  bet: number;
+  unchecked?: boolean;
+}
+
+/**
+ * 在同一個 JS 工作內：取樣、依序開火、再取樣（lessons L-040）。
+ * 兩次 page.evaluate 之間瀏覽器會處理新到的 Frame，命中派彩與到期退還隨時會改籌碼；
+ * 要互相比較的值一律取自同一次呼叫，不拿兩次 evaluate 讀到的值比較。shots 為空就是單純取樣。
+ */
+export async function sampleAround(
+  page: Page,
+  shots: readonly Shot[] = [],
+): Promise<{ before: Sample; seqs: number[]; after: Sample }> {
+  return page.evaluate((list) => {
+    const h = window.__MR_TEST__;
+    if (h === undefined) throw new Error('沒有測試鉤子');
+    const read = (): Sample => {
+      const seat = h.seat();
+      const state = h.publicState() as { seats: { chips: number; paidOut: number }[] };
+      const me = state.seats[seat];
+      if (me === undefined) throw new Error(`publicState 沒有座位 ${String(seat)}`);
+      return {
+        tick: h.tick(),
+        desync: h.desyncCount(),
+        chips: me.chips,
+        paidOut: me.paidOut,
+        displayChips: h.displayChips(),
+        predictions: h.predictions(),
+      };
+    };
+    const before = read();
+    const seqs = list.map((s) =>
+      s.unchecked === true ? h.fireUnchecked(s.angle, s.bet) : h.fire(s.angle, s.bet),
+    );
+    return { before, seqs, after: read() };
+  }, shots);
+}
+
+/** 同一瞬間讀出可以互相比較的值（見 sampleAround）。 */
+export async function sample(page: Page): Promise<Sample> {
+  return (await sampleAround(page)).after;
+}
+
 export async function waitPhase(page: Page, phase: number, timeout = 20_000): Promise<void> {
   await page.waitForFunction((p) => (window.__MR_TEST__?.phase() ?? 0) >= p, phase, { timeout });
 }

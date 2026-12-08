@@ -409,4 +409,15 @@ flowchart LR
 - 強制手段：`scripts/check-sim-tests.test.sh`；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
 - 狀態：部分強制。缺口：其他會讀 `GAME` 的腳本測試，仍靠各呼叫點自己 `env -u GAME`，CI 不帶 `GAME` 所以漏了不會紅。後續：把清 `GAME` 收進 `run-script-tests.sh` 集中做（這輪不做）。
 
+### L-040　L4 測試隱含的時序沒寫進程式，成敗看機器快慢
+
+- 日期：2026-12-08　發現於：L4（main 的 CI，run 47993009567、47970792030）；本機跑 L4 時另外發現連發被本地預檢擋下
+- 症狀：一、`fire-predict.spec.ts` 的最後一個斷言時好時壞：顯示籌碼 995、權威籌碼 990，去同步次數 0。二、同一支測試在本機（近乎零延遲）必紅：連發的第一發回 −1（本地預檢 `RATE_LIMITED`）。
+- 根因：測試裡有「這兩件事同時」「這兩件事相隔夠久」的假設，卻沒有在程式裡建立那個時序，交給排程與機器快慢決定。一、先用一次 `page.evaluate` 讀權威籌碼，再用另一次讀顯示籌碼。顯示籌碼 = 權威籌碼 − 未確認押注（netcode §6），同一瞬間不可能比權威多；多出的 5 只能是兩次讀之間瀏覽器處理了新的 Frame，把籌碼記進權威。本機照同樣的打法探測三局，有一局押 5 的第一發（朝正上方）8 秒都沒打中，在 fire_tick + 160 到期退還，籌碼正是 990→995。推論：CI 的機器慢，最後兩次讀落在第一發後 8 秒前後（依 CI 紀錄的時間戳，開局到印出失敗不到 8 秒；本機整支測試含配對只要 10 秒），所以兩次失敗的數字都一樣；沒有下載 CI 的 trace 確認。每次 evaluate 是獨立的 JS 工作，中間到的 WebSocket 訊息都會被處理。`reject-rollback.spec.ts` 的「開火前籌碼 − 2」同類：被接受的那發只要在讀之前打中就會紅；`reconnect.spec.ts` 先讀序號清單、再另一次開火，為了排除新序號而加的 `filter`，在序號被重用（L-003 那一類）時正好把證據濾掉。二、連發迴圈「先開火再等 260 ms」，第一發與前一發之間只隔了等綁定的時間；CI 慢，這段超過本地開火間隔 225 ms，本機快就不到。
+- 為什麼沒有更早被抓到：一、新 Frame 落在兩次 evaluate 之間要碰巧；測試鉤子只有一個個獨立的讀取成員，沒有「一次讀齊」的寫法可循，每個測試各自拼。二、L4 只在 CI 跑，CI 的機器剛好夠慢。
+- 修正：`games/memory-rush/web/e2e/helpers.ts` 加 `sampleAround()`（同一個 JS 工作內取樣、開火、再取樣）與 `sample()`。fire-predict 在同一份取樣裡比顯示籌碼與權威籌碼，連發改成每發之前先等；reject-rollback 等兩發都有結果才取樣，顯示籌碼比同一瞬間的權威籌碼，權威的扣款改比不受派彩影響的 `chips − paidOut`；reconnect 與開火同一瞬間讀之前的序號，拿掉 `filter`。
+- 強制手段：`games/memory-rush/web/eslint.config.js` 的 `no-restricted-syntax`：`e2e/**/*.spec.ts` 不得直接呼叫鉤子的 `displayChips()`、`publicState()`，要經取樣函式（實作前失敗：main 上的 fire-predict 被擋 4 處、reject-rollback 2 處）。
+- 狀態：部分強制（lint 只擋直接讀籌碼與鏡像狀態；拿兩份不同時刻的取樣比較會變的欄位、其他隨 Frame 變動的鉤子值、動作之間的間隔，仍靠審查）
+- 相關：netcode §6、§12；L-003
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
