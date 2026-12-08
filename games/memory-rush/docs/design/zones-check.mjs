@@ -2,7 +2,7 @@
 // 用法：
 //   node games/memory-rush/docs/design/zones-check.mjs                 正組全部要過，三個對照組各自要被抓到
 //   node games/memory-rush/docs/design/zones-check.mjs --control=<名稱>  只跑一個對照組（預期結束碼 1）
-// 依據：docs/decisions/2026-12-08-ux-001.md（四角分區）、layout-and-states.md §2。
+// 依據：docs/decisions/2026-12-08-UX-01.md（四角分區）、layout-and-states.md §2。
 // 分區尺寸、字級、間距、禁區半徑一律讀 theme-proposal.md 的 JSON（單一來源），本檔不重寫數字。
 // 實作時由 FA 線把同一份分區表放進 games/memory-rush/web/src/ui/，L4 的重疊檢查讀同一份；本檔只證明規則本身在
 // 各尺寸、各座位、有無瀏海安全區下都不重疊，而且檢查真的咬得到錯誤的版面。
@@ -26,7 +26,7 @@ const FIELD = { w: 1600, h: 900 };
 // 砲台中心（邏輯 px，已換成「自己在下方」的顯示座標），照 game-rules §4 的座位表。
 const TURRET_X = { left: 400, right: 1200 };
 const TURRET_Y = { bottom: 870, top: 30 };
-const KEEP_OUT = Z.turretKeepOut; // 砲管 24×72、錨點 0.85，從中心往外約 61；加 3 的餘裕（裁決 UX-001 條件 2）
+const KEEP_OUT = Z.turretKeepOut; // 砲管 24×72、錨點 0.85，從中心往外約 61；加 3 的餘裕（裁決 UX-01 條件 2）
 const GAP = Z.gap; // 元件之間、元件與視窗邊的最小間距（space.2）
 
 const sizesOf = (t) => {

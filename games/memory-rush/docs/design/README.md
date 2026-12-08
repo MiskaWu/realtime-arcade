@@ -22,7 +22,7 @@
 | [selftest.sh](selftest.sh) | 兩支檢查的自我測試：`bash games/memory-rush/docs/design/selftest.sh`。在複本上跑 11 個情況（含空白與符號連結的路徑、對照組失效、檢查 0 組、判斷不了是否直接執行、底板改回半透明），確認檢查不會假綠 |
 | [drafts/](drafts/)、[screens/](screens/) | 稿的原始檔與截圖 |
 
-平台共用的連線面板、聲明元件、對話框見 [platform/web/ui-kit/design](../../../../platform/web/ui-kit/design/README.md)。相關裁決：[D-2026-12-08-ux-001](../../../../docs/decisions/2026-12-08-ux-001.md)。
+平台共用的連線面板、聲明元件、對話框見 [platform/web/ui-kit/design](../../../../platform/web/ui-kit/design/README.md)。相關裁決：[D-2026-12-08-UX-01](../../../../docs/decisions/2026-12-08-UX-01.md)。
 
 ## 待辦
 

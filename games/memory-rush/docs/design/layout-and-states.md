@@ -1,7 +1,7 @@
 # 搶記憶體：版面與狀態稿
 
 狀態：**稿**（UX 線，2026-12-08）。可點的稿在 Artifact 頁（連結見 [README](README.md)）；本檔是給 FA 線與審查者的文字規格，兩者不一致時以本檔為準並回報 UX 線。
-版面方向依裁決 [D-2026-12-08-ux-001](../../../../docs/decisions/2026-12-08-ux-001.md)（四角分區）。共用元件（連線膠囊與面板、聲明、降級提示條、對話框）的外觀與文案見
+版面方向依裁決 [D-2026-12-08-UX-01](../../../../docs/decisions/2026-12-08-UX-01.md)（四角分區）。共用元件（連線膠囊與面板、聲明、降級提示條、對話框）的外觀與文案見
 [platform/web/ui-kit/design/screens-and-states.md](../../../../platform/web/ui-kit/design/screens-and-states.md)，本檔只寫它們在這款遊戲放在哪裡、什麼時候出現。
 顏色與字級引用 [theme-proposal.md](theme-proposal.md) 與平台的 [tokens-proposal.md](../../../../platform/web/ui-kit/design/tokens-proposal.md)。
 
@@ -198,7 +198,7 @@ L4 的重疊檢查（U2、C7）取 `disclaimer`、`hud-*`、`plate-*`、`keepout
 
 ## 7. 交給 FA 線的事
 
-1. 依 [D-2026-12-08-ux-001](../../../../docs/decisions/2026-12-08-ux-001.md) 先改 `art-direction.md` §3（HUD 字級改 CSS px）、§4（分區表與名牌規則，取代現在的版面圖）、§8（安全區、從面板上拖曳不算瞄準）。
+1. 依 [D-2026-12-08-UX-01](../../../../docs/decisions/2026-12-08-UX-01.md) 先改 `art-direction.md` §3（HUD 字級改 CSS px）、§4（分區表與名牌規則，取代現在的版面圖）、§8（安全區、從面板上拖曳不算瞄準）。
 2. 分區表進 `web/src/ui/`，L4 重疊與字級檢查讀同一份。
 3. 網路狀態照 §5.3：「不穩」照常操作，「重連中」「斷線」停用。**待決**：進入「不穩」的數值門檻要寫進 netcode §9 新版，並保證 B9 的中等網路條件下不會進入「不穩」；斷線之後的手動與「恢復上網」重連也要寫進 netcode §9。
 4. 派彩浮字的生成位置避開提示條分區（審查時在手機上看到 +10 被提示條蓋住）。

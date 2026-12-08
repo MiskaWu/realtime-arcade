@@ -79,7 +79,7 @@
 | 項目 | 定稿 | 本提案 | 理由 |
 |---|---|---|---|
 | 命名空間 | 最上層 `color`、`font`、`motion` | 全部移到 `game.*` | 平台提案 §4：共用元件只吃平台鍵 |
-| 字級 | 以邏輯場地計的一組 | HUD 三組 CSS px＋畫布派彩一個 | U4；裁決 UX-001 條件 1 |
+| 字級 | 以邏輯場地計的一組 | HUD 三組 CSS px＋畫布派彩一個 | U4；裁決 UX-01 條件 1 |
 | 新增色 | — | `hudBorder`、`self`、`newsOutline`、`bet.*`、`reconnectScrim` | 押注按鈕四態、新聞列、重連遮罩 |
 | 新增動態 | — | `inventoryBump`、`refurbBlink` | 庫存跳動；翻新貨 0.6 秒閃爍原本只寫在 art-direction |
 | 分區尺寸 | — | `zone.*` | 分區表的數字 |
