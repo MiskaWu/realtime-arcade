@@ -26,7 +26,8 @@ git update-ref refs/remotes/origin/main HEAD || fail "副本建立 origin/main �
 GOTOOL=(go tool -modfile=tools/go.mod)
 lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
 
-DUE=2026-13-45 scripts/new-game.sh scaffold-baddue request >/dev/null 2>&1 && fail "DUE=2026-13-45 不是真的日期，new-game 卻放行"
+step_out=$(DUE=2026-13-45 scripts/new-game.sh scaffold-baddue request 2>&1) && fail "DUE=2026-13-45 不是真的日期，new-game 卻放行"
+grep -qF "DUE 要寫成真的有這一天" <<<"$step_out" || fail "DUE 不合法被擋下，但原因不是日期檢查：$(tail -n 5 <<<"$step_out")"
 [[ ! -e games/scaffold-baddue ]] || fail "DUE 不合法時 new-game 不該留下任何東西"
 step_out=$(scripts/new-game.sh scaffold-probe request 2>&1) || fail "make new-game 沒有成功：$(tail -n 8 <<<"$step_out")"
 step_out=$(scripts/gen-golangci.sh --check 2>&1) || fail "產生後 .golangci.yml 與 games/* 不同步：$(tail -n 8 <<<"$step_out")"
