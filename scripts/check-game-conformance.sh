@@ -22,8 +22,8 @@
 #      所以佔位一定看得見：待補清單的警告逐項印出，上架檢查（第 6 項）也擋得住。
 #  10. 逐項檢查（B1、B4；items 登記表，漏寫 have_ 函式或說明一開始就失敗）：企劃書（docs/design-brief.md 存在，沒有 `…` 開頭的
 #      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔（含點目錄）外有內容非空白的檔）、數學複核紀錄
-#      （docs/math-review/ 檔名以數字開頭的 .md，最新一份的第一個「結論：」嚴格是通過，後面只能接句讀、括號或行尾；
-#      不通過、範本原文「通過｜不通過」、「通過不了」、沒填都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
+#      （docs/math-review/ 最新一份的第一行是 `## 數學複核結論：通過`、後面沒有別的 `## ` 標題；
+#      挑檔與完整規則見 have_math_review 上面的說明）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
 #      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
 #      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）；B1 的「規格」還沒檢查（追蹤在 docs/handoff.md 的 F0 表）。
 #  11. 使用 platform 模組（docs/handoff/08 第 3 節）：scripts/platform-modules.tsv 逐列寫模組、遊戲裡的自有實作路徑、
@@ -96,21 +96,47 @@ have_design_artifacts() {
   while IFS= read -r f; do nonblank "$f" && return 0; done < <(find "games/$1/docs/design" -type f ! -name 'README.md' -not -path '*/.*' 2>/dev/null)
   return 1
 }
-# 最新一份（只看檔名以數字開頭的 .md，排序後最後一個；前綴是日期）的第一個「結論」行要嚴格是「通過」：
-# 後面只能接句讀、括號或行尾。「不通過」「通過｜不通過」（範本原文）「通過不了」「待填」與沒填都不算。粗體 **通過** 也收。
+# 數學複核紀錄（裁決 docs/decisions/2026-12-09-Z-07.md；lessons L-036）。不判讀 Markdown。
+# 內容：最新一份要同時符合兩條。
+#   一、第一行去掉檔頭 BOM 與行尾的空白、tab、CR 之後，逐位元組等於「## 數學複核結論：通過」。
+#   二、第一行以外，沒有別的行以「## 」開頭（行首空白不計）。用來擋「把下一輪貼在同一份後面」，不看標題寫什麼字。
+# 挑最新一份：games/<id>/docs/math-review/ 裡數字開頭的 .md，先比檔名的日期，同一天再比 -r<輪次> 的數字（照數值，沒寫算 0）。
+# -r 要小寫、數字後面要緊接「-」或「.」（有多個取第一個符合的）；其他寫法輪次算 0。
+# 下面三種都不算具備：最新的有兩份並列；有數字開頭、但不是 <YYYY-MM-DD>.md 或 <YYYY-MM-DD>-….md 的 .md；
+# 最新一份是符號連結或不是一般檔。
+# 防誠實的疏失（讀到引用的前次結論、把「通過，但…」當通過、多輪寫在一份、挑到舊的一份），不防刻意偽裝：
+# 能寫這個檔的人本來就能寫一行「通過」，真不真由審查看。
 have_math_review() {
-  local f latest="" line
-  for f in games/$1/docs/math-review/[0-9]*.md; do latest=$f; done
-  [[ -n $latest ]] || return 1
-  line=$(grep -m1 -E '結論[:：]' "$latest") || return 1
-  line=${line#*結論}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
-  [[ $line =~ ^通過(。|，|；|,|;|（|\(|$) ]]
+  local LC_ALL=C f base date round latest="" best_date="" best_round=0 tie=0 first line rest
+  local name_re='^([0-9]{4}-[0-9]{2}-[0-9]{2})(-.*)?\.md$' round_re='-r([0-9]+)[-.]'
+  for f in games/$1/docs/math-review/[0-9]*.md; do
+    base=${f##*/}
+    [[ $base =~ $name_re ]] || return 1
+    date=${BASH_REMATCH[1]} round=0
+    [[ $base =~ $round_re ]] && round=$((10#${BASH_REMATCH[1]}))
+    if [[ -z $latest || $date > $best_date ]] || [[ $date == "$best_date" && $round -gt $best_round ]]; then
+      latest=$f best_date=$date best_round=$round tie=0
+    elif [[ $date == "$best_date" && $round -eq $best_round ]]; then
+      tie=1
+    fi
+  done
+  [[ -n $latest && $tie -eq 0 && -f $latest && ! -L $latest ]] || return 1
+  {
+    IFS= read -r first || [[ -n $first ]] || return 1
+    first=${first#$'\xef\xbb\xbf'}
+    while [[ $first == *[$' \t\r'] ]]; do first=${first%?}; done
+    [[ $first == '## 數學複核結論：通過' ]] || return 1
+    while IFS= read -r line || [[ -n $line ]]; do
+      rest=${line#"${line%%[![:space:]]*}"}
+      [[ $rest != '## '* ]] || return 1
+    done
+  } <"$latest"
 }
 missing_text() { # $1 項目、$2 遊戲
   case $1 in
     design-brief) echo "缺企劃書（games/$2/docs/design-brief.md 不存在，或還有以「…」開頭的佔位行，也就是還是範本）" ;;
-    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿）" ;;
-    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：不通過、範本原文、沒填都不算）" ;;
+    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿；README.md、點檔、只有空白的檔、空目錄都不算）" ;;
+    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 最新一份要第一行就是「## 數學複核結論：通過」、後面沒有別的「## 」標題；檔名是 <YYYY-MM-DD>.md 或 <YYYY-MM-DD>-….md，同一天多輪加 -r<輪次>（小寫、數字後面緊接 - 或 .，其他寫法輪次算 0），最新的兩份並列、數字開頭但格式不合、符號連結都不算）" ;;
   esac
 }
 # ---- 使用 platform 模組（第 11 項；docs/handoff/08 第 3 節）----
