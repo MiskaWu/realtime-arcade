@@ -352,7 +352,8 @@ export class Game {
         this.mirror.applyOwnReject(this.seat, r.clientSeq);
         const p = this.predictor.reject(r.clientSeq, r.reason, at);
         if (p !== null) this.view?.fizzle(p.angle);
-        this.hud.shakeBets();
+        // 抖押注鈕是提示「改押注」。太快被退多半是網路抖動，抖了會被看成籌碼不夠（art-direction §6）
+        if (r.reason !== RejectReason.RateLimited) this.hud.shakeBets();
         return;
       }
       case 'pong': {

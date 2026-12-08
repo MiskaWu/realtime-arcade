@@ -38,6 +38,8 @@ test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回�
     status: 'rejected',
     reason: RATE_LIMITED,
   });
+  // 太快被退多半是網路抖動，不是押注的問題：押注鈕不抖（art-direction §6；抖過的話 class 會留著）
+  await expect(page.locator('.bets')).not.toHaveClass(/\bshake\b/);
   // 被拒那發的押注加回：沒有未確認押注，顯示籌碼等於同一瞬間的權威籌碼
   expect(settled.displayChips).toBe(settled.chips);
   // 權威只扣了被接受的那一發。第一發可能已經打中，扣掉派彩再比；
@@ -59,4 +61,14 @@ test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回�
     next,
     { timeout: 2_000 },
   );
+
+  // 對照：押注本身被退（沒有 3 這種押注）就要抖
+  const bad = await page.evaluate((a) => window.__MR_TEST__?.fireUnchecked(a, 3) ?? 0, angle);
+  await page.waitForFunction(
+    (seq) =>
+      window.__MR_TEST__?.predictions().some((p) => p.clientSeq === seq && p.status === 'rejected'),
+    bad,
+    { timeout: 2_000 },
+  );
+  await expect(page.locator('.bets')).toHaveClass(/\bshake\b/);
 });
