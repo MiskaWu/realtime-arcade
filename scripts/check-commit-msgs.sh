@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI：檢查 PR 內每一個 commit。用法：check-commit-msgs.sh <base>
-#   1. 訊息符合 Conventional Commits，fix 帶 Lesson 行（check-commit-msg.sh；憲法第 11 條）。
+#   1. 訊息符合 Conventional Commits，fix 帶 Lesson 行（check-commit-msg.sh；憲法第 11 條）；Lesson 行的編號在教訓清單裡真的有（第 3 點）。
 #   2. 作者與提交者信箱只能是 GitHub 的 noreply（<id>+<帳號>@users.noreply.github.com，機器人帳號的 <id>+<名稱>[bot]@…，或網頁操作的 noreply@github.com）：
 #      repo 是公開的，commit 不得帶個人聯絡資訊（憲法第 15 條）。本機 commit 寫成
 #      git -c user.name=<帳號> -c user.email=<id>+<帳號>@users.noreply.github.com commit …
@@ -13,11 +13,22 @@ shas=$(git rev-list --no-merges "$base..HEAD") || { echo "找不到要檢查的 
 tmp=$(mktemp) || exit 1
 trap 'rm -f "$tmp"' EXIT
 noreply='^([0-9]+\+)?[A-Za-z0-9-]+(\[bot\])?@users\.noreply\.github\.com$|^noreply@github\.com$'
+# 3. 「Lesson: L-xxx」的編號要在 HEAD 的 docs/lessons.md 有「### L-xxx」標題：只查格式時，改號漏改的 L-060 照樣通過（#21）。
+#    CI 的 HEAD 是合併後的樹，所以 PR 新增的教訓與基準上既有的都算。
+lessons=""
+if git cat-file -e HEAD:docs/lessons.md 2>/dev/null; then
+  lessons=$(git show HEAD:docs/lessons.md) || exit 1
+fi
 bad=0 n=0
 while read -r sha; do
   n=$((n + 1))
   git log -1 --format=%B "$sha" >"$tmp" || exit 1
   if ! "$(dirname "$0")/check-commit-msg.sh" "$tmp"; then echo "  ↑ $sha"; bad=1; fi
+  id=$(sed -nE 's/^Lesson: (L-[0-9]{3,})([^0-9].*)?$/\1/p' "$tmp" | head -n 1)
+  if [[ -n $id ]] && ! grep -qE "^### ${id}([^0-9]|$)" <<<"$lessons"; then
+    echo "$sha 的 Lesson 行指向 $id，但 HEAD 的 docs/lessons.md 沒有「### $id」這一條；改指向實際存在的教訓，或在同一個 PR 補上（憲法第 11 條）"
+    bad=1
+  fi
   for who in author committer; do
     fmt=%ae
     [[ $who == committer ]] && fmt=%ce

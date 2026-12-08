@@ -109,6 +109,62 @@ git -C "$repo" -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github
 merge_ref
 expect pass "提交訊息與作者信箱：1 個 commit 通過" "機器人帳號的 noreply（帳號帶 [bot]）" main
 
+lessons() { # 在目前的分支上提交一份 docs/lessons.md，內容是 $1
+  mkdir -p "$repo/docs" || exit 1
+  printf '%s\n' "$1" >"$repo/docs/lessons.md" || exit 1
+  g add docs/lessons.md
+  g commit -q -m 'docs: 教訓清單'
+}
+
+fresh lesson-missing
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓'
+c $'fix(x): 修了東西，教訓編號寫錯\n\nLesson: L-999 不存在的教訓'
+merge_ref
+expect fail "L-999" "Lesson 行指向教訓清單裡沒有的編號（#21 的 L-060 只查格式而漏掉）" main
+
+fresh lesson-no-file
+g switch -q -c pr
+c $'fix(x): 修了東西，repo 裡還沒有教訓清單\n\nLesson: L-001 某條教訓'
+merge_ref
+expect fail "L-001" "HEAD 沒有 docs/lessons.md 時，Lesson 編號一律找不到" main
+
+fresh lesson-text-only
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓\n- 相關：L-002'
+c $'fix(x): 編號只在內文被提到\n\nLesson: L-002 只在內文出現'
+merge_ref
+expect fail "L-002" "編號只出現在別條的內文、不是標題，不算存在" main
+
+fresh lesson-prefix
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-0010　四位數的編號'
+c $'fix(x): 編號是別條的前綴\n\nLesson: L-001 前綴'
+merge_ref
+expect fail "L-001" "L-001 不能因為 L-0010 的標題而算存在" main
+
+fresh lesson-present
+g switch -q -c pr
+lessons $'# 教訓\n\n### L-001　存在的教訓'
+c $'fix(x): 修了東西\n\nLesson: L-001 存在的教訓'
+merge_ref
+expect pass "提交訊息與作者信箱：2 個 commit 通過" "Lesson 行指向教訓清單裡有標題的編號" main
+
+fresh lesson-in-base
+g switch -q -c pr
+g switch -q main
+lessons $'# 教訓\n\n### L-001　基準上就有的教訓'
+g switch -q pr
+c $'fix(x): 教訓在基準上\n\nLesson: L-001 基準上就有'
+merge_ref
+expect pass "提交訊息與作者信箱：1 個 commit 通過" "教訓寫在基準上、PR 只引用它（CI 看的是合併後的樹）" main
+
+fresh lesson-none
+g switch -q -c pr
+c $'fix(x): 沒有新教訓\n\nLesson: none（打錯字，不成一類）'
+merge_ref
+expect pass "提交訊息與作者信箱：1 個 commit 通過" "Lesson: none 不查教訓清單" main
+
 fresh empty
 expect fail "沒有任何非合併的 commit" "基準就是 HEAD，範圍裡一顆 commit 都沒有" HEAD
 
