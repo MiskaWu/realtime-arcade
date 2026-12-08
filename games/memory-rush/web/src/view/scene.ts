@@ -66,8 +66,10 @@ export interface FrameInput {
 export interface ViewHandlers {
   /** 指標移動時的瞄準角度（已夾在合法範圍內）。 */
   onAim(angle: number): void;
-  /** 放開指標：以這個角度開火。 */
-  onFire(angle: number): void;
+  /** 按下指標：以這個角度扣下扳機（art-direction §8：按下就開火、按住連射）。 */
+  onPress(angle: number): void;
+  /** 放開或取消指標：放開扳機。 */
+  onRelease(): void;
 }
 
 export interface ViewOptions {
@@ -139,7 +141,8 @@ export class GameView {
   private traceTick = -1;
   private seat = 0;
   private flip = false;
-  private pressed = false;
+  /** 正在瞄準與連射的那個指標；只認第一個按下的主要按鍵，第二根手指不搶。 */
+  private pointerId: number | null = null;
   private lastW = 0;
   private lastH = 0;
   private baseX = 0;
@@ -221,21 +224,29 @@ export class GameView {
     stage.eventMode = 'static';
     stage.hitArea = app.screen;
     stage.on('pointerdown', (e: FederatedPointerEvent) => {
-      this.pressed = true;
-      this.handlers.onAim(this.aimFromPointer(e));
+      // 只有主要按鍵（滑鼠左鍵、觸控、筆）算開火：右鍵會開選單，放開的事件可能收不到，扳機就卡住了
+      if (e.button !== 0 || this.pointerId !== null) return;
+      this.pointerId = e.pointerId;
+      this.handlers.onPress(this.aimFromPointer(e));
     });
     stage.on('pointermove', (e: FederatedPointerEvent) => {
-      if (this.pressed || e.pointerType === 'mouse') this.handlers.onAim(this.aimFromPointer(e));
+      const mine = e.pointerId === this.pointerId;
+      if (mine || (this.pointerId === null && e.pointerType === 'mouse')) {
+        this.handlers.onAim(this.aimFromPointer(e));
+      }
     });
     const release = (e: FederatedPointerEvent): void => {
-      if (!this.pressed) return;
-      this.pressed = false;
-      this.handlers.onFire(this.aimFromPointer(e));
+      if (e.pointerId !== this.pointerId) return;
+      this.pointerId = null;
+      this.handlers.onAim(this.aimFromPointer(e));
+      this.handlers.onRelease();
     };
     stage.on('pointerup', release);
     stage.on('pointerupoutside', release);
-    stage.on('pointercancel', () => {
-      this.pressed = false;
+    stage.on('pointercancel', (e: FederatedPointerEvent) => {
+      if (e.pointerId !== this.pointerId) return;
+      this.pointerId = null;
+      this.handlers.onRelease();
     });
     this.setSeat(0);
   }
@@ -257,6 +268,11 @@ export class GameView {
     app.ticker.minFPS = 10; // 單幀時間上限 100 ms（frontend §5）
     host.appendChild(app.canvas);
     return new GameView(app, handlers, opts);
+  }
+
+  /** 視窗失焦或切到背景：忘掉按著的指標（放開的事件可能收不到）。扳機由呼叫端一併放開。 */
+  cancelPress(): void {
+    this.pointerId = null;
   }
 
   /** 自己的座位：決定世界是否旋轉 180°。 */

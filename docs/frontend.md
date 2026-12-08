@@ -124,7 +124,7 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 
 - `resolution = min(devicePixelRatio, 2)`；低階裝置（首 3 秒平均 FPS < 45）自動降到 1 並切 `@0.5x` 圖集。
 - 邏輯場地 1600×900 以 letterbox 等比縮放；直式手機顯示「請轉橫向」並暫停輸入，不改版面。
-- 觸控：拖曳瞄準、放開射擊；`touch-action: none`；按鈕最小 44×44 CSS px。
+- 觸控與滑鼠：按下就開火、按住連射、拖曳瞄準、放開就停（[art-direction.md](../games/memory-rush/docs/art-direction.md) §8）；`touch-action: none`；按鈕最小 44×44 CSS px。
 - `visibilitychange` 隱藏時停止渲染但保持 WebSocket；回來時依 §5 跳到現在。
 - 支援 `prefers-reduced-motion`：關閉畫面震動與閃爍（見 [art-direction.md](../games/memory-rush/docs/art-direction.md) §8）。
 

@@ -23,7 +23,8 @@ export class ResultPanel {
     const h = el('h2', '', '本局結算');
     h.id = 'result-title';
     this.body = el('div');
-    const row = el('div', 'row');
+    // 動作列靠右：主要動作「再來一局」在最右，次要的「我要驗牌」在它左邊（art-direction §7、版面與狀態稿 §5.4）
+    const row = el('div', 'row actions');
     const again = el('button', 'primary', '再來一局');
     again.type = 'button';
     again.dataset['testid'] = 'again';
@@ -36,7 +37,7 @@ export class ResultPanel {
     this.verifyBtn.addEventListener('click', () => {
       handlers.onVerify();
     });
-    row.append(again, this.verifyBtn);
+    row.append(this.verifyBtn, again);
     root.append(h, this.body, row);
     root.hidden = true;
     parent.append(root);

@@ -44,6 +44,10 @@ body {
   position: absolute;
   inset: 0;
   touch-action: none;
+  /* 按住連射（art-direction §8）：長按場地不能變成選字或跳出系統選單 */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #stage canvas {
@@ -323,6 +327,11 @@ button.primary {
   align-items: center;
   flex-wrap: wrap;
   margin-top: 12px;
+}
+
+/* 動作列：主要動作在最右，次要動作在它左邊 */
+.panel .row.actions {
+  justify-content: flex-end;
 }
 
 .panel input {

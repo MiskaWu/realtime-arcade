@@ -1,4 +1,4 @@
-// L4：行動版（frontend §10）——橫向可玩、觸控放開即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
+// L4：行動版（frontend §10）——橫向可玩、觸控按下即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
 import { expect, test } from '@playwright/test';
 import { Phase, joinGame, waitPhase } from './helpers';
 
@@ -16,7 +16,7 @@ test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
   await page.locator('[data-bet="2"]').tap();
   await expect(page.locator('[data-bet="2"]')).toHaveAttribute('aria-pressed', 'true');
 
-  // 點在場地中央偏上：放開就開火
+  // 點在場地中央偏上：按下就開火（art-direction §8）
   const vp = page.viewportSize();
   if (vp === null) throw new Error('no viewport');
   await page.touchscreen.tap(vp.width / 2, vp.height / 3);

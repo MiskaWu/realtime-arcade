@@ -88,6 +88,11 @@ export class Predictor {
     return sum;
   }
 
+  /** 本地冷卻到期的時間：在這之前預檢一定回 RATE_LIMITED（扳機用它決定何時再試）。 */
+  readyAt(): number {
+    return this.lastLocalFireAt + FIRE_SPACING_MS;
+  }
+
   /** 本地預檢（netcode §6 第 1 步）；通過回傳 0，否則回傳 RejectReason。 */
   precheck(i: PrecheckInput): number {
     if (!isPlayingPhase(i.phase)) return RejectReason.NotPlaying;
