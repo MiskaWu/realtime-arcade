@@ -51,8 +51,6 @@ override GAMES_server := $(call games_with,server)
 # 能力宣告的守門（追蹤單 #51；lessons L-031、L-035）：宣告要和目錄樹對得上，兩個方向都擋。
 # 守門在每一次 make 解析時都跑，用的就是各層即將走訪的 GAMES_<能力>，不是另外模擬一次 include：
 # 有標誌檔卻沒宣告，該層會被略過；宣告了卻沒有標誌檔，該層對空氣跑。game.mk 怎麼寫（條件式、$(shell)、override）都一樣。
-# 標誌檔：sim=internal/sim botai=internal/botai web=web/package.json py=bots/python/pyproject.toml
-#         golden=testdata/golden/*.replay.pb e2e=web/playwright.config.ts sqlc=sqlc.yaml buf=buf.gen.yaml server=cmd/server/main.go
 override CAPS_ALL        := sim botai web py golden e2e sqlc buf server
 override CAP_MARK_sim    := internal/sim
 override CAP_MARK_botai  := internal/botai
@@ -63,7 +61,9 @@ override CAP_MARK_e2e    := web/playwright.config.ts
 override CAP_MARK_sqlc   := sqlc.yaml
 override CAP_MARK_buf    := buf.gen.yaml
 override CAP_MARK_server := cmd/server/main.go
-override caps_games := $(if $(GAME_SET),$(GAME),$(patsubst games/%/,%,$(sort $(wildcard games/*/))))
+# 「該有哪些遊戲」不能由 game.mk 決定：GAME 只有在命令列或環境變數指定時才信；game.mk 用 :=、override 改 GAME 或 GAME_SET，
+# origin 會變成 file 或 override，這裡就退回全部目錄，和 GAMES 對不上而失敗。
+override caps_games := $(if $(filter command line environment,$(origin GAME)),$(GAME),$(patsubst games/%/,%,$(sort $(wildcard games/*/))))
 override caps_problems := \
   $(if $(filter-out $(caps_games),$(GAMES))$(filter-out $(GAMES),$(caps_games)),GAMES 被 game.mk 改過（現在是「$(GAMES)」，應該是「$(caps_games)」）；) \
   $(foreach g,$(caps_games), \
@@ -73,8 +73,8 @@ override caps_problems := \
       $(if $(filter-out undefined,$(origin CAPS_$(g))),[$(g)] 沒有 games/$(g)/game.mk，但別款的 game.mk 設了 CAPS_$(g)（跨檔設定別款的能力）；)) \
     $(foreach c,$(CAPS_ALL), \
       $(if $(wildcard games/$(g)/$(CAP_MARK_$(c))), \
-        $(if $(filter $(g),$(GAMES_$(c))),,[$(g)] 有 games/$(g)/$(CAP_MARK_$(c))，但 CAPS_$(g) 沒宣告 $(c)；該層會被略過、結束碼卻是 0（games/$(g)/game.mk 補上 $(c)）；), \
-        $(if $(filter $(g),$(GAMES_$(c))),[$(g)] CAPS_$(g) 宣告了 $(c)，但找不到 games/$(g)/$(CAP_MARK_$(c))；該層會對空氣跑；))))
+        $(if $(filter $(g),$(GAMES_$(c))),,[$(g)] 有 games/$(g)/$(CAP_MARK_$(c))，但 CAPS_$(g) 沒宣告 $(c)，該層會被略過、結束碼卻是 0（games/$(g)/game.mk 補上 $(c)）；), \
+        $(if $(filter $(g),$(GAMES_$(c))),[$(g)] CAPS_$(g) 宣告了 $(c)，但找不到 games/$(g)/$(CAP_MARK_$(c))，該層會對空氣跑；))))
 $(if $(strip $(caps_problems)),$(error 能力宣告不一致：$(caps_problems)))
 .PHONY: caps-check
 caps-check: # scripts/check-game-caps.sh 用：解析時守門已經跑過，走到這裡就是一致

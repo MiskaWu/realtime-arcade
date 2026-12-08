@@ -13,13 +13,16 @@ if ! command -v make >/dev/null 2>&1; then
   exit 1
 fi
 [[ -f Makefile ]] || { echo "$root 沒有 Makefile，無法確認能力宣告"; exit 1; }
+dirs=0
+for d in games/*/; do [[ -d $d ]] && dirs=$((dirs + 1)); done
+[[ $dirs -gt 0 ]] || { echo "$root 底下沒有 games/*/，沒有東西可檢查"; exit 1; }
 
 # 外層 make 的旗標、GAME（指定一款會只檢查那一款）、MAKEFILES 都清掉，免得改變 make 讀到的東西。
 out=$(env -u GAME -u MAKEFLAGS -u MAKELEVEL -u MFLAGS -u GNUMAKEFLAGS -u MAKEFILES make -s -f Makefile caps-check 2>&1)
 rc=$?
 if ((rc == 0)); then
-  # 嚴格比對：成功時只能有守門印的那一行
-  if [[ $out =~ ^遊戲能力宣告：[0-9]+\ 款都和目錄樹一致$ ]]; then
+  # 嚴格比對：成功時只能有守門印的那一行，而且款數要等於目錄樹裡的遊戲數（game.mk 不能把「該檢查幾款」改成 0 或更少）
+  if [[ $out == "遊戲能力宣告：${dirs} 款都和目錄樹一致" ]]; then
     echo "$out"
     exit 0
   fi

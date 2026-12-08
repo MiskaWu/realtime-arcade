@@ -76,4 +76,26 @@ expect_out 1 "game.mk 在解析時印東西：輸出不是預期的那一行，�
 d=$(mk m7 "sim web golden"); mkdir -p "$d/games/spec"; printf "CAPS_spec := sim\n" >>"$d/games/g/game.mk"
 expect_out 1 "沒有 game.mk 的遊戲被別款設了 CAPS（跨檔設定）：要失敗並點名" "別款的 game.mk 設了 CAPS_spec" chk "$d"
 
+# #53 第二輪審查：「該有哪些遊戲」不能由 game.mk 決定（GAME_SET、GAME、GAMES 三行讓守門與各層一起變空）。
+d=$(mk n1 "sim web golden"); printf 'GAME_SET := yes\nGAME :=\nGAMES :=\n' >>"$d/games/g/game.mk"
+expect_out 1 "game.mk 末尾加 GAME_SET、GAME、GAMES 三行把清單清空：要失敗，不能印「0 款一致」" "GAMES 被 game.mk 改過" chk "$d"
+expect_out 1 "同一份 game.mk，make -n verify-l1 也要失敗（各層不能安靜變空）" "能力宣告不一致" make -C "$d" -n verify-l1
+expect_out 1 "同一份 game.mk，make -n verify-l2 也要失敗" "能力宣告不一致" make -C "$d" -n verify-l2
+d=$(mk n2 "sim web golden"); mkdir -p "$d/games/h/internal/sim"; printf 'CAPS_h := sim\n' >"$d/games/h/game.mk"
+printf 'GAME_SET := yes\nGAME := g\nGAMES := g\n' >>"$d/games/g/game.mk"
+expect_out 1 "game.mk 把清單改成只剩 g（另一款 h 被略過）：要失敗" "GAMES 被 game.mk 改過" chk "$d"
+d=$(mk n3 "sim web golden"); mkdir -p "$d/games/h/internal/sim"; printf 'CAPS_h := sim\n' >"$d/games/h/game.mk"
+printf 'override GAME := g\noverride GAMES := g\n' >>"$d/games/g/game.mk"
+expect_out 1 "game.mk 用 override 改 GAME 與 GAMES：要失敗" "GAMES 被 game.mk 改過" chk "$d"
+d=$(mk n4 "sim web golden"); mkdir -p "$d/games/h/internal/sim"; printf 'CAPS_h := sim\n' >"$d/games/h/game.mk"
+expect 0 "命令列指定 GAME=g 只查那一款（h 不在範圍），是正當用法：make -n GAME=g caps-check 通過" make -C "$d" -n GAME=g caps-check
+d=$(mk n5 "sim web golden"); printf 'CAPS_g :=\n' >>"$d/games/g/game.mk"
+expect_out 1 "一條問題只印在一行（訊息裡的分號不把它拆成兩行）" "沒宣告 sim，該層會被略過" chk "$d"
+d=$(mk n6 "sim web golden"); rm "$d/Makefile"
+expect_out 1 "沒有 Makefile：要失敗並說明" "沒有 Makefile" chk "$d"
+d=$(mk n7 "sim web golden"); rm -r "$d/games"
+expect_out 1 "沒有任何遊戲目錄：要失敗，不印「0 款一致」" "沒有東西可檢查" chk "$d"
+d=$(mk n8 "sim web golden")
+expect_out 1 "找不到 make：要失敗並說明" "找不到 make" env PATH=/nonexistent CHECK_ROOT="$d" /bin/bash "$here/check-game-caps.sh"
+
 finish check-game-caps.test

@@ -60,6 +60,7 @@ docs/                         全 repo 共用的文件；adr/ 架構決策、dec
 - `platform/` 放 ADR-0003 列出的模組；新遊戲必須使用它們，不得複製。
 - 不得跨遊戲 import；`platform/` 不得依賴任何遊戲（憲法第 13 條）。
 - 新增一款遊戲 = `make new-game`（F0 線建立）產生骨架 + `games/<id>/RULES.md` 規章 + 企劃書 + 設計產物 + 通過 `scripts/check-game-conformance.sh`。
+- 有標誌檔（`internal/sim`、`web/package.json` 等）的遊戲目錄一定要有 `games/<id>/game.mk` 宣告能力（`make new-game` 會產生）：沒宣告或宣告和目錄樹不一致時，任何 `make` 目標（含 `make help`）都會在解析時失敗（lessons L-035）。
 - 只有規格、還沒有程式的遊戲，在 `scripts/conformance-pending.tsv` 登記一列 `spec-stage`：期間只查規章存在、不得上架；一出現程式碼就要刪掉這一列，完整規則生效（[D-2026-12-08-G0-02](docs/decisions/2026-12-08-G0-02.md)）。
 
 ## 設計取向
