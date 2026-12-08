@@ -21,8 +21,9 @@
 #      （new-game 會寫入），沒有就失敗；反過來，規章已經沒有佔位卻還留著那一列也失敗，要刪掉。
 #      所以佔位一定看得見：待補清單的警告逐項印出，上架檢查（第 6 項）也擋得住。
 #  10. 逐項檢查（B1、B4；items 登記表，漏寫 have_ 函式或說明一開始就失敗）：企劃書（docs/design-brief.md 存在，沒有 `…` 開頭的
-#      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔外有非空檔）、數學複核紀錄（docs/math-review/*.md 最新一份
-#      的第一個「結論：」是通過；不通過、沒填都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
+#      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔（含點目錄）外有內容非空白的檔）、數學複核紀錄
+#      （docs/math-review/ 檔名以數字開頭的 .md，最新一份的第一個「結論：」嚴格是通過，後面只能接句讀、括號或行尾；
+#      不通過、範本原文「通過｜不通過」、「通過不了」、沒填都不算）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
 #      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
 #      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）；B1 的「規格」還沒檢查（追蹤在 docs/handoff.md 的 F0 表）。
 #  11. 使用 platform 模組（docs/handoff/08 第 3 節）：scripts/platform-modules.tsv 逐列寫模組、遊戲裡的自有實作路徑、
@@ -77,33 +78,41 @@ resolve() {
     [[ -d $p ]] && return 2
     [[ -f $p ]] || return 1
     dirp=$(cd "$(dirname "$p")" 2>/dev/null && pwd -P) && [[ "$dirp/" == "$rootp"/* ]] || return 5
-    [[ -s $p ]] || return 6
+    nonblank "$p" || return 6
   fi
 }
+
+# 檔案裡至少有一個非空白字元（只有換行的檔不算內容；LC_ALL=C 讓圖檔等二進位也照位元組判斷）
+nonblank() { LC_ALL=C grep -q '[^[:space:]]' "$1"; }
 
 # ---- 逐項檢查（第 10 項）：待補項目名 → 具備與否 ----
 # 新增一項檢查 = 在 items 加名字，並寫 have_<名字>（連字號換底線）與 missing_text 的 case；
 # 漏寫任何一個，腳本一開始就失敗（下面的登記表自檢），不會默默少檢查。
 items=(design-brief design-artifacts math-review)
 have_design_brief() { [[ -f "games/$1/docs/design-brief.md" ]] && ! grep -q '^…' "games/$1/docs/design-brief.md"; }
-have_design_artifacts() { [[ -n $(find "games/$1/docs/design" -type f ! -name 'README.md' ! -name '.*' -size +0c 2>/dev/null | head -n1) ]]; }
-# 最新一份（檔名排序，檔名前綴是日期）的第一個「結論」行要是通過；「不通過」與沒填都不算。粗體 **通過** 也收。
+# 設計稿：docs/design/ 底下、README.md 與點檔（含點目錄裡的檔）以外，至少一個有內容的檔
+have_design_artifacts() {
+  local f
+  while IFS= read -r f; do nonblank "$f" && return 0; done < <(find "games/$1/docs/design" -type f ! -name 'README.md' -not -path '*/.*' 2>/dev/null)
+  return 1
+}
+# 最新一份（只看檔名以數字開頭的 .md，排序後最後一個；前綴是日期）的第一個「結論」行要嚴格是「通過」：
+# 後面只能接句讀、括號或行尾。「不通過」「通過｜不通過」（範本原文）「通過不了」「待填」與沒填都不算。粗體 **通過** 也收。
 have_math_review() {
   local f latest="" line
-  for f in games/$1/docs/math-review/*.md; do latest=$f; done
+  for f in games/$1/docs/math-review/[0-9]*.md; do latest=$f; done
   [[ -n $latest ]] || return 1
   line=$(grep -m1 -E '結論[:：]' "$latest") || return 1
   line=${line#*結論}; line=${line#:}; line=${line#：}; line=${line//\*/}; line=${line//[[:space:]]/}
-  [[ $line == 通過* ]]
+  [[ $line =~ ^通過(。|，|；|,|;|（|\(|$) ]]
 }
 missing_text() { # $1 項目、$2 遊戲
   case $1 in
-    design-brief) echo "缺企劃書（games/$2/docs/design-brief.md 不存在，或還是範本：有「…（」佔位行）" ;;
-    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 以外沒有任何檔；空目錄不算）" ;;
-    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/*.md 沒有含「結論：」行的檔）" ;;
+    design-brief) echo "缺企劃書（games/$2/docs/design-brief.md 不存在，或還有以「…」開頭的佔位行，也就是還是範本）" ;;
+    design-artifacts) echo "缺設計產物（games/$2/docs/design/ 除了 README.md 與點檔以外，沒有任何非空的稿）" ;;
+    math-review) echo "缺數學複核紀錄（games/$2/docs/math-review/ 沒有檔名以數字開頭的 .md，或最新一份的結論不是通過：不通過、範本原文、沒填都不算）" ;;
   esac
 }
-
 # ---- 使用 platform 模組（第 11 項；docs/handoff/08 第 3 節）----
 platform_list=scripts/platform-modules.tsv
 today=${CONFORMANCE_TODAY:-$(TZ=Asia/Taipei date +%F)}
@@ -136,16 +145,19 @@ else
     [[ -z "$module$own" ]] && continue
     [[ -n $module && -n $own && -n $block_after && -n $reason && -z ${extra:-} ]] || { err "$platform_list：$module 四欄要齊全"; continue; }
     valid_ymd "$block_after" || err "$platform_list：$module 的擋下日「$block_after」要寫成真的有這一天的 YYYY-MM-DD"
+    # 鍵是「模組＋自有實作」：同一個模組可以有多列（例如 Go 與前端各一處），但同一個鍵不能出現兩次
+    [[ $'\n'"${seen_keys:-}" == *$'\n'"$module"$'\t'"$own"$'\n'* ]] && err "$platform_list：「$module／$own」重複出現；每個「模組＋自有實作」只能一列"
+    seen_keys+="$module"$'\t'"$own"$'\n'
   done < <(tail -n +2 "$platform_list")
   # 只能收緊：基準上有的列，不得刪掉、不得把擋下日延後，除非這個 PR 新增了裁決紀錄（比照待補清單，不能是更弱的第二套豁免）。
   if git rev-parse --verify -q "$base" >/dev/null && git cat-file -e "$base:$platform_list" 2>/dev/null; then
     new_decision=0
     for f in docs/decisions/*.md; do git cat-file -e "$base:$f" 2>/dev/null || { new_decision=1; break; }; done
-    while IFS=$'\t' read -r bm _ bb _ || [[ -n ${bm:-} ]]; do
+    while IFS=$'\t' read -r bm bown bb _ || [[ -n ${bm:-} ]]; do
       [[ -z $bm ]] && continue
-      cur=$(awk -F'\t' -v m="$bm" '$1 == m { print $3 }' "$platform_list")
-      if [[ -z $cur ]]; then why="刪掉了「$bm」這一列"
-      elif [[ $cur > $bb ]]; then why="把「$bm」的擋下日從 $bb 延後到 $cur"
+      cur=$(awk -F'\t' -v m="$bm" -v o="$bown" '$1 == m && $2 == o { print $3; exit }' "$platform_list") # 用「模組＋自有實作」找同一列
+      if [[ -z $cur ]]; then why="刪掉了「$bm／$bown」這一列（或改掉了它的自有實作路徑）"
+      elif [[ $cur > $bb ]]; then why="把「$bm／$bown」的擋下日從 $bb 延後到 $cur"
       else continue; fi
       ((new_decision)) || err "$platform_list：$why，要附這個 PR 新增的裁決紀錄（docs/decisions/）；不能默默放寬"
     done < <(git show "$base:$platform_list" | tail -n +2)

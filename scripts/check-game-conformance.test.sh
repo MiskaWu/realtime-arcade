@@ -287,15 +287,69 @@ d=$(tsv_base t3); sed -i.bak 's/2026-12-11/2026-12-10/' "$d/scripts/platform-mod
 expect 0 "platform 清單：把擋下日提前（更嚴），不需要裁決" plat "$d" 2026-12-01
 
 # 5) items 登記了項目卻漏寫 have_ 函式，要失敗（不能讓「具備了就得刪列」那一側無聲失效）。
-d=$(item_repo x1); mkdir -p "$d/scripts/lib"; cp "$here/lib/date.sh" "$d/scripts/lib/"
-sed 's/^items=(design-brief design-artifacts math-review)/items=(design-brief design-artifacts math-review bogus-item)/' "$here/check-game-conformance.sh" >"$d/scripts/check-game-conformance.sh"; chmod +x "$d/scripts/check-game-conformance.sh"
-grep -q 'bogus-item' "$d/scripts/check-game-conformance.sh" || { echo "失敗  x1 前提：沒有加到 items"; fail=1; }
 mutant_err() { local out; out=$(env CI=true CHECK_ROOT="$1" "$1/scripts/check-game-conformance.sh" 2>&1) && return 1; grep -qF -- "$2" <<<"$out"; }
-expect 0 "items 漏寫 have_ 函式：失敗並點名" mutant_err "$d" "have_bogus_item"
+mutant_repo() { # $1 名稱 $2 sed 表達式（改 items 那一行）：登記了 bogus-item 的待補列（這樣失敗只可能來自登記表自檢，不是「沒具備又沒登記」）
+  local d
+  d=$(item_repo "$1") || exit 1; mkdir -p "$d/scripts/lib"; cp "$here/lib/date.sh" "$d/scripts/lib/"
+  add_pending_row "$d" bogus-item
+  sed "$2" "$here/check-game-conformance.sh" >"$d/scripts/check-game-conformance.sh"; chmod +x "$d/scripts/check-game-conformance.sh"
+  grep -q 'bogus-item' "$d/scripts/check-game-conformance.sh" || { echo "失敗  $1 前提：沒有加到 items"; fail=1; }
+  echo "$d"
+}
+d=$(mutant_repo x1 's/^items=(design-brief design-artifacts math-review)/items=(design-brief design-artifacts math-review bogus-item)/')
+expect 0 "items 漏寫 have_ 函式（待補列已登記）：自檢失敗並點名" mutant_err "$d" "但沒有 have_bogus_item 函式"
+d=$(mutant_repo x2 's/^items=(design-brief design-artifacts math-review)/items=(design-brief design-artifacts math-review bogus-item); have_bogus_item() { return 1; }/')
+expect 0 "items 漏寫 missing_text 說明（待補列已登記）：自檢失敗並點名" mutant_err "$d" "missing_text 沒有它的說明"
 
 # 建議收下：待補清單與 platform 清單的最後一列沒有換行也要讀得到。
 d=$(item_repo z1); rm "$d/games/demo/docs/design-brief.md"; touch "$d/docs/decisions/2026-12-09-F0-01.md"
 printf 'demo\tdesign-brief\t還沒有\tF0\t2026-12-09' >>"$d/scripts/conformance-pending.tsv" # 缺裁決欄，而且最後沒有換行
 expect 0 "待補清單：最後一列沒換行又缺欄，仍要被讀到並報錯（舊寫法會把它丟掉）" conf_err "$d" "六欄要齊全"
+
+# ---- #36 第二輪審查（b384b95）----
+# 2) 結論要嚴格等於「通過」（後面只能接句讀、括號或行尾）：範本原文「通過｜不通過」與「通過不了」都不算。
+d=$(item_repo v1); mr "$d" 2026-12-09-R-001.md '通過｜不通過'
+expect 0 "複核：結論是範本原文「通過｜不通過」，不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過不了，必須修 2 項'
+expect 0 "複核：「通過不了」不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過；必須修 0 項'
+expect 0 "複核：「通過；必須修 0 項」算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+mr "$d" 2026-12-09-R-001.md '**通過**（附兩項建議）'
+expect 0 "複核：粗體通過加括號說明，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+printf '# 說明\n\n結論：不通過（這不是複核紀錄）\n' >"$d/games/demo/docs/math-review/README.md"
+expect 0 "複核：docs/math-review/ 裡放 README.md，不被當成最新一份" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 3) platform 清單：同一模組可以有多列，用「模組＋自有實作」當鍵；刪掉任何一列、改掉自有實作路徑都要附新裁決。
+two_rows_base() { # $1 名稱：基準上 session 有兩列（internal/token、internal/auth）
+  local d
+  d=$(plat_repo "$1") || exit 1
+  printf 'session\tinternal/auth\t2026-12-11\t驗證也改用 platform/session\n' >>"$d/scripts/platform-modules.tsv"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+  echo "$d"
+}
+d=$(two_rows_base k1); sed -i.bak '/internal\/auth/d' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：同一模組兩列、刪掉第二列沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+touch "$d/docs/decisions/2026-12-09-F0-02.md"
+expect 0 "platform 清單：同一模組兩列、刪掉第二列並附了新裁決，通過" plat "$d" 2026-12-01
+d=$(two_rows_base k2); sed -i.bak 's#internal/auth#internal/other#' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：把自有實作路徑改成別的（等於刪列），沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+d=$(two_rows_base k3); printf 'session\tinternal/auth\t2026-12-11\t重複的鍵\n' >>"$d/scripts/platform-modules.tsv"
+expect 0 "platform 清單：同一個「模組＋自有實作」出現兩列，格式失敗" plat_err "$d" 2026-12-01 "重複"
+
+# 4) 失敗訊息要和現行判斷一致（企劃書：…開頭；設計產物：非空、非點檔；複核：最新一份的結論不是通過）。
+d=$(item_repo w1); rm "$d/games/demo/docs/design-brief.md"
+expect 0 "訊息：企劃書的說明提到「…」開頭的佔位行" conf_err "$d" "以「…」開頭的佔位行"
+d=$(item_repo w2); rm "$d/games/demo/docs/design/layout.md"
+expect 0 "訊息：設計產物的說明提到非空檔與點檔" conf_err "$d" "非空"
+d=$(item_repo w3); mr "$d" 2026-12-09-R-001.md '不通過'
+expect 0 "訊息：數學複核的說明點名「最新一份的結論不是通過」" conf_err "$d" "最新一份的結論不是通過"
+
+# 建議收下：只有空白的檔不算稿或證據；點目錄裡的檔不算稿。
+d=$(item_repo y1); printf '\n\n' >"$d/games/demo/docs/design/layout.md"
+expect 0 "只有換行的稿，不算有稿" conf_err "$d" "缺設計產物"
+d=$(item_repo y2); rm "$d/games/demo/docs/design/layout.md"; mkdir "$d/games/demo/docs/design/.cache"; echo x >"$d/games/demo/docs/design/.cache/a.bin"
+expect 0 "點目錄裡的檔，不算有稿" conf_err "$d" "缺設計產物"
+d=$(ref_fixture y3 games/demo/blank.txt); printf '\n' >"$d/games/demo/blank.txt"
+expect 0 "路徑參照：只有換行的檔，算空檔" conf_err "$d" "是空檔"
 
 finish check-game-conformance

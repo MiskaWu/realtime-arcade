@@ -1,6 +1,5 @@
 game	item	reason	lane	due	decision
 memory-rush	design-brief	沒有企劃書（檢查已有：寫出企劃書後 conformance 會要求刪這一列）	UX（企劃書）、F0（檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
-memory-rush	design-artifacts	沒有 Design 版面與狀態稿（檢查已有：docs/design/ 放進稿後 conformance 會要求刪這一列）	UX（版面稿）、F0（檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	weak-network	沒有四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、FA（門檻與測試）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	ui-check	沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付	F0（tools/uicheck）、FA（接上）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	points-only-notice	純積分聲明只在 README，對外頁面沒有，L4 也沒檢查	UX（聲明元件）、FA（頁面）、F0（L4 檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md

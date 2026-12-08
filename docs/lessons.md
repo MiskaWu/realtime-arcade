@@ -418,7 +418,7 @@ flowchart LR
 - 為什麼沒有更早被抓到：測試只有「指向不存在的路徑要失敗」，沒有「指向存在但不是檔案的路徑」這一案。
 - 修正：路徑參照只收 repo 底下的實檔：目錄、絕對路徑、含 `..`、符號連結（或解析後在 repo 外）、空檔各自失敗並說明原因。#36 的審查另指出，第一版只擋目錄，`/etc/hosts`、`../..`、指出 repo 的符號連結、空的 `.gitkeep` 都能過。
 - 強制手段：`scripts/check-game-conformance.test.sh`（目錄、絕對路徑、`..`、指到 repo 外與 repo 內的符號連結、空檔各一案要失敗並說明原因；改指到目錄裡的實檔才通過）。
-- 狀態：部分強制。缺口：只要是非空的實檔就收，沒有限定是測試或腳本檔名（例如指到 `README.md` 也過）；完整做法是只接受測試檔（`*_test.go`、`*.test.ts`、`*.spec.ts`、`test_*.py`）與 `scripts/` 的腳本，另開追蹤，見 `docs/handoff.md` 的 F0 表。
+- 狀態：部分強制。缺口：只要是有內容（非空白）的實檔就收，沒有限定是測試或腳本檔名（例如指到 `README.md` 也過）；完整做法是只接受測試檔（`*_test.go`、`*.test.ts`、`*.spec.ts`、`test_*.py`）與 `scripts/` 的腳本，另開追蹤，見 `docs/handoff.md` 的 F0 表。
 - 相關：憲法第 14 條；`scripts/check-game-conformance.sh` 第 12 項
 
 ### L-040　L4 測試隱含的時序沒寫進程式，成敗看機器快慢
