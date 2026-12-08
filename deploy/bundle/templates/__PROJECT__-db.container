@@ -1,0 +1,33 @@
+# 專案自己的 PostgreSQL：只在專案的內部網路，不掛 edge.network、不對外。
+# 由 deploy/bundle/build.sh 產生；__PROJECT__ 會換成實際值。版本同 CI 的服務容器（docs/references.md）。
+[Unit]
+Description=realtime-arcade 資料庫（__PROJECT__）
+
+[Container]
+Image=docker.io/library/postgres:18.7
+ContainerName=__PROJECT__-db
+Network=__PROJECT__.network
+NetworkAlias=__PROJECT__-db
+# PostgreSQL 18 起映像的資料目錄在 /var/lib/postgresql 底下的版本子目錄
+Volume=__PROJECT__-db.volume:/var/lib/postgresql
+Environment=POSTGRES_USER=arcade
+Environment=POSTGRES_DB=arcade
+Secret=__PROJECT__-db-password,type=env,target=POSTGRES_PASSWORD
+HealthCmd=pg_isready -U arcade -d arcade
+HealthInterval=5s
+HealthTimeout=4s
+HealthRetries=5
+HealthStartPeriod=20s
+Notify=healthy
+ShmSize=128m
+StopTimeout=60
+
+[Service]
+MemoryMax=384M
+CPUQuota=100%
+TimeoutStartSec=180
+TimeoutStopSec=90
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
