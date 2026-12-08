@@ -31,7 +31,11 @@ grep -qF "DUE 要寫成真的有這一天" <<<"$step_out" || fail "DUE 不合法
 [[ ! -e games/scaffold-baddue ]] || fail "DUE 不合法時 new-game 不該留下任何東西"
 step_out=$(scripts/new-game.sh scaffold-probe request 2>&1) || fail "make new-game 沒有成功：$(tail -n 8 <<<"$step_out")"
 step_out=$(scripts/gen-golangci.sh --check 2>&1) || fail "產生後 .golangci.yml 與 games/* 不同步：$(tail -n 8 <<<"$step_out")"
-mkdir games/Bad_Name && { scripts/gen-golangci.sh --check >/dev/null 2>&1 && fail "目錄名 Bad_Name 不合規則，gen-golangci 卻放行"; rmdir games/Bad_Name; }
+mkdir games/Bad_Name
+bad_out=$(scripts/gen-golangci.sh --check 2>&1) && { rmdir games/Bad_Name; fail "目錄名 Bad_Name 不合規則，gen-golangci 卻放行"; }
+rmdir games/Bad_Name
+# 多一個目錄時 --check 本來就會因規則不同步失敗，所以要比對原因：必須是目錄名檢查擋的。
+grep -qF "目錄名不合規則" <<<"$bad_out" || fail "目錄名 Bad_Name 被擋下，但原因不是目錄名檢查：$(tail -n 4 <<<"$bad_out")"
 step_out=$(GAME=scaffold-probe scripts/check-sim-purity.sh 2>&1) || fail "空遊戲的 sim 純度沒過：$(tail -n 8 <<<"$step_out")"
 conf_out=$(scripts/check-game-conformance.sh 2>&1) || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：$(grep -vE '^::warning|^\[.*\] 規章 [0-9]+ 條' <<<"$conf_out" | tail -n 8)"
 

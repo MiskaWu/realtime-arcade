@@ -54,7 +54,8 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 | `store-leaf-<id>` | `games/<id>/internal/store/**` | 禁止 `games/<id>/internal/room`、`games/<id>/internal/sim` |
 | `no-payment` | 全部 | 禁止 `github.com/stripe/*`（憲法第 12 條）；完整的依賴掃描在 `scripts/check-no-payment.sh` |
 | `no-legacy-ws` | 全部 | 禁止 `github.com/gorilla/websocket`（統一用 coder/websocket） |
-| `platform-no-games` | `platform/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games` 與遊戲協定產生碼 `github.com/MiskaWu/realtime-arcade/gen/go/memoryrush`（憲法第 13 條）。遊戲之間的隔離由 Go 的 `internal/` 規則與下一列保證 |
+| `platform-no-games` | `platform/**` | 禁止 `github.com/MiskaWu/realtime-arcade/games`（憲法第 13 條）。遊戲之間的隔離由 Go 的 `internal/` 規則與 `games-isolation-<id>` 保證 |
+| `platform-no-protocol-<id>` | `platform/**` | 禁止 `github.com/MiskaWu/realtime-arcade/gen/go/<協定套件>/`（斜線前綴）與 `…/gen/go/<協定套件>$`（根套件精確比對）：平台不得依賴遊戲協定產生碼（憲法第 13 條） |
 | `games-isolation-<id>` | `games/<id>/**` 與 `gen/go/<協定套件>/**` 以外的全部 | 禁止 import `github.com/MiskaWu/realtime-arcade/games/<id>`（含根目錄的套件，精確比對 `…/games/<id>$`；加斜線的前綴擋底下的 `shared` 等，`internal/` 擋不到的部分）與 `…/gen/go/<協定套件>`（同樣前綴加精確比對）（憲法第 13 條） |
 
 `scripts/check-sim-purity.sh` 補 depguard 抓不到的：`float32`／`float64` 字樣、`go ` 敘述、`select`、對 map 的 `range`。

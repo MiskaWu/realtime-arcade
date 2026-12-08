@@ -317,7 +317,7 @@ flowchart LR
 - 症狀：把 `games/memory-rush/internal/sim` 換成 `games/*/internal/sim` 之後，sim 底下的每個 import 都被 sim-pure 擋下（16 筆誤報）；反過來，若 deny 規則寫成萬用字元，會變成「永遠不匹配、什麼都沒擋」而沒有任何報錯。
 - 根因：depguard 的 `pkg`、`allow` 是前綴比對，不是 glob（只有 `files` 是 glob）。設定檔讀得懂、`config verify` 也過，行為卻和字面不同。
 - 為什麼沒有更早被抓到：之前只有一款遊戲，規則寫死路徑，沒有人需要通用化。同一次還發現一個更早就有的洞：`**/internal/sim/**/*.go` 這個 glob 至少要一層子目錄，sim 最上層的檔案（例如 `hash.go`）完全沒被 depguard 檢查，引入 `time` 也不會報；沒有任何測試故意放一個違規 import 看它擋不擋。
-- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步（CI 的 l0-static 目前還沒有 `make lint-games` 這一步，協調線在 #23 合併後補；補上之前只有本機 `verify-l0` 看得到漂移）。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
+- 修正：規則範本放 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 產生逐款規則；`--check` 在 L0 比對 `.golangci.yml` 與 `games/*` 是否同步（`lint-go` 依賴 `lint-games`，CI 的 l0-static 跑 `make fmt-check lint-go …`，所以 CI 也會擋漂移）。新增遊戲只要有目錄與重新產生，沒有手寫路徑。
 - 強制手段：`scripts/scaffold.test.sh`（`make test-scaffold`，在暫存副本產生空遊戲，sim 最上層檔案放 `import "time"`，斷言輸出含 `(depguard)` 與 `sim-pure-<id>`；自檢：拿掉範本的最上層 glob 後同一違規不再被擋，也就是舊寫法下這條測試會紅）；`scripts/gen-golangci.sh`（`--check` 由 `make lint-games` 在 `make verify-l0` 執行，新遊戲沒重產就失敗）。
 - 狀態：已強制
 - 相關：`scripts/templates/golangci-game.yml.tmpl`、docs/static-analysis.md §2
@@ -398,5 +398,15 @@ flowchart LR
 - 強制手段：`scripts/scaffold.test.sh`（斷言產生的 game-rules.md 指出來源是 sim/rules/rules.go 且不把 RULES.md 列為定義來源、RULES.md 第 3 條至少四列、待補清單有十列、只剩 math-report 與 settle-once 時規章檢查通過但放進 release/manifest.json 會被擋），由 `make test-scripts` 執行。
 - 狀態：已強制
 - 相關：憲法第 3、5 條；裁決 D-2026-12-08-F0-01 的「盤點補記」
+
+### L-033　從 make 呼叫的腳本測試，會繼承 Makefile export 的 GAME
+
+- 日期：2026-12-08　發現於：#23 第五輪架構複審（M3）
+- 症狀：`make test-scripts GAME=memory-rush`（AGENTS.md 的預設寫法）時，`check-sim-tests.test.sh` 的「非預設遊戲 zed 放 float64 要被擋」失敗：外層 `GAME` 被 Makefile export 後滲進內層的純度檢查，只走訪 memory-rush，zed 的違規看不到；不帶 `GAME` 時全綠，所以本機與 CI 都沒發現。
+- 根因：`Makefile` 對 `GAME` 做了 `export`，從 make 啟動的每支測試腳本都繼承它；測試裡呼叫「會讀 GAME」的腳本時沒有清掉。`makefile-layers.test.sh` 早就用 `env -u GAME` 處理，但這個寫法沒有變成每支測試共通的做法。
+- 為什麼沒有更早被抓到：CI 與日常驗證都不帶 `GAME`，沒有任何一格在外層設 `GAME` 跑 `make test-scripts`。
+- 修正：測試裡的 `purity()` 改成 `env -u GAME …`，要測 `GAME` 的案例自己明確帶；新增「外層 `GAME=memory-rush` 時 zed 的違規仍要被抓到」一案（舊的 `purity()` 下為紅）。
+- 強制手段：`scripts/check-sim-tests.test.sh`；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
+- 狀態：已強制（其餘測試腳本若呼叫會讀 `GAME` 的腳本，同樣要 `env -u GAME`）
 
 <!-- 新條目加在這裡，編號遞增，不重用 -->

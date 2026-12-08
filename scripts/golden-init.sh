@@ -13,7 +13,11 @@ have=""
 compgen -G "$dir/*.replay.pb" >/dev/null && have="工作樹"
 [[ -z $have && -n $(git ls-files -- ":(glob)$dir/*.replay.pb") ]] && have="git 已追蹤"
 base=refs/remotes/origin/main
-[[ -z $have ]] && git rev-parse --verify -q "$base" >/dev/null && git ls-tree -r --name-only "$base" -- "$dir" | grep -q '\.replay\.pb$' && have="基準 origin/main"
+# ls-tree 的輸出先存進變數再比對：管線接 grep -q 時，grep 提早離開會讓上游吃 SIGPIPE，pipefail 下整條失敗，被當成「沒有」而放行。
+if [[ -z $have ]] && git rev-parse --verify -q "$base" >/dev/null; then
+  base_files=$(git ls-tree -r --name-only "$base" -- "$dir") || { echo "讀不到 $base 的 $dir，無法確認有沒有黃金重播，golden-init 先不動" >&2; exit 1; }
+  [[ $base_files == *.replay.pb* ]] && have="基準 origin/main"
+fi
 if [[ -n $have ]]; then
   echo "$dir 已有黃金重播（$have），golden-init 拒絕覆寫；規則真的變了才用 make golden-update（PR 需說明原因，憲法第 5 條）" >&2
   exit 1

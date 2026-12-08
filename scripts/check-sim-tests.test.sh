@@ -53,11 +53,17 @@ mkpurity() { # $1 名稱：memory-rush 乾淨、zed（非預設）可放違規
   done
   echo "$d"
 }
-purity() { (cd "$1" && scripts/check-sim-purity.sh); }
+# env -u GAME：從 make 裡呼叫這支測試時（Makefile 會 export GAME），外層的 GAME 不能滲進來，
+# 否則純度檢查只走訪那一款、看不到 zed 的違規（寫法同 makefile-layers.test.sh 的 run）。要測 GAME 的案例自己明確帶。
+purity() { (cd "$1" && env -u GAME scripts/check-sim-purity.sh); }
 d=$(mkpurity p1)
 expect 0 "sim 純度：兩款都乾淨，通過" purity "$d"
 d=$(mkpurity p2); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
 expect_out 1 "sim 純度：非預設遊戲（zed）的 sim 放 float64，要失敗並點名該檔" "games/zed/internal/sim/bad.go" purity "$d"
+# 外層設了 GAME（Makefile 會 export；AGENTS.md 預設就是 GAME=memory-rush）時，p2 仍要失敗：測試用的 purity() 要把外層 GAME 清掉。
+purity_outer() { GAME=memory-rush purity "$1"; }
+d=$(mkpurity p2b); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
+expect_out 1 "sim 純度：外層 GAME=memory-rush 時，非預設遊戲（zed）的違規仍要被抓到" "games/zed/internal/sim/bad.go" purity_outer "$d"
 d=$(mkpurity p3); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
 expect 0 "sim 純度：GAME=memory-rush 只看那一款，不受 zed 影響" env GAME=memory-rush bash -c "cd '$d' && scripts/check-sim-purity.sh"
 
