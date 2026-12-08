@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -24,9 +25,11 @@ import (
 // ProtocolVersion 是用戶端說的協定版本（protocol.md §2）。
 const ProtocolVersion = 1
 
-// Client 是一個 HTTP 基底網址加上傳輸設定。
+// Client 是一個服務根加上傳輸設定。
 type Client struct {
-	Base string       // 例如 http://127.0.0.1:8080
+	// Base 是服務根（protocol.md §4「網址的基準」）：例如 http://127.0.0.1:8080，掛在網址前綴底下時是 https://host/memory-rush。
+	// 結尾的 / 可有可無；請求路徑與 ws_url 都對它解析。
+	Base string
 	HTTP *http.Client // nil 用 http.DefaultClient
 	// DialHTTP 可替換 WebSocket 握手用的 HTTP 用戶端（L3 測試用記憶體網路）。
 	DialHTTP *http.Client
@@ -49,12 +52,35 @@ func (c *Client) http() *http.Client {
 	return http.DefaultClient
 }
 
+// resolve 把相對參照（v1/…）或絕對網址對服務根解析（RFC 3986 §5）。
+// 服務根結尾補上 /：否則 https://host/memory-rush 加 v1/ws 會解析成 https://host/v1/ws。
+func (c *Client) resolve(ref string) (*url.URL, error) {
+	base, err := url.Parse(c.Base)
+	if err != nil {
+		return nil, fmt.Errorf("解析服務根 %q: %w", c.Base, err)
+	}
+	if !strings.HasSuffix(base.Path, "/") {
+		base.Path += "/"
+		base.RawPath = ""
+	}
+	r, err := url.Parse(ref)
+	if err != nil {
+		return nil, fmt.Errorf("解析 %q: %w", ref, err)
+	}
+	return base.ResolveReference(r), nil
+}
+
+// post 送出 protobuf 請求；path 是相對參照（v1/…），對服務根解析。
 func (c *Client) post(ctx context.Context, path, bearer string, in, out proto.Message) error {
 	body, err := proto.Marshal(in)
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", path, err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Base+path, bytes.NewReader(body))
+	u, err := c.resolve(path)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("new request %s: %w", path, err)
 	}
@@ -87,7 +113,7 @@ func (c *Client) post(ctx context.Context, path, bearer string, in, out proto.Me
 // Login 以訪客身分登入。
 func (c *Client) Login(ctx context.Context, name string) (*pb.GuestLoginResponse, error) {
 	var out pb.GuestLoginResponse
-	if err := c.post(ctx, "/v1/auth/guest", "", &pb.GuestLoginRequest{DisplayName: name}, &out); err != nil {
+	if err := c.post(ctx, "v1/auth/guest", "", &pb.GuestLoginRequest{DisplayName: name}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
@@ -96,24 +122,34 @@ func (c *Client) Login(ctx context.Context, name string) (*pb.GuestLoginResponse
 // Join 配對（長輪詢）。
 func (c *Client) Join(ctx context.Context, access string) (*pb.JoinMatchResponse, error) {
 	var out pb.JoinMatchResponse
-	if err := c.post(ctx, "/v1/match/join", access, &pb.JoinMatchRequest{ProtocolVersion: ProtocolVersion}, &out); err != nil {
+	if err := c.post(ctx, "v1/match/join", access, &pb.JoinMatchRequest{ProtocolVersion: ProtocolVersion}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-// WSURL 把 ws_url（可能是路徑）解析成以 Base 為準的 ws(s) 網址。
-func (c *Client) WSURL(wsURL string) string {
-	if strings.HasPrefix(wsURL, "ws://") || strings.HasPrefix(wsURL, "wss://") {
-		return wsURL
+// WSURL 把 ws_url（伺服器給相對參照 v1/ws，也可能是絕對網址）對服務根解析，再把 http(s) 換成 ws(s)。
+func (c *Client) WSURL(wsURL string) (string, error) {
+	u, err := c.resolve(wsURL)
+	if err != nil {
+		return "", err
 	}
-	base := strings.Replace(strings.Replace(c.Base, "https://", "wss://", 1), "http://", "ws://", 1)
-	return base + wsURL
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	}
+	return u.String(), nil
 }
 
 // Dial 建立 WebSocket 並送出 Hello。
 func (c *Client) Dial(ctx context.Context, join *pb.JoinMatchResponse) (*websocket.Conn, error) {
-	ws, _, err := websocket.Dial(ctx, c.WSURL(join.GetWsUrl()), &websocket.DialOptions{HTTPClient: c.DialHTTP}) //nolint:bodyclose // 由 websocket 套件管理
+	wsURL, err := c.WSURL(join.GetWsUrl())
+	if err != nil {
+		return nil, err
+	}
+	ws, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPClient: c.DialHTTP}) //nolint:bodyclose // 由 websocket 套件管理
 	if err != nil {
 		return nil, fmt.Errorf("dial ws: %w", err)
 	}

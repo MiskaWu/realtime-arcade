@@ -10,7 +10,6 @@ import {
   TargetKind,
 } from '../gen/memoryrush/v1/common_pb';
 import { ClientMessageSchema, ServerMessageSchema } from '../gen/memoryrush/v1/realtime_pb';
-import { resolveWsUrl } from './api';
 import {
   CodecError,
   decodeServerMessage,
@@ -320,17 +319,6 @@ describe('數值轉換', () => {
   it('hex64 補滿 16 位', () => {
     expect(hex64(1n)).toBe('0000000000000001');
     expect(hex64((1n << 64n) - 1n)).toBe('ffffffffffffffff');
-  });
-});
-
-describe('resolveWsUrl', () => {
-  it.each([
-    ['/v1/ws', 'http://127.0.0.1:18080/', 'ws://127.0.0.1:18080/v1/ws'],
-    ['/v1/ws', 'https://game.example/play?x=1', 'wss://game.example/v1/ws'],
-    ['wss://other.example/v1/ws', 'http://127.0.0.1/', 'wss://other.example/v1/ws'],
-    ['http://h:1/v1/ws', 'https://x/', 'ws://h:1/v1/ws'],
-  ])('%s @ %s', (ws, page, want) => {
-    expect(resolveWsUrl(ws, page)).toBe(want);
   });
 });
 

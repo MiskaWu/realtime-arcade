@@ -6,7 +6,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/games.sh
 GOTOOL=(go tool -modfile=tools/go.mod)
-read -r -a PNPM <<<"${PNPM:-corepack pnpm}"
+# 陣列另取名字：寫成 read -a PNPM 會把環境變數 PNPM 變成陣列，bash 不匯出陣列，
+# 下面再呼叫的 make（腳本測試）就拿不到使用者設的 PNPM，退回 corepack。
+read -r -a pnpm_cmd <<<"${PNPM:-corepack pnpm}"
 fail=0
 
 step() {
@@ -70,10 +72,10 @@ for id in "${ids[@]}"; do
   web="games/$id/web"
   web_changed=$(grep -E "^(package\.json|pnpm-(lock|workspace)\.yaml)\$|^$web/" <<<"$changed" | grep -vE "^$web/src/gen/" || true)
   if [[ -n "$web_changed" && -d "$web/node_modules" ]]; then
-    step "$id：tsc --noEmit" "${PNPM[@]}" -C "$web" typecheck
+    step "$id：tsc --noEmit" "${pnpm_cmd[@]}" -C "$web" typecheck
     mapfile -t rel < <(grep -E '\.ts$' <<<"$web_changed" | sed "s|^$web/||" | while read -r f; do [[ -f "$web/$f" ]] && echo "$f"; done)
     if ((${#rel[@]})); then
-      step "$id：vitest related（${#rel[@]} 個變更檔）" "${PNPM[@]}" -C "$web" exec vitest related --run --passWithNoTests "${rel[@]}"
+      step "$id：vitest related（${#rel[@]} 個變更檔）" "${pnpm_cmd[@]}" -C "$web" exec vitest related --run --passWithNoTests "${rel[@]}"
     fi
   fi
   py="games/$id/bots/python"

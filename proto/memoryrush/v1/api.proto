@@ -49,7 +49,7 @@ message JoinMatchResponse {
   string room_id = 1;
   string match_id = 2;
   uint32 seat = 3;
-  // 例：wss://host/v1/ws
+  // 對服務根解析的參照（protocol.md §4「網址的基準」）：伺服器給 v1/ws；也可以是絕對網址 wss://host/…
   string ws_url = 4;
   // 房間票（JWT），綁定 player_id、room_id、seat；放進 Hello.room_token。
   string room_token = 5;

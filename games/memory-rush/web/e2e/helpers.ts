@@ -5,9 +5,9 @@ import type { APIRequestContext, Page } from '@playwright/test';
 export const Phase = { Waiting: 1, Countdown: 2, Playing: 3, Boss: 4, Settling: 5 } as const;
 export { ROUND_TICKS } from '../src/shared/rules';
 
-/** 開首頁、等 PixiJS 與測試鉤子就緒。 */
+/** 開首頁、等 PixiJS 與測試鉤子就緒。首頁對 baseURL 解析（相對參照），prefix 專案才會開在前綴底下。 */
 export async function openGame(page: Page, query = ''): Promise<void> {
-  await page.goto(`/${query}`);
+  await page.goto(`./${query}`);
   await page.waitForSelector('body[data-ready="1"]');
   await page.waitForFunction(() => window.__MR_TEST__ !== undefined);
 }

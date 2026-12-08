@@ -52,6 +52,8 @@ const KEY_AIM_STEP = 24;
 export interface GameDeps {
   readonly clock: TimeSource;
   readonly fetchFn: FetchFn;
+  /** 服務根：API 與 WebSocket 網址都對它解析（protocol.md §4「網址的基準」）。瀏覽器傳 document.baseURI。 */
+  readonly serviceRoot: string;
   readonly socketFactory: SocketFactory;
   readonly sched: Scheduler;
   readonly build: string;
@@ -185,7 +187,7 @@ export class Game {
     this.name = name;
     this.lobby.setBusy(true, '登入中…');
     try {
-      this.login ??= await guestLogin(this.deps.fetchFn, name);
+      this.login ??= await guestLogin(this.deps.fetchFn, this.deps.serviceRoot, name);
       this.lobby.setBusy(true, '配對中…（最多等 3 秒湊人，不足由 bot 補位）');
       const j = await this.join(this.login.accessToken);
       this.enterRoom(j);
@@ -200,7 +202,7 @@ export class Game {
   private async join(token: string): Promise<JoinMatch> {
     for (let i = 0; ; i++) {
       try {
-        return await joinMatch(this.deps.fetchFn, token);
+        return await joinMatch(this.deps.fetchFn, this.deps.serviceRoot, token);
       } catch (e: unknown) {
         if (!(e instanceof ApiError) || e.status !== 503 || i >= JOIN_RETRIES) throw e;
         const wait = Math.max(0.2, e.retryAfterSec ?? 1) * 1000;
@@ -247,7 +249,7 @@ export class Game {
     this.lastVerify = [];
     this.inRoom = true;
     const conn = new Connection({
-      url: resolveWsUrl(j.wsUrl, location.href),
+      url: resolveWsUrl(j.wsUrl, this.deps.serviceRoot),
       roomToken: j.roomToken,
       clientBuild: this.deps.build,
       factory: this.deps.socketFactory,

@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,5 +161,54 @@ func TestPlayOnReturnsWhenCanceledMidDelivery(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("取消之後 PlayOn 沒有回來")
+	}
+}
+
+// 服務根（protocol.md §4「網址的基準」）：Base 可以帶網址前綴、結尾的 / 可有可無；ws_url 對它解析，再換成 ws(s)。
+// 原本把 Base 和路徑直接相接，伺服器改給相對參照 v1/ws 之後會接成 http://hostv1/ws。
+func TestWSURLResolvesAgainstServiceRoot(t *testing.T) {
+	for _, tc := range []struct{ base, ref, want string }{
+		{"http://127.0.0.1:8080", "v1/ws", "ws://127.0.0.1:8080/v1/ws"},
+		{"https://host/memory-rush", "v1/ws", "wss://host/memory-rush/v1/ws"},
+		{"https://host/memory-rush/", "v1/ws", "wss://host/memory-rush/v1/ws"},
+		{"http://127.0.0.1:8080", "/v1/ws", "ws://127.0.0.1:8080/v1/ws"}, // 舊伺服器的值，根目錄照舊
+		{"https://host/memory-rush", "wss://other.example/v1/ws", "wss://other.example/v1/ws"},
+		{"https://host/memory-rush", "http://other.example:1/v1/ws", "ws://other.example:1/v1/ws"},
+	} {
+		got, err := (&Client{Base: tc.base}).WSURL(tc.ref)
+		if err != nil || got != tc.want {
+			t.Errorf("Base=%q ws_url=%q：得到 %q（%v），應為 %q", tc.base, tc.ref, got, err, tc.want)
+		}
+	}
+	if _, err := (&Client{Base: "::不是網址"}).WSURL("v1/ws"); err == nil {
+		t.Error("Base 解析失敗時應回錯誤")
+	}
+}
+
+// HTTPS 請求同樣對服務根解析：Base 帶前綴、結尾有沒有 / 都打到 <前綴>/v1/…。
+func TestLoginUnderPrefix(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		b, err := proto.Marshal(&pb.GuestLoginResponse{AccessToken: "t"})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	defer srv.Close()
+	for _, base := range []string{srv.URL + "/memory-rush", srv.URL + "/memory-rush/"} {
+		if _, err := (&Client{Base: base, HTTP: srv.Client()}).Login(t.Context(), "n"); err != nil {
+			t.Fatalf("Base=%q：%v", base, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"/memory-rush/v1/auth/guest", "/memory-rush/v1/auth/guest"}; !slices.Equal(paths, want) {
+		t.Errorf("請求路徑 %q，應為 %q", paths, want)
 	}
 }

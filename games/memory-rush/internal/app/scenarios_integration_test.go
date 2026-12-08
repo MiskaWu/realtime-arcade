@@ -231,7 +231,7 @@ func TestWebSocketOriginCheck(t *testing.T) {
 			if tt.origin != "" {
 				hdr.Set("Origin", tt.origin)
 			}
-			ws, resp, err := websocket.Dial(t.Context(), h.cli.WSURL("/v1/ws"), &websocket.DialOptions{HTTPClient: h.srv.Client(), HTTPHeader: hdr}) //nolint:bodyclose // websocket 管理
+			ws, resp, err := websocket.Dial(t.Context(), h.wsURL(), &websocket.DialOptions{HTTPClient: h.srv.Client(), HTTPHeader: hdr}) //nolint:bodyclose // websocket 管理
 			if tt.ok {
 				if err != nil {
 					t.Errorf("%s：應升級成功，得到 %v", tt.name, err)
@@ -257,7 +257,7 @@ func TestHandshakeFailures(t *testing.T) {
 		h := newHarness(t, testConfig())
 		s := h.solo("hs")
 		raw := func() *websocket.Conn {
-			ws, _, err := websocket.Dial(t.Context(), h.cli.WSURL("/v1/ws"), &websocket.DialOptions{HTTPClient: h.srv.Client()}) //nolint:bodyclose // websocket 管理
+			ws, _, err := websocket.Dial(t.Context(), h.wsURL(), &websocket.DialOptions{HTTPClient: h.srv.Client()}) //nolint:bodyclose // websocket 管理
 			if err != nil {
 				t.Fatal(err)
 			}
