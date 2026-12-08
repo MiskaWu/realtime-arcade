@@ -66,7 +66,7 @@
 
 | 項目 | 現況 | 完成的樣子 |
 |---|---|---|
-| `scripts/check-game-conformance.sh` 完整版 | 已強制：規章存在、每條指向存在的測試、第 1–3 條有對應、待補清單格式與只能變短、待補遊戲與降級複核未補的遊戲不得上架（裁決 [D-2026-12-08-G0-01](decisions/2026-12-08-G0-01.md)） | 把 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv) 每一列換成真的檢查並刪掉該列（企劃書、設計產物、弱網路、UI 檢查、只用點數提示、統計介面、每局只結算一次、數學複核、CI 數學報告、`make golden-init`） |
+| `scripts/check-game-conformance.sh` 完整版 | 已強制：規章存在、每條指向存在的檔案（指到目錄不算）、第 1–3 條有對應、待補清單格式與只能變短、待補遊戲與降級複核未補的遊戲不得上架（裁決 [D-2026-12-08-G0-01](decisions/2026-12-08-G0-01.md)）；企劃書、設計產物、數學複核紀錄三項已有逐項檢查（具備了就得刪對應的待補列）；使用 platform 模組由 [`scripts/platform-modules.tsv`](../scripts/platform-modules.tsv) 逐列登記，模組交付後 2026-12-11 以前警告、之後失敗 | 把 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv) 剩下每一列換成真的檢查並刪掉該列（弱網路、UI 檢查、只用點數提示、統計介面、每局只結算一次、CI 數學報告、`make golden-init`；弱網路與 UI 檢查等 `tools/netsim`、`tools/uicheck`）。企劃書、設計產物、數學複核的檢查已加，搶記憶體缺這三樣，列還留著 |
 | 走訪 `games/*` | 已走訪（F0 PR 1）：Makefile 各層依 `CAPS_<id>` 逐款走訪，腳本吃 `GAME` 或走訪 `games/*`；`verify-fast.sh` 仍用目錄是否存在判斷要跑哪些層、`perf-report.sh`、`bench-report.sh` 單款預設 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
 | L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
 | `make new-game ID= KIND=` | 已建（F0 PR 1）；同時在待補清單登記這款遊戲缺的項目，規章佔位是 `待建`（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)） | 腳手架產生的空遊戲 L0 全綠；留著佔位卻沒有 `placeholder` 列會失敗 |

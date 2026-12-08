@@ -10,6 +10,7 @@ set -uo pipefail
 shopt -s nullglob
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 # 使用者與系統的 git 設定不能影響結果
+unset GAME # Makefile 會 export GAME；外層的 GAME 不能滲進任何一支測試（lessons L-033），要測 GAME 的案例自己明確帶
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT

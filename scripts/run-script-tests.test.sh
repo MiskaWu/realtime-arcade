@@ -107,5 +107,18 @@ elif ((rc != 0)); then
   echo "失敗：在 git hook 的環境裡跑乾淨的測試應該通過，卻失敗：$out"; fail=1
 fi
 
+# 外層的 GAME（Makefile 會 export；AGENTS.md 預設就是 GAME=memory-rush）不能滲進任何一支測試（lessons L-033）：
+# 清 GAME 集中在執行器做，各支測試不必每個呼叫點自己 env -u GAME。
+mk game a-game.test.sh '[[ -z ${GAME+x} ]] || { echo "外層 GAME 滲進測試：$GAME"; exit 1; }'
+GAME=memory-rush expect pass game "外層設了 GAME，測試裡看不到它"
+# 突變：拿掉執行器清 GAME 的那一行，同一支測試就會失敗（證明上面的斷言咬得到）。
+n=$((n + 1))
+mk gamemut a-game.test.sh '[[ -z ${GAME+x} ]] || { echo "外層 GAME 滲進測試：$GAME"; exit 1; }'
+grep -v '^unset GAME' "$runner" >"$tmp/gamemut/scripts/run-script-tests.sh" && chmod +x "$tmp/gamemut/scripts/run-script-tests.sh" || exit 1
+cmp -s "$runner" "$tmp/gamemut/scripts/run-script-tests.sh" && { echo "失敗：突變前提：執行器裡沒有 unset GAME 那一行"; fail=1; }
+if out=$(cd "$tmp/gamemut" && GAME=memory-rush ./scripts/run-script-tests.sh 2>&1); then
+  echo "失敗：突變：拿掉 unset GAME 後，外層 GAME 滲進測試卻沒被抓到：$out"; fail=1
+fi
+
 ((fail)) && exit 1
 echo "run-script-tests 測試：$n 個情況通過"
