@@ -17,14 +17,19 @@ expect 0 "workflow shell：解析器在 stderr 印下載訊息，stdout 是正�
 expect_out 1 "workflow shell：解析器的輸出不是 JSON" "輸出不是 JSON" env YQ="$notjson" "$here/check-workflow-shell.sh" "$d"
 expect_out 1 "workflow shell：解析器失敗" "yq 結束碼 3：解析器壞了" env YQ="$broken" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n' >"$w"
-expect 1 "workflow shell：沒寫頂層預設（GitHub 會用不帶 pipefail 的 bash -e）" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：沒寫頂層預設（GitHub 會用不帶 pipefail 的 bash -e）" "頂層要寫 defaults: run: shell: bash（目前：沒寫）" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: sh\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: true\n' >"$w"
-expect 1 "workflow shell：頂層預設不是 bash" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：頂層預設不是 bash" "頂層要寫 defaults: run: shell: bash（目前：sh）" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    defaults:\n      run:\n        shell: sh\n    steps:\n      - run: true\n' >"$w"
-expect 1 "workflow shell：job 的 defaults 覆寫成 sh" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：job 的 defaults 覆寫成 sh" "job a 的 defaults 把 shell 改成 sh" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n    steps:\n      - shell: bash -e {0}\n        run: false | tee out\n' >"$w"
-expect 1 "workflow shell：步驟自己指定不帶 pipefail 的 shell" "$here/check-workflow-shell.sh" "$d"
+expect_out 1 "workflow shell：步驟自己指定不帶 pipefail 的 shell" "job a 第 1 步（run）的 shell 是 bash -e {0}" "$here/check-workflow-shell.sh" "$d"
 printf 'on: [pull_request\n' >"$w"
 expect_out 1 "workflow shell：解析不了的 workflow 不放行" "yq 結束碼" "$here/check-workflow-shell.sh" "$d"
+
+# 副檔名大小寫不同也要掃：glob 預設區分大小寫，`.YML` 會整個漏掉
+printf 'on: [pull_request]\ndefaults:\n  run:\n    shell: bash\njobs:\n  a:\n    runs-on: x\n' >"$w"
+printf 'on: [pull_request]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: false | tee out\n' >"$d/.github/workflows/extra.YML"
+expect_out 1 "workflow shell：副檔名是大寫的 workflow 也要掃" "extra.YML 有步驟不是用帶 pipefail 的 bash 跑" "$here/check-workflow-shell.sh" "$d"
 
 finish check-workflow-shell

@@ -15,7 +15,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root=${1:-${CHECK_ROOT:-$here/..}}
 cd "$root" || exit 1
-shopt -s nullglob
+shopt -s nullglob nocaseglob # 副檔名不分大小寫：.YML、.Yaml 也要掃
 bad=0
 # shellcheck source=scripts/lib/yq-json.sh
 source "$here/lib/yq-json.sh" || exit 1 # yq_json：解析成 JSON，stderr 不混進輸出（lessons L-024）
