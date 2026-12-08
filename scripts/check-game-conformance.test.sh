@@ -113,5 +113,27 @@ d=$(newrepo p4) || exit 1; ph_fixture "$d" 1 1; mkdir -p "$d/release" && echo '{
 expect 0 "conformance：還有佔位的遊戲進了上架清單" conf_err "$d" "release/manifest.json 列了 demo"
 d=$(newrepo p5) || exit 1; ph_fixture "$d" 1 1; sed 's/`待建`/`TestNotThere`/' "$d/games/demo/RULES.md" >"$d/games/demo/RULES.new" && mv "$d/games/demo/RULES.new" "$d/games/demo/RULES.md"
 expect 0 "conformance：佔位換成不存在的測試名，照樣擋下" conf_err "$d" "指向的 \`TestNotThere\` 不存在"
+d=$(newrepo p6) || exit 1; ph_fixture "$d" 1 1
+expect_out 0 "conformance：有佔位時摘要印「其中 N 處佔位」，不說全部都指向測試" "[demo] 規章 5 條，其中 1 處佔位" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo p7) || exit 1; ph_fixture "$d" 0 0
+expect_out 0 "conformance：沒有佔位時摘要照舊" "[demo] 規章 4 條都指向存在的測試或腳本" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 待補清單的期限要真的有這一天（只比樣式的話 2026-13-45 會放過）。
+d=$(newrepo q1) || exit 1; conformance_fixture "$d"; sed -i.bak 's/2026-12-09/2026-13-45/' "$d/scripts/conformance-pending.tsv"; rm -f "$d/scripts/conformance-pending.tsv.bak"
+commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+expect 0 "conformance：待補清單的期限不是真的日期（2026-13-45）要擋下" conf_err "$d" "要寫成真的有這一天"
+
+# 新遊戲不受「待補清單只能變短」限制：基準上沒有這款遊戲，新增的待補列即使指向既有的裁決也放行。
+d=$(newrepo n1) || exit 1; conformance_fixture "$d"
+cp "$d/scripts/conformance-pending.tsv" "$d/pending.full" && mv "$d/games/demo" "$d/demo.away"
+head -n1 "$d/pending.full" >"$d/scripts/conformance-pending.tsv"
+commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+mv "$d/demo.away" "$d/games/demo" && cp "$d/pending.full" "$d/scripts/conformance-pending.tsv"
+printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：基準上沒有的新遊戲，新增待補列指向既有裁決也放行" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+# 對照：同樣的待補列、遊戲已在基準上，就要擋下（c7 的情況，這裡確認 n1 的放行確實來自「新遊戲」）。
+git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m demo-in-base && git -C "$d" update-ref refs/remotes/origin/main HEAD
+printf 'demo\tstats-interface\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：遊戲已在基準上，同樣的新增就擋下" conf_err "$d" "既有遊戲 demo 新增待補項目"
 
 finish check-game-conformance

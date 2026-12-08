@@ -10,6 +10,7 @@ set -uo pipefail
 # 在 git hook 裡跑時 GIT_DIR 等變數指向真的 repo；清掉，這支只會讀 git ls-files（lessons L-020）。
 while read -r v; do unset "$v"; done < <(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export CI=true # 一律用 CI 的條件跑：本機沒設 CI 時規章檢查會略過基準，只有 CI 才會紅的錯誤就看不到（lessons L-028）
 root=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d) || exit 1
 trap 'rm -r "$tmp"' EXIT
@@ -18,13 +19,19 @@ fail() { echo "scaffold.test 失敗：$1"; exit 1; }
 cd "$root" || exit 1
 git ls-files -co --exclude-standard | while IFS= read -r f; do [[ -e $f ]] && echo "$f"; done | tar -cf - -T - | tar -xf - -C "$tmp" || fail "複製副本失敗"
 cd "$tmp" || exit 1
+# 副本要是 git repo 並有 origin/main：CI（CI=true）下規章檢查找不到基準會直接判失敗（lessons L-028）。
+# 基準放在產生新遊戲之前，新遊戲就「不在基準上」，同時涵蓋待補清單「只能變短」對新遊戲不設限。
+git init -q . && git add -A && git -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m base || fail "副本建立 git 基準失敗"
+git update-ref refs/remotes/origin/main HEAD || fail "副本建立 origin/main 失敗"
 GOTOOL=(go tool -modfile=tools/go.mod)
 lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
 
+DUE=2026-13-45 scripts/new-game.sh scaffold-baddue request >/dev/null 2>&1 && fail "DUE=2026-13-45 不是真的日期，new-game 卻放行"
+[[ ! -e games/scaffold-baddue ]] || fail "DUE 不合法時 new-game 不該留下任何東西"
 scripts/new-game.sh scaffold-probe request >/dev/null || fail "make new-game 沒有成功"
 scripts/gen-golangci.sh --check >/dev/null || fail "產生後 .golangci.yml 與 games/* 不同步"
 GAME=scaffold-probe scripts/check-sim-purity.sh >/dev/null || fail "空遊戲的 sim 純度沒過"
-scripts/check-game-conformance.sh >/dev/null || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：範本的 RULES.md 要指向存在的測試或腳本"
+conf_out=$(scripts/check-game-conformance.sh 2>&1) || fail "空遊戲沒通過第 14 條的規章檢查（scripts/check-game-conformance.sh）：$(grep -vE '^::warning|^\[.*\] 規章 [0-9]+ 條' <<<"$conf_out" | tail -n 8)"
 
 # 佔位一定看得見（裁決 D-2026-12-08-F0-01）：待補清單有這款遊戲的列、放進上架清單會被擋、刪掉列但留著佔位會失敗。
 pend=scripts/conformance-pending.tsv

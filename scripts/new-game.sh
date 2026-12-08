@@ -25,7 +25,8 @@ t=scripts/templates/game
 pending=scripts/conformance-pending.tsv
 decision=docs/decisions/2026-12-08-F0-01.md
 due=${DUE:-$(date -v+7d +%F 2>/dev/null || date -d '+7 days' +%F)}
-[[ $due =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "DUE 要寫成 YYYY-MM-DD：$due" >&2; exit 2; }
+source scripts/lib/date.sh || exit 1
+valid_ymd "$due" || { echo "DUE 要寫成真的有這一天的 YYYY-MM-DD：$due" >&2; exit 2; }
 [[ -f $decision ]] || { echo "缺 $decision" >&2; exit 1; }
 if awk -F'\t' -v g="$id" '$1 == g {f = 1} END {exit !f}' "$pending"; then
   echo "$pending 已經有 $id 的列，拒絕覆寫" >&2; exit 1

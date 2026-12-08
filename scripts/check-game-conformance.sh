@@ -23,7 +23,9 @@
 # F0 補完某一項的檢查時，把對應的待補列刪掉，並在這裡加上那項檢查。
 # CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
 set -uo pipefail
-root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+source "$here/lib/date.sh" || exit 1
+root=${CHECK_ROOT:-$(cd "$here/.." && pwd)}
 cd "$root" || exit 1
 base=${CONFORMANCE_BASE:-refs/remotes/origin/main}
 pending=scripts/conformance-pending.tsv
@@ -107,7 +109,11 @@ for id in "${ids[@]}"; do
     test_cells "$rules" | awk -F'\t' -v n="第 $n 條" '$2 == "憲法條文對應" && $3 == n {found = 1} END {exit !found}' ||
       err "[$id] $rules 的「## 憲法條文對應」缺第 $n 條"
   done
-  echo "[$id] 規章 $rows 條都指向存在的測試或腳本"
+  if ((placeholders > 0)); then
+    echo "[$id] 規章 $rows 條，其中 $placeholders 處佔位（待建），其餘指向存在的測試或腳本"
+  else
+    echo "[$id] 規章 $rows 條都指向存在的測試或腳本"
+  fi
 done
 
 # ---- 待補清單 ----
@@ -121,7 +127,7 @@ if [[ -f "$pending" ]]; then
     [[ -n "$game" && -n "$item" && -n "$reason" && -n "$lane" && -n "$due" && -n "$decision" && -z "${extra:-}" ]] ||
       { err "$where 六欄要齊全（遊戲、項目、原因、負責線、期限、裁決紀錄）"; continue; }
     [[ -d "games/$game" ]] || err "$where 的遊戲不存在"
-    [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || err "$where 的期限要寫成 YYYY-MM-DD"
+    valid_ymd "$due" || err "$where 的期限「$due」要寫成真的有這一天的 YYYY-MM-DD"
     [[ -f "$decision" ]] || err "$where 的裁決紀錄 $decision 不存在"
     echo "::warning::[$game] 第 14 條「$item」未強制：$reason（負責：$lane，期限 $due）"
     if [[ "$item" != spec-stage ]] && spec_stage "$game"; then
