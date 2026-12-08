@@ -443,4 +443,15 @@ flowchart LR
 - 狀態：部分強制。缺口是 commit 前不掃暫存區。建議加一個掃暫存區的目標（`gitleaks git --pre-commit --staged`）進 `verify-fast` 或 `lefthook.yml` 的 pre-commit（兩者屬協調線）；在那之前，commit 之後、推送之前補跑一次 `make check-secrets-history`。
 - 相關：L-028；憲法第 15 條
 
+### L-035　能力宣告檢查讀 game.mk 的字面，make 卻取最後一次求值
+
+- 日期：2026-12-09　發現於：追蹤單 #51（#45 的審查），F0 在 #50 之後收
+- 症狀：`check-game-caps.sh` 只讀 `game.mk` 第一個 `CAPS_<id> :=` 那一行，make 取的是最後一次賦值。在 `game.mk` 末尾加一行 `CAPS_<id> :=`（或 `+=`、`override`、在別款的 `game.mk` 裡改這款的），L1、L2 等層就安靜變成不走訪，檢查卻照樣通過。
+- 根因：「這款有哪些層」的真相是 make 求值後的結果，檢查卻自己重新解析一次文字，兩套語意並存。make 的賦值有很多寫法（接續行、`+=`、`override`、條件式、跨檔），文字解析永遠追不完。
+- 為什麼沒有更早被抓到：L-031 的測試只驗「宣告和目錄樹不一致」，所有案例的 `game.mk` 都只有一行宣告，沒有人試過「宣告被後面的行改掉」。
+- 修正：檢查改成問 make：暫時的 makefile 用和根 Makefile 一樣的方式 include `games/*/game.mk`，印出每款的 `$(origin CAPS_<id>)` 與求值後的 `CAPS_<id>`；`game.mk` 讓 make 讀不了就失敗並說明。沒有 `game.mk` 的遊戲被別款設了 `CAPS_<id>` 也失敗。
+- 強制手段：`scripts/check-game-caps.test.sh`（末尾空宣告、`+=` 加不認得的能力、`override`、跨檔清空排在前面的另一款、接續行多出 e2e、語法錯誤各一案，修改前這七案為紅，其中用 `=` 宣告的合法寫法還被誤判成沒有 CAPS 那一行；另有條件式沒成立、求值結果不變的案例必須通過）。
+- 狀態：已強制
+- 相關：L-031；追蹤單 #51
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
