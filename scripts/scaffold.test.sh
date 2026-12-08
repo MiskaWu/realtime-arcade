@@ -37,10 +37,16 @@ conf_out=$(scripts/check-game-conformance.sh 2>&1) || fail "空遊戲沒通過�
 
 # 佔位一定看得見（裁決 D-2026-12-08-F0-01）：待補清單有這款遊戲的列、放進上架清單會被擋、刪掉列但留著佔位會失敗。
 pend=scripts/conformance-pending.tsv
-for item in placeholder design-brief design-artifacts weak-network ui-check points-only-notice stats-interface math-review; do
+for item in placeholder design-brief design-artifacts weak-network ui-check points-only-notice stats-interface math-review math-report settle-once; do
   awk -F'\t' -v g=scaffold-probe -v i="$item" '$1 == g && $2 == i {f = 1} END {exit !f}' "$pend" || fail "new-game 沒有在待補清單登記 scaffold-probe／$item"
 done
 grep -q '`待建`' games/scaffold-probe/RULES.md || fail "範本的 RULES.md 沒有佔位 \`待建\`（這支測試的前提）"
+# 範本規格不得把 RULES.md 當成規則數值的定義來源（憲法第 5 條：來源是規格與 sim/rules/rules.go，RULES.md 只指向）。
+gr=games/scaffold-probe/docs/spec/game-rules.md
+grep -q 'sim/rules/rules.go' "$gr" || fail "範本的 game-rules.md 沒有指出規則數值的來源是 sim/rules/rules.go"
+if grep '規則數值' "$gr" | grep -q '與 RULES.md\|在這裡與'; then fail "範本的 game-rules.md 把 RULES.md 列為規則數值的定義來源"; fi
+# 憲法第 3 條要四種 L1 測試：RULES.md 的第 3 條至少四列。
+[[ $(grep -c '^| 第 3 條' games/scaffold-probe/RULES.md) -ge 4 ]] || fail "範本的 RULES.md 第 3 條應拆成四列（帳本不變量、RTP、收斂、單次結算）"
 mkdir -p release && echo '{"games":[{"id":"scaffold-probe"}]}' >release/manifest.json
 out=$(scripts/check-game-conformance.sh 2>&1) && fail "空遊戲放進 release/manifest.json 卻沒有被擋下"
 grep -q 'release/manifest.json 列了 scaffold-probe' <<<"$out" || fail "擋下的原因不是上架檢查：$out"
@@ -54,6 +60,15 @@ cp games/scaffold-probe/RULES.md "$tmp/rules.bak"
 sed 's/`待建`/`scripts\/check-sim-purity.sh`/g' "$tmp/rules.bak" >games/scaffold-probe/RULES.md
 out=$(scripts/check-game-conformance.sh 2>&1) && fail "佔位都換掉了、placeholder 那一列還在，規章檢查卻沒有失敗"
 grep -q '已經沒有佔位' <<<"$out" || fail "失敗的原因不是多餘的 placeholder 列：$out"
+# 數學相關的缺項要留著：佔位都換掉、placeholder 列也刪掉之後，math-report、settle-once 兩列仍在，規章檢查通過但照樣不得上架。
+awk -F'\t' '!($1 == "scaffold-probe" && $2 == "placeholder")' "$tmp/pend.bak" >"$pend"
+out=$(scripts/check-game-conformance.sh 2>&1) || fail "佔位都換掉、placeholder 列也刪了，規章檢查不該失敗：$out"
+grep -q '「math-report」' <<<"$out" && grep -q '「settle-once」' <<<"$out" || fail "math-report、settle-once 的待補警告沒有印出：$out"
+mkdir -p release && echo '{"games":[{"id":"scaffold-probe"}]}' >release/manifest.json
+out=$(scripts/check-game-conformance.sh 2>&1) && fail "只剩 math-report、settle-once 等待補列的遊戲放進 release/manifest.json 卻沒有被擋下"
+grep -q 'release/manifest.json 列了 scaffold-probe' <<<"$out" || fail "擋下的原因不是上架檢查：$out"
+rm -r release
+cp "$tmp/pend.bak" "$pend"
 cp "$tmp/rules.bak" games/scaffold-probe/RULES.md
 out=$(lint) || fail "空遊戲的 golangci-lint 沒過：$out"
 if scripts/new-game.sh scaffold-probe request >/dev/null 2>&1; then fail "已存在的遊戲應該被拒絕覆寫"; fi

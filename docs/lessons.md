@@ -377,4 +377,26 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-025、憲法第 13 條、`scripts/templates/golangci-game.yml.tmpl`
 
+### L-031　能力宣告沒有和目錄樹核對：漏宣告的那一層變成什麼都不跑的綠燈
+
+- 日期：2026-12-08　發現於：#23 的架構審查（M4）
+- 症狀：各層只走訪 `games/<id>/game.mk` 的 `CAPS_<id>` 宣告過的遊戲。從 `CAPS_memory-rush` 拿掉 `golden` 或 `e2e`，L2、L4 就走訪零款遊戲、什麼都不做、結束碼 0；`ci-changes.sh` 也不把 `game.mk` 或 `Makefile` 的變更算成要跑全部的層。另外 `make verify-l1 GAME=`（空值）也是走訪零款遊戲、回 0（實測確認）。
+- 根因：「這款遊戲有哪些層」有兩份來源：目錄樹裡真的有什麼，和 `CAPS` 宣告了什麼，沒有任何東西核對兩者。宣告成了唯一的開關，漏寫就是安靜的略過；和 L-027、L-028 同一類：缺的檢查不會報錯，只會變成綠燈。
+- 為什麼沒有更早被抓到：能力模型是這個 PR 新加的，測試只驗了「宣告了就走訪」，沒有人試過「有東西卻沒宣告」。
+- 修正：新增 `scripts/check-game-caps.sh`，兩個方向都擋（有標誌檔沒宣告、宣告了沒有標誌檔、不認得的能力名、沒有 CAPS 那一行、沒有 game.mk 卻有標誌檔），掛在 `make check-governance`（CI 的 l0-static 會跑）；`GAME=` 空值在 Makefile 直接報錯；`ci-changes.sh` 把 `Makefile` 與 `games/<id>/game.mk` 的變更視為全部的層都要跑。
+- 強制手段：`scripts/check-game-caps.test.sh`（九案，每個方向各一）、`scripts/makefile-layers.test.sh`（`GAME=` 空值要失敗並說明原因、不存在的遊戲要失敗、指定一款只跑那一款；舊 Makefile 下空值那案為紅）、`scripts/ci-changes.test.sh`（改 Makefile、改 game.mk 五個輸出都是 true，只改文件都不是），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：L-026、L-027、L-028
+
+### L-032　腳手架範本與 new-game 的清單，沒有對照憲法與既有遊戲逐條核過
+
+- 日期：2026-12-08　發現於：#23 的數學審查（M2、M3）
+- 症狀：範本規格寫「規則數值只定義在這裡與 RULES.md」，但憲法第 5 條與 AGENTS.md 的來源是規格加 `sim/rules/rules.go`，RULES.md 只指向；範本 RULES.md 把憲法第 3 條要求的四種 L1 測試（帳本不變量、RTP、收斂、單次結算）併成一格；`make new-game` 登記的待補列沒有 memory-rush 已有的 `math-report`、`settle-once`，空遊戲看起來比 memory-rush 更完整。
+- 根因：範本是憑印象從 memory-rush 抄出來的，沒有拿憲法條文和 memory-rush 的待補清單逐條對；範本的測試只驗「產生出來的東西能通過檢查」，不驗「內容和憲法一致」。
+- 為什麼沒有更早被抓到：scaffold.test 斷言的是機制（有佔位就有待補列），沒有斷言範本的內容。
+- 修正：範本規格的來源改成「這份規格與 `sim/rules/rules.go`」；RULES.md 第 3 條拆成四列、第 2 條補決定性測試一格；new-game 登記十列（加 `math-report`、`settle-once`）。
+- 強制手段：`scripts/scaffold.test.sh`（斷言產生的 game-rules.md 指出來源是 sim/rules/rules.go 且不把 RULES.md 列為定義來源、RULES.md 第 3 條至少四列、待補清單有十列、只剩 math-report 與 settle-once 時規章檢查通過但放進 release/manifest.json 會被擋），由 `make test-scripts` 執行。
+- 狀態：已強制
+- 相關：憲法第 3、5 條；裁決 D-2026-12-08-F0-01 的「盤點補記」
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
