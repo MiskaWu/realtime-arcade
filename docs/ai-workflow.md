@@ -78,9 +78,10 @@
 
 | 代理 | 模型／等級 | 工具 | 何時用 |
 |---|---|---|---|
-| `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 每個 PR；`/review-independent` |
-| `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 每個 PR；設計評分表 |
-| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、api、token、限流、依賴、部署時 |
+| `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 程式 PR；`/review-independent` |
+| `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 程式 PR；設計評分表 |
+| `general-reviewer`（綜合審查） | 同 `code-reviewer` 的覆寫規則 | 同上 | 只改文件或治理檢查的 PR、第二輪起的差異複審。沒有自己的定義檔：`scripts/review-prompt.sh` 把 `code-reviewer` 與 `architecture-reviewer` 兩份清單接在一起 |
+| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、帳本、種子、api、token、限流、依賴、部署，或審查閘門、秘密、金流的檢查腳本時 |
 | `math-reviewer` | fable／high | Read, Grep, Glob, Bash | 動到 sim、帳本、結算或規則規格時 |
 | `design-reviewer` | opus／high | Read, Glob, Bash | 動到畫面、HUD、樣式或美術時 |
 | `judge` | opus／high（見上表覆寫條件） | Read, Grep, Glob | 原本要等擁有者決定的事（docs/handoff/12），紀錄寫進 `docs/decisions/` |
@@ -92,14 +93,17 @@
 
 ## 4. 審查組合
 
-`scripts/review-plan.sh` 依變更檔決定一個 PR 要哪些審查者、各用什麼模型，審查 workflow 與本機退路共用同一份判斷：
+`scripts/review-plan.sh` 依變更檔決定一個 PR 要哪些審查者、各用什麼模型，審查 workflow 與本機退路共用同一份判斷。依風險派、只審重要的；必須修的四種、第二輪起只派一份差異複審、第三輪還不過交裁決，都照 [docs/handoff/04](handoff/04-lanes.md)「審查流程」。第一輪：
 
 | 變更範圍 | 審查者 |
 |---|---|
-| 任何 PR | `code-reviewer`（核心路徑 Fable、其他程式 Opus、純文件 Sonnet）、`architecture-reviewer`（純文件 Sonnet，其他 Opus） |
-| `.github/`、`.claude/`、api、token、限流、依賴、部署、`scripts/` | 加 `security-reviewer` |
+| 程式 PR | `code-reviewer`（核心路徑 Fable、其他程式 Opus）、`architecture-reviewer`（Opus） |
+| 只改文件，或只改治理與檢查（`scripts/`、`Makefile`、`*.mk`、`.claude/`） | 一份 `general-reviewer`（核心路徑 Fable、其他程式 Opus、純文件 Sonnet） |
+| `.github/`、`.claude/`、帳本、種子、api、token、限流、依賴、部署，以及審查閘門、秘密、金流的檢查腳本 | 加 `security-reviewer`（其他治理與檢查腳本不加） |
 | sim、帳本、結算、規則規格 | 加 `math-reviewer` |
 | 前端 view／ui、美術、樣式 | 加 `design-reviewer` |
+
+第二輪起（`review-plan.sh <清單> <輪次>`，清單是上一輪之後的差異）只派一份：差異有數學推導的路徑用 `math-reviewer`，否則用 `general-reviewer`。審查 workflow 不帶輪次，每次更新都照第一輪派。
 
 每位審查者輸出「必須修／建議／疑問」三級；全部的「必須修」為 0 才可合併（`scripts/review-gate.sh`）。審查者只拿 PR 編號與固定範本 [`.github/review/prompt.md`](../.github/review/prompt.md)，自己讀差異、規格與 CI 結果，拿不到實作過程的對話（憲法第 10 條）。跳過風格，格式交給 linter。
 
