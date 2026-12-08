@@ -15,9 +15,11 @@ art
 games/*/perf
 games/*/testdata
 games/*/bots
-deploy/bundle
-deploy/smoke
+# deploy/ 只有健康檢查的原始碼要進映像
+deploy/*
+!deploy/cmd
 *.test
 *.out
-.env
-.env.*
+# 任何一層的 .env（例如前端的 .env.local 可能開著測試鉤子）都不進建置環境
+**/.env
+**/.env.*

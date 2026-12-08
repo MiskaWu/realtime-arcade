@@ -39,20 +39,28 @@ podman build -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e M
 ## L6 部署後冒煙
 
 ```bash
-deploy/smoke/l6.sh <網址> [產物目錄]   # 對任何跑起來的站
-make -C deploy smoke-local                # 建映像、背景起容器、跑 L6、停容器
+deploy/smoke/l6.sh <遊戲>=<網址> [<遊戲>=<網址> …]   # 每款給自己的網址；產物目錄是 L6_OUT（預設 deploy/smoke/out）
+make -C deploy smoke-local                            # 建映像、背景起容器、對搶記憶體跑 L6、停容器
+deploy/smoke/l6.test.sh                               # 腳本本身的測試（替身，不連網、不起伺服器）
 ```
 
+每款遊戲是自己的伺服器、有自己的網址，清單由呼叫端明確給，不拿一個網址套到別款。
+清單是空的、項目格式不對、或那款沒有 `games/<id>/cmd/server`，都記未通過。
 逐項記結果，一項紅不遮住其他項；結果表寫到產物目錄的 `l6-report.md`：
 
 | 項目 | 內容 |
 |---|---|
 | 健康 | `/healthz`、`/readyz` 回 200 |
-| 不對外的路徑 | `/metrics`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3） |
-| 每款一局 | 3 個 Go bot（`games/<id>/cmd/bot play --base <網址>`）與手機橫向尺寸的 Playwright 單頁同時配對、同一房打完；Playwright 照真人操作（正式版沒有測試鉤子），最後按「我要驗牌」要全部吻合；錄整局影片與四張截圖 |
+| 不對外的路徑 | `/metrics`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3，解讀成 `/debug/*`；不帶斜線的 `/debug` 目前照前端路由回首頁，伺服器那邊由 #44 追蹤） |
+| bot 一局 | `games/<id>/cmd/bot` 先建成執行檔，再 `play --base <網址> --count 3`；限時 `L6_BOT_TIMEOUT` 秒（預設 300） |
+| Playwright 手機一局 | 手機橫向尺寸的單頁照真人操作，最後按「我要驗牌」要全部吻合；錄整局影片與四張截圖 |
+| 正式版前端 | 首頁就緒後頁面上沒有測試鉤子（`window.__MR_TEST__`） |
 | 純積分聲明 | 頁面上要有 `data-testid="points-only-notice"`；該款在 `scripts/conformance-pending.tsv` 還有 `points-only-notice` 時記「待補」 |
 
-新遊戲要補 `deploy/smoke/games/<id>.mjs`（沒有就算失敗），bot 指令吃同樣的參數。
+bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間（交接 05 的 B 段只要求每款各一局）。
+
+新遊戲上線前：補 `deploy/smoke/games/<id>.mjs`（沒有就算失敗；首頁就緒後要印出 `testhook absent`），
+bot 指令吃同樣的參數，伺服器聽映像預設的 8080，再在呼叫端的清單加一項 `<id>=<網址>`。
 
 ## 已知限制
 

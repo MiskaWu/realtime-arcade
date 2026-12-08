@@ -10,7 +10,7 @@
 #   /app/<id>/web/         前端（vite build 的 dist）
 #   /app/<id>/migrations/  goose 遷移檔（有 db/migrations 的遊戲）
 #   /app/bin/healthcheck   容器健康檢查（Quadlet 的 HealthCmd）
-#   /app/bin/goose         資料庫遷移（部署包的遷移單元用）
+#   /app/bin/goose         資料庫遷移（部署時先跑 goose up 再起伺服器）
 
 ARG GO_IMAGE=docker.io/library/golang:1.27.4
 ARG NODE_IMAGE=docker.io/library/node:24.23.0-slim
@@ -18,11 +18,13 @@ ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot
 
 # ---- 前端 ----
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS web
-ENV CI=true
-RUN npm install --global --no-fund --no-audit pnpm@12.26.0
+ENV CI=true COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-# 前端會讀本遊戲的 shared/ 與 internal/sim/rules/rules.go（規則數值的唯一來源），所以整個 games/ 都要。
+# pnpm 由 Node 內建的 corepack 照 package.json 的 packageManager 下載，並核對裡面的 sha512，不另用 npm 裝。
+RUN corepack enable pnpm && corepack install
+# pnpm 的工作區成員是 games/*/web（安裝要每個成員的 package.json），建置又會讀本遊戲的 shared/*.json，
+# 所以複製整個 games/；用不到的 perf、testdata、bots 由 .dockerignore 排除。
 COPY games/ games/
 RUN --mount=type=cache,id=arcade-pnpm,target=/pnpm-store \
     pnpm install --frozen-lockfile --store-dir /pnpm-store
@@ -62,13 +64,13 @@ RUN --mount=type=cache,id=arcade-gomod,target=/go/pkg/mod \
 
 # ---- 執行 ----
 FROM ${RUNTIME_IMAGE}
-ARG REVISION=unknown
+# 版本標籤 org.opencontainers.image.revision 由建置指令的 --label 給（deploy/Makefile、image.yml），不用 ARG：
+# podman（buildah）判斷快取時不看 ARG 的值，寫成 LABEL 會在本機沿用上一次建置的 commit。
 LABEL org.opencontainers.image.source="https://github.com/MiskaWu/realtime-arcade" \
-      org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.description="realtime-arcade 遊戲伺服器（每款一個執行檔，前端由伺服器提供）"
 COPY --from=go /out/ /app/
 COPY --from=web /out/ /app/
-# 預設跑搶記憶體（目前唯一可玩的一款）；部署包的單元各自指定 Entrypoint 與環境變數。
+# 預設跑搶記憶體（目前唯一可玩的一款）；部署時每款遊戲的容器各自指定 Entrypoint 與環境變數。
 # 公開埠綁全部介面（容器網路內）；管理埠（/metrics、/debug/pprof）只綁容器內的本機，不對外。
 ENV MR_ADDR=0.0.0.0:8080 \
     MR_ADMIN_ADDR=127.0.0.1:9090 \
