@@ -281,6 +281,14 @@ out=$(env -u DEPLOY_HOST_ID "${sec_env[@]}" ARCADE_NEXT_DEPLOY_ROLE= "$rs" ARCAD
   { echo "未通過  secrets：少了幾個就列出幾個"; indent "$out"; fail=1; }
 expect "secrets：沒給名稱" 1 "用法" -- "$rs"
 expect "secrets：名稱不合格" 1 "名稱不合格" -- "$rs" 'X;rm'
+# 部署後檢查只讀第一行：寫成多行時第二行以後的租戶會被靜默略過，所以一開始就擋（#62 第二輪）
+out=$(env TENANT_HEALTH_URLS=$'https://a.example/healthz\nhttps://b.example/' "$rs" TENANT_HEALTH_URLS 2>&1)
+rc=$?
+if ((rc == 0)) || [[ "$out" != *"TENANT_HEALTH_URLS 要寫在同一行"* ]] || grep -v '^::add-mask::' <<<"$out" | grep -q 'example'; then
+  echo "未通過  secrets：租戶網址有換行要失敗、說出原因、不印網址（結束碼 $rc）"; indent "$out"; fail=1
+else
+  echo "通過    secrets：租戶網址有換行要失敗、說出原因、不印網址"
+fi
 
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"

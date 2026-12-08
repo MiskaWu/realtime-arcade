@@ -77,7 +77,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 ### 多款遊戲的網址怎麼分
 
-已定（擁有者 2026-12-08）：每款掛在 `/<遊戲>/` 底下，之後加大廳時各款的網址不用改。目前只有搶記憶體：`https://<網域>/memory-rush/`。站台設定 `<專案>-site.caddy` 的實際分法：
+已定（擁有者 2026-12-08）：每款掛在 `/<遊戲>/` 底下，之後加大廳時各款的網址不用改。目前只有搶記憶體：`https://<網域>/memory-rush/`。站台設定 `site.caddy` 的實際分法：
 
 - `handle_path /memory-rush/*` 剝掉前綴再轉給伺服器，伺服器照舊只看到 `/v1/…`、`/healthz`、`/readyz` 與前端檔案。
 - `/memory-rush`（少了結尾斜線）308 轉到 `/memory-rush/`：頁面網址要以 `/` 結尾，前端才會以它為服務根解析 `v1/…`（`games/memory-rush/docs/spec/protocol.md` §4「網址的基準」）。這個網址之後不變，所以用永久轉址；查詢字串照樣帶過去（`/memory-rush?room=1` 轉到 `/memory-rush/?room=1`）。
@@ -126,8 +126,10 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 | podman secret | Parameter Store | 內容 |
 |---|---|---|
 | `<專案>_jwt_secret` | `/<專案>/jwt_secret` | 至少 32 位元組的亂數 |
-| `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼 |
+| `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
+
+伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 原樣印出。所以伺服器與遷移不可記錄連線字串、密碼或任何秘密的值。
 
 ### 和平台的約定
 
@@ -191,8 +193,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 
 值不寫進檔案，從 aws-infra 套用後的 output 抄（右欄是 output 名稱）。部署識別碼放 repo secrets：步驟標頭把 `env:` 與 `with:` 的值原樣印出、而且印在 `::add-mask::` 生效之前，放 repo 變數就會把含帳號編號的值留在公開的執行紀錄（lessons L-302）；secrets 在標頭與日誌都顯示 `***`。
 不用 environment secrets：預備環境的 job 掛上 environment，OIDC 的 sub 會變，aws-infra 的信任條件就不收。
-GitHub 只遮蔽秘密的完整值，所以每個部署 job 的第一步 `deploy/ci/deploy-ids.sh` 確認要用的 secrets 都設了（少了就列出名稱、失敗），並另外遮蔽倉庫網址裡的登錄位址與 `TENANT_HEALTH_URLS` 裡的單一網址；換身分的 action 另外遮蔽帳號識別碼。
-`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 讀這些名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的新名稱。
+GitHub 只遮蔽秘密的完整值，所以每個部署 job 的第一步 `deploy/ci/deploy-ids.sh` 確認要用的 secrets 都設了（少了就列出名稱、失敗；`TENANT_HEALTH_URLS` 有換行也失敗，部署後檢查只讀第一行），並另外遮蔽倉庫網址裡的登錄位址與 `TENANT_HEALTH_URLS` 裡的單一網址；換身分的 action 另外遮蔽帳號識別碼。
+`scripts/check-workflow-secrets.sh` 擋下用 `vars.` 讀這些名稱，以及結尾是 `_ROLE`、`_REPOSITORY`、`_BUCKET`、`_HOST_ID`、`_HEALTH_URLS` 的新名稱。名稱、`secrets`、`vars` 與長效金鑰的寫法都不分大小寫比對：運算式不分大小寫，允許清單放寬後長效金鑰也不能借允許的名稱傳進來（lessons L-303）。
 
 repo secrets（Settings → Secrets and variables → Actions → Repository secrets）：
 

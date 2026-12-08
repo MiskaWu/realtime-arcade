@@ -5,9 +5,11 @@
 #       部署識別碼（deployed 清單）：OIDC 要換的角色、映像倉庫、部署包儲存桶、主機、租戶健康檢查網址。它們不是憑證，
 #       拿到也換不到身分（角色的信任條件只收本 repo 的 OIDC），但含帳號編號與其他租戶的網址，不能進公開的執行紀錄
 #       （第 15 條）。用 vars 傳時，步驟標頭在 add-mask 之前就把值原樣印出；secrets 在標頭顯示 ***（D-2026-12-08-B-02）。
-# 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。
+# 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。不分大小寫：
+#   允許清單放寬後，金鑰可以借允許的名稱傳進來（aws configure set aws_access_key_id "${{ secrets.<允許的名稱> }}"），
+#   只靠「名稱不在允許清單」兜底的寫法就漏了（#62 第二輪 M-2，lessons L-303）。
 # 反過來，允許清單裡的名稱與看起來像部署識別碼的名稱（結尾 _ROLE、_REPOSITORY、_BUCKET、_HOST_ID、_HEALTH_URLS）
-# 不准用 vars 讀：同一個名稱只能是秘密（lessons L-302）。
+# 不准用 vars 讀：同一個名稱只能是秘密（lessons L-302）。名稱一樣不分大小寫：運算式的屬性名不分大小寫，vars.arcade_next_push_role 也讀得到。
 # CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -16,25 +18,26 @@ deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY A
   DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS)
 allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}")
 secret_like="$(IFS='|'; echo "${allowed[*]}")|[A-Za-z0-9_]*(_ROLE|_REPOSITORY|_BUCKET|_HOST_ID|_HEALTH_URLS)"
-banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY|anthropic_api_key'
+banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY' # 比對時不分大小寫
 
 shopt -s nullglob globstar
 files=(.github/workflows/*.yml .github/workflows/*.yaml .github/actions/**/*.yml .github/actions/**/*.yaml)
 bad=0
 for f in "${files[@]}"; do
-  if hits=$(grep -nE "$banned" "$f"); then
+  if hits=$(grep -inE "$banned" "$f"); then
     echo "$f 用了長效金鑰（雲端一律走 OIDC；Claude 用訂閱憑證）："; sed 's/^/  /' <<<"$hits"; bad=1
   fi
   while IFS= read -r name; do
     ok=0; for a in "${allowed[@]}"; do [[ "$name" == "$a" ]] && ok=1; done
     ((ok)) || { echo "$f 引用了不在允許清單的秘密 secrets.$name"; bad=1; }
-  done < <(grep -oE 'secrets\.[A-Za-z0-9_]+' "$f" | sed 's/^secrets\.//' | sort -u)
+  done < <(grep -oiE 'secrets\.[A-Za-z0-9_]+' "$f" | sed -E 's/^[^.]*\.//' | sort -u)
   # 不具名的取用（toJSON(secrets)、secrets[…]、secrets: inherit）會繞過允許清單：去掉註解、具名引用與「secrets:」對映鍵後，
-  # 只要還看得到 secrets 這個字就擋。
-  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | sed -E 's/secrets\.[A-Za-z0-9_]+//g; /^[[:space:]]*secrets:[[:space:]]*$/d' | grep -nE '(^|[^A-Za-z0-9_-])secrets([^A-Za-z0-9_.-]|$)'); then
+  # 只要還看得到 secrets 這個字就擋。運算式的 context 名稱不分大小寫（SECRETS.X、toJSON(Secrets) 一樣讀得到），先轉小寫再比；
+  # 上面具名的取用也不分大小寫地抓，名稱大小寫和允許清單不同就當成不在清單。
+  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | tr '[:upper:]' '[:lower:]' | sed -E 's/secrets\.[a-z0-9_]+//g; /^[[:space:]]*secrets:[[:space:]]*$/d' | grep -nE '(^|[^A-Za-z0-9_-])secrets([^A-Za-z0-9_.-]|$)'); then
     echo "$f 不具名地取用秘密（toJSON(secrets)、secrets[…]、secrets: inherit 都無法檢查）："; sed 's/^/  /' <<<"$hits"; bad=1
   fi
-  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | grep -nE "vars(\.|\[[[:space:]]*['\"])($secret_like)([^A-Za-z0-9_]|$)"); then
+  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | grep -inE "vars(\.|\[[[:space:]]*['\"])($secret_like)([^A-Za-z0-9_]|$)"); then
     echo "$f 用 vars 讀秘密或部署識別碼（步驟標頭會在 add-mask 之前印出原值，要改成 secrets.<名稱>）："; sed 's/^/  /' <<<"$hits"; bad=1
   fi
 done

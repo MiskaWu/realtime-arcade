@@ -29,5 +29,16 @@ printf 'jobs:\n  a:\n    steps:\n      - env: { B: "${{ vars[%s] }}" }\n        
 expect 1 "workflow 金鑰：vars[…] 讀部署識別碼" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 printf 'jobs:\n  a:\n    steps:\n      - env: { ROLE: "${{ vars.STAGING_DEPLOY_ROLE }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
 expect 1 "workflow 金鑰：新的角色或倉庫名稱也不能放 vars" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+# 允許清單放寬後，長效金鑰可以借允許的名稱傳進來：金鑰的寫法要不分大小寫地擋（#62 第二輪 M-2，lessons L-303）
+printf 'jobs:\n  a:\n    steps:\n      - run: aws configure set aws_access_key_id "${{ secrets.DEPLOY_BUCKET }}"\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：借允許的秘密名稱傳長效金鑰（小寫的 aws configure 寫法）" "aws_access_key_id" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { K: "${{ secrets.DEPLOY_HOST_ID }}" }\n        run: aws configure set Aws_Secret_Access_Key "$K"\n' >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：金鑰名稱大小寫混寫" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { ROLE: "${{ vars.arcade_next_push_role }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：小寫的 vars 名稱（運算式的屬性名不分大小寫）" "vars.arcade_next_push_role" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - run: echo ${{ SECRETS.DEPLOY_PASSWORD }}\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：大寫的 SECRETS 取用不在允許清單的秘密" "DEPLOY_PASSWORD" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    env: { ALL: "${{ toJSON(Secrets) }}" }\n' >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：toJSON(Secrets) 大小寫混寫" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 
 finish check-workflow-secrets

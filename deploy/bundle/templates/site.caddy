@@ -3,9 +3,11 @@
 # 網站根目錄先轉址到搶記憶體，之後由大廳接手（遊戲網址不變）；根目錄其餘路徑一律 404，留給大廳。
 # 上游是搶記憶體的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-memory-rush-%i）；沒在跑的位子查不到名字，
 # 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 {client_ip}：用戶端自己帶的同名標頭不會傳到伺服器，
-# 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。前提是 edge-caddy 全域不設 trusted_proxies，這時 {client_ip} 就是 TCP 對端；
-# 必須設時要同時設 trusted_proxies_strict（或前面的代理覆寫而不是附加 X-Forwarded-For）。只設 trusted_proxies 時，
-# 即使只信任前一跳，{client_ip} 也取 X-Forwarded-For 最左的值，用戶端可以偽造（deploy/README.md「待對照平台說明的假設」第 5 點，site.test.sh 有對照）。
+# 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。{client_ip} 由 edge-caddy 的全域設定決定：平台只信任 Cloudflare 的網段
+# （trusted_proxies static <網段>）、讀 CF-Connecting-IP（client_ip_headers），沒開 strict。所以橘色雲時 {client_ip} 是
+# CF-Connecting-IP 的值；灰色雲（用戶端直連）時是 TCP 對端，用戶端偽造的 CF-Connecting-IP、X-Forwarded-For、X-Real-IP 都到不了伺服器。
+# 平台若改成信任前一跳卻不設 client_ip_headers、也不開 strict，{client_ip} 會取 X-Forwarded-For 最左的值，用戶端可以偽造
+# （deploy/README.md「和平台的約定」edge-caddy 那列；site.test.sh 的 orange、gray 與負面對照 loose）。
 # Host 原樣轉給上游：reverse_proxy 預設就不改 Host，伺服器的 WebSocket 同源檢查靠它。不要加改寫 Host 的 header_up（check.sh 會擋）。
 # 字面由 check.sh 釘住，行為由 deploy/bundle/site.test.sh 實際跑 Caddy 驗。
 __DOMAIN__ {
