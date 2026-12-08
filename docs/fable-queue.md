@@ -18,6 +18,7 @@ Fable 用量恢復後由上而下處理，每項用 Fable 5.2 `high`。結論移
 
 | 編號 | 登記日 | 遊戲 | 原本該由 Fable 做的事 | 降級複核（PR、模型、等級、結論） | 補做材料（commit、規格、種子、trace） |
 |---|---|---|---|---|---|
+| FQ-003 | 2026-12-08 | platform | `platform/opsmetrics` 統計介面與 `platform/ledger` 帳本、結算語意的核心路徑審查（完整界線的四條性質是否撐得住對帳與公開頁；押注生命週期的機制在正式版 ADR-0004 寫成後一併審） | PR #18 各輪留言；第六輪程式審查 Fable 5.2 `high` 不通過、架構審查 Opus 5.5 `high` 不通過，裁決 [Z-01](decisions/2026-12-08-Z-01.md) 拆分，機制移出成 ADR-0004 草稿；v3 重切後的版本尚未經 Fable 審 | v2 `1ed5c62`（機制原文）、`d/arcadeops-interface-v3`（拆分後）；`platform/opsmetrics/SPEC.md` §4、§6.3、§9、§10；`docs/adr/0004-bet-lifecycle-and-completeness.md` |
 
 ## 已處理
 
