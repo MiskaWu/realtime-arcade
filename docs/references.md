@@ -141,7 +141,7 @@
 | GitHub 託管執行器 `ubuntu-24.04-arm` | arm64 的標準託管執行器標籤，不必用 larger runners；公開 repo 免費不限量，私有 repo 計入帳號內含的分鐘數、超過按分計費。`image.yml` 用它在 arm64 上原生建映像與跑 L6 | D（B 線，2026-12-08，網頁擷取摘要） | <https://docs.github.com/en/actions/reference/runners/github-hosted-runners> |
 | goose 的 `no_*` 建置標籤 | README 的建置標籤清單：`no_azuresql`、`no_clickhouse`、`no_libsql`、`no_mssql`、`no_mysql`、`no_postgres`、`no_sqlite3`、`no_vertica`、`no_ydb`；`no_mssql` 也會拿掉 azuresql。映像裡的 goose 帶 `no_postgres` 以外的七個（不另帶 `no_azuresql`），只留 postgres 驅動 | D（B 線，2026-12-08，網頁擷取摘要） | <https://github.com/pressly/goose>（README「lite version」） |
 | 映像摘要的查法 | 摘要一律是多平台索引（OCI image index）的摘要：用臨時容器 `podman run --rm quay.io/skopeo/stable:latest inspect --raw docker://<映像>` 取原始 manifest，`shasum -a 256` 算出摘要、`jq` 列平台（2026-12-08 B 線查四個映像）；`podman build` 以這些摘要拉取並建置成功，即為交叉驗證 | R（B 線，2026-12-08 實跑） | <https://github.com/containers/skopeo> |
-| Caddy（只用來驗站台設定的語法） | `docker.io/library/caddy:2.11.9`，摘要 `sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b`（2026-12-08 時 2.x 最新的正式 tag，`skopeo list-tags` 查得）；`image.yml` 的 `CADDY_IMAGE`。edge-caddy 本身的版本由平台決定，不在這裡 | R（B 線，2026-12-08） | <https://hub.docker.com/_/caddy> |
+| Caddy（驗站台設定的語法與行為，`site.test.sh`；也當行為測試的假上游） | `docker.io/library/caddy:2.11.9`，摘要 `sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b`（2026-12-08 時 2.x 最新的正式 tag，`skopeo list-tags` 查得）；`image.yml` 的 `CADDY_IMAGE`。edge-caddy 本身的版本由平台決定，不在這裡 | R（B 線，2026-12-08） | <https://hub.docker.com/_/caddy> |
 
 Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `commits/<tag>` 查得（2026-12-05）。`ci.yml` 一律寫 `@<SHA> # <tag>`，`check-versions` 會擋沒釘 SHA 的 `uses:`。
 | Fly.io 東京區域代碼 | `nrt` | D | <https://docs.fly.io/reference/regions>（清單中無香港；亞太另有 `sin`、`syd`） |

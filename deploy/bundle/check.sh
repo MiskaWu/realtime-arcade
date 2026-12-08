@@ -8,8 +8,9 @@
 #   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要用 JSON 陣列
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
-#   - 站台設定帶 header_up X-Real-IP、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線、handle_path 剝前綴），
-#     根目錄用暫時性轉址；/metrics、/debug 在根目錄與每款的前綴底下都擋；上游名稱對得上對外範本單元的別名（實例 a、b）
+#   - 站台設定：每段 reverse_proxy 帶 header_up X-Real-IP、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
+#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；根目錄用暫時性轉址；
+#     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
 #   - 有可執行的 <專案>-backup.sh
 set -uo pipefail
 (($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
@@ -26,6 +27,28 @@ vals() {
     /^[[:space:]]*[#;]/ { next }
     /^\[.*\]$/ { cur = $0; next }
     cur == sec { i = index($0, "="); if (i > 0 && substr($0, 1, i - 1) == key) print substr($0, i + 1) }
+  ' "$1"
+}
+
+# proxies <站台設定>：每個 reverse_proxy 區塊印一行「<前綴> <段> <health_uri> <xrip 或 ->」。
+# 前綴取自外層的 handle_path（沒有就是 -）；段是 ws（handle /v1/ws）、rest（不帶比對條件的 handle）或 other。
+# 註解先拿掉；大括號逐行計數（{client_ip} 這類佔位在同一行開合，不影響層數）。
+proxies() {
+  awk '
+    { sub(/#.*/, ""); line = $0; opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line) }
+    $1 == "handle_path" && opens > closes { pfx = $2; pdepth = depth + 1 }
+    $1 == "handle" && opens > closes { seg = ($2 == "/v1/ws") ? "ws" : (($2 == "{") ? "rest" : "other"); sdepth = depth + 1 }
+    $1 == "reverse_proxy" && opens > closes { n++; rp[n] = pfx; rs[n] = seg; rdepth = depth + 1; inrp = 1 }
+    inrp && $1 == "health_uri" { hu[n] = $2 }
+    inrp && $1 == "header_up" && tolower($2) == "x-real-ip" { xr[n] = 1 }
+    { depth += opens - closes }
+    inrp && depth < rdepth { inrp = 0 }
+    seg != "" && depth < sdepth { seg = "" }
+    pfx != "" && depth < pdepth { pfx = "" }
+    END {
+      for (i = 1; i <= n; i++)
+        printf "%s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] ? "xrip" : "-")
+    }
   ' "$1"
 }
 
@@ -100,27 +123,60 @@ caddy=("$dir"/*.caddy)
 for c in "${caddy[@]}"; do
   n=${c##*/}
   body=$(grep -v '^[[:space:]]*#' "$c")
-  grep -qE 'header_up[[:space:]]+X-Real-IP[[:space:]]' <<<"$body" || err "$n" "反向代理要帶 header_up X-Real-IP（伺服器只信任 edge-caddy 給的來源位址，驗收 E4）"
   if grep -qiE 'header_up[[:space:]]+[-+]?Host([[:space:]]|$)' <<<"$body"; then
     err "$n" "不得改寫轉給上游的 Host：伺服器的 WebSocket 同源檢查靠原樣的 Host（reverse_proxy 預設就不改）"
   fi
 
-  # 管理路徑兩層都擋：根目錄與每款的前綴底下（驗收 E3）
-  read -ra words <<<"$(grep -E '^[[:space:]]*@internal[[:space:]]+path[[:space:]]' <<<"$body" | head -n 1)"
-  need=(/metrics '/metrics/*' /debug '/debug/*')
-  for g in "${games[@]}"; do need+=("/$g/metrics" "/$g/metrics/*" "/$g/debug" "/$g/debug/*"); done
-  for p in "${need[@]}"; do
-    ok=0
-    for w in "${words[@]}"; do [[ "$w" == "$p" ]] && ok=1; done
-    ((ok)) || err "$n" "@internal 要擋 $p（根目錄與每款的前綴底下兩層都要，驗收 E3）"
+  # 每段 reverse_proxy 都帶 X-Real-IP（驗收 E4）；WebSocket 那段健康看 /healthz、其餘請求那段看 /readyz（驗收 E5）
+  rps_text=$(proxies "$c")
+  rps=()
+  [[ -z "$rps_text" ]] || mapfile -t rps <<<"$rps_text"
+  ((${#rps[@]})) || err "$n" "沒有 reverse_proxy"
+  for r in "${rps[@]}"; do
+    read -r rp rs hu xr <<<"$r"
+    case "$rs" in ws) seg="WebSocket 那段" ;; rest) seg="其餘請求那段" ;; *) seg="reverse_proxy（$rs）" ;; esac
+    [[ "$xr" == xrip ]] ||
+      err "$n" "$rp 底下 $seg沒帶 header_up X-Real-IP {client_ip}：用戶端自己帶的值會原樣轉給伺服器，伺服器又信任 edge-caddy（驗收 E4）"
+    if [[ "$rs" == ws && "$hu" != /healthz ]]; then
+      err "$n" "$rp 底下 WebSocket 那段的健康檢查要看 /healthz（目前 $hu）：換版時排空中的舊位子 /readyz 回 503，仍要收得到重連，進行中的局才打得完（驗收 E5）"
+    elif [[ "$rs" == rest && "$hu" != /readyz ]]; then
+      err "$n" "$rp 底下 其餘請求那段的健康檢查要看 /readyz（目前 $hu）：新配對與登入只進就緒的位子（驗收 E5）"
+    fi
   done
 
-  # 每款掛在 /<遊戲>/：少結尾斜線用 308 補上，剝掉前綴再轉給伺服器
+  # 管理路徑兩層都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
+  # （Caddy 的正則是 RE2；這裡用到的寫法在 grep -E 的語意相同，(?i) 換成 grep -i）
+  re=$(grep -E '^[[:space:]]*@internal[[:space:]]+path_regexp[[:space:]]' <<<"$body" | head -n 1 | awk '{ print $NF }')
+  if [[ -z "$re" ]]; then
+    err "$n" "要用 @internal path_regexp 擋 /metrics 與 /debug（根目錄與每款的前綴底下兩層都要，驗收 E3）"
+  elif [[ "$re" != '(?i)'* ]]; then
+    err "$n" "@internal 的正則要以 (?i) 開頭：不分大小寫，/METRICS 也要擋（驗收 E3）"
+  else
+    ere=${re#'(?i)'}
+    block=() allow=(/ /index.html) pfxs=('')
+    for g in "${games[@]}"; do pfxs+=("/$g" "/$g/"); done # 後者是前綴後多一個斜線（/memory-rush//metrics）
+    for pfx in "${pfxs[@]}"; do
+      block+=("$pfx/metrics" "$pfx/metrics/x" "$pfx/debug" "$pfx/debug/pprof/" "$pfx/metrics;x" "$pfx/metrics." "$pfx/metrics x" "$pfx/debug;x" "$pfx/METRICS")
+    done
+    for g in "${games[@]}"; do
+      allow+=("/$g/" "/$g/v1/ws" "/$g/v1/auth/guest" "/$g/healthz" "/$g/readyz" "/$g/index.html" "/$g/debugger.js" "/$g/assets/metrics.js")
+    done
+    for p in "${block[@]}"; do
+      grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 要擋 $p（根目錄與每款的前綴底下兩層都要，名稱後面接任何非名稱字元都算，驗收 E3）"
+    done
+    for p in "${allow[@]}"; do
+      ! grep -iqE -- "$ere" <<<"$p" || err "$n" "@internal 不能擋到 $p（遊戲自己的路徑）"
+    done
+  fi
+
+  # 每款掛在 /<遊戲>/：少結尾斜線用 308 補上並保留查詢字串，剝掉前綴再轉給伺服器；兩段 reverse_proxy 都要有
   for g in "${games[@]}"; do
-    grep -qE "^[[:space:]]*redir[[:space:]]+/${g}[[:space:]]+/${g}/[[:space:]]+308([[:space:]]|$)" <<<"$body" ||
-      err "$n" "/$g 要用 308 轉到 /$g/（前端的相對路徑以結尾斜線為基準）"
+    grep -qE "^[[:space:]]*redir[[:space:]]+/${g}[[:space:]]+/${g}/\\{\\?query\\}[[:space:]]+308([[:space:]]|$)" <<<"$body" ||
+      err "$n" "/$g 要用 308 轉到 /$g/{?query}（補結尾斜線，前端的相對路徑以它為基準；{?query} 保留查詢字串）"
     grep -qE "^[[:space:]]*handle_path[[:space:]]+/$g/\\*[[:space:]]*\\{" <<<"$body" ||
       err "$n" "要用 handle_path /$g/* 剝掉前綴（伺服器只認 /v1/…、/healthz、/readyz）"
+    grep -q "^/$g/\\* ws " <<<"$rps_text" || err "$n" "/$g/ 底下要有 WebSocket 那段（handle /v1/ws 的 reverse_proxy）"
+    grep -q "^/$g/\\* rest " <<<"$rps_text" || err "$n" "/$g/ 底下要有其餘請求那段（不帶比對條件的 handle 裡的 reverse_proxy）"
   done
   # 根目錄的轉址要暫時性：之後大廳接手根目錄，永久轉址會被瀏覽器記住
   grep -qE '^[[:space:]]*redir[[:space:]]+\*[[:space:]]+/[a-z0-9-]+/[[:space:]]+(302|307|temporary)([[:space:]]|$)' <<<"$body" ||

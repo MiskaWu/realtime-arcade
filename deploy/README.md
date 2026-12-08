@@ -79,15 +79,19 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 已定（擁有者 2026-12-08）：每款掛在 `/<遊戲>/` 底下，之後加大廳時各款的網址不用改。目前只有搶記憶體：`https://<網域>/memory-rush/`。站台設定 `<專案>-site.caddy` 的實際分法：
 
 - `handle_path /memory-rush/*` 剝掉前綴再轉給伺服器，伺服器照舊只看到 `/v1/…`、`/healthz`、`/readyz` 與前端檔案。
-- `/memory-rush`（少了結尾斜線）308 轉到 `/memory-rush/`：頁面網址要以 `/` 結尾，前端才會以它為服務根解析 `v1/…`（`games/memory-rush/docs/spec/protocol.md` §4「網址的基準」）。這個網址之後不變，所以用永久轉址。
+- `/memory-rush`（少了結尾斜線）308 轉到 `/memory-rush/`：頁面網址要以 `/` 結尾，前端才會以它為服務根解析 `v1/…`（`games/memory-rush/docs/spec/protocol.md` §4「網址的基準」）。這個網址之後不變，所以用永久轉址；查詢字串照樣帶過去（`/memory-rush?room=1` 轉到 `/memory-rush/?room=1`）。
 - 網站根目錄 `/` 302 轉到 `/memory-rush/`：用暫時性的轉址，因為大廳之後要接手根目錄，301、308 會被瀏覽器永久記住。根目錄其餘路徑一律 404，不落到任何一款。
-- `/metrics`、`/debug` 兩層都擋：根目錄的、`/memory-rush/` 底下的（含 `/memory-rush/metrics/*`、`/memory-rush/debug/*`），剝掉前綴之後再擋一次（`/memory-rush//metrics` 這類寫法）。
+- `/metrics`、`/debug` 兩層都擋：根目錄的、`/memory-rush/` 底下的，剝掉前綴之後再擋一次。用不分大小寫的正則（`path_regexp`）而不是字面路徑：
+  名稱後面接任何非名稱字元都算（`/metrics/x`、`/metrics;x`、`/metrics.`、`/metrics%20`、`/metrics%00`），前綴後多的斜線、`./`、`../`、編碼過的字母也擋；`/debugger.js` 這種只是開頭像的名稱不擋。
+  伺服器的公開埠本來就不掛這兩個路徑，這層是縱深防禦。
+- 兩個位子在換版時的分工：WebSocket 那段健康看 `/healthz`，排空中的舊位子（`/readyz` 已回 503）仍收得到帶它 cookie 的重連，進行中的局打得完；其餘請求那段看 `/readyz`，新配對與登入只進就緒的位子。兩段都覆寫 `X-Real-IP`。
 - Host 原樣轉給伺服器：reverse_proxy 預設就不改，伺服器的 WebSocket 同源檢查靠它；不加改寫 Host 的 `header_up`。
 - 位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
 - 用戶端（前端、Go 與 Python bot）的請求與配對回的 `v1/ws` 都是相對參照，對服務根解析（protocol.md §4）。
 
-`check.sh` 釘住字面（308、`handle_path`、兩層的管理路徑、根目錄是暫時性轉址、不改寫 Host），`site.test.sh` 實際跑 Caddy 驗行為。
-第二款宣告 `server` 時：站台設定加它的 308 與 `handle_path` 區塊、`@internal` 加它的前綴（`check.sh` 會照對外範本單元要這些）、L6 清單加它的網址、`site.test.sh` 加它的案例。
+`check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑與 `X-Real-IP`、根目錄是暫時性轉址、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
+`site.test.sh` 實際跑 Caddy 驗行為（含一個 `/readyz` 回 503 的排空位子）。
+第二款宣告 `server` 時：站台設定加它的 308 與 `handle_path` 區塊、`@internal` 的正則加它的前綴（`check.sh` 會照對外範本單元要這些）、L6 清單加它的網址、`site.test.sh` 加它的案例。
 
 沒選的做法：每款一個子網域，每款要多一筆 DNS 與憑證。
 
@@ -108,10 +112,10 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 | `<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `<專案>-db.container`、`<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `<專案>-site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；兩層都擋 `/metrics`、`/debug`；`X-Real-IP` 一律覆寫、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。行為由 `site.test.sh` 驗 |
+| `<專案>-site.caddy` | edge-caddy 的站台設定：搶記憶體在 `/memory-rush/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；兩層都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `<專案>-backup.sh` | `pg_dump` 自訂格式，寫到標準輸出或指定檔 |
 
-`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定帶 `X-Real-IP`、不改寫 Host、每款的 308 與 `handle_path`、根目錄暫時轉址、兩層都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查用 JSON 陣列、站台設定每段帶 `X-Real-IP`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄暫時轉址、兩層都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、有備份腳本），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret（正式值放在 SSM 的 `/<專案>/` 底下，由平台建成 secret）：
 
@@ -129,13 +133,15 @@ DOCKER=podman deploy/bundle/site.test.sh                                    # �
 2. 換版由平台啟動閒置的位子、等它健康（`Notify=healthy`）再停舊位子；站台設定同時列出兩個位子，沒在跑的位子由健康檢查排除。
 3. secret 的名稱是 `<專案>-<SSM 參數名>`；edge-caddy 在 `edge.network` 上的名稱是 `edge-caddy`、位址固定是 `172.30.0.2`（平台的 edge 單元寫死這個位址，動態分配只用 `.128/25`；伺服器只信任這一個位址送來的 `X-Real-IP`）。
 4. 主機的 podman 支援 `NetworkAlias=`、`StopTimeout=`、`HealthCmd=` 的 JSON 陣列寫法。
+5. edge-caddy 的全域設定沒有設 `trusted_proxies`，或只設平台自己前面的代理：站台設定的 `header_up X-Real-IP {client_ip}` 只在這時等於 TCP 對端。
+   設得太寬時 `{client_ip}` 會改從用戶端帶的轉發標頭（`X-Forwarded-For`）取，伺服器又信任 edge-caddy 給的值，來源位址就能偽造（驗收 E4）。
 
 ## 已知限制
 
 - 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包。
 - 換版期間，排空中的舊位子上的玩家若重新整理頁面（不是單純斷線重連），頁面請求會把 cookie 改指到新位子，
   之後的重連就回不到舊位子上的房間。單純斷線重連沿用原本的 cookie，回得去。
-- Quadlet 單元與站台設定沒在真的 podman 與 edge-caddy 上跑過：站台設定由 image.yml 用 Caddy 官方映像驗語法；
+- Quadlet 單元與站台設定沒在真的 podman 與 edge-caddy 上跑過：站台設定由 image.yml 用釘版的 Caddy 映像驗語法與行為（`site.test.sh`），但不是平台上那台 edge-caddy 的版本與全域設定；
   單元要等本機 podman 虛擬機恢復或平台的主機演練（aws-infra 的 `tests/host-sim/run.sh`）。
 - 伺服器的版本字串來自 Go 的 VCS 資訊，映像建置時沒有 `.git`，所以 `Welcome.server_build` 是 `dev`；版本看映像的
   `org.opencontainers.image.revision` 標籤。要讓遊戲內也看得到，需要伺服器改讀建置參數（屬 FA 線）。
