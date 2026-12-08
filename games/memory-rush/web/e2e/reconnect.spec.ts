@@ -1,5 +1,5 @@
 // L4：斷線重連（netcode §9）——以快照整個取代狀態、序號只往上接（lessons L-003）、不去同步。
-import { expect, test } from '@playwright/test';
+import { type PlaywrightTestArgs, expect, test } from '@playwright/test';
 import { Phase, aimAt, joinGame, sampleAround, serverHash, waitPhase } from './helpers';
 
 test('局中斷線：重連後追上、雜湊與伺服器一致、可繼續開火', async ({ page, request }) => {
@@ -52,9 +52,32 @@ test('斷網 3 秒（Chromium 離線模擬）：看門狗判定斷線、恢復�
   context,
   request,
 }) => {
+  await offline3s({ page, context, request }, false);
+});
+
+test('斷網 3 秒、全程按住連射：不會用完重連額度，恢復後一樣接回', async ({
+  page,
+  context,
+  request,
+}) => {
+  await offline3s({ page, context, request }, true);
+});
+
+async function offline3s(
+  { page, context, request }: Pick<PlaywrightTestArgs, 'page' | 'context' | 'request'>,
+  holding: boolean,
+): Promise<void> {
   await joinGame(page, 'e2e-offline');
   await waitPhase(page, Phase.Playing);
   await page.waitForTimeout(500);
+  if (holding) {
+    // 斷線前送出的幾發會在離線期間陸續逾時
+    const vp = page.viewportSize();
+    if (vp === null) throw new Error('no viewport');
+    await page.mouse.move(vp.width / 2, vp.height / 3);
+    await page.mouse.down();
+    await page.waitForFunction(() => (window.__MR_TEST__?.predictions().length ?? 0) >= 3);
+  }
   const t0 = await page.evaluate(() => window.__MR_TEST__?.tick() ?? 0);
   await context.setOffline(true);
   await page.waitForTimeout(3_000);
@@ -74,4 +97,4 @@ test('斷網 3 秒（Chromium 離線模擬）：看門狗判定斷線、恢復�
     await serverHash(request, room, snapTick),
   );
   expect(await page.evaluate(() => window.__MR_TEST__?.desyncCount())).toBe(0);
-});
+}
