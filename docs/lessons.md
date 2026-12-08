@@ -420,4 +420,15 @@ flowchart LR
 - 狀態：部分強制，只涵蓋搶記憶體的 L4。lint 只擋兩種語法形狀：spec 裡呼叫名為 `displayChips`、`publicState` 的成員；`joinGame` 寫在 `.all`、`.map`、`.forEach` 呼叫或迴圈裡面。仍靠審查的缺口：依序 `await joinGame` 多頁；先把各頁的 `joinGame(…)` 存進變數、再 `Promise.all([a, b])`（正是原本出錯的形狀）；先包一層函式再在 `Promise.all` 裡呼叫；`Promise.race`；`Promise.allSettled` 搭配陣列字面值（裡面用 `.map` 仍會被擋）；`flatMap`、`reduce`、`Array.from(pages, fn)`；命名空間匯入（`helpers.joinGame`）與別名匯入（`import { joinGame as j }`）；用 `openGame` 加手動按開始自己拼；`h['displayChips']()`、先解構再呼叫、`.call(h)`；按下開始後登入加配對仍要在 3 秒內完成；拿兩份不同時刻的取樣比較會變的欄位、其他隨 Frame 變動的鉤子值、動作之間的間隔。一案一頁的參數化測試會被誤擋，見 `eslint.config.js` 的註解。
 - 相關：netcode §6、§12；game-rules §2（MATCHING ≤ 3 秒）；L-003
 
+### L-300　commit 前的 L0 看不到只在歷史裡掃的密鑰，推上去的分支讓每條 CI 的全歷史掃描一起變紅
+
+- 日期：2026-12-08　發現於：推送 b/real-ip 之後補跑 `scripts/verify-report.sh L0` 做 PR 證據
+- 症狀：新的 L3 測試把 L3 的假密鑰寫進環境變數表（`"MR_JWT_SECRET": "…"`），gitleaks 的 generic-api-key 抓到。commit 前照 CI l0-static 的清單逐項跑過、全綠；commit 並推送之後 `make check-secrets-history` 才紅。
+- 根因：兩件事疊在一起。一、`check-secrets-history` 是 `gitleaks git --log-opts="--all"`，只掃 git 歷史；工作樹裡還沒 commit 的內容不在範圍內，所以 commit 前跑 L0 一定是綠的，而 repo 沒有掃暫存區的檢查。二、`--all` 掃所有 ref，CI 的 checkout 用 `fetch-depth: 0` 會抓下遠端每個分支，所以一個分支推上去之後，main 與其他 PR 的 l0-static 也一起掃到它；分支合不合併都一樣，只有加允許項或刪掉遠端分支解得掉，修正 commit 蓋不掉歷史。同一個值在 `harness_integration_test.go` 寫成 `[]byte("…")` 沒被抓，是因為規則要「關鍵字、等號或冒號、引號」的形狀。
+- 為什麼沒有更早被抓到：commit 前的清單照 CI 抄（L-028），CI 這一項本來就只看歷史；從 commit 到推送之間沒有一關掃新 commit。
+- 修正：`.gitleaks.toml` 加一條只比對這個值的允許項（逐條、附理由，照檔頭規定）。對照：同一個值放行，最後一個字改掉就照擋（`gitleaks dir` 各跑一次，結束碼 0 與 1）。
+- 強制手段：沒有新增。現有的 `make check-secrets-history` 會擋，但在推送之後，而且一擋就是所有分支。
+- 狀態：部分強制。缺口是 commit 前不掃暫存區。建議加一個掃暫存區的目標（`gitleaks git --pre-commit --staged`）進 `verify-fast` 或 `lefthook.yml` 的 pre-commit（兩者屬協調線）；在那之前，commit 之後、推送之前補跑一次 `make check-secrets-history`。
+- 相關：L-028；憲法第 15 條
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
