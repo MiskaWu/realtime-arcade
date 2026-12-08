@@ -5,6 +5,8 @@ import { expect, test } from '@playwright/test';
 import { Phase, aimAt, joinGame, sample, sampleAround, waitPhase } from './helpers';
 
 const RATE_LIMITED = 1;
+/** 子彈壽命（game-rules §4）：超過就到期退還押注。 */
+const BULLET_LIFETIME_TICKS = 160;
 
 test('冷卻內連發：第二發被拒、預測子彈移除、顯示籌碼加回、不去同步', async ({ page }) => {
   await joinGame(page, 'e2e-reject');
@@ -40,7 +42,8 @@ test('冷卻內連發：第二發被拒、預測子彈移除、顯示籌碼加�
   // 被拒那發的押注加回：沒有未確認押注，顯示籌碼等於同一瞬間的權威籌碼
   expect(settled.displayChips).toBe(settled.chips);
   // 權威只扣了被接受的那一發。第一發可能已經打中，扣掉派彩再比；
-  // 子彈壽命 160 tick（8 秒），這段不到 3 秒，不會有到期退還。
+  // 到期退還不受派彩影響，所以先確認取樣時第一發還沒到期（子彈壽命，game-rules §4）。
+  expect(settled.tick - before.tick).toBeLessThan(BULLET_LIFETIME_TICKS);
   expect(settled.chips - settled.paidOut).toBe(before.chips - before.paidOut - 2);
 
   // 拒絕也會推進 last_client_seq（netcode §2）；下一個快照要對得上

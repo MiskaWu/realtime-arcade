@@ -109,17 +109,25 @@ export async function sampleAround(
   return page.evaluate((list) => {
     const h = window.__MR_TEST__;
     if (h === undefined) throw new Error('沒有測試鉤子');
+    // 欄位改名或拿掉時會讀到 undefined，相減得 NaN；toBe 用 Object.is，NaN 等於 NaN，
+    // 斷言會默默通過。所以每個數字都先確認是有限的數。
+    const num = (v: unknown, name: string): number => {
+      if (typeof v !== 'number' || !Number.isFinite(v)) {
+        throw new Error(`${name} 不是有限的數字：${String(v)}`);
+      }
+      return v;
+    };
     const read = (): Sample => {
       const seat = h.seat();
-      const state = h.publicState() as { seats: { chips: number; paidOut: number }[] };
-      const me = state.seats[seat];
+      const state = h.publicState() as { seats?: { chips?: unknown; paidOut?: unknown }[] };
+      const me = state.seats?.[seat];
       if (me === undefined) throw new Error(`publicState 沒有座位 ${String(seat)}`);
       return {
-        tick: h.tick(),
-        desync: h.desyncCount(),
-        chips: me.chips,
-        paidOut: me.paidOut,
-        displayChips: h.displayChips(),
+        tick: num(h.tick(), 'tick'),
+        desync: num(h.desyncCount(), 'desyncCount'),
+        chips: num(me.chips, 'chips'),
+        paidOut: num(me.paidOut, 'paidOut'),
+        displayChips: num(h.displayChips(), 'displayChips'),
         predictions: h.predictions(),
       };
     };
