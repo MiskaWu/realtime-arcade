@@ -6,7 +6,7 @@ import {
   ROUND_TICKS,
   attachStates,
   autoFire,
-  joinGame,
+  joinTogether,
   serverHash,
   waitPhase,
   waitResult,
@@ -27,14 +27,13 @@ test('四人同房：雜湊一致、去同步為 0、驗牌通過', async ({ bro
 });
 
 async function play(pages: Page[], request: APIRequestContext): Promise<void> {
-  // 3 秒的湊人窗內一起按開始
-  await Promise.all(pages.map((p, i) => joinGame(p, `e2e-${String(i + 1)}`)));
-
-  const rooms = await Promise.all(pages.map((p) => p.evaluate(() => window.__MR_TEST__?.roomId())));
-  expect(new Set(rooms).size, `房間：${rooms.join(', ')}`).toBe(1);
+  // 四頁都載入、填好名稱後才一起按開始，落在 3 秒的湊人窗內（lessons L-040）
+  const room = await joinTogether(
+    pages,
+    pages.map((_, i) => `e2e-${String(i + 1)}`),
+  );
   const seats = await Promise.all(pages.map((p) => p.evaluate(() => window.__MR_TEST__?.seat())));
   expect(new Set(seats).size).toBe(4);
-  const room = rooms[0] ?? '';
 
   await Promise.all(pages.map((p) => waitPhase(p, Phase.Playing)));
   await Promise.all(pages.slice(1).map((p, i) => autoFire(p, 300 + i * 40, [2, 5, 1][i] ?? 1)));

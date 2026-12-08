@@ -138,7 +138,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 
 | 測試（搶記憶體） | 斷言 |
 |---|---|
-| `four-players.spec.ts` | 四頁同房、座位各不相同；每秒取四頁都已套用的快照 tick `t`，四頁的 `hashAt(t)` 都等於伺服器 `/debug/hash?room=…&tick=t`（只在測試模式開啟），整局至少比到 60 個點；全程 `desyncCount() == 0`；`hashAt(1800)` 等於 `RoundResult.final_state_hash`；錯誤計數 0；按「我要驗牌」六項全過 |
+| `four-players.spec.ts` | 四頁都載入、填好名稱後才一起按開始（`joinTogether`），四頁同房、座位各不相同；每秒取四頁都已套用的快照 tick `t`，四頁的 `hashAt(t)` 都等於伺服器 `/debug/hash?room=…&tick=t`（只在測試模式開啟），整局至少比到 60 個點；全程 `desyncCount() == 0`；`hashAt(1800)` 等於 `RoundResult.final_state_hash`；錯誤計數 0；按「我要驗牌」六項全過 |
 | `fire-predict.spec.ts` | `fire()` 前後在同一個 JS 工作內取樣：權威籌碼不動、`displayChips` 已扣押注、預測狀態為 `pending`；1 秒內綁定 `bullet_id`；連發 5 顆（每發前先等過本地開火間隔）全被接受；過一個快照後去同步 0，同一份取樣裡 `displayChips` 等於權威籌碼 |
 | `reject-rollback.spec.ts` | 以 `fireUnchecked` 在同一 tick 送兩發（本地預檢會擋，所以繞過），同一瞬間 `displayChips` 扣兩發 → 兩發都有結果後取樣：第一發綁定、第二發收到 `RATE_LIMITED`、預測移除，`displayChips` 等於同一瞬間的權威籌碼，權威籌碼扣掉派彩後只少了第一發的押注；過一個快照後去同步 0（拒絕也推進 `last_client_seq`）；之後照常開火、序號接續。原本寫的「籌碼不足」需要先輸光籌碼、在 L4 時限內做不到，改用冷卻 |
 | `reconnect.spec.ts` | (1) `context.setOffline(true)` 斷網 3 秒：tick 停住、1 秒看門狗觸發重連；恢復後連線回到 open、下一個快照點雜湊等於伺服器、去同步 0。(2) 有一發在途時以 `dropConnection()` 主動斷線 → 重連成功、雜湊一致；重連後的序號大於斷線前送出的任何一發且被接受（lessons L-003） |
@@ -146,7 +146,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `mobile.spec.ts` | `iPhone 15 landscape`、`Pixel 7 landscape` 裝置描述檔（以 Chromium 執行）：押注按鈕 ≥ 44×44、點選押注生效、觸控放開即開火並被接受；改成直向時顯示「請轉橫向」 |
 | `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `games/memory-rush/web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
 
-要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame（lessons L-040，ESLint 擋直接呼叫）。
+要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。兩條都有 ESLint 規則擋舊寫法（lessons L-040）。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
 指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
 
