@@ -1,6 +1,8 @@
 # 上架（憲法第 6 條後半）：release/manifest.json 的變更合併進 main 後觸發；正式部署綁 prod 環境，
 # 由擁有者試玩後按「核准部署」（環境的必要審核者，代理不得核准）；部署成功才打 v* tag。
 # 這是骨架（G0）：部署步驟由 B 部署線補上，補上之前「部署」一定失敗，所以不會打出沒有部署的 tag。
+# arcade 角色的信任條件綁 release.yml@refs/heads/main 與 environment:prod，另加 ref=refs/heads/main（docs/handoff/02）；
+#   改檔名、拆檔或改環境名稱都要先改 aws-infra。
 # 注意：用 GITHUB_TOKEN 推的 tag 不會再觸發其他 workflow（docs/references.md §4），正式部署要在這個 workflow 內完成。
 # 改這個檔後跑 `make lint-ci`。
 name: release
