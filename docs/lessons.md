@@ -406,8 +406,20 @@ flowchart LR
 - 根因：`Makefile` 對 `GAME` 做了 `export`，從 make 啟動的每支測試腳本都繼承它；測試裡呼叫「會讀 GAME」的腳本時沒有清掉。`makefile-layers.test.sh` 早就用 `env -u GAME` 處理，但這個寫法沒有變成每支測試共通的做法。
 - 為什麼沒有更早被抓到：CI 與日常驗證都不帶 `GAME`，沒有任何一格在外層設 `GAME` 跑 `make test-scripts`。
 - 修正：測試裡的 `purity()` 改成 `env -u GAME …`，要測 `GAME` 的案例自己明確帶；新增「外層 `GAME=memory-rush` 時 zed 的違規仍要被抓到」一案（舊的 `purity()` 下為紅）。
-- 強制手段：`scripts/check-sim-tests.test.sh`；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
-- 狀態：部分強制。缺口：其他會讀 `GAME` 的腳本測試，仍靠各呼叫點自己 `env -u GAME`，CI 不帶 `GAME` 所以漏了不會紅。後續：把清 `GAME` 收進 `run-script-tests.sh` 集中做（這輪不做）。
+- 後續修正（F0 第二個 PR）：清 `GAME` 收進 `scripts/run-script-tests.sh` 集中做（`unset GAME`），每支測試都不會看到外層的 `GAME`；各呼叫點的 `env -u GAME` 留著當直接執行單支測試時的防線。
+- 強制手段：`scripts/check-sim-tests.test.sh`；`scripts/run-script-tests.test.sh`（外層 `GAME=memory-rush` 時假測試看不到它；突變：拿掉 `unset GAME` 那行就轉紅）；驗證時 `make test-scripts` 要帶與不帶 `GAME=memory-rush` 各跑一次。
+- 狀態：已強制
+
+### L-034　規章的測試欄接受目錄，目錄一建立就算「已指向測試」
+
+- 日期：2026-12-08　發現於：#25 的資安審查，F0 在第二個 PR 收
+- 症狀：`check-game-conformance.sh` 對路徑型的參照只用 `[[ -e ]]` 判斷存在。規章寫 `games/<id>/web/e2e` 這種目錄，目錄一建立就通過，裡面有沒有測試都不看。
+- 根因：「存在」被當成「有東西可驗」。目錄是容器，不是證據；指到目錄等於把檢查的責任交給之後的人。
+- 為什麼沒有更早被抓到：測試只有「指向不存在的路徑要失敗」，沒有「指向存在但不是檔案的路徑」這一案。
+- 修正：路徑參照只收 repo 底下的實檔：目錄、絕對路徑、含 `..`、符號連結（或解析後在 repo 外）、空檔各自失敗並說明原因。#36 的審查另指出，第一版只擋目錄，`/etc/hosts`、`../..`、指出 repo 的符號連結、空的 `.gitkeep` 都能過。
+- 強制手段：`scripts/check-game-conformance.test.sh`（目錄、絕對路徑、`..`、指到 repo 外與 repo 內的符號連結、空檔各一案要失敗並說明原因；改指到目錄裡的實檔才通過）。
+- 狀態：部分強制。缺口：只要是有內容（非空白）的實檔就收，沒有限定是測試或腳本檔名（例如指到 `README.md` 也過）；完整做法是只接受測試檔（`*_test.go`、`*.test.ts`、`*.spec.ts`、`test_*.py`）與 `scripts/` 的腳本，另開追蹤，見 `docs/handoff.md` 的 F0 表。
+- 相關：憲法第 14 條；`scripts/check-game-conformance.sh` 第 12 項
 
 ### L-040　L4 測試隱含的時序沒寫進程式，成敗看機器快慢
 

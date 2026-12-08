@@ -8,7 +8,13 @@ conformance_fixture() { # 一款合格的遊戲 demo，待補清單有一列
   local d=$1
   mkdir -p "$d/games/demo/internal/sim" "$d/docs/decisions" "$d/scripts"
   printf 'package sim\n\nfunc TestLedgerConservation(t *testing.T) {}\nfunc TestRTPExhaustive(t *testing.T) {}\nfunc TestDeterminism(t *testing.T) {}\nfunc TestMaliciousFires(t *testing.T) {}\n' >"$d/games/demo/internal/sim/sim_test.go"
-  touch "$d/scripts/check-sim-purity.sh" "$d/docs/decisions/2026-12-08-G0-01.md"
+  printf "#!/usr/bin/env bash\n" >"$d/scripts/check-sim-purity.sh"; touch "$d/docs/decisions/2026-12-08-G0-01.md"
+  # 第 14 條的逐項檢查（企劃書、設計產物、數學複核）：合格範例三項都已具備
+  mkdir -p "$d/games/demo/docs/design" "$d/games/demo/docs/math-review"
+  printf "# Demo 企劃書\n\n一句話：玩家押注，看牌桌翻牌。\n" >"$d/games/demo/docs/design-brief.md"
+  printf "# Demo 設計產物\n" >"$d/games/demo/docs/design/README.md"; printf "版面稿\n" >"$d/games/demo/docs/design/layout.md"
+  printf "# 複核\n\n- 結論：通過\n" >"$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+  printf 'module\town_impl\tblock_after\treason\n' >"$d/scripts/platform-modules.tsv"
   cat >"$d/games/demo/RULES.md" <<'EOF'
 # Demo 規章
 
@@ -135,5 +141,215 @@ expect 0 "conformance：基準上沒有的新遊戲，新增待補列指向既�
 git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=test -c commit.gpgsign=false commit -q -m demo-in-base && git -C "$d" update-ref refs/remotes/origin/main HEAD
 printf 'demo\tstats-interface\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 0 "conformance：遊戲已在基準上，同樣的新增就擋下" conf_err "$d" "既有遊戲 demo 新增待補項目"
+
+# ---- 第 14 條逐項檢查：企劃書、設計產物、數學複核（B1、B4）----
+# 規則：項目具備就不得留著待補列（要刪）；沒具備又沒登記待補列就失敗；沒具備但登記了只警告。
+item_repo() { # $1 名稱：合格範例，基準已記下（新遊戲不受「只能變短」限制，所以先把這款放進基準）
+  local d
+  d=$(newrepo "$1") || exit 1; conformance_fixture "$d"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+  echo "$d"
+}
+add_pending_row() { # 既有遊戲新增待補列要附這個 PR 新增的裁決，所以用一份新的
+  touch "$1/docs/decisions/2026-12-09-F0-01.md"
+  printf 'demo\t%s\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-09-F0-01.md\n' "$2" >>"$1/scripts/conformance-pending.tsv"
+}
+
+d=$(item_repo i1); rm "$d/games/demo/docs/design-brief.md"
+expect 0 "conformance：沒有企劃書、也沒登記待補列，失敗" conf_err "$d" "缺企劃書"
+add_pending_row "$d" design-brief
+expect 0 "conformance：沒有企劃書但登記了待補列，只警告（不得上架）" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(item_repo i2); add_pending_row "$d" design-brief
+expect 0 "conformance：企劃書已經有了還留著待補列，要刪掉" conf_err "$d" "design-brief」這一列"
+d=$(item_repo i3); printf '# Demo 企劃書\n\n## 一句話\n…（玩家在這款遊戲裡做什麼）\n' >"$d/games/demo/docs/design-brief.md"
+expect 0 "conformance：企劃書還是範本（有「…（」佔位行），算沒寫" conf_err "$d" "缺企劃書"
+
+d=$(item_repo i4); rm "$d/games/demo/docs/design/layout.md"
+expect 0 "conformance：設計目錄只有 README，沒有任何稿，失敗" conf_err "$d" "缺設計產物"
+mkdir "$d/games/demo/docs/design/states"
+expect 0 "conformance：設計目錄多了空子目錄不算稿，失敗" conf_err "$d" "缺設計產物"
+add_pending_row "$d" design-artifacts
+expect 0 "conformance：設計產物沒有但登記了待補列，只警告" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(item_repo i5); add_pending_row "$d" design-artifacts
+expect 0 "conformance：設計產物已經有了還留著待補列，要刪掉" conf_err "$d" "design-artifacts」這一列"
+
+d=$(item_repo i6); rm "$d/games/demo/docs/math-review/2026-12-09-R-001.md"
+expect 0 "conformance：沒有數學複核紀錄、也沒登記待補列，失敗" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n只有過程，沒有結論行\n' >"$d/games/demo/docs/math-review/2026-12-09-R-002.md"
+expect 0 "conformance：複核紀錄沒有「結論」行，不算" conf_err "$d" "缺數學複核紀錄"
+add_pending_row "$d" math-review
+expect 0 "conformance：沒有複核紀錄但登記了待補列，只警告" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(item_repo i7); add_pending_row "$d" math-review
+expect 0 "conformance：複核紀錄已經有了還留著待補列，要刪掉" conf_err "$d" "math-review」這一列"
+
+# 規章測試欄的路徑參照要指到檔案：目錄一建立就算通過等於沒檢查（#25 的資安審查）。
+d=$(item_repo r1); mkdir -p "$d/games/demo/e2e-dir"
+sed -i.bak 's#| RTP | 96% | §10 | `TestRTPExhaustive` |#| RTP | 96% | §10 | `TestRTPExhaustive`、`games/demo/e2e-dir` |#' "$d/games/demo/RULES.md"; rm -f "$d/games/demo/RULES.md.bak"
+expect 0 "conformance：測試欄只指到目錄，失敗並說要指到檔案" conf_err "$d" "是目錄"
+echo "test(1)" >"$d/games/demo/e2e-dir/a.spec.ts"
+sed -i.bak 's#`games/demo/e2e-dir`#`games/demo/e2e-dir/a.spec.ts`#' "$d/games/demo/RULES.md"; rm -f "$d/games/demo/RULES.md.bak"
+expect 0 "conformance：指到目錄裡的檔案，通過" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# ---- 使用 platform 模組（docs/handoff/08 第 3 節；擋下日之前警告、之後失敗）----
+plat_repo() { # $1 名稱：platform/session 已交付；demo 有自己的 internal/token、沒有 import 它
+  local d
+  d=$(item_repo "$1") || exit 1
+  mkdir -p "$d/platform/session" "$d/games/demo/internal/token"
+  printf 'package session\n' >"$d/platform/session/session.go"
+  printf 'package token\n' >"$d/games/demo/internal/token/token.go"
+  printf 'module\town_impl\tblock_after\treason\nsession\tinternal/token\t2026-12-11\t訪客登入與 token\n' >"$d/scripts/platform-modules.tsv"
+  echo "$d"
+}
+plat() { env CI=true CONFORMANCE_TODAY="$2" CHECK_ROOT="$1" "$here/check-game-conformance.sh"; }
+plat_err() { local out; out=$(plat "$1" "$2" 2>&1) && return 1; grep -qF -- "$3" <<<"$out"; }
+plat_warn() { local out; out=$(plat "$1" "$2" 2>&1) || return 1; grep -qF -- "$3" <<<"$out"; }
+d=$(plat_repo p1)
+expect 0 "platform 模組：擋下日當天還只是警告" plat_warn "$d" 2026-12-11 "自己的實作"
+expect 0 "platform 模組：擋下日之後失敗" plat_err "$d" 2026-12-12 "自己的實作"
+printf 'package token\n\nimport _ "github.com/MiskaWu/realtime-arcade/platform/session"\n' >"$d/games/demo/internal/token/token.go"
+expect 0 "platform 模組：有 import 就通過（擋下日之後也一樣）" plat "$d" 2026-12-20
+d=$(plat_repo p2); rm -r "$d/platform/session"; mkdir -p "$d/platform/session"; : >"$d/platform/session/README.md"
+expect 0 "platform 模組：模組還沒交付（只有 README，沒有 .go）時不查" plat "$d" 2026-12-20
+d=$(plat_repo p3); rm -r "$d/games/demo/internal/token"
+expect 0 "platform 模組：遊戲沒有自己的同功能實作時通過" plat "$d" 2026-12-20
+d=$(plat_repo p4); sed -i.bak 's/2026-12-11/2026-13-45/' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 模組：清單的日期不是真的日期，失敗" plat_err "$d" 2026-12-01 "platform-modules.tsv"
+
+# ---- #36 第一輪審查的七項（頭 1e21b66）----
+# 1) 數學複核：最新一份的結論要是「通過」；「不通過」「待填」都不算具備（baccarat 的 FQ-001 就是不通過）。
+mr() { # $1 目錄、$2 檔名、$3 結論行的內容
+  rm -f "$1"/games/demo/docs/math-review/*.md
+  printf '# 複核\n\n- 結論：%s\n' "$3" >"$1/games/demo/docs/math-review/$2"
+}
+d=$(item_repo m1); mr "$d" 2026-12-09-R-001.md '**不通過**；必須修 1 項'
+expect 0 "複核：結論是不通過（粗體），不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '待填'
+expect 0 "複核：結論還沒填（待填），不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md ''
+expect 0 "複核：結論行是空的，不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '**通過**'
+expect 0 "複核：結論是粗體的通過，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+printf '# 複核\n\n- 結論：**不通過**\n' >"$d/games/demo/docs/math-review/2026-12-10-R-002.md"
+expect 0 "複核：舊的通過、最新一份是不通過，以最新為準，不算具備" conf_err "$d" "缺數學複核紀錄"
+printf '# 複核\n\n- 結論：通過\n' >"$d/games/demo/docs/math-review/2026-12-11-R-003.md"
+expect 0 "複核：不通過之後又有一份通過，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 2) 路徑參照要在 repo 底下、是檔案、不是符號連結、不是空檔。
+ref_fixture() { # $1 名稱 $2 要放進測試欄的參照
+  local d
+  d=$(item_repo "$1") || exit 1
+  sed -i.bak "s#| RTP | 96% | §10 | \`TestRTPExhaustive\` |#| RTP | 96% | §10 | \`TestRTPExhaustive\`、\`$2\` |#" "$d/games/demo/RULES.md"; rm -f "$d/games/demo/RULES.md.bak"
+  echo "$d"
+}
+d=$(ref_fixture e1 /etc/hosts)
+expect 0 "路徑參照：絕對路徑不收" conf_err "$d" "絕對路徑"
+d=$(ref_fixture e2 ../outside.txt); echo x >"$d/../outside.txt"
+expect 0 "路徑參照：含 .. 不收" conf_err "$d" "不得含 .."
+d=$(ref_fixture e3 games/demo/link.txt); echo x >"$d/../target-outside.txt"; ln -s "$d/../target-outside.txt" "$d/games/demo/link.txt"
+expect 0 "路徑參照：符號連結（指到 repo 外）不收" conf_err "$d" "符號連結"
+d=$(ref_fixture e4 games/demo/inlink.txt); echo x >"$d/games/demo/real.txt"; ln -s real.txt "$d/games/demo/inlink.txt"
+expect 0 "路徑參照：符號連結（指到 repo 內）也不收" conf_err "$d" "符號連結"
+d=$(ref_fixture e5 games/demo/empty.txt); : >"$d/games/demo/empty.txt"
+expect 0 "路徑參照：空檔不收" conf_err "$d" "是空檔"
+
+# 3) 空殼不能過：設計目錄只有點檔或空檔；企劃書另四段的單獨「…」佔位；platform 的 import 只認非測試檔的真 import 行。
+d=$(item_repo s1); rm "$d/games/demo/docs/design/layout.md"; : >"$d/games/demo/docs/design/.gitkeep"
+expect 0 "空殼：設計目錄只有 .gitkeep，不算有稿" conf_err "$d" "缺設計產物"
+: >"$d/games/demo/docs/design/layout.md"
+expect 0 "空殼：設計目錄的稿是空檔，不算有稿" conf_err "$d" "缺設計產物"
+d=$(item_repo s2); printf '# Demo 企劃書\n\n## 一句話\n玩家押注。\n\n## 核心循環\n…\n' >"$d/games/demo/docs/design-brief.md"
+expect 0 "空殼：企劃書只填一段、另一段單獨「…」，算沒寫完" conf_err "$d" "缺企劃書"
+d=$(plat_repo s3); printf 'package token\n\nimport _ "github.com/MiskaWu/realtime-arcade/platform/session"\n' >"$d/games/demo/internal/token/token_test.go"
+expect 0 "空殼：只有測試檔 import platform 模組，不算改用" plat_err "$d" 2026-12-12 "自己的實作"
+d=$(plat_repo s4); printf 'package token\n\n// import _ "github.com/MiskaWu/realtime-arcade/platform/session"\n' >"$d/games/demo/internal/token/token.go"
+expect 0 "空殼：註解裡的 import 行，不算改用" plat_err "$d" 2026-12-12 "自己的實作"
+d=$(plat_repo s5); printf 'package token\n\nimport (\n\tsess "github.com/MiskaWu/realtime-arcade/platform/session"\n)\n\nvar _ = sess.X\n' >"$d/games/demo/internal/token/token.go"
+expect 0 "空殼：區塊 import 加別名，算改用" plat "$d" 2026-12-20
+d=$(plat_repo s6); rm -r "$d/games/demo/internal/token"; printf 'package demo\n' >"$d/games/demo/token.go"; sed -i.bak 's#internal/token#token.go#' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 模組：自有實作是單一檔案時也看得到" plat_err "$d" 2026-12-12 "自己的實作"
+
+# 4) platform-modules.tsv 刪列或延後擋下日，要附這個 PR 新增的裁決（比照待補清單，不能是更弱的第二套豁免）。
+tsv_base() { # $1 名稱：基準上就有 session 一列、擋下日 2026-12-11
+  local d
+  d=$(plat_repo "$1") || exit 1
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+  echo "$d"
+}
+d=$(tsv_base t1); printf 'module\town_impl\tblock_after\treason\n' >"$d/scripts/platform-modules.tsv"
+expect 0 "platform 清單：刪掉一列沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+touch "$d/docs/decisions/2026-12-09-F0-02.md"
+expect 0 "platform 清單：刪掉一列並附了新裁決，通過" plat "$d" 2026-12-01
+d=$(tsv_base t2); sed -i.bak 's/2026-12-11/2026-12-30/' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：把擋下日延後沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+touch "$d/docs/decisions/2026-12-09-F0-02.md"
+expect 0 "platform 清單：延後擋下日並附了新裁決，通過" plat "$d" 2026-12-01
+d=$(tsv_base t3); sed -i.bak 's/2026-12-11/2026-12-10/' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：把擋下日提前（更嚴），不需要裁決" plat "$d" 2026-12-01
+
+# 5) items 登記了項目卻漏寫 have_ 函式，要失敗（不能讓「具備了就得刪列」那一側無聲失效）。
+mutant_err() { local out; out=$(env CI=true CHECK_ROOT="$1" "$1/scripts/check-game-conformance.sh" 2>&1) && return 1; grep -qF -- "$2" <<<"$out"; }
+mutant_repo() { # $1 名稱 $2 sed 表達式（改 items 那一行）：登記了 bogus-item 的待補列（這樣失敗只可能來自登記表自檢，不是「沒具備又沒登記」）
+  local d
+  d=$(item_repo "$1") || exit 1; mkdir -p "$d/scripts/lib"; cp "$here/lib/date.sh" "$d/scripts/lib/"
+  add_pending_row "$d" bogus-item
+  sed "$2" "$here/check-game-conformance.sh" >"$d/scripts/check-game-conformance.sh"; chmod +x "$d/scripts/check-game-conformance.sh"
+  grep -q 'bogus-item' "$d/scripts/check-game-conformance.sh" || { echo "失敗  $1 前提：沒有加到 items"; fail=1; }
+  echo "$d"
+}
+d=$(mutant_repo x1 's/^items=(design-brief design-artifacts math-review)/items=(design-brief design-artifacts math-review bogus-item)/')
+expect 0 "items 漏寫 have_ 函式（待補列已登記）：自檢失敗並點名" mutant_err "$d" "但沒有 have_bogus_item 函式"
+d=$(mutant_repo x2 's/^items=(design-brief design-artifacts math-review)/items=(design-brief design-artifacts math-review bogus-item); have_bogus_item() { return 1; }/')
+expect 0 "items 漏寫 missing_text 說明（待補列已登記）：自檢失敗並點名" mutant_err "$d" "missing_text 沒有它的說明"
+
+# 建議收下：待補清單與 platform 清單的最後一列沒有換行也要讀得到。
+d=$(item_repo z1); rm "$d/games/demo/docs/design-brief.md"; touch "$d/docs/decisions/2026-12-09-F0-01.md"
+printf 'demo\tdesign-brief\t還沒有\tF0\t2026-12-09' >>"$d/scripts/conformance-pending.tsv" # 缺裁決欄，而且最後沒有換行
+expect 0 "待補清單：最後一列沒換行又缺欄，仍要被讀到並報錯（舊寫法會把它丟掉）" conf_err "$d" "六欄要齊全"
+
+# ---- #36 第二輪審查（b384b95）----
+# 2) 結論要嚴格等於「通過」（後面只能接句讀、括號或行尾）：範本原文「通過｜不通過」與「通過不了」都不算。
+d=$(item_repo v1); mr "$d" 2026-12-09-R-001.md '通過｜不通過'
+expect 0 "複核：結論是範本原文「通過｜不通過」，不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過不了，必須修 2 項'
+expect 0 "複核：「通過不了」不算具備" conf_err "$d" "缺數學複核紀錄"
+mr "$d" 2026-12-09-R-001.md '通過；必須修 0 項'
+expect 0 "複核：「通過；必須修 0 項」算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+mr "$d" 2026-12-09-R-001.md '**通過**（附兩項建議）'
+expect 0 "複核：粗體通過加括號說明，算具備" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+printf '# 說明\n\n結論：不通過（這不是複核紀錄）\n' >"$d/games/demo/docs/math-review/README.md"
+expect 0 "複核：docs/math-review/ 裡放 README.md，不被當成最新一份" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 3) platform 清單：同一模組可以有多列，用「模組＋自有實作」當鍵；刪掉任何一列、改掉自有實作路徑都要附新裁決。
+two_rows_base() { # $1 名稱：基準上 session 有兩列（internal/token、internal/auth）
+  local d
+  d=$(plat_repo "$1") || exit 1
+  printf 'session\tinternal/auth\t2026-12-11\t驗證也改用 platform/session\n' >>"$d/scripts/platform-modules.tsv"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+  echo "$d"
+}
+d=$(two_rows_base k1); sed -i.bak '/internal\/auth/d' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：同一模組兩列、刪掉第二列沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+touch "$d/docs/decisions/2026-12-09-F0-02.md"
+expect 0 "platform 清單：同一模組兩列、刪掉第二列並附了新裁決，通過" plat "$d" 2026-12-01
+d=$(two_rows_base k2); sed -i.bak 's#internal/auth#internal/other#' "$d/scripts/platform-modules.tsv"; rm -f "$d/scripts/platform-modules.tsv.bak"
+expect 0 "platform 清單：把自有實作路徑改成別的（等於刪列），沒附新裁決，失敗" plat_err "$d" 2026-12-01 "要附這個 PR 新增的裁決"
+d=$(two_rows_base k3); printf 'session\tinternal/auth\t2026-12-11\t重複的鍵\n' >>"$d/scripts/platform-modules.tsv"
+expect 0 "platform 清單：同一個「模組＋自有實作」出現兩列，格式失敗" plat_err "$d" 2026-12-01 "重複"
+
+# 4) 失敗訊息要和現行判斷一致（企劃書：…開頭；設計產物：非空、非點檔；複核：最新一份的結論不是通過）。
+d=$(item_repo w1); rm "$d/games/demo/docs/design-brief.md"
+expect 0 "訊息：企劃書的說明提到「…」開頭的佔位行" conf_err "$d" "以「…」開頭的佔位行"
+d=$(item_repo w2); rm "$d/games/demo/docs/design/layout.md"
+expect 0 "訊息：設計產物的說明提到非空檔與點檔" conf_err "$d" "非空"
+d=$(item_repo w3); mr "$d" 2026-12-09-R-001.md '不通過'
+expect 0 "訊息：數學複核的說明點名「最新一份的結論不是通過」" conf_err "$d" "最新一份的結論不是通過"
+
+# 建議收下：只有空白的檔不算稿或證據；點目錄裡的檔不算稿。
+d=$(item_repo y1); printf '\n\n' >"$d/games/demo/docs/design/layout.md"
+expect 0 "只有換行的稿，不算有稿" conf_err "$d" "缺設計產物"
+d=$(item_repo y2); rm "$d/games/demo/docs/design/layout.md"; mkdir "$d/games/demo/docs/design/.cache"; echo x >"$d/games/demo/docs/design/.cache/a.bin"
+expect 0 "點目錄裡的檔，不算有稿" conf_err "$d" "缺設計產物"
+d=$(ref_fixture y3 games/demo/blank.txt); printf '\n' >"$d/games/demo/blank.txt"
+expect 0 "路徑參照：只有換行的檔，算空檔" conf_err "$d" "是空檔"
 
 finish check-game-conformance
