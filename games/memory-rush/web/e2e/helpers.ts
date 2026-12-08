@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 
 export const Phase = { Waiting: 1, Countdown: 2, Playing: 3, Boss: 4, Settling: 5 } as const;
-export const ROUND_TICKS = 1800;
+export { ROUND_TICKS } from '../src/shared/rules';
 
 /** 開首頁、等 PixiJS 與測試鉤子就緒。 */
 export async function openGame(page: Page, query = ''): Promise<void> {
