@@ -42,7 +42,7 @@
 |---|---|---|
 | 合併到 `main` | `l0-static`、`l1-unit`、`l3-integration`、`l4-e2e`、`review-passed` 全綠 | 自動（無人值守） |
 | 預備環境 | `main` 每次更新自動部署到 `arcade-next.miskawu.com` | 自動 |
-| 上架 | 協調線把遊戲加進 `release/manifest.json`（一般 PR 流程）；上架 workflow 的正式部署在 GitHub 的 `prod` 環境等擁有者按「核准部署」；核准後打 `v*` tag 並部署到 `arcade.miskawu.com` | 擁有者試玩後在手機按一次 |
+| 上架 | 協調線把遊戲加進 `release/manifest.json`（一般 PR 流程）；上架 workflow 的正式部署在 GitHub 的 `prod` 環境等擁有者按「核准部署」；核准後部署到 `arcade.miskawu.com`，部署成功才打 `v*` tag 當紀錄 | 擁有者試玩後在手機按一次 |
 | 憲法之後的再修改 | 今晚這一批已授權。之後若還要改 `CONSTITUTION.md`：裁決代理起草成草稿 PR 排隊，擁有者核准後才合併；工作不停 | 擁有者 |
 
 不再使用 `next` 分支：預備環境就是 `main` 的頂端。

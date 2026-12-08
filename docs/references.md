@@ -129,6 +129,11 @@
 | Playwright 影片與 trace | 設定項 `use.video`、`use.trace`，可選 `on`、`off`、`retain-on-failure` 等。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://playwright.dev/docs/test-use-options> |
 | Playwright 無障礙測試 | 官方頁面的範例依賴 `@axe-core/playwright` 的 `AxeBuilder`。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://playwright.dev/docs/accessibility-testing> |
 | GitHub OIDC 與 AWS | OIDC 讓 workflow 存取 AWS 時不必把 AWS 憑證存成長效的 GitHub secrets；頁面點名 `aws-actions/configure-aws-credentials`。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-amazon-web-services> |
+| `GITHUB_TOKEN` 觸發的事件不建立新的 run（原 §6 第 12 項） | 用 `GITHUB_TOKEN` 觸發的事件不會建立新的 workflow run；例外是 `workflow_dispatch`、`repository_dispatch`，以及 `pull_request` 的部分類型會排進待核准；要觸發就改用 GitHub App 安裝權杖或個人存取權杖。文件的例子是推送，沒逐字提到 tag，但 tag 推送也是 `push` 事件【推論】。上架 workflow（`.github/workflows/release.yml`）依此把正式部署放在同一個 workflow 內，tag 只是紀錄。2026-12-08（網頁擷取摘要） | D | <https://docs.github.com/en/actions/concepts/security/github_token>、<https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow> |
+| GitHub OIDC 的 `sub` 在掛環境時的格式 | job 引用環境時，`sub` 是 `repo:<owner>/<repo>:environment:<名稱>`，不含 ref；不掛環境時才是 `…:ref:refs/heads/<分支>` 或 `…:ref:refs/tags/<tag>`；`pull_request` 是 `…:pull_request`。2026-07-15 以後建立的 repo 預設改用不可變格式 `repo:<owner>@<owner-id>/<repo>@<repo-id>:…`；掛環境時的不可變寫法是照 ref 範例推的【推論】。2026-12-08（網頁擷取摘要） | D | <https://docs.github.com/en/actions/reference/security/oidc> |
+| GitHub OIDC 的 `job_workflow_ref`、`ref`、`environment` claim | `job_workflow_ref` 官方只寫「用可重用 workflow 時，是被呼叫的 workflow 的 ref 路徑」；`ref` 是觸發 run 的 git ref；`environment` 是 job 用的環境名稱。一般（非可重用）workflow 的 `job_workflow_ref` 是自己的檔加觸發的 ref、掛環境時 `@` 後面仍是 ref【推論：官方沒寫，依據是 aws-infra 現行角色拿非可重用 workflow 比對這個 claim；docs/handoff/02 驗收第 5 項要求第一次 run 印出實際值】。2026-12-08（網頁擷取摘要） | D | <https://docs.github.com/en/actions/reference/security/oidc>、<https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows> |
+| AWS IAM 的 GitHub OIDC 條件鍵 | `token.actions.githubusercontent.com:` 後可接 `sub`、`aud`，以及 GitHub 專屬的 `actor`、`actor_id`、`job_workflow_ref`、`repository`、`repository_id`、`repository_owner_id`、`workflow`、`ref`、`environment`、`enterprise_id`；沒有 `workflow_ref`。條件裡放了 `environment` 時，workflow 必須設定環境。2026-12-08（網頁擷取摘要） | D | <https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html>（Available keys for AWS OIDC federation，GitHub 分頁） |
+| GitHub 環境的部署分支限制與禁止自己核准 | 「Deployment branches and tags」選「Selected branches and tags」後，只有符合名稱樣式的分支或 tag 能部署到該環境（比對 run 的 `GITHUB_REF`）；開了「Prevent self-reviews」時，發起部署的人不能核准該部署。2026-12-08（網頁擷取摘要） | D | <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments> |
 
 Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `commits/<tag>` 查得（2026-12-05）。`ci.yml` 一律寫 `@<SHA> # <tag>`，`check-versions` 會擋沒釘 SHA 的 `uses:`。
 | Fly.io 東京區域代碼 | `nrt` | D | <https://docs.fly.io/reference/regions>（清單中無香港；亞太另有 `sin`、`syd`） |
@@ -164,7 +169,6 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 - 第 9 項：**模型速度**：單價已查證（見 §5「模型單價」），速度沒有公開數字，以實際體感為準。
 - 第 10 項：**這類產品的營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
 - 第 11 項：**2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。
-- 第 12 項：**用 `GITHUB_TOKEN` 推的 tag 不會再觸發其他 workflow**：以記憶為準，2026-12-08 未重新查證；上架 workflow（`.github/workflows/release.yml`）依此把正式部署放在同一個 workflow 內。B 線接部署前先查證。
 - 第 13 項：**GitHub Actions 這個來源的 `integration_id` 數值**：建立規則集時把 `review-passed` 的來源限定為 GitHub Actions 要用，文件沒寫數值，建立時從既有檢查的 API 回應讀，不憑記憶填。
 
 ## 7. 遊戲規則與數學

@@ -105,7 +105,7 @@ Edit(/games/*/testdata/golden/**)
 - 樣式比對擋不住所有寫法。真正的防線是 `main` 的規則集與兩個必要檢查；這裡是第二層。
 - `gh pr merge --auto`：代理只「排入自動合併」，由 GitHub 在必要檢查全綠時完成。
 - `gh api … statuses`、`check-runs` 被拒：`review-passed` 只能由審查 workflow 產生（它以 `CLAUDE_CODE_OAUTH_TOKEN` 使用訂閱用量，不設 API 金鑰）。規則集中把這個必要檢查的來源指定為 GitHub Actions【推論：規則集支援指定檢查來源，建立時核對】。
-- `git tag` 被拒：`v*` tag 會觸發正式部署，只能由上架 workflow 打。
+- `git tag` 被拒：`v*` tag 是正式部署成功的紀錄，只能由上架 workflow 在部署成功後打（tag 不觸發部署，見 docs/handoff/02）。
 - `.github/**` 改為可編輯：workflow 這幾天要頻繁新增，卡在擁有者身上會停工。補償措施：動到它的 PR 一律加 `security-reviewer`，審查 workflow 本身使用基準分支的版本（PR 改不到正在審它的那一份），並列入當晚摘要。
 - `CONSTITUTION.md` 與 `.claude/settings.json` 維持詢問：今晚這一批之後應該很少動；真的要動就排進每晚摘要。
 - 代理不得核准 `prod` 環境的部署（拒絕 `gh api … pending_deployments`、`gh run … approve` 之類的呼叫，樣式由治理線查證後補上）。
