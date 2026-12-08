@@ -49,6 +49,100 @@ linters:
       rules:
         # 逐款規則（sim 純度、層次、遊戲隔離）由 scripts/gen-golangci.sh 依 games/* 產生；depguard 只能前綴比對，沒辦法用萬用字元。
         # games:begin（scripts/gen-golangci.sh 產生，不要手改；make new-game 與 make gen-lint 會重產）
+        sim-pure-baccarat:
+          list-mode: strict
+          files:
+            - "**/games/baccarat/internal/sim/*.go"
+            - "**/games/baccarat/internal/sim/**/*.go"
+            - "!$test"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/baccarat/shared # 只有 go:embed 的路徑檔
+        sim-pure-test-baccarat:
+          # 測試檔多允許：testing、讀共用向量（os）、隨機種子（crypto/rand）、統計（math）、字串轉換（strings、strconv，純函式）。
+          list-mode: strict
+          files:
+            - "**/games/baccarat/internal/sim/*_test.go"
+            - "**/games/baccarat/internal/sim/**/*_test.go"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - errors
+            - fmt
+            - slices
+            - cmp
+            - embed
+            - encoding/json
+            - hash/fnv
+            - testing
+            - os
+            - crypto/rand
+            - math
+            - encoding/hex
+            - path/filepath
+            - strings
+            - strconv
+            - github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
+            - github.com/MiskaWu/realtime-arcade/games/baccarat/shared
+        room-no-store-baccarat:
+          files:
+            - "**/games/baccarat/internal/room/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/store
+              desc: "落庫透過注入的介面"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/api
+              desc: "room 不依賴 api"
+        api-no-sim-baccarat:
+          files:
+            - "**/games/baccarat/internal/api/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
+              desc: "api 只能透過 room/match"
+        match-no-store-baccarat:
+          files:
+            - "**/games/baccarat/internal/match/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/store
+              desc: "match 不碰持久層（backend.md §1）"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/api
+              desc: "match 不依賴 api"
+        store-leaf-baccarat:
+          files:
+            - "**/games/baccarat/internal/store/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/room
+              desc: "store 是葉節點"
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
+              desc: "store 是葉節點"
+        platform-no-protocol-baccarat:
+          files:
+            - "**/platform/**/*.go"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat/
+              desc: "平台不得依賴遊戲協定（憲法第 13 條）"
+        games-isolation-baccarat:
+          # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/baccarat/shared 與
+          # 協定產生碼 gen/go/baccarat 只准本遊戲 import（ADR-0001）。
+          files:
+            - $all
+            - "!**/games/baccarat/**"
+            - "!**/gen/go/baccarat/**"
+          deny:
+            - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/
+              desc: "只有 baccarat 自己能 import 它的套件（憲法第 13 條）"
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat/
+              desc: "只有 baccarat 自己能 import 它的協定產生碼（憲法第 13 條）"
         sim-pure-memory-rush:
           list-mode: strict
           files:
@@ -129,7 +223,7 @@ linters:
           files:
             - "**/platform/**/*.go"
           deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
               desc: "平台不得依賴遊戲協定（憲法第 13 條）"
         games-isolation-memory-rush:
           # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/memory-rush/shared 與
@@ -139,9 +233,9 @@ linters:
             - "!**/games/memory-rush/**"
             - "!**/gen/go/memoryrush/**"
           deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush
+            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/
               desc: "只有 memory-rush 自己能 import 它的套件（憲法第 13 條）"
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
               desc: "只有 memory-rush 自己能 import 它的協定產生碼（憲法第 13 條）"
         # games:end
         # 以下是搶記憶體自己的設計規則（子套件層次），不通用。

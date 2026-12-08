@@ -78,7 +78,7 @@
           files:
             - "**/platform/**/*.go"
           deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@/
               desc: "平台不得依賴遊戲協定（憲法第 13 條）"
         games-isolation-@ID@:
           # 憲法第 13 條：遊戲之間互不依賴。internal/ 由 Go 擋；internal/ 外的 games/@ID@/shared 與
@@ -88,7 +88,7 @@
             - "!**/games/@ID@/**"
             - "!**/gen/go/@PROTO@/**"
           deny:
-            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@
+            - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/
               desc: "只有 @ID@ 自己能 import 它的套件（憲法第 13 條）"
-            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@
+            - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@/
               desc: "只有 @ID@ 自己能 import 它的協定產生碼（憲法第 13 條）"

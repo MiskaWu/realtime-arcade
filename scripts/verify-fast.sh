@@ -64,7 +64,8 @@ if [[ -f go.mod ]]; then
   if [[ -n "$sim_changed" ]]; then step "sim 純度" scripts/check-sim-purity.sh; fi
 fi
 
-mapfile -t ids < <(list_games) || exit 1
+ids_out=$(list_games) || exit 1
+mapfile -t ids <<<"$ids_out"
 for id in "${ids[@]}"; do
   web="games/$id/web"
   web_changed=$(grep -E "^(package\.json|pnpm-(lock|workspace)\.yaml)\$|^$web/" <<<"$changed" | grep -vE "^$web/src/gen/" || true)

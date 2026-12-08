@@ -1,5 +1,3 @@
-source scripts/lib/games.sh
-G=$(one_game) || exit 1
 #!/usr/bin/env bash
 # make bench-report：量典型負載下 sim.Step 的耗時與配置、首次載入 JS 的 gzip 大小，
 # 寫 games/<id>/perf/results/bench-<時間>-<commit>.json（schema "bench-1"）。
@@ -7,6 +5,8 @@ G=$(one_game) || exit 1
 # 每一步自己檢查結束碼；成功時最後一行印「bench-report：完成」。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+source scripts/lib/games.sh
+G=$(one_game) || exit 1
 GO=${GO:-go}
 PNPM=${PNPM:-corepack pnpm}
 COUNT=${COUNT:-10}
