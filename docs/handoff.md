@@ -26,7 +26,7 @@
 | 走訪 `games/*` | conformance 已走訪；`verify-fast`、`perf-report.sh`、`bench-report.sh` 仍寫死 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
 | L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
 | `make new-game ID= KIND=` | 已建（F0 PR 1）；同時在待補清單登記這款遊戲缺的項目，規章佔位是 `待建`（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)） | 腳手架產生的空遊戲 L0 全綠；留著佔位卻沒有 `placeholder` 列會失敗 |
-| 規章的「待建」列 | 規格階段的遊戲登記一列 `spec-stage`，只查規章存在（裁決 [D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)）；離開規格階段後每列都要有反引號參照 | 「待建」可以寫成「待建（待補 `<項目鍵>`）」，由檢查核對同一款遊戲的待補清單有這個鍵，門檻數字不必為了過檢查移出規章；`/new-game` 的「沒有測試的項目不寫進表」與保留待建列兩種寫法收斂成一種 |
+| 規章的「待建」佔位 | 已定案（裁決 [D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md)）：測試欄寫反引號的 `待建`，它不是參照；有佔位的遊戲，待補清單一定要有 `<id>／placeholder` 一列，沒有或多出來都失敗。規格階段的遊戲仍走 `spec-stage`（[G0-02](decisions/2026-12-08-G0-02.md)） | 「待建（待補 `<項目鍵>`）」那套設計不採用。還剩一件另案：規章測試欄禁止拿 `make verify*` 這類總目標當參照（F0-01 自認最軟的一點） |
 
 ### 請協調線處理（G0 做不到，要 GitHub 設定或擁有者）
 
