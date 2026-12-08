@@ -1,0 +1,35 @@
+# edge-caddy 載入的站台設定。由 deploy/bundle/build.sh 產生；__PROJECT__、__DOMAIN__ 會換成實際值。
+# 上游是搶記憶體的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-memory-rush-%i）；沒在跑的位子查不到名字，
+# 由主動健康檢查標成不可用。X-Real-IP 一律覆寫成 edge-caddy 看到的來源位址：用戶端自己帶的同名標頭不會傳到伺服器，
+# 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。
+__DOMAIN__ {
+	encode zstd gzip
+
+	# 管理路徑不對公網：伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層（驗收 E3）
+	@internal path /metrics /metrics/* /debug /debug/*
+	handle @internal {
+		respond 404
+	}
+
+	# WebSocket（含斷線重連）跟著 cookie 回到配對時的那個位子。健康只看 /healthz：
+	# 換版時舊位子在排空（/readyz 已回 503）期間仍收得到重連，進行中的局能打完。
+	handle /v1/ws {
+		reverse_proxy __PROJECT__-memory-rush-a:8080 __PROJECT__-memory-rush-b:8080 {
+			lb_policy cookie arcade_slot
+			health_uri /healthz
+			health_interval 2s
+			header_up X-Real-IP {client_ip}
+		}
+	}
+
+	# 其餘（登入、配對、排行榜、前端）只送到就緒的位子：排空中的舊位子 /readyz 回 503，新配對都進新位子。
+	handle {
+		reverse_proxy __PROJECT__-memory-rush-a:8080 __PROJECT__-memory-rush-b:8080 {
+			lb_policy cookie arcade_slot
+			health_uri /readyz
+			health_interval 2s
+			lb_try_duration 5s
+			header_up X-Real-IP {client_ip}
+		}
+	}
+}

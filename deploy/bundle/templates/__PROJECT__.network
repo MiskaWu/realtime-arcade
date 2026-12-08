@@ -1,0 +1,5 @@
+# 專案的內部網路：資料庫只在這裡；Internal=true 表示這張網路沒有對外的路由。
+# 由 deploy/bundle/build.sh 產生；__PROJECT__ 會換成實際值。
+[Network]
+NetworkName=__PROJECT__
+Internal=true

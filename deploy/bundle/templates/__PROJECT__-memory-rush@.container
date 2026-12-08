@@ -1,0 +1,46 @@
+# 搶記憶體的伺服器（對外服務）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
+# 由 deploy/bundle/build.sh 產生；__PROJECT__、__IMAGE__ 會換成實際值。
+[Unit]
+Description=realtime-arcade 搶記憶體（__PROJECT__，位子 %i）
+Requires=__PROJECT__-migrate.service
+After=__PROJECT__-migrate.service
+
+[Container]
+Image=__IMAGE__
+ContainerName=__PROJECT__-memory-rush-%i
+Entrypoint=/app/memory-rush/server
+# 對外只經 edge-caddy（不寫 PublishPort）；資料庫在專案自己的內部網路
+Network=edge.network
+Network=__PROJECT__.network
+NetworkAlias=__PROJECT__-memory-rush-%i
+Environment=MR_ADDR=0.0.0.0:8080
+Environment=MR_ADMIN_ADDR=127.0.0.1:9090
+Environment=MR_WEB_DIR=/app/memory-rush/web
+Environment=MR_SHUTDOWN_TIMEOUT_MS=120000
+# 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4；伺服器端的支援在另一顆 commit，之前的版本會忽略這個變數）
+Environment=MR_TRUSTED_PROXIES=edge-caddy
+# 正式密鑰由 podman secret 提供，不開測試模式
+Secret=__PROJECT__-jwt-secret,type=env,target=MR_JWT_SECRET
+Secret=__PROJECT__-database-url,type=env,target=MR_DATABASE_URL
+# 映像沒有 shell：健康檢查用 JSON 陣列（exec 形式）。/readyz 在排空時回 503
+HealthCmd=["/app/bin/healthcheck"]
+HealthInterval=5s
+HealthTimeout=4s
+HealthRetries=3
+HealthStartPeriod=10s
+Notify=healthy
+# 停止等待（150 秒）大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS 120 秒）：進行中的局打完並落庫
+StopTimeout=150
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+MemoryMax=256M
+CPUQuota=100%
+TimeoutStartSec=120
+TimeoutStopSec=170
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
