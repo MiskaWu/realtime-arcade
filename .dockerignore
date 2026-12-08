@@ -1,0 +1,25 @@
+# 映像建置（Dockerfile）的排除清單：只送建置要用的東西進建置環境，產物與相依由建置階段自己產生。
+.git
+.claude
+**/node_modules
+**/dist
+**/dist-test
+**/playwright-report
+**/test-results
+**/coverage
+**/.venv
+**/__pycache__
+bin
+docs
+art
+games/*/perf
+games/*/testdata
+games/*/bots
+# deploy/ 只有健康檢查的原始碼要進映像
+deploy/*
+!deploy/cmd
+*.test
+*.out
+# 任何一層的 .env（例如前端的 .env.local 可能開著測試鉤子）都不進建置環境
+**/.env
+**/.env.*

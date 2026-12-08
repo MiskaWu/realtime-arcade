@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# deploy/smoke/l6.sh 的測試：在臨時目錄放一份 l6.sh 與假的遊戲，curl、go、pnpm 換成替身，
+# 驗「遊戲 → 網址」清單、彙整（一項紅不遮住其他項、待補不算失敗）與結束碼。不連網、不起伺服器。
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# 假的 repo：兩款有伺服器、bot 與冒煙腳本的遊戲
+tree="$work/repo"
+mkdir -p "$tree/deploy/smoke/games" "$tree/scripts" "$work/bin"
+cp "$here/l6.sh" "$tree/deploy/smoke/l6.sh"
+printf 'game\titem\tnote\n' >"$tree/scripts/conformance-pending.tsv"
+for g in memory-rush zz; do
+  mkdir -p "$tree/games/$g/cmd/server" "$tree/games/$g/cmd/bot" "$tree/games/$g/web"
+  echo 'package main' >"$tree/games/$g/cmd/server/main.go"
+  echo '// 替身' >"$tree/deploy/smoke/games/$g.mjs"
+done
+
+# curl：記下打了哪個網址；/healthz、/readyz 回 200，其餘 404；FAKE_CODES 可覆寫（「網址=碼」以空白分隔）
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+url=${!#}
+echo "$url" >>"$FAKE_DIR/curl.log"
+for kv in ${FAKE_CODES:-}; do [[ "${kv%=*}" == "$url" ]] && { printf '%s' "${kv##*=}"; exit 0; }; done
+case "$url" in */healthz | */readyz) printf 200 ;; *) printf 404 ;; esac
+EOF
+# go build -o <檔> <套件>：產生假的 bot，印出網址與三行「一局結束」；FAKE_BOT_SLEEP 讓它晚結束
+cat >"$work/bin/go" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1 $2" == "build -o" ]] || exit 3
+cat >"$3" <<'BOT'
+#!/usr/bin/env bash
+echo "bot base=$3"
+sleep "${FAKE_BOT_SLEEP:-0}"
+for _ in 1 2 3; do echo 一局結束; done
+BOT
+chmod +x "$3"
+EOF
+# pnpm -C <目錄> exec node <腳本> <網址> <產物目錄>：FAKE_PW 決定結果（ok、fail、hook）
+cat >"$work/bin/pnpm" <<'EOF'
+#!/usr/bin/env bash
+echo "playwright url=$6" >>"$FAKE_DIR/pw.log"
+case "${FAKE_PW:-ok}" in
+  ok) echo 'testhook absent'; [[ "${L6_NOTICE_PENDING:-0}" == 1 ]] || echo 'notice ok'; exit 0 ;;
+  hook) echo 'testhook present'; echo 'notice ok'; exit 0 ;;
+  *) echo '[L6] 失敗：替身'; exit 1 ;;
+esac
+EOF
+chmod +x "$work/bin/"*
+
+fail=0
+n=0
+expect=() # 報告要含的列片段，每次 run 前設定
+# run <名稱> <預期結束碼> -- <l6.sh 參數…>
+run() {
+  local name=$1 want_rc=$2
+  shift 3
+  n=$((n + 1))
+  local case_dir="$work/case$n"
+  mkdir -p "$case_dir"
+  export FAKE_DIR="$case_dir"
+  local rc=0
+  (cd "$tree" && PATH="$work/bin:$PATH" L6_OUT="$case_dir/out" deploy/smoke/l6.sh "$@") >"$case_dir/stdout" 2>&1 || rc=$?
+  local report="$case_dir/out/l6-report.md" ok=1 part
+  [[ "$rc" == "$want_rc" ]] || ok=0
+  for part in "${expect[@]}"; do grep -qF -- "$part" "$report" 2>/dev/null || ok=0; done
+  if ((ok)); then
+    echo "ok   $name"
+  else
+    echo "FAIL $name（結束碼 $rc，要 $want_rc；報告要含：${expect[*]}）"
+    sed 's/^/     /' "$case_dir/stdout"
+    fail=1
+  fi
+  expect=()
+}
+
+expect=("遊戲清單 | 未通過 | 沒有給任何")
+run "清單是空的：未通過" 1 --
+expect=("清單項目 memory-rush | 未通過")
+run "項目格式不對：未通過" 1 -- memory-rush
+expect=("清單項目 memory-rush=ftp://x | 未通過")
+run "網址不是 http(s)：未通過" 1 -- memory-rush=ftp://x
+expect=("nope | 未通過 | 沒有 games/nope/cmd/server")
+run "沒有這款遊戲的伺服器：未通過" 1 -- nope=http://n.test
+expect=("memory-rush：GET /healthz | 通過" "memory-rush：bot 一局 | 通過 | 3 個 bot 打完" "memory-rush：正式版前端 | 通過" "memory-rush：純積分聲明 | 通過")
+run "一款全部通過（網址結尾的斜線去掉）" 0 -- memory-rush=http://a.test/
+
+# 兩款各打自己的網址：curl、bot、Playwright 都不能跨款
+expect=("memory-rush：Playwright 手機一局 | 通過" "zz：Playwright 手機一局 | 通過")
+run "兩款都通過" 0 -- memory-rush=http://a.test zz=http://b.test
+case_dir="$work/case$n"
+if grep -q '^http://a.test/' "$case_dir/curl.log" && grep -q '^http://b.test/' "$case_dir/curl.log" &&
+  grep -q 'base=http://a.test$' "$case_dir/out/memory-rush/bot.log" && grep -q 'base=http://b.test$' "$case_dir/out/zz/bot.log" &&
+  [[ $(grep -c 'url=http://a.test$' "$case_dir/pw.log") == 1 && $(grep -c 'url=http://b.test$' "$case_dir/pw.log") == 1 ]]; then
+  echo "ok   兩款的 curl、bot、Playwright 各自打自己的網址"
+else
+  echo "FAIL 兩款的 curl、bot、Playwright 沒有各自打自己的網址"
+  fail=1
+fi
+
+expect=("memory-rush：GET /metrics | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/hash | 通過" "memory-rush：bot 一局 | 通過")
+FAKE_CODES="http://a.test/metrics=200" run "一項紅不遮住其他項" 1 -- memory-rush=http://a.test
+expect=("memory-rush：GET /healthz | 未通過 | 預期 200，得到 000")
+FAKE_CODES="http://a.test/healthz=000" run "連不上記未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：bot 一局 | 未通過 | 1 秒內沒打完")
+FAKE_BOT_SLEEP=3 L6_BOT_TIMEOUT=1 run "bot 超過時限：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：正式版前端 | 未通過")
+FAKE_PW=hook run "前端還有測試鉤子：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：Playwright 手機一局 | 未通過" "memory-rush：正式版前端 | 未通過")
+FAKE_PW=fail run "Playwright 失敗：未通過" 1 -- memory-rush=http://a.test
+printf 'memory-rush\tpoints-only-notice\t待補\n' >>"$tree/scripts/conformance-pending.tsv"
+expect=("memory-rush：純積分聲明 | 待補")
+run "聲明待補不算失敗" 0 -- memory-rush=http://a.test
+
+if ((fail)); then
+  echo "deploy/smoke 測試：有失敗"
+  exit 1
+fi
+echo "deploy/smoke 測試：全部通過（$n 案加 1 項跨款檢查）"

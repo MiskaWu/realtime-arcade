@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# L6 部署後冒煙：deploy/smoke/l6.sh <遊戲>=<網址> [<遊戲>=<網址> …]
+# 每款遊戲是自己的伺服器、有自己的網址，清單由呼叫端明確給（本機 deploy/Makefile、CI image.yml），不拿一個網址套到別款。
+# 清單是空的、項目格式不對、或那款遊戲沒有伺服器，都記未通過。
+# 每款逐項檢查，每項各自記結果，一項紅不遮住其他項（lessons L-014）：
+#   1. /healthz、/readyz 回 200
+#   2. 公網打 /metrics、/debug/pprof/、/debug/hash 得 404（驗收 E3，解讀成 /debug/*；/debug/hash 只在測試模式存在，正式不能開）
+#   3. bot 一局：games/<id>/cmd/bot 先建成執行檔，play --base <網址> --count 3，限時 L6_BOT_TIMEOUT 秒（預設 300）
+#   4. Playwright 手機一局：deploy/smoke/games/<id>.mjs（沒有這個檔就算失敗，新遊戲上線前要補）；錄整局影片
+#      bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間。
+#   5. 正式版前端沒有測試鉤子：各款腳本在頁面就緒後檢查，印出 testhook absent
+#   6. 純積分聲明（憲法第 12 條）：由各款的 Playwright 腳本檢查；該款在 scripts/conformance-pending.tsv
+#      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲本來就不得上架）
+# 產物目錄是 L6_OUT（預設 deploy/smoke/out），每款一個子目錄；結果表印到標準輸出，並寫到 <產物目錄>/l6-report.md。
+# 全部通過才結束碼 0。從 repo 根目錄執行；需要 curl、go、timeout、pnpm（各款前端的 node_modules 已安裝）與 Playwright 的 chromium。
+set -uo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=${L6_OUT:-$root/deploy/smoke/out}
+bot_timeout=${L6_BOT_TIMEOUT:-300}
+mkdir -p "$out"
+cd "$root" || exit 2
+
+rows=()
+fail=0
+record() { # 名稱 結果(通過|未通過|待補) 說明
+  rows+=("| $1 | $2 | $3 |")
+  [[ "$2" == 未通過 ]] && fail=1
+  printf '%-34s %s  %s\n' "$1" "$2" "$3"
+}
+
+expect_status() { # 遊戲 網址 路徑 預期碼
+  local got
+  got=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$2$3" 2>/dev/null || true)
+  if [[ "$got" == "$4" ]]; then
+    record "$1：GET $3" 通過 "回 $got"
+  else
+    record "$1：GET $3" 未通過 "預期 $4，得到 ${got:-連不上}"
+  fi
+}
+
+pending() { # 遊戲 項目
+  awk -F'\t' -v g="$1" -v i="$2" '$1 == g && $2 == i { found = 1 } END { exit !found }' scripts/conformance-pending.tsv
+}
+
+smoke_game() { # 遊戲 網址
+  local id=$1 url=$2 game_out="$out/$1" bot_pid='' notice=0 script="deploy/smoke/games/$1.mjs"
+  mkdir -p "$game_out"
+
+  expect_status "$id" "$url" /healthz 200
+  expect_status "$id" "$url" /readyz 200
+  expect_status "$id" "$url" /metrics 404
+  expect_status "$id" "$url" /debug/pprof/ 404
+  expect_status "$id" "$url" /debug/hash 404
+
+  # bot 先建好再起跑，配對等待（每款伺服器自己的上限）不會被編譯時間吃掉
+  if [[ ! -d "games/$id/cmd/bot" ]]; then
+    record "$id：bot 一局" 未通過 "沒有 games/$id/cmd/bot"
+  elif ! go build -o "$game_out/bot" "./games/$id/cmd/bot" >"$game_out/bot-build.log" 2>&1; then
+    record "$id：bot 一局" 未通過 "建不出 bot，見 $game_out/bot-build.log"
+  else
+    timeout "$bot_timeout" "$game_out/bot" play --base "$url" --count 3 --name L6 >"$game_out/bot.log" 2>&1 &
+    bot_pid=$!
+  fi
+
+  if [[ -f "$script" ]]; then
+    pending "$id" points-only-notice && notice=1
+    if L6_NOTICE_PENDING=$notice pnpm -C "games/$id/web" exec node "$root/$script" "$url" "$game_out" >"$game_out/playwright.log" 2>&1; then
+      record "$id：Playwright 手機一局" 通過 "影片與截圖在 $game_out"
+    else
+      record "$id：Playwright 手機一局" 未通過 "見 $game_out/playwright.log：$(tail -n 1 "$game_out/playwright.log")"
+    fi
+    if grep -q '^testhook absent$' "$game_out/playwright.log"; then
+      record "$id：正式版前端" 通過 "頁面上沒有測試鉤子"
+    else
+      record "$id：正式版前端" 未通過 "沒有確認到測試鉤子不存在（見 $game_out/playwright.log）"
+    fi
+    if ((notice)); then
+      record "$id：純積分聲明" 待補 "scripts/conformance-pending.tsv 的 points-only-notice"
+    elif grep -q '^notice ok$' "$game_out/playwright.log"; then
+      record "$id：純積分聲明" 通過 "頁面上看得到"
+    else
+      record "$id：純積分聲明" 未通過 "頁面上沒有 data-testid=points-only-notice"
+    fi
+  else
+    record "$id：Playwright 手機一局" 未通過 "沒有 $script"
+  fi
+
+  if [[ -n "$bot_pid" ]]; then
+    local rc=0
+    wait "$bot_pid" || rc=$?
+    if ((rc == 0)); then
+      record "$id：bot 一局" 通過 "$(grep -c 一局結束 "$game_out/bot.log") 個 bot 打完"
+    elif ((rc == 124)); then
+      record "$id：bot 一局" 未通過 "$bot_timeout 秒內沒打完，見 $game_out/bot.log"
+    else
+      record "$id：bot 一局" 未通過 "見 $game_out/bot.log：$(tail -n 1 "$game_out/bot.log")"
+    fi
+  fi
+}
+
+if (($# == 0)); then
+  record "遊戲清單" 未通過 "沒有給任何「遊戲=網址」"
+fi
+for pair in "$@"; do
+  id=${pair%%=*}
+  url=${pair#*=}
+  url=${url%/}
+  if [[ "$pair" != *=* || ! "$id" =~ ^[a-z0-9][a-z0-9-]*$ || ! "$url" =~ ^https?://[^[:space:]]+$ ]]; then
+    record "清單項目 $pair" 未通過 "要寫成 <遊戲>=<http(s) 網址>"
+  elif [[ ! -f "games/$id/cmd/server/main.go" ]]; then
+    record "$id" 未通過 "沒有 games/$id/cmd/server"
+  else
+    smoke_game "$id" "$url"
+  fi
+done
+
+{
+  echo "## L6 冒煙：$*"
+  echo
+  echo "| 項目 | 結果 | 說明 |"
+  echo "|---|---|---|"
+  printf '%s\n' "${rows[@]}"
+} >"$out/l6-report.md"
+
+if ((fail)); then
+  echo "L6：有未通過的項目（$out/l6-report.md）"
+  exit 1
+fi
+echo "L6：全部通過（$out/l6-report.md）"
