@@ -1,0 +1,71 @@
+# 上架（憲法第 6 條後半）：release/manifest.json 的變更合併進 main 後觸發；正式部署綁 prod 環境，
+# 由擁有者試玩後按「核准部署」（環境的必要審核者，代理不得核准）；部署成功才打 v* tag。
+# 這是骨架（G0）：部署步驟由 B 部署線補上，補上之前「部署」一定失敗，所以不會打出沒有部署的 tag。
+# 注意：用 GITHUB_TOKEN 推的 tag 不會再觸發其他 workflow（docs/references.md §4），正式部署要在這個 workflow 內完成。
+# 改這個檔後跑 `make lint-ci`。
+name: release
+
+on:
+  push:
+    branches: [main]
+    paths: [release/manifest.json]
+
+concurrency:
+  group: release
+  cancel-in-progress: false # 上架一次一個，不取消進行中的部署
+
+permissions: {}
+
+# 每個 run 步驟都用帶 pipefail 的 bash：沒寫 shell 時 GitHub 跑 `bash -e`，管線前段的失敗會被吞掉（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: 上架清單裡的遊戲不得有第 14 條的待補項目
+        run: CI=true scripts/check-game-conformance.sh
+      - id: tag
+        # tag 名稱來自清單的 version 欄位（v 開頭的語意化版本），而且不能已經存在。
+        run: |
+          version=$(jq -r '.version // empty' release/manifest.json)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "release/manifest.json 的 version 要是 vX.Y.Z，目前是「$version」"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$version" >/dev/null; then echo "tag $version 已存在，請在清單裡升版"; exit 1; fi
+          echo "tag=$version" >>"$GITHUB_OUTPUT"
+
+  deploy-prod:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: prod # 擁有者為必要審核者；核准前這個 job 不會開始
+    permissions:
+      contents: read
+      id-token: write # 部署走 OIDC 短效身分（憲法第 15 條），由 B 線接上
+    steps:
+      - name: 部署（B 線補上）
+        run: |
+          echo "正式部署的步驟由 B 部署線補上（docs/handoff/05「B 部署」）。在那之前這一步失敗，不打 tag。"
+          exit 1
+
+  tag:
+    needs: [check, deploy-prod]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # 只用來推 tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"

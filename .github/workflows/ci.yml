@@ -28,6 +28,11 @@ env:
   GO_VERSION: "1.27.4"
   NODE_VERSION: "24.23.0" # 與 games/memory-rush/web/package.json 的 devEngines.runtime 相同（check-versions 會比對）
 
+# 每個 run 步驟都用帶 pipefail 的 bash：沒寫 shell 時 GitHub 跑 `bash -e`，管線前段的失敗會被吞掉（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
 jobs:
   changes:
     # CI 預設關閉：擁有者在本機確認 L0 通過後，到 GitHub Settings → Variables 設定 CI_ENABLED=true 才會跑。
@@ -94,6 +99,9 @@ jobs:
       - name: 憲法第 12 條：無金流
         if: ${{ !cancelled() }}
         run: make check-no-payment
+      - name: 憲法第 12、14、15 條與治理檢查（全歷史金鑰掃描、樣式掃描、workflow 長效金鑰）
+        if: ${{ !cancelled() }}
+        run: make check-governance check-public check-secrets-history
 
   l1-unit:
     needs: changes

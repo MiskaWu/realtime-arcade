@@ -1,22 +1,42 @@
 # 交接：目前狀態與待辦
 
-更新：2026-12-07 14:11（台北）。接手的人從這份開始讀；做完一項就更新這份，不另開新檔。
+更新：2026-12-08 01:39（台北）。接手的人從這份開始讀；做完一項就更新這份，不另開新檔。
 
 ## 現況
 
-- repo 已改成遊戲平台 monorepo（[ADR-0001](adr/0001-monorepo-platform.md)）：搶記憶體在 `games/memory-rush/`，`platform/` 刻意留空，Go 模組是 `github.com/MiskaWu/realtime-arcade`。
+- repo 已改成遊戲平台 monorepo（[ADR-0001](adr/0001-monorepo-platform.md)）：搶記憶體在 `games/memory-rush/`，`platform/` 目前只有 README（模組清單由 P 線的 ADR-0003 決定），Go 模組是 `github.com/MiskaWu/realtime-arcade`。
 - 搶記憶體路線圖做到 D7 收尾（[roadmap](../games/memory-rush/docs/roadmap.md)）：本機四個瀏覽器加 bot 打完一局、驗牌 6 項吻合。
-- 本機 `make verify`（L0–L4）全綠。L5 壓測停在 600 房（見下方「壓測」）。
-- **GitHub 上的 CI 還沒開**：`ci.yml` 以 `vars.CI_ENABLED == 'true'` 為閘門，變數未設時每次都略過。
+- 2026-12-08 G0 治理線（依擁有者 2026-12-07 的授權，範圍為 handoff 10、03、11、12）：憲法換成新版並補上強制手段、`games/memory-rush/RULES.md`、權限通用化、四個新代理、審查與上架 workflow、PR 範本與證據檢查、裁決紀錄格式、治理檢查接進 l0-static。
+- 效能數字改為只採用專案租用的雲端機器量測（憲法第 8 條）；README 指標表暫時全部標 TBD，等演練線重量。
 
 ## 待辦
 
 | # | 事項 | 建議 |
 |---|---|---|
-| 1 | 在 GitHub repo 設定 Actions 變數 `CI_ENABLED=true` | 設完看第一次 CI 是否全綠，這也是路線圖 D1 的驗收條件 |
-| 2 | 憲法第 12 條寫的工具（gomodguard、knip）和實際的強制手段不同 | 修條文字面，改成實際在跑的 `scripts/check-no-payment.sh` 與 golangci depguard；行為不用動。改憲法要經擁有者同意 |
-| 3 | README「這個專案是怎麼做出來的」第 5 步，和 [ai-workflow.md](ai-workflow.md) §7 對「誰寫了哪些文件」說法相反：前者說憲法、工作守則是 Opus 5.5 補的，後者把 CONSTITUTION、AGENTS、CLAUDE、references 列在 Fable 5.2 名下 | 問擁有者哪一份正確，只改錯的那幾個字 |
-| 4 | README「遊戲一覽」的天數要靠 tag `memory-rush/playable` 與 `memory-rush/v1` 計算，目前都還沒打 | playable 打在端對端第一次跑通的 commit；v1 等 CI 全綠後再打 |
+| 1 | README「這個專案是怎麼做出來的」第 5 步，和 [ai-workflow.md](ai-workflow.md) §7 對「誰寫了哪些文件」說法相反：前者說憲法、工作守則是 Opus 5.5 補的，後者把 CONSTITUTION、AGENTS、CLAUDE、references 列在 Fable 5.2 名下 | **列入 2026-12-08 當晚摘要問擁有者**哪一份正確，只改錯的那幾個字 |
+| 2 | README「遊戲一覽」的天數要靠 tag `memory-rush/playable` 與 `memory-rush/v1` 計算，目前都還沒打 | `git tag` 已被權限擋下（tag 只能由上架 workflow 打）；playable 與 v1 改由協調線請擁有者打，或併進上架流程 |
+
+原本的「憲法第 12 條的工具與實際強制手段不同」已由新版憲法第 12 條處理；「設定 `CI_ENABLED=true`」已由協調線完成。
+
+### F0 地基線的交付項（G0 留下的骨架）
+
+| 項目 | 現況 | 完成的樣子 |
+|---|---|---|
+| `scripts/check-game-conformance.sh` 完整版 | 已強制：規章存在、每條指向存在的測試、第 1–3 條有對應、待補清單格式與只能變短、待補遊戲與降級複核未補的遊戲不得上架（裁決 [D-2026-12-08-G0-01](decisions/2026-12-08-G0-01.md)） | 把 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv) 每一列換成真的檢查並刪掉該列（企劃書、設計產物、弱網路、UI 檢查、只用點數提示、統計介面、每局只結算一次、數學複核、CI 數學報告、`make golden-init`） |
+| 走訪 `games/*` | conformance 已走訪；`verify-fast`、`perf-report.sh`、`bench-report.sh` 仍寫死 memory-rush | 所有遊戲層腳本吃 `GAME` 或走訪 `games/*` |
+| L5 結果檔加 `instance_type` | `bench-report.sh` 讀 `PERF_INSTANCE_TYPE`，L5 的結果檔還沒有 | 每份 `games/*/perf/results/*.json` 都帶雲端機型，`scripts/check-metrics-table.sh` 會擋缺欄位的檔 |
+| `make new-game` | 未建；`/new-game` 技能會先檢查它存在 | 腳手架產生的空遊戲 L0 全綠 |
+| 規章的「待建」列 | 規格階段的遊戲登記一列 `spec-stage`，只查規章存在（裁決 [D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)）；離開規格階段後每列都要有反引號參照 | 「待建」可以寫成「待建（待補 `<項目鍵>`）」，由檢查核對同一款遊戲的待補清單有這個鍵，門檻數字不必為了過檢查移出規章；`/new-game` 的「沒有測試的項目不寫進表」與保留待建列兩種寫法收斂成一種 |
+
+### 請協調線處理（G0 做不到，要 GitHub 設定或擁有者）
+
+| 項目 | 為什麼 |
+|---|---|
+| 建立 `main` 的規則集：必要檢查 `l0-static`、`l1-unit`、`review-passed`（來源指定 GitHub Actions）、禁止強制推送與刪除 | 權限規則只是第二層，真正的防線在規則集 |
+| Actions 的事件政策允許 `pull_request_target` | GitHub 自 2026-12-02 起在公開 repo 預設封鎖它（references §5）；審查 workflow 要用它才能以基準分支的版本審查 |
+| 設定 repo 秘密 `CLAUDE_CODE_OAUTH_TOKEN` | 擁有者本機執行 `claude setup-token` 產生；不設的話審查 workflow 會失敗，只能走本機退路 |
+| `prod` 環境設擁有者為必要審核者 | 上架 workflow 的正式部署 job 綁在 `prod` |
+| 轉告 H 與 C 線規格階段的做法（[D-2026-12-08-G0-02](decisions/2026-12-08-G0-02.md)） | 一、只有規格的遊戲登記一列 `spec-stage`，也回應老虎機規章裡「已請協調線決定」那一句；G0 先合併時，C 在自己的 PR 加 slots 那一列。二、現在就補上「## 憲法條文對應」第 1、2、3 條各一列，測試欄可先寫待建。三、離開規格階段後每列都要有自己的反引號參照，「同上」不算 |
 
 ## 已決定
 
@@ -38,14 +58,13 @@
 
 ### 刻意保留的舊式路徑
 
-殘留檢查還剩 22 行，都不是錯誤：
+殘留檢查還剩 20 行，都不是錯誤（兩份 2026-12-05 的量測紀錄已在 2026-12-08 移除）：
 
 | 位置 | 行數 | 理由 |
 |---|---|---|
 | `docs/backend.md` 套件表 | 9 | 表頭已註明相對於 `games/memory-rush/` |
 | AGENTS.md、README.md 目錄樹 | 6 | 縮排在 `games/memory-rush/` 底下 |
 | `storetest/postgres.go` 的註解與錯誤訊息 | 2 | 往上找 `db/migrations` 的相對名稱 |
-| `games/memory-rush/perf/results/` 兩份量測紀錄 | 2 | 當時實際執行的指令原文 |
 | `games/memory-rush/sqlc.yaml` | 1 | 相對於 sqlc.yaml 自己 |
 | `.dependency-cruiser.cjs` 的例外 | 1 | 相對於前端套件 |
 | `.claude/hooks/post-edit.sh` | 1 | `$web/node_modules` 是變數 |
@@ -56,20 +75,6 @@
 - `scripts/perf-report.sh` 仍用自己的參數，沒改吃 Makefile 的 `GAME`；等第二款遊戲再改。
 - README 階段紀錄的「平台化」列只寫了模型，沒寫思考等級。
 - `tools/go.mod`、`tools/actionlint/go.mod` 的模組名仍是 `memoryrush/tools…`；只給 `go tool -modfile` 用，沒有程式引用。
-
-## 壓測（2026-12-05）
-
-bot、伺服器與資料庫在同一台 16 核開發機上，每階多 150 間房：
-
-| 房數 | tick 耗時 p99 | 排程延遲 p99 | 寫庫 p99 | 錯誤 |
-|---|---|---|---|---|
-| 150 | 0.299 ms | 1.511 ms | 31.556 ms | 0 |
-| 300 | 0.868 ms | 2.841 ms | 57.6 ms | 0 |
-| 450 | 2.164 ms | 19.696 ms | 80 ms | 0 |
-| 600 | 3.426 ms | 72.173 ms | 235.687 ms | 0 |
-| 750 | 6 ms | 190.031 ms | 1,256 ms | 137（127 條連線讀太慢被踢） |
-
-tick 耗時始終低於 10 ms 的上限；750 房時延遲來自同機搶 CPU，這是推論，沒有分程序量。要量伺服器本身的上限，得把 bot 放到另一台（已列進路線圖）。
 
 ## 延後的事
 

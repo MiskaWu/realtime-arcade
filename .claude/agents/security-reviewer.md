@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: 資安審查：token、限流、輸入驗證、WebSocket 限制、依賴漏洞、個資外洩。動到 games/memory-rush/internal/api、token、限流、對外錯誤訊息或新增依賴時使用。
+description: 資安審查：token、限流、輸入驗證、WebSocket 限制、依賴漏洞、個資外洩、workflow 權限與秘密、部署。動到 .github/、.claude/、games/*/internal/api、token、限流、對外錯誤訊息、部署或新增依賴時使用。
 tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
@@ -18,6 +18,8 @@ maxTurns: 25
 - `Error.message` 與日誌不含個資、token、SQL、堆疊。
 - WebSocket 檢查 `Origin`；管理埠只綁內部介面。
 - `govulncheck`、新增依賴是否在 `docs/references.md` 登記、是否出現金流 SDK（憲法第 12 條）。
+- 動到 `.github/` 時一律檢查：觸發條件（不得對 fork 的程式給秘密；`pull_request_target` 不得 checkout 並執行 PR 的程式）、`permissions` 是否最小、秘密只經允許清單（`scripts/check-workflow-secrets.sh`）、第三方 action 是否釘完整 commit SHA、運算式是否經環境變數進 shell（不直接展開在 `run:` 裡）。
+- 公開 repo 不得有雲端帳號識別碼、信箱、私有網域、任何秘密（憲法第 15 條；`make check-public check-secrets-history`）。
 
 可執行：`govulncheck ./...`、`golangci-lint run --enable-only gosec ./...`、`git diff`、`grep`。
 

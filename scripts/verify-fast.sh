@@ -19,8 +19,8 @@ step() {
   fi
 }
 
-# 變更範圍：相對 main 的提交 + 未提交 + 未追蹤。
-base=$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)
+# 變更範圍：相對 origin/main 的提交 + 未提交 + 未追蹤（基準見 scripts/verify-base.sh）。
+base=$(scripts/verify-base.sh)
 changed=$({ git diff --name-only "$base" -- 2>/dev/null; git ls-files --others --exclude-standard; } | sort -u)
 go_changed=$(grep -E '\.go$' <<<"$changed" | grep -vE '^(gen|games/[^/]+/internal/gen)/' || true)
 web_changed=$(grep -E '^(package\.json|pnpm-(lock|workspace)\.yaml)$|^games/memory-rush/web/' <<<"$changed" | grep -vE '^games/memory-rush/web/src/gen/' || true)
@@ -78,7 +78,8 @@ if [[ -n "$py_changed" ]] && command -v uv >/dev/null; then
 fi
 
 if [[ -n "$ci_changed" ]]; then
-  step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint
+  step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh
+  step "workflow shell（帶 pipefail 的 bash）" scripts/check-workflow-shell.sh
 fi
 
 if [[ -n "$scripts_changed" ]]; then

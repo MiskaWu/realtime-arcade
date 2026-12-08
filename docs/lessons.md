@@ -267,4 +267,48 @@ flowchart LR
 - 狀態：已強制
 - 相關：L-018、L-019（同一批腳本測試）
 
+### L-021　本機的 workflow 檢查比 CI 寬：外部工具不在 PATH 上時安靜略過
+
+- 日期：2026-12-08　發現於：G0 PR 的 CI（l0-static 的 `make lint-ci`）
+- 症狀：審查 workflow 的 plan 步驟在同一個指令裡讀寫 `$GITHUB_OUTPUT`，CI 的 actionlint 回報 shellcheck SC2094 而失敗；同一份檔在本機跑 `make lint-ci` 通過，結束碼 0。
+- 根因：actionlint 只在 PATH 上找得到 shellcheck 時才檢查 `run:` 的腳本，找不到就不做也不提示。CI 的執行環境預裝 shellcheck，本機沒有，所以同一個目標在兩處檢查的範圍不同，版本也沒釘。凡是「依 PATH 決定要不要做」的檢查，都要把工具釘版並明確指定，不讓環境決定範圍。
+- 為什麼沒有更早被抓到：`make lint-ci` 在本機一直是綠的，沒有任何輸出提到 shellcheck 被略過；也沒有一條測試拿一個一定有 shellcheck 問題的 workflow 去餵它。
+- 修正：新增 `scripts/shellcheck.sh`，用 `uv tool run` 取釘版的 `shellcheck-py`；Makefile 與 `scripts/verify-fast.sh` 的 actionlint 一律帶 `-shellcheck=scripts/shellcheck.sh`；版本登記在 references 並由 `check-versions` 比對。plan 步驟改成先寫暫存檔再讀。
+- 強制手段：`scripts/shellcheck.test.sh` 的「actionlint：shellcheck 抓到同一指令讀寫同一檔（SC2094）」（以突變確認：把 `-shellcheck=` 設成空字串時這案失敗）；`scripts/check-versions.sh` 的 shellcheck 列。
+- 狀態：已強制
+- 相關：L-014、`.github/workflows/review.yml` plan 步驟、`Makefile` `ACTIONLINT`
+
+### L-022　必要檢查只看名稱與結論：被略過算通過，同名的檢查別人也做得出來
+
+- 日期：2026-12-08　發現於：G0 PR 的流程審查（code-reviewer 與 security-reviewer 各自提出）
+- 症狀：審查 workflow 的 `review-passed` 依賴 plan；fork 來的 PR 或草稿讓 plan 被條件略過時，`review-passed` 也跟著略過，而規則集把略過當成通過。另外，同 repo 的 PR 可以在自己的 workflow 加一個叫 `review-passed` 的 job（或要 `checks: write` 自己寫檢查結果），必要檢查只比對名稱，分不出是誰產生的。`check-workflow-secrets.sh` 只認 `secrets.<名稱>`，`toJSON(secrets)`、`secrets[...]`、`secrets: inherit` 都繞得過。
+- 根因：把「檢查跑過且綠」當成「檢查的目的達成」，沒有從攻擊者的角度問：這個綠燈還能怎麼得到。必要檢查是名稱加結論的比對，任何會影響名稱或讓 job 不執行的路徑都是缺口；擋特定寫法的掃描，也要先問「不寫成那個樣子還拿得到嗎」。
+- 為什麼沒有更早被抓到：當時的腳本測試只餵「正常的審查 workflow」與「明顯違規」兩種資料，沒有「被略過」與「另一個 workflow 冒名」的資料；秘密掃描的 fixture 只有具名引用。
+- 修正：`review-passed` 改成 `if: always()`，前置沒成功就失敗；用基準分支的 `scripts/check-review-check.sh` 掃 PR 的 workflow，別的 workflow 出現 `review-passed`、要 `checks`／`statuses` 寫入權、job 名稱用運算式拼字就失敗，`review.yml` 的觸發只能是 `pull_request_target`。秘密掃描在去掉註解、具名引用與 `secrets:` 對映鍵後，只要還出現 `secrets` 就失敗。第二輪審查（PR #14）再找到兩種繞法：`"review-p\x61ssed":` 這類 YAML 跳脫、兩格縮排的運算式 job 名稱都躲得過字面比對與寫死縮排的 awk；改成先用釘版的 yq（`tools/yq`，用基準分支那份）解析，比對解碼後的 job id、job 名稱、權限與觸發，原本的字面比對留作第二層，解析不了的檔不放行；找檔不分大小寫，`.YML` 也掃（第二輪審查的建議）。失敗案一律比對錯誤訊息：解析失敗會擋下所有檔，只看結束碼分不出擋的是不是要測的那條規則。
+- 強制手段：`scripts/check-review-check.test.sh` 的跳脫字元、兩格縮排、行內物件觸發、大寫副檔名等案（第二輪加的七案在修前的腳本上有六案回 0；大寫副檔名案在加 nocaseglob 前回 0）與 `scripts/check-workflow-secrets.test.sh` 的「toJSON(secrets)」「secrets: inherit」「具名傳遞」三案（實作前失敗：修前的秘密掃描對 `toJSON(secrets)` 回 0；冒名的 workflow 沒有任何檢查）；`.github/workflows/review.yml` 的「PR 不得偽造 review-passed」步驟。
+- 狀態：已強制（規則集要求 `review-passed` 的來源是 GitHub Actions，仍待擁有者設定，見 `docs/handoff.md`「請協調線處理」）
+- 相關：憲法第 10 條、`scripts/check-review-check.sh`、`scripts/check-workflow-secrets.sh`
+
+### L-023　workflow 沒寫 shell 時不帶 pipefail：管線後段的 tee 把審查不通過蓋成綠燈
+
+- 日期：2026-12-08　發現於：PR #14 的審查（必須修第一項）
+- 症狀：審查 workflow 的 `review-passed` 最後一步是 `scripts/review-gate.sh … | tee -a "$GITHUB_STEP_SUMMARY"`。審查不通過、逾時或沒有任何審查者時 `review-gate.sh` 回 1，但這一步照樣綠，`review-passed` 就綠，再配上自動合併，沒過審查的 PR 會被合進 main。
+- 根因：GitHub 在 run 步驟沒寫 `shell` 時跑 `bash -e {0}`，不帶 `pipefail`；明確寫 `shell: bash` 才是 `bash --noprofile --norc -eo pipefail {0}`。本 repo 的腳本都自己 `set -o pipefail`，寫 workflow 時就以為步驟也是，但步驟的 shell 是平台的預設值，不是腳本的。「看不見的預設值」決定了結果，卻沒有任何一處把它寫成明文、也沒有檢查。
+- 為什麼沒有更早被抓到：`review-gate.sh` 自己的測試只驗它的結束碼，沒有驗「結束碼傳到 job 的結論」這一段；actionlint 與 shellcheck 都不檢查 `shell` 有沒有寫，本機也沒辦法跑 workflow。L-022 修 `review-passed` 時補了「被略過算通過」的路，同一個 job 的最後一步卻沒有問「這一步的失敗會不會真的讓 job 紅」。
+- 修正：三個 workflow 頂層都加 `defaults: run: shell: bash`；新增 `scripts/check-workflow-shell.sh`，用釘版的 yq 解析每個 workflow，頂層預設必須是 bash，job 的 `defaults` 與步驟的 `shell` 只能不寫或寫 bash，解析不了就失敗；接進 `make lint-ci`（CI 的 l0）與 `scripts/verify-fast.sh`。行為登記在 `docs/references.md` §4「GitHub Actions 的預設 shell」。
+- 強制手段：`scripts/check-workflow-shell.test.sh` 的六案（實作前失敗：腳本不存在時「頂層預設 bash」案回 127；加上檢查後、補 `defaults` 之前，本 repo 三個 workflow 都被擋下）；`Makefile` `lint-ci`。
+- 狀態：已強制
+- 相關：L-022、L-014、`.github/workflows/review.yml` 的 `review-passed`
+
+### L-024　本機暖快取、CI 冷快取：把 stderr 混進要解析的輸出，只在乾淨機器上壞
+
+- 日期：2026-12-08　發現於：PR #14 頭 90a060d 的 CI（l0-static 的 `make lint-ci`）
+- 症狀：`scripts/check-workflow-shell.sh` 在 CI 回報「ci.yml 無法解析成單一份 YAML 文件」，底下印的卻是正確解出來的 JSON；同一份檔在本機通過。`scripts/check-review-check.sh` 有同樣的寫法，在審查 workflow 裡會讓每個 PR 的 `review-passed` 都紅。
+- 根因：兩支檢查用 `json=$(parse … 2>&1)` 收 yq 的輸出再交給 jq。乾淨機器第一次跑 `go tool` 會在 stderr 印「go: downloading …」，混進 JSON 就解不出來。本機的模組快取是暖的、從來不印，所以「stderr 是空的」這個假設只在本機成立。要解析的輸出只能拿 stdout；stderr 是給人看的，內容隨環境變。
+- 為什麼沒有更早被抓到：測試直接呼叫真的 yq，而本機與測試都在暖快取上跑，stderr 永遠是空的；沒有一案讓解析器在 stderr 印東西。本機重現：把 `GOMODCACHE` 指到空目錄，修前的腳本同樣誤報。
+- 修正：解析抽成 `scripts/lib/yq-json.sh` 的 `yq_json`，stdout 與 stderr 分開收，stderr 只在 yq 失敗時當成原因印出、成功時轉印到 stderr；輸出不是 JSON、多份文件、yq 失敗都不放行。`YQ` 環境變數可換成替身（只給測試用）。`make setup-ci` 先下載 `tools/yq` 的模組，CI 不在檢查途中下載（只是加速，不取代分開收）。
+- 強制手段：`scripts/check-workflow-shell.test.sh` 與 `scripts/check-review-check.test.sh` 各三案「解析器在 stderr 印下載訊息，stdout 是正確的 JSON」「解析器的輸出不是 JSON」「解析器失敗」（實作前失敗：修前的腳本不看 `YQ`，後兩案回 0；改用空的模組快取跑修前的腳本會誤報）；`scripts/lib/script-test.sh` 的 `expect_out` 比對擋下的原因。
+- 狀態：已強制
+- 相關：L-021（本機與 CI 的檢查範圍不同）、L-022、L-023、`scripts/lib/yq-json.sh`
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->

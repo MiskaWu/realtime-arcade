@@ -28,12 +28,15 @@ cpu=$(awk -F': ' '/^cpu:/ { print $2; exit }' "$raw")
 if ! $PNPM -C games/memory-rush/web build >/dev/null 2>&1; then echo "前端建置失敗"; exit 1; fi
 bundle=$($PNPM -C games/memory-rush/web exec node ../../../scripts/check-bundle-size.mjs dist --json) || { echo "量首次載入大小失敗"; exit 1; }
 
-jq -n --arg commit "$commit" --arg cpu "$cpu" --argjson cores "$(nproc)" --arg os "$(uname -sr)" \
+# 憲法第 8 條：README 的數字只採用專案租用的雲端機器。機型由呼叫者給（PERF_INSTANCE_TYPE，例如 c7g.large）；
+# 沒給就照樣寫檔，但 check-metrics-table.sh 會擋下這份結果檔進 repo。
+[[ -n "${PERF_INSTANCE_TYPE:-}" ]] || echo "提醒：沒設 PERF_INSTANCE_TYPE，這份結果不能用於 README（憲法第 8 條）" >&2
+jq -n --arg it "${PERF_INSTANCE_TYPE:-}" --arg commit "$commit" --arg cpu "$cpu" --argjson cores "$(nproc)" --arg os "$(uname -sr)" \
   --arg go "$($GO env GOVERSION)" --arg cmd "$cmd" --arg at "$(date -Iseconds)" \
   --argjson ns "$(printf '%s\n' "${ns[@]}" | jq -s 'map(tonumber)')" \
   --argjson median "$median" --argjson allocs "${allocs[-1]}" --argjson bundle "$bundle" '{
     schema: "bench-1",
-    env: { cpu: $cpu, cores: $cores, os: $os, go: $go, commit: $commit, command: $cmd, at: $at },
+    env: { instance_type: $it, cpu: $cpu, cores: $cores, os: $os, go: $go, commit: $commit, command: $cmd, at: $at },
     sim_step: { ns_per_op_median: ($median | floor), ns_per_op_runs: $ns, allocs_per_op_max: $allocs,
                 load: "四席每 tick 各 25% 機率開火、一次 1–2 發（BenchmarkStep）" },
     web: $bundle

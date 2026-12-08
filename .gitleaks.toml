@@ -1,0 +1,11 @@
+# gitleaks 設定（憲法第 15 條：CI 對全歷史做金鑰掃描，make check-secrets-history）。
+# 沿用 gitleaks 的預設規則，只加逐條、附理由的允許項；不得整條規則關掉，也不得用路徑整檔略過。
+title = "realtime-arcade"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "測試用的假密鑰：0123456789abcdef 連寫兩次（games/memory-rush/internal/config/config_test.go 的 realSecret；2026-12-08 G0 確認不是真金鑰）"
+regexTarget = "secret"
+regexes = ['''^0123456789abcdef0123456789abcdef$''']

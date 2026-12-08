@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# check-game-conformance.sh 的回歸測試：每款遊戲必備的門檻（憲法第 14 條；裁決 D-2026-12-08-G0-01、G0-02）
+# 由 make test-scripts（scripts/run-script-tests.sh）在誘餌 repo 裡執行；每支至少一組「一定過」與一組「一定不過」的資料，
+# 證明檢查真的會擋（lessons L-014）。資料在暫存目錄現做，不放進 repo。用法：check-game-conformance.test.sh
+source "$(dirname "$0")/lib/script-test.sh" || exit 1
+
+conformance_fixture() { # 一款合格的遊戲 demo，待補清單有一列
+  local d=$1
+  mkdir -p "$d/games/demo/internal/sim" "$d/docs/decisions" "$d/scripts"
+  printf 'package sim\n\nfunc TestLedgerConservation(t *testing.T) {}\nfunc TestRTPExhaustive(t *testing.T) {}\nfunc TestDeterminism(t *testing.T) {}\nfunc TestMaliciousFires(t *testing.T) {}\n' >"$d/games/demo/internal/sim/sim_test.go"
+  touch "$d/scripts/check-sim-purity.sh" "$d/docs/decisions/2026-12-08-G0-01.md"
+  cat >"$d/games/demo/RULES.md" <<'EOF'
+# Demo 規章
+
+## 憲法條文對應
+| 條文 | 本遊戲怎麼滿足 | 測試或腳本 |
+|---|---|---|
+| 第 1 條 | 惡意用戶端被拒 | `TestMaliciousFires` |
+| 第 2 條 | sim 純函式 | `TestDeterminism`、`scripts/check-sim-purity.sh` |
+| 第 3 條 | 守恆與 RTP | `TestLedgerConservation`、`TestRTPExhaustive` |
+
+## 數值
+| 項目 | 值 | 規格章節 | 測試 |
+|---|---|---|---|
+| RTP | 96% | §10 | `TestRTPExhaustive` |
+EOF
+  printf 'game\titem\treason\tlane\tdue\tdecision\ndemo\tweak-network\t還沒有弱網路套件\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >"$d/scripts/conformance-pending.tsv"
+}
+d=$(newrepo c1) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+expect 0 "conformance：合格的遊戲" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c2) || exit 1; conformance_fixture "$d"; rm "$d/games/demo/RULES.md"
+expect 1 "conformance：缺規章" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c3) || exit 1; conformance_fixture "$d"; sed -i.bak 's/`TestRTPExhaustive` |$/`TestRTPGone` |/' "$d/games/demo/RULES.md"
+expect 1 "conformance：規章指向不存在的測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c4) || exit 1; conformance_fixture "$d"; sed -i.bak 's/| 守恆與 RTP | .*|$/| 守恆與 RTP | 之後補 |/' "$d/games/demo/RULES.md"
+expect 1 "conformance：規章有一條沒指向測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c5) || exit 1; conformance_fixture "$d"; sed -i.bak '/^| 第 2 條/d' "$d/games/demo/RULES.md"
+expect 1 "conformance：缺第 2 條的對應" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c6) || exit 1; conformance_fixture "$d"; printf 'demo\tui-check\t\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 1 "conformance：待補清單缺原因" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c7) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 1 "conformance：既有遊戲的待補清單變長、沒附新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+touch "$d/docs/decisions/2026-12-09-F0-01.md" && sed -i.bak '$d' "$d/scripts/conformance-pending.tsv" &&
+  printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-09-F0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：待補清單變長但附了新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c8) || exit 1; conformance_fixture "$d"; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
+expect 1 "conformance：有待補項目的遊戲進了上架清單" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+fable_queue() { # $1 目錄 $2 待處理表裡的遊戲（空 = 沒有列）
+  printf '# x\n\n## 待處理\n\n| 編號 | 登記日 | 遊戲 | 事 | 降級複核 | 材料 |\n|---|---|---|---|---|---|\n' >"$1/docs/fable-queue.md"
+  [[ -n $2 ]] && printf '| F-001 | 2026-12-09 | %s | 數學複核 | #9 opus xhigh 通過 | abc |\n' "$2" >>"$1/docs/fable-queue.md"
+  printf '\n## 已處理\n\n| 編號 | 處理日 | 結論 | 後續 commit |\n|---|---|---|---|\n| F-000 | 2026-12-08 | demo 通過 | abc |\n' >>"$1/docs/fable-queue.md"
+}
+d=$(newrepo c9) || exit 1; conformance_fixture "$d"; sed -i.bak '$d' "$d/scripts/conformance-pending.tsv"
+mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"; fable_queue "$d" ""
+commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+expect 0 "conformance：沒有待補項目的遊戲可以上架（已處理的 Fable 項目不算）" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+fable_queue "$d" demo
+expect 1 "conformance：還有降級複核待 Fable 補做的遊戲進了上架清單" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+fable_queue "$d" other
+expect 0 "conformance：別款遊戲的降級複核不影響上架" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 規格階段（裁決 D-2026-12-08-G0-02）：只有 RULES.md 與 docs/ 的遊戲登記一列 spec-stage，只查規章存在、不得上架。
+# 規章故意不合完整規則（測試欄寫「待建」「同上」、沒有條文對應），證明放寬的只有登記過的規格階段。
+# 不用 sed -i：它留下的 .bak 會被當成程式碼。
+# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格就算過）。
+conf_err() {
+  local out
+  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
+  grep -qF -- "$2" <<<"$out"
+}
+spec_fixture() { # $1 目錄 $2 是否登記 spec-stage（1／0）
+  local d=$1
+  conformance_fixture "$d"
+  mkdir -p "$d/games/card-game/docs/spec"
+  printf '# Card 規章\n\n## 數值\n| 項目 | 值 | 測試 |\n|---|---|---|\n| 抽水 | 5%% | 待建 |\n| 上限 | 10 | 同上 |\n' >"$d/games/card-game/RULES.md"
+  echo '# 企劃書' >"$d/games/card-game/docs/design-brief.md"
+  echo '# 規則' >"$d/games/card-game/docs/spec/game-rules.md"
+  touch "$d/docs/decisions/2026-12-08-G0-02.md"
+  [[ $2 == 1 ]] && printf 'card-game\tspec-stage\t規格階段\tH\t2026-12-10\tdocs/decisions/2026-12-08-G0-02.md\n' >>"$d/scripts/conformance-pending.tsv"
+  commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
+}
+d=$(newrepo s1) || exit 1; spec_fixture "$d" 1
+expect 0 "conformance：規格階段已登記，只查規章存在" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo s2) || exit 1; spec_fixture "$d" 0
+expect 0 "conformance：只有規格、沒登記 spec-stage，照完整規則擋下" conf_err "$d" "[card-game] games/card-game/RULES.md 的「## 憲法條文對應」缺第 1 條"
+d=$(newrepo s3) || exit 1; spec_fixture "$d" 1; mkdir -p "$d/games/card-game/internal/sim" && echo 'package sim' >"$d/games/card-game/internal/sim/sim.go"
+expect 0 "conformance：登記了 spec-stage 但遊戲目錄已有程式碼" conf_err "$d" "[card-game] 已離開規格階段（出現 games/card-game/internal/sim/sim.go）"
+d=$(newrepo s4) || exit 1; spec_fixture "$d" 1; mkdir -p "$d/proto/cardgame/v1" && echo 'syntax = "proto3";' >"$d/proto/cardgame/v1/card.proto"
+expect 0 "conformance：登記了 spec-stage 但已有 proto（識別字去掉連字號）" conf_err "$d" "[card-game] 已離開規格階段（出現 proto/cardgame/）"
+d=$(newrepo s5) || exit 1; spec_fixture "$d" 1; mkdir -p "$d/release" && echo '{"games":["card-game"]}' >"$d/release/manifest.json"
+expect 0 "conformance：規格階段的遊戲進了上架清單" conf_err "$d" "release/manifest.json 列了 card-game"
+d=$(newrepo s6) || exit 1; spec_fixture "$d" 1; printf 'card-game\tui-check\t還沒有\tH\t2026-12-10\tdocs/decisions/2026-12-08-G0-02.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：spec-stage 與其他待補列並存" conf_err "$d" "不得再有其他待補列"
+
+finish check-game-conformance
