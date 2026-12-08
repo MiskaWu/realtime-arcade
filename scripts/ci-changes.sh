@@ -7,7 +7,9 @@ if [[ "$event" != pull_request || -z "$base" ]]; then
   printf 'go=true\nweb=true\nproto=true\nsim=true\npy=true\n'; exit 0
 fi
 files=$(git diff --name-only "origin/$base...HEAD") || exit 1
-has() { grep -qE "$1" <<<"$files" && echo true || echo false; }
+# Makefile 與 games/<id>/game.mk 決定每一層走訪哪些遊戲、跑什麼指令，動到它們就全部的層都要跑（lessons L-031）。
+ALL='^Makefile$|^games/[^/]+/game\.mk$'
+has() { grep -qE "$1|$ALL" <<<"$files" && echo true || echo false; }
 G='^games/[^/]+'
 echo "go=$(has "\\.go\$|^go\\.(mod|sum)\$|^tools/|$G/db/|$G/shared/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"
 echo "web=$(has "^package\\.json\$|^pnpm-(lock|workspace)\\.yaml\$|$G/web/|$G/shared/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"

@@ -59,4 +59,11 @@ FAKE_GO_FAIL='-count=20 -run TestDeterminism ./games/aaa-first/' run verify-l1 &
 FAKE_PNPM_FAIL='games/aaa-first/web lint' run lint-web && fail "aaa-first 的前端檢查失敗時 make lint-web 卻回 0（失敗被吞掉）"
 ! grep -q 'zzz-second/web' "$tmp/log" || fail "前一款失敗後不該繼續跑下一款的前端檢查"
 
+# GAME 的值：空值會讓每一層走訪零款遊戲、什麼都不跑卻回 0，必須失敗；不存在的遊戲也失敗；指定一款就只跑那一款（lessons L-031）。
+run verify-l1 GAME= && fail "make verify-l1 GAME=（空值）卻回 0：每一層都走訪零款遊戲，是安靜的綠燈"
+grep -q '空值' <<<"$out" || fail "GAME 空值被擋下，但訊息沒說原因：$out"
+run verify-l1 GAME=no-such-game && fail "GAME 指向不存在的遊戲卻回 0"
+run verify-l1 GAME=zzz-second || fail "make verify-l1 GAME=zzz-second 應該回 0：$out"
+grep -q 'zzz-second/internal/sim' "$tmp/log" && ! grep -q 'aaa-first' "$tmp/log" || fail "GAME=zzz-second 應該只跑那一款"
+
 echo "makefile-layers.test：通過"

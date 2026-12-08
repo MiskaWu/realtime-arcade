@@ -21,6 +21,7 @@ ifeq ($(origin GAME),undefined)
 GAME      := memory-rush
 GAMES     := $(patsubst games/%/,%,$(sort $(wildcard games/*/)))
 else
+$(if $(strip $(GAME)),,$(error GAME 不能是空值：要縮小到一款就寫 GAME=<id>，要全部就不要設 GAME；空值會讓每一層什麼都不跑卻回 0))
 $(if $(wildcard games/$(GAME)/),,$(error 找不到遊戲 games/$(GAME)))
 GAMES     := $(GAME)
 GAME_SET  := yes
@@ -138,7 +139,7 @@ fmt-check-go:
 fmt-check-web-%:
 	$(PNPM) -C games/$*/web exec prettier --check .
 
-lint-go: ## golangci-lint
+lint-go: lint-games ## golangci-lint（先確認逐款規則與 games/* 同步，CI 的 lint-go 因此也會檢查）
 	$(GOTOOL) golangci-lint run $(GO_PKGS)
 
 lint-sim: ## sim 純度補充檢查
@@ -190,6 +191,7 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 
 check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式
 	scripts/check-game-conformance.sh
+	scripts/check-game-caps.sh
 	scripts/check-no-cashout.sh
 	scripts/check-decisions.sh
 
