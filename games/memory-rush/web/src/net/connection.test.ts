@@ -195,6 +195,34 @@ describe('Connection', () => {
     expect(conn.state).toBe('open');
   });
 
+  it('重連剛接上、快照還沒到：舊的開火逾時不算連線可疑', () => {
+    const { conn, sched, sockets, last } = setup();
+    last().open();
+    last().serverClose(1006);
+    sched.advance(400);
+    expect(sockets).toHaveLength(2);
+    last().open();
+    expect(conn.state).toBe('open');
+    conn.reconnectNow('連續沒有收到開火確認');
+    last().deliver({ payload: { case: 'welcome', value: {} } });
+    conn.reconnectNow('連續沒有收到開火確認');
+    expect(conn.reconnectCount).toBe(1);
+    expect(conn.state).toBe('open');
+    // 快照到了：舊的開火已經照快照收掉，之後的逾時才是這條連線的
+    last().deliver({ payload: { case: 'snapshot', value: {} } });
+    conn.reconnectNow('連續沒有收到開火確認');
+    expect(conn.reconnectCount).toBe(2);
+  });
+
+  it('接上之後快照一直不來：看門狗照樣重連', () => {
+    const { conn, sched, sockets, last } = setup();
+    last().open();
+    conn.setFrameWatchdog(true);
+    sched.advance(1300);
+    expect(sockets[0]?.closedWith).toBe(4000);
+    expect(conn.reconnectCount).toBe(1);
+  });
+
   it('退避抖動在 ±20% 內', () => {
     for (let i = 0; i < 4; i++) {
       const base = BACKOFF_MS[i] ?? 0;

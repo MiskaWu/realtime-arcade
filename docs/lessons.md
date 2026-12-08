@@ -505,8 +505,8 @@ flowchart LR
 - 症狀：一直開火時斷網 3 秒，恢復後接不回，直接被踢回大廳。改之前每 400 毫秒或更快連點就會發生，按住連射之後變成一般玩法就會遇到。
 - 根因：開火確認逾時和看門狗是兩個各自判斷「連線可疑」的來源，都直接叫 `reconnectNow`，而它不看目前的連線狀態。斷線前送出的幾發在重連期間陸續逾時，每兩發叫一次，每次都跳過退避、用掉同一局五次額度的一次。
 - 為什麼沒有更早被抓到：斷網的 L4 沒有在開火；單元測試只測看門狗這一個來源。
-- 修正：#68（`m/hold-to-fire`）：`reconnectNow` 只對接上的連線有作用，檢查放在連線自己身上，之後新增的來源也不用記得先問。
-- 強制手段：`games/memory-rush/web/src/net/connection.test.ts`「已經在重連時再說連線可疑」，放在改之前的程式上失敗；`games/memory-rush/web/e2e/reconnect.spec.ts` 的斷網 3 秒多跑一次全程按住連射。
+- 修正：#68（`m/hold-to-fire`）：`reconnectNow` 只對接上的連線有作用，檢查放在連線自己身上，之後新增的來源也不用記得先問。第一版只看「接上了」，接上到快照抵達之間的舊逾時還會多用一次（追蹤單 #69），`m/hold-to-fire-fixes` 改成這條連線的快照到了才有作用；看門狗不受這個限制。
+- 強制手段：`games/memory-rush/web/src/net/connection.test.ts`「已經在重連時再說連線可疑」「重連剛接上、快照還沒到」，放在改之前的程式上失敗；`games/memory-rush/web/e2e/reconnect.spec.ts` 的斷網 3 秒多跑一次全程按住連射。
 - 狀態：已強制。
 - 相關：`games/memory-rush/docs/spec/netcode.md` §6、§9
 
