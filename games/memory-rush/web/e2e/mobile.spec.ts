@@ -1,5 +1,5 @@
 // L4：行動版（frontend §10）——橫向可玩、觸控按下即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
 import { Phase, joinGame, waitPhase } from './helpers';
 
 test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
@@ -47,6 +47,37 @@ test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
     timeout: 2_000,
   });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [field] });
+});
+
+/** 目前為止開了幾發（client_seq 從 1 起連續遞增）。 */
+function shots(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max(0, ...(window.__MR_TEST__?.predictions().map((p) => p.clientSeq) ?? [])),
+  );
+}
+
+test('觸控被系統取消：停火，之後點一下照樣只開一發', async ({ page }) => {
+  await joinGame(page, 'e2e-cancel');
+  await waitPhase(page, Phase.Playing);
+  await page.waitForTimeout(300);
+  const vp = page.viewportSize();
+  if (vp === null) throw new Error('no viewport');
+  const field = { x: vp.width / 2, y: vp.height / 3 };
+  const cdp = await page.context().newCDPSession(page);
+
+  // 來電、系統手勢、通知下拉都會取消觸控：瀏覽器送 pointercancel，不會再送 pointerup
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
+  await page.waitForTimeout(600);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  const held = await shots(page);
+  expect(held).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(1_000);
+  expect(await shots(page), '取消之後沒有手指還在開火').toBe(held);
+
+  await page.touchscreen.tap(field.x, field.y);
+  await expect.poll(() => shots(page)).toBe(held + 1);
+  await page.waitForTimeout(1_000);
+  expect(await shots(page), '點一下之後停不下來').toBe(held + 1);
 });
 
 test('直向手機：顯示「請轉橫向」', async ({ page }) => {

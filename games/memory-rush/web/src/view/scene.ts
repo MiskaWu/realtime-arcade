@@ -243,7 +243,8 @@ export class GameView {
     };
     stage.on('pointerup', release);
     stage.on('pointerupoutside', release);
-    stage.on('pointercancel', (e: FederatedPointerEvent) => {
+    // PixiJS 的 EventSystem 沒有向瀏覽器註冊 pointercancel（8.23.0），掛在 stage 上不會被叫到，所以直接聽 canvas
+    app.canvas.addEventListener('pointercancel', (e) => {
       if (e.pointerId !== this.pointerId) return;
       this.pointerId = null;
       this.handlers.onRelease();
