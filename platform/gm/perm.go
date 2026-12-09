@@ -35,16 +35,29 @@ const (
 	ActionReject       Action = "request.reject"
 )
 
-// ErrUnknownRole 是不在權限表上的角色名稱。
-var ErrUnknownRole = errors.New("沒有這個角色")
+// 角色設定的錯。
+var (
+	ErrUnknownRole      = errors.New("沒有這個角色")
+	ErrConflictingRoles = errors.New("同一個帳號不能同時有能提出申請與能決定申請的角色")
+)
 
 // roles 是權限表的欄，順序和 README.md 的表頭一樣。
 var roles = [...]Role{RoleViewer, RoleSupport, RoleOperator, RoleApprover}
 
-// grant 是權限表的一列：一個動作、它會不會改變狀態、每個角色允不允許（和 roles 同順序）。
+// part 是一個動作在申請流程裡的位置：提出申請、決定申請，或都不是。
+type part uint8
+
+const (
+	none    part = iota
+	propose      // 可能成為申請（超過門檻的調整、RTP 切換）
+	decide       // 核准或駁回申請
+)
+
+// grant 是權限表的一列：一個動作、它會不會改變狀態、它在申請流程裡的位置、每個角色允不允許（和 roles 同順序）。
 type grant struct {
 	action Action
 	write  bool
+	part   part
 	allow  [len(roles)]bool
 }
 
@@ -58,16 +71,16 @@ const (
 // table 是權限表本身：一個動作一列。不在表上的動作與角色一律拒絕，不在表上的動作一律當成寫入。
 // 改這張表要同時改 README.md 的文字版，TestMatrixMatchesSpec 逐格核對兩邊。
 var table = [...]grant{
-	//                                   檢視   客服   營運   核准
-	{ActionViewGames, read, [...]bool{allow, allow, allow, allow}},
-	{ActionViewPlayer, read, [...]bool{allow, allow, allow, allow}},
-	{ActionViewRequests, read, [...]bool{deny, allow, allow, allow}},
-	{ActionViewAudit, read, [...]bool{deny, deny, allow, allow}},
-	{ActionAdjust, write, [...]bool{deny, allow, allow, deny}},
-	{ActionMaintenance, write, [...]bool{deny, deny, allow, deny}},
-	{ActionRTPSwitch, write, [...]bool{deny, deny, allow, deny}},
-	{ActionApprove, write, [...]bool{deny, deny, deny, allow}},
-	{ActionReject, write, [...]bool{deny, deny, deny, allow}},
+	//                                         檢視   客服   營運   核准
+	{ActionViewGames, read, none, [...]bool{allow, allow, allow, allow}},
+	{ActionViewPlayer, read, none, [...]bool{allow, allow, allow, allow}},
+	{ActionViewRequests, read, none, [...]bool{deny, allow, allow, allow}},
+	{ActionViewAudit, read, none, [...]bool{deny, deny, allow, allow}},
+	{ActionAdjust, write, propose, [...]bool{deny, allow, allow, deny}},
+	{ActionMaintenance, write, none, [...]bool{deny, deny, allow, deny}},
+	{ActionRTPSwitch, write, propose, [...]bool{deny, deny, allow, deny}},
+	{ActionApprove, write, decide, [...]bool{deny, deny, deny, allow}},
+	{ActionReject, write, decide, [...]bool{deny, deny, deny, allow}},
 }
 
 // Roles 列出全部角色，順序同權限表的欄。回的是副本。
@@ -116,4 +129,38 @@ func lookup(a Action) (grant, bool) {
 		return grant{}, false
 	}
 	return table[i], true
+}
+
+// Proposes 回答這個動作會不會成為申請（要另一個人決定）。
+func Proposes(a Action) bool { return partOf(a) == propose }
+
+// Decides 回答這個動作是不是決定申請（核准或駁回）。
+func Decides(a Action) bool { return partOf(a) == decide }
+
+// CheckRoles 檢查一個帳號的角色組合：不認得的角色回 ErrUnknownRole；
+// 權限取聯集之後同時能做「提出」與「決定」的動作，回 ErrConflictingRoles。職責分離因此是角色設定本身的性質，不靠事後比對帳號。
+func CheckRoles(rs []Role) error {
+	for _, r := range rs {
+		if !slices.Contains(roles[:], r) {
+			return fmt.Errorf("角色 %q：%w", r, ErrUnknownRole)
+		}
+	}
+	var can [decide + 1]bool
+	for _, g := range table {
+		if Allowed(rs, g.action) {
+			can[g.part] = true
+		}
+	}
+	if can[propose] && can[decide] {
+		return fmt.Errorf("角色 %v：%w", rs, ErrConflictingRoles)
+	}
+	return nil
+}
+
+func partOf(a Action) part {
+	g, ok := lookup(a)
+	if !ok {
+		return none
+	}
+	return g.part
 }

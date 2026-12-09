@@ -1,0 +1,36 @@
+package gm
+
+import "context"
+
+// GameID 是遊戲代號，例如 baccarat。
+type GameID string
+
+// PlayerID 是玩家在某款遊戲裡的識別碼。
+type PlayerID string
+
+// OperatorID 是 GM 帳號。
+type OperatorID string
+
+// CommandID 是呼叫端替每一道指令產生的冪等鍵：同一個編號只生效一次。
+type CommandID string
+
+// RequestID 是一筆待核准的申請；就是提出它的那一道指令的編號。
+type RequestID string
+
+// Audit 是稽核紀錄：只能附加、只能讀。沒有修改與刪除的方法，這是刻意的（驗收 G3）。
+type Audit interface {
+	// Append 附加一筆，回傳存下來的樣子（Seq、Prev、Hash 由它依 Chain 填）。
+	// 同一個指令編號已經有紀錄時回 ErrDuplicateCommand，不附加。
+	Append(ctx context.Context, r Record) (Record, error)
+	// List 依 Seq 由小到大列出符合條件的紀錄；回的是副本。
+	List(ctx context.Context, f Filter) ([]Record, error)
+}
+
+// Filter 是列稽核紀錄的條件；零值的欄位不過濾。
+type Filter struct {
+	Command CommandID
+	Request RequestID
+	Player  PlayerID
+	After   uint64 // 只列 Seq 大於它的
+	Limit   int    // 0 是不限
+}
