@@ -24,7 +24,11 @@ type Config struct {
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	GMAddr          string       // GM 埠（protocol.md §8）；可以是主機名稱，IP 只能是本機或私有網段
-	GMToken         []byte       // GM 端點的權杖（至少 32 位元組）；和 GMAddr 都有才開 GM 埠
+	GMToken         []byte       // GM 端點的權杖（至少 32 位元組）
+	GMPeerNet       netip.Prefix // GM 私有網路的網段：只綁解析結果裡落在這裡的本機位址；格式不對或不是整段私有時是零值
+
+	gmPeerGiven   bool   // MR_GM_PEER_NET 有給（含格式不對的）
+	gmPeerProblem string // MR_GM_PEER_NET 有給但不能用的原因
 }
 
 // 讀設定時的錯誤。
@@ -86,18 +90,69 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
-	// GM 埠要 MR_GM_ADDR 與這把密鑰都有才開，缺一個就不開、不報錯；正式環境兩個都不給（protocol.md §8）。
+	// GM 埠要 MR_GM_ADDR、這把密鑰與 MR_GM_PEER_NET 都有才開，缺一個就不開、不報錯；正式環境三個都不給（protocol.md §8）。
 	if gm := get("MR_GM_TOKEN", ""); gm != "" {
 		if len(gm) < 32 {
 			return c, fmt.Errorf("MR_GM_TOKEN 至少 32 位元組: %w", ErrInvalid)
 		}
 		c.GMToken = []byte(gm)
 	}
+	// 網段不能用時只是不開 GM 埠（寫警告），不讓伺服器起不來：GM 埠的問題不該擋住遊戲。
+	if raw := get("MR_GM_PEER_NET", ""); raw != "" {
+		c.gmPeerGiven = true
+		c.GMPeerNet, c.gmPeerProblem = parsePeerNet(raw)
+	}
 	return c, nil
 }
 
-// GMEnabled 回報要不要開 GM 埠：MR_GM_ADDR 與 MR_GM_TOKEN 都有才開。
-func (c Config) GMEnabled() bool { return c.GMAddr != "" && c.GMToken != nil }
+// GMEnabled 回報要不要開 GM 埠：MR_GM_ADDR、MR_GM_TOKEN、MR_GM_PEER_NET 都有、網段可用才開。
+func (c Config) GMEnabled() bool { return c.GMAddr != "" && c.GMToken != nil && c.GMPeerNet.IsValid() }
+
+// GMSkipReason 是 GM 埠不開、而且該寫警告的原因：三個變數只給了一部分，或網段不能用。
+// GM 埠會開、或三個都沒給（正式環境）時是空字串。
+func (c Config) GMSkipReason() string {
+	if c.GMEnabled() || (c.GMAddr == "" && c.GMToken == nil && !c.gmPeerGiven) {
+		return ""
+	}
+	if c.gmPeerProblem != "" {
+		return c.gmPeerProblem
+	}
+	var missing []string
+	for _, m := range []struct {
+		name string
+		ok   bool
+	}{{"MR_GM_ADDR", c.GMAddr != ""}, {"MR_GM_TOKEN", c.GMToken != nil}, {"MR_GM_PEER_NET", c.gmPeerGiven}} {
+		if !m.ok {
+			missing = append(missing, m.name)
+		}
+	}
+	return "沒給 " + strings.Join(missing, "、")
+}
+
+// parsePeerNet 解析 GM 私有網路的網段：要是 CIDR，而且整段（第一個與最後一個位址）都在本機或私有網段。
+// 主機位元照收（10.89.7.5/24 視同 10.89.7.0/24）。不能用時回零值與原因。
+func parsePeerNet(raw string) (netip.Prefix, string) {
+	p, err := netip.ParsePrefix(raw)
+	if err != nil {
+		return netip.Prefix{}, fmt.Sprintf("MR_GM_PEER_NET %q 不是網段（要寫成 10.89.7.0/24 這種 CIDR）", raw)
+	}
+	p = p.Masked()
+	private := func(a netip.Addr) bool { a = a.Unmap(); return a.IsPrivate() || a.IsLoopback() }
+	if !private(p.Addr()) || !private(lastAddr(p)) {
+		return netip.Prefix{}, fmt.Sprintf("MR_GM_PEER_NET %q 不是整段落在私有網段", raw)
+	}
+	return p, ""
+}
+
+// lastAddr 是網段裡最後一個位址（主機位元全設 1）。
+func lastAddr(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
 
 // isLoopback 回報 host:port 是否綁在本機（localhost、127.0.0.0/8、::1）。
 func isLoopback(addr string) bool {
@@ -164,9 +219,13 @@ func ms(s string) (time.Duration, error) {
 
 // Masked 回傳可以印進日誌的設定（祕密遮罩）。
 func (c Config) Masked() []any {
+	var peer string
+	if c.GMPeerNet.IsValid() {
+		peer = c.GMPeerNet.String()
+	}
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "gm_addr", c.GMAddr, "gm_endpoints", c.GMEnabled(),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "gm_addr", c.GMAddr, "gm_peer_net", peer, "gm_endpoints", c.GMEnabled(),
 	}
 }

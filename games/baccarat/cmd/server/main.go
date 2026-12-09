@@ -1,4 +1,4 @@
-// Command server 是百家樂伺服器：讀設定、開兩個 listener、收到 SIGTERM／SIGINT 後打完這一局再關。
+// Command server 是百家樂伺服器：讀設定、開公開埠與管理埠（設定齊全時再加 GM 埠）、收到 SIGTERM／SIGINT 後打完這一局再關。
 package main
 
 import (
@@ -45,14 +45,8 @@ func run(logger *slog.Logger) error {
 		_ = pub.Close()
 		return fmt.Errorf("listen admin: %w", err)
 	}
-	l := app.Listeners{Public: pub, Admin: adm}
-	// GM 埠：MR_GM_ADDR 與 MR_GM_TOKEN 都有才開，缺一個就不開（protocol.md §8）。
-	if cfg.GMEnabled() {
-		if l.GM, err = lc.Listen(ctx, "tcp", cfg.GMAddr); err != nil {
-			_, _ = pub.Close(), adm.Close()
-			return fmt.Errorf("listen gm: %w", err)
-		}
-	}
+	// GM 埠：三個變數都有、而且找得到私有網路上的本機位址才開；開不了只寫警告，不讓伺服器結束（protocol.md §8）。
+	l := app.Listeners{Public: pub, Admin: adm, GM: app.ListenGM(ctx, cfg, logger, app.SystemGMNet())}
 	if err := a.Serve(ctx, l); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
