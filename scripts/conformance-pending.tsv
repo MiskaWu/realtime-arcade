@@ -1,8 +1,8 @@
 game	item	reason	lane	due	decision
 memory-rush	design-brief	沒有企劃書（檢查已有：寫出企劃書後 conformance 會要求刪這一列）	UX（企劃書）、F0（檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
-memory-rush	weak-network	沒有四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、FA（門檻與測試）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
-memory-rush	ui-check	沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付	F0（tools/uicheck）、FA（接上）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
-memory-rush	points-only-notice	純積分聲明只在 README，對外頁面沒有，L4 也沒檢查	UX（聲明元件）、FA（頁面）、F0（L4 檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
+memory-rush	weak-network	四種網路條件的 L4 已接上（web/e2e/weak-network.spec.ts）；還缺：中等網路的凍結每分鐘不超過 1 次與輸入不遺失（本機凍結每分鐘 4.7～9.3 次、三次實跑遺失 1、1、0 個，測試列為已知未達）、惡劣網路的「網路不穩」降級提示（測試標成預期失敗）、C6 可見修正的計數（測試鉤子沒有）；門檻有沒有過以 CI 的量測為準	FA（降級提示、可見修正計數、門檻未過時修遊戲）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
+memory-rush	ui-check	版面檢查已接上（web/e2e/ui-check.spec.ts）；還缺：HUD「承諾」按鈕低於觸控目標 44×44（測試列為已知違規）、C7 的 1P 名牌畫在畫布裡要遊戲交出位置才查得到、視覺回歸與無障礙檢查	FA（承諾按鈕、名牌位置）、待協調線分派（視覺回歸、無障礙）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
+memory-rush	points-only-notice	純積分聲明只在 README，對外頁面沒有；L4 檢查已接上（web/e2e/ui-check.spec.ts，標成預期失敗，頁面加上聲明後會失敗提醒拿掉標記）	UX（聲明元件）、FA（頁面）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	stats-interface	沒有統計介面（營運後台讀取用）	D（介面）、FA（實作）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	settle-once	缺重複、亂序、重送下每局只結算一次的測試	FA	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	math-review	沒有結論為通過的數學複核紀錄（Fable 5.2 複核；檢查已有：最新一份 docs/math-review/*.md 的結論是通過後 conformance 會要求刪這一列）	FA（排入 math-reviewer）	2026-12-10	docs/decisions/2026-12-08-G0-01.md
