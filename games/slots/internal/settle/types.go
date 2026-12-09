@@ -12,6 +12,9 @@ import (
 // ErrNoAccount 代表玩家還沒開戶（沒有先呼叫 Open）。
 var ErrNoAccount = errors.New("玩家還沒開戶")
 
+// ErrUnknownVersion 代表種子期的版本不在這次載入的清單裡（例如換版重啟後資料還在）。
+var ErrUnknownVersion = errors.New("種子期的版本沒有載入")
+
 // Combo 是版本組合（game-rules §1）：承諾涵蓋它，種子期內固定。
 type Combo struct {
 	Hash  [32]byte // 版本雜湊

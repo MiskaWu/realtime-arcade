@@ -50,6 +50,7 @@ type Config struct {
 type Service struct {
 	cfg       Config
 	effective Version
+	units     int64       // 生效版本的總押注是線注的幾倍
 	closed    atomic.Bool // 維護或換版排空中
 }
 
@@ -65,7 +66,7 @@ func New(c Config) (*Service, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("生效版本 %q 不在清單裡: %w", c.Effective, ErrConfig)
 	}
-	return &Service{cfg: c, effective: c.Versions[i]}, nil
+	return &Service{cfg: c, effective: c.Versions[i], units: c.Machines[i].Units()}, nil
 }
 
 // Info 是這一款對外公開的資料。
@@ -78,7 +79,7 @@ type Info struct {
 
 // Info 回傳這一款對外公開的資料。
 func (s *Service) Info() Info {
-	return Info{Title: s.Title(), LineBets: s.cfg.LineBets, Units: s.units(s.effective), Effective: s.effective}
+	return Info{Title: s.Title(), LineBets: s.cfg.LineBets, Units: s.units, Effective: s.effective}
 }
 
 // Title 是款式 id。
@@ -171,7 +172,7 @@ func (s *Service) check(acc Account, req SpinRequest) Code {
 		return VersionChanged
 	case acc.Unacked != "":
 		return UnseenResults
-	case acc.Balance < req.LineBet*s.units(acc.Active.Version):
+	case acc.Balance < req.LineBet*s.units: // 上一條已確認種子期是生效版本
 		return InsufficientCredits
 	}
 	return 0
@@ -187,7 +188,10 @@ func ifUnseen(code Code, r *Round) *Round {
 // play 以已啟用種子期的下一個序號開獎，產生局紀錄。
 func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
 	e := acc.Active
-	m := s.machine(e.Version)
+	m, err := s.machine(e.Version)
+	if err != nil {
+		return Round{}, err
+	}
 	src, err := s.cfg.Fair.Source(e.Seed, e.ClientSeed, e.NextNonce)
 	if err != nil {
 		return Round{}, fmt.Errorf("亂數: %w", err)
@@ -339,8 +343,10 @@ func keep(acc Account, changed bool) Change {
 	return Change{Account: &acc}
 }
 
-func (s *Service) machine(v Version) *sim.Machine {
-	return s.cfg.Machines[slices.IndexFunc(s.cfg.Versions, func(x Version) bool { return x.Combo == v.Combo })]
+func (s *Service) machine(v Version) (*sim.Machine, error) {
+	i := slices.IndexFunc(s.cfg.Versions, func(x Version) bool { return x.Combo == v.Combo })
+	if i < 0 {
+		return nil, fmt.Errorf("版本 %q: %w", v.ID, ErrUnknownVersion)
+	}
+	return s.cfg.Machines[i], nil
 }
-
-func (s *Service) units(v Version) int64 { return s.machine(v).Units() }
