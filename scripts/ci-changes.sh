@@ -12,7 +12,7 @@ ALL='^Makefile$|^games/[^/]+/game\.mk$'
 has() { grep -qE "$1|$ALL" <<<"$files" && echo true || echo false; }
 G='^games/[^/]+'
 echo "go=$(has "\\.go\$|^go\\.(mod|sum)\$|^tools/|$G/db/|$G/shared/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"
-echo "web=$(has "^package\\.json\$|^pnpm-(lock|workspace)\\.yaml\$|$G/web/|$G/shared/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"
+echo "web=$(has "^package\\.json\$|^pnpm-(lock|workspace)\\.yaml\$|^tools/(netsim|uicheck)/|$G/web/|$G/shared/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"
 echo "proto=$(has '^proto/|^buf\.')"
 echo "sim=$(has "$G/internal/sim/|$G/shared/|^proto/|^platform/.+\\.(go|ts|tsx|json|ya?ml)\$")"
 echo "py=$(has "$G/bots/python/")"
