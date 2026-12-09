@@ -1,2 +1,5 @@
 # check-public-patterns.sh 的整檔略過清單：路徑<TAB>原因。只放測試資料與確認過的誤判。
 scripts/check-public-patterns.test.sh	樣式掃描自己的測試，內含故意違規的樣本（假的帳號識別碼、信箱、私有網域）
+gen/go/baccarat/v1/api.pb.go	產生碼的誤判：go_package 剛好 64 位元組，長度前綴 0x40 印成「@」，和後面的 github.com 連起來像信箱；來源的 .proto 照掃
+gen/go/baccarat/v1/common.pb.go	產生碼的誤判：go_package 剛好 64 位元組，長度前綴 0x40 印成「@」，和後面的 github.com 連起來像信箱；來源的 .proto 照掃
+gen/go/baccarat/v1/realtime.pb.go	產生碼的誤判：go_package 剛好 64 位元組，長度前綴 0x40 印成「@」，和後面的 github.com 連起來像信箱；來源的 .proto 照掃

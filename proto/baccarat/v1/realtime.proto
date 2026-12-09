@@ -1,0 +1,190 @@
+// 百家樂 WSS 即時訊息。每個 WebSocket binary frame 恰為一則 ClientMessage 或 ServerMessage。
+// 流程與時序見 games/baccarat/docs/spec/table.md。
+syntax = "proto3";
+
+package baccarat.v1;
+
+import "baccarat/v1/common.proto";
+
+// ───────────────────────── client → server ─────────────────────────
+
+message ClientMessage {
+  oneof payload {
+    Hello hello = 1;
+    PlaceBet place_bet = 2;
+    Ping ping = 3;
+  }
+}
+
+// 連線後 3 秒內必須送出的第一則訊息。
+message Hello {
+  // 協定語意版本，目前為 1。
+  uint32 protocol_version = 1;
+  // 訪客登入取得的 access_token。
+  string access_token = 2;
+  // 用戶端版本字串，僅供日誌。
+  string client_build = 3;
+}
+
+message PlaceBet {
+  // 局號；必須是目前的局。
+  string round_id = 1;
+  // 用戶端產生的 128 位元亂數（16 bytes），同一位玩家不重用。
+  bytes bet_id = 2;
+  Area area = 3;
+  // 積分；押注單位的正整數倍。
+  uint32 amount = 4;
+}
+
+message Ping {
+  // 用戶端單調時鐘（毫秒），原樣回傳。
+  uint64 client_time_ms = 1;
+}
+
+// ───────────────────────── server → client ─────────────────────────
+
+message ServerMessage {
+  oneof payload {
+    TableSnapshot table_snapshot = 1;
+    RoundOpened round_opened = 2;
+    BetAccepted bet_accepted = 3;
+    BetRejected bet_rejected = 4;
+    BetPending bet_pending = 5;
+    TableTotals table_totals = 6;
+    BettingClosed betting_closed = 7;
+    Dealt dealt = 8;
+    RoundResult round_result = 9;
+    MyResult my_result = 10;
+    RoundVoided round_voided = 11;
+    TablePaused table_paused = 12;
+    Pong pong = 13;
+    Error error = 14;
+  }
+}
+
+// Hello 通過後的第一則回應，重連也一樣（table.md §9）。
+message TableSnapshot {
+  uint32 protocol_version = 1;
+  // 伺服器時間（Unix 毫秒）。
+  int64 server_time_ms = 2;
+  string table_id = 3;
+  TablePhase phase = 4;
+  // 目前的局；牌桌還沒開過局時為空。
+  string round_id = 5;
+  // sha256(seed)，32 bytes。
+  bytes seed_commit = 6;
+  // 下注截止（Unix 毫秒）。
+  int64 closes_at_ms = 7;
+  // 自己在本局的注。
+  repeated Bet my_bets = 8;
+  // 發牌之後才有。
+  Dealt dealt = 9;
+  // 自己有押注的最近一局結果（含作廢），還沒看過時才有。
+  MyResult last_result = 10;
+  repeated AreaTotal totals = 11;
+  // 路單：最近 60 局的勝方，舊的在前。
+  repeated Area history = 12;
+  uint64 balance = 13;
+  // 停桌時才有意義。
+  PauseReason pause_reason = 14;
+  // 結果展示到什麼時候（Unix 毫秒）；只在結果階段有意義。
+  int64 result_until_ms = 15;
+  // 伺服器建置版本，僅供顯示與日誌。
+  string server_build = 16;
+  // 登入時取得的顯示名稱。
+  string display_name = 17;
+}
+
+message RoundOpened {
+  string round_id = 1;
+  // sha256(seed)，32 bytes；收注之前的承諾。
+  bytes seed_commit = 2;
+  // 下注截止（Unix 毫秒）。
+  int64 closes_at_ms = 3;
+}
+
+message BetAccepted {
+  string round_id = 1;
+  Bet bet = 2;
+  uint64 balance = 3;
+  // 這是重送的回覆。
+  bool resent = 4;
+  // 本局已作廢，這注會退回。
+  bool voided = 5;
+}
+
+message BetRejected {
+  string round_id = 1;
+  bytes bet_id = 2;
+  BetRejectReason reason = 3;
+  bool resent = 4;
+}
+
+// 重送時第一筆扣款還在處理中。
+message BetPending {
+  string round_id = 1;
+  bytes bet_id = 2;
+}
+
+// 全桌各區合計；最多每 500 ms 一次。
+message TableTotals {
+  string round_id = 1;
+  repeated AreaTotal totals = 2;
+}
+
+message BettingClosed {
+  string round_id = 1;
+}
+
+message Dealt {
+  string round_id = 1;
+  // 依翻牌順序。
+  repeated DealtCard cards = 2;
+  // 勝方。
+  Area winner = 3;
+  uint32 player_points = 4;
+  uint32 banker_points = 5;
+  // 翻完並停留到什麼時候（Unix 毫秒）。
+  int64 deal_until_ms = 6;
+}
+
+message RoundResult {
+  string round_id = 1;
+  // 32 bytes。
+  bytes seed = 2;
+  Area winner = 3;
+  // 結果展示到什麼時候（Unix 毫秒）。
+  int64 result_until_ms = 4;
+  // 各區拿回的積分合計。
+  repeated AreaTotal paid = 5;
+}
+
+// 只送給本人。
+message MyResult {
+  string round_id = 1;
+  repeated BetReturn returns = 2;
+  // 結算後的餘額。
+  uint64 balance = 3;
+  // 該局作廢：returns 全是退回本金。
+  bool voided = 4;
+  bytes seed = 5;
+  // 作廢時為 AREA_UNSPECIFIED。
+  Area winner = 6;
+}
+
+message RoundVoided {
+  string round_id = 1;
+  VoidReason reason = 2;
+  // 32 bytes；作廢也公開種子。
+  bytes seed = 3;
+}
+
+message TablePaused {
+  PauseReason reason = 1;
+}
+
+message Pong {
+  uint64 client_time_ms = 1;
+  // 伺服器時間（Unix 毫秒）。
+  int64 server_time_ms = 2;
+}

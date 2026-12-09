@@ -1,0 +1,708 @@
+/* 牌桌樣式（設計稿 B「左右對決」）。手機邏輯尺寸 844×390，常縮到 0.8 倍：
+   最小字 16px、觸控目標 56px，縮放後仍有 12px 與 44px。 */
+:root {
+  --bg: #0b0e14;
+  --ink: #ffffff;
+  --dark: #10151b;
+  --gold: #ffe08a;
+  --warn: #ffd166;
+  --player: #1d56b8;
+  --banker: #b3202f;
+  --tie: #1b7a4c;
+  --sans: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.frame {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.stage {
+  --cw: 72px;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 844px;
+  height: 390px;
+  transform-origin: 0 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: 44px 1fr 34px 70px;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.25 var(--sans);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+.stage button {
+  font-family: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.stage button:disabled {
+  cursor: default;
+}
+/* 焦點框：黃框外再包一圈深色，白底與彩底上都看得到。 */
+.stage :focus-visible {
+  outline: 3px solid var(--warn);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--dark);
+}
+.stage .area:focus-visible {
+  outline-offset: -6px;
+  box-shadow: inset 0 0 0 3px var(--dark);
+}
+[hidden] {
+  display: none !important;
+}
+
+/* 上列 */
+.top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 14px;
+}
+.notice {
+  display: grid;
+  font-size: 16px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.dots {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.dots i {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 16px/1 var(--sans);
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%);
+}
+.dP {
+  background: var(--player);
+}
+.dB {
+  background: var(--banker);
+}
+.dT {
+  background: var(--tie);
+}
+.net {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  white-space: nowrap;
+}
+.net::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #34d399;
+}
+.stage[data-net='weak'] .net::before {
+  background: #fbbf24;
+}
+.stage[data-net='recon'] .net::before {
+  background: #f87171;
+}
+
+/* 左右兩半 */
+.duel {
+  display: grid;
+  grid-template-columns: 1fr 188px 1fr;
+  min-height: 0;
+}
+.half {
+  position: relative;
+  overflow: hidden;
+}
+.hfP {
+  background: linear-gradient(160deg, #1c58bd, #0c2f70);
+}
+.hfB {
+  background: linear-gradient(200deg, #b32438, #640f1f);
+}
+/* 壓暗只換底色，不動文字，對比才夠。 */
+.hfP[data-mood='dim'] {
+  background: #16202f;
+}
+.hfB[data-mood='dim'] {
+  background: #2a1a1e;
+}
+.half[data-mood='dim'] .card {
+  opacity: 0.6;
+}
+.half[data-mood='win']::after,
+.aT[data-mood='win']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 5px var(--gold);
+  pointer-events: none;
+}
+.area {
+  position: relative;
+  border: 0;
+  background: none;
+  color: inherit;
+  padding: 0;
+  text-align: center;
+}
+.area[aria-disabled='true'] {
+  cursor: default;
+}
+.half .area {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.area[aria-disabled='false']:active {
+  background-color: rgb(255 255 255 / 16%);
+}
+.in {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  grid-template-rows: 52px 1fr 40px;
+  padding: 8px 16px 10px;
+}
+.hd {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.hfB .hd {
+  flex-direction: row-reverse;
+}
+.hd .an {
+  font-size: 38px;
+  font-weight: 800;
+  line-height: 1;
+}
+.info {
+  display: grid;
+  font-size: 16px;
+  line-height: 1.2;
+}
+.hfB .info {
+  text-align: right;
+}
+.tt {
+  font-size: 16px;
+  white-space: nowrap;
+}
+.tt:empty {
+  display: none;
+}
+.pt {
+  font-size: 54px;
+  font-weight: 800;
+  line-height: 1;
+  margin-left: auto;
+}
+.hfB .pt {
+  margin-left: 0;
+  margin-right: auto;
+}
+.cards {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.card {
+  position: relative;
+  flex: none;
+  width: var(--cw);
+  height: calc(var(--cw) * 1.4);
+  border-radius: calc(var(--cw) * 0.1);
+  background: #fff;
+  color: #14181d;
+  box-shadow: 0 2px 5px rgb(0 0 0 / 40%);
+  font-family: Inter, var(--sans);
+}
+.card.r {
+  color: #c3142b;
+}
+.card b {
+  position: absolute;
+  left: 8%;
+  top: 5%;
+  font-size: calc(var(--cw) * 0.42);
+  font-weight: 800;
+  line-height: 1;
+}
+.card i {
+  position: absolute;
+  right: 8%;
+  bottom: 4%;
+  font-style: normal;
+  font-size: calc(var(--cw) * 0.62);
+  line-height: 1;
+}
+.card.new {
+  animation: flip 0.32s cubic-bezier(0.2, 0, 0, 1);
+}
+@keyframes flip {
+  from {
+    transform: translateY(-14px) rotateY(80deg);
+    opacity: 0;
+  }
+}
+.slot {
+  flex: none;
+  width: var(--cw);
+  height: calc(var(--cw) * 1.4);
+  border-radius: calc(var(--cw) * 0.1);
+  background: rgb(255 255 255 / 10%);
+}
+
+/* 自己押的籤：虛線只給還沒確認的。 */
+.my {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+}
+.my:empty {
+  display: none;
+}
+.my span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  border-radius: 19px;
+  border: 2px solid transparent;
+  padding: 0 14px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.my .placed {
+  background: #fff;
+  color: #14181d;
+}
+.my .draft {
+  background: rgb(0 0 0 / 45%);
+  border: 2px dashed #fff;
+}
+.my .sending {
+  background: rgb(0 0 0 / 45%);
+}
+.my .won {
+  background: var(--gold);
+  color: #231a02;
+}
+.my .lost {
+  background: rgb(0 0 0 / 45%);
+  border-color: rgb(255 255 255 / 35%);
+}
+
+/* 中欄 */
+.core {
+  display: grid;
+  grid-template-rows: 1fr 100px;
+  min-height: 0;
+}
+.clock {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2px;
+}
+.ringwrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+.ringwrap svg {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.counting .ringwrap {
+  width: 98px;
+  height: 98px;
+}
+.counting .ringwrap svg {
+  display: block;
+}
+.ringwrap circle {
+  fill: none;
+  stroke-width: 7;
+  stroke: rgb(255 255 255 / 20%);
+}
+.ringwrap circle + circle {
+  stroke: #fff;
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc(100 - var(--p, 1) * 100);
+  stroke-linecap: round;
+}
+.count {
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+.counting .count {
+  font-size: 48px;
+}
+.last .count {
+  color: var(--warn);
+  animation: beat 1s infinite;
+}
+.last .ringwrap circle + circle {
+  stroke: var(--warn);
+}
+@keyframes beat {
+  0% {
+    transform: scale(1.18);
+  }
+  40% {
+    transform: none;
+  }
+}
+.phase {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.phase:empty,
+.amt:empty {
+  display: none;
+}
+.amt {
+  font-size: 26px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.amt.up {
+  color: var(--gold);
+}
+.aT {
+  background: #14613f;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+}
+.aT[data-mood='dim'] {
+  background: #18251f;
+}
+.aT .an {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1;
+}
+.aT .od {
+  font-size: 16px;
+  font-weight: 500;
+}
+.aT .my {
+  gap: 4px;
+}
+.aT .my span {
+  min-height: 30px;
+  border-radius: 15px;
+  padding: 0 6px;
+  font-size: 16px;
+}
+
+/* 提示的專用位置：不蓋聲明、路單與牌。 */
+.say {
+  display: grid;
+  place-items: center;
+}
+.toast {
+  background: #fff;
+  color: #14181d;
+  border-radius: 8px;
+  padding: 3px 16px;
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.toast:empty {
+  display: none;
+}
+
+/* 下列 */
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px 8px;
+}
+.bal {
+  /* 固定寬度：位數變了，籌碼才不會跟著左右移動。 */
+  min-width: 116px;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.bal small {
+  font-size: 16px;
+}
+.bal b {
+  font-size: 24px;
+  font-weight: 800;
+}
+.chips {
+  display: flex;
+  gap: 8px;
+}
+.chip {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  padding: 0;
+  border-radius: 50%;
+  border: 5px dashed rgb(255 255 255 / 85%);
+  background: var(--c);
+  color: var(--t, #fff);
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+}
+.chip[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 3px var(--dark),
+    0 0 0 6px #fff;
+}
+.chip:disabled {
+  opacity: 0.4;
+}
+.c20 {
+  --c: #5d6a78;
+}
+.c100 {
+  --c: #b3202f;
+}
+.c500 {
+  --c: #5b34a8;
+}
+.c1000 {
+  --c: #e0b03c;
+  --t: #1d1505;
+}
+.acts {
+  display: flex;
+  gap: 8px;
+}
+.acts button {
+  height: 56px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgb(255 255 255 / 45%);
+  background: rgb(0 0 0 / 28%);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.acts button:disabled {
+  opacity: 0.45;
+}
+.acts .ok {
+  min-width: 190px;
+  border: 0;
+  background: #fff;
+  color: var(--dark);
+  font-size: 19px;
+  font-weight: 800;
+}
+.acts .ok:disabled {
+  opacity: 1;
+  background: rgb(255 255 255 / 13%);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+/* 遮罩：永遠在最上面，按鈕點得到。 */
+.over {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  background: rgb(5 8 11 / 78%);
+}
+.over > div {
+  max-width: 460px;
+  padding: 20px 28px;
+  border: 1px solid #64748b;
+  border-radius: 14px;
+  background: #1a2430;
+  text-align: center;
+  font-size: 17px;
+  line-height: 1.5;
+}
+.over b {
+  display: block;
+  font-size: 24px;
+}
+.over p {
+  margin: 4px 0 0;
+}
+.over p:empty {
+  display: none;
+}
+.over button {
+  margin-top: 14px;
+  min-height: 56px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--dark);
+  font-size: 19px;
+  font-weight: 800;
+}
+
+/* ───── 桌機 1280×720 ───── */
+.desk > .stage {
+  --cw: 132px;
+  width: 1280px;
+  height: 720px;
+  grid-template-rows: 64px 1fr 50px 100px;
+}
+.desk .top {
+  padding: 0 32px;
+  gap: 24px;
+}
+.desk .notice,
+.desk .net,
+.desk .tt,
+.desk .bal small {
+  font-size: 16px;
+}
+.desk .dots i {
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
+.desk .duel {
+  grid-template-columns: 1fr 280px 1fr;
+}
+.desk .in {
+  grid-template-rows: 100px 1fr 60px;
+  padding: 20px 34px 22px;
+}
+.desk .hd .an {
+  font-size: 60px;
+}
+.desk .info {
+  font-size: 20px;
+}
+.desk .pt {
+  font-size: 96px;
+}
+.desk .cards {
+  gap: 12px;
+}
+.desk .my span {
+  min-height: 50px;
+  border-radius: 25px;
+  padding: 0 20px;
+  font-size: 26px;
+}
+.desk .core {
+  grid-template-rows: 1fr 190px;
+}
+.desk .counting .ringwrap,
+.desk > .counting .ringwrap {
+  width: 176px;
+  height: 176px;
+}
+.desk .count {
+  font-size: 62px;
+}
+.desk > .counting .count {
+  font-size: 84px;
+}
+.desk .phase {
+  font-size: 20px;
+}
+.desk .amt {
+  font-size: 40px;
+}
+.desk .aT .an {
+  font-size: 44px;
+}
+.desk .aT .od {
+  font-size: 20px;
+}
+.desk .aT .my span {
+  min-height: 42px;
+  border-radius: 21px;
+  padding: 0 14px;
+  font-size: 22px;
+}
+.desk .toast {
+  padding: 6px 22px;
+  font-size: 20px;
+}
+.desk .bar {
+  padding: 0 32px 20px;
+}
+.desk .bal {
+  min-width: 180px;
+}
+.desk .bal b {
+  font-size: 36px;
+}
+.desk .chip {
+  width: 68px;
+  height: 68px;
+  font-size: 18px;
+}
+.desk .acts button {
+  height: 66px;
+  font-size: 19px;
+}
+.desk .acts .ok {
+  min-width: 250px;
+  font-size: 23px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card.new,
+  .last .count {
+    animation: none;
+  }
+}

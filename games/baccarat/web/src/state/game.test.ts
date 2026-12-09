@@ -1,0 +1,434 @@
+// 牌桌畫面狀態的測試：期望值從 table.md §6、§7、§9 與 game-rules.md §4 推導。
+import { describe, expect, it } from 'vitest';
+import type { Dealt, MyResult, ServerMsg, SnapshotMsg } from '../shared/domain';
+import type { Area } from '../shared/rules';
+import type { GameState } from './game';
+import { draftTotal, initialState, outgoingBets, reduce } from './game';
+import { viewOf } from './view';
+
+/** 伺服器時間 = 本機時間 + OFFSET。 */
+const OFFSET = 1_000_000;
+const CLOSES = OFFSET + 12_000;
+const noTotals = {
+  P: { amount: 0, players: 0 },
+  B: { amount: 0, players: 0 },
+  T: { amount: 0, players: 0 },
+};
+
+function snapshot(over: Partial<SnapshotMsg> = {}): SnapshotMsg {
+  return {
+    type: 'snapshot',
+    serverTimeMs: OFFSET,
+    phase: 'open',
+    roundId: 't-1',
+    closesAtMs: CLOSES,
+    resultUntilMs: 0,
+    myBets: [],
+    dealt: null,
+    lastResult: null,
+    totals: noTotals,
+    history: ['P', 'B'],
+    balance: 10_000,
+    pauseReason: 'unknown',
+    ...over,
+  };
+}
+
+const msg = (s: GameState, m: ServerMsg, now = 0): GameState =>
+  reduce(s, { type: 'msg', msg: m, now });
+const place = (s: GameState, area: Area, now = 0): GameState =>
+  reduce(s, { type: 'place', area, now });
+const ids = (n: number) => ({ P: `p${String(n)}`, B: `b${String(n)}`, T: `t${String(n)}` });
+const confirm = (s: GameState, n = 1, now = 0): GameState =>
+  reduce(s, { type: 'confirm', ids: ids(n), now });
+/** 樣本齊全、往返 0：提前量是下限 100 ms。 */
+function seated(over: Partial<SnapshotMsg> = {}): GameState {
+  let s = reduce(initialState, { type: 'conn', conn: 'open', note: '', now: 0 });
+  s = msg(s, snapshot(over));
+  for (let i = 0; i < 3; i++) {
+    s = msg(s, { type: 'pong', clientTimeMs: 0, serverTimeMs: OFFSET });
+  }
+  return s;
+}
+
+// 閒 9＋K＝9 點、莊 2＋3＝5 點：例牌，不補牌。
+const dealt: Dealt = {
+  roundId: 't-1',
+  winner: 'P',
+  cards: [
+    { card: 8, side: 'P', revealAtMs: CLOSES + 700 },
+    { card: 1, side: 'B', revealAtMs: CLOSES + 1_400 },
+    { card: 12, side: 'P', revealAtMs: CLOSES + 2_100 },
+    { card: 2, side: 'B', revealAtMs: CLOSES + 2_800 },
+  ],
+};
+const won: MyResult = {
+  roundId: 't-1',
+  returns: [{ area: 'P', amount: 100, returned: 200 }],
+  balance: 10_100,
+  voided: false,
+};
+
+describe('翻完之前不洩漏勝方', () => {
+  it('牌照時刻一張張翻，點數只算翻開的牌', () => {
+    const s = msg(msg(seated(), { type: 'closed', roundId: 't-1' }), { type: 'dealt', dealt });
+    const at = (now: number) => viewOf(s, now);
+    expect(at(12_699).cards).toEqual({ P: [], B: [] });
+    expect(at(12_700).cards.P.map((c) => c.card)).toEqual([8]);
+    expect(at(12_700).points).toEqual({ P: '9', B: '' });
+    expect(at(14_099).points).toEqual({ P: '9', B: '2' });
+    expect(at(14_800).points).toEqual({ P: '9', B: '5' });
+    for (const now of [12_000, 12_700, 14_799, 14_800, 60_000]) {
+      const v = at(now);
+      expect(v.winner).toBeNull();
+      expect([v.center, v.sub, v.amount, v.main.text].join()).not.toMatch(/贏|輸|和局/);
+      expect(v.history).toEqual(['P', 'B']);
+    }
+  });
+
+  it('發牌中重新整理也一樣，晚到的牌直接翻開', () => {
+    const s = seated({ phase: 'dealing', dealt });
+    expect(viewOf(s, 13_500).cards.B.map((c) => c.card)).toEqual([1]);
+    expect(viewOf(s, 13_500).winner).toBeNull();
+  });
+
+  it('結果到了才有勝方；本機時鐘慢，牌也全部翻開', () => {
+    let s = msg(seated(), { type: 'dealt', dealt });
+    s = msg(s, { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES + 7_000 });
+    const v = viewOf(s, 12_000);
+    expect(v.winner).toBe('P');
+    expect(v.center).toBe('閒贏');
+    expect(v.cards.P).toHaveLength(2);
+    expect(v.history).toEqual(['P', 'B', 'P']);
+    expect(v.sub).toBe('這局沒押');
+  });
+});
+
+describe('未確認的籌碼', () => {
+  it('介面截止時收回並提示，不送出', () => {
+    let s = place(place(seated(), 'B'), 'B');
+    expect(draftTotal(s)).toBe(200);
+    s = reduce(s, { type: 'tick', now: 11_899 });
+    expect(draftTotal(s)).toBe(200);
+    s = reduce(s, { type: 'tick', now: 11_900 });
+    expect(draftTotal(s)).toBe(0);
+    expect(viewOf(s, 11_900).toast).toBe('未確認的籌碼已收回');
+    expect(viewOf(s, 11_900).canBet).toBe(false);
+  });
+
+  it('伺服器先說截止也收回', () => {
+    const s = msg(place(seated(), 'P'), { type: 'closed', roundId: 't-1' });
+    expect(draftTotal(s)).toBe(0);
+    expect(viewOf(s, 0).toast).toBe('未確認的籌碼已收回');
+  });
+
+  it('超過每區上限或積分就不放', () => {
+    let s = reduce(seated(), { type: 'chip', value: 1000 });
+    s = place(place(place(s, 'T'), 'T'), 'T');
+    expect(s.draft.T).toBe(2_000);
+    expect(viewOf(s, 0).toast).toBe('和一局最多押 2,000');
+    s = seated({ balance: 150 });
+    s = place(place(s, 'P'), 'B');
+    expect(s.draft).toEqual({ P: 100, B: 0, T: 0 });
+    expect(viewOf(s, 0).toast).toBe('積分不夠');
+  });
+
+  it('截止後點區沒有作用', () => {
+    const s = place(seated(), 'P', 11_900);
+    expect(draftTotal(s)).toBe(0);
+    expect(viewOf(s, 11_900).toast).toBe('已經截止，等下一局');
+  });
+});
+
+describe('餘額只信伺服器', () => {
+  it('放籌碼、確認、結果都不動餘額；接受與本人結果才動', () => {
+    let s = place(seated(), 'P');
+    s = confirm(s);
+    expect(s.balance).toBe(10_000);
+    s = msg(s, {
+      type: 'accepted',
+      roundId: 't-1',
+      bet: { id: 'p1', area: 'P', amount: 100, state: 'accepted' },
+      balance: 9_900,
+    });
+    expect(s.balance).toBe(9_900);
+    s = msg(s, { type: 'dealt', dealt });
+    s = msg(s, { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES + 7_000 });
+    expect(s.balance).toBe(9_900);
+    s = msg(s, { type: 'my-result', result: won });
+    expect(s.balance).toBe(10_100);
+    const v = viewOf(s, 16_000);
+    expect(v.amount).toBe('你贏 100');
+    expect(v.areas.P.chips).toEqual([{ kind: 'won', text: '拿回 200（含本金）' }]);
+  });
+
+  it('處理中的注先佔住積分，不能重複花', () => {
+    let s = seated({ balance: 100 });
+    s = confirm(place(s, 'P'));
+    expect(draftTotal(place(s, 'B'))).toBe(0);
+  });
+
+  it('結算的亮暗：贏的亮、輸的暗；和局時有拿回積分的那邊不壓暗', () => {
+    const looks = (winner: Area, returns: MyResult['returns']) => {
+      let s = msg(seated(), { type: 'result', roundId: 't-1', winner, resultUntilMs: CLOSES });
+      s = msg(s, { type: 'my-result', result: { ...won, returns } });
+      const { P, B, T } = viewOf(s, 0).areas;
+      return [P.look, T.look, B.look];
+    };
+    expect(looks('P', [])).toEqual(['win', 'dim', 'dim']);
+    expect(looks('T', [{ area: 'B', amount: 100, returned: 100 }])).toEqual(['dim', 'win', 'on']);
+  });
+
+  it('輸掉的注不用還沒確認的樣式', () => {
+    let s = msg(seated(), { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES });
+    s = msg(s, {
+      type: 'my-result',
+      result: { ...won, returns: [{ area: 'B', amount: 300, returned: 0 }] },
+    });
+    expect(viewOf(s, 0).areas.B.chips).toEqual([{ kind: 'lost', text: '沒中 300' }]);
+  });
+
+  it('輸與和局退回的字', () => {
+    const end = (returns: MyResult['returns'], winner: Area) => {
+      let s = msg(seated(), {
+        type: 'result',
+        roundId: 't-1',
+        winner,
+        resultUntilMs: CLOSES + 7_000,
+      });
+      s = msg(s, { type: 'my-result', result: { ...won, returns } });
+      return viewOf(s, 0).amount;
+    };
+    expect(end([{ area: 'B', amount: 100, returned: 0 }], 'P')).toBe('你輸 100');
+    expect(end([{ area: 'B', amount: 100, returned: 100 }], 'T')).toBe('退回本金 100');
+  });
+});
+
+describe('下注', () => {
+  it('確認時每區一則，送出後是處理中，接受才算數', () => {
+    let s = place(place(seated(), 'P'), 'T');
+    expect(outgoingBets(s, ids(1), 0)).toEqual([
+      { roundId: 't-1', id: 'p1', area: 'P', amount: 100 },
+      { roundId: 't-1', id: 't1', area: 'T', amount: 100 },
+    ]);
+    s = confirm(s);
+    expect(viewOf(s, 0).areas.P.chips).toEqual([{ kind: 'sending', text: '100 送出中' }]);
+    expect(viewOf(s, 0).main).toEqual({ text: '下注送出中', action: null });
+    for (const [id, area] of [
+      ['p1', 'P'],
+      ['t1', 'T'],
+    ] as const) {
+      s = msg(s, {
+        type: 'accepted',
+        roundId: 't-1',
+        bet: { id, area, amount: 100, state: 'accepted' },
+        balance: 9_800,
+      });
+    }
+    expect(viewOf(s, 0).areas.P.chips).toEqual([{ kind: 'placed', text: '100' }]);
+    expect(viewOf(s, 0).main).toEqual({ text: '已押 200', action: null });
+  });
+
+  it('加押：籤與按鈕說的是這次加的，不跟已押的混在一起', () => {
+    let s = seated({ myBets: [{ id: 'x', area: 'B', amount: 1_000, state: 'accepted' }] });
+    s = place(s, 'B');
+    expect(viewOf(s, 0).areas.B.chips).toEqual([
+      { kind: 'placed', text: '1,000' },
+      { kind: 'draft', text: '加押 100' },
+    ]);
+    expect(viewOf(s, 0).main).toEqual({ text: '確認加押 100', action: 'confirm' });
+    s = msg(confirm(s), {
+      type: 'accepted',
+      roundId: 't-1',
+      bet: { id: 'b1', area: 'B', amount: 100, state: 'accepted' },
+      balance: 8_900,
+    });
+    expect(viewOf(s, 0).toast).toBe('莊加押 100');
+    expect(viewOf(s, 0).main.text).toBe('已押 1,100');
+  });
+
+  it('押上局也檢查每區上限與積分', () => {
+    const last = { P: 0, B: 0, T: 2_000 };
+    const over = {
+      ...seated({ myBets: [{ id: 'x', area: 'T', amount: 100, state: 'accepted' }] }),
+      lastBets: last,
+    };
+    expect(draftTotal(reduce(over, { type: 'again', now: 0 }))).toBe(0);
+    const poor = { ...seated({ balance: 1_900 }), lastBets: last };
+    const s = reduce(poor, { type: 'again', now: 0 });
+    expect(draftTotal(s)).toBe(0);
+    expect(viewOf(s, 0).toast).toBe('積分不夠');
+  });
+
+  it('被拒就拿掉，說原因', () => {
+    const s = msg(confirm(place(seated(), 'B')), {
+      type: 'rejected',
+      roundId: 't-1',
+      betId: 'b1',
+      reason: 'late',
+    });
+    expect(viewOf(s, 0).areas.B.chips).toEqual([]);
+    expect(viewOf(s, 0).toast).toBe('莊 100 晚到，已退回，沒有扣積分');
+  });
+
+  it('局號不符不說「沒有扣積分」', () => {
+    const s = msg(confirm(place(seated(), 'B')), {
+      type: 'rejected',
+      roundId: 't-1',
+      betId: 'b1',
+      reason: 'round-mismatch',
+    });
+    expect(viewOf(s, 0).toast).not.toBe('');
+    expect(viewOf(s, 0).toast).not.toMatch(/扣/);
+  });
+
+  it('押上局：把上一局確認過的注放成未確認的籌碼', () => {
+    let s = msg(confirm(place(seated(), 'B')), {
+      type: 'accepted',
+      roundId: 't-1',
+      bet: { id: 'b1', area: 'B', amount: 100, state: 'accepted' },
+      balance: 9_900,
+    });
+    expect(viewOf(s, 0).canAgain).toBe(false);
+    s = msg(s, { type: 'opened', roundId: 't-2', closesAtMs: CLOSES + 20_000 }, 20_000);
+    s = msg(s, { type: 'pong', clientTimeMs: 20_000, serverTimeMs: OFFSET + 20_000 }, 20_000);
+    expect(viewOf(s, 20_000).canAgain).toBe(true);
+    s = reduce(s, { type: 'again', now: 20_000 });
+    expect(s.draft).toEqual({ P: 0, B: 100, T: 0 });
+    expect(reduce(s, { type: 'clear' }).draft).toEqual({ P: 0, B: 0, T: 0 });
+  });
+
+  it('沒有積分了就改成重新領', () => {
+    const v = viewOf(seated({ balance: 10 }), 0);
+    expect(v.main).toEqual({ text: '重新領 10,000 積分', action: 'refill' });
+    expect(
+      viewOf(
+        seated({
+          balance: 0,
+          myBets: [{ id: 'x', area: 'P', amount: 100, state: 'accepted' }],
+        }),
+        0,
+      ).main.action,
+    ).toBeNull();
+  });
+});
+
+describe('快照重建各階段', () => {
+  it('下注中：自己的注、倒數', () => {
+    const s = seated({
+      myBets: [{ id: 'x', area: 'P', amount: 300, state: 'accepted' }],
+      balance: 9_700,
+    });
+    const v = viewOf(s, 0);
+    expect(v.phase).toBe('open');
+    expect(v.center).toBe('12'); // 距介面截止 11.9 秒，向上取整
+    expect(v.canBet).toBe(true);
+    expect(v.areas.P.chips).toEqual([{ kind: 'placed', text: '300' }]);
+    const alive = msg(
+      s,
+      { type: 'pong', clientTimeMs: 8_000, serverTimeMs: OFFSET + 8_000 },
+      8_000,
+    );
+    expect(viewOf(alive, 8_800).last).toBe(false);
+    expect(viewOf(alive, 9_000).last).toBe(true);
+  });
+
+  it('結果展示中：勝方、自己的結果、下一局倒數', () => {
+    const v = viewOf(
+      seated({
+        phase: 'result',
+        dealt,
+        lastResult: won,
+        resultUntilMs: OFFSET + 3_000,
+        history: ['P', 'B', 'P'],
+      }),
+      500,
+    );
+    expect(v.winner).toBe('P');
+    expect(v.amount).toBe('你贏 100');
+    expect(v.main.text).toBe('下一局 3 秒');
+    expect(v.history).toEqual(['P', 'B', 'P']);
+    expect(v.toast).toBe('');
+  });
+
+  it('錯過的上一局用提示條說一句', () => {
+    expect(viewOf(seated({ roundId: 't-2', lastResult: won }), 0).toast).toBe('上一局你贏 100');
+    const voided = { ...won, voided: true };
+    expect(viewOf(seated({ roundId: 't-2', lastResult: voided }), 0).toast).toBe(
+      '上一局作廢，積分已退回',
+    );
+  });
+
+  it('停桌：說原因', () => {
+    const v = viewOf(seated({ phase: 'paused', pauseReason: 'maintenance' }), 0);
+    expect(v.overlay?.title).toBe('牌桌暫停');
+    expect(v.canBet).toBe(false);
+  });
+
+  it('作廢：提示條留到下一局', () => {
+    let s = msg(seated(), { type: 'voided', roundId: 't-1' });
+    expect(viewOf(s, 0).phase).toBe('void');
+    s = msg(s, { type: 'opened', roundId: 't-2', closesAtMs: CLOSES });
+    expect(viewOf(s, 0).toast).toBe('本局作廢，積分已退回');
+  });
+});
+
+describe('斷線與重連', () => {
+  const lost = (s: GameState): GameState =>
+    reduce(s, { type: 'conn', conn: 'reconnecting', note: '', now: 100 });
+
+  it('斷線時停用下注、收回未確認的籌碼', () => {
+    const s = lost(place(seated(), 'P'));
+    expect(draftTotal(s)).toBe(0);
+    expect(viewOf(s, 100).canBet).toBe(false);
+    expect(viewOf(s, 100).overlay?.title).toBe('重新連線中');
+    expect(viewOf(reduce(s, { type: 'conn', conn: 'open', note: '', now: 200 }), 200).canBet).toBe(
+      false, // 收到快照之前不能下注
+    );
+  });
+
+  it('快照有這注就照快照；沒有就是沒送到，不補送', () => {
+    const s = lost(confirm(place(place(seated(), 'P'), 'B')));
+    const again = msg(
+      reduce(s, { type: 'conn', conn: 'open', note: '', now: 200 }),
+      snapshot({
+        serverTimeMs: OFFSET + 200,
+        myBets: [{ id: 'p1', area: 'P', amount: 100, state: 'accepted' }],
+        balance: 9_900,
+      }),
+      200,
+    );
+    expect(viewOf(again, 200).areas.P.chips).toEqual([{ kind: 'placed', text: '100' }]);
+    expect(viewOf(again, 200).areas.B.chips).toEqual([]);
+    expect(viewOf(again, 200).toast).toBe('莊 100 沒有送到，沒有扣積分');
+  });
+
+  it('斷線期間換了局：不說沒有扣積分', () => {
+    const s = lost(confirm(place(seated(), 'B')));
+    const again = msg(
+      reduce(s, { type: 'conn', conn: 'open', note: '', now: 200 }),
+      snapshot({ serverTimeMs: OFFSET + 200, roundId: 't-2' }),
+      200,
+    );
+    expect(viewOf(again, 200).toast).not.toMatch(/沒有扣/);
+  });
+
+  it('6 秒沒有 Pong：網路不穩，停用下注', () => {
+    const s = seated();
+    expect(viewOf(s, 6_000).net).toBe('ok');
+    expect(viewOf(s, 6_001).net).toBe('weak');
+    const v = viewOf(s, 6_001);
+    expect(v.canBet).toBe(false);
+    expect([v.center, v.sub, v.counting, v.last]).toEqual(['暫停下注', '網路不穩', false, false]);
+    expect(Object.values(v.areas).map((a) => a.look)).toEqual(['dim', 'dim', 'dim']);
+    expect(viewOf(place(s, 'P', 6_001), 6_001).toast).toBe('網路不穩，暫停下注');
+  });
+
+  it('被別的分頁取代：給繼續的按鈕', () => {
+    const s = reduce(seated(), { type: 'conn', conn: 'replaced', note: '', now: 0 });
+    expect(viewOf(s, 0).overlay).toMatchObject({
+      title: '在別的分頁開著',
+      action: { kind: 'resume', text: '在這裡繼續' },
+    });
+  });
+});

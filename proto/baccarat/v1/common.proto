@@ -1,0 +1,146 @@
+// 百家樂的共用列舉與型別。規則數值的唯一來源是 games/baccarat/docs/spec/game-rules.md；
+// 牌桌狀態與拒絕原因的語意見 games/baccarat/docs/spec/table.md。v1 內只允許向後相容變更（憲法第 4 條）。
+syntax = "proto3";
+
+package baccarat.v1;
+
+// 押注區，也用來表示一局的勝方。
+enum Area {
+  AREA_UNSPECIFIED = 0;
+  // 閒。
+  AREA_PLAYER = 1;
+  // 莊。
+  AREA_BANKER = 2;
+  // 和。
+  AREA_TIE = 3;
+}
+
+// 牌桌狀態（table.md §2）。
+enum TablePhase {
+  TABLE_PHASE_UNSPECIFIED = 0;
+  TABLE_PHASE_OPEN = 1;
+  TABLE_PHASE_CLOSING = 2;
+  TABLE_PHASE_DEALING = 3;
+  TABLE_PHASE_SETTLING = 4;
+  TABLE_PHASE_RESULT = 5;
+  TABLE_PHASE_VOID = 6;
+  TABLE_PHASE_PAUSED = 7;
+}
+
+// 一注目前的狀態。
+enum BetState {
+  BET_STATE_UNSPECIFIED = 0;
+  // 扣款處理中。
+  BET_STATE_PENDING = 1;
+  // 已接受（已扣積分）。
+  BET_STATE_ACCEPTED = 2;
+}
+
+// 下注被拒的原因（table.md §5）。
+enum BetRejectReason {
+  BET_REJECT_REASON_UNSPECIFIED = 0;
+  // 晚到：已過截止，沒有扣積分。
+  BET_REJECT_REASON_LATE = 1;
+  // 本局已作廢。
+  BET_REJECT_REASON_ROUND_VOID = 2;
+  // 停桌中。
+  BET_REJECT_REASON_TABLE_PAUSED = 3;
+  // 區不是閒、莊、和。
+  BET_REJECT_REASON_BAD_AREA = 4;
+  // 不是押注單位的正整數倍。
+  BET_REJECT_REASON_BAD_AMOUNT = 5;
+  // 超過本局該區上限。
+  BET_REJECT_REASON_OVER_LIMIT = 6;
+  // 積分不足。
+  BET_REJECT_REASON_INSUFFICIENT_BALANCE = 7;
+  // 以下四種表示這則訊息沒有被處理，bet_id 的狀態不變。
+  // 同一個 bet_id 內容不同。
+  BET_REJECT_REASON_BET_ID_CONFLICT = 8;
+  // 局號不是目前的局。
+  BET_REJECT_REASON_ROUND_MISMATCH = 9;
+  // 這位玩家本局的 bet_id 太多。
+  BET_REJECT_REASON_TOO_MANY_BETS = 10;
+  // 牌桌忙，稍後再試。
+  BET_REJECT_REASON_BUSY = 11;
+}
+
+// 作廢的原因。
+enum VoidReason {
+  VOID_REASON_UNSPECIFIED = 0;
+  // 帳本逾時。
+  VOID_REASON_LEDGER_TIMEOUT = 1;
+  // 內部錯誤。
+  VOID_REASON_INTERNAL = 2;
+  // 排空（換版）。
+  VOID_REASON_DRAINING = 3;
+}
+
+// 停桌的原因；同時有多個時取編號最小的。
+enum PauseReason {
+  PAUSE_REASON_UNSPECIFIED = 0;
+  // 排空（換版）。
+  PAUSE_REASON_DRAINING = 1;
+  // 維護。
+  PAUSE_REASON_MAINTENANCE = 2;
+  // 內部錯誤，稍後重試。
+  PAUSE_REASON_INTERNAL = 3;
+  // 沒有玩家。
+  PAUSE_REASON_NO_PLAYERS = 4;
+}
+
+// 應用層錯誤碼；HTTP 與 WS 共用。
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_UNAUTHENTICATED = 1;
+  ERROR_CODE_INVALID_ARGUMENT = 2;
+  ERROR_CODE_UNSUPPORTED_VERSION = 3;
+  ERROR_CODE_TABLE_FULL = 4;
+  ERROR_CODE_RATE_LIMITED = 5;
+  ERROR_CODE_SERVER_BUSY = 6;
+  ERROR_CODE_SLOW_CONSUMER = 7;
+  ERROR_CODE_REPLACED = 8;
+  ERROR_CODE_SHUTTING_DOWN = 9;
+  ERROR_CODE_NOT_FOUND = 10;
+  ERROR_CODE_INTERNAL = 11;
+}
+
+message Error {
+  ErrorCode code = 1;
+  // 只放列舉名稱，供除錯；不含個資。
+  string message = 2;
+}
+
+// 自己在某一局的一注。
+message Bet {
+  // 用戶端產生的 128 位元亂數。
+  bytes bet_id = 1;
+  Area area = 2;
+  uint32 amount = 3;
+  BetState state = 4;
+}
+
+// 一注結算後的回報。
+message BetReturn {
+  bytes bet_id = 1;
+  Area area = 2;
+  uint32 amount = 3;
+  // 拿回的積分（含本金）；輸是 0。
+  uint32 returned = 4;
+}
+
+// 一張牌與它的翻牌時刻。
+message DealtCard {
+  // 牌的編號 0..415（game-rules.md §2）。
+  uint32 card = 1;
+  // 發給閒或莊。
+  Area side = 2;
+  // 翻牌時刻（伺服器 Unix 毫秒）。
+  int64 reveal_at_ms = 3;
+}
+
+// 一區的全桌合計。
+message AreaTotal {
+  Area area = 1;
+  uint64 amount = 2;
+  uint32 players = 3;
+}
