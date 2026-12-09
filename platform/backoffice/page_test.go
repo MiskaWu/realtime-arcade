@@ -539,7 +539,7 @@ func TestPageHonestRefreshAndDeclaration(t *testing.T) {
 	h := newHarness(t, true)
 	h.fake.Add(drillRec(at(10), "d1", 50000, 48000))
 	_, _, body := render(t, h.build(), "/ops/?range=all")
-	mustContain(t, body, "純積分，無儲值、無兌換", "重新整理")
+	mustContain(t, body, backoffice.PointsOnlyNotice, "重新整理")
 	mustNotContain(t, body, "每 30 秒刷新")
 }
 
