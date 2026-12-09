@@ -21,4 +21,12 @@ d=$(mkrepo m1 Makefile);              expect 0 "改 Makefile：五個輸出全�
 d=$(mkrepo m2 games/g/game.mk);       expect 0 "改 games/<id>/game.mk：五個輸出全部 true" all_true "$d"
 d=$(mkrepo m3 games/g/docs/note.md);  expect 0 "只改文件：沒有任何輸出是 true" none_true "$d"
 
+# 共用的前端測試工具（tools/netsim、tools/uicheck）是 L4 的一部分：改了要跑前端那幾層
+web_true() { local o; o=$(out_of "$1") || return 1; grep -qx 'web=true' <<<"$o"; }
+d=$(newrepo t1) || exit 1
+mkdir -p "$d/scripts" "$d/tools/netsim/src"; cp "$here/ci-changes.sh" "$d/scripts/"; : >"$d/tools/netsim/src/a.ts"
+commit_all "$d" base && git -C "$d" update-ref refs/remotes/origin/base HEAD
+printf 'x\n' >>"$d/tools/netsim/src/a.ts"; commit_all "$d" change
+expect 0 "改 tools/netsim：web=true" web_true "$d"
+
 finish ci-changes.test
