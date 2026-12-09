@@ -599,15 +599,4 @@ flowchart LR
 - 狀態：部分強制。缺口：`MR_SMOKE_ADDR`、`MR_L5_ADDR` 等環境變數明確指定的位址不檢查；Go 程式與 Playwright 設定裡的埠（18080／19080 在範圍內）不在掃描內；`make dev` 的 Postgres 容器埠 55432 落在臨時埠範圍，只在本機起容器時用，CI 用服務容器的 5432。
 - 相關：L-020
 
-### L-1200　Pod 開始終止和轉送規則拿掉它是兩條並行的路，伺服器先關埠就有連線被拒
-
-- 日期：2026-12-09　發現於：X 線自己的 kind 實跑（`deploy/helm/kind.test.sh` 第一輪，還沒 commit）
-- 症狀：Helm 套件滾動更新時，每 0.2 秒打一次 Service 的首頁，百家樂 1 次、搶記憶體 3 次連不上；舊 Pod 的日誌顯示它正常排空結束。
-- 根因：Kubernetes 刪 Pod 時，送 SIGTERM 和 EndpointSlice、kube-proxy 拿掉它是同時開始的兩條路。伺服器收到 SIGTERM 後讓 `/readyz` 回 503、局打完才關埠（docs/backend.md §8），沒有局在打時幾毫秒內就關，轉送規則還沒更新的那段時間，新連線送到已經關掉的埠。主機上同一個設計沒事：edge-caddy 設了 `lb_try_duration 5s`，連不上會改送另一個位子；Service 沒有重試。
-- 為什麼沒有更早被抓到：靜態檢查只看探針與寬限的數值，要在真的叢集上邊換版邊打才看得到。
-- 修正：Helm 套件的 PR（x/helm-2）：套件加 `preStop` 的內建 sleep（5 秒；映像沒有 shell，不能寫 `exec sleep`），停止寬限要大於「等待 + 關機總期限」。同一個實跑之後 0 次連不上。
-- 強制手段：`deploy/helm/test.sh`：每款要有至少 3 秒的 preStop sleep、寬限大於等待加關機期限；`deploy/helm/kind.test.sh`：滾動更新期間非 200 要是 0 次。
-- 狀態：部分強制。缺口：`kind.test.sh` 只在本機跑，CI 只跑靜態的 `test.sh`；5 秒是 kind 上量出來的，EKS 上規則更新的延遲要實跑才知道。
-- 相關：無
-
 <!-- 新條目加在這裡，編號遞增，不重用 -->
