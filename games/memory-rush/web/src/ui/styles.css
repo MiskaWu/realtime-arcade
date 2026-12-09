@@ -338,6 +338,27 @@ button.primary {
   letter-spacing: -0.02em;
 }
 
+/* 大廳標題（A19）：AI 生成的電路板底板加字型排版的「搶記憶體」。
+   §10 註：AI 寫中文易錯字，所以字由瀏覽器排、底板中間留空給字。底下 4% 是金手指，字往上推一點。 */
+.lobby h1 {
+  --logo-h: clamp(56px, 17vh, 100px);
+  display: grid;
+  place-items: center;
+  height: var(--logo-h);
+  aspect-ratio: 16 / 5;
+  max-width: 100%;
+  margin: 0 auto 12px;
+  padding-bottom: calc(var(--logo-h) * 0.1);
+  background: url('../assets/logo-emblem.webp') center / contain no-repeat;
+  color: var(--silk);
+  /* 手機橫向（底板約 66 px 高）字約 29 px，比內文大一倍以上 */
+  font-size: calc(var(--logo-h) * 0.44);
+  line-height: 1;
+  text-shadow:
+    0 2px 0 var(--solder-dark),
+    0 0 10px rgba(242, 193, 78, 0.45);
+}
+
 .panel .row {
   display: flex;
   gap: 12px;

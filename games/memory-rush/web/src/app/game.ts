@@ -213,6 +213,11 @@ export class Game {
     this.view?.showGallery();
   }
 
+  /** 測試建置：在 gallery 上播一次打擊回饋（test hook）。 */
+  demoFx(what: string, kind: number): void {
+    this.view?.demoFx(what, kind);
+  }
+
   // ───────────── 登入與配對 ─────────────
 
   async start(name: string): Promise<void> {
@@ -717,10 +722,17 @@ export class Game {
     if (span < LOWEND_WINDOW_MS || dtMs <= 0) return;
     this.lowEndDone = true;
     const fps = (this.lowEndFrames * 1000) / span;
-    if (fps < LOWEND_FPS && (this.view?.app.renderer.resolution ?? 1) > 1) {
-      log.info(`平均 FPS ${fps.toFixed(1)} < ${String(LOWEND_FPS)}，解析度降到 1`);
-      this.view?.setResolution(1);
-    }
+    if (fps >= LOWEND_FPS) return;
+    log.info(`平均 FPS ${fps.toFixed(1)} < ${String(LOWEND_FPS)}，解析度降到 1、換 @0.5x 圖集`);
+    if ((this.view?.app.renderer.resolution ?? 1) > 1) this.view?.setResolution(1);
+    this.useLowResAssets();
+  }
+
+  /** 換 @0.5x 圖集（frontend §10）；載入失敗就留在 @1x，照樣能玩。 */
+  useLowResAssets(): void {
+    this.view?.useLowResAssets().catch((e: unknown) => {
+      log.warn('換 @0.5x 圖集失敗，留在 @1x', e instanceof Error ? e.message : String(e));
+    });
   }
 
   // ───────────── 驗牌 ─────────────
