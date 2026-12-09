@@ -55,6 +55,7 @@ func (Mechanic) Compile(t *sim.Title, p mech.Params) (mech.Compiled, error) {
 	}
 	c := &compiled{
 		reels:     t.Reels,
+		minCount:  ps.MinCount,
 		wild:      t.Wild(),
 		pays:      make([][]int64, len(t.Symbols)),
 		wildPays:  make([]int64, t.Reels+1),
@@ -121,6 +122,7 @@ func canonical(minCount int, lines [][]int) string {
 // compiled 是綁定某一款的 lines 機制。
 type compiled struct {
 	reels     int
+	minCount  int
 	wild      sim.Symbol
 	pays      [][]int64 // pays[符號][連線數]；scatter 全為 0
 	wildPays  []int64   // wild 的那一列；沒有 wild 時全為 0
@@ -156,6 +158,9 @@ func (c *compiled) evaluate(window []sim.Symbol, cells []int) (symbol sim.Symbol
 	x, n := window[cells[wilds]], wilds+1
 	for n < len(cells) && (window[cells[n]] == x || window[cells[n]] == c.wild) {
 		n++
+	}
+	if n < c.minCount { // 沒有賠付（Compile 檢查過），不用查表
+		return x, n, 0
 	}
 	return c.better(wilds, x, n)
 }
