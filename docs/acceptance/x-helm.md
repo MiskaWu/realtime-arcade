@@ -12,5 +12,5 @@
 | XH4 | 資源上限、關機期限、停止寬限、`GOMEMLIMIT` 和部署包的單元一致（別款 128 MiB、半顆 CPU；搶記憶體 256 MiB、一顆 CPU）；兩邊漂開 CI 就紅 | `test.sh`，CI 的 image workflow「bundle」job |
 | XH5 | 在強制 Pod Security「restricted」的命名空間部署得起來；資源通過 API 伺服器的嚴格欄位比對 | `kind.test.sh` |
 | XH6 | 本機叢集上 L6 通過；滾動更新期間首頁沒有連不上；強制刪 Pod 後新 Pod 就緒 | `kind.test.sh` 的報告 |
-| XH7 | 擋錯的值：沒給映像、用 latest、遊戲清單空的或重複、名稱不合格、覆寫打錯欄位、停止寬限不夠、副本數不是 1、摘要格式不對 | `test.sh` |
+| XH7 | 擋錯的值：沒給映像、用 latest、遊戲清單空的或重複、名稱不合格、覆寫打錯欄位、停止寬限不夠、副本數不是 1、摘要格式不對、服務類型不是 ClusterIP | `test.sh` |
 | XH8 | 工具鎖在 repo、不全域安裝；新依賴登記在 `docs/references.md` | `tools/k8s/go.mod`、references §4 |

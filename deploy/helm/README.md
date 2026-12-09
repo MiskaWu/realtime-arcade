@@ -17,7 +17,7 @@
 | 資源 | 別款 128 MiB、半顆 CPU、`GOMEMLIMIT=96MiB`、關機 30 秒、寬限 45 秒；搶記憶體 256 MiB、一顆 CPU、關機 120 秒、寬限 150 秒 | 兩份單元範本；`test.sh` 比對，改一邊沒改另一邊就紅 |
 | 安全 | 非 root（65532）、唯讀根檔案系統（`/tmp` 掛 16 MiB 的 emptyDir）、拿掉全部權能、不升權、seccomp RuntimeDefault、不掛服務帳號權杖 | Pod Security「restricted」；`kind.test.sh` 在強制 restricted 的命名空間實跑 |
 | 換版 | 一個副本；`maxSurge 1`、`maxUnavailable 0`：新的就緒了才停舊的 | 主機上 a/b 兩個位子的做法 |
-| 對外 | Service 預設 ClusterIP、80 轉容器的 8080 | 叢集上不對外開；驗證經 port-forward |
+| 對外 | Service 只能是 ClusterIP（結構描述擋 LoadBalancer、NodePort），80 轉容器的 8080 | 叢集上不對外開；驗證經 port-forward。對外開會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效 |
 
 和主機的差別只有三處：叢集上沒有 edge-caddy（`MR_TRUSTED_PROXIES` 預設不設，伺服器只看連線的對端）、沒有資料庫（搶記憶體用記憶體儲存）、停止前多等 5 秒。
 

@@ -165,6 +165,9 @@ reject "停止寬限不大於關機期限" "terminationGracePeriodSeconds" "${im
 reject "停止寬限蓋不住等待加關機期限" "terminationGracePeriodSeconds" "${image[@]}" --set overrides.baccarat.terminationGracePeriodSeconds=33
 reject "副本數 2" "replicas" "${image[@]}" --set defaults.replicas=2
 reject "摘要格式不對" "digest" "${image[@]}" --set image.digest=sha256:abc
+# 只開叢集內部：LoadBalancer／NodePort 會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效（#94 資安快審）。
+reject "service.type=LoadBalancer" "/service/type" "${image[@]}" --set service.type=LoadBalancer
+reject "service.type=NodePort" "/service/type" "${image[@]}" --set service.type=NodePort
 
 # ---- 8. helm lint ----
 if out=$(helm_run lint --strict "$chart" "${image[@]}" 2>&1); then

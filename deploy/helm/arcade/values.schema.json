@@ -58,7 +58,10 @@
       "additionalProperties": false,
       "required": ["type", "port"],
       "properties": {
-        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "type": {
+          "description": "只開叢集內部。LoadBalancer／NodePort 會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效",
+          "enum": ["ClusterIP"]
+        },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     }
