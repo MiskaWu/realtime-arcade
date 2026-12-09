@@ -37,19 +37,51 @@ include $(wildcard games/*/game.mk)
 # 能力宣告：games/<id>/game.mk 的 CAPS_<id> 列出該款有哪些層：sim botai web py golden e2e sqlc buf server。
 # server 不是驗證層，表示這款有可部署的伺服器（cmd/server/main.go）；映像與部署線依它選遊戲。
 # 各層的遊戲清單由宣告算出，不用目錄是否存在去猜；沒有 game.mk 的遊戲（例如只有規格）沒有任何能力，各層都不走訪它。
-games_with = $(foreach g,$(GAMES),$(if $(filter $(1),$(CAPS_$(g))),$(g)))
-GAMES_sim    := $(call games_with,sim)
-GAMES_botai  := $(call games_with,botai)
-GAMES_web    := $(call games_with,web)
-GAMES_py     := $(call games_with,py)
-GAMES_golden := $(call games_with,golden)
-GAMES_e2e    := $(call games_with,e2e)
-GAMES_sqlc   := $(call games_with,sqlc)
-GAMES_buf    := $(call games_with,buf)
-GAMES_server := $(call games_with,server)
+# 下面這段用 override 賦值，蓋過 game.mk 對同名變數的 override。
+override games_with = $(foreach g,$(GAMES),$(if $(filter $(1),$(CAPS_$(g))),$(g)))
+override GAMES_sim    := $(call games_with,sim)
+override GAMES_botai  := $(call games_with,botai)
+override GAMES_web    := $(call games_with,web)
+override GAMES_py     := $(call games_with,py)
+override GAMES_golden := $(call games_with,golden)
+override GAMES_e2e    := $(call games_with,e2e)
+override GAMES_sqlc   := $(call games_with,sqlc)
+override GAMES_buf    := $(call games_with,buf)
+override GAMES_server := $(call games_with,server)
+# 能力宣告的守門（追蹤單 #51；lessons L-031、L-035）：宣告要和目錄樹對得上，兩個方向都擋。
+# 守門在每一次 make 解析時都跑，用的就是各層即將走訪的 GAMES_<能力>，不是另外模擬一次 include：
+# 有標誌檔卻沒宣告，該層會被略過；宣告了卻沒有標誌檔，該層對空氣跑。看的是求值結果，不看 game.mk 的字面；擋不到的寫法見 lessons L-035。
+# 認得的能力名稱（守門與 print-games 共用這一份）
+override KNOWN_CAPS      := sim botai web py golden e2e sqlc buf server
 # 同時宣告了清單裡每一項能力的遊戲（print-games 用）：要的能力扣掉該款宣告的，有剩就不算
-KNOWN_CAPS   := sim botai web py golden e2e sqlc buf server
-games_with_all = $(foreach g,$(GAMES),$(if $(filter-out $(CAPS_$(g)),$(1)),,$(g)))
+override games_with_all = $(foreach g,$(GAMES),$(if $(filter-out $(CAPS_$(g)),$(1)),,$(g)))
+override CAP_MARK_sim    := internal/sim
+override CAP_MARK_botai  := internal/botai
+override CAP_MARK_web    := web/package.json
+override CAP_MARK_py     := bots/python/pyproject.toml
+override CAP_MARK_golden := testdata/golden/*.replay.pb
+override CAP_MARK_e2e    := web/playwright.config.ts
+override CAP_MARK_sqlc   := sqlc.yaml
+override CAP_MARK_buf    := buf.gen.yaml
+override CAP_MARK_server := cmd/server/main.go
+# 要核對的清單：GAME 來自命令列或環境變數時是那一款，否則是全部 games/*/。GAMES 和它不同就失敗；
+# 沒指定 GAME 時，game.mk 只改或匯出 GAME、不動 GAMES，這裡看不出來（lessons L-035 的缺口）。
+override caps_games := $(if $(filter command line environment,$(origin GAME)),$(GAME),$(patsubst games/%/,%,$(sort $(wildcard games/*/))))
+override caps_problems := \
+  $(if $(filter-out $(caps_games),$(GAMES))$(filter-out $(GAMES),$(caps_games)),GAMES 被 game.mk 改過（現在是「$(GAMES)」，應該是「$(caps_games)」）；) \
+  $(foreach g,$(caps_games), \
+    $(if $(wildcard games/$(g)/game.mk), \
+      $(if $(filter undefined,$(origin CAPS_$(g))),[$(g)] games/$(g)/game.mk 沒有 CAPS_$(g) 這一行（沒有任何能力也要寫成空的）；) \
+      $(foreach c,$(filter-out $(KNOWN_CAPS),$(CAPS_$(g))),[$(g)] CAPS_$(g) 有不認得的能力「$(c)」（可用：$(KNOWN_CAPS)）；), \
+      $(if $(filter-out undefined,$(origin CAPS_$(g))),[$(g)] 沒有 games/$(g)/game.mk，但別款的 game.mk 設了 CAPS_$(g)（跨檔設定別款的能力）；)) \
+    $(foreach c,$(KNOWN_CAPS), \
+      $(if $(wildcard games/$(g)/$(CAP_MARK_$(c))), \
+        $(if $(filter $(g),$(GAMES_$(c))),,[$(g)] 有 games/$(g)/$(CAP_MARK_$(c))，但 CAPS_$(g) 沒宣告 $(c)，該層會被略過、結束碼卻是 0（games/$(g)/game.mk 補上 $(c)）；), \
+        $(if $(filter $(g),$(GAMES_$(c))),[$(g)] CAPS_$(g) 宣告了 $(c)，但找不到 games/$(g)/$(CAP_MARK_$(c))，該層會對空氣跑；))))
+$(if $(strip $(caps_problems)),$(error 能力宣告不一致：$(caps_problems)))
+.PHONY: caps-check
+caps-check: # scripts/check-game-caps.sh 用：解析時守門已經跑過，走到這裡就是一致
+	@echo "遊戲能力宣告：$(words $(caps_games)) 款都和目錄樹一致"
 GO_PKGS   := ./...
 FUZZTIME  ?= 30s
 N         ?= 3
