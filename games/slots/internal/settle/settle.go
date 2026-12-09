@@ -211,15 +211,27 @@ func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
 		BalanceBefore: acc.Balance, BalanceAfter: acc.Balance - res.TotalBet + res.TotalWin, At: s.cfg.Now(),
 	}
 	syms := m.Title().Symbols
-	r.Window = make([]string, len(res.Window))
-	for i, sym := range res.Window {
-		r.Window[i] = syms[sym].ID
-	}
-	r.Wins = make([]Win, len(res.Wins))
-	for i, w := range res.Wins {
-		r.Wins[i] = Win{Line: w.Line, Symbol: syms[w.Symbol].ID, Count: w.Count, Multiplier: w.Multiplier, Amount: w.Amount}
+	r.Window, r.Wins = symbolIDs(syms, res.Window), wins(syms, res.Wins)
+	for i, s := range res.Subs {
+		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(syms, s.Window), Wins: wins(syms, s.Wins)})
 	}
 	return r, nil
+}
+
+func symbolIDs(syms []sim.SymbolDef, window []sim.Symbol) []string {
+	out := make([]string, len(window))
+	for i, s := range window {
+		out[i] = syms[s].ID
+	}
+	return out
+}
+
+func wins(syms []sim.SymbolDef, ws []sim.Win) []Win {
+	out := make([]Win, len(ws))
+	for i, w := range ws {
+		out[i] = Win{Line: w.Line, Symbol: syms[w.Symbol].ID, Count: w.Count, Multiplier: w.Multiplier, Amount: w.Amount}
+	}
+	return out
 }
 
 func entries(player string, r Round) []Entry {

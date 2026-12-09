@@ -2,6 +2,7 @@ package fair_test
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -52,6 +53,15 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		return r
 	}
 	other := neon(t, "rtp94")
+	bm := bonusMachine(t)
+	find := func(h [32]byte) (*sim.Machine, bool) {
+		if h == bm.Hash() {
+			return bm, true
+		}
+		return cat.Machine(h)
+	}
+	bonusOf := func() (fair.Round, int) { return bonusRound(t, bm, seed, find) }
+	bonus, w := bonusOf()
 	otherSeed := seed
 	otherSeed[31] ^= 1
 
@@ -102,10 +112,22 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		{"TotalBet", "改總押注", func(r *fair.Round) { r.TotalBet++ }, []string{"total_bet"}},
 		{"TotalWin", "改總贏分", func(r *fair.Round) { r.TotalWin = 0 }, []string{"total_win"}},
 		{"TotalWin", "溢位也算得出來", func(r *fair.Round) { r.TotalWin = -r.TotalWin }, []string{"total_win"}},
+		// 以下換成假的追加流程的局（bonusRound）：觸發後同一局再轉兩轉，第 w 轉有贏分。
+		{"Subs", "少一轉", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs = r.Subs[:1] }, []string{"subs"}},
+		{"Subs", "沒觸發的局多一轉", func(r *fair.Round) { r.Subs = []fair.Sub{bonus.Subs[0]} }, []string{"subs"}},
+		{"Subs.Index", "改轉次", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs[1].Index = 9 }, []string{"subs[1].index"}},
+		{"Subs.Stops", "改子局的停點", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs[0].Stops[1] = (r.Subs[0].Stops[1] + 1) % 3 }, []string{"subs[0].stops[1]"}},
+		{"Subs.Window", "改子局的盤面", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs[0].Window[2] = flip(r.Subs[0].Window[2]) }, []string{"subs[0].window[2]"}},
+		{"Subs.Wins", "子局贏分沒乘倍數", func(r *fair.Round) {
+			*r, _ = bonusOf()
+			r.Subs[w].Wins[0].Multiplier /= 3
+			r.Subs[w].Wins[0].Amount /= 3
+		}, []string{fmt.Sprintf("subs[%d].wins[0].multiplier", w), fmt.Sprintf("subs[%d].wins[0].amount", w)}},
+		{"Subs.Wins", "藏掉子局的贏分", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs[w].Wins = nil }, []string{fmt.Sprintf("subs[%d].wins", w)}},
 	} {
 		r := base()
 		tc.edit(&r)
-		expectMismatch(t, tc.name, fair.Verify(seed, r, cat.Machine), tc.want)
+		expectMismatch(t, tc.name, fair.Verify(seed, r, find), tc.want)
 		covered[tc.field] = true
 	}
 	expectMismatch(t, "換伺服器種子", fair.Verify(otherSeed, base(), cat.Machine), []string{"commit", "stops[0]"})
@@ -133,7 +155,106 @@ func roundFields() []string {
 	for _, f := range reflect.VisibleFields(reflect.TypeFor[fair.Win]()) {
 		out = append(out, "Wins."+f.Name)
 	}
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[fair.Sub]()) {
+		out = append(out, "Subs."+f.Name)
+	}
 	return out
+}
+
+// tripleStep 是測試款式的判獎：三輪同符號付錢。
+type tripleStep struct{}
+
+func (tripleStep) Apply(s *sim.Spin) error {
+	a := s.At(0, 0)
+	if s.At(1, 0) == a && s.At(2, 0) == a {
+		s.AddWin(sim.Win{Line: 1, Symbol: a, Count: 3, Multiplier: s.Title().Pays[a][3]})
+	}
+	return nil
+}
+
+// bonusStep 是假的追加流程（engine.md §5.5 第 3 步）：第 1 輪停在 BAR 時，接著同一個亂數序列再抽兩轉子局的停點，
+// 子局三輪同符號付 3 倍。fair 不認得任何機制，只照 sim 的結果記錄與重算，所以用假的流程就能驗子局的每個欄位。
+type bonusStep struct{}
+
+func (bonusStep) Apply(s *sim.Spin) error {
+	if s.At(0, 0) != 1 {
+		return nil
+	}
+	strip := []sim.Symbol{0, 0, 1}
+	for range 2 {
+		stops, window := make([]int, 3), make([]sim.Symbol, 3)
+		for reel := range 3 {
+			v, err := s.Draw(uint64(len(strip)))
+			if err != nil {
+				return err
+			}
+			stops[reel], window[reel] = int(v), strip[v]
+		}
+		var wins []sim.Win
+		if window[0] == window[1] && window[1] == window[2] {
+			wins = append(wins, sim.Win{Symbol: window[0], Count: 3, Multiplier: 3 * s.Title().Pays[window[0]][3]})
+		}
+		s.AddSub(sim.Sub{Stops: stops, Window: window, Wins: wins})
+	}
+	return nil
+}
+
+func bonusMachine(tb testing.TB) *sim.Machine {
+	tb.Helper()
+	title := &sim.Title{
+		ID: "test", Name: "測試", Reels: 3, Rows: 1,
+		Symbols: []sim.SymbolDef{{Code: "A", ID: "ACE", Kind: sim.Normal}, {Code: "B", ID: "BAR", Kind: sim.Normal}},
+		Pays:    [][]int64{{0, 0, 0, 8}, {0, 0, 0, 60}},
+	}
+	strip := []sim.Symbol{0, 0, 1}
+	m, err := sim.NewMachine(sim.Config{Title: title, Version: "bonus", Hash: [32]byte{0xb0}, Strips: [][]sim.Symbol{strip, strip, strip}, Units: 10, Steps: []sim.Step{tripleStep{}, bonusStep{}}})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return m
+}
+
+// bonusRound 找第一個觸發、而且有一轉子局有贏分的序號；回傳那一局與有贏分的轉。
+func bonusRound(tb testing.TB, m *sim.Machine, seed fair.Seed, find func([32]byte) (*sim.Machine, bool)) (fair.Round, int) {
+	tb.Helper()
+	for nonce := range uint64(200) {
+		r, err := fair.Play(m, seed, fair.Input{ClientSeed: vectorClient, Nonce: nonce, LineBet: 5})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		for w, s := range r.Subs {
+			if len(s.Wins) > 0 {
+				if len(r.Subs) != 2 || r.Subs[1].Index != 2 {
+					tb.Fatalf("序號 %d：子局 %+v，應為兩轉、轉次 1 起", nonce, r.Subs)
+				}
+				var sum int64
+				for _, x := range r.Wins {
+					sum += x.Amount
+				}
+				for _, s := range r.Subs {
+					for _, x := range s.Wins {
+						sum += x.Amount
+					}
+				}
+				if r.TotalWin != sum {
+					tb.Fatalf("序號 %d：總贏分 %d，基本局加子局是 %d", nonce, r.TotalWin, sum)
+				}
+				if err := fair.Verify(seed, r, find); err != nil {
+					tb.Fatalf("對照：沒改的子局底本應該通過：%v", err)
+				}
+				return r, w
+			}
+		}
+	}
+	tb.Fatal("200 局裡找不到觸發而且子局有贏分的局")
+	return fair.Round{}, 0
+}
+
+func flip(id string) string {
+	if id == "BAR" {
+		return "ACE"
+	}
+	return "BAR"
 }
 
 func expectMismatch(tb testing.TB, name string, err error, want []string) {

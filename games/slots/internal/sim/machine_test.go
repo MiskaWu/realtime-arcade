@@ -250,3 +250,45 @@ func TestDeterminism(t *testing.T) {
 		t.Errorf("100 個種子只有 %d 種結果，亂數沒有真的用到", len(distinct))
 	}
 }
+
+// subStep 是測試用的追加流程：記下兩轉子局（engine.md §5.5 第 3 步），第 2 轉有一筆 4 倍的贏分。
+type subStep struct{}
+
+func (subStep) Apply(s *Spin) error {
+	s.AddSub(Sub{Stops: []int{1, 2, 3}, Window: []Symbol{0, 1, 2}})
+	s.AddSub(Sub{Stops: []int{4, 5, 6}, Window: []Symbol{2, 1, 0}, Wins: []Win{{Symbol: 1, Count: 3, Multiplier: 4}}})
+	return nil
+}
+
+// 子局照順序記進結果，贏分算進總贏分、跟著線注放大；同一個工作區重算不會疊加。
+func TestSubSpinsAreRecorded(t *testing.T) {
+	t.Parallel()
+	plain, subs := newTestMachine(t, countStep{}), newTestMachine(t, countStep{}, subStep{})
+	for seed := range hashSource(30) {
+		a, errA := plain.Spin(seed, 5)
+		b, errB := subs.Spin(seed, 5)
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		if len(a.Subs) != 0 || len(b.Subs) != 2 {
+			t.Fatalf("種子 %d：子局 %d、%d 轉，要 0、2", seed, len(a.Subs), len(b.Subs))
+		}
+		if got := b.Subs[1]; !slices.Equal(got.Stops, []int{4, 5, 6}) || !slices.Equal(got.Window, []Symbol{2, 1, 0}) ||
+			len(got.Wins) != 1 || got.Wins[0].Amount != 20 {
+			t.Fatalf("種子 %d：第 2 轉 %+v", seed, got)
+		}
+		if b.TotalWin != a.TotalWin+20 || !slices.Equal(a.Wins, b.Wins) {
+			t.Fatalf("種子 %d：總贏分 %d，要 %d + 20；基本局的明細不該變", seed, b.TotalWin, a.TotalWin)
+		}
+	}
+	s := subs.NewSpin(nil)
+	for range 2 {
+		total, err := s.Evaluate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(s.Subs()) != 2 || total < 4 {
+			t.Fatalf("重算後子局 %d 轉、總倍數 %d", len(s.Subs()), total)
+		}
+	}
+}
