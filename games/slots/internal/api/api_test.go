@@ -36,8 +36,9 @@ func newServer(edit func(*Config)) *Server {
 	return New(c)
 }
 
-func login(h http.Handler, peer, realIP, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(http.MethodPost, "/v1/auth/guest", strings.NewReader(body))
+func login(t *testing.T, h http.Handler, peer, realIP, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/guest", strings.NewReader(body))
 	r.RemoteAddr = peer
 	if realIP != "" {
 		r.Header.Set("X-Real-IP", realIP)
@@ -49,7 +50,7 @@ func login(h http.Handler, peer, realIP, body string) *httptest.ResponseRecorder
 
 func TestGuestLogin(t *testing.T) {
 	t.Parallel()
-	w := login(newServer(nil).Handler(), "203.0.113.9:1", "", "")
+	w := login(t, newServer(nil).Handler(), "203.0.113.9:1", "", "")
 	var resp pb.GuestLoginResponse
 	if err := proto.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK || resp.GetAccessToken() != "token-"+resp.GetPlayerId() {
 		t.Fatalf("%d %v %v", w.Code, &resp, err)
@@ -66,7 +67,7 @@ func TestGuestLogin(t *testing.T) {
 		"本文太大": {newServer(nil), strings.Repeat("a", maxBodyBytes+1), http.StatusBadRequest},
 		"簽發失敗": {newServer(func(c *Config) { c.Signer = fakeSigner{errSign} }), "", http.StatusInternalServerError},
 	} {
-		if w := login(c.s.Handler(), "203.0.113.9:1", "", c.body); w.Code != c.want || strings.Contains(w.Body.String(), errSign.Error()) {
+		if w := login(t, c.s.Handler(), "203.0.113.9:1", "", c.body); w.Code != c.want || strings.Contains(w.Body.String(), errSign.Error()) {
 			t.Errorf("%s：%d %q，要 %d", name, w.Code, w.Body, c.want)
 		}
 	}
@@ -87,10 +88,10 @@ func TestGuestLimitKeyedByRealIPOnlyFromTrustedProxy(t *testing.T) {
 		{"受信任的代理：標頭不是位址就算成代理", proxy, "10.89.0.2", "evil", http.StatusTooManyRequests},
 	} {
 		h := newServer(func(cfg *Config) { cfg.Proxies = []netip.Addr{netip.MustParseAddr("10.89.0.2")} }).Handler()
-		if w := login(h, c.peer, c.first, ""); w.Code != http.StatusOK {
+		if w := login(t, h, c.peer, c.first, ""); w.Code != http.StatusOK {
 			t.Fatalf("%s：第一次 %d", c.name, w.Code)
 		}
-		if w := login(h, c.peer, c.second, ""); w.Code != c.want {
+		if w := login(t, h, c.peer, c.second, ""); w.Code != c.want {
 			t.Errorf("%s：第二次 %d，要 %d", c.name, w.Code, c.want)
 		}
 	}
@@ -101,7 +102,7 @@ func TestRoutes(t *testing.T) {
 	s := newServer(nil)
 	get := func(p string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))
+		s.Handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, p, nil))
 		return w
 	}
 	for p, want := range map[string]int{

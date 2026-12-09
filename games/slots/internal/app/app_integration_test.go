@@ -198,7 +198,7 @@ func TestRetriedSpinSettlesOnce(t *testing.T) {
 	c := s.enter(t, tok, "")
 	c.send(spinMsg(id, 10, c.commit)) // 送出就斷線，不等結果
 	for s.app.stores[0].Entries() == nil || len(s.app.stores[0].Entries()) < 2 {
-		time.Sleep(time.Millisecond) //nolint:forbidigo // 等伺服器收到
+		time.Sleep(time.Millisecond)
 	}
 	_ = c.ws.CloseNow()
 
@@ -272,7 +272,10 @@ func TestMaliciousRequestsAreRejectedWithoutSideEffects(t *testing.T) {
 	flood := s.enter(t, tok, "")
 	go func() {
 		ping, _ := proto.Marshal(&pb.ClientMessage{Payload: &pb.ClientMessage_Ping{Ping: &pb.Ping{}}})
-		for flood.ws.Write(context.Background(), websocket.MessageBinary, ping) == nil {
+		for {
+			if flood.ws.Write(context.Background(), websocket.MessageBinary, ping) != nil {
+				return
+			}
 		}
 	}()
 	if got := flood.closed(); got != wsconn.CloseRateLimited {
@@ -351,6 +354,9 @@ func TestShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	ws, res, err := websocket.Dial(t.Context(), strings.Replace(s.base, "http", "ws", 1)+"/v1/ws", nil)
+	if res != nil && res.Body != nil {
+		_ = res.Body.Close()
+	}
 	if err == nil {
 		_ = ws.CloseNow()
 		t.Fatal("關機之後還連得上")
