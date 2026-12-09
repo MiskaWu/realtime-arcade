@@ -258,6 +258,13 @@ func (l *loader) mechanics() error {
 	if draws > maxNominal {
 		return l.bad(ErrMechanic, titleYAML, "mechanics", "每局名目抽樣 %d 次，上限 %d", draws, maxNominal)
 	}
+	for i, c := range l.title.Mechanics[1:] { // 要用判獎機制的追加流程（mech.Binder）在這裡接上
+		if b, ok := c.(mech.Binder); ok {
+			if err := b.Bind(l.title.Mechanics[0]); err != nil {
+				return fmt.Errorf("%s/%s：mechanics[%d]：%s: %w: %w", l.id, titleYAML, i+1, l.file.Mechanics[i+1].ID, ErrMechanic, err)
+			}
+		}
+	}
 	if i := slices.IndexFunc(t.Symbols, func(d sim.SymbolDef) bool { return d.Kind == sim.Scatter }); i >= 0 && !usesScatter {
 		return l.bad(ErrSymbol, titleYAML, fmt.Sprintf("symbols[%d].kind", i), "沒有任何機制使用 scatter")
 	}

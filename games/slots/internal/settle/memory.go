@@ -29,6 +29,7 @@ type memPlayer struct {
 	ledger   []Entry
 	rounds   map[string]Round
 	order    []string // 局號，由舊到新
+	subs     int      // 留下的局的子局總數（算進 cost）
 	acked    map[string]bool
 	revealed map[uint64][32]byte // 種子期 id → 揭露的 server_seed；只存有局的種子期（紀錄頁驗算用）
 	folded   map[route]int64     // 移掉的局的分錄，按付款與收款帳戶併起來
@@ -50,13 +51,15 @@ const (
 	defaultForgottenLimit = 20_000
 )
 
-// cost 是一位玩家占的筆數：玩家本身、每一局、每一個揭露的種子。會隨玩家操作變多的東西都要算在這裡，
+// cost 是一位玩家占的筆數：玩家本身、每一局、每一轉子局、每一個揭露的種子。會隨玩家操作變多的東西都要算在這裡，
+// 子局一轉在記憶體裡約 0.8 KB、一般局連同分錄約 1.1 KB（實測），各算一筆：上限照「一筆約 1 KB」訂，全部都是 25 轉免費遊戲的大局（約 21 KB）時也不超出預算；
+// 只照局數算的話，最壞是上限乘 21 KB，遠超過容器。
 // 否則上限永遠不會觸發移除（資安審查 M1：只換種子、不下注，揭露的種子無限累積）。分錄跟著局走，算在局裡。
 func (p *memPlayer) cost() int {
 	if p == nil {
 		return 0
 	}
-	return 1 + len(p.order) + len(p.revealed) + (len(p.forgotten)+forgottenPerUnit-1)/forgottenPerUnit
+	return 1 + len(p.order) + p.subs + len(p.revealed) + (len(p.forgotten)+forgottenPerUnit-1)/forgottenPerUnit
 }
 
 // forgot 回報這個局號是不是結算過、但紀錄已經修剪掉。
@@ -130,6 +133,7 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 	if c.Round != nil {
 		p.rounds[c.Round.ID] = *c.Round
 		p.order = append(p.order, c.Round.ID)
+		p.subs += len(c.Round.Subs)
 	}
 	if c.Ack != "" {
 		p.acked[c.Ack] = true
@@ -159,6 +163,7 @@ func (p *memPlayer) trim() {
 	gone := make(map[string]bool, drop)
 	for _, id := range p.order[:drop] {
 		gone[id] = true
+		p.subs -= len(p.rounds[id].Subs)
 		delete(p.rounds, id)
 		delete(p.acked, id)
 		if k, ok := roundKey(id); ok {

@@ -64,6 +64,14 @@ type Win struct {
 	Amount     int64
 }
 
+// Sub 是免費遊戲的一轉（子局）。
+type Sub struct {
+	Index  int // 轉次，1 起
+	Stops  []int
+	Window []string
+	Wins   []Win // 贏分已乘上免費遊戲的倍數
+}
+
 // Round 是局紀錄（game-rules §9）。寫入後不再改變；確認另記為 Ack。
 type Round struct {
 	ID            string
@@ -77,8 +85,9 @@ type Round struct {
 	Nonce         uint64
 	Stops         []int
 	Window        []string // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
-	Wins          []Win
-	TotalWin      int64
+	Wins          []Win    // 基本局的贏分（含 scatter 那一筆）
+	Subs          []Sub    // 免費遊戲的每一轉；沒有免費遊戲時是空的（game-rules §9.1）
+	TotalWin      int64    // 基本局加全部子局
 	BalanceBefore int64
 	BalanceAfter  int64
 	At            time.Time

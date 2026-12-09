@@ -184,9 +184,11 @@ func (s *session) spin(ctx context.Context, o Options, commit string, betUnits i
 	if rd.GetRoundId() != id || rd.GetCommit() != commit || rd.GetLineBet() != o.LineBet {
 		return fmt.Errorf("回的不是這一局: %v: %w", m, ErrProtocol)
 	}
-	var won int64
-	for _, w := range rd.GetWins() {
-		won += w.GetAmount()
+	var won int64 // 基本局加免費遊戲的每一轉（game-rules §9.1）
+	for _, ws := range append([][]*pb.Win{rd.GetWins()}, freeWins(rd)...) {
+		for _, w := range ws {
+			won += w.GetAmount()
+		}
 	}
 	bet := o.LineBet * betUnits
 	if rd.GetTotalBet() != bet || won != rd.GetTotalWin() || rd.GetBalanceBefore() != r.Balance || rd.GetBalanceAfter() != r.Balance-bet+won {
@@ -198,6 +200,14 @@ func (s *session) spin(ctx context.Context, o Options, commit string, betUnits i
 	}
 	r.Rounds, r.Balance, r.Won = r.Rounds+1, rd.GetBalanceAfter(), r.Won+won
 	return nil
+}
+
+func freeWins(rd *pb.Round) [][]*pb.Win {
+	out := make([][]*pb.Win, len(rd.GetFreeSpins()))
+	for i, f := range rd.GetFreeSpins() {
+		out[i] = f.GetWins()
+	}
+	return out
 }
 
 func (s *session) send(ctx context.Context, m *pb.ClientMessage) error {

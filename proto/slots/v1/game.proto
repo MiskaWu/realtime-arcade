@@ -117,7 +117,7 @@ message Welcome {
 
 // 一條中獎線。
 message Win {
-  // 線號，1 起。
+  // 線號，1 起；路數與 scatter 的贏分是 0。
   int32 line = 1;
   // 符號 id，例如 "SEVEN"。
   string symbol = 2;
@@ -142,12 +142,27 @@ message Round {
   repeated int32 stops = 9;
   // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
   repeated string window = 10;
+  // 基本局的贏分；有 scatter 時另含它那一筆。
   repeated Win wins = 11;
+  // 基本局加全部免費遊戲的贏分。
   int64 total_win = 12;
   int64 balance_before = 13;
   int64 balance_after = 14;
   // 伺服器時間（Unix 毫秒）。
   int64 time_ms = 15;
+  // 免費遊戲的每一轉，照轉次；沒有免費遊戲的局是空的（game-rules §9.1）。
+  repeated FreeSpin free_spins = 16;
+}
+
+// 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。
+message FreeSpin {
+  // 轉次，1 起。
+  int32 index = 1;
+  repeated int32 stops = 2;
+  // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
+  repeated string window = 3;
+  // 贏分已乘上免費遊戲的倍數。
+  repeated Win wins = 4;
 }
 
 message SpinResult {

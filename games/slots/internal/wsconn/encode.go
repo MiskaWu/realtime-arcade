@@ -64,13 +64,26 @@ func round(r *settle.Round) *pb.Round {
 		RoundId: r.ID, TitleId: r.Title, Version: version(r.Version), LineBet: r.LineBet, TotalBet: r.TotalBet,
 		Commit: hexOf(r.Commit), ClientSeed: r.ClientSeed, Nonce: r.Nonce, Window: r.Window, TotalWin: r.TotalWin,
 		BalanceBefore: r.BalanceBefore, BalanceAfter: r.BalanceAfter, TimeMs: r.At.UnixMilli(),
-		Stops: make([]int32, len(r.Stops)), Wins: make([]*pb.Win, len(r.Wins)),
+		Stops: stops(r.Stops), Wins: wins(r.Wins),
 	}
-	for i, s := range r.Stops {
-		out.Stops[i] = int32(s)
+	for _, s := range r.Subs {
+		out.FreeSpins = append(out.FreeSpins, &pb.FreeSpin{Index: int32(s.Index), Stops: stops(s.Stops), Window: s.Window, Wins: wins(s.Wins)})
 	}
-	for i, w := range r.Wins {
-		out.Wins[i] = &pb.Win{Line: int32(w.Line), Symbol: w.Symbol, Count: int32(w.Count), Multiplier: w.Multiplier, Amount: w.Amount}
+	return out
+}
+
+func stops(s []int) []int32 {
+	out := make([]int32, len(s))
+	for i, v := range s {
+		out[i] = int32(v)
+	}
+	return out
+}
+
+func wins(ws []settle.Win) []*pb.Win {
+	out := make([]*pb.Win, len(ws))
+	for i, w := range ws {
+		out[i] = &pb.Win{Line: int32(w.Line), Symbol: w.Symbol, Count: int32(w.Count), Multiplier: w.Multiplier, Amount: w.Amount}
 	}
 	return out
 }

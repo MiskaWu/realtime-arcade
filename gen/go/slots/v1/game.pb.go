@@ -1073,7 +1073,7 @@ func (x *Welcome) GetUnacked() *Round {
 // 一條中獎線。
 type Win struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// 線號，1 起。
+	// 線號，1 起；路數與 scatter 的贏分是 0。
 	Line int32 `protobuf:"varint,1,opt,name=line,proto3" json:"line,omitempty"`
 	// 符號 id，例如 "SEVEN"。
 	Symbol string `protobuf:"bytes,2,opt,name=symbol,proto3" json:"symbol,omitempty"`
@@ -1165,13 +1165,17 @@ type Round struct {
 	// 每輪的停點。
 	Stops []int32 `protobuf:"varint,9,rep,packed,name=stops,proto3" json:"stops,omitempty"`
 	// 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
-	Window        []string `protobuf:"bytes,10,rep,name=window,proto3" json:"window,omitempty"`
-	Wins          []*Win   `protobuf:"bytes,11,rep,name=wins,proto3" json:"wins,omitempty"`
-	TotalWin      int64    `protobuf:"varint,12,opt,name=total_win,json=totalWin,proto3" json:"total_win,omitempty"`
-	BalanceBefore int64    `protobuf:"varint,13,opt,name=balance_before,json=balanceBefore,proto3" json:"balance_before,omitempty"`
-	BalanceAfter  int64    `protobuf:"varint,14,opt,name=balance_after,json=balanceAfter,proto3" json:"balance_after,omitempty"`
+	Window []string `protobuf:"bytes,10,rep,name=window,proto3" json:"window,omitempty"`
+	// 基本局的贏分；有 scatter 時另含它那一筆。
+	Wins []*Win `protobuf:"bytes,11,rep,name=wins,proto3" json:"wins,omitempty"`
+	// 基本局加全部免費遊戲的贏分。
+	TotalWin      int64 `protobuf:"varint,12,opt,name=total_win,json=totalWin,proto3" json:"total_win,omitempty"`
+	BalanceBefore int64 `protobuf:"varint,13,opt,name=balance_before,json=balanceBefore,proto3" json:"balance_before,omitempty"`
+	BalanceAfter  int64 `protobuf:"varint,14,opt,name=balance_after,json=balanceAfter,proto3" json:"balance_after,omitempty"`
 	// 伺服器時間（Unix 毫秒）。
-	TimeMs        int64 `protobuf:"varint,15,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	TimeMs int64 `protobuf:"varint,15,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	// 免費遊戲的每一轉，照轉次；沒有免費遊戲的局是空的（game-rules §9.1）。
+	FreeSpins     []*FreeSpin `protobuf:"bytes,16,rep,name=free_spins,json=freeSpins,proto3" json:"free_spins,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1311,6 +1315,85 @@ func (x *Round) GetTimeMs() int64 {
 	return 0
 }
 
+func (x *Round) GetFreeSpins() []*FreeSpin {
+	if x != nil {
+		return x.FreeSpins
+	}
+	return nil
+}
+
+// 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。
+type FreeSpin struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 轉次，1 起。
+	Index int32   `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
+	Stops []int32 `protobuf:"varint,2,rep,packed,name=stops,proto3" json:"stops,omitempty"`
+	// 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
+	Window []string `protobuf:"bytes,3,rep,name=window,proto3" json:"window,omitempty"`
+	// 贏分已乘上免費遊戲的倍數。
+	Wins          []*Win `protobuf:"bytes,4,rep,name=wins,proto3" json:"wins,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FreeSpin) Reset() {
+	*x = FreeSpin{}
+	mi := &file_slots_v1_game_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FreeSpin) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FreeSpin) ProtoMessage() {}
+
+func (x *FreeSpin) ProtoReflect() protoreflect.Message {
+	mi := &file_slots_v1_game_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FreeSpin.ProtoReflect.Descriptor instead.
+func (*FreeSpin) Descriptor() ([]byte, []int) {
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *FreeSpin) GetIndex() int32 {
+	if x != nil {
+		return x.Index
+	}
+	return 0
+}
+
+func (x *FreeSpin) GetStops() []int32 {
+	if x != nil {
+		return x.Stops
+	}
+	return nil
+}
+
+func (x *FreeSpin) GetWindow() []string {
+	if x != nil {
+		return x.Window
+	}
+	return nil
+}
+
+func (x *FreeSpin) GetWins() []*Win {
+	if x != nil {
+		return x.Wins
+	}
+	return nil
+}
+
 type SpinResult struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Round         *Round                 `protobuf:"bytes,1,opt,name=round,proto3" json:"round,omitempty"`
@@ -1320,7 +1403,7 @@ type SpinResult struct {
 
 func (x *SpinResult) Reset() {
 	*x = SpinResult{}
-	mi := &file_slots_v1_game_proto_msgTypes[15]
+	mi := &file_slots_v1_game_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1332,7 +1415,7 @@ func (x *SpinResult) String() string {
 func (*SpinResult) ProtoMessage() {}
 
 func (x *SpinResult) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[15]
+	mi := &file_slots_v1_game_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1345,7 +1428,7 @@ func (x *SpinResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpinResult.ProtoReflect.Descriptor instead.
 func (*SpinResult) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{15}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SpinResult) GetRound() *Round {
@@ -1367,7 +1450,7 @@ type SeedActivated struct {
 
 func (x *SeedActivated) Reset() {
 	*x = SeedActivated{}
-	mi := &file_slots_v1_game_proto_msgTypes[16]
+	mi := &file_slots_v1_game_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1379,7 +1462,7 @@ func (x *SeedActivated) String() string {
 func (*SeedActivated) ProtoMessage() {}
 
 func (x *SeedActivated) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[16]
+	mi := &file_slots_v1_game_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1392,7 +1475,7 @@ func (x *SeedActivated) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeedActivated.ProtoReflect.Descriptor instead.
 func (*SeedActivated) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{16}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SeedActivated) GetRevealedServerSeed() string {
@@ -1426,7 +1509,7 @@ type HistoryPage struct {
 
 func (x *HistoryPage) Reset() {
 	*x = HistoryPage{}
-	mi := &file_slots_v1_game_proto_msgTypes[17]
+	mi := &file_slots_v1_game_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1438,7 +1521,7 @@ func (x *HistoryPage) String() string {
 func (*HistoryPage) ProtoMessage() {}
 
 func (x *HistoryPage) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[17]
+	mi := &file_slots_v1_game_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1451,7 +1534,7 @@ func (x *HistoryPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryPage.ProtoReflect.Descriptor instead.
 func (*HistoryPage) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{17}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *HistoryPage) GetEntries() []*HistoryEntry {
@@ -1473,7 +1556,7 @@ type HistoryEntry struct {
 
 func (x *HistoryEntry) Reset() {
 	*x = HistoryEntry{}
-	mi := &file_slots_v1_game_proto_msgTypes[18]
+	mi := &file_slots_v1_game_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1485,7 +1568,7 @@ func (x *HistoryEntry) String() string {
 func (*HistoryEntry) ProtoMessage() {}
 
 func (x *HistoryEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[18]
+	mi := &file_slots_v1_game_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1498,7 +1581,7 @@ func (x *HistoryEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HistoryEntry.ProtoReflect.Descriptor instead.
 func (*HistoryEntry) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{18}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *HistoryEntry) GetRound() *Round {
@@ -1542,7 +1625,7 @@ type Rejected struct {
 
 func (x *Rejected) Reset() {
 	*x = Rejected{}
-	mi := &file_slots_v1_game_proto_msgTypes[19]
+	mi := &file_slots_v1_game_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1554,7 +1637,7 @@ func (x *Rejected) String() string {
 func (*Rejected) ProtoMessage() {}
 
 func (x *Rejected) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[19]
+	mi := &file_slots_v1_game_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1567,7 +1650,7 @@ func (x *Rejected) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rejected.ProtoReflect.Descriptor instead.
 func (*Rejected) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{19}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Rejected) GetRoundId() string {
@@ -1629,7 +1712,7 @@ type VersionChanged struct {
 
 func (x *VersionChanged) Reset() {
 	*x = VersionChanged{}
-	mi := &file_slots_v1_game_proto_msgTypes[20]
+	mi := &file_slots_v1_game_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1724,7 @@ func (x *VersionChanged) String() string {
 func (*VersionChanged) ProtoMessage() {}
 
 func (x *VersionChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[20]
+	mi := &file_slots_v1_game_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1737,7 @@ func (x *VersionChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VersionChanged.ProtoReflect.Descriptor instead.
 func (*VersionChanged) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{20}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *VersionChanged) GetEffective() *Version {
@@ -1680,7 +1763,7 @@ type Pong struct {
 
 func (x *Pong) Reset() {
 	*x = Pong{}
-	mi := &file_slots_v1_game_proto_msgTypes[21]
+	mi := &file_slots_v1_game_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1692,7 +1775,7 @@ func (x *Pong) String() string {
 func (*Pong) ProtoMessage() {}
 
 func (x *Pong) ProtoReflect() protoreflect.Message {
-	mi := &file_slots_v1_game_proto_msgTypes[21]
+	mi := &file_slots_v1_game_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1705,7 +1788,7 @@ func (x *Pong) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Pong.ProtoReflect.Descriptor instead.
 func (*Pong) Descriptor() ([]byte, []int) {
-	return file_slots_v1_game_proto_rawDescGZIP(), []int{21}
+	return file_slots_v1_game_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Pong) GetClientTimeMs() uint64 {
@@ -1791,7 +1874,7 @@ const file_slots_v1_game_proto_rawDesc = "" +
 	"\n" +
 	"multiplier\x18\x04 \x01(\x03R\n" +
 	"multiplier\x12\x16\n" +
-	"\x06amount\x18\x05 \x01(\x03R\x06amount\"\xc4\x03\n" +
+	"\x06amount\x18\x05 \x01(\x03R\x06amount\"\xf7\x03\n" +
 	"\x05Round\x12\x19\n" +
 	"\bround_id\x18\x01 \x01(\tR\aroundId\x12\x19\n" +
 	"\btitle_id\x18\x02 \x01(\tR\atitleId\x12+\n" +
@@ -1809,7 +1892,14 @@ const file_slots_v1_game_proto_rawDesc = "" +
 	"\ttotal_win\x18\f \x01(\x03R\btotalWin\x12%\n" +
 	"\x0ebalance_before\x18\r \x01(\x03R\rbalanceBefore\x12#\n" +
 	"\rbalance_after\x18\x0e \x01(\x03R\fbalanceAfter\x12\x17\n" +
-	"\atime_ms\x18\x0f \x01(\x03R\x06timeMs\"3\n" +
+	"\atime_ms\x18\x0f \x01(\x03R\x06timeMs\x121\n" +
+	"\n" +
+	"free_spins\x18\x10 \x03(\v2\x12.slots.v1.FreeSpinR\tfreeSpins\"q\n" +
+	"\bFreeSpin\x12\x14\n" +
+	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x14\n" +
+	"\x05stops\x18\x02 \x03(\x05R\x05stops\x12\x16\n" +
+	"\x06window\x18\x03 \x03(\tR\x06window\x12!\n" +
+	"\x04wins\x18\x04 \x03(\v2\r.slots.v1.WinR\x04wins\"3\n" +
 	"\n" +
 	"SpinResult\x12%\n" +
 	"\x05round\x18\x01 \x01(\v2\x0f.slots.v1.RoundR\x05round\"\x9d\x01\n" +
@@ -1866,7 +1956,7 @@ func file_slots_v1_game_proto_rawDescGZIP() []byte {
 }
 
 var file_slots_v1_game_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_slots_v1_game_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_slots_v1_game_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_slots_v1_game_proto_goTypes = []any{
 	(RejectCode)(0),        // 0: slots.v1.RejectCode
 	(*ClientMessage)(nil),  // 1: slots.v1.ClientMessage
@@ -1884,13 +1974,14 @@ var file_slots_v1_game_proto_goTypes = []any{
 	(*Welcome)(nil),        // 13: slots.v1.Welcome
 	(*Win)(nil),            // 14: slots.v1.Win
 	(*Round)(nil),          // 15: slots.v1.Round
-	(*SpinResult)(nil),     // 16: slots.v1.SpinResult
-	(*SeedActivated)(nil),  // 17: slots.v1.SeedActivated
-	(*HistoryPage)(nil),    // 18: slots.v1.HistoryPage
-	(*HistoryEntry)(nil),   // 19: slots.v1.HistoryEntry
-	(*Rejected)(nil),       // 20: slots.v1.Rejected
-	(*VersionChanged)(nil), // 21: slots.v1.VersionChanged
-	(*Pong)(nil),           // 22: slots.v1.Pong
+	(*FreeSpin)(nil),       // 16: slots.v1.FreeSpin
+	(*SpinResult)(nil),     // 17: slots.v1.SpinResult
+	(*SeedActivated)(nil),  // 18: slots.v1.SeedActivated
+	(*HistoryPage)(nil),    // 19: slots.v1.HistoryPage
+	(*HistoryEntry)(nil),   // 20: slots.v1.HistoryEntry
+	(*Rejected)(nil),       // 21: slots.v1.Rejected
+	(*VersionChanged)(nil), // 22: slots.v1.VersionChanged
+	(*Pong)(nil),           // 23: slots.v1.Pong
 }
 var file_slots_v1_game_proto_depIdxs = []int32{
 	2,  // 0: slots.v1.ClientMessage.hello:type_name -> slots.v1.Hello
@@ -1900,12 +1991,12 @@ var file_slots_v1_game_proto_depIdxs = []int32{
 	6,  // 4: slots.v1.ClientMessage.history:type_name -> slots.v1.History
 	7,  // 5: slots.v1.ClientMessage.ping:type_name -> slots.v1.Ping
 	13, // 6: slots.v1.ServerMessage.welcome:type_name -> slots.v1.Welcome
-	16, // 7: slots.v1.ServerMessage.spin_result:type_name -> slots.v1.SpinResult
-	17, // 8: slots.v1.ServerMessage.seed_activated:type_name -> slots.v1.SeedActivated
-	18, // 9: slots.v1.ServerMessage.history_page:type_name -> slots.v1.HistoryPage
-	20, // 10: slots.v1.ServerMessage.rejected:type_name -> slots.v1.Rejected
-	21, // 11: slots.v1.ServerMessage.version_changed:type_name -> slots.v1.VersionChanged
-	22, // 12: slots.v1.ServerMessage.pong:type_name -> slots.v1.Pong
+	17, // 7: slots.v1.ServerMessage.spin_result:type_name -> slots.v1.SpinResult
+	18, // 8: slots.v1.ServerMessage.seed_activated:type_name -> slots.v1.SeedActivated
+	19, // 9: slots.v1.ServerMessage.history_page:type_name -> slots.v1.HistoryPage
+	21, // 10: slots.v1.ServerMessage.rejected:type_name -> slots.v1.Rejected
+	22, // 11: slots.v1.ServerMessage.version_changed:type_name -> slots.v1.VersionChanged
+	23, // 12: slots.v1.ServerMessage.pong:type_name -> slots.v1.Pong
 	9,  // 13: slots.v1.PendingSeed.version:type_name -> slots.v1.Version
 	9,  // 14: slots.v1.ActiveSeed.version:type_name -> slots.v1.Version
 	11, // 15: slots.v1.SeedState.active:type_name -> slots.v1.ActiveSeed
@@ -1915,22 +2006,24 @@ var file_slots_v1_game_proto_depIdxs = []int32{
 	15, // 19: slots.v1.Welcome.unacked:type_name -> slots.v1.Round
 	9,  // 20: slots.v1.Round.version:type_name -> slots.v1.Version
 	14, // 21: slots.v1.Round.wins:type_name -> slots.v1.Win
-	15, // 22: slots.v1.SpinResult.round:type_name -> slots.v1.Round
-	12, // 23: slots.v1.SeedActivated.seeds:type_name -> slots.v1.SeedState
-	9,  // 24: slots.v1.SeedActivated.effective:type_name -> slots.v1.Version
-	19, // 25: slots.v1.HistoryPage.entries:type_name -> slots.v1.HistoryEntry
-	15, // 26: slots.v1.HistoryEntry.round:type_name -> slots.v1.Round
-	0,  // 27: slots.v1.Rejected.code:type_name -> slots.v1.RejectCode
-	12, // 28: slots.v1.Rejected.seeds:type_name -> slots.v1.SeedState
-	9,  // 29: slots.v1.Rejected.effective:type_name -> slots.v1.Version
-	15, // 30: slots.v1.Rejected.unseen:type_name -> slots.v1.Round
-	9,  // 31: slots.v1.VersionChanged.effective:type_name -> slots.v1.Version
-	10, // 32: slots.v1.VersionChanged.pending:type_name -> slots.v1.PendingSeed
-	33, // [33:33] is the sub-list for method output_type
-	33, // [33:33] is the sub-list for method input_type
-	33, // [33:33] is the sub-list for extension type_name
-	33, // [33:33] is the sub-list for extension extendee
-	0,  // [0:33] is the sub-list for field type_name
+	16, // 22: slots.v1.Round.free_spins:type_name -> slots.v1.FreeSpin
+	14, // 23: slots.v1.FreeSpin.wins:type_name -> slots.v1.Win
+	15, // 24: slots.v1.SpinResult.round:type_name -> slots.v1.Round
+	12, // 25: slots.v1.SeedActivated.seeds:type_name -> slots.v1.SeedState
+	9,  // 26: slots.v1.SeedActivated.effective:type_name -> slots.v1.Version
+	20, // 27: slots.v1.HistoryPage.entries:type_name -> slots.v1.HistoryEntry
+	15, // 28: slots.v1.HistoryEntry.round:type_name -> slots.v1.Round
+	0,  // 29: slots.v1.Rejected.code:type_name -> slots.v1.RejectCode
+	12, // 30: slots.v1.Rejected.seeds:type_name -> slots.v1.SeedState
+	9,  // 31: slots.v1.Rejected.effective:type_name -> slots.v1.Version
+	15, // 32: slots.v1.Rejected.unseen:type_name -> slots.v1.Round
+	9,  // 33: slots.v1.VersionChanged.effective:type_name -> slots.v1.Version
+	10, // 34: slots.v1.VersionChanged.pending:type_name -> slots.v1.PendingSeed
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_slots_v1_game_proto_init() }
@@ -1961,7 +2054,7 @@ func file_slots_v1_game_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_slots_v1_game_proto_rawDesc), len(file_slots_v1_game_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

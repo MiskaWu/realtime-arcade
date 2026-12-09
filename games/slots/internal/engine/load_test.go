@@ -298,3 +298,40 @@ func TestLoadAll(t *testing.T) {
 		t.Errorf("沒有任何款式時的錯誤是 %v，應為 ErrSchema", err)
 	}
 }
+
+// binder 是要用判獎機制的追加流程替身（mech.Binder）：記下接到的判獎機制；err 不是 nil 時接不上。
+type binder struct {
+	stub
+	got *[]mech.Compiled
+	err error
+}
+
+func (b binder) Compile(*sim.Title, mech.Params) (mech.Compiled, error) { return b, nil }
+func (b binder) Bind(e mech.Compiled) error {
+	*b.got = append(*b.got, e)
+	return b.err
+}
+
+// engine.md §10 第 1 項：載入器編譯完全部機制後，把款式的判獎機制交給要用它的追加流程；接不上就整款載入失敗。
+func TestLoaderBindsEvaluator(t *testing.T) {
+	t.Parallel()
+	fsys := neonFS(t, neon)
+	replace(t, fsys, neon+"/title.yaml", "paytable: paytable.yaml", "  - id: bonus\npaytable: paytable.yaml")
+	var got []mech.Compiled
+	if _, err := engine.Load(fsys, neon, registry(t, binder{stub: stub{id: "bonus", kind: mech.Feature}, got: &got})); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("追加流程沒有接到判獎機制")
+	}
+	for _, e := range got {
+		if _, self := e.(binder); self || e.Info().Units != 10 {
+			t.Fatalf("接到的不是款式的判獎機制（固定線 10 條）：%#v", e)
+		}
+	}
+	got = nil
+	_, err := engine.Load(fsys, neon, registry(t, binder{stub: stub{id: "bonus", kind: mech.Feature}, got: &got, err: errors.New("接不上")}))
+	if !errors.Is(err, engine.ErrMechanic) {
+		t.Errorf("接不上的錯誤是 %v，應為 ErrMechanic", err)
+	}
+}
