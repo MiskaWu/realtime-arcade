@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.consumer.json",
     "lint": "eslint --max-warnings 0 .",
     "test": "vitest run",
     "e2e": "playwright test"

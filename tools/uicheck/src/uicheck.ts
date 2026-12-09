@@ -82,8 +82,8 @@ export function formatViolations(vs: readonly Violation[]): string {
     .join('\n');
 }
 
-/** 在違規的外框畫上紅框後截圖，再把標記拿掉。 */
-async function highlight(page: Page, vs: readonly Violation[]): Promise<Buffer> {
+/** 在違規的外框畫上紅框後截圖，再把標記拿掉。型別寫 Uint8Array：寫 Buffer 的話，遊戲用自己的 tsconfig 編譯時找不到（L-1000）。 */
+async function highlight(page: Page, vs: readonly Violation[]): Promise<Uint8Array> {
   const marks = vs.map((v) => ({ ...v.rect, rule: v.rule }));
   await page.evaluate((list) => {
     const root = document.createElement('div');

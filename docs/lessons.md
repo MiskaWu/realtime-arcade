@@ -565,4 +565,15 @@ flowchart LR
 - 狀態：部分強制。缺口：只守這一支；之後新增的腳本測試在誘餌目錄直接叫 corepack，要等鎖的版本落後最新版才會紅。
 - 相關：L-020、L-024
 
+### L-1000　工具套件只給自己看的型別宣告，遊戲 import 時看不到
+
+- 日期：2026-12-09　發現於：L0（搶記憶體接上 tools/uicheck 時的 tsc）
+- 症狀：搶記憶體的型別檢查在 `tools/uicheck/src/uicheck.ts` 報「找不到 Buffer」；工具自己的型別檢查、lint、自測都是綠的。
+- 根因：`tools/*` 以 TypeScript 原始碼匯出，遊戲用自己的 tsconfig 編譯它。工具為了不裝 `@types/node`，在 `src/buffer.d.ts` 宣告了全域的 `Buffer`；這個檔不在 import 鏈上，只有工具自己的 tsconfig 收得到。程式裡直接寫了 `Buffer`，換到遊戲端就沒有這個名字。
+- 為什麼沒有更早被抓到：工具的檢查只用工具自己的 tsconfig，跟使用端看到的檔案集合不同。
+- 修正：回傳型別改寫 `Uint8Array`；`buffer.d.ts` 只留給 Playwright 型別裡的 `Buffer` 用，註明程式裡不要直接寫。
+- 強制手段：`tools/uicheck/tsconfig.consumer.json`：只從 `src/index.ts` 進入、不含全域宣告，`pnpm -C tools/uicheck typecheck`（`make lint-tool-uicheck`）兩份都跑；在改之前的寫法上失敗。
+- 狀態：部分強制。缺口：`tools/netsim` 還沒有同樣的使用端檢查（它目前沒有直接寫 `Buffer`，接上的遊戲的型別檢查也會擋）；之後新增的工具套件要照抄。
+- 相關：無
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
