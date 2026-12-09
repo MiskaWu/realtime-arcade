@@ -1,5 +1,7 @@
 import { create, toBinary } from '@bufbuild/protobuf';
+import type { MessageInitShape } from '@bufbuild/protobuf';
 import { expect, test } from 'vitest';
+import type { FreeSpinSchema } from '../gen/slots/v1/game_pb';
 import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import { fromBinary } from '@bufbuild/protobuf';
 import { decode, encode } from './codec';
@@ -86,6 +88,40 @@ test('局號已經用過和格式錯分開：前者不能說那一局沒有成�
     decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }), T);
   expect(reject(RejectCode.ROUND_ID_CONFLICT)).toMatchObject({ code: 'conflict' });
   expect(reject(RejectCode.INVALID_REQUEST)).toMatchObject({ code: 'invalid' });
+});
+
+// game-rules §9.1：免費遊戲的每一轉跟著局一起到；轉次照順序從 1 起，每一轉的盤面大小和基本局一樣。
+test('免費遊戲的每一轉', () => {
+  const board = { stops: [1, 2, 3, 4, 5], window: Array<string>(15).fill('RUBY') };
+  const round = {
+    roundId: 'r',
+    ...board,
+    totalWin: 30n,
+    freeSpins: [
+      { index: 1, ...board },
+      { index: 2, ...board, wins: [{ symbol: 'RUBY', count: 5, multiplier: 15n, amount: 30n }] },
+    ],
+  };
+  const m = decode(wire({ payload: { case: 'spinResult', value: { round } } }), T);
+  expect(m).toMatchObject({
+    type: 'spinResult',
+    round: {
+      wins: [],
+      totalWin: 30,
+      freeSpins: [
+        { index: 1, ...board, wins: [] },
+        { index: 2, ...board, wins: [{ line: 0, symbol: 'RUBY', count: 5, amount: 30 }] },
+      ],
+    },
+  });
+  const bad = (freeSpins: MessageInitShape<typeof FreeSpinSchema>[]) => () =>
+    decode(wire({ payload: { case: 'spinResult', value: { round: { ...round, freeSpins } } } }), T);
+  expect(bad([{ index: 1, ...board, window: ['RUBY'] }])).toThrow();
+  expect(bad([{ index: 1, ...board, stops: [1] }])).toThrow();
+  expect(bad([{ index: 2, ...board }])).toThrow();
+  expect(bad([{ index: 1, ...board, wins: [{ amount: 1n << 60n }] }])).toThrow();
+  const plain = decode(wire({ payload: { case: 'spinResult', value: { round: board } } }), T);
+  expect(plain).toMatchObject({ round: { freeSpins: [] } });
 });
 
 test('不認得的訊息略過', () => {

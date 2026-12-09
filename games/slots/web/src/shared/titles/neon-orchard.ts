@@ -42,4 +42,5 @@ export const NEON_ORCHARD: TitleView = {
   ],
   rules:
     '從最左邊起，同一條線上連續 3 個以上相同就中獎。百搭星可以代替任何符號。10 條線都算，每條線只付最高的一組。',
+  freeGames: null,
 };

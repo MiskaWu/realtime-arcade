@@ -12,9 +12,9 @@ export function pickTitle(search: string): TitleView {
 }
 
 /** 每輪的符號 id。 */
-export function stripIds(t: TitleView): string[][] {
+export function stripIds(t: TitleView, strips: readonly string[] = t.strips): string[][] {
   const byCode = new Map(t.symbols.map((s) => [s.code, s.id]));
-  return t.strips.map((s) => s.split(' ').map((c) => byCode.get(c) ?? ''));
+  return strips.map((s) => s.split(' ').map((c) => byCode.get(c) ?? ''));
 }
 
 export function symbolName(t: TitleView, id: string): string {

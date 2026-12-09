@@ -37,10 +37,25 @@ describe.each(TITLES)('$id', (t) => {
     }
 
     expect(t.strips).toEqual([...read('reels/rtp96.yaml').matchAll(/- "(.+)"/g)].map((m) => m[1]));
+
+    const free =
+      /- id: free-games\n\s+params:\n[^]*?awards: \{3: (\d+), 4: (\d+), 5: (\d+)\}\n\s+multiplier: (\d+)\n/.exec(
+        title,
+      );
+    expect(t.freeGames).toEqual(
+      free === null
+        ? null
+        : {
+            awards: free.slice(1, 4).map(Number),
+            multiplier: Number(free[4]),
+            strips: [...read('free-reels.yaml').matchAll(/- "(.+)"/g)].map((m) => m[1]),
+          },
+    );
+    expect(title.includes('- id: free-games')).toBe(t.freeGames !== null);
   });
 
   test('輪帶只用這一款的符號', () => {
-    for (const reel of stripIds(t)) {
+    for (const reel of [...stripIds(t), ...stripIds(t, t.freeGames?.strips ?? [])]) {
       expect(reel).toHaveLength(reel.filter((id) => id !== '').length);
       expect(reel.length).toBeGreaterThanOrEqual(t.rows);
     }

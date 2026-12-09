@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
-import { INITIAL, blocked, shownBalance, step } from './game';
+import type { ActiveSeed, FreeSpin, Round, SeedRecord, ServerMsg } from '../shared/domain';
+import { INITIAL, blocked, canSkip, progress, shownBalance, step } from './game';
 import type { Effect, Event, State } from './game';
 
 const V = 'h/1';
@@ -41,6 +41,7 @@ function round(id: string, over: Partial<Round> = {}): Round {
     totalWin: 0,
     balanceBefore: 5000,
     balanceAfter: 4990,
+    freeSpins: [],
     ...over,
   };
 }
@@ -431,5 +432,96 @@ describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () 
     expect(back.flagged).toMatchObject({ reason: 'settled', why: 'clientSeed' });
     expect(back.phase).toBe('idle');
     expect(run(back, { type: 'spin' }).s.flagged).toBeNull();
+  });
+});
+
+describe('免費遊戲（game-rules §12.4）', () => {
+  const sub = (index: number, amount: number): FreeSpin => ({
+    index,
+    stops: [index, 0, 0, 0, 0],
+    window: Array<string>(15).fill('RUBY'),
+    wins: amount === 0 ? [] : [{ line: 0, symbol: 'RUBY', count: 5, amount }],
+  });
+  const bonus = (id: string): Round =>
+    round(id, {
+      wins: [{ line: 0, symbol: 'CART', count: 3, amount: 125 }],
+      freeSpins: [sub(1, 0), sub(2, 300), sub(3, 60)],
+      totalWin: 485,
+      balanceAfter: 5475,
+    });
+  /** 按下旋轉、結果是一局有 3 轉免費遊戲的局。 */
+  const landing = (r: (id: string) => Round = bonus): State => {
+    const { s, fx } = run(ready(), { type: 'spin' });
+    const spin = sent(fx)[0];
+    return run(s, { type: 'spinResult', round: r(spin?.type === 'spin' ? spin.roundId : '') }).s;
+  };
+
+  test('結果一次到齊：基本局停好後依序播完每一轉，不用再按；最後一轉停好才加贏分並確認', () => {
+    let s = landing();
+    expect(s.stopped).toBe(0);
+    expect(canSkip(s)).toBe(false); // 基本局還在轉：和一般的局一樣
+    for (let k = 1; k <= 3; k++) {
+      const next = run(s, { type: 'landed' });
+      s = next.s;
+      expect(s.phase).toBe('landing');
+      expect(s.stopped).toBe(k);
+      expect(next.fx).toEqual([]);
+      expect(canSkip(s)).toBe(true);
+      expect(blocked(s)).toBe('busy');
+      expect(shownBalance(s)).toBe(4990);
+      expect(run(s, { type: 'spin' }).fx).toEqual([]);
+    }
+    const { s: done, fx } = run(s, { type: 'landed' });
+    expect(done.phase).toBe('idle');
+    expect(shownBalance(done)).toBe(5475);
+    expect(sent(fx)).toEqual([{ type: 'ack', roundId: done.round?.roundId }]);
+    expect(canSkip(done)).toBe(false);
+  });
+
+  test('略過播放：直接回待機、加上總贏分並確認，除了確認不送別的', () => {
+    const s = run(landing(), { type: 'landed' }).s; // 基本局停好，接著播第 1 轉
+    const { s: done, fx } = run(s, { type: 'skip' });
+    expect(done.phase).toBe('idle');
+    expect(done.stopped).toBe(4);
+    expect(shownBalance(done)).toBe(5475);
+    expect(sent(fx)).toEqual([{ type: 'ack', roundId: s.round?.roundId }]);
+    expect(run(done, { type: 'landed' }).s).toBe(done); // 略過之後才停好的轉輪不理
+  });
+
+  test('基本局還在轉、或這一局沒有免費遊戲：略過沒有作用', () => {
+    const s = landing();
+    expect(run(s, { type: 'skip' }).s).toBe(s);
+    const plain = run(
+      landing((id) => round(id)),
+      { type: 'landed' },
+    ).s;
+    expect(plain.phase).toBe('idle');
+    expect(canSkip(plain)).toBe(false);
+    expect(run(plain, { type: 'skip' }).s).toBe(plain);
+  });
+
+  test('播放途中斷線重連：從停在的那一轉接著播，不重播', () => {
+    let s = run(landing(), { type: 'landed' }, { type: 'landed' }).s;
+    // 伺服器已經結算序號 0 的那一局，重連時帶回的下一個序號是 1。
+    s = run(
+      s,
+      { type: 'down' },
+      welcome({ unacked: s.round, active: { ...ACTIVE, nextNonce: 1 } }),
+    ).s;
+    expect(s.phase).toBe('landing');
+    expect(s.stopped).toBe(2);
+  });
+
+  test('重新整理後拿回未確認的局：從基本局重播', () => {
+    const s = run(INITIAL, welcome({ unacked: bonus('old') })).s;
+    expect(s.phase).toBe('landing');
+    expect(s.stopped).toBe(0);
+  });
+
+  test('畫面上的進度：第幾轉、共幾轉、免費遊戲累計、整局累計', () => {
+    const r = bonus('x');
+    expect(progress(r, 0)).toEqual({ spin: 0, of: 3, free: 0, total: 125 });
+    expect(progress(r, 2)).toEqual({ spin: 2, of: 3, free: 300, total: 425 });
+    expect(progress(r, 3)).toEqual({ spin: 3, of: 3, free: 360, total: 485 });
   });
 });

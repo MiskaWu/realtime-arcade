@@ -1,8 +1,8 @@
 // 前端各層共用的型別。積分一律是整數。
 
-/** 一條中獎線。 */
+/** 一筆贏分。 */
 export interface Win {
-  /** 線號，1 起。 */
+  /** 線號，1 起；路數與 scatter 的贏分是 0。 */
   readonly line: number;
   readonly symbol: string;
   readonly count: number;
@@ -23,10 +23,28 @@ export interface Round {
   readonly stops: readonly number[];
   /** 盤面的符號 id：第 1 輪由上到下，再第 2 輪… */
   readonly window: readonly string[];
+  /** 基本局的贏分；有 scatter 時另含它那一筆。 */
   readonly wins: readonly Win[];
+  /** 基本局加全部免費遊戲。 */
   readonly totalWin: number;
   readonly balanceBefore: number;
   readonly balanceAfter: number;
+  /** 免費遊戲的每一轉，照轉次；沒有免費遊戲時是空的（game-rules §9.1）。 */
+  readonly freeSpins: readonly FreeSpin[];
+}
+
+/** 一個停好的盤面：基本局或免費遊戲的一轉。 */
+export interface Board {
+  readonly stops: readonly number[];
+  /** 盤面的符號 id：第 1 輪由上到下，再第 2 輪… */
+  readonly window: readonly string[];
+  readonly wins: readonly Win[];
+}
+
+/** 免費遊戲的一轉。 */
+export interface FreeSpin extends Board {
+  /** 轉次，1 起。 */
+  readonly index: number;
 }
 
 /** 已啟用的種子期。version 是版本組合（雜湊加 rules_version）。 */
@@ -138,4 +156,10 @@ export interface TitleView {
   readonly strips: readonly string[];
   /** 說明頁的玩法段落。 */
   readonly rules: string;
+  /** 免費遊戲：3、4、5 個 scatter 各送幾轉、贏分乘幾倍、轉動時用的輪帶；沒有免費遊戲是 null。 */
+  readonly freeGames: {
+    readonly awards: readonly number[];
+    readonly multiplier: number;
+    readonly strips: readonly string[];
+  } | null;
 }

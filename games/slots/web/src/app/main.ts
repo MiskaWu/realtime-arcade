@@ -78,6 +78,9 @@ class App {
         landed: () => {
           this.dispatch({ type: 'landed' });
         },
+        skip: () => {
+          this.dispatch({ type: 'skip' });
+        },
         reload: () => {
           location.reload();
         },

@@ -1,16 +1,18 @@
 // 主畫面（設計稿甲「霓虹夜街」）：把狀態畫出來，把玩家的操作交出去。
-import { blocked, broke, shownBalance, totalBet } from '../state/game';
+import { blocked, broke, canSkip, progress, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
-import type { Round, TitleView, Win } from '../shared/domain';
-import { symbolName } from '../shared/title';
+import type { Board, Round, SymbolInfo, TitleView, Win } from '../shared/domain';
+import { stripIds, symbolName } from '../shared/title';
 import { flaggedText, restartText, stopDialog } from './copy';
-import { Reels } from './reels';
+import { FREE_PACE, Reels } from './reels';
 import { symbolDefs, symbolSvg } from './symbols';
 
 export interface Actions {
   spin(): void;
   bet(lineBet: number): void;
   landed(): void;
+  /** 略過免費遊戲的播放。 */
+  skip(): void;
   reload(): void;
   /** 換一個新的訪客重新開始。 */
   restart(): void;
@@ -22,6 +24,9 @@ const CYCLE_MS = 1300;
 const BIG_WIN = 10;
 /** 送出後重送過就算「確認中」。 */
 const CONFIRMING_TRIES = 1;
+/** 免費遊戲：基本局停好後先停在觸發的盤面多久，之後兩轉之間停多久（game-rules §16）。 */
+const FREE_START_MS = 1200;
+const FREE_PAUSE_MS = 400;
 
 const NOTICE: Readonly<Record<State['notice'], string>> = {
   '': '',
@@ -64,6 +69,15 @@ export class View {
   private cycle = 0;
   /** 已經念給讀屏的提醒，同一句不重念。 */
   private announced = '';
+  /** 畫面上（正在轉或停著）的是第幾個盤面：0 是基本局，k 是第 k 轉免費遊戲。 */
+  private board = 0;
+  /** 那個盤面停好了沒。 */
+  private boardLanded = false;
+  /** 已經排下去的免費遊戲那一轉（局號/轉次），同一轉不重排。 */
+  private playing = '';
+  private pause = 0;
+  private readonly baseStrips: readonly string[][];
+  private readonly freeStrips: readonly string[][];
 
   /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
@@ -79,6 +93,8 @@ export class View {
     this.sheet = must(root, '.sheet');
     this.stop = must(root, '.stop');
     this.reels = new Reels(t, () => this.still.matches);
+    this.baseStrips = stripIds(t);
+    this.freeStrips = t.freeGames === null ? this.baseStrips : stripIds(t, t.freeGames.strips);
     must(root, '.mach').append(this.reels.el);
     this.spinButton.addEventListener('click', () => {
       this.press();
@@ -102,9 +118,14 @@ export class View {
     this.state = s;
     this.renderBets(s, before);
     if (s.phase === 'waiting' || s.phase === 'landing') this.renderSpin(s);
-    else if (s.round !== null && s.round !== this.shown && !this.reels.rolling)
+    else if (
+      s.round !== null &&
+      s.round !== this.shown &&
+      (!this.reels.rolling || before?.phase === 'landing')
+    ) {
+      this.jump(s.round);
       this.showResult(s.round);
-    else if (before?.phase === 'waiting') this.abandon();
+    } else if (before?.phase === 'waiting') this.abandon();
     this.text('.bal .num', fmt(shownBalance(s)));
     this.renderStatus(s);
     this.renderHalt(s);
@@ -112,7 +133,8 @@ export class View {
 
   private press(): void {
     if (this.state === null) return;
-    if (this.canRestart(this.state)) this.act.restart();
+    if (canSkip(this.state)) this.act.skip();
+    else if (this.canRestart(this.state)) this.act.restart();
     else this.act.spin();
   }
 
@@ -158,6 +180,10 @@ export class View {
   }
 
   private renderSpin(s: State): void {
+    if (s.phase === 'landing' && s.round !== null && s.stopped >= 1) {
+      this.playFree(s.round, s.stopped);
+      return;
+    }
     if (this.shown !== null || !this.reels.rolling) {
       clearInterval(this.cycle);
       this.shown = null;
@@ -165,15 +191,83 @@ export class View {
       this.main.classList.remove('won', 'big');
       this.text('.win .lb', '贏分');
       this.text('.win .num', '0');
+      this.reels.useStrips(this.baseStrips);
       this.reels.roll();
     }
     const round = s.round;
     if (s.phase === 'landing' && round !== null && this.landing !== round.roundId) {
       this.landing = round.roundId;
+      this.board = 0;
+      this.boardLanded = false;
       this.reels.land(round, () => {
+        this.boardLanded = true;
         this.act.landed();
       });
     }
+  }
+
+  /**
+   * 免費遊戲（game-rules §12.4）：已經停好 k 個盤面時，先在停好的那一個（基本局或第 k-1 轉）標出贏分，
+   * 停一下，再自動轉第 k 轉；停好就通知狀態層。結果早就到齊，這裡只決定播放的節奏。
+   */
+  private playFree(r: Round, k: number): void {
+    const key = `${r.roundId}/${String(k)}`;
+    if (this.playing === key) return;
+    this.playing = key;
+    const prev = board(r, k - 1);
+    this.board = k - 1;
+    this.boardLanded = true;
+    this.reels.light(prev.wins, prev.window);
+    this.hud(r);
+    clearTimeout(this.pause);
+    this.pause = window.setTimeout(
+      () => {
+        const next = r.freeSpins[k - 1];
+        if (next === undefined || this.playing !== key) return;
+        this.board = k;
+        this.boardLanded = false;
+        this.hud(r);
+        this.reels.useStrips(this.freeStrips);
+        this.reels.land(
+          next,
+          () => {
+            this.boardLanded = true;
+            this.hud(r);
+            this.act.landed();
+          },
+          FREE_PACE,
+        );
+      },
+      k === 1 ? FREE_START_MS : FREE_PAUSE_MS,
+    );
+  }
+
+  /** 免費遊戲播放中常駐的進度：第幾轉、贏分倍數、累計贏分。 */
+  private hud(r: Round): void {
+    const p = progress(r, this.boardLanded ? this.board : this.board - 1);
+    const mult = this.t.freeGames?.multiplier ?? 1;
+    if (this.board === 0) {
+      const scatter = r.wins
+        .filter((w) => this.kind(w.symbol) === 'scatter')
+        .map((w) => this.describe(w));
+      this.text('.win .lb', `免費遊戲 ${String(p.of)} 轉`);
+      this.text('.why', [...scatter, `免費遊戲贏分 × ${String(mult)}`].join('，'));
+      this.text('.sr', `送 ${String(p.of)} 轉免費遊戲`);
+    } else {
+      this.text('.win .lb', `免費遊戲 第 ${String(this.board)}／${String(p.of)} 轉`);
+      this.text('.why', `贏分 × ${String(mult)}・免費遊戲累計 ${fmt(p.free)}`);
+    }
+    this.text('.win .num', fmt(p.total));
+  }
+
+  /** 結束或略過：不再排下一轉，轉輪直接停在最後的盤面。 */
+  private jump(r: Round): void {
+    clearTimeout(this.pause);
+    this.playing = '';
+    const last = r.freeSpins.length;
+    if (this.reels.rolling || this.board !== last) this.reels.show(board(r, last));
+    this.board = last;
+    this.boardLanded = true;
   }
 
   /** 這一局沒有成立：轉輪停回原來的盤面，不當成結果。 */
@@ -182,17 +276,19 @@ export class View {
     this.shown = this.state?.round ?? null;
   }
 
+  /** 整局的結果：總贏分和總押注比（§12.3）；有免費遊戲時盤面是最後一轉。 */
   private showResult(r: Round): void {
     this.shown = r;
     const won = r.totalWin >= r.totalBet;
+    const last = board(r, r.freeSpins.length);
     this.text('.win .lb', r.totalWin > 0 && !won ? '回收' : '贏分');
     this.text('.sr', r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`);
-    this.reels.light(r.wins, r.window);
+    this.reels.light(last.wins, last.window);
     this.main.classList.toggle('won', won);
     this.main.classList.toggle('big', r.totalWin >= r.totalBet * BIG_WIN);
-    if (won && !this.still.matches) this.countUp(r);
+    if (won && !this.still.matches && r.freeSpins.length === 0) this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
-    if (r.wins.length < 2) return;
+    if (r.wins.length < 2 || r.freeSpins.length > 0) return;
     let i = 0;
     this.cycle = window.setInterval(() => {
       const w = r.wins[i++ % r.wins.length];
@@ -216,19 +312,23 @@ export class View {
   private renderStatus(s: State): void {
     const why = blocked(s);
     const restart = this.canRestart(s);
-    this.spinButton.textContent = restart ? '重新開始' : '旋轉';
-    this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart));
+    const skip = canSkip(s);
+    this.spinButton.textContent = skip ? '略過播放' : restart ? '重新開始' : '旋轉';
+    this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart && !skip));
     this.main.classList.toggle('rolling', s.phase === 'waiting' || s.phase === 'landing');
+    this.main.classList.toggle('free', skip);
     const conn = must(this.root, '.conn');
     conn.textContent = s.online ? '連線正常' : s.phase === 'loading' ? '連線中' : '重新連線中';
     conn.dataset['ok'] = String(s.online);
-    const text = this.message(s, why, restart);
-    // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
-    const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
-    must(this.root, '.why').dataset['tone'] = alert ? 'alert' : '';
-    this.text('.why', text);
-    if (alert && this.announced !== text) this.text('.sr', text);
-    this.announced = alert ? text : '';
+    if (!skip) {
+      const text = this.message(s, why, restart);
+      // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
+      const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
+      must(this.root, '.why').dataset['tone'] = alert ? 'alert' : '';
+      this.text('.why', text);
+      if (alert && this.announced !== text) this.text('.sr', text);
+      this.announced = alert ? text : '';
+    }
   }
 
   private message(s: State, why: ReturnType<typeof blocked>, restart: boolean): string {
@@ -244,6 +344,10 @@ export class View {
     if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
     if (r === null) return '按旋轉開始';
+    if (r.freeSpins.length > 0) {
+      const p = progress(r, r.freeSpins.length);
+      return `免費遊戲 ${String(p.of)} 轉・累計 ${fmt(p.free)}`;
+    }
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
     if (r.wins.length === 1) return this.describe(first);
@@ -323,14 +427,22 @@ export class View {
     const name = symbolName(this.t, w.symbol);
     if (this.t.evaluation.kind === 'lines')
       return `第 ${w.line} 線・${name} ${w.count} 連・${fmt(w.amount)}`;
-    const kind = this.t.symbols.find((s) => s.id === w.symbol)?.kind;
-    return `${name} ${w.count} ${kind === 'scatter' ? '個' : '連'}・${fmt(w.amount)}`;
+    return `${name} ${w.count} ${this.kind(w.symbol) === 'scatter' ? '個' : '連'}・${fmt(w.amount)}`;
+  }
+
+  private kind(symbol: string): SymbolInfo['kind'] | undefined {
+    return this.t.symbols.find((s) => s.id === symbol)?.kind;
   }
 
   private text(sel: string, t: string): void {
     const e = must(this.root, sel);
     if (e.textContent !== t) e.textContent = t;
   }
+}
+
+/** 一局的第 i 個盤面：0 是基本局，k 是第 k 轉免費遊戲。 */
+function board(r: Round, i: number): Board {
+  return i === 0 ? r : (r.freeSpins[i - 1] ?? r);
 }
 
 function span(t: string): HTMLSpanElement {

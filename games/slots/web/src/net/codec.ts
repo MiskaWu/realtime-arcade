@@ -7,7 +7,7 @@ import {
   ServerMessageSchema,
 } from '../gen/slots/v1/game_pb';
 import type * as pb from '../gen/slots/v1/game_pb';
-import type { ClientMsg, RejectCode, Round, ServerMsg, TitleView } from '../shared/domain';
+import type { Board, ClientMsg, RejectCode, Round, ServerMsg, TitleView } from '../shared/domain';
 
 const PROTOCOL_VERSION = 1;
 
@@ -156,9 +156,6 @@ function pending(s: pb.SeedState | undefined): (ServerMsg & { type: 'welcome' })
 }
 
 function round(r: pb.Round, t: Title): Round {
-  if (r.window.length !== t.reels * t.rows || r.stops.length !== t.reels) {
-    throw new CodecError(`盤面 ${r.window.length} 格、停點 ${r.stops.length} 個`);
-  }
   return {
     roundId: r.roundId,
     lineBet: num(r.lineBet),
@@ -166,16 +163,30 @@ function round(r: pb.Round, t: Title): Round {
     commit: r.commit,
     clientSeed: r.clientSeed,
     nonce: num(r.nonce),
-    stops: r.stops,
-    window: r.window,
-    wins: r.wins.map((w) => ({
+    ...board(r, t),
+    totalWin: num(r.totalWin),
+    balanceBefore: num(r.balanceBefore),
+    balanceAfter: num(r.balanceAfter),
+    freeSpins: r.freeSpins.map((f, i) => {
+      if (f.index !== i + 1) throw new CodecError(`免費遊戲第 ${i + 1} 筆的轉次是 ${f.index}`);
+      return { index: f.index, ...board(f, t) };
+    }),
+  };
+}
+
+/** 基本局或免費遊戲一轉的盤面；格數、停點數要和款式相符。 */
+function board(b: pb.Round | pb.FreeSpin, t: Title): Board {
+  if (b.window.length !== t.reels * t.rows || b.stops.length !== t.reels) {
+    throw new CodecError(`盤面 ${b.window.length} 格、停點 ${b.stops.length} 個`);
+  }
+  return {
+    stops: b.stops,
+    window: b.window,
+    wins: b.wins.map((w) => ({
       line: w.line,
       symbol: w.symbol,
       count: w.count,
       amount: num(w.amount),
     })),
-    totalWin: num(r.totalWin),
-    balanceBefore: num(r.balanceBefore),
-    balanceAfter: num(r.balanceAfter),
   };
 }

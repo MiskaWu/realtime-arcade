@@ -7,7 +7,7 @@ export type Phase =
   | 'seeding' // 等伺服器啟用種子
   | 'idle' // 待機
   | 'waiting' // 下注已送出，轉輪在轉，還沒有結果
-  | 'landing' // 有結果，等轉輪停下
+  | 'landing' // 有結果，等轉輪停下；有免費遊戲時一路播到最後一轉（stopped）
   | 'halted'; // 停下來，玩家重新整理才會繼續
 
 /** seed 一定帶著 State.warning，說明是哪一種種子警示。 */
@@ -63,6 +63,11 @@ export interface State {
   readonly tries: number;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
+  /**
+   * 這一局已經停好幾個盤面：0 是基本局還在轉，1 是基本局停好（接著播第 1 轉免費遊戲），
+   * 1 + k 是第 k 轉停好；全部停好（1 + 轉數）才回待機（game-rules §12.4）。
+   */
+  readonly stopped: number;
   readonly notice: '' | 'unavailable' | 'failed' | 'conflict' | 'insufficient';
   readonly halt: HaltReason | null;
   /** 換種子紀錄（§2.1）；呼叫端在它改變時存進 localStorage，而且在送出這一步的訊息之前。 */
@@ -80,7 +85,10 @@ export type Event =
   | { readonly type: 'down' }
   | { readonly type: 'spin' }
   | { readonly type: 'bet'; readonly lineBet: number }
+  /** 畫面上的一個盤面停好了：基本局或免費遊戲的一轉。 */
   | { readonly type: 'landed' }
+  /** 略過免費遊戲的播放，直接顯示最後的盤面與總贏分；不送訊息給伺服器。 */
+  | { readonly type: 'skip' }
   /** 請求送出後太久沒有回應。 */
   | { readonly type: 'timeout' }
   | { readonly type: 'halt'; readonly reason: Exclude<HaltReason, 'seed'> };
@@ -109,6 +117,7 @@ export const INITIAL: State = {
   request: null,
   tries: 0,
   round: null,
+  stopped: 0,
   notice: '',
   halt: null,
   record: null,
@@ -190,12 +199,38 @@ const present = (s: State, round: Round): Next =>
     phase: 'landing',
     request: null,
     round,
+    stopped: 0,
     notice: '',
     seed:
       s.seed !== null && s.seed.commit === round.commit
         ? { ...s.seed, nextNonce: Math.max(s.seed.nextNonce, round.nonce + 1) }
         : s.seed,
   });
+
+/** 這一局全部呈現完（或略過）：加上贏分並確認。 */
+const finish = (s: State, round: Round): Next =>
+  to(
+    { ...s, phase: 'idle', balance: round.balanceAfter, stopped: 1 + round.freeSpins.length },
+    { type: 'send', msg: { type: 'ack', roundId: round.roundId } },
+  );
+
+/** 能不能略過播放：基本局停好之後、免費遊戲還在播（game-rules §12.4）。 */
+export function canSkip(s: State): boolean {
+  return (
+    s.phase === 'landing' && s.round !== null && s.round.freeSpins.length > 0 && s.stopped >= 1
+  );
+}
+
+/** 畫面上停著第 board 個盤面（0 是基本局，k 是第 k 轉）時的進度：第幾轉、共幾轉、免費遊戲累計、整局累計。 */
+export function progress(
+  r: Round,
+  board: number,
+): { spin: number; of: number; free: number; total: number } {
+  const sum = (b: { readonly wins: readonly { readonly amount: number }[] }): number =>
+    b.wins.reduce((a, w) => a + w.amount, 0);
+  const free = r.freeSpins.slice(0, board).reduce((a, f) => a + sum(f), 0);
+  return { spin: board, of: r.freeSpins.length, free, total: sum(r) + free };
+}
 
 /**
  * 重連或拒絕帶回的局：是手上請求的結果就先核對（mismatch，用 prev 的種子期），不符就停在種子警示；
@@ -279,10 +314,10 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
         : to(s);
     case 'landed':
       if (s.phase !== 'landing' || s.round === null) return to(s);
-      return to(
-        { ...s, phase: 'idle', balance: s.round.balanceAfter },
-        { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } },
-      );
+      if (s.stopped < s.round.freeSpins.length) return to({ ...s, stopped: s.stopped + 1 });
+      return finish(s, s.round);
+    case 'skip':
+      return canSkip(s) && s.round !== null ? finish(s, s.round) : to(s);
     case 'timeout':
       return timeout(s);
     case 'halt':

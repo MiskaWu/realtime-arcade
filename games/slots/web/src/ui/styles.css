@@ -605,3 +605,10 @@ p {
     animation: none !important;
   }
 }
+/* 免費遊戲播放中（game-rules §12.4）：贏分框亮起來，旋轉鍵換成略過播放。 */
+.free .win {
+  box-shadow: 0 0 calc(18 * var(--u)) var(--signglow);
+}
+.free .win .lb {
+  color: var(--sign);
+}
