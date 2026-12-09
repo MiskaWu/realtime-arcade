@@ -242,6 +242,21 @@ func TestRTPExhaustive(t *testing.T) {
 	}
 }
 
+// neon-orchard §9：第一款是低波動，三個條件在每個版本都要成立，以精確值比較。
+func TestNeonOrchardLowVolatility(t *testing.T) {
+	t.Parallel()
+	r := neon(t)
+	for _, v := range r.Versions {
+		maxWin, _ := v.Stats.Max()
+		if v.Stats.Variance().Cmp(big.NewRat(16, 1)) > 0 || v.Stats.HitRate().Cmp(big.NewRat(3, 10)) < 0 || maxWin > 500*v.Stats.Units {
+			t.Errorf("%s 不是低波動：變異數 %s、命中頻率 %s、最大贏分 %d 線注", v.ID, v.Stats.Variance().RatString(), v.Stats.HitRate().RatString(), maxWin)
+		}
+	}
+	if bytes.Contains(r.Markdown(), []byte("不符合")) {
+		t.Error("報告寫了低波動的條件不符合")
+	}
+}
+
 // 驗收條件 B3、neon-orchard §10：走真實的開獎路徑（承諾的金鑰、每局的亂數、拒絕取樣、判獎）一百萬局，
 // RTP 與命中頻率落在容許範圍。固定種子在報告裡；這裡另加一個隨機種子，失敗時印出來。
 func TestRTPConvergence(t *testing.T) {
