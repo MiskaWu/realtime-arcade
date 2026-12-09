@@ -413,7 +413,8 @@ docs/
   backend.md           Go 後端規範
   verification.md      驗證金字塔 L0–L6
   static-analysis.md   靜態檢查與豁免政策
-  lessons.md           錯誤 → 規則紀錄
+  lessons.md           錯誤 → 規則：流程與範本
+  lessons/             教訓條目，一條一檔（L-001.md…）
   ai-workflow.md       模型與思考等級分工
   build-log.md         開發紀錄：多條 AI 工作線怎麼規劃、怎麼做
 .claude/               settings、hooks、skills、agents
