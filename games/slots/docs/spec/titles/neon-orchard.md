@@ -419,5 +419,5 @@ strip=5,W B P L M C G 7 P L B C P L M G W C B P L P C L M B G P L C
 ## 13. 數學複核
 
 - 狀態：**待複核**（`math-reviewer`；模型與等級照 [docs/ai-workflow.md](../../../../../docs/ai-workflow.md) 「規則數學」那一列，由專案擁有者安排）。
-- 結論存 `games/slots/docs/math-review/neon-orchard-<日期>.md`，並記下被複核的三個版本雜湊（§11.1，[../engine.md](../engine.md) §3.6）。資料檔的版本雜湊與複核紀錄不一致時，conformance 失敗。
+- 結論存 `games/slots/docs/math-review/<YYYY-MM-DD>-neon-orchard-r<輪次>.md`，並記下被複核的三個版本雜湊（§11.1，[../engine.md](../engine.md) §3.6）。資料檔的版本雜湊與複核紀錄不一致時，conformance 失敗。
 - 複核對象是本檔與 §11.1 的雜湊所指的資料；複核之後若要改輪帶或賠付表，雜湊會變，要重新複核。

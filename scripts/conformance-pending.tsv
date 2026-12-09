@@ -8,4 +8,11 @@ memory-rush	settle-once	缺重複、亂序、重送下每局只結算一次的�
 memory-rush	math-review	沒有結論為通過的數學複核紀錄（Fable 5.2 複核；檢查已有：最新一份 docs/math-review/*.md 的結論是通過後 conformance 會要求刪這一列）	FA（排入 math-reviewer）	2026-12-10	docs/decisions/2026-12-08-G0-01.md
 memory-rush	math-report	第 3 條要求 CI 產生數學報告、未過不得合併；目前只有 L1 的 RTP 窮舉與收斂測試，沒有報告產物	F0（報告產生與 CI 接線）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 baccarat	spec-stage	規格階段：只有規章、企劃書與規格；第 14 條其餘各項都還沒有；規章測試欄 55 格待建，照 F0-01 寫成反引號的佔位記號（含憲法條文對應 6 格）；條文對應另有 3 列已指向存在的腳本或 make 目標	H	2026-12-10	docs/decisions/2026-12-08-G0-02.md
-slots	spec-stage	規格階段：只有規章、企劃書、路線圖與規格；第 14 條其餘各項都還沒有。規章測試欄 80 格中 79 格待建、40 格還沒有參照；「憲法條文對應」8 列各有自己的參照，多數指向待建的測試。期限是路線圖第 2 項（第一個帶程式碼的 PR）合入的推估，前提是數學複核在 12/9 前完成	C	2026-12-10	docs/decisions/2026-12-08-G0-02.md
+slots	placeholder	規章測試欄還有佔位（待建），格數以 conformance 印出的為準；含憲法第 1 條的惡意用戶端測試（L3）	C	2026-12-11	docs/decisions/2026-12-09-C-01.md
+slots	settle-once	結算與帳本還沒做：缺積分守恆、餘額非負，以及重複、亂序、重送下每局只結算一次的測試	C	2026-12-10	docs/decisions/2026-12-09-C-01.md
+slots	weak-network	還沒有連線與前端，沒有斷線與四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、C（門檻與測試）	2026-12-11	docs/decisions/2026-12-09-C-01.md
+slots	ui-check	還沒有前端，沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付；設計稿只有主畫面三個方向，缺各狀態的稿	F0（tools/uicheck）、UX（各狀態的稿）、C（接上）	2026-12-11	docs/decisions/2026-12-09-C-01.md
+slots	points-only-notice	還沒有對外頁面；純積分聲明與 L4 檢查跟著前端的 PR 做	C	2026-12-10	docs/decisions/2026-12-09-C-01.md
+slots	stats-interface	沒有統計介面（營運後台讀取用）；介面的 PR #75 還沒合併	D（介面）、C（端點）	2026-12-11	docs/decisions/2026-12-09-C-01.md
+slots	math-review	沒有結論為通過的數學複核紀錄：FQ-002 的數字全部相符，種子期的兩項必須修未解（#29、PR #56）	C（修正）、協調線（派 math-reviewer）	2026-12-11	docs/decisions/2026-12-09-C-01.md
+slots	math-report	RTP 與數學報告的測試只在 L3 跑，只改款式資料的 PR 不觸發 L3，還做不到第 3 條的「未過不得合併」；L1 跑得到就刪這一列	C（提出）、協調線（Makefile）	2026-12-10	docs/decisions/2026-12-09-C-01.md
