@@ -59,6 +59,14 @@ export function flaggedText(f: Settled, units: number): string {
   return `${head}${charged(f)}，餘額已照這個結果記帳`;
 }
 
+/**
+ * 這一頁還沒有局的結果可以顯示時的訊息列。這一期不是在這個瀏覽器啟用的（別的裝置，或伺服器另開了一期），
+ * 玩家種子無從核對，要讓玩家看得到（game-rules §2.3 第 3 點第 3 項）。第一版沒有種子資訊面板，標示放在這裡（§2.4）。
+ */
+export function startText(s: State): string {
+  return s.foreign ? '這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子' : '按旋轉開始';
+}
+
 /** 積分用完時的訊息列；有上次暫停的局就一起說，不讓它被蓋掉。 */
 export function restartText(s: State): string {
   const out = '積分用完了，可以領新的 5,000';

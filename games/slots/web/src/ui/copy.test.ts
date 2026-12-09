@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, SeedRecord } from '../shared/domain';
-import { INITIAL } from '../state/game';
+import { INITIAL, step } from '../state/game';
 import type { Settled, State, Warning } from '../state/game';
-import { flaggedText, restartText, stopDialog } from './copy';
+import { flaggedText, restartText, startText, stopDialog } from './copy';
 
 const REC: SeedRecord = {
   commit: 'c1',
@@ -126,5 +126,57 @@ describe('上次暫停的局的提示', () => {
     expect(restartText({ ...INITIAL, betUnits: 10, flagged: LINE_BET })).toBe(
       `${flaggedText(LINE_BET, 10)}。積分用完了，可以領新的 5,000`,
     );
+  });
+});
+
+// 資安審查（#98）：伺服器另開一期、自己挑了玩家種子時，前端照樣收下，畫面卻沒有任何標示。
+describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 點第 3 項、§2.4）', () => {
+  const fresh = { roundId: () => 'r1', clientSeed: () => 'seed-1' };
+  const welcome = (
+    active: ActiveSeed | null,
+    pending: { commit: string; version: string } | null,
+  ) =>
+    ({
+      type: 'welcome',
+      balance: 5000,
+      lineBets: [1, 2, 5, 10],
+      betUnits: 10,
+      rtp: '24/25',
+      version: 'v1',
+      active,
+      pending,
+      unacked: null,
+    }) as const;
+  const enter = (
+    s: State,
+    active: ActiveSeed | null,
+    pending: { commit: string; version: string } | null,
+  ) => step(s, welcome(active, pending), fresh).state;
+
+  test('審查者的探針：送出玩家種子後斷線，重連帶回伺服器自己挑的一期，訊息列寫出無法核對', () => {
+    const sent = enter(INITIAL, null, { commit: 'p1', version: 'v1' }); // 第一次進場，送出 seed-1
+    const back = { ...INITIAL, record: sent.record }; // 斷線、重新整理
+    const s = enter(
+      back,
+      { commit: 'p2', clientSeed: 'server-picked', version: 'v1', nextNonce: 0 },
+      { commit: 'p3', version: 'v1' },
+    );
+    expect(s).toMatchObject({ phase: 'idle', foreign: true });
+    expect(startText(s)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
+  });
+
+  test('這個瀏覽器沒有紀錄（別的裝置啟用的）也標示；是這個瀏覽器啟用的照常寫「按旋轉開始」', () => {
+    const other = enter(INITIAL, { ...SERVER, nextNonce: 0 }, null);
+    expect(startText(other)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
+    const mine = step(
+      enter(INITIAL, null, { commit: 'p1', version: 'v1' }),
+      {
+        type: 'seedActivated',
+        active: { commit: 'p1', clientSeed: 'seed-1', version: 'v1', nextNonce: 0 },
+      },
+      fresh,
+    ).state;
+    expect(mine).toMatchObject({ phase: 'idle', foreign: false });
+    expect(startText(mine)).toBe('按旋轉開始');
   });
 });

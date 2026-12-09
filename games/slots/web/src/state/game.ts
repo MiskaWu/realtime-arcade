@@ -293,7 +293,6 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分。
   if (s.seed !== null && m.active === null) return halt(s, 'reset');
-  if ((m.active ?? m.pending)?.version !== m.version) return halt(s, 'outdated');
   const base: State = {
     ...s,
     online: true,
@@ -303,8 +302,12 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     betUnits: m.betUnits,
     rtp: m.rtp,
   };
+  // 種子期的問題排在版本之前：玩家種子被換、種子期不見了要照實報，不被同時發生的版本切換蓋成「遊戲更新了」。
   const seeded = epoch(s, base, m, fresh);
   if ('stop' in seeded) return seeded.stop;
+  // 要接著用的種子期（啟用或下注），版本組合必須是生效版本：第一版不做版本切換，一律停下（§2.4）。
+  if ((m.active ?? m.pending)?.version !== m.version) return halt(s, 'outdated');
+  if ('send' in seeded) return seeded.send;
   const next = seeded.go;
   if (s.phase === 'landing' && s.round !== null) return to(next);
   if (m.unacked !== null) {
@@ -315,15 +318,15 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
 }
 
 /**
- * Welcome 程序第 1 步（§2.2）：決定種子期。stop 是到此為止（警示、停下、或送出 ActivateSeed），
- * go 是種子期確定了、接著處理未確認的局。
+ * Welcome 程序第 1 步（§2.2）：決定種子期。stop 是種子期有問題、到此為止（警示或停下），排在版本檢查之前；
+ * send 是要送出 ActivateSeed，go 是種子期確定了、接著處理未確認的局，這兩種都先過版本檢查。
  */
 function epoch(
   s: State,
   next: State,
   m: Welcome,
   fresh: Fresh,
-): { readonly stop: Next } | { readonly go: State } {
+): { readonly stop: Next } | { readonly send: Next } | { readonly go: State } {
   const rec = s.record;
   const a = m.active;
   if (rec !== null && !rec.done) {
@@ -336,7 +339,7 @@ function epoch(
     }
     // 還沒生效：重送同一個請求（冪等，不經 §2.3 第 2 點的關卡），玩家種子不換。
     if (m.pending?.commit === rec.commit) {
-      return { stop: request({ ...next, seed: a }, 'seeding', activate(rec)) };
+      return { send: request({ ...next, seed: a }, 'seeding', activate(rec)) };
     }
     if (a !== null && a.commit !== rec.before) return { go: { ...closed, seed: a, foreign: true } };
     if (a === null && rec.before !== null)
@@ -359,7 +362,7 @@ function epoch(
       before: null,
       done: false,
     };
-    return { stop: request({ ...next, seed: null, record }, 'seeding', activate(record)) };
+    return { send: request({ ...next, seed: null, record }, 'seeding', activate(record)) };
   }
   // 1.3 核對已啟用的種子期（§2.3 第 3 點）。
   if (rec !== null && a.commit === rec.commit && !matches(a, rec)) {
