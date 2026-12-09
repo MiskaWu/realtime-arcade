@@ -54,12 +54,27 @@ const SILENT_MS = 15_000;
 const TOKEN_MARGIN_SEC = 60;
 const OPEN = 1;
 
-const CLOSE = {
-  unauthenticated: 4001,
-  unsupportedVersion: 4004,
-  tableFull: 4005,
-  replaced: 4009,
-} as const;
+/**
+ * 收到關線碼之後要做什麼（protocol.md §6.2 的「用戶端」欄）：
+ * retry 保留憑證照退避重連；full 同 retry 並說明牌桌滿了；renew 清掉憑證換新訪客；
+ * outdated 不重連、提示重新整理；replaced 不重連、等玩家按繼續。
+ */
+export type CloseAction = 'retry' | 'full' | 'renew' | 'outdated' | 'replaced';
+
+/** 只列不是 retry 的關線碼；表外的（含瀏覽器自己產生的 1006、握手逾時 4002）一律 retry，保留憑證。 */
+const CLOSE_ACTION: Readonly<Partial<Record<number, CloseAction>>> = {
+  4001: 'renew',
+  4004: 'outdated',
+  4005: 'full',
+  4009: 'replaced',
+};
+
+export function closeAction(code: number): CloseAction {
+  return CLOSE_ACTION[code] ?? 'retry';
+}
+
+/** 表裡列出的關線碼，給測試比對 protocol.md。 */
+export const CLOSE_CODES: readonly number[] = Object.keys(CLOSE_ACTION).map(Number);
 
 export class Session {
   private ws: SocketLike | null = null;
@@ -149,8 +164,8 @@ export class Session {
 
   private onClosed(code: number): void {
     this.reset();
-    switch (code) {
-      case CLOSE.unauthenticated:
+    switch (closeAction(code)) {
+      case 'renew':
         // token 過期或伺服器重開：換一個新的訪客。馬上試一次，再失敗就照退避。
         this.o.store.clear();
         if (this.attempt === 0) {
@@ -161,16 +176,16 @@ export class Session {
         }
         this.retry('');
         return;
-      case CLOSE.replaced:
+      case 'replaced':
         this.o.onStatus('replaced', '');
         return;
-      case CLOSE.unsupportedVersion:
+      case 'outdated':
         this.o.onStatus('outdated', '');
         return;
-      case CLOSE.tableFull:
+      case 'full':
         this.retry('牌桌滿了，等有空位');
         return;
-      default:
+      case 'retry':
         this.retry('');
     }
   }

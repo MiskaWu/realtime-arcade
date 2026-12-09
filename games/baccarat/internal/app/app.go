@@ -139,8 +139,8 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	return err
 }
 
-// Shutdown 讓 /readyz 失敗、打完這一局（table.md §10）、再關掉所有連線；ctx 到期就不等了。
-// 公開埠在這段期間保持開著，讓斷線的玩家能重連看到結果。
+// Shutdown 讓 /readyz 失敗、打完這一局（table.md §10）、關掉所有連線，並等每條連線送完已排入的訊息；ctx 到期就不等了。
+// 公開埠在這段期間保持開著，讓斷線的玩家能重連看到結果。返回之後程序就會結束（protocol.md §3 第 8 步）。
 func (a *App) Shutdown(ctx context.Context) error {
 	a.api.Drain()
 	a.table.Drain()
@@ -153,6 +153,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	a.stopTable()
 	<-a.table.Done()
+	// 牌桌停了，各連線還在送最後一局的結果與關線；不等就返回，程序結束時那些結果跟著消失（lessons L-804）。
+	select {
+	case <-a.table.Idle():
+	case <-ctx.Done():
+		err = errors.Join(err, fmt.Errorf("連線沒在期限內送完: %w", ctx.Err()))
+	}
 	return errors.Join(err, <-a.tableErr)
 }
 

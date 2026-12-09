@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ClientMessageSchema, ServerMessageSchema } from '../gen/baccarat/v1/realtime_pb';
 import type { GuestLogin } from './api';
 import { resolveWsUrl } from './api';
+import protocolDoc from '../../../docs/spec/protocol.md?raw';
 import type { SessionStatus, SocketLike } from './session';
-import { Session } from './session';
+import { CLOSE_CODES, Session, closeAction } from './session';
 
 class FakeSocket implements SocketLike {
   binaryType: BinaryType = 'blob';
@@ -127,6 +128,32 @@ beforeEach(() => {
   statuses = [];
 });
 
+describe('關線碼的動作和 protocol.md §6.2 一致（lessons L-802）', () => {
+  const start = protocolDoc.indexOf('### 6.2 關線碼');
+  const table = protocolDoc.slice(start, protocolDoc.indexOf('\n## ', start));
+  const rows = [...table.matchAll(/^\| (\d{4}) \|[^|\n]*\|[^|\n]*\|[^|\n]*\| `(\w+)` \|$/gm)].map(
+    (m) => ({ code: Number(m[1]), action: m[2] }),
+  );
+
+  it('讀得到整張表', () => {
+    expect(start).toBeGreaterThan(0);
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('每一列的關線碼，用戶端都照「用戶端」欄的動作做', () => {
+    for (const r of rows) expect([r.code, closeAction(r.code)]).toEqual([r.code, r.action]);
+  });
+
+  it('用戶端另外列的關線碼都在表裡', () => {
+    const documented = new Set(rows.map((r) => r.code));
+    expect(CLOSE_CODES.filter((c) => !documented.has(c))).toEqual([]);
+  });
+
+  it('表外的關線碼（瀏覽器的 1006、之後新增的）保留憑證照退避重連', () => {
+    for (const code of [1006, 4007, 4999]) expect(closeAction(code)).toBe('retry');
+  });
+});
+
 it('網址對服務根解析：留在前綴裡，換成 wss', () => {
   expect(resolveWsUrl('v1/ws', 'https://host.example/baccarat/')).toBe(
     'wss://host.example/baccarat/v1/ws',
@@ -216,6 +243,21 @@ describe('斷線', () => {
     expect(sockets).toHaveLength(2);
     await advance(1_000);
     expect(sockets).toHaveLength(3);
+  });
+
+  it('4002（握手逾時）：保留憑證照退避重連，仍是同一位玩家', async () => {
+    saved = { accessToken: 'mine', expiresAt: UNIX + 600, wsUrl: 'v1/ws' };
+    make().start();
+    last().opened();
+    last().drop(4002);
+    await flush();
+    expect(saved).not.toBeNull();
+    expect(sockets).toHaveLength(1);
+    await advance(500);
+    expect(sockets).toHaveLength(2);
+    last().opened();
+    expect(last().tokens).toEqual(['mine']);
+    expect(logins).toBe(0);
   });
 
   it('4009：不重連，等玩家按繼續', async () => {

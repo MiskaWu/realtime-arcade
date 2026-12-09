@@ -447,6 +447,56 @@ func TestResultWhileOffline(t *testing.T) {
 	}
 }
 
+// 離線時結算的那局，回來的第一份快照一定附上，不論牌桌當下在哪個階段（protocol.md §5.2、table §9）；附過一次就不再附。
+// 下一局的結果展示中重連時，原本被「本局自己的結果」（他本局沒注，是空的）蓋掉，那局的結果就永遠看不到（#79，lessons L-803）。
+func TestMissedResultInEveryPhase(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		phase pb.TablePhase
+		to    func(r *rig)
+	}{
+		{"下一局收注中", pb.TablePhase_TABLE_PHASE_OPEN, func(r *rig) { r.step(ResultHold) }},
+		{"下一局發牌中", pb.TablePhase_TABLE_PHASE_DEALING, func(r *rig) {
+			r.step(ResultHold)
+			r.mustBet(bob, pb.Area_AREA_BANKER, 60)
+			r.step(BetWindow)
+		}},
+		{"下一局結果展示中", pb.TablePhase_TABLE_PHASE_RESULT, func(r *rig) {
+			r.step(ResultHold)
+			r.mustBet(bob, pb.Area_AREA_BANKER, 60)
+			r.toResult()
+		}},
+		{"停桌中", pb.TablePhase_TABLE_PHASE_PAUSED, func(r *rig) {
+			r.leave(bob)
+			r.step(ResultHold)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.join(alice)
+			r.join(bob)
+			r.mustBet(alice, pb.Area_AREA_PLAYER, 100)
+			missed := r.c.roundID
+			r.leave(alice)
+			r.toResult()
+			tc.to(r)
+			if r.c.phase != tc.phase {
+				t.Fatalf("測試的前提沒成立：牌桌在 %v，應在 %v", r.c.phase, tc.phase)
+			}
+			s := r.join(alice)
+			if got := s.GetLastResult(); got.GetRoundId() != missed || len(got.GetReturns()) != 1 || got.GetBalance() != s.GetBalance() {
+				t.Fatalf("離線時結算的那局（%s），回來的快照沒有附上：%v", missed, got)
+			}
+			r.leave(alice)
+			if s = r.join(alice); s.GetLastResult() != nil {
+				t.Fatalf("看過的結果又附了一次：%v", s.GetLastResult())
+			}
+		})
+	}
+}
+
 func TestTablePausesWithoutPlayers(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
