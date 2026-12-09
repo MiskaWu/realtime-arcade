@@ -177,6 +177,8 @@ leak_case "正式環境的部署包只有 GM 權杖的變數名" "$tmp/prod/arca
 leak_case "百家樂沒放時 GM 拿了權杖與網址" "$tmp/gmsolo/$project" "$project" "$project-x-gm@.container" \
   $'Secret='"$project"$'_gm_token,type=env,target=MR_GM_TOKEN\nEnvironment=MR_GM_BACCARAT_URL=http://'"$project"'-baccarat-gm:9091'
 leak_case "百家樂沒放時 GM 拿了網段" "$tmp/gmsolo/$project" "$project" "$project-x-gm@.container" 'Environment=MR_GM_PEER_NET=10.250.1.0/24'
+leak_case "正式環境的部署包一行兩個秘密" "$tmp/prod/arcade" arcade "arcade-x-slots@.container" \
+  'Secret=arcade_jwt_secret,type=env,target=MR_X arcade_gm_token,type=env,target=MR_GM_TOKEN'
 
 # 服務清單由呼叫端給（deploy/ci/services.sh）；寫錯就不產生
 bad_games() { # bad_games <名稱> <訊息要含> <遊戲…>
@@ -319,7 +321,7 @@ gm_cases=(
   "共用別的網路命名空間|printf 'Network=ns:/proc/1/ns/net\n' >>$d_bac|Network=ns:/proc/1/ns/net"
   "加入部署包以外的網路|printf 'Network=other-db.network\n' >>$d_bac|other-db.network"
   "管理路徑沒擋 internal|sed -i.bak 's/internal)(/xinternalx)(/' site.caddy|/gm/internal"
-  "網址帶使用者資訊|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091@evil.example/#' $d_gm|共用的名稱"
+  "網址帶使用者資訊|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091@evil/#' $d_gm|共用的名稱"
   "網址帶路徑|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091/x#' $d_gm|共用的名稱"
   "私有網路上只有 GM 自己|rm $d_bac|只有 gm 自己"
   "掛主機路徑|printf 'Volume=/var/lib/containers/storage/secrets:/s:ro\n' >>$d_bac|Volume="
@@ -329,13 +331,39 @@ gm_cases=(
   "加了 ExecStartPre|printf '[Service]\nExecStartPre=/usr/bin/true\n' >>$d_bac|ExecStartPre="
   "加了 AddHost|printf 'AddHost=$project-baccarat-gm:10.250.1.9\n' >>$d_gm|AddHost="
   "不認得的段|printf '[X-Evil]\nFoo=bar\n' >>$d_bac|X-Evil"
-  "私有網路上的名稱用大寫掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=${project^^}-BACCARAT-GM#' quadlet/$project-x-slots@.container|只能在"
-  "私有網路上的名稱加尾端的點掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm.#' quadlet/$project-x-slots@.container|只能在"
+  "私有網路上的名稱用大寫掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=${project^^}-BACCARAT-GM#' quadlet/$project-x-slots@.container|別名只收"
+  "私有網路上的名稱加尾端的點掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm.#' quadlet/$project-x-slots@.container|別名只收"
   "私有網路上位子的名稱掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm-a#' quadlet/$project-x-slots@.container|只能在"
   "網路檔借用別的網路名稱|sed -i.bak 's/^NetworkName=.*/NetworkName=arcade-gm-net/' quadlet/$project-gm-net.network|NetworkName="
   "資料卷檔借用別的卷名稱|sed -i.bak 's/^VolumeName=.*/VolumeName=arcade-db/' quadlet/$project-db.volume|VolumeName="
   "多了 .kube 單元|printf '[Kube]\nYaml=/x.yaml\n' >quadlet/$project-evil.kube|.kube"
-  "段外的設定|printf 'Foo=bar\n[Container]\n' >quadlet/$project-x-gm@.container.d/$project-a.conf|[-]"
+  "段外的設定|printf 'Foo=bar\n[Container]\n' >quadlet/$project-x-gm@.container.d/$project-a.conf|段外的設定"
+  "Secret= 一行兩個秘密（quadlet 照空白拆開）|printf '[Container]\nSecret=${project}_jwt_secret,type=env,target=MR_X ${project}_gm_token,type=env,target=MR_GM_TOKEN\n' >>quadlet/$project-x-slots@.container|一行一個秘密"
+  "以「-」結尾的單元檔名（截名）|cp quadlet/$project-migrate.container quadlet/$project-.container|截名"
+  "以「-」結尾的 drop-in 資料夾名（截名）|cp quadlet/$project-migrate.container quadlet/$project-.container && mkdir quadlet/$project-.container.d && printf '[Container]\nEnvironment=X=1\n' >quadlet/$project-.container.d/z.conf|container.d：.*截名"
+  "私有網路上放了沒被呼叫的遊戲|printf '[Container]\nNetwork=$project-gm-net.network\nSecret=${project}_gm_token,type=env,target=MR_GM_TOKEN\nEnvironment=MR_GM_PEER_NET=10.250.1.0/24\n' >>quadlet/$project-x-slots@.container|只放"
+  "別名用別的展開符號|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-%j-gm#' quadlet/$project-x-slots@.container|別名只收"
+  "CRLF 換行|perl -pi -e 's/\n/\r\n/' quadlet/$project-x-slots@.container|CRLF"
+  "容器名稱用私有網路上的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=$project-baccarat-gm#' quadlet/$project-x-slots@.container|只能在"
+  "容器名稱不以專案開頭|sed -i.bak 's#^ContainerName=.*#ContainerName=other-slots-%i#' quadlet/$project-x-slots@.container|ContainerName="
+  "edge 網路的選項帶 ip|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,ip=172.30.0.2#' quadlet/$project-x-slots@.container|只收 alias"
+  "私有網路兩個 Subnet|printf 'Subnet=10.250.2.0/24\n' >>quadlet/$project-gm-net.network|只能有一個"
+  "Requires 拉主機上的單元|sed -i.bak 's#^Requires=.*#Requires=sshd.service#' quadlet/$project-migrate.container|Requires="
+  # 只收範本產生的寫法（D-2026-12-10-B-01）：每個鍵的值有固定格式、一行一個值、只收範本用到的選項，檔名照固定格式
+  "環境變數的值帶 % 展開（systemd 會換成別的字）|printf 'Environment=MR_X=%%h\n' >>$d_bac|不是範本產生的寫法"
+  "同一個環境變數設兩次|printf 'Environment=MR_ADMIN_ADDR=127.0.0.1:9090\n' >>$d_bac|只能設一次"
+  "只能一個的鍵在 drop-in 再寫一次|printf 'Image=registry.example.com/other:1\n' >>$d_bac|只能有一個"
+  "秘密帶範本沒用到的選項|sed -i.bak 's/,type=env,target=MR_JWT_SECRET/,type=mount,target=x/' quadlet/$project-x-slots@.container|不是範本產生的寫法"
+  "唯讀根目錄關掉|sed -i.bak 's/^ReadOnly=true/ReadOnly=false/' quadlet/$project-x-slots@.container|ReadOnly=false"
+  "只丟部分權限|sed -i.bak 's/^DropCapability=ALL/DropCapability=NET_RAW/' quadlet/$project-x-slots@.container|DropCapability=NET_RAW"
+  "重啟策略換成範本沒用的|sed -i.bak 's/^Restart=on-failure/Restart=always/' quadlet/$project-x-slots@.container|Restart=always"
+  "開機時掛到別的 target|sed -i.bak 's/^WantedBy=default.target/WantedBy=multi-user.target/' quadlet/$project-x-slots@.container|WantedBy=multi-user.target"
+  "Requires 一行兩個單元|sed -i.bak 's#^Requires=.*#Requires=$project-db.service $project-db.service#' quadlet/$project-migrate.container|不是範本產生的寫法"
+  "掛卷帶選項|sed -i.bak 's#^Volume=.*#&:U#' quadlet/$project-db.container|不是範本產生的寫法"
+  "Exec 帶引號|sed -i.bak 's#^Exec=.*#Exec=-dir \"/app/memory-rush/migrations\" up#' quadlet/$project-migrate.container|不是範本產生的寫法"
+  "說明帶 % 展開|sed -i.bak 's/^Description=.*/Description=x %h/' quadlet/$project-migrate.container|不是範本產生的寫法"
+  "單元檔名有底線|sed 's/^VolumeName=.*/VolumeName=$project-db_x/' quadlet/$project-db.volume >quadlet/$project-db_x.volume|單元檔名要照固定格式"
+  "drop-in 檔名不照格式|mv $d_bac quadlet/$project-x-baccarat@.container.d/zz.conf|drop-in 資料夾裡只放"
 )
 
 for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}"; do

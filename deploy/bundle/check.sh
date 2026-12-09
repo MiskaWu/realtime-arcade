@@ -14,14 +14,18 @@
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 不用 NetworkAlias= 和 Network=…:alias= 並用（podman 會丟掉後者）；管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1
-#   - 鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續；Environment= 一行一個 KEY=VALUE（不加引號、不含空白）；
-#     單元只有 .container、.network、.volume，每一段只收白名單裡的鍵（範本實際用到的；PodmanArgs=、ExecStartPre=、AddHost= 這類都不收）；
-#     Network= 只能是 edge.network 或這個部署包裡的網路（不用 host、container:、ns:）；Volume= 只掛這個部署包裡的具名卷；
-#     NetworkName=、VolumeName= 等於檔名（不借別人的網路與卷）
-#   - 平台服務的私有網路 <專案>-<服務>-net.network（deploy/README.md「平台服務」）：加入它的單元恰好是拿權杖 <專案>_<服務>_token 的單元；
+#   - 契約：單元只收範本（build.sh 從 templates/、services/、peer/ 產生）會產生的寫法，其他一律擋（D-2026-12-10-B-01）：
+#     單元只有 .container、.network、.volume；每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，
+#     只能出現一次的鍵（單元與它的 drop-in 合起來）只寫一次；單元檔、drop-in 資料夾與 drop-in 檔的名稱照固定格式，每個 drop-in 資料夾恰好對應一個單元檔；
+#     名稱（別名、容器、網路、卷、秘密）只收固定字元。格式表是下面的 val_re；要用新的寫法就加在那裡，PR 說明為什麼安全。
+#     另外核對指到的東西在這個部署包裡：Network= 只能是 edge.network 或部署包裡的網路，Volume= 只掛部署包裡的具名卷，Requires=、After= 只拉部署包裡的單元，
+#     NetworkName=、VolumeName= 等於檔名。鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續、不用 CRLF
+#   - 範圍：這支檢查防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台（#114 P-26）
+#   - 平台服務的私有網路 <專案>-<服務>-net.network（deploy/README.md「平台服務」）：加入它的單元恰好是拿權杖 <專案>_<服務>_token 的單元，
+#     而且只有服務自己和它呼叫的遊戲（deploy/services.json 的 calls）；
 #     內部端點（MR_<X>_ADDR，MR_ADDR 與 MR_ADMIN_ADDR 以外）只綁自己位子在私有網路上的名稱（含 %i），不綁 0.0.0.0、共用的名稱或 edge 上的名稱
 #     私有網路是固定網段 Subnet=（10.250.0.0/16 裡，等於 deploy/services.json 的 peer_subnets），這個環境要在服務的 envs 裡（不靠 build.sh，照宣告自己擋）；
-#     加入的單元都拿 MR_<服務>_PEER_NET=<網段>；網路上除了呼叫方還要有它呼叫的遊戲；
+#     加入的單元都拿 MR_<服務>_PEER_NET=<網段>；網路上除了服務自己還要有它呼叫的遊戲；
 #     呼叫方的網址（MR_<服務>_<遊戲>_URL）整串是 http://<私有網路上兩個位子共用的名稱>:<埠>；
 #     私有網路上的別名不出現在任何別的網路上（查名稱會把每條網路的結果合在一起；比對時不分大小寫、不計尾端的點、%i 展開成 a、b）
 #   - 沒有私有網路的部署包（正式環境、呼叫的遊戲沒放）：任何單元都不帶平台服務的權杖、網址、網段與內部端點（服務清單照 deploy/services.json）
@@ -59,22 +63,73 @@ vals() {
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", k); sub(/^[[:space:]]+/, "", v); if (k == key) print v }
   ' "${files[@]}"
 }
-# 每種單元每一段收的鍵（白名單）：只收範本實際用到的。名單外的鍵多半能繞過這支檢查：任意的 podman 參數（PodmanArgs=、GlobalArgs=）、
-# 容器起來前在主機上跑指令（ExecStartPre=）、改寫名稱解析（AddHost=）、掛主機路徑、加入別人的 pod。要用新的鍵就加在這裡，PR 說明為什麼安全。
-declare -A unit_keys=(
-  [container:Unit]="Description After Requires"
-  [container:Container]="ContainerName DropCapability Entrypoint Environment Exec HealthCmd HealthInterval HealthRetries HealthStartPeriod HealthTimeout Image Network NetworkAlias NoNewPrivileges Notify ReadOnly Secret ShmSize StopTimeout Volume"
-  [container:Service]="CPUQuota MemoryMax RemainAfterExit Restart TimeoutStartSec TimeoutStopSec Type"
-  [container:Install]="WantedBy"
-  [network:Network]="Internal NetworkName Subnet"
-  [volume:Volume]="VolumeName"
+# 契約：單元只收範本（deploy/bundle/templates、services、peer）產生的寫法（D-2026-12-10-B-01）。這支檢查自己讀單元檔，讀法和 quadlet、systemd
+# 不一定一樣；只收範本的寫法，兩邊就不會讀出不同的東西。所以每一段只收範本用到的鍵、每個鍵的值有固定格式（一行一個值，有選項的只收範本用到的選項）、
+# 只能出現一次的鍵只寫一次。要用新的鍵或新的寫法，就加在這張表，PR 說明為什麼安全。
+# 名單外的鍵多半能繞過這支檢查：任意的 podman 參數（PodmanArgs=、GlobalArgs=）、容器起來前在主機上跑指令（ExecStartPre=）、改寫名稱解析（AddHost=）、
+# 掛主機路徑、加入別人的 pod。
+P=$project
+name_re="$P-[a-z0-9]+(-[a-z0-9]+)*(-%i)?" # 別名與容器名稱：專案開頭、小寫英數與連字號，展開符號只收結尾的 -%i
+tok_re='[A-Za-z0-9_./-]+'                 # 指令的一個參數：不加引號、不含 %、$、反斜線
+declare -A unit_secs=([container]="Unit Container Service Install" [network]="Network" [volume]="Volume")
+declare -A val_re=(
+  [container:Unit:Description]='^[^%\\]*(%i[^%\\]*)*$'
+  [container:Unit:Requires]="^$P-[a-z0-9]+(-[a-z0-9]+)*\.service$"
+  [container:Unit:After]="^$P-[a-z0-9]+(-[a-z0-9]+)*\.service$"
+  [container:Container:ContainerName]="^$name_re$"
+  [container:Container:DropCapability]='^ALL$'
+  [container:Container:Entrypoint]='^/app/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*$'
+  [container:Container:Environment]="^[A-Z][A-Z0-9_]*=([^[:space:]\"'\\\\%\$]|%i)*\$"
+  [container:Container:Exec]="^$tok_re( $tok_re)*$"
+  [container:Container:HealthCmd]="^$tok_re( $tok_re)*$"
+  [container:Container:HealthInterval]='^[0-9]+s$'
+  [container:Container:HealthRetries]='^[0-9]+$'
+  [container:Container:HealthStartPeriod]='^[0-9]+s$'
+  [container:Container:HealthTimeout]='^[0-9]+s$'
+  [container:Container:Image]='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]*)?(@sha256:[0-9a-f]{64})?$'
+  [container:Container:Network]="^[a-z0-9]+(-[a-z0-9]+)*\.network(:alias=$name_re(,alias=$name_re)*)?$"
+  [container:Container:NetworkAlias]="^$name_re$"
+  [container:Container:NoNewPrivileges]='^true$'
+  [container:Container:Notify]='^healthy$'
+  [container:Container:ReadOnly]='^true$'
+  [container:Container:Secret]="^${P}_[A-Za-z0-9_]+,type=env,target=[A-Z][A-Z0-9_]*$"
+  [container:Container:ShmSize]='^[0-9]+[kmg]$'
+  [container:Container:StopTimeout]='^[0-9]+$'
+  [container:Container:Volume]="^$P-[a-z0-9]+(-[a-z0-9]+)*\.volume:/[a-z0-9_]+(/[a-z0-9_]+)*$"
+  [container:Service:CPUQuota]='^[0-9]+%$'
+  [container:Service:MemoryMax]='^[0-9]+[KMG]$'
+  [container:Service:RemainAfterExit]='^yes$'
+  [container:Service:Restart]='^on-failure$'
+  [container:Service:TimeoutStartSec]='^[0-9]+$'
+  [container:Service:TimeoutStopSec]='^[0-9]+$'
+  [container:Service:Type]='^oneshot$'
+  [container:Install:WantedBy]='^default\.target$'
+  [network:Network:Internal]='^true$'
+  [network:Network:NetworkName]="^$P(-[a-z0-9]+)*$"
+  [network:Network:Subnet]="$peer_subnet_re"
+  [volume:Volume:VolumeName]="^$P(-[a-z0-9]+)*$"
 )
-# lines <檔>：每一行設定印成「<段>\t<鍵>」（註解與空行略過；段外的行段名是 -；沒有 = 的行整行當鍵）
+multi_keys=" Environment Network Secret " # 可以寫好幾行的鍵（清單，podman 累加）；其他鍵在單元與它的 drop-in 合起來只能出現一次
+unit_file_re="^$P(-[a-z0-9]+)*@?\.(container|network|volume)\$" # 單元檔名的固定格式（不會以 - 結尾）
+conf_re="^$P(-[a-z0-9]+)+\.conf\$"                                 # drop-in 檔名的固定格式
+# 值不合格式時的說明（沒列的用通用的那句）
+declare -A val_hint=(
+  [Secret]="一行一個秘密，整串是 ${P}_<名稱>,type=env,target=<變數>（quadlet 照空白把一行拆成好幾個秘密）；平台建的 podman secret 叫 ${P}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$P/<名稱>）"
+  [Environment]="一行一個 KEY=VALUE：鍵是大寫英數與底線，值不加引號、不含空白、反斜線與 \$，% 只收 %i（systemd 會拆成好幾個變數、拿掉引號、展開 %，檢查就看錯）"
+  [Network]="只收 <網路>.network，選項只收 alias=（ip=、mac= 這類能搶別人的固定位址），別名只收 $P-<小寫英數與連字號>[-%i]"
+  [NetworkAlias]="別名只收 $P-<小寫英數與連字號>[-%i]（大寫、尾端的點、%i 以外的展開符號，查名稱時會變成別的名稱）"
+  [ContainerName]="只收 $P-<小寫英數與連字號>[-%i]（取到別的專案或服務的名稱，quadlet 會把那個容器換掉）"
+  [Volume]="只掛這個部署包裡的具名卷（$P-<名稱>.volume:<容器內路徑>），不掛主機路徑或別人的卷、不帶選項"
+  [Requires]="只收這個部署包裡的單元（$P-<名稱>.service），一行一個，不拉主機上別的單元"
+  [After]="只收這個部署包裡的單元（$P-<名稱>.service），一行一個，不拉主機上別的單元"
+)
+# lines <檔>：每一行設定印成「<段>\t<鍵>\t<值>」（註解與空行略過；段外的行段名是 -；沒有 = 的行整行當鍵；值開頭的空白照 systemd 去掉）
 lines() {
   awk '
     /^[[:space:]]*[#;]/ || /^[[:space:]]*$/ { next }
     /^[[:space:]]*\[.*\][[:space:]]*$/ { cur = $0; gsub(/[[:space:]]/, "", cur); cur = substr(cur, 2, length(cur) - 2); next }
-    { i = index($0, "="); k = (i ? substr($0, 1, i - 1) : $0); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k); print (cur == "" ? "-" : cur) "\t" k }
+    { i = index($0, "="); k = (i ? substr($0, 1, i - 1) : $0); v = (i ? substr($0, i + 1) : ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "", k); sub(/^[[:space:]]+/, "", v)
+      print (cur == "" ? "-" : cur) "\t" k "\t" v }
   ' "$1"
 }
 # nets <單元>：每個 Network= 一行「<網路> <逐網路的別名，以逗號相連，沒有就是 ->」（Network=<網路>[:<選項>,…]，選項裡的 alias=<名稱>）
@@ -136,13 +191,18 @@ done
 for f in "$dir"/quadlet/*; do
   n=${f##*/}
   case "$n" in "$project"-* | "$project".*) ;; *) err "quadlet/$n" "檔名要以「$project-」或「$project.」開頭（平台的 tenant-deploy）" ;; esac
+  # 檔名照固定格式：小寫英數與連字號，只有 .container、.network、.volume。不收以「-」結尾的名稱：quadlet 會把它套到別的單元上，
+  # 這支檢查卻只算在一個單元上；別的種類（.kube、.pod、.build）能帶進整份別的設定，這支檢查看不到
   if [[ -d "$f" ]]; then
-    # drop-in 資料夾：對得上一個單元檔，裡面只有 .conf（quadlet 只讀這種；子資料夾與別的檔會被略過、看起來像有設定其實沒有）
-    [[ "$n" == *.d && -f "${f%.d}" ]] || err "quadlet/$n" "資料夾只能是單元檔的 drop-in（<單元檔>.d），而且要有那個單元檔"
+    # drop-in 資料夾是「<單元檔>.d」，恰好對應一個單元；裡面只有 <專案>-<名稱>.conf（quadlet 只讀 .conf；子資料夾與別的檔會被略過、看起來像有設定其實沒有）
+    [[ "$n" =~ ^(.+)\.d$ && "${BASH_REMATCH[1]}" =~ $unit_file_re && -f "${f%.d}" ]] ||
+      err "quadlet/$n" "資料夾只能是單元檔的 drop-in（<單元檔>.d），而且要有那個單元檔；單元檔名照固定格式（不收以「-」結尾的截名：quadlet 會把它套到別的單元上）"
     for x in "$f"/*; do # dotglob 開著：隱藏檔也看得到
       [[ -e "$x" ]] || continue
-      [[ -f "$x" && "$x" == *.conf ]] || err "quadlet/$n/${x##*/}" "drop-in 資料夾裡只放 .conf 檔"
+      [[ -f "$x" && "${x##*/}" =~ $conf_re ]] || err "quadlet/$n/${x##*/}" "drop-in 資料夾裡只放 $project-<名稱>.conf 檔"
     done
+  elif [[ ! "$n" =~ $unit_file_re ]]; then
+    err "quadlet/$n" "單元檔名要照固定格式 ${project}[-<名稱>][@].container、.network 或 .volume（小寫英數與連字號；不收以「-」結尾的截名：quadlet 會把它套到別的單元上；其他種類能帶進整份別的設定）"
   fi
 done
 shopt -u dotglob
@@ -159,19 +219,35 @@ for f in "${files[@]}"; do
   grep -qE '^[^#]*MR_TEST_MODE' "$f" && err "$n" "不得開測試模式（MR_TEST_MODE）：正式密鑰由 podman secret 提供"
 done
 
-# 單元的種類與每一段的鍵照白名單（drop-in 照它所屬單元的種類）；.kube、.pod、.build 這類單元能帶進整份別的設定，一律不收
+# 每一段只收範本用到的鍵、每個值照固定格式、只能出現一次的鍵只寫一次（契約見 val_re 上面）。drop-in 照它所屬單元的種類，和單元合起來算次數
+declare -A seen
 for f in "$dir"/quadlet/*; do
   [[ -f "$f" ]] || continue
-  n=${f##*/} t=${f##*.}
-  [[ -n "${unit_keys[$t:Unit]-}${unit_keys[$t:Network]-}${unit_keys[$t:Volume]-}" && "$n" == *.* ]] ||
-    { err "quadlet/$n" "單元只能是 .container、.network、.volume（其他種類能帶進整份別的設定，這支檢查看不到）"; continue; }
+  t=${f##*.}
+  [[ -n "${unit_secs[$t]-}" && "${f##*/}" =~ $unit_file_re ]] || continue # 檔名或種類不對，上面已經擋
+  seen=()
+  envkeys=' '
   for x in "$f" "$f".d/*.conf; do
     [[ -f "$x" ]] || continue
-    while IFS=$'\t' read -r sec k; do
-      if [[ -z "${unit_keys[$t:$sec]+x}" ]]; then
-        err "${x#"$dir/"}" "[$sec] 這一段 .$t 不收（白名單在 check.sh 的 unit_keys）"
-      elif [[ " ${unit_keys[$t:$sec]} " != *" $k "* ]]; then
-        err "${x#"$dir/"}" "$k= 不在 .$t 的 [$sec] 白名單：名單外的鍵能繞過這支檢查（任意的 podman 參數、容器起來前在主機上跑指令、改寫名稱解析、掛主機路徑）；真的要用就加進 check.sh 的 unit_keys，PR 說明為什麼安全"
+    xn=${x#"$dir/"}
+    while IFS=$'\t' read -r sec k v; do
+      if [[ "$sec" == - ]]; then
+        err "$xn" "段外的設定（第一個 [段] 之前的 $k）不收"
+      elif [[ " ${unit_secs[$t]} " != *" $sec "* ]]; then
+        err "$xn" "[$sec] 這一段 .$t 不收（只收 ${unit_secs[$t]}）"
+      elif [[ -z "${val_re[$t:$sec:$k]+x}" ]]; then
+        err "$xn" "$k= 不在 .$t 的 [$sec] 白名單：名單外的鍵能繞過這支檢查（任意的 podman 參數、容器起來前在主機上跑指令、改寫名稱解析、掛主機路徑）；真的要用就加進 check.sh 的 val_re，PR 說明為什麼安全"
+      else
+        [[ "$v" =~ ${val_re[$t:$sec:$k]} ]] || err "$xn" "$k=$v：不是範本產生的寫法；${val_hint[$k]:-格式見 check.sh 的 val_re}"
+        if [[ " $multi_keys " != *" $k "* ]]; then
+          c=${seen[$sec:$k]:-0}
+          seen[$sec:$k]=$((c + 1))
+          ((c == 0)) || err "$xn" "$k= 只能有一個（單元與 drop-in 合起來）：quadlet、systemd 只取其中一行，檢查讀到的可能和實際的不同"
+        elif [[ "$k" == Environment ]]; then
+          ek=${v%%=*}
+          [[ "$envkeys" != *" $ek "* ]] || err "$xn" "Environment=$ek 只能設一次（單元與 drop-in 合起來）：兩行時 systemd 只用後面那行，檢查讀到的可能和實際的不同"
+          envkeys+="$ek "
+        fi
       fi
     done < <(lines "$x")
   done
@@ -192,16 +268,15 @@ bundle_nets=" edge.network " # 單元可以加入的網路：平台的 edge 與�
 for f in "$dir"/quadlet/*.network; do [[ -f "$f" ]] && bundle_nets+="${f##*/} "; done
 # 行尾反斜線：systemd 會把下一行接上來，逐行的檢查就看不到接上來的那段
 while IFS= read -r f; do err "${f#"$dir/"}" "不用行尾反斜線接續：下一行會被接上來，檢查看不到"; done < <(grep -rlE '\\[[:space:]]*$' "$dir/quadlet")
+# CRLF：quadlet 會去掉行尾的 \r，這裡逐字比對時值多一個 \r，比對就看錯
+while IFS= read -r f; do err "${f#"$dir/"}" "不用 CRLF 換行（Windows 的換行）：quadlet 會去掉 \\r，這裡逐字比對就看錯"; done < <(grep -rl $'\r' "$dir/quadlet")
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   [[ -n "$(vals "$f" Service MemoryMax)" ]] || err "$n" "[Service] 要設 MemoryMax（每個容器有記憶體上限，驗收 E2）"
   [[ -n "$(vals "$f" Service CPUQuota)" ]] || err "$n" "[Service] 要設 CPUQuota（每個容器有 CPU 上限，驗收 E2）"
-  # 平台把 Parameter Store 的 /<專案>/<名稱> 同步成 podman secret <專案>_<名稱>，名稱只收英數與底線（tenant-deploy 第 2 步）
-  while IFS= read -r s; do
-    [[ "${s%%,*}" =~ ^"$project"_[A-Za-z0-9_]+$ ]] ||
-      err "$n" "Secret=${s%%,*}：平台建的 podman secret 叫 ${project}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$project/<名稱>）"
-  done < <(vals "$f" Container Secret)
-  unit_secrets[$n]=$(vals "$f" Container Secret | sed 's/,.*//' | tr '\n' ' ')
+  # 秘密的寫法在上面的值格式（平台把 Parameter Store 的 /<專案>/<名稱> 同步成 podman secret <專案>_<名稱>，tenant-deploy 第 2 步）。
+  # 這裡照空白拆開再記：quadlet 會照空白把一行拆成好幾個秘密（quadlet 6.2 試轉實測），格式不合時下面的權杖檢查也照實際拿到的算
+  unit_secrets[$n]=$(vals "$f" Container Secret | tr -s '[:blank:]' '\n' | sed 's/,.*//' | tr '\n' ' ')
   nl=$(nets "$f")
   unit_nets[$n]=$(awk '{ print $1 }' <<<"$nl" | tr '\n' ' ')
   while read -r net al; do
@@ -210,25 +285,26 @@ for f in "$dir"/quadlet/*.container; do
     for a in "${as[@]}"; do net_aliases+="$n $net $a"$'\n'; done
   done <<<"$nl"
   while IFS= read -r a; do [[ -n "$a" ]] && net_aliases+="$n * $a"$'\n'; done < <(vals "$f" Container NetworkAlias)
-  # Network= 只能是 edge 或這個部署包裡的網路：host、container:、ns: 是共用主機或別的容器的網路空間，別的 .network 是別人的網路
+  # 容器名稱在它所在的每條網路上都查得到：和 NetworkAlias= 一樣算進唯一性（網路寫成 *）
+  while IFS= read -r a; do [[ -n "$a" ]] && net_aliases+="$n * $a"$'\n'; done < <(vals "$f" Container ContainerName)
+  # 寫法照上面的值格式；這裡核對指到的東西在這個部署包裡：
+  # Network= 只能是 edge 或這個部署包裡的網路（別的 .network 是別人的網路）；[Unit] 的相依只拉這個部署包裡的單元；Volume= 只掛這個部署包裡的具名卷
   while IFS= read -r v; do
     [[ " $bundle_nets " == *" ${v%%:*} "* ]] ||
       err "$n" "Network=$v：只能加入 edge.network 或這個部署包裡的網路（不用 host、container:、ns: 這類共用別人網路空間的寫法）"
   done < <(vals "$f" Container Network)
-  # Volume= 只掛這個部署包裡的具名卷：主機路徑讀得到別人的檔（例如全主機的 podman secret），別的卷是別人的資料
+  for k in Requires After; do
+    while IFS= read -r v; do
+      [[ -f "$dir/quadlet/${v%.service}.container" ]] || err "$n" "$k=$v：只收這個部署包裡的單元（對到 quadlet/ 裡的 .container），不拉主機上別的單元"
+    done < <(vals "$f" Unit "$k")
+  done
   while IFS= read -r v; do
-    [[ "$v" =~ ^([A-Za-z0-9_.@-]+\.volume):/[^:]*(:[A-Za-z,]+)?$ && -f "$dir/quadlet/${BASH_REMATCH[1]}" ]] ||
-      err "$n" "Volume=$v：只掛這個部署包裡的具名卷（<專案>-<名稱>.volume:<容器內路徑>），不掛主機路徑或別人的卷"
+    [[ -f "$dir/quadlet/${v%%:*}" ]] || err "$n" "Volume=$v：只掛這個部署包裡的具名卷（$project-<名稱>.volume:<容器內路徑>），不掛主機路徑或別人的卷"
   done < <(vals "$f" Container Volume)
   if [[ -n "$(vals "$f" Container NetworkAlias)" ]] && awk '$2 != "-" { f = 1 } END { exit !f }' <<<"$nl"; then
     err "$n" "NetworkAlias= 和 Network=…:alias= 不能並用：有 NetworkAlias= 時 podman 會丟掉逐網路的別名，私有網路上的名稱就查不到（本機 podman 6.2 實測，deploy/README.md「平台服務」）"
   fi
   envs=$(vals "$f" Container Environment)
-  # 一行一個 KEY=VALUE：systemd 會把空白分開的當成好幾個變數、拿掉引號，下面逐行比對的檢查就看錯
-  while IFS= read -r v; do
-    [[ -z "$v" || "$v" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]\"\'\\]*$ ]] ||
-      err "$n" "Environment=$v：一行一個 KEY=VALUE，不加引號、不含空白與反斜線（systemd 會拆成好幾個變數、拿掉引號，檢查就看錯）"
-  done <<<"$envs"
   adm=$(sed -n 's/^MR_ADMIN_ADDR=//p' <<<"$envs" | tail -n 1)
   [[ -z "$adm" || "$adm" == 127.0.0.1:* ]] ||
     err "$n" "管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1（/metrics、/debug/pprof 只給容器內，不上任何網路），目前是：$adm"
@@ -355,16 +431,23 @@ for f in "$dir"/quadlet/*.network; do
       err "$u" "權杖 $tok 只給加入 $nn 的單元（$pc 與它呼叫的遊戲）"
     fi
   done
-  # 網路上要有呼叫方以外的單元：它呼叫的遊戲都沒放時 build.sh 不產生這條網路，只剩呼叫方的網路就是多給了權杖與網址
-  others=0
+  # 網路上只放呼叫方與它呼叫的遊戲（deploy/services.json 的 calls），而且至少有一款被呼叫的：
+  # 它呼叫的遊戲都沒放時 build.sh 不產生這條網路，只剩呼叫方就是多給了權杖與網址；多一款沒被呼叫的就多一個摸得到內部端點的服務
+  calls=$(svc calls "$pc" 2>&1) || { err "$nn" "$calls"; calls=''; }
+  callee_in=0
   for u in "${!unit_nets[@]}"; do
     [[ " ${unit_nets[$u]} " == *" $nn "* ]] || continue
     g=${u#"$project"-}
     g=${g#x-}
     g=${g%.container}
-    [[ "${g%@}" == "$pc" ]] || others=1
+    g=${g%@}
+    if [[ " $calls " == *" $g "* ]]; then
+      callee_in=1
+    elif [[ "$g" != "$pc" ]]; then
+      err "$u" "私有網路 $nn 上只放 $pc 與它呼叫的遊戲（${calls:-沒有}）：$g 不在 deploy/services.json 的 calls 裡"
+    fi
   done
-  ((others)) || err "$nn" "私有網路上只有 $pc 自己：它呼叫的遊戲都沒放在這個部署包，不給它網路、網址與權杖"
+  ((callee_in)) || err "$nn" "私有網路上只有 $pc 自己：它呼叫的遊戲都沒放在這個部署包，不給它網路、網址與權杖"
 done
 
 # 沒有私有網路的部署包（這個環境不放那個平台服務、或它呼叫的遊戲都沒放）：任何單元都不帶它的權杖、網址、網段與內部端點。
@@ -382,10 +465,13 @@ for pc in $pids; do
   why="這個部署包沒有這條網路 $nn（deploy/services.json 的 $pc 沒放在這個環境，或它呼叫的遊戲都沒放）"
   for f in "$dir"/quadlet/*.container; do
     n=${f##*/}
-    while IFS= read -r s; do
-      t=''
-      [[ ",$s," =~ ,target=([^,]*), ]] && t=${BASH_REMATCH[1]}
-      [[ "${s%%,*}" != "$tok" && ! "$t" =~ ^MR_${pcu}_ ]] || err "$n" "Secret=$s：$why，不給 $pc 的權杖"
+    while IFS= read -r v; do
+      read -r -a items <<<"$v" # quadlet 照空白把一行拆成好幾個秘密
+      for s in "${items[@]}"; do
+        t=''
+        [[ ",$s," =~ ,target=([^,]*), ]] && t=${BASH_REMATCH[1]}
+        [[ "${s%%,*}" != "$tok" && ! "$t" =~ ^MR_${pcu}_ ]] || err "$n" "Secret=$s：$why，不給 $pc 的權杖"
+      done
     done < <(vals "$f" Container Secret)
     while IFS='=' read -r k v; do
       [[ ! "$k" =~ ^MR_${pcu}_([A-Z0-9_]+_URL|PEER_NET|ADDR|TOKEN)$ ]] || err "$n" "$k=$v：$why，不給 $pc 的網址、網段、內部端點與權杖"
@@ -394,11 +480,9 @@ for pc in $pids; do
 done
 
 # 私有網路上的別名只在那條網路上：查名稱時 podman 會把容器所在每條網路的結果合在一起，別的網路上同名的就會混進來。
-# 照查名稱時的樣子比：不分大小寫、尾端的點不算，%i 展開成 a、b（位子的名稱也會和 edge 上的撞）
+# %i 展開成 a、b 再比（位子的名稱也會和 edge 上的撞）；大寫、尾端的點這類寫法上面的字元白名單已經擋掉
 forms() { # forms <別名>：查名稱時它代表的名稱，以空白分隔
-  local x=${1,,}
-  while [[ "$x" == *. ]]; do x=${x%.}; done
-  if [[ "$x" == *%i* ]]; then echo "${x//%i/a} ${x//%i/b}"; else echo "$x"; fi
+  if [[ "$1" == *%i* ]]; then echo "${1//%i/a} ${1//%i/b}"; else echo "$1"; fi
 }
 norm_aliases=''
 while read -r u net a; do

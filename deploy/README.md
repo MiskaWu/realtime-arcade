@@ -193,14 +193,17 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 - 全部由 `build.sh` 從宣告推得：網路、別名、變數與秘密的名稱照服務名稱，網段照 `peer_subnets`。兩邊各一份 drop-in（`<單元檔>.d/<專案>-gm.conf`），百家樂的單元檔本身不變。
   這次沒放百家樂（暫停清單）時 GM 照放，但沒有私有網路、網址與權杖，GM 顯示百家樂沒部署。
 - 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM，也就沒有權杖與私有網路。`build.sh` 擋；`check.sh` 也照 `deploy/services.json` 自己擋，不靠 `build.sh`。
-- `check.sh` 擋（私有網路）：加入私有網路的單元恰好是拿權杖的單元，而且除了 GM 還有它呼叫的遊戲；網段是宣告的那個、加入的單元都拿 `MR_GM_PEER_NET`；
+- `check.sh` 擋（私有網路，在上面的契約之外再核對）：加入私有網路的單元恰好是拿權杖的單元，而且只有 GM 和它呼叫的遊戲（`deploy/services.json` 的 `calls`），兩邊都要在；網段是宣告的那個、加入的單元都拿 `MR_GM_PEER_NET`；
   GM 的網址整串是 `http://<私有網路上共用的名稱>:<埠>`（不帶路徑與使用者資訊）；私有網路上的別名不出現在任何別的網路上（不分大小寫、不計尾端的點、`%i` 展開成 a、b 再比）；
   內部端點只綁私有網路上自己位子的名稱；管理埠只綁 `127.0.0.1`；`NetworkAlias=` 不和逐網路的別名並用（並用時 podman 會丟掉逐網路的別名，本機實測）。
   所以對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`。
   沒有私有網路的部署包（正式環境、百家樂沒放的預備環境），任何單元都不能帶平台服務的權杖、網址、網段與內部端點；服務清單照 `deploy/services.json`。
-- `check.sh` 擋（每個單元）：單元只有 `.container`、`.network`、`.volume`，每一段只收白名單裡的鍵（範本實際用到的，名單在 `check.sh` 的 `unit_keys`；要加鍵就在 PR 說明為什麼安全）；
-  `Network=` 只能是 edge 或這個部署包裡的網路（不用 `host`、`container:`、`ns:`）；`Volume=` 只掛這個部署包裡的具名卷；`NetworkName=`、`VolumeName=` 等於檔名；
-  `Environment=` 一行一個 `KEY=VALUE`、不加引號；鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
+- `check.sh` 擋（每個單元）：契約是單元只收範本（`build.sh` 從 `templates/`、`services/`、`peer/` 產生）會產生的寫法，其他一律擋（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
+  單元只有 `.container`、`.network`、`.volume`；每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，只能出現一次的鍵（單元與它的 drop-in 合起來）只寫一次；
+  單元檔、drop-in 資料夾與 drop-in 檔的名稱照固定格式，每個 drop-in 資料夾恰好對應一個單元檔；名稱（別名、容器、網路、卷、秘密）只收固定字元。
+  格式表是 `check.sh` 的 `val_re`；要用新的寫法就加在那裡，PR 說明為什麼安全。另外核對指到的東西在這個部署包裡：`Network=` 只能是 edge 或部署包裡的網路，`Volume=` 只掛部署包裡的具名卷，
+  `Requires=`、`After=` 只拉部署包裡的單元，`NetworkName=`、`VolumeName=` 等於檔名。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
+- `check.sh` 的範圍：防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台，見 #114 P-26。
 
 伺服器要配合的（協調線轉給百家樂線與 GM 線；第二輪資安審查補了幾條）：
 
@@ -223,7 +226,7 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 - 換版的重疊期：新位子健康之後、舊位子收到 SIGTERM 之前（平台換位子的那幾秒），GM 的請求還會到舊位子，而已經進到新位子的玩家看不到那筆調整（帳本在各位子自己的記憶體裡）。百家樂的帳本搬進資料庫之前無法根治。
 - 擁有者建好 `/arcade-next/gm_token` 之後的下一次部署，平台看到秘密變了，預備環境的每個服務會重啟一次（tenant-deploy：秘密變了就重啟）。
 - 逐網路的別名、固定網段與範本單元的 drop-in 只在本機 podman 6.2 試過；「名稱查詢合併每條網路的結果」也只在 6.2 實測。主機是 5.7，推論相同，要等第一次部署確認。
-- 搶記憶體連資料庫另開分支改用固定位址（#114 的緩解）；edge-caddy 找上游的部分在主機平台處理。
+- 搶記憶體連資料庫另開分支改用固定位址（#114 的緩解）。
 - Helm（EKS 平行驗證，`deploy/helm/`）只部署遊戲，還沒有 GM。
 
 ## 部署包（deploy/bundle）
@@ -252,7 +255,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；單元與它的 drop-in 合起來看；單元的種類與每一段的鍵照白名單，`Network=` 只能是 edge 或部署包裡的網路、`Volume=` 只掛部署包裡的具名卷、`NetworkName=` 與 `VolumeName=` 等於檔名，`Environment=` 一行一個不加引號；私有網路、網段、權杖、內部端點與管理埠的規則見「平台服務」），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；單元與它的 drop-in 合起來看，只收範本會產生的寫法（契約、範圍與私有網路、網段、權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 
