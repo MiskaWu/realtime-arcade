@@ -77,11 +77,11 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 ### 多款遊戲的網址怎麼分
 
-已定（擁有者 2026-12-08）：每款掛在 `/<遊戲>/` 底下，之後加大廳時各款的網址不用改。站台設定由 `build.sh` 組成：`templates/site.caddy` 是整站的骨架，每款接一段 `game/site.caddy`，所以各款的規矩相同。下面以搶記憶體（`https://<網域>/memory-rush/`）為例：
+已定（擁有者 2026-12-08）：每款掛在 `/<遊戲>/` 底下，網站根目錄是大廳（下一節），各款的網址不因大廳改變。站台設定由 `build.sh` 組成：`templates/site.caddy` 是整站的骨架，每款接一段 `game/site.caddy`，所以各款的規矩相同。下面以搶記憶體（`https://<網域>/memory-rush/`）為例：
 
 - `handle_path /memory-rush/*` 剝掉前綴再轉給伺服器，伺服器照舊只看到 `/v1/…`、`/healthz`、`/readyz` 與前端檔案。
 - `/memory-rush`（少了結尾斜線）308 轉到 `/memory-rush/`：頁面網址要以 `/` 結尾，前端才會以它為服務根解析 `v1/…`（`games/memory-rush/docs/spec/protocol.md` §4「網址的基準」）。這個網址之後不變，所以用永久轉址；查詢字串照樣帶過去（`/memory-rush?room=1` 轉到 `/memory-rush/?room=1`）。
-- 網站根目錄 `/` 302 轉到 `/memory-rush/`：用暫時性的轉址，因為大廳之後要接手根目錄，301、308 會被瀏覽器永久記住。根目錄其餘路徑一律 404，不落到任何一款。
+- 網站根目錄 `/` 是大廳，只收 GET、HEAD（下一節）。根目錄其餘路徑與方法一律 404，不落到任何一款。
 - `/metrics`、`/debug` 在根目錄與每款的前綴底下都擋：同一條正則同時涵蓋 `/metrics` 與 `/memory-rush/metrics`，在剝掉前綴之前比對。用不分大小寫的正則（`path_regexp`）而不是字面路徑：
   名稱後面接任何非名稱字元都算（`/metrics/x`、`/metrics;x`、`/metrics.`、`/metrics%20`、`/metrics%00`），前綴後多的斜線、`./`、`../`、編碼過的字母也擋；`/debugger.js` 這種只是開頭像的名稱不擋。
   代價：服務根底下以 `debug.`、`metrics.` 開頭的檔名（例如 `/memory-rush/metrics.js`、`/memory-rush/debug.html`）也會 404；`assets/` 底下的不受影響（`/memory-rush/assets/metrics.js` 照常轉）。前端打包出來只有 `index.html` 與 `assets/`，目前沒有檔被擋到；要在服務根放這種檔名時改放進 `assets/`。
@@ -91,10 +91,27 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
 - 用戶端（前端、Go 與 Python bot）的請求與配對回的 `v1/ws` 都是相對參照，對服務根解析（protocol.md §4）。
 
-`check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是暫時性轉址、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
+`check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是大廳、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
 `site.test.sh` 實際跑 Caddy 驗行為（含一個 `/readyz` 回 503 的排空位子，以及 edge-caddy 全域 `trusted_proxies` 的三種設法）。
 
 沒選的做法：每款一個子網域，每款要多一筆 DNS 與憑證。
+
+### 大廳
+
+網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工）：列出這個環境放的每一款，每款有名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列營運後台與 GM 後台（建置中）。
+沒列在 `release/manifest.json` 的標「預覽版」（說明寫「還沒正式推出，可以先玩」，用字是擁有者 2026-12-09 定的）：預備環境看得出哪些還沒正式推出；正式環境只放上架的，不會出現這個標記。
+
+- 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的遊戲…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
+  不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
+  代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
+- 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; style-src 'unsafe-inline'`（不准腳本與外部資源）、`X-Content-Type-Options: nosniff`。
+- 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
+- 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
+- 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面、不分環境。
+  還沒上線，所以一律標「建置中」、不連過去；`build.sh` 照大廳頁上標建置中的每一格接一段 `backoffice/site.caddy`，預留 `/<後台>`、`/<後台>/…` 回 503「建置中」（`text/plain`、不快取），不落到根目錄的 404。
+  `check.sh` 核對兩邊一致（標建置中的都有預留、預留的都列在大廳、頁面不連過去、和遊戲不同名），`site.test.sh` 實際打 `/ops/`、`/gm/`。
+  接上時（D 線、GM 線給服務名稱與埠）：單元進部署包、這段換成轉送（照 `game/site.caddy`：剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`），大廳那一格改成連結，三處同一個 PR。
+- L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
 
 ### 每個環境放哪些遊戲
 
@@ -103,7 +120,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 預備環境：宣告了 `server` 的全部，扣掉 `deploy/next-skip-games.txt` 裡暫時不放的。新遊戲宣告 `server` 並合併，下一次 `main` 部署就有它的網址、容器與部署後檢查。
 - 正式環境：宣告了 `server`、而且列在上架清單 `release/manifest.json` 的 `games`。沒上架的不會出現；列了卻沒有伺服器，`release.yml` 的 `check` 就失敗，不會走到擁有者核准。
 
-兩邊都一定要有搶記憶體：根目錄轉到它，資料庫、遷移、備份也是它的。
+兩邊都一定要有搶記憶體：資料庫、遷移、備份是它的。
 
 ### 新遊戲的伺服器要配合什麼
 
@@ -160,10 +177,10 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄暫時轉址、其餘 404（見「多款遊戲的網址怎麼分」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
+| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、建置中的後台回 503、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄暫時轉址、根目錄與每款前綴底下都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、根目錄有可執行的 `backup.sh`），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、根目錄有可執行的 `backup.sh`），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 

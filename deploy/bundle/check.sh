@@ -13,8 +13,13 @@
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
-#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；根目錄用暫時性轉址；
+#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
+#   - 根目錄是大廳：@lobby 只比對 / 的 GET、HEAD；handle @lobby 帶 CSP、HTML 的 Content-Type，整頁寫在唯一一段
+#     respond <<LOBBY_HTML … LOBBY_HTML 200 裡；頁面列出每一款（「開始」連到 /<遊戲>/）、不連到沒放的遊戲、有純積分聲明、
+#     沒有會被 Caddy 換掉的字樣；根目錄不再轉址。heredoc 的內容（HTML 的大括號、#）先拿掉，其餘的站台設定照舊解析
+#   - 後台建置中：大廳標「建置中」的每一格（lobby-building-<後台>），站台設定都有 @building-<後台> path /<後台> /<後台>/* 回 503「建置中」，
+#     反過來每段預留都列在大廳；頁面不連到建置中的後台；後台和遊戲不同名
 #   - 根目錄有可執行的 backup.sh（平台每天以 root 執行、不帶參數，標準輸出就是備份）
 set -uo pipefail
 (($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
@@ -166,14 +171,32 @@ caddy=()
 ((${#caddy[@]})) || err "$dir" "沒有站台設定 site.caddy（根目錄）"
 for c in "${caddy[@]}"; do
   n=${c##*/}
-  body=$(grep -v '^[[:space:]]*#' "$c")
+  # heredoc（respond <<標記 … 標記 狀態碼）的內容是大廳的 HTML：大括號與 # 會打亂下面的層數計算與註解處理，先分開。
+  # heredoc：開頭那行（不是註解）以 <<標記 結尾；結尾那行第一個字是標記。stripped 留開頭與結尾兩行、拿掉內容；docs 記每段的標記。
+  split_heredocs() { # split_heredocs <body|rest>
+    awk -v want="$1" '
+      inh { if ($1 == mark) { inh = 0; if (want == "rest") print; next } if (want == "body") print; next }
+      !/^[[:space:]]*#/ && match($0, /<<[A-Za-z0-9_-]+[[:space:]]*$/) {
+        mark = substr($0, RSTART + 2, RLENGTH - 2); sub(/[[:space:]]+$/, "", mark); inh = 1
+        if (want == "marks") print mark
+        if (want == "rest") print
+        next
+      }
+      want == "rest" { print }
+      END { if (inh && want == "marks") print "-unterminated-" }
+    ' "$c"
+  }
+  stripped=$(split_heredocs rest)
+  lobby=$(split_heredocs body)
+  marks=$(split_heredocs marks | tr '\n' ' ')
+  body=$(grep -v '^[[:space:]]*#' <<<"$stripped")
   if grep -qiE 'header_up[[:space:]]+[-+]?Host([[:space:]]|$)' <<<"$body"; then
     err "$n" "不得改寫轉給上游的 Host：伺服器的 WebSocket 同源檢查靠原樣的 Host（reverse_proxy 預設就不改）"
   fi
 
   # 每個 reverse_proxy（含一行寫法）都恰好一行 header_up X-Real-IP {client_ip}（驗收 E4）；
   # WebSocket 那段健康看 /healthz、其餘請求那段看 /readyz（驗收 E5）
-  rps_text=$(proxies "$c")
+  rps_text=$(proxies <(printf '%s\n' "$stripped"))
   rps=()
   [[ -z "$rps_text" ]] || mapfile -t rps <<<"$rps_text"
   ((${#rps[@]})) || err "$n" "沒有 reverse_proxy"
@@ -233,16 +256,63 @@ for c in "${caddy[@]}"; do
     grep -q "^/$g/\\* ws " <<<"$rps_text" || err "$n" "/$g/ 底下要有 WebSocket 那段（handle /v1/ws 的 reverse_proxy）"
     grep -q "^/$g/\\* rest " <<<"$rps_text" || err "$n" "/$g/ 底下要有其餘請求那段（不帶比對條件的 handle 裡的 reverse_proxy）"
   done
-  # 根目錄的轉址要暫時性：之後大廳接手根目錄，永久轉址會被瀏覽器記住
-  grep -qE '^[[:space:]]*redir[[:space:]]+\*[[:space:]]+/[a-z0-9-]+/[[:space:]]+(302|307|temporary)([[:space:]]|$)' <<<"$body" ||
-    err "$n" "根目錄要用暫時性的轉址（302、307）轉到遊戲：之後大廳接手根目錄，301、308 會被瀏覽器永久記住"
+  # 根目錄是大廳（web-lobby/）：只比對 / 的 GET、HEAD，整頁寫在唯一一段 respond <<LOBBY_HTML … LOBBY_HTML 200
+  ! grep -qE '^[[:space:]]*redir[[:space:]]+\*' <<<"$body" || err "$n" "根目錄不再轉址到遊戲：大廳接手了根目錄（redir * 會蓋掉大廳）"
+  matcher=$(awk '$1 == "@lobby" && $2 == "{" { on = 1; next } on && $1 == "}" { exit } on { $1 = $1; print }' <<<"$body" | sort | tr '\n' ';')
+  [[ "$matcher" == 'method GET HEAD;path /;' ]] ||
+    err "$n" "@lobby 要恰好是 path / 加 method GET HEAD（目前「$matcher」）：大廳只在根目錄、只給看，別的路徑與方法落到 404"
+  handler=$(awk '$1 == "handle" && $2 == "@lobby" && $3 == "{" { on = 1; next } on && $1 == "}" { exit } on { $1 = $1; print }' <<<"$body")
+  [[ -n "$handler" ]] || err "$n" "根目錄要有 handle @lobby（大廳）"
+  grep -qxF "header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"" <<<"$handler" ||
+    err "$n" "handle @lobby 要帶 CSP：default-src 'none'，只放行內嵌樣式（大廳不用腳本、不載入外部資源）"
+  grep -qxF 'header Content-Type "text/html; charset=utf-8"' <<<"$handler" || err "$n" "handle @lobby 要帶 Content-Type text/html; charset=utf-8"
+  if ! grep -qxF 'respond <<LOBBY_HTML' <<<"$handler" || ! grep -qxF 'LOBBY_HTML 200' <<<"$handler"; then
+    err "$n" "handle @lobby 要用 respond <<LOBBY_HTML … LOBBY_HTML 200 送出大廳頁（結尾標記放在行首）"
+  fi
+  [[ "$marks" == 'LOBBY_HTML ' ]] ||
+    err "$n" "站台設定只能有一段 heredoc，就是大廳的 LOBBY_HTML（目前「$marks」；-unterminated- 是沒有結尾的 heredoc）"
+  grep -qE '^LOBBY_HTML 200$' "$c" || err "$n" "LOBBY_HTML 的結尾標記要放在行首：Caddy 會從每一行去掉和它一樣多的縮排"
+  grep -q 'data-testid="lobby"' <<<"$lobby" || err "$n" "大廳頁要有 data-testid=\"lobby\""
+  grep -qF '純積分，無儲值、無兌換' <<<"$lobby" || err "$n" "大廳頁要有「純積分，無儲值、無兌換」（驗收 B13）"
+  for g in "${games[@]}"; do
+    grep -qE "data-testid=\"lobby-start-[a-z0-9-]+\" href=\"/$g/" <<<"$lobby" || err "$n" "大廳沒有連到 /$g/ 的「開始」：這個環境放了 $g"
+  done
+  while read -r href; do
+    [[ -z "$href" ]] && continue
+    ok=0
+    for g in "${games[@]}"; do [[ "$href" == "/$g/"* ]] && ok=1; done
+    ((ok)) || err "$n" "大廳的「開始」連到 $href：只能連到這個環境放了的遊戲（/<遊戲>/ 底下）"
+  done < <(sed -nE 's/.*data-testid="lobby-start-[a-z0-9-]+" href="([^"]*)".*/\1/p' <<<"$lobby")
+  # 後台（web-lobby/catalog.json 的 backoffice）還沒上線：大廳標「建置中」的每一格，站台設定都預留 /<後台>/ 回 503；
+  # 反過來每段預留都要在大廳標建置中。頁面不連過去；和遊戲不同名（同一個網址）。
+  building=$(sed -nE 's/.*data-testid="lobby-building-([a-z0-9-]+)".*/\1/p' <<<"$lobby" | sort -u)
+  reserved=$(awk '$1 ~ /^@building-/ { sub(/^@building-/, "", $1); print $1 }' <<<"$body" | sort -u)
+  for t in $building; do
+    for g in "${games[@]}"; do [[ "$g" != "$t" ]] || err "$n" "後台 $t 和遊戲同名：兩邊都要 /$t/ 這個網址"; done
+    m=$(awk -v m="@building-$t" '$1 == m { $1 = ""; sub(/^ +/, ""); print }' <<<"$body")
+    [[ "$m" == "path /$t /$t/*" ]] ||
+      err "$n" "大廳標 $t 建置中：站台設定要用「@building-$t path /$t /$t/*」預留 /$t 與底下（目前「$m」）"
+    h=$(awk -v m="@building-$t" '$1 == "handle" && $2 == m && $3 == "{" { on = 1; next } on && $1 == "}" { exit } on { $1 = $1; print }' <<<"$body")
+    grep -qxF 'respond "建置中" 503' <<<"$h" ||
+      err "$n" "大廳標 $t 建置中：handle @building-$t 要回 503「建置中」（respond \"建置中\" 503），不落到根目錄的 404"
+    if grep -qE "href=\"/$t(/|\"|\\?|#)" <<<"$lobby"; then
+      err "$n" "大廳連到建置中的後台 /$t/：還沒上線，只標建置中、不連過去"
+    fi
+  done
+  for t in $reserved; do
+    grep -qxF -- "$t" <<<"$building" ||
+      err "$n" "站台設定預留了 /$t/（@building-$t），卻沒列在大廳：大廳要標它建置中（兩邊都從 web-lobby/catalog.json 的 backoffice 來）"
+  done
+  if bad_ph=$(grep -nE '\{[^[:space:]]|\\[{}]' <<<"$lobby"); then
+    err "$n" "大廳頁有會被 Caddy 換掉的字樣（{ 後面緊接非空白：佔位、{file.…} 讀檔、環境變數；反斜線加大括號）：$(head -n 1 <<<"$bad_ph")"
+  fi
 
   while read -r up; do
     host=${up%:*}
     ok=0
     for a in "${aliases[@]}"; do [[ "$host" == "$a" ]] && ok=1; done
     ((ok)) || err "$n" "上游 $up 對不上任何對外範本單元的 NetworkAlias（實例 a、b）"
-  done < <(sed -n 's/^[^#]*reverse_proxy[[:space:]]//p' "$c" | tr ' ' '\n' | grep -E '^[a-z0-9.-]+:[0-9]+$' | sort -u)
+  done < <(sed -n 's/^[^#]*reverse_proxy[[:space:]]//p' <<<"$stripped" | tr ' ' '\n' | grep -E '^[a-z0-9.-]+:[0-9]+$' | sort -u)
 done
 
 [[ -x "$dir/backup.sh" ]] || err "$dir" "根目錄沒有可執行的 backup.sh（平台每天執行它、把標準輸出存成資料庫備份）"
