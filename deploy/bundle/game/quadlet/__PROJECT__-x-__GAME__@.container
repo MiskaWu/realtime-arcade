@@ -9,9 +9,10 @@ Description=realtime-arcade __GAME__（__PROJECT__，位子 %i）
 Image=__IMAGE__
 ContainerName=__PROJECT__-__GAME__-%i
 Entrypoint=/app/__GAME__/server
-# 只掛 edge.network：不接資料庫，就不進資料庫所在的專案網路
-Network=edge.network
-NetworkAlias=__PROJECT__-__GAME__-%i
+# 只掛 edge.network：不接資料庫，就不進資料庫所在的專案網路。別名寫在 Network= 後面（逐網路的別名），不用 NetworkAlias=：
+# 平台服務要呼叫這款時，drop-in 再加一條私有網路與那條網路上的別名；有 NetworkAlias= 時 podman 會把逐網路的別名丟掉
+# （本機 podman 6.2 實測，deploy/README.md「平台服務」）。edge-caddy 照舊用 __PROJECT__-__GAME__-a、-b 找上游。
+Network=edge.network:alias=__PROJECT__-__GAME__-%i
 # 各款伺服器讀同一組變數名稱（deploy/README.md「新遊戲的伺服器要配合什麼」）
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_ADMIN_ADDR=127.0.0.1:9090

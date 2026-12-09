@@ -290,29 +290,37 @@ else
   echo "通過    secrets：租戶網址有換行要失敗、說出原因、不印網址"
 fi
 
-# 這次部署收哪些遊戲（games.sh）：臨時 repo 加 make 替身。預備環境是宣告了 server 的扣掉暫停清單；正式環境是上架清單裡的。
+# 這次部署收哪些服務（services.sh）：臨時 repo 加 make 替身。遊戲：預備環境是宣告了 server 的扣掉暫停清單，正式環境是上架清單裡的；
+# 平台服務（deploy/services.json）：宣告了 server、envs 列了這個環境的。
 gr="$tmp/games-repo"
-mkdir -p "$gr/deploy/ci" "$gr/release" "$tmp/games-bin"
-cp "$here/games.sh" "$gr/deploy/ci/games.sh" 2>/dev/null
+mkdir -p "$gr/deploy/ci" "$gr/release" "$gr/games/memory-rush" "$gr/games/baccarat" "$gr/games/slots" "$tmp/games-bin"
+cp "$here/services.sh" "$gr/deploy/ci/services.sh" 2>/dev/null
 cat >"$tmp/games-bin/make" <<'EOF'
 #!/usr/bin/env bash
-[[ " $* " == *" print-games "* && " $* " == *" CAPS=server "* && -z "${GAME+x}" && -z "${MAKEFLAGS+x}" ]] || { echo "make 替身：沒預期的呼叫 $*" >&2; exit 3; }
+[[ " $* " == *" print-games "* && -z "${GAME+x}" && -z "${MAKEFLAGS+x}" ]] || { echo "make 替身：沒預期的呼叫 $*" >&2; exit 3; }
 [[ -z "${FAKE_MAKE_FAIL-}" ]] || { echo "make 替身：失敗" >&2; exit 2; }
-echo "${FAKE_SERVER_GAMES-memory-rush}"
+case " $* " in
+  *" CAPS=server "*) echo "${FAKE_SERVER_GAMES-memory-rush}" ;;
+  *" CAPS=server web "*) echo "${FAKE_WEB_GAMES-memory-rush}" ;;
+  *) echo "make 替身：沒預期的能力 $*" >&2; exit 3 ;;
+esac
 EOF
 chmod +x "$tmp/games-bin/make"
-# games <名稱> <預期結束碼> <輸出要等於（失敗時是要含）> -- <games.sh 參數…>；暫停清單、上架清單由呼叫前的 skip_list、manifest 寫
+# games <名稱> <預期結束碼> <輸出要等於（失敗時是要含）> -- <services.sh 參數…>；暫停清單、上架清單、平台服務的宣告由呼叫前的 skip_list、manifest、decl 寫
 games() {
   local name=$1 want=$2 text=$3 out rc=0
   shift 4
-  out=$(PATH="$tmp/games-bin:$PATH" "$gr/deploy/ci/games.sh" "$@" 2>&1) || rc=$?
-  if ((want == 0)) && [[ "$rc" == 0 && "$out" == "$text" ]]; then echo "通過    遊戲清單：$name"
-  elif ((want != 0)) && [[ "$rc" != 0 && "$out" == *"$text"* ]]; then echo "通過    遊戲清單：$name"
-  else echo "未通過  遊戲清單：$name（結束碼 $rc，要 $want；輸出要有「$text」）"; indent "$out"; fail=1; fi
+  out=$(PATH="$tmp/games-bin:$PATH" "$gr/deploy/ci/services.sh" "$@" 2>&1) || rc=$?
+  if ((want == 0)) && [[ "$rc" == 0 && "$out" == "$text" ]]; then echo "通過    服務清單：$name"
+  elif ((want != 0)) && [[ "$rc" != 0 && "$out" == *"$text"* ]]; then echo "通過    服務清單：$name"
+  else echo "未通過  服務清單：$name（結束碼 $rc，要 $want；輸出要有「$text」）"; indent "$out"; fail=1; fi
 }
 skip_list() { printf "# 註解\n%s\n" "$*" >"$gr/deploy/next-skip-games.txt"; }
 manifest() { printf "%s" "$1" >"$gr/release/manifest.json"; }
+decl() { printf '{"services":[%s]}' "$1" >"$gr/deploy/services.json"; }
+gm_server() { mkdir -p "$gr/platform/gm/cmd/server" && echo 'package main' >"$gr/platform/gm/cmd/server/main.go"; }
 three="baccarat memory-rush slots"
+decl ""
 skip_list ""; rm -f "$gr/release/manifest.json"
 games "預備：現在只有搶記憶體" 0 "memory-rush" -- next list
 games "預備：現在沒有要略過的" 0 "" -- next skipped
@@ -355,6 +363,105 @@ games "上架的：多給參數" 1 "用法" -- released next
 rm -f "$gr/release/manifest.json"
 games "環境名稱打錯" 1 "用法" -- staging list
 games "網域不合法" 1 "網域" -- next urls "a b"
+
+# 平台服務（deploy/services.json）：宣告了 server 才進映像與部署包；envs 決定放哪個環境；遊戲在前、平台服務在後
+gm='{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24"}}'
+decl '{"id":"gm","kind":"platform","caps":[],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24"}}'
+FAKE_SERVER_GAMES=$three games "平台：還沒有伺服器的不放" 0 "$three" -- next list
+FAKE_SERVER_GAMES=$three games "平台：還沒有伺服器的不進映像" 0 "games/baccarat games/memory-rush games/slots" -- dirs server
+games "平台：宣告了 kind 就是平台服務" 0 "platform" -- kind gm
+games "平台：games/ 底下的是遊戲" 0 "game" -- kind slots
+games "平台：兩邊都沒有的不猜" 1 "既不是" -- kind nope
+games "平台：要呼叫哪幾款" 0 "baccarat" -- calls gm
+games "平台：遊戲沒有宣告 calls" 0 "" -- calls baccarat
+gm_server
+games "平台：有伺服器卻沒宣告 server" 1 "caps 沒宣告 server" -- next list
+decl "$gm"
+FAKE_SERVER_GAMES=$three games "平台：預備環境放在遊戲後面" 0 "$three gm" -- next list
+FAKE_SERVER_GAMES=$three games "平台：L6 的網址不含平台服務" 0 "baccarat=https://n.example.com/baccarat/ memory-rush=https://n.example.com/memory-rush/ slots=https://n.example.com/slots/" -- next urls n.example.com
+FAKE_SERVER_GAMES=$three games "平台：L6 的略過也不含平台服務" 0 "" -- next skipped
+FAKE_SERVER_GAMES=$three games "平台：只要遊戲" 0 "$three" -- next games
+FAKE_SERVER_GAMES=$three games "平台：只要平台服務" 0 "gm" -- next platform
+FAKE_MAKE_FAIL=1 games "平台：正式環境的平台服務不看上架清單與能力宣告" 0 "" -- prod platform
+FAKE_SERVER_GAMES=$three games "平台：進映像的伺服器" 0 "games/baccarat games/memory-rush games/slots platform/gm" -- dirs server
+FAKE_WEB_GAMES="memory-rush" games "平台：沒宣告 web 的不建前端" 0 "games/memory-rush" -- dirs server web
+manifest '{"games":["memory-rush"]}'
+FAKE_SERVER_GAMES=$three games "平台：envs 沒有 prod 就不進正式環境（不看上架清單）" 0 "memory-rush" -- prod list
+manifest '{"games":["memory-rush","gm"]}'
+FAKE_SERVER_GAMES=$three games "平台：上架清單列了平台服務也不算（它不是遊戲）" 1 "gm" -- prod list
+rm -f "$gr/release/manifest.json"
+skip_list "gm"
+FAKE_SERVER_GAMES=$three games "平台：暫停清單只收遊戲" 1 "gm" -- next list
+skip_list ""
+games "平台：宣告都對" 0 "平台服務的宣告：1 個都和目錄樹一致（gm）" -- check
+# 宣告寫錯的每一種都擋，訊息說出是哪一筆、哪裡錯
+decl '{"id":"gm","kind":"game","caps":["server"],"envs":["next"],"calls":[]}'
+games "宣告：kind 只能是 platform" 1 "kind 只能是 platform" -- check
+decl '{"id":"gm","kind":"platform","caps":["server","golden"],"envs":["next"],"calls":[]}'
+games "宣告：不認得的能力" 1 "golden" -- check
+decl '{"id":"gm","kind":"platform","caps":["web"],"envs":["next"],"calls":[]}'
+games "宣告：有 web 沒有 server" 1 "要有 server" -- check
+decl '{"id":"gm","kind":"platform","caps":["server","web"],"envs":["next"],"calls":[]}'
+games "宣告：宣告了 web 卻沒有前端" 1 "platform/gm/web/package.json" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["staging"],"calls":[]}'
+games "宣告：envs 只能是 next、prod" 1 "staging" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["nope"]}'
+games "宣告：calls 要是遊戲" 1 "nope" -- check
+decl "$gm"',{"id":"ops","kind":"platform","caps":[],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.2.0/24"}}'
+games "宣告：一款遊戲只能給一個平台服務呼叫" 1 "已經被 gm 呼叫" -- check
+decl "$gm,$gm"
+games "宣告：同一個服務寫兩次" 1 "出現兩次" -- check
+decl '{"id":"slots","kind":"platform","caps":[],"envs":["next"],"calls":[]}'
+games "宣告：和遊戲同名" 1 "games/slots" -- check
+decl '{"id":"gm","kind":"platform","caps":"server","envs":["next"],"calls":[]}'
+games "宣告：caps 要是陣列" 1 "字串陣列" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"]}'
+games "宣告：calls 沒有也要寫成空的" 1 "字串陣列" -- check
+printf '{"services":{}}' >"$gr/deploy/services.json"
+games "宣告：services 要是陣列" 1 "services 要是陣列" -- check
+rm -f "$gr/deploy/services.json"
+games "宣告：沒有宣告檔" 1 "deploy/services.json" -- next list
+decl "$gm"
+# 私有網路的網段（peer_subnets）：要呼叫遊戲就要替每個環境宣告一個 10.250.<n>.0/24，整份宣告裡不重複（同一台主機上的網路網段不能重疊）
+games "平台：私有網路的網段" 0 "10.250.1.0/24" -- peer-subnet gm next
+games "平台：所有宣告的平台服務" 0 "gm" -- ids
+games "平台：沒宣告的環境沒有網段" 1 "prod" -- peer-subnet gm prod
+games "平台：遊戲沒有網段" 1 "不是平台服務" -- peer-subnet baccarat next
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"]}'
+games "宣告：要呼叫遊戲就要有每個環境的網段" 1 "peer_subnets" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.89.0.0/24"}}'
+games "宣告：網段要在 10.250.0.0/16 裡" 1 "10.250" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/16"}}'
+games "宣告：網段要是 /24" 1 "10.250" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.256.0/24"}}'
+games "宣告：網段的第三段不超過 255" 1 "10.250" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24","prod":"10.250.2.0/24"}}'
+games "宣告：沒放的環境不給網段" 1 "prod" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":[],"peer_subnets":{"next":"10.250.1.0/24"}}'
+games "宣告：沒呼叫遊戲就不給網段" 1 "peer_subnets" -- check
+decl "$gm"',{"id":"ops","kind":"platform","caps":[],"envs":["next"],"calls":["slots"],"peer_subnets":{"next":"10.250.1.0/24"}}'
+games "宣告：兩個服務的網段重複" 1 "重複" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":1}}'
+games "宣告：網段要是字串" 1 "peer_subnets" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":["10.250.1.0/24"]}'
+games "宣告：peer_subnets 要是物件" 1 "peer_subnets" -- check
+decl "$gm"
+rm -rf "$gr/platform/gm"
+games "宣告：宣告了 server 卻沒有伺服器" 1 "platform/gm/cmd/server/main.go" -- next list
+decl "$gm"
+gm_server
+games "環境：預備環境的專案" 0 "next" -- env-of arcade-next
+games "環境：正式環境的專案" 0 "prod" -- env-of arcade
+games "環境：不認得的專案不猜" 1 "arcade-dev" -- env-of arcade-dev
+games "平台服務放哪些環境" 0 "next" -- envs gm
+games "遊戲沒有 envs（放哪個環境看清單）" 1 "不是平台服務" -- envs baccarat
+# 專案與環境的對照要和 workflow 用的專案名稱一致（部署包靠它決定收不收平台服務）
+for w in "image.yml NEXT_PROJECT next" "release.yml PROD_PROJECT prod"; do
+  read -r wf var want <<<"$w"
+  p=$(sed -nE "s/^  $var: ([a-z0-9-]+)\$/\\1/p" "$here/../../.github/workflows/$wf")
+  games "環境：$wf 的 $var（$p）是 $want" 0 "$want" -- env-of "$p"
+done
+rm -rf "$gr/platform/gm"
 
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"

@@ -9,10 +9,10 @@ After=__PROJECT__-migrate.service
 Image=__IMAGE__
 ContainerName=__PROJECT__-memory-rush-%i
 Entrypoint=/app/memory-rush/server
-# 對外只經 edge-caddy（不寫 PublishPort）；資料庫在專案自己的內部網路
-Network=edge.network
+# 對外只經 edge-caddy（不寫 PublishPort）；資料庫在專案自己的內部網路。別名只掛在 edge.network 上（逐網路的別名）：
+# NetworkAlias= 會套在每一條網路上，有它時 podman 又會丟掉逐網路的別名（deploy/README.md「平台服務」，check.sh 擋）
+Network=edge.network:alias=__PROJECT__-memory-rush-%i
 Network=__PROJECT__.network
-NetworkAlias=__PROJECT__-memory-rush-%i
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_ADMIN_ADDR=127.0.0.1:9090
 Environment=MR_WEB_DIR=/app/memory-rush/web

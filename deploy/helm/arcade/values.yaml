@@ -1,6 +1,6 @@
 # 結構由 values.schema.json 檢查：打錯欄位、名稱不合格、副本數不是 1 都會直接失敗。
 
-# 要部署的遊戲：每款一個 Deployment 與 Service。部署端照部署包的清單給（deploy/ci/games.sh <環境> list），
+# 要部署的遊戲：每款一個 Deployment 與 Service。部署端照部署包的清單給（deploy/ci/services.sh <環境> games；Helm 只部署遊戲），
 # 例如 --set 'games={baccarat,memory-rush}'；名稱要是映像裡有 /app/<名稱>/server 的遊戲。
 games:
   - memory-rush

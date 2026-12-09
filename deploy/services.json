@@ -1,0 +1,12 @@
+{
+  "services": [
+    {
+      "id": "gm",
+      "kind": "platform",
+      "caps": [],
+      "envs": ["next"],
+      "calls": ["baccarat"],
+      "peer_subnets": { "next": "10.250.1.0/24" }
+    }
+  ]
+}

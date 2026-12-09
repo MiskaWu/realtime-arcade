@@ -86,16 +86,18 @@ h2 { margin: 0; font-size: var(--h2); line-height: 1.25; font-weight: 700; }
 .tools { margin-top: 24px; }
 .sec { margin: 0 0 8px; color: var(--text2); font-size: var(--small); font-weight: 700; line-height: 1.4; }
 .tool-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 24px; }
-/* 後台還不能點：虛線框、沒有按鈕；狀態是靠右的一行字，不做成像按鈕的膠囊 */
+/* 後台只列這個環境部署了的：實線框，靠右一顆「開啟」，點擊範圍蓋滿整格（同遊戲卡） */
 .tool {
-  display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px;
-  background: var(--bg1); border: 1px dashed var(--border); border-radius: 12px;
+  position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px;
+  background: var(--bg1); border: 1px solid var(--border); border-radius: 12px;
 }
+.tool .btn { min-width: 72px; padding: 0 16px; }
+.tool:hover .btn { background: var(--fill-hover); }
+.tool:active .btn { background: var(--fill-pressed); transform: translateY(1px); }
 .tool-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
 .tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 h3 { margin: 0; font-size: var(--body); line-height: 1.3; font-weight: 700; }
 .tool p { margin: 0; color: var(--text2); font-size: var(--small); line-height: 1.5; }
-.tool .tag { border: 0; padding: 0; color: var(--text3); }
 /* 頁尾（純積分聲明）固定在視窗底部：內容比視窗高時也一直看得到 */
 footer {
   position: sticky; bottom: 0; z-index: 2;

@@ -1,0 +1,9 @@
+# __CALLER__ 與它要呼叫的遊戲之間的私有網路（deploy/services.json 的 calls）。由 deploy/bundle/build.sh 產生，__CALLER__ 與它呼叫的遊戲都放進這個環境才有。
+# 部署包裡只有 __CALLER__ 與它呼叫的遊戲掛在這裡；遊戲的內部端點只綁在這條網路上的位址，只在 edge 上的容器與公網都打不到（deploy/README.md「平台服務」）。
+# Internal=true：沒有對外的路由。
+# Subnet 是固定網段（deploy/services.json 的 peer_subnets）：兩邊的程式只認這個網段裡的位址。名稱不能單獨信：
+# 一個容器在好幾條網路上時，查名稱會拿到每條網路合起來的結果。
+[Network]
+NetworkName=__PROJECT__-__CALLER__-net
+Internal=true
+Subnet=__PEER_SUBNET__

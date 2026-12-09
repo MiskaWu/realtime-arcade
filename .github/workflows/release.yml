@@ -49,7 +49,7 @@ jobs:
       - name: 上架清單裡的遊戲不得有第 14 條的待補項目
         run: CI=true scripts/check-game-conformance.sh
       - name: 上架清單要放的遊戲都有伺服器（部署包照這份產生；在擁有者核准之前就擋）
-        run: deploy/ci/games.sh prod list
+        run: deploy/ci/services.sh prod list
       - id: tag
         # tag 名稱來自清單的 version 欄位（v 開頭的語意化版本），而且不能已經存在。
         run: |
@@ -130,9 +130,9 @@ jobs:
           TAG: ${{ steps.push.outputs.tag }}
           DIGEST: ${{ steps.push.outputs.digest }}
         run: |
-          list=$(deploy/ci/games.sh prod list) # 只有上架清單裡的遊戲；先存起來，失敗時這一步才會停
-          read -r -a games <<<"$list"
-          deploy/bundle/build.sh "$PROD_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$PROD_DOMAIN" "$RUNNER_TEMP/bundle" "${games[@]}"
+          list=$(deploy/ci/services.sh prod list) # 上架清單裡的遊戲與 envs 列了 prod 的平台服務；先存起來，失敗時這一步才會停
+          read -r -a services <<<"$list"
+          deploy/bundle/build.sh "$PROD_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$PROD_DOMAIN" "$RUNNER_TEMP/bundle" "${services[@]}"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ARCADE_DEPLOY_ROLE }}
@@ -177,8 +177,8 @@ jobs:
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: L6 對正式環境（驗收 E3）
         run: |
-          urls=$(deploy/ci/games.sh prod urls "$PROD_DOMAIN") # 每款在 /<遊戲>/ 底下，同 image.yml；沒上架的略過
-          skip=$(deploy/ci/games.sh prod skipped)
+          urls=$(deploy/ci/services.sh prod urls "$PROD_DOMAIN") # 每款在 /<遊戲>/ 底下，同 image.yml；沒上架的略過
+          skip=$(deploy/ci/services.sh prod skipped)
           L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" L6_LOBBY="https://$PROD_DOMAIN/" make verify-l6 URLS="$urls"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}

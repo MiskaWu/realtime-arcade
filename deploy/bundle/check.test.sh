@@ -32,9 +32,17 @@ fi
 if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/multi" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：三款的部署包產生不出來"; cat "$tmp/build.log"; exit 1
 fi
+# 放了平台服務 GM 後台（deploy/services.json 的 gm，呼叫百家樂）：多一條私有網路、GM 與百家樂各一份 drop-in；
+# gmsolo 是百家樂暫停（預備環境的暫停清單）時：GM 照放，百家樂那份 drop-in 不產生
+for b in "gm baccarat memory-rush slots gm" "gmsolo memory-rush gm"; do
+  read -r -a a <<<"$b"
+  if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/${a[0]}" "${a[@]:1}" >"$tmp/build.log" 2>&1; then
+    echo "失敗：放了 GM 後台的部署包（${a[0]}）產生不出來"; cat "$tmp/build.log"; exit 1
+  fi
+done
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
-if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
 
 # 壓縮檔的版面要合平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 # 根目錄只有 quadlet/、site.caddy、backup.sh（hourly.sh 選配，這裡沒有）；單元檔都在 quadlet/、以專案名稱開頭；沒有符號連結。
@@ -60,8 +68,11 @@ layout() {
 }
 layout good "$project-memory-rush@.container"
 layout multi "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container"
+layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-gm-net.network" \
+  "$project-x-baccarat@.container.d" "$project-x-baccarat@.container.d/$project-gm.conf" "$project-x-gm@.container.d" "$project-x-gm@.container.d/$project-gm.conf"
+layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container" # 百家樂暫停：沒有私有網路與 drop-in
 
-for b in good multi; do
+for b in good multi gm gmsolo; do
   if "$here/check.sh" "$tmp/$b/$project" "$project" >"$tmp/good.log" 2>&1; then
     echo "通過：範本產生的部署包（$b）"
   else
@@ -75,7 +86,99 @@ for f in "$tmp/good/$project"/quadlet/*; do
   cmp -s "$f" "$tmp/multi/$project/quadlet/${f##*/}" || { echo "失敗：多收兩款之後 ${f##*/} 不一樣了"; fail=1; }
 done
 
-# 遊戲清單由呼叫端給（deploy/ci/games.sh）；寫錯就不產生
+# 平台服務 GM 後台與百家樂之間的私有網路（deploy/README.md「平台服務」）
+# has_line <名稱> <檔> <整行要等於>：檔裡要有這一行
+has_line() {
+  if [[ -f "$2" ]] && grep -qxF -- "$3" "$2"; then echo "通過：$1"; else echo "失敗：$1：${2#"$tmp/"} 沒有「$3」"; fail=1; fi
+}
+q=$tmp/gm/$project/quadlet
+has_line "GM 單元：預備環境的 MR_GM_ENV 是 staging" "$q/$project-x-gm@.container" "Environment=MR_GM_ENV=staging"
+has_line "GM 單元：edge 網路上每個位子一個別名" "$q/$project-x-gm@.container" "Network=edge.network:alias=$project-gm-%i"
+has_line "GM 單元：執行檔在 /app/gm/" "$q/$project-x-gm@.container" "Entrypoint=/app/gm/server"
+if grep -q 'jwt_secret' "$q/$project-x-gm@.container"; then echo "失敗：GM 單元拿到遊戲的 JWT 密鑰"; fail=1; else echo "通過：GM 單元不拿遊戲的 JWT 密鑰"; fi
+has_line "私有網路：沒有對外路由" "$q/$project-gm-net.network" "Internal=true"
+has_line "私有網路：名稱帶專案" "$q/$project-gm-net.network" "NetworkName=$project-gm-net"
+c=$q/$project-x-gm@.container.d/$project-gm.conf
+has_line "GM 加入私有網路" "$c" "Network=$project-gm-net.network"
+has_line "GM 拿共用的權杖" "$c" "Secret=${project}_gm_token,type=env,target=MR_GM_TOKEN"
+has_line "GM 打百家樂兩個位子共用的名稱" "$c" "Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091"
+c=$q/$project-x-baccarat@.container.d/$project-gm.conf
+has_line "百家樂加入私有網路，帶共用與每個位子的別名" "$c" "Network=$project-gm-net.network:alias=$project-baccarat-gm,alias=$project-baccarat-gm-%i"
+has_line "百家樂的內部端點只綁自己位子在私有網路上的名稱" "$c" "Environment=MR_GM_ADDR=$project-baccarat-gm-%i:9091"
+has_line "百家樂拿同一把權杖" "$c" "Secret=${project}_gm_token,type=env,target=MR_GM_TOKEN"
+has_line "私有網路：固定網段（deploy/services.json 的 peer_subnets）" "$q/$project-gm-net.network" "Subnet=10.250.1.0/24"
+has_line "GM 拿私有網路的網段（撥號只連這個網段裡的位址）" "$q/$project-x-gm@.container.d/$project-gm.conf" "Environment=MR_GM_PEER_NET=10.250.1.0/24"
+has_line "百家樂拿私有網路的網段（內部端點只綁這個網段裡的位址）" "$q/$project-x-baccarat@.container.d/$project-gm.conf" "Environment=MR_GM_PEER_NET=10.250.1.0/24"
+# 百家樂暫停時：GM 照放，但沒有要呼叫的對象，就不給網址、權杖與私有網路（GM 顯示百家樂沒部署）
+if grep -rqE 'gm_token|MR_GM_BACCARAT_URL|gm-net|MR_GM_PEER_NET' "$tmp/gmsolo/$project" || [[ -n "$(find "$tmp/gmsolo/$project" -name '*.d')" ]]; then
+  echo "失敗：百家樂暫停時 GM 還拿到網址、權杖或私有網路"; fail=1
+else
+  echo "通過：百家樂暫停時 GM 沒有網址、權杖與私有網路"
+fi
+# 正式環境不放 GM（envs 只有 next）：就算部署包被塞進私有網路與權杖，check.sh 也照宣告自己擋，不靠 build.sh
+jq '(.services[] | select(.id == "gm")) |= (.envs = ["prod"] | .peer_subnets = {"prod": "10.250.1.0/24"})' "$here/../services.json" >"$tmp/services-prod-only.json" || exit 1
+if DEPLOY_SERVICES=$tmp/services-prod-only.json "$here/check.sh" "$tmp/gm/$project" "$project" >"$tmp/envs.log" 2>&1; then
+  echo "失敗：宣告只放正式環境的服務，預備環境的部署包有它的私有網路卻沒被擋下"; fail=1
+elif grep -q '這個環境（next）不放 gm' "$tmp/envs.log"; then
+  echo "通過：這個環境沒宣告的平台服務，私有網路與權杖照宣告擋下"
+else
+  echo "失敗：環境不對的私有網路被擋下了，但訊息不對："; sed 's/^/  /' "$tmp/envs.log"; fail=1
+fi
+# 放了 GM 也不動既有的單元檔（只多 drop-in；動到單元檔會多換一次位子）
+for f in "$tmp/multi/$project"/quadlet/*; do
+  cmp -s "$f" "$tmp/gm/$project/quadlet/${f##*/}" || { echo "失敗：放了 GM 之後 ${f##*/} 不一樣了"; fail=1; }
+done
+# 沒放 GM 就沒有權杖、私有網路與 drop-in
+if grep -rqE 'gm_token|MR_GM|gm-net' "$tmp/multi/$project" || [[ -n "$(find "$tmp/multi/$project" -name '*.d')" ]]; then
+  echo "失敗：沒放 GM 的部署包有 GM 的權杖、網路或 drop-in"; fail=1
+else
+  echo "通過：沒放 GM 時沒有它的權杖、私有網路與 drop-in"
+fi
+# 大廳：部署了的後台是「開啟」連到 /gm/、站台照遊戲一樣轉送；沒部署的營運後台不列、也不預留
+s=$tmp/gm/$project/site.caddy
+if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$s"; then echo "通過：大廳的 GM 後台連到 /gm/"; else echo "失敗：大廳的 GM 後台沒連到 /gm/"; fail=1; fi
+if grep -qE '^[[:space:]]*handle_path /gm/\*' "$s"; then echo "通過：/gm/ 轉送給 GM"; else echo "失敗：/gm/ 沒有轉送"; fail=1; fi
+if grep -qE 'lobby-tool-ops|/ops/|建置中|@building-' "$s"; then echo "失敗：沒部署的營運後台還列在大廳或站台設定"; fail=1; else echo "通過：沒部署的營運後台不列、不預留"; fi
+if grep -qE 'lobby-tools|lobby-tool-|建置中|@building-' "$tmp/multi/$project/site.caddy"; then echo "失敗：沒部署後台的部署包還有後台區或預留"; fail=1; else echo "通過：沒部署後台時大廳沒有後台區、站台沒有預留"; fi
+# 正式環境：GM 的 envs 沒有 prod，部署包不收它，也就沒有權杖（只在預備環境給）
+if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-gm" memory-rush gm >"$tmp/bad.log" 2>&1; then
+  echo "失敗：正式環境的部署包收了 GM 後台"; fail=1
+elif ! grep -q 'envs' "$tmp/bad.log" || [[ -e "$tmp/prod-gm" ]]; then
+  echo "失敗：正式環境收 GM 的訊息要提到 envs、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：正式環境的部署包不收 GM 後台"
+fi
+if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
+  echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
+elif grep -rqE 'gm_token|MR_GM' "$tmp/prod/arcade"; then
+  echo "失敗：正式環境的部署包有 GM 的權杖"; fail=1
+else
+  echo "通過：正式環境的部署包沒有 GM 的權杖"
+fi
+# check.sh 自己擋：沒有私有網路的部署包（正式環境、百家樂沒放），任何單元都不能帶平台服務的權杖、網址、網段或內部端點。
+# 服務清單照 deploy/services.json，不從部署包裡有哪些網路推（第二輪資安審查）
+# leak_case <名稱> <部署包> <專案> <單元檔> <要加的行>
+leak_case() {
+  local d=$tmp/leak
+  rm -rf "$d"; cp -R "$2" "$d"
+  printf '[Container]\n%s\n' "$5" >>"$d/quadlet/$4"
+  if "$here/check.sh" "$d" "$3" >"$tmp/leak.log" 2>&1; then
+    echo "失敗：「$1」沒被擋下"; fail=1
+  elif grep -q '沒有這條網路' "$tmp/leak.log"; then
+    echo "通過：擋下「$1」"
+  else
+    echo "失敗：「$1」被擋下了，但訊息不對："; sed 's/^/  /' "$tmp/leak.log"; fail=1
+  fi
+}
+leak_case "正式環境的部署包有 GM 的權杖與網址" "$tmp/prod/arcade" arcade "arcade-x-slots@.container" \
+  $'Secret=arcade_gm_token,type=env,target=MR_GM_TOKEN\nEnvironment=MR_GM_BACCARAT_URL=http://arcade-baccarat-gm:9091'
+leak_case "正式環境的部署包只有 GM 權杖的變數名" "$tmp/prod/arcade" arcade "arcade-x-slots@.container" \
+  'Secret=arcade_jwt_secret,type=env,target=MR_GM_TOKEN'
+leak_case "百家樂沒放時 GM 拿了權杖與網址" "$tmp/gmsolo/$project" "$project" "$project-x-gm@.container" \
+  $'Secret='"$project"$'_gm_token,type=env,target=MR_GM_TOKEN\nEnvironment=MR_GM_BACCARAT_URL=http://'"$project"'-baccarat-gm:9091'
+leak_case "百家樂沒放時 GM 拿了網段" "$tmp/gmsolo/$project" "$project" "$project-x-gm@.container" 'Environment=MR_GM_PEER_NET=10.250.1.0/24'
+
+# 服務清單由呼叫端給（deploy/ci/services.sh）；寫錯就不產生
 bad_games() { # bad_games <名稱> <訊息要含> <遊戲…>
   local name=$1 want=$2
   shift 2
@@ -91,6 +194,12 @@ bad_games "沒給遊戲" "用法"
 bad_games "沒有搶記憶體（資料庫是它的）" "memory-rush" baccarat slots
 bad_games "遊戲名稱不合法" "遊戲名稱" memory-rush "../x"
 bad_games "同一款給兩次" "兩次" memory-rush slots slots
+bad_games "不認得的服務" "既不是" memory-rush nope
+if "$here/build.sh" arcade-dev "$image" "$domain" "$tmp/bad" memory-rush >"$tmp/bad.log" 2>&1 || ! grep -q '專案' "$tmp/bad.log" || [[ -e "$tmp/bad" ]]; then
+  echo "失敗：「專案不是預備也不是正式」要擋下、訊息提到專案、不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：擋下「專案不是預備也不是正式（不知道放哪個環境）」"
+fi
 
 # 案例：名稱｜要對產生出的目錄做的改動（在該目錄裡執行）｜擋下時輸出要包含的字
 cases=(
@@ -103,7 +212,9 @@ cases=(
   "對外服務不是範本單元|mv quadlet/$project-memory-rush@.container quadlet/$project-memory-rush.container|範本"
   "對外服務沒有健康檢查|sed -i.bak '/^HealthCmd=/d' quadlet/$project-memory-rush@.container|HealthCmd"
   "對外服務沒有 Notify=healthy|sed -i.bak '/^Notify=/d' quadlet/$project-memory-rush@.container|Notify=healthy"
-  "對外服務沒有網路別名|sed -i.bak '/^NetworkAlias=/d' quadlet/$project-memory-rush@.container|NetworkAlias"
+  "對外服務沒有 edge 網路的別名|sed -i.bak 's/^Network=edge.network:alias=.*/Network=edge.network/' quadlet/$project-memory-rush@.container|edge.network:alias="
+  "對外服務的別名寫成 NetworkAlias（套在每一條網路上）|perl -pi -e 's/^Network=edge.network:alias=(.*)/Network=edge.network\nNetworkAlias=\$1/' quadlet/$project-memory-rush@.container|edge.network:alias="
+  "管理埠綁到容器外|sed -i.bak 's/^Environment=MR_ADMIN_ADDR=.*/Environment=MR_ADMIN_ADDR=0.0.0.0:9090/' quadlet/$project-memory-rush@.container|MR_ADMIN_ADDR"
   "停止等待不比關機總期限長|sed -i.bak 's/^StopTimeout=.*/StopTimeout=60/' quadlet/$project-memory-rush@.container|StopTimeout"
   "systemd 的停止期限比容器的短|sed -i.bak 's/^TimeoutStopSec=.*/TimeoutStopSec=100/' quadlet/$project-memory-rush@.container|TimeoutStopSec"
   "資料庫掛上對外網路|printf '[Container]\nNetwork=edge.network\n' >>quadlet/$project-db.container|edge.network"
@@ -145,12 +256,6 @@ cases=(
   "大廳頁有讀請求標頭的 Caddy 佔位|sed -i.bak 's#<title>Realtime Arcade#<title>{>X-Real-IP}#' site.caddy|佔位"
   "大廳沒列搶記憶體|sed -i.bak '/lobby-start-memory-rush/d' site.caddy|沒有連到 /memory-rush/"
   "大廳連到沒放的遊戲|sed -i.bak 's#href=\"/memory-rush/\"#href=\"/slots/\"#' site.caddy|只能連到"
-  "建置中的後台沒預留路由|sed -i.bak 's/handle @building-ops {/handle @building-opsx {/' site.caddy|handle @building-ops 要回 503"
-  "後台的預留路由回 200|sed -i.bak 's/respond \"建置中\" 503/respond \"建置中\" 200/' site.caddy|要回 503"
-  "後台預留的比對範圍不對|sed -i.bak 's#path /ops /ops/\\*#path /ops*#' site.caddy|@building-ops path /ops /ops/\\*"
-  "預留的後台沒列在大廳|sed -i.bak '/data-testid=\"lobby-building-gm\"/d' site.caddy|沒列在大廳"
-  "建置中的後台有連結|sed -i.bak 's#<h3>營運後台</h3>#<h3><a href=\"/ops/\">營運後台</a></h3>#' site.caddy|不連過去"
-  "後台和遊戲同名|sed -i.bak 's/lobby-building-ops/lobby-building-memory-rush/' site.caddy|同名"
   "改寫轉給上游的 Host|sed -i.bak 's#lb_try_duration 5s#header_up Host {upstream_hostport}#' site.caddy|Host"
   "站台上游對不上單元的別名|sed -i.bak 's/memory-rush-a:8080/memory-rash-a:8080/' site.caddy|上游"
   "內部網路沒設 Internal|sed -i.bak '/^Internal=/d' quadlet/$project.network|Internal"
@@ -177,7 +282,63 @@ multi_cases=(
   "兩款的位子用同一個 cookie|sed -i.bak 's#cookie slots_slot#cookie memory_rush_slot#' site.caddy|slots_slot"
 )
 
-for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}"; do
+# 放了 GM 後台的部署包才看得出來的案例：權杖只在私有網路上的兩方、內部端點只綁私有網路、管理埠只綁容器內
+d_gm="quadlet/$project-x-gm@.container.d/$project-gm.conf" d_bac="quadlet/$project-x-baccarat@.container.d/$project-gm.conf"
+gm_cases=(
+  "權杖給了沒在私有網路上的單元|printf '[Container]\nSecret=${project}_gm_token,type=env,target=MR_GM_TOKEN\n' >>quadlet/$project-x-slots@.container|${project}_gm_token"
+  "私有網路上的單元沒拿權杖|sed -i.bak '/^Secret=/d' $d_bac|${project}_gm_token"
+  "沒拿權杖的單元加入私有網路|printf '[Container]\nNetwork=$project-gm-net.network\n' >>quadlet/$project-x-slots@.container|${project}_gm_token"
+  "內部端點綁所有位址|sed -i.bak 's/^Environment=MR_GM_ADDR=.*/Environment=MR_GM_ADDR=0.0.0.0:9091/' $d_bac|MR_GM_ADDR"
+  "內部端點綁兩個位子共用的名稱|sed -i.bak 's/^Environment=MR_GM_ADDR=.*/Environment=MR_GM_ADDR=$project-baccarat-gm:9091/' $d_bac|MR_GM_ADDR"
+  "內部端點綁 edge 網路上的名稱|sed -i.bak 's/^Environment=MR_GM_ADDR=.*/Environment=MR_GM_ADDR=$project-baccarat-%i:9091/' $d_bac|MR_GM_ADDR"
+  "管理埠綁到私有網路|sed -i.bak 's/^Environment=MR_ADMIN_ADDR=.*/Environment=MR_ADMIN_ADDR=$project-baccarat-gm-%i:9090/' quadlet/$project-x-baccarat@.container|MR_ADMIN_ADDR"
+  "NetworkAlias 和逐網路的別名並用（podman 會丟掉後者）|printf 'NetworkAlias=x\n' >>$d_bac|NetworkAlias"
+  "私有網路沒設 Internal|sed -i.bak '/^Internal=/d' quadlet/$project-gm-net.network|Internal"
+  "drop-in 的秘密不是這個專案的|sed -i.bak 's/^Secret=${project}_gm_token,/Secret=other_gm_token,/' $d_gm|podman secret"
+  "drop-in 加了對外發布埠|printf 'PublishPort=9091:9091\n' >>$d_bac|PublishPort"
+  "大廳沒連到放了的後台|sed -i.bak '/lobby-open-gm/d' site.caddy|沒有連到 /gm/"
+  "大廳列了沒部署的後台|sed -i.bak 's/data-testid=\"lobby-tool-gm\"/data-testid=\"lobby-tool-ops\"/' site.caddy|沒部署的後台 ops"
+  "大廳的後台連結指到沒部署的後台|sed -i.bak 's#data-testid=\"lobby-open-gm\" href=\"/gm/\"#data-testid=\"lobby-open-gm\" href=\"/ops/\"#' site.caddy|/ops/"
+  "私有網路沒設固定網段|sed -i.bak '/^Subnet=/d' quadlet/$project-gm-net.network|Subnet"
+  "私有網路的網段不在 10.250.0.0/16|sed -i.bak 's#^Subnet=.*#Subnet=10.89.1.0/24#' quadlet/$project-gm-net.network|10.250"
+  "私有網路的網段和宣告的不同|sed -i.bak 's#^Subnet=.*#Subnet=10.250.9.0/24#' quadlet/$project-gm-net.network|peer_subnets"
+  "被呼叫方沒拿到網段|sed -i.bak '/^Environment=MR_GM_PEER_NET=/d' $d_bac|MR_GM_PEER_NET"
+  "呼叫方拿到的網段和私有網路不同|sed -i.bak 's#^Environment=MR_GM_PEER_NET=.*#Environment=MR_GM_PEER_NET=10.250.0.0/16#' $d_gm|MR_GM_PEER_NET"
+  "呼叫方的網址指到 edge 上的名稱|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-a:9091#' $d_gm|共用的名稱"
+  "呼叫方的網址指到沒加入私有網路的服務|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-slots-gm:9091#' $d_gm|共用的名稱"
+  "私有網路上的名稱也掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm#' quadlet/$project-x-slots@.container|只能在"
+  "鍵名前後加空白躲過秘密檢查|printf '[Container]\nSecret = other_gm_token,type=env,target=X\n' >>quadlet/$project-x-slots@.container|podman secret"
+  "鍵名前後加空白躲過管理埠檢查|printf 'Environment = MR_ADMIN_ADDR=0.0.0.0:6060\n' >>$d_bac|MR_ADMIN_ADDR"
+  "一行 Environment 設兩個變數|printf 'Environment=MR_X=1 MR_ADMIN_ADDR=0.0.0.0:6060\n' >>$d_bac|一行一個"
+  "Environment 帶引號|printf 'Environment=\"MR_ADMIN_ADDR=0.0.0.0:6060\"\n' >>$d_bac|引號"
+  "加了 PodmanArgs|printf 'PodmanArgs=--network=host\n' >>$d_bac|PodmanArgs"
+  "加了 Pod|printf 'Pod=other.pod\n' >>$d_bac|Pod="
+  "加了 EnvironmentFile|printf 'EnvironmentFile=/etc/passwd\n' >>$d_bac|EnvironmentFile"
+  "用主機的網路|printf 'Network=host\n' >>$d_bac|Network=host"
+  "共用別的容器的網路|printf 'Network=container:other\n' >>$d_bac|Network=container:other"
+  "共用別的網路命名空間|printf 'Network=ns:/proc/1/ns/net\n' >>$d_bac|Network=ns:/proc/1/ns/net"
+  "加入部署包以外的網路|printf 'Network=other-db.network\n' >>$d_bac|other-db.network"
+  "管理路徑沒擋 internal|sed -i.bak 's/internal)(/xinternalx)(/' site.caddy|/gm/internal"
+  "網址帶使用者資訊|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091@evil.example/#' $d_gm|共用的名稱"
+  "網址帶路徑|sed -i.bak 's#^Environment=MR_GM_BACCARAT_URL=.*#Environment=MR_GM_BACCARAT_URL=http://$project-baccarat-gm:9091/x#' $d_gm|共用的名稱"
+  "私有網路上只有 GM 自己|rm $d_bac|只有 gm 自己"
+  "掛主機路徑|printf 'Volume=/var/lib/containers/storage/secrets:/s:ro\n' >>$d_bac|Volume="
+  "掛部署包以外的具名卷|printf 'Volume=other-db.volume:/x\n' >>$d_bac|Volume="
+  "加了 GlobalArgs|printf 'GlobalArgs=--root=/x\n' >>$d_bac|GlobalArgs="
+  "加了 ContainersConfModule|printf 'ContainersConfModule=/etc/x.conf\n' >>$d_bac|ContainersConfModule="
+  "加了 ExecStartPre|printf '[Service]\nExecStartPre=/usr/bin/true\n' >>$d_bac|ExecStartPre="
+  "加了 AddHost|printf 'AddHost=$project-baccarat-gm:10.250.1.9\n' >>$d_gm|AddHost="
+  "不認得的段|printf '[X-Evil]\nFoo=bar\n' >>$d_bac|X-Evil"
+  "私有網路上的名稱用大寫掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=${project^^}-BACCARAT-GM#' quadlet/$project-x-slots@.container|只能在"
+  "私有網路上的名稱加尾端的點掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm.#' quadlet/$project-x-slots@.container|只能在"
+  "私有網路上位子的名稱掛到 edge 上|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,alias=$project-baccarat-gm-a#' quadlet/$project-x-slots@.container|只能在"
+  "網路檔借用別的網路名稱|sed -i.bak 's/^NetworkName=.*/NetworkName=arcade-gm-net/' quadlet/$project-gm-net.network|NetworkName="
+  "資料卷檔借用別的卷名稱|sed -i.bak 's/^VolumeName=.*/VolumeName=arcade-db/' quadlet/$project-db.volume|VolumeName="
+  "多了 .kube 單元|printf '[Kube]\nYaml=/x.yaml\n' >quadlet/$project-evil.kube|.kube"
+  "段外的設定|printf 'Foo=bar\n[Container]\n' >quadlet/$project-x-gm@.container.d/$project-a.conf|[-]"
+)
+
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}"; do
   IFS='|' read -r b name mutate want <<<"$c"
   dir="$tmp/case"
   rm -rf "$dir"; cp -R "$tmp/$b/$project" "$dir"

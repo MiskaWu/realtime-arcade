@@ -3,7 +3,7 @@
 #   make -C deploy up PODMAN=docker 沒有 podman 時用 Docker
 #   make -C deploy run IMAGE=<倉庫>:sha-<7>  不建映像，直接跑倉庫上已發佈的那一份（先登入倉庫；deploy/README.md）
 #   make -C deploy smoke-local      建映像、每款有伺服器的遊戲各起一個容器、跑 L6 冒煙（deploy/smoke/l6.sh）、停容器
-#   make -C deploy print            印出這次會收哪些遊戲、本機各用哪個埠
+#   make -C deploy print            印出這次映像收哪些服務、本機各用哪個埠
 PODMAN ?= podman
 IMAGE  ?= localhost/realtime-arcade:dev
 BIND   ?= 127.0.0.1
@@ -12,10 +12,11 @@ NAME   ?= arcade-local
 ROOT   := $(abspath $(CURDIR)/..)
 OUT    ?= $(ROOT)/deploy/smoke/out
 REV    := $(shell git -C $(ROOT) rev-parse HEAD 2>/dev/null || echo unknown)
-# 收哪些遊戲讀根 Makefile 的能力宣告（和 image.yml、l6.sh 同一個來源）；不讓 GAME 與命令列變數把清單縮小
-caps         = $(shell env -u GAME -u MAKEFLAGS $(MAKE) -s --no-print-directory -C $(ROOT) print-games CAPS="$(1)")
-SERVER_GAMES := $(call caps,server)
-WEB_GAMES    := $(call caps,server web)
+# 映像收哪些服務問 deploy/ci/services.sh（遊戲的能力宣告加上 deploy/services.json 的平台服務，和部署包同一個來源），給原始碼目錄。
+# 本機容器與 L6 只跑遊戲（平台服務沒有 bot）：讀根 Makefile 的能力宣告（和 l6.sh 同一個來源）；不讓 GAME 與命令列變數把清單縮小
+SERVER_DIRS  := $(shell $(ROOT)/deploy/ci/services.sh dirs server)
+WEB_DIRS     := $(shell $(ROOT)/deploy/ci/services.sh dirs server web)
+SERVER_GAMES := $(shell env -u GAME -u MAKEFLAGS $(MAKE) -s --no-print-directory -C $(ROOT) print-games CAPS=server)
 UP_GAME      ?= memory-rush
 # 每款一個容器：名稱 $(NAME)-<id>，對外埠照 SERVER_GAMES 的順序從 PORT 往上排（<id>:<埠>）
 SLOTS        := $(shell p=$(PORT); for g in $(SERVER_GAMES); do echo $$g:$$p; p=$$((p + 1)); done)
@@ -32,13 +33,13 @@ run_flags    = --name $(NAME)-$(1) -p $(BIND):$(2):8080 --cpus 1 --read-only --t
 help: ## 列出目標
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{ printf "  %-12s %s\n", $$1, $$2 }'
 
-print: ## 印出會收哪些遊戲、本機各用哪個埠
-	@echo "有伺服器（進映像、跑 L6）：$(SERVER_GAMES)"; echo "有前端（進映像）：$(WEB_GAMES)"; echo "本機容器的埠：$(SLOTS)"
+print: ## 印出映像收哪些服務、本機各用哪個埠
+	@echo "伺服器進映像：$(SERVER_DIRS)"; echo "前端進映像：$(WEB_DIRS)"; echo "本機容器與 L6 的遊戲：$(SERVER_GAMES)"; echo "本機容器的埠：$(SLOTS)"
 
-image: ## 建映像：收能力宣告了 server 的遊戲，前端只建也宣告了 web 的（Dockerfile 在 repo 根目錄）
-	$(if $(SERVER_GAMES),,$(error 沒有任何遊戲宣告 server（make -s print-games CAPS=server 是空的）))
+image: ## 建映像：收宣告了 server 的服務（遊戲與平台服務），前端只建也宣告了 web 的（Dockerfile 在 repo 根目錄）
+	$(if $(SERVER_DIRS),,$(error 沒有任何服務宣告 server（deploy/ci/services.sh dirs server 是空的或失敗）))
 	$(PODMAN) build --label org.opencontainers.image.revision=$(REV) \
-	  --build-arg SERVER_GAMES="$(SERVER_GAMES)" --build-arg WEB_GAMES="$(WEB_GAMES)" \
+	  --build-arg SERVER_DIRS="$(SERVER_DIRS)" --build-arg WEB_DIRS="$(WEB_DIRS)" \
 	  -t $(IMAGE) -f $(ROOT)/Dockerfile $(ROOT)
 
 up: image ## 一行啟動：建映像後前景跑 UP_GAME，Ctrl-C 結束（容器會被移除）

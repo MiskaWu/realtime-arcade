@@ -157,12 +157,16 @@ jobs:
         env:
           SHA: ${{ github.sha }}
         run: |
-          list=$(deploy/ci/games.sh next list) # 先存起來：失敗時這一步才會停
-          read -r -a games <<<"$list"
-          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${games[@]}"
-          deploy/bundle/build.sh arcade "localhost/realtime-arcade:$SHA" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${games[@]}"
-          # 還沒宣告 server 的兩款先用名字產生一次，宣告的那一天才不會第一次跑
-          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots
+          list=$(deploy/ci/services.sh next list) # 先存起來：失敗時這一步才會停
+          read -r -a services <<<"$list"
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${services[@]}"
+          # 正式環境：遊戲沿用預備環境的（上架清單還沒有時也驗得到），平台服務只收 envs 列了 prod 的（GM 後台不進正式環境）
+          games=$(deploy/ci/services.sh next games)
+          platform=$(deploy/ci/services.sh prod platform)
+          read -r -a prod <<<"$games $platform"
+          deploy/bundle/build.sh arcade "localhost/realtime-arcade:$SHA" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${prod[@]}"
+          # 還沒宣告 server 的服務（三款遊戲與 GM 後台）先用名字產生一次，宣告的那一天才不會第一次跑
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm
       - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
         run: |
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade" "$RUNNER_TEMP/bundle-all/arcade-next"; do
@@ -275,9 +279,9 @@ jobs:
           REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
         run: |
           [[ "$TAG" =~ ^sha-[0-9a-f]{7}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::push-next 沒給出標籤或摘要"; exit 1; }
-          list=$(deploy/ci/games.sh next list) # 先存起來：失敗時這一步才會停
-          read -r -a games <<<"$list"
-          deploy/bundle/build.sh "$NEXT_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$NEXT_DOMAIN" "$RUNNER_TEMP/bundle" "${games[@]}"
+          list=$(deploy/ci/services.sh next list) # 遊戲與平台服務；先存起來，失敗時這一步才會停
+          read -r -a services <<<"$list"
+          deploy/bundle/build.sh "$NEXT_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$NEXT_DOMAIN" "$RUNNER_TEMP/bundle" "${services[@]}"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ARCADE_NEXT_DEPLOY_ROLE }}
@@ -300,7 +304,7 @@ jobs:
 
   l6-next:
     # 對預備環境跑 L6（E3）。每款在 /<遊戲>/ 底下（deploy/README.md「多款遊戲的網址怎麼分」）；
-    # 打哪幾款和部署包放哪幾款問同一支 deploy/ci/games.sh，新遊戲宣告 server 之後自己會出現。
+    # 打哪幾款和部署包放哪幾款問同一支 deploy/ci/services.sh，新遊戲宣告 server 之後自己會出現（平台服務沒有 bot，不打）。
     needs: deploy-next
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04
@@ -323,8 +327,8 @@ jobs:
           for g in $games; do pnpm -C "games/$g/web" exec playwright install --with-deps chromium; done
       - name: L6 對預備環境（驗收 E3）
         run: |
-          urls=$(deploy/ci/games.sh next urls "$NEXT_DOMAIN") # 先存起來：失敗時這一步才會停
-          skip=$(deploy/ci/games.sh next skipped)
+          urls=$(deploy/ci/services.sh next urls "$NEXT_DOMAIN") # 先存起來：失敗時這一步才會停
+          skip=$(deploy/ci/services.sh next skipped)
           L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" L6_LOBBY="https://$NEXT_DOMAIN/" make verify-l6 URLS="$urls"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
