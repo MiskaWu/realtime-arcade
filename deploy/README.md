@@ -190,7 +190,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
 
-伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 原樣印出。所以伺服器與遷移不可記錄連線字串、密碼或任何秘密的值。
+伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 印出來。印之前先經 `deploy/ci/redact.sh` 遮蔽：網址裡的帳號密碼（`postgres://***@…`）、`password=` 這類鍵值、已知的權杖樣式與 ARN 的帳號編號（#114 P-15；規則與回歸測試見該檔與 `ci.test.sh`「遮蔽」）。遮蔽是第二道防線、照樣式比對，擋不了任意格式的秘密，所以伺服器與遷移仍不可記錄連線字串、密碼或任何秘密的值。
 
 ### 和平台的約定
 
