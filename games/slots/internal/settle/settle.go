@@ -32,7 +32,7 @@ type Fair interface {
 	NewSeed() [32]byte
 	Commit(seed, versionHash [32]byte, rulesVersion uint32) [32]byte
 	// Source 是一局的亂數來源。
-	Source(seed [32]byte, clientSeed string, nonce uint64) sim.Source
+	Source(seed [32]byte, clientSeed string, nonce uint64) (sim.Source, error)
 }
 
 // Config 是結算一款老虎機需要的東西。
@@ -188,7 +188,11 @@ func ifUnseen(code Code, r *Round) *Round {
 func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
 	e := acc.Active
 	m := s.machine(e.Version)
-	res, err := m.Spin(s.cfg.Fair.Source(e.Seed, e.ClientSeed, e.NextNonce), req.LineBet)
+	src, err := s.cfg.Fair.Source(e.Seed, e.ClientSeed, e.NextNonce)
+	if err != nil {
+		return Round{}, fmt.Errorf("亂數: %w", err)
+	}
+	res, err := m.Spin(src, req.LineBet)
 	if err != nil {
 		return Round{}, fmt.Errorf("開獎: %w", err)
 	}

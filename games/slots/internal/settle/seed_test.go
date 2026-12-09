@@ -50,7 +50,7 @@ func TestActivateUsesTheCommittedSeedAndRevealsTheOld(t *testing.T) {
 }
 
 func TestActivateMismatch(t *testing.T) {
-	store := NewMemory()
+	store := NewMemory(1 << 20)
 	w := newWorld(t, "v1", store)
 	acc := w.enter(t, "p")
 	bad := acc.Pending.Commit
@@ -82,7 +82,7 @@ func TestActivateMismatch(t *testing.T) {
 
 // 版本在種子期內固定：切換版本後舊種子期的 Spin 被拒、積分不變，換掉的待啟用種子保留；確認（啟用）後才玩到新版本。
 func TestVersionChangeNeedsANewEpoch(t *testing.T) {
-	store := NewMemory()
+	store := NewMemory(1 << 20)
 	old := newWorld(t, "v1", store)
 	acc := old.enter(t, "p")
 	old.spin(t, "p", 1, 1)
@@ -129,5 +129,27 @@ func TestActivateRateLimit(t *testing.T) {
 	w.advance(rej.RetryAfter)
 	if _, err := w.Activate(t.Context(), "p", "x", w.state(t, "p").Account.Pending.Commit); err != nil {
 		t.Fatalf("等待之後：%v", err)
+	}
+}
+
+// 記憶體儲存到上限時移除最久沒動的玩家；留下來的人帳照樣平，被移除的人回來是新帳戶。
+func TestMemoryEvictsTheIdlePlayer(t *testing.T) {
+	w := newWorld(t, "v1", NewMemory(20))
+	w.enter(t, "idle")
+	w.spin(t, "idle", 1, 10)
+	w.enter(t, "busy")
+	for n := range 30 {
+		w.spin(t, "busy", n, 1)
+		w.ack(t, "busy", n)
+	}
+	if rows, _ := w.History(t.Context(), "busy", MaxHistory); len(rows) != 30 {
+		t.Fatalf("正在玩的人剩 %d 局", len(rows))
+	}
+	bal := balances(w.store.Entries())
+	if bal[platformAccount] != -OpeningGrant || bal[playerAccount("busy")] != w.balance(t, "busy") || bal[playerAccount("idle")] != 0 {
+		t.Fatalf("帳不平：%v", bal)
+	}
+	if st := w.state(t, "idle"); st.Account.Balance != OpeningGrant || st.Account.Active != nil || st.Unacked != nil {
+		t.Fatalf("被移除的人：%+v", st)
 	}
 }

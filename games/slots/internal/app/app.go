@@ -1,0 +1,161 @@
+// Package app 把老虎機的各模組組裝成一個伺服器，並負責優雅關機。
+// games/slots/cmd/server 只讀設定與訊號；L3 測試用這個套件在進程內起整個伺服器。
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/api"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/config"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/token"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
+	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
+)
+
+// memoryLimit 是記憶體儲存的上限（局紀錄加玩家數）。一局約 1 KB，容器上限 256 MB。
+const memoryLimit = 100_000
+
+// App 是組裝好的伺服器。
+type App struct {
+	cfg      config.Config
+	logger   *slog.Logger
+	services []*settle.Service
+	stores   []*settle.Memory
+	hub      *wsconn.Hub
+	api      *api.Server
+	webRoot  *os.Root
+	public   *http.Server
+}
+
+// New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
+func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) {
+	a := &App{cfg: cfg, logger: logger}
+	reg, err := engine.NewRegistry(lines.New())
+	if err != nil {
+		return nil, fmt.Errorf("註冊機制: %w", err)
+	}
+	cat, err := engine.LoadAll(titles.FS, reg)
+	if err != nil {
+		return nil, fmt.Errorf("載入款式: %w", err)
+	}
+	games := map[string]wsconn.Game{}
+	for _, t := range cat.Titles() {
+		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
+		svc, err := service(t, cfg.Version, store, clk)
+		if err != nil {
+			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
+		}
+		a.services, a.stores = append(a.services, svc), append(a.stores, store)
+		games[t.Model.ID] = svc
+	}
+	var web fs.FS
+	if cfg.WebDir != "" {
+		// 以 os.Root 開：「..」與指到目錄外的符號連結都打不開。開不了就啟動失敗，不默默回 404。
+		root, err := os.OpenRoot(cfg.WebDir)
+		if err != nil {
+			return nil, fmt.Errorf("開啟前端目錄: %w", err)
+		}
+		a.webRoot, web = root, root.FS()
+	}
+	signer := token.New(cfg.JWTSecret)
+	a.hub = wsconn.New(wsconn.Config{Games: games, Verifier: signer, Clock: clk, Logger: logger, Origins: cfg.AllowedOrigins})
+	a.api = api.New(api.Config{
+		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, GuestPerMin: cfg.GuestPerMin, Proxies: cfg.TrustedProxies,
+	})
+	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	return a, nil
+}
+
+// service 建立一款的結算。第一版只開一個 RTP 版本（裁決 D-2026-12-09-C-01）：version 空字串就用款式的預設版本。
+func service(t *engine.Title, version string, store settle.Store, clk clock.Clock) (*settle.Service, error) {
+	c := settle.Config{Effective: version, LineBets: t.LineBets, Fair: fairness{}, Store: store, Now: clk.Now}
+	if version == "" {
+		c.Effective = t.Default.ID
+	}
+	for _, v := range t.Versions {
+		c.Versions = append(c.Versions, settle.Version{ID: v.ID, RTP: v.RTP.String(), Combo: settle.Combo{Hash: v.Hash, Rules: sim.RulesVersion}})
+		c.Machines = append(c.Machines, v.Machine)
+	}
+	svc, err := settle.New(c)
+	if err != nil {
+		return nil, fmt.Errorf("建立結算: %w", err)
+	}
+	return svc, nil
+}
+
+// fairness 把 internal/fair 接成 settle.Fair。
+type fairness struct{}
+
+func (fairness) NewSeed() [32]byte { return ids.Seed32() }
+
+func (fairness) Commit(seed, hash [32]byte, rules uint32) [32]byte {
+	return fair.Commit(fair.Seed(seed), hash, rules)
+}
+
+func (fairness) Source(seed [32]byte, clientSeed string, nonce uint64) (sim.Source, error) {
+	key, err := fair.NewKey(fair.Seed(seed), clientSeed)
+	if err != nil {
+		return nil, fmt.Errorf("金鑰: %w", err)
+	}
+	s, err := key.Stream(nonce)
+	if err != nil {
+		return nil, fmt.Errorf("亂數序列: %w", err)
+	}
+	return s, nil
+}
+
+// Handler 是公開埠的路由。
+func (a *App) Handler() http.Handler { return a.public.Handler }
+
+// Serve 服務到 ctx 取消（收到訊號），然後優雅關機。
+func (a *App) Serve(ctx context.Context, ln net.Listener) error {
+	errc := make(chan error, 1)
+	go func() { errc <- a.public.Serve(ln) }()
+	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "listen", ln.Addr().String())...)
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		serveErr = fmt.Errorf("serve %s: %w", ln.Addr(), err)
+		a.logger.ErrorContext(ctx, "listener 結束，開始關機", "err", err)
+	}
+	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
+	defer cancel()
+	err := errors.Join(serveErr, a.Shutdown(stop))
+	if herr := a.public.Shutdown(stop); herr != nil {
+		err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), a.public.Close())
+	}
+	a.logger.InfoContext(ctx, "關機完成")
+	return err
+}
+
+// Shutdown 停止收新局、關閉全部連線。一局是原子的，沒有「打到一半」要等。
+func (a *App) Shutdown(ctx context.Context) error {
+	a.api.Drain()
+	for _, s := range a.services {
+		s.Close()
+	}
+	err := a.hub.Shutdown(ctx)
+	if a.webRoot != nil {
+		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
+	}
+	if err != nil {
+		return fmt.Errorf("關閉連線: %w", err)
+	}
+	return nil
+}
