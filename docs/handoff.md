@@ -147,4 +147,4 @@
 - 推 GitHub 走 SSH；HTTPS 遠端網址在沒有存憑證的機器上會失敗。
 - 搬目錄後 Python bot 的虛擬環境會失效（腳本寫死舊路徑），在 `games/memory-rush/bots/python` 跑一次 `uv sync --reinstall`。
 - 某台 WSL 連本機 28080、29090 埠會卡住，L5 改用 `MR_L5_ADDR=127.0.0.1:38080 MR_L5_ADMIN=127.0.0.1:39090`，原因沒查。
-- 教訓總表在 [lessons.md](lessons.md)。
+- 教訓的入口與範本在 [lessons.md](lessons.md)，條目一條一檔在 [lessons/](lessons/)（沒有總表）。

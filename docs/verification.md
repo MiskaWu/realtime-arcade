@@ -61,7 +61,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 產生碼漂移 | `make proto sqlc` 後 `git diff --exit-code` | `make gen-check` |
 | `check-versions.sh` | 設定檔釘選版本 = references.md | `make check-versions` |
 | 無金流（憲法第 12 條） | 依賴與鎖檔不含已知的金流、內購、廣告 SDK（`check-no-payment.sh`） | `make check-no-payment` |
-| 文件與程式一致 | lessons「已強制」的強制手段存在；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
+| 文件與程式一致 | lessons「已強制」的強制手段存在；教訓檔 `docs/lessons/<編號>.md` 的檔名與標題的編號相符、一檔只有一條、入口頁 `docs/lessons.md` 程式碼區塊以外不得有條目標題（`check-lessons.sh`）；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
 | repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在誘餌 repo 裡跑（工作目錄與 `GIT_DIR` 都是誘餌），跑完誘餌的分支、HEAD、reflog、設定檔與工作樹都不變；一支失敗不中斷，全部跑完才判定（`run-script-tests.sh`）。執行器自己的測試 `run-script-tests.test.sh` 先在執行器外直接跑一次，執行器把失敗吞掉時才看得到；兩支都跑完才判定 | `make test-scripts` |
 | 正式建置無 test hook | `dist/` 內 `__MR_TEST__` 0 筆 | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |

@@ -154,7 +154,7 @@ Fable 的用法：只有 Fable 用量見底時，才改用 Opus 5.5 xhigh 做「
 
 ## 7. 遇到的問題與處理
 
-每一項都寫：發生什麼、結構上的根因、怎麼處理、之後靠什麼擋。lessons 的完整條目在 [lessons.md](lessons.md)。
+每一項都寫：發生什麼、結構上的根因、怎麼處理、之後靠什麼擋。lessons 的入口與範本在 [lessons.md](lessons.md)，條目一條一檔在 [lessons/](lessons/)。
 
 ### 7.1 CI 把 GitHub 合成的合併節點當成 PR 的 commit（L-018）
 
