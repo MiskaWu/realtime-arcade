@@ -11,13 +11,16 @@
 | 項目 | 做法 | 依據 |
 |---|---|---|
 | 容器 | `/app/<遊戲>/server`；`MR_ADDR=0.0.0.0:8080`、`MR_ADMIN_ADDR=127.0.0.1:9090`、`MR_WEB_DIR=/app/<遊戲>/web`、`MR_SHUTDOWN_TIMEOUT_MS`、`GOMEMLIMIT` | 部署包的單元（`deploy/README.md`「新遊戲的伺服器要配合什麼」） |
-| 登入密鑰 | 只從既有的 Secret 讀（預設 `arcade-jwt` 的 `jwt_secret`），各款共用；套件不產生也不收值 | 同上「憑證」那列 |
+| 映像 | 一律寫成 `倉庫:標籤@摘要`：倉庫、標籤、摘要都必填，標籤不收 `latest` | 部署包同樣的寫法；標籤可以被改指別的映像，摘要才釘得住拉到的是哪一份 |
+| 登入密鑰 | 只從既有的 Secret 讀（預設 `arcade-jwt` 的 `jwt_secret`），各款共用；套件不產生也不收值。名稱限 Kubernetes 資源名稱的格式，範本加引號 | 同上「憑證」那列 |
 | 探針 | 啟動與存活看 `/healthz`；就緒看 `/readyz`（每 5 秒、等 4 秒、連 3 次，同單元的健康檢查） | 排空時 `/readyz` 回 503；存活若看它會把排空中的 Pod 殺掉 |
 | 停止 | 先等 5 秒（`preStop` 的內建 sleep）再送 SIGTERM；停止寬限大於「等待 + 關機總期限」 | 見下方「為什麼停止前要等」 |
 | 資源 | 別款 128 MiB、半顆 CPU、`GOMEMLIMIT=96MiB`、關機 30 秒、寬限 45 秒；搶記憶體 256 MiB、一顆 CPU、關機 120 秒、寬限 150 秒 | 兩份單元範本；`test.sh` 比對，改一邊沒改另一邊就紅 |
 | 安全 | 非 root（65532）、唯讀根檔案系統（`/tmp` 掛 16 MiB 的 emptyDir）、拿掉全部權能、不升權、seccomp RuntimeDefault、不掛服務帳號權杖 | Pod Security「restricted」；`kind.test.sh` 在強制 restricted 的命名空間實跑 |
 | 換版 | 一個副本；`maxSurge 1`、`maxUnavailable 0`：新的就緒了才停舊的 | 主機上 a/b 兩個位子的做法 |
-| 對外 | Service 只能是 ClusterIP（結構描述擋 LoadBalancer、NodePort），80 轉容器的 8080 | 叢集上不對外開；驗證經 port-forward。對外開會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效 |
+| 對外 | Service 一律 ClusterIP，類型不開放設定（範本寫死；values 寫了 `service.type` 會被當成打錯的欄位擋下），80 轉容器的 8080 | 叢集上不對外開；驗證經 port-forward。對外開會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效 |
+
+服務類型、映像摘要、密鑰名稱這三項，部署端用 `--skip-schema-validation` 關掉結構描述時，範本自己也守住（`test.sh` 的「繞過結構描述」幾項）。
 
 和主機的差別只有三處：叢集上沒有 edge-caddy（`MR_TRUSTED_PROXIES` 預設不設，伺服器只看連線的對端）、沒有資料庫（搶記憶體用記憶體儲存）、停止前多等 5 秒。
 
@@ -49,7 +52,8 @@ deploy/helm/kind.test.sh   # 本機 kind 叢集實跑：結構、restricted、�
 
 ```bash
 go -C tools/k8s tool helm upgrade --install arcade "$PWD/deploy/helm/arcade" --namespace arcade \
-  --set image.repository=<倉庫> --set image.tag=sha-<7> --set "games={$(deploy/ci/games.sh next list | tr ' ' ,)}" --wait
+  --set image.repository=<倉庫> --set image.tag=sha-<7> --set image.digest=sha256:<摘要> \
+  --set "games={$(deploy/ci/games.sh next list | tr ' ' ,)}" --wait
 ```
 
 命名空間與 `arcade-jwt` 這個 Secret 要先有；命名空間建議標 `pod-security.kubernetes.io/enforce=restricted`。

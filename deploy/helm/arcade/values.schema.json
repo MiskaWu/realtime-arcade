@@ -19,7 +19,11 @@
       "properties": {
         "repository": { "type": "string" },
         "tag": { "type": "string", "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$" },
-        "digest": { "type": "string", "pattern": "^(sha256:[0-9a-f]{64})?$" },
+        "digest": {
+          "description": "必填：映像寫成 倉庫:標籤@摘要，標籤被改指也拉不到別份",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
         "pullPolicy": { "enum": ["IfNotPresent", "Always", "Never"] }
       }
     },
@@ -28,8 +32,18 @@
       "additionalProperties": false,
       "required": ["name", "key"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "key": { "type": "string", "minLength": 1 }
+        "name": {
+          "description": "Secret 的名稱：Kubernetes 資源名稱的格式（DNS 子網域）",
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        },
+        "key": {
+          "description": "Secret 裡的鍵：英數、連字號、底線、點",
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^[-._a-zA-Z0-9]+$"
+        }
       }
     },
     "defaults": {
@@ -54,14 +68,11 @@
       "additionalProperties": { "$ref": "#/definitions/settings" }
     },
     "service": {
+      "description": "類型一律 ClusterIP、不開放設定（templates/service.yaml 寫死）：LoadBalancer／NodePort 會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效",
       "type": "object",
       "additionalProperties": false,
-      "required": ["type", "port"],
+      "required": ["port"],
       "properties": {
-        "type": {
-          "description": "只開叢集內部。LoadBalancer／NodePort 會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效",
-          "enum": ["ClusterIP"]
-        },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     }
