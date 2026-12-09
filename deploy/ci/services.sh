@@ -9,9 +9,7 @@
 #       services.sh released                     上架清單列了的遊戲（大廳用它決定標不標「預覽版」），沒有上架清單就印空行
 #       services.sh dirs <能力…>                 同時宣告了這些能力（server、web）的服務的原始碼目錄，映像建置用（Dockerfile 的 SERVER_DIRS、WEB_DIRS）
 #       services.sh kind <id>                    game 或 platform（部署包依它選單元）
-#       services.sh calls <id>                   這個服務要呼叫哪幾款遊戲（宣告的 calls），沒有就印空行
 #       services.sh envs <id>                    平台服務放哪些環境（宣告的 envs）；遊戲放哪個環境看上面的清單
-#       services.sh peer-subnet <id> <next|prod>  這個服務在這個環境的私有網路網段（宣告的 peer_subnets），沒宣告就失敗
 #       services.sh ids                          宣告了的平台服務（不分環境與能力），以空白分隔；部署包檢查用它找不該出現的權杖
 #       services.sh env-of <專案>                這個專案是哪個環境（arcade-next 是 next、arcade 是 prod），部署包靠它決定收不收平台服務
 #       services.sh check                        只檢查宣告（其他用法每次也都先檢查）
@@ -23,41 +21,34 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "services.sh：$*" >&2; exit 1; }
-usage="用法：services.sh <next|prod> <list|games|platform|urls <網域>|skipped>、services.sh released、services.sh dirs <能力…>、services.sh <kind|calls|envs> <id>、services.sh peer-subnet <id> <next|prod>、services.sh ids、services.sh env-of <專案>、services.sh check"
+usage="用法：services.sh <next|prod> <list|games|platform|urls <網域>|skipped>、services.sh released、services.sh dirs <能力…>、services.sh <kind|envs> <id>、services.sh ids、services.sh env-of <專案>、services.sh check"
 manifest=release/manifest.json
 decl=${DEPLOY_SERVICES:-$root/deploy/services.json}
 name_re='^[a-z][a-z0-9-]*$'
 has() { local x=$1 y; shift; for y in "$@"; do [[ "$x" == "$y" ]] && return 0; done; return 1; }
 in_words() { [[ " $2 " == *" $1 "* ]]; } # in_words <字> <以空白分隔的清單>
 
-# ---- 平台服務的宣告：每一筆 id、kind、caps、envs、calls，有 calls 的再加 peer_subnets ----
+# ---- 平台服務的宣告：每一筆恰好 id、kind、caps、envs 四個欄位 ----
 # 能力和遊戲同一組名稱，各有標誌檔，兩個方向都擋（同根 Makefile 的能力宣告守門）：
 #   server  platform/<id>/cmd/server/main.go（進映像、可以部署）
 #   web     platform/<id>/web/package.json（前端由該服務的伺服器提供，所以要先有 server）
-# calls 列這個服務要呼叫哪幾款遊戲的內部端點：部署包替它開一條只有它與被呼叫的遊戲在的私有網路（deploy/README.md「平台服務」）。
-# peer_subnets 是那條私有網路在每個環境的網段（{"next": "10.250.<n>.0/24"}）：網路建成固定網段，兩邊的程式只認這個網段裡的位址，
-# 同名的別名在別的網路上冒出來也連不到（共用主機的 DNS 會合併每條網路的結果，資安審查 2026-12-10）。
-# 一律是 10.250.0.0/16 裡的 /24：不和 edge（172.30.0.0/24）、主機所在的 VPC（172.31.0.0/16）、podman 自動配的 10.89.x 重疊；
-# 整份宣告裡不重複，因為預備與正式環境在同一台主機上，網段重疊的網路建不起來。
+# 平台服務不呼叫遊戲：部署包沒有私有網路與權杖（D-2026-12-10-B-01 丙），宣告裡多了別的欄位就擋。
 [[ -f "$decl" ]] || die "找不到 ${decl#"$root/"}（平台服務的宣告）"
 rows=$(jq -r '
   if (.services | type) != "array" then error("services 要是陣列") else .services[] end
   | . as $e
   | if type != "object" then error("每一筆要是物件：\($e | tojson)") else . end
   | if ((.id | type) != "string" or (.kind | type) != "string") then error("每一筆都要有 id、kind（字串）：\($e | tojson)") else . end
-  | if ([.caps, .envs, .calls] | map(type == "array" and all(.[]; type == "string")) | all) | not
-    then error("caps、envs、calls 要是字串陣列（沒有就寫 []）：\($e | tojson)") else . end
-  | if ((.peer_subnets // {}) | type == "object" and all(.[]; type == "string")) | not
-    then error("peer_subnets 要是物件，每個值是字串（{\"next\": \"10.250.1.0/24\"}）：\($e | tojson)") else . end
-  | [.id, .kind, (.caps | join(" ")), (.envs | join(" ")), (.calls | join(" ")),
-    ((.peer_subnets // {}) | to_entries | map("\(.key)=\(.value)") | join(" "))]
+  | if (keys - ["caps", "envs", "id", "kind"]) != [] then error("只收 id、kind、caps、envs 四個欄位，多了 \(keys - ["caps", "envs", "id", "kind"] | join("、"))：\($e | tojson)") else . end
+  | if ([.caps, .envs] | map(type == "array" and all(.[]; type == "string")) | all) | not
+    then error("caps、envs 要是字串陣列（沒有就寫 []）：\($e | tojson)") else . end
+  | [.id, .kind, (.caps | join(" ")), (.envs | join(" "))]
   | if any(.[]; test("[\t\n\r\u001f]")) then error("欄位不能有 tab 或換行：\($e | tojson)") else . end
   | join("\u001f") # 以 US 分隔：tab 是空白類的 IFS，空的欄位（caps: []）會被併掉
 ' "$decl" 2>&1) || die "讀不懂 ${decl#"$root/"}：$rows"
 p_ids=()
-declare -A p_caps=() p_envs=() p_calls=() caller_of=() p_subnet=() subnet_of=()
-subnet_re='^10\.250\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.0/24$'
-while IFS=$'\x1f' read -r id kind caps envs calls subnets; do
+declare -A p_caps=() p_envs=()
+while IFS=$'\x1f' read -r id kind caps envs; do
   [[ -n "$id" ]] || continue
   where="${decl#"$root/"} 的 $id"
   [[ "$id" =~ $name_re ]] || die "${decl#"$root/"}：服務名稱只能是小寫英數與連字號（它就是網址 /<id>/）：$id"
@@ -75,31 +66,8 @@ while IFS=$'\x1f' read -r id kind caps envs calls subnets; do
     fi
   done
   for e in $envs; do has "$e" next prod || die "$where：envs 只能是 next、prod，目前有「$e」"; done
-  for c in $calls; do
-    [[ "$c" =~ $name_re && -d "$root/games/$c" ]] || die "$where：calls 的「$c」不是 games/ 底下的遊戲"
-    # 被呼叫的遊戲把內部端點綁在呼叫方那條私有網路上的名稱，一個行程只能綁一個（deploy/README.md「平台服務」）
-    [[ -z "${caller_of[$c]-}" ]] || die "$where：$c 已經被 ${caller_of[$c]} 呼叫；一款遊戲的內部端點只能給一個平台服務"
-    caller_of[$c]=$id
-  done
-  for kv in $subnets; do
-    e=${kv%%=*} cidr=${kv#*=}
-    in_words "$e" "$envs" || die "$where：peer_subnets 的「$e」不在 envs（只替放了它的環境宣告網段）"
-    [[ "$cidr" =~ $subnet_re ]] ||
-      die "$where：peer_subnets 的 $e 要是 10.250.0.0/16 裡的一個 /24（10.250.<0-255>.0/24），目前是「$cidr」"
-    [[ -z "${subnet_of[$cidr]-}" ]] || die "$where：網段 $cidr 和 ${subnet_of[$cidr]} 重複（預備與正式在同一台主機上，網段重疊的網路建不起來）"
-    subnet_of[$cidr]="$id 的 $e"
-    p_subnet["$id $e"]=$cidr
-  done
-  if [[ -n "$calls" ]]; then
-    for e in $envs; do
-      [[ -n "${p_subnet["$id $e"]-}" ]] ||
-        die "$where：要呼叫遊戲（calls）就要替每個 envs 宣告私有網路的網段：peer_subnets 少了 $e（10.250.<n>.0/24）"
-    done
-  elif [[ -n "$subnets" ]]; then
-    die "$where：沒有 calls 就沒有私有網路，不用 peer_subnets"
-  fi
   p_ids+=("$id")
-  p_caps[$id]=$caps p_envs[$id]=$envs p_calls[$id]=$calls
+  p_caps[$id]=$caps p_envs[$id]=$envs
 done <<<"$rows"
 # 反過來：platform/ 底下有伺服器的都要宣告，否則它不進映像也不部署，卻沒有人知道
 shopt -s nullglob
@@ -134,11 +102,6 @@ case "${1-}:$#" in
     else die "$2 既不是 games/ 底下的遊戲，也沒在 ${decl#"$root/"} 宣告"; fi
     exit 0
     ;;
-  calls:2)
-    [[ "$2" =~ $name_re ]] || die "服務名稱不合法：$2"
-    echo "${p_calls[$2]-}"
-    exit 0
-    ;;
   envs:2)
     has "$2" "${p_ids[@]}" || die "$2 不是平台服務：遊戲放哪個環境看 services.sh <next|prod> list"
     echo "${p_envs[$2]}"
@@ -146,12 +109,6 @@ case "${1-}:$#" in
     ;;
   ids:1)
     echo "${p_ids[*]}"
-    exit 0
-    ;;
-  peer-subnet:3)
-    has "$2" "${p_ids[@]}" || die "$2 不是平台服務：只有平台服務有私有網路"
-    [[ -n "${p_subnet["$2 $3"]-}" ]] || die "$2 在 $3 沒有宣告私有網路的網段（${decl#"$root/"} 的 peer_subnets）"
-    echo "${p_subnet["$2 $3"]}"
     exit 0
     ;;
   env-of:2)

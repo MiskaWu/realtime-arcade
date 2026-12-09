@@ -170,8 +170,6 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `kind` | `platform`（遊戲的宣告在 `game.mk`，不寫在這裡） |
 | `caps` | 和遊戲同一組能力：`server`（有 `platform/<id>/cmd/server/main.go`）、`web`（有 `platform/<id>/web/package.json`，要先有 `server`）。兩個方向都核對目錄樹：有伺服器卻沒宣告也擋 |
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
-| `calls` | 要呼叫哪幾款遊戲的內部端點（下面）；一款遊戲只能給一個平台服務呼叫 |
-| `peer_subnets` | 有 `calls` 才要：私有網路在每個環境的固定網段，`{"next": "10.250.<n>.0/24"}`。`envs` 的每個環境都要有、整份宣告裡不重複（預備與正式在同一台主機上，網段重疊的網路建不起來，本機實測）；一律在 `10.250.0.0/16` 裡，不和 edge、VPC、podman 自動配的 `10.89.x` 重疊 |
 
 GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像與部署包；GM 線的 PR 把 `server`（之後 `web`）加上，下一次 `main` 部署就上預備環境。
 `image.yml` 的部署包檢查已經先用名字產生過放了 GM 的那一包。
@@ -179,55 +177,25 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：和別款遊戲一樣的兩個位子、健康檢查、停止等待與 128 MB；
 沒有 JWT 也不接資料庫；`MR_GM_ENV` 照專案填 `staging`（預備）或 `prod`。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
-**呼叫遊戲的內部端點**（`calls`）：GM 要呼叫百家樂的 `POST /internal/gm/v1/adjust`、`GET /internal/gm/v1/balance`。
+**不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
+這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。
 
-- 為什麼要固定網段：只靠名稱找，不一定找得到對方（本機 podman 6.2 實測）。
-  所以名稱只用來找人，認人看網段：兩邊只認 `MR_GM_PEER_NET` 裡的位址。
-- 私有網路：`<專案>-gm-net.network`（`Internal=true`，`Subnet=` 是 `peer_subnets` 宣告的網段）；部署包裡只有 GM 與這次也放了的百家樂加入，兩邊都拿 `MR_GM_PEER_NET=<網段>`。
-- 百家樂：內部端點開在另一個監聽（`MR_GM_ADDR`，埠 9091），用自己的網路介面找出落在 `MR_GM_PEER_NET` 裡的位址直接綁，不查名稱；找不到就不開。
-  `MR_GM_ADDR` 的名稱寫自己位子在這條網路上的 `<專案>-baccarat-gm-a`、`-b`，只用來對照。只在 edge 上的容器（edge-caddy、公網進來的請求）連不到這個位址（本機實測：連線逾時）。管理埠（`/metrics`、`/debug/pprof`）照舊只綁 `127.0.0.1`。
-- GM：打 `http://<專案>-baccarat-gm:9091`（`MR_GM_BACCARAT_URL`），兩個位子共用這個名稱；撥號只連 `MR_GM_PEER_NET` 內的位址，查到的其他位址一律不連。
-  換版時新舊位子都查得到：舊位子收到 SIGTERM 就先關掉內部端點，連線被拒，改連下一個位址，就打到新位子（本機實測：兩個位子都在時 6 次都到 a；a 關掉內部端點後 10 次都到 b）。
-- 權杖：`MR_GM_TOKEN` 來自 podman secret `<專案>_gm_token`（Parameter Store `/<專案>/gm_token`），兩邊拿同一把；部署包只把它給私有網路上的兩方。
-  擁有者要在 GM 與百家樂一起進預備環境的部署包之前建好這個參數：單元引用了主機上沒有的秘密就起不來，那次部署失敗。
-- 全部由 `build.sh` 從宣告推得：網路、別名、變數與秘密的名稱照服務名稱，網段照 `peer_subnets`。兩邊各一份 drop-in（`<單元檔>.d/<專案>-gm.conf`），百家樂的單元檔本身不變。
-  這次沒放百家樂（暫停清單）時 GM 照放，但沒有私有網路、網址與權杖，GM 顯示百家樂沒部署。
-- 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM，也就沒有權杖與私有網路。`build.sh` 擋；`check.sh` 也照 `deploy/services.json` 自己擋，不靠 `build.sh`。
-- `check.sh` 擋（私有網路，在上面的契約之外再核對）：加入私有網路的單元恰好是拿權杖的單元，而且只有 GM 和它呼叫的遊戲（`deploy/services.json` 的 `calls`），兩邊都要在；網段是宣告的那個、加入的單元都拿 `MR_GM_PEER_NET`；
-  GM 的網址整串是 `http://<私有網路上共用的名稱>:<埠>`（不帶路徑與使用者資訊）；私有網路上的別名不出現在任何別的網路上（`%i` 展開成 a、b 再比）；
-  內部端點只綁私有網路上自己位子的名稱；管理埠只綁 `127.0.0.1`；`NetworkAlias=` 不和逐網路的別名並用（並用時 podman 會丟掉逐網路的別名，本機實測）。
-  所以對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`。
-  沒有私有網路的部署包（正式環境、百家樂沒放的預備環境），任何單元都不能帶平台服務的權杖、網址、網段與內部端點；服務清單照 `deploy/services.json`。
-- `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`services/`、`peer/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」，終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
+- 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM；`build.sh` 擋。
+- `check.sh` 擋（平台服務）：任何單元都不帶平台服務的權杖、網址、網段與內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`），服務清單照 `deploy/services.json`；
+  `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
+  對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（並用時 podman 會丟掉逐網路的別名，本機實測）。
+- `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`game/`、`services/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」，終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
   每一行是範本的樣子：段名整行是 `[段]`、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的 `鍵=值`。
-  單元檔名只收範本產生的那幾種（`.container`、`.network`、`.volume`，名稱見 `check.sh` 的 `unit_stem`）；drop-in 只給範本單元，每個資料夾恰好一個 `<專案>-<平台服務>.conf`。
-  每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，只能出現一次的鍵（單元與它的 drop-in 合起來）只寫一次，同一條網路只加入一次、同一個變數只拿一個秘密。
+  單元檔名只收範本產生的那幾種（`.container`、`.network`、`.volume`，名稱見 `check.sh` 的 `unit_stem`）；`quadlet/` 裡不放資料夾（drop-in 一律不收）。
+  每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，只能出現一次的鍵只寫一次，同一條網路只加入一次、同一個變數只拿一個秘密。
   名稱只收固定字元，容器名稱與別名照單元檔名決定（正式環境的部署包也就拿不到預備環境的名稱）；資料庫以外的容器都有 `ReadOnly=true`、`NoNewPrivileges=true`、`DropCapability=ALL`。
   格式表是 `check.sh` 的 `val_re`；要用新的寫法就加在那裡，PR 說明為什麼安全。另外核對指到的東西在這個部署包裡：`Network=` 只能是 edge 或部署包裡的網路，`Volume=` 只掛部署包裡的具名卷，
   `Requires=`、`After=` 只拉部署包裡的單元，`NetworkName=`、`VolumeName=` 等於檔名。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
 - `check.sh` 的範圍：防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台，見 #114 P-26。
 
-伺服器要配合的（協調線轉給百家樂線與 GM 線；第二輪資安審查補了幾條）：
-
-- 百家樂
-  - `MR_GM_ADDR`、`MR_GM_TOKEN`、`MR_GM_PEER_NET` 都有值、網段合法、權杖至少 32 個字元，才開內部端點的監聽；缺一個就不開並記錯誤，遊戲本身照常。
-  - 綁定：用 `net.Interfaces()` 找出自己落在 `MR_GM_PEER_NET` 裡的位址，綁它加 `MR_GM_ADDR` 的埠；不查名稱。
-  - 兩個端點只掛在這個監聽上（公開埠與管理埠都沒有）。每個請求再查一次來源位址（`RemoteAddr`）在網段內；權杖用固定時間比對；`Authorization` 不進日誌與錯誤訊息。
-  - 限制請求大小與速率；`Idempotency-Key` 保存多久寫進規格，至少涵蓋 GM 的重試期間。
-  - 收到 SIGTERM 立刻關掉這個監聽，不等排空，GM 的請求才會改到新位子。
-- GM
-  - 沒有 `MR_GM_BACCARAT_URL` 就顯示百家樂沒部署。有網址但 `MR_GM_PEER_NET` 或 `MR_GM_TOKEN` 缺值、網段不合法，一律不打（失敗即關閉）。
-  - 撥號（`net.Dialer` 的 `Control`）把位址用 `netip.ParseAddrPort` 解析、`Unmap()` 之後，擋掉 `MR_GM_PEER_NET` 以外的。
-  - `http.Client`：`CheckRedirect` 回 `http.ErrUseLastResponse`（不跟轉址）、`Transport.Proxy = nil`（不吃 `HTTP_PROXY`）、設逾時。
-  - 帶 `Authorization: Bearer <MR_GM_TOKEN>` 與 `Idempotency-Key`；連線被拒時用同一個 key 重試。
-  - 預備環境的示範入口拿到的角色不能觸發百家樂的調整（GM 經 `/gm/` 對公網開）。
-
 已知限制：
 
-- 平台修好前，同主機的其他專案仍可能取得 GM 呼叫百家樂的權杖；影響限預備環境的積分；根治在主機平台，見 #114 P-26。
-- 換版的重疊期：新位子健康之後、舊位子收到 SIGTERM 之前（平台換位子的那幾秒），GM 的請求還會到舊位子，而已經進到新位子的玩家看不到那筆調整（帳本在各位子自己的記憶體裡）。百家樂的帳本搬進資料庫之前無法根治。
-- 擁有者建好 `/arcade-next/gm_token` 之後的下一次部署，平台看到秘密變了，預備環境的每個服務會重啟一次（tenant-deploy：秘密變了就重啟）。
-- 逐網路的別名、固定網段與範本單元的 drop-in 只在本機 podman 6.2 試過；名稱查詢的那項實測也只在 6.2。主機是 5.7，推論相同，要等第一次部署確認。
+- 逐網路的別名只在本機 podman 6.2 試過。主機是 5.7，推論相同，要等第一次部署確認。
 - 搶記憶體連資料庫另開分支改用固定位址（#114 的緩解）。
 - Helm（EKS 平行驗證，`deploy/helm/`）只部署遊戲，還沒有 GM。
 
@@ -242,7 +210,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 
 `templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
 `build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__`、`__STAGE__`（`staging` 或 `prod`）換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
-平台服務放 `services/<id>/` 自己的檔案，要呼叫遊戲的另外照 `peer/` 產生私有網路與 drop-in（「平台服務」一節）。
+平台服務放 `services/<id>/` 自己的檔案（「平台服務」一節）。
 打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
 
 | 檔 | 內容 |
@@ -250,14 +218,13 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
 | `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 45 秒；128 MB、半顆 CPU |
-| `quadlet/<專案>-gm-net.network`、`quadlet/<單元>.d/<專案>-gm.conf` | GM 與百家樂之間的私有網路（`Internal=true`、固定網段）與兩邊的 drop-in；百家樂沒放時都沒有（「平台服務」一節） |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |
 | `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；單元與它的 drop-in 合起來看，只收範本會產生的寫法（契約、範圍與私有網路、網段、權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；`quadlet/` 裡不放資料夾，只收範本會產生的寫法（契約、範圍與平台服務的權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 
@@ -266,7 +233,6 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `<專案>_jwt_secret` | `/<專案>/jwt_secret` | 至少 32 位元組的亂數 |
 | `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
-| `<專案>_gm_token` | `/<專案>/gm_token` | 只在預備環境（`/arcade-next/gm_token`）：GM 後台與百家樂共用的權杖，至少 32 位元組的亂數（「平台服務」一節）。正式環境不建 |
 
 伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 原樣印出。所以伺服器與遷移不可記錄連線字串、密碼或任何秘密的值。
 
@@ -282,12 +248,12 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `check.sh`；`site.test.sh` |
 | edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`check.sh` 擋其他寫法 |
 | edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都到不了伺服器。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
-| drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | `check.sh` 要 drop-in 資料夾對得上單元檔、裡面只放 `.conf`，其他規則把單元與它的 drop-in 合起來看 |
+| drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | 範本不產生 drop-in；`check.sh` 擋 `quadlet/` 裡的任何資料夾 |
 | 同一版重新部署什麼都不重啟；單元檔、drop-in 或秘密變了才重啟或換位子 | host-platform 「只重啟需要的」；tenant-deploy 第 4 段 | 重跑時直接再執行一次部署文件（「重跑」一節） |
 | 一般單元部署後要是 active | tenant-deploy 第 5 段 | 遷移單元是 oneshot，帶 `RemainAfterExit=yes` |
 | 部署時拉每個單元的 `Image=`（主機上已有的不重拉） | tenant-deploy 第 3 段 | 本專案映像寫成「倉庫:標籤@摘要」，資料庫用 Docker Hub 的 `postgres:18.7` |
 | 備份：每天 04:17（台北）以 root 執行 `/srv/<專案>/backup.sh`、不帶參數，標準輸出整份上傳 | host-platform 「備份」那列 | `backup.sh` 沒給參數就寫到標準輸出；`check.sh` 要它可執行 |
-| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`StopTimeout=` 照常；逐網路的別名（`Network=x.network:alias=…`）與範本單元的 drop-in 在本機 podman 6.2 的 quadlet 試轉過，5.7 推論相同；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
+| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`StopTimeout=` 照常；逐網路的別名（`Network=x.network:alias=…`）在本機 podman 6.2 的 quadlet 試轉過，5.7 推論相同；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
 
 ## 推映像與部署（預備：image.yml；正式：release.yml）
 

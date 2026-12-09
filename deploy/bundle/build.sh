@@ -12,12 +12,6 @@
 #   game/site.caddy   每個服務一段轉送（遊戲與平台服務都掛在 /<id>/ 底下），接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     遊戲伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
 # services/<id>/ 是平台服務自己的檔案（單元範本），照它的目錄結構放進部署包。
-# peer/ 是平台服務要呼叫遊戲的內部端點時的私有網路（deploy/services.json 的 calls；deploy/README.md「平台服務」）：
-#   每個呼叫方一條 quadlet/<專案>-<呼叫方>-net.network（Internal=true、固定網段），呼叫方與這次也放了的被呼叫方各一份 drop-in
-#   （quadlet/<單元檔>.d/<專案>-<呼叫方>.conf）：加入那條網路、拿共用的權杖（Parameter Store /<專案>/<呼叫方>_token）、
-#   呼叫方拿每款的網址，被呼叫方把內部端點只綁在自己位子在那條網路上的名稱。
-#   兩邊都拿網段（MR_<呼叫方>_PEER_NET）：呼叫方只撥這個網段裡的位址，被呼叫方只綁這個網段裡的位址（DNS 合併每條網路的結果，同名的別名不能信）。
-#   被呼叫的一款都沒放時，呼叫方不開網路、不拿網址與權杖。
 # 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「預覽版」；放了的後台是連結）。
 # 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
 # 打包設 COPYFILE_DISABLE=1、不存延伸屬性：macOS 的 tar 會把延伸屬性存成 ._<檔名>，平台的 tenant-deploy 看到 quadlet/ 裡的隱藏檔就整包拒收。
@@ -26,9 +20,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 die() { echo "build.sh：$*" >&2; exit 1; }
 svc() { "$root/deploy/ci/services.sh" "$@"; }
-# 被呼叫的遊戲把內部端點開在這個埠（deploy/README.md「平台服務」：百家樂的 MR_GM_ADDR）
-PEER_PORT=9091
-
 (($# >= 5)) || die "用法：build.sh <專案> <映像> <網域> <輸出目錄> <服務…>"
 project=$1 image=$2 domain=$3 out=$4
 shift 4
@@ -53,7 +44,7 @@ for s in "$@"; do
     platform)
       envs=$(svc envs "$s") || die "讀不到 $s 的 envs"
       [[ " $envs " == *" $env "* ]] ||
-        die "$s 不放進 $env 環境（deploy/services.json 的 envs 是「$envs」）：平台服務與它的權杖只給 envs 列了的環境"
+        die "$s 不放進 $env 環境（deploy/services.json 的 envs 是「$envs」）：平台服務只給 envs 列了的環境"
       [[ -d "$here/services/$s/quadlet" ]] || die "沒有 deploy/bundle/services/$s/quadlet/（平台服務自己的單元範本）"
       platform+=("$s")
       ;;
@@ -121,61 +112,6 @@ for g in "${games[@]}"; do
 done
 for s in "${platform[@]}"; do
   while IFS= read -r -d '' src; do place "$src" "${src#"$here/services/$s/"}"; done < <(find "$here/services/$s" -type f ! -name '.*' -print0)
-done
-
-# unit_of <服務>：它在部署包裡的範本單元（<專案>-<id>@.container 或 <專案>-x-<id>@.container），結果放在 $unit
-unit_of() {
-  unit=''
-  for u in "$project-$1@.container" "$project-x-$1@.container"; do [[ -f "$dest/quadlet/$u" ]] && unit=$u; done
-  [[ -n "$unit" ]] || die "部署包裡找不到 $1 的範本單元（$project-$1@.container 或 $project-x-$1@.container）"
-}
-# 平台服務呼叫遊戲的內部端點：每個呼叫方一條固定網段的私有網路，兩邊各一份 drop-in（名稱與權杖從服務名稱推得，網段照 deploy/services.json 的 peer_subnets）。
-# 只接這次也放了的遊戲：一款都沒放（例如百家樂在預備環境暫停）就不開網路、不給網址與權杖，呼叫方顯示它沒部署。
-for c in "${platform[@]}"; do
-  calls=$(svc calls "$c") || die "讀不到 $c 的 calls"
-  callees=()
-  for g in $calls; do
-    if [[ " ${games[*]} " == *" $g "* ]]; then
-      callees+=("$g")
-    else
-      echo "build.sh：$c 要呼叫 $g，但這次沒放 $g：不給 $c 它的網址（$c 顯示它沒部署）" >&2
-    fi
-  done
-  ((${#callees[@]})) || continue
-  subnet=$(svc peer-subnet "$c" "$env") || die "讀不到 $c 在 $env 環境的私有網路網段（deploy/services.json 的 peer_subnets）"
-  up=${c^^}
-  up=${up//-/_}
-  peer() { # peer <範本> [被呼叫方]：換掉私有網路的佔位，結果放在 $text
-    text=$(<"$here/peer/$1") || die "讀不到 peer/$1"
-    text=${text//__CALLER__/"$c"}
-    text=${text//__TOKEN_SECRET__/"${project}_${c//-/_}_token"}
-    text=${text//__TOKEN_ENV__/"MR_${up}_TOKEN"}
-    text=${text//__ADDR_ENV__/"MR_${up}_ADDR"}
-    text=${text//__PEER_PORT__/"$PEER_PORT"}
-    text=${text//__PEER_SUBNET__/"$subnet"}
-    text=${text//__PEER_NET_ENV__/"MR_${up}_PEER_NET"}
-    if [[ -n "${2-}" ]]; then
-      text=${text//__CALLEE__/"$2"}
-      text=${text//__SHARED_ALIAS__/"$project-$2-$c"}
-    fi
-  }
-  peer "__PROJECT__-__CALLER__-net.network"
-  fill "$text"
-  write "$filled" "quadlet/$project-$c-net.network"
-  urls=''
-  for g in "${callees[@]}"; do
-    g_up=${g^^}
-    urls+="${urls:+$'\n'}Environment=MR_${up}_${g_up//-/_}_URL=http://$project-$g-$c:$PEER_PORT"
-    unit_of "$g"
-    peer callee.conf "$g"
-    fill "$text"
-    write "$filled" "quadlet/$unit.d/$project-$c.conf"
-  done
-  unit_of "$c"
-  peer caller.conf
-  text=${text//__CALLER_URLS__/"$urls"}
-  fill "$text"
-  write "$filled" "quadlet/$unit.d/$project-$c.conf"
 done
 
 "$here/check.sh" "$dest" "$project" || die "部署包沒通過檢查，不打包"

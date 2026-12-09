@@ -365,15 +365,13 @@ games "環境名稱打錯" 1 "用法" -- staging list
 games "網域不合法" 1 "網域" -- next urls "a b"
 
 # 平台服務（deploy/services.json）：宣告了 server 才進映像與部署包；envs 決定放哪個環境；遊戲在前、平台服務在後
-gm='{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24"}}'
-decl '{"id":"gm","kind":"platform","caps":[],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24"}}'
+gm='{"id":"gm","kind":"platform","caps":["server"],"envs":["next"]}'
+decl '{"id":"gm","kind":"platform","caps":[],"envs":["next"]}'
 FAKE_SERVER_GAMES=$three games "平台：還沒有伺服器的不放" 0 "$three" -- next list
 FAKE_SERVER_GAMES=$three games "平台：還沒有伺服器的不進映像" 0 "games/baccarat games/memory-rush games/slots" -- dirs server
 games "平台：宣告了 kind 就是平台服務" 0 "platform" -- kind gm
 games "平台：games/ 底下的是遊戲" 0 "game" -- kind slots
 games "平台：兩邊都沒有的不猜" 1 "既不是" -- kind nope
-games "平台：要呼叫哪幾款" 0 "baccarat" -- calls gm
-games "平台：遊戲沒有宣告 calls" 0 "" -- calls baccarat
 gm_server
 games "平台：有伺服器卻沒宣告 server" 1 "caps 沒宣告 server" -- next list
 decl "$gm"
@@ -395,57 +393,34 @@ FAKE_SERVER_GAMES=$three games "平台：暫停清單只收遊戲" 1 "gm" -- nex
 skip_list ""
 games "平台：宣告都對" 0 "平台服務的宣告：1 個都和目錄樹一致（gm）" -- check
 # 宣告寫錯的每一種都擋，訊息說出是哪一筆、哪裡錯
-decl '{"id":"gm","kind":"game","caps":["server"],"envs":["next"],"calls":[]}'
+decl '{"id":"gm","kind":"game","caps":["server"],"envs":["next"]}'
 games "宣告：kind 只能是 platform" 1 "kind 只能是 platform" -- check
-decl '{"id":"gm","kind":"platform","caps":["server","golden"],"envs":["next"],"calls":[]}'
+decl '{"id":"gm","kind":"platform","caps":["server","golden"],"envs":["next"]}'
 games "宣告：不認得的能力" 1 "golden" -- check
-decl '{"id":"gm","kind":"platform","caps":["web"],"envs":["next"],"calls":[]}'
+decl '{"id":"gm","kind":"platform","caps":["web"],"envs":["next"]}'
 games "宣告：有 web 沒有 server" 1 "要有 server" -- check
-decl '{"id":"gm","kind":"platform","caps":["server","web"],"envs":["next"],"calls":[]}'
+decl '{"id":"gm","kind":"platform","caps":["server","web"],"envs":["next"]}'
 games "宣告：宣告了 web 卻沒有前端" 1 "platform/gm/web/package.json" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["staging"],"calls":[]}'
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["staging"]}'
 games "宣告：envs 只能是 next、prod" 1 "staging" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["nope"]}'
-games "宣告：calls 要是遊戲" 1 "nope" -- check
-decl "$gm"',{"id":"ops","kind":"platform","caps":[],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.2.0/24"}}'
-games "宣告：一款遊戲只能給一個平台服務呼叫" 1 "已經被 gm 呼叫" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"]}'
+games "宣告：多了欄位（平台服務不呼叫遊戲）" 1 "多了 calls" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"peer_subnets":{"next":"10.250.1.0/24"}}'
+games "宣告：多了欄位（沒有私有網路）" 1 "多了 peer_subnets" -- check
 decl "$gm,$gm"
 games "宣告：同一個服務寫兩次" 1 "出現兩次" -- check
-decl '{"id":"slots","kind":"platform","caps":[],"envs":["next"],"calls":[]}'
+decl '{"id":"slots","kind":"platform","caps":[],"envs":["next"]}'
 games "宣告：和遊戲同名" 1 "games/slots" -- check
-decl '{"id":"gm","kind":"platform","caps":"server","envs":["next"],"calls":[]}'
+decl '{"id":"gm","kind":"platform","caps":"server","envs":["next"]}'
 games "宣告：caps 要是陣列" 1 "字串陣列" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"]}'
-games "宣告：calls 沒有也要寫成空的" 1 "字串陣列" -- check
+decl '{"id":"gm","kind":"platform","caps":["server"]}'
+games "宣告：envs 沒有也要寫成空的" 1 "字串陣列" -- check
 printf '{"services":{}}' >"$gr/deploy/services.json"
 games "宣告：services 要是陣列" 1 "services 要是陣列" -- check
 rm -f "$gr/deploy/services.json"
 games "宣告：沒有宣告檔" 1 "deploy/services.json" -- next list
 decl "$gm"
-# 私有網路的網段（peer_subnets）：要呼叫遊戲就要替每個環境宣告一個 10.250.<n>.0/24，整份宣告裡不重複（同一台主機上的網路網段不能重疊）
-games "平台：私有網路的網段" 0 "10.250.1.0/24" -- peer-subnet gm next
 games "平台：所有宣告的平台服務" 0 "gm" -- ids
-games "平台：沒宣告的環境沒有網段" 1 "prod" -- peer-subnet gm prod
-games "平台：遊戲沒有網段" 1 "不是平台服務" -- peer-subnet baccarat next
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"]}'
-games "宣告：要呼叫遊戲就要有每個環境的網段" 1 "peer_subnets" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.89.0.0/24"}}'
-games "宣告：網段要在 10.250.0.0/16 裡" 1 "10.250" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/16"}}'
-games "宣告：網段要是 /24" 1 "10.250" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.256.0/24"}}'
-games "宣告：網段的第三段不超過 255" 1 "10.250" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":"10.250.1.0/24","prod":"10.250.2.0/24"}}'
-games "宣告：沒放的環境不給網段" 1 "prod" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":[],"peer_subnets":{"next":"10.250.1.0/24"}}'
-games "宣告：沒呼叫遊戲就不給網段" 1 "peer_subnets" -- check
-decl "$gm"',{"id":"ops","kind":"platform","caps":[],"envs":["next"],"calls":["slots"],"peer_subnets":{"next":"10.250.1.0/24"}}'
-games "宣告：兩個服務的網段重複" 1 "重複" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":{"next":1}}'
-games "宣告：網段要是字串" 1 "peer_subnets" -- check
-decl '{"id":"gm","kind":"platform","caps":["server"],"envs":["next"],"calls":["baccarat"],"peer_subnets":["10.250.1.0/24"]}'
-games "宣告：peer_subnets 要是物件" 1 "peer_subnets" -- check
-decl "$gm"
 rm -rf "$gr/platform/gm"
 games "宣告：宣告了 server 卻沒有伺服器" 1 "platform/gm/cmd/server/main.go" -- next list
 decl "$gm"

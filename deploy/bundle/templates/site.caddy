@@ -14,7 +14,7 @@
 __DOMAIN__ {
 	encode zstd gzip
 
-	# 管理路徑與內部端點不對公網（驗收 E3；/internal 是遊戲給平台服務的端點，只開在私有網路的埠上，這裡再擋一層）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
+	# 管理路徑與內部端點不對公網（驗收 E3；/internal 是遊戲給平台服務的端點，現在不開，這裡先擋）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
 	# 用不分大小寫的正則而不是字面路徑：名稱後面接 ; . 空白、NUL 等任何非名稱字元（/metrics;x、/metrics%00）都算，前綴後多的斜線也算；
 	# /debugger.js 這種只是開頭像的名稱不擋。代價是服務根底下 debug.*、metrics.* 的檔名也會被擋（assets/ 底下的不受影響）。
 	@internal path_regexp internal (?i)^/+(__GAME_PREFIXES__)?(metrics|debug|internal)([^a-z0-9_-]|$)

@@ -1,7 +1,6 @@
 # GM 後台的伺服器（平台服務，deploy/services.json 的 gm）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
 # 由 deploy/bundle/build.sh 產生：只在 gm 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__ 會換成實際值。
 # 檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，check.sh 擋）。
-# 它要呼叫的遊戲（calls）由 build.sh 另外產生 drop-in：<專案>-x-gm@.container.d/ 加私有網路、共用的權杖與每款的網址（deploy/bundle/peer/）。
 [Unit]
 Description=realtime-arcade GM 後台（__PROJECT__，位子 %i）
 
