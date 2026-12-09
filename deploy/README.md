@@ -248,6 +248,7 @@ repo secrets（Settings → Secrets and variables → Actions → Repository sec
 | `ARCADE_NEXT_DEPLOY_ROLE` | 預備環境部署角色的 ARN | `deploy_role_arns["arcade-next"]` |
 | `ARCADE_NEXT_REPOSITORY` | 預備環境的倉庫，`<登錄位址>/<名稱>`、不帶標籤；只填名稱時 `push-image.sh` 推之前就擋下 | `ecr_repositories["arcade-next"]` |
 | `ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`、`ARCADE_REPOSITORY` | 正式環境的同三項 | 同上三個 output 的 `["arcade"]` |
+| `ARCADE_GAMEDAY_ROLE` | 雲端演練角色的 ARN（`gameday.yml` 開關臨時機器、對它們下指令；tools/gameday/README.md「雲端」） | `gameday_role_arns["arcade"]` |
 | `DEPLOY_BUCKET` | 部署包儲存桶 | `deploy_bucket` |
 | `DEPLOY_HOST_ID` | 共用主機的執行個體 ID | `host_instance_id` |
 | `TENANT_HEALTH_URLS` | 其他租戶的網址，以空白分隔、寫在同一行（部署後逐一 GET，2xx、3xx 算健康）。日誌與摘要只印序號：第 1 個網址是「租戶 1」，照這裡的順序往下數；網址、主機名與 curl 的錯誤訊息都不印 | 不是 output，擁有者自己填 |

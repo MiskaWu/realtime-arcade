@@ -183,6 +183,7 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 - 第 10 項：**這類產品的營收結構、候選玩法比較**：為前一階段研究代理的結論，本階段未重新查證；README 只引用結論，不引用數字。
 - 第 11 項：**2026 記憶體漲價的具體漲幅**：僅讀了一篇背景報導（<https://technews.tw/2026/01/16/where-does-the-memory-shortage-come-from/>：AI 伺服器需求使大廠優先生產 HBM，排擠一般 DRAM 與 NAND 產能），未交叉查證各產品線漲幅；文件中不寫百分比。
 - 第 13 項：**GitHub Actions 這個來源的 `integration_id` 數值**：建立規則集時把 `review-passed` 的來源限定為 GitHub Actions 要用，文件沒寫數值，建立時從既有檢查的 API 回應讀，不憑記憶填。
+- 第 14 項：**c7g.large 在台北（ap-east-2）的隨需時價**：E 線 2026-12-09 查 <https://instances.vantage.sh/aws/ec2/c7g.large> 只得到沒標區域的起價 US$0.0725／時，台北的價目與 gp3 單價都沒查到（AWS 價目頁靠 JavaScript 載入）。tools/gameday/README.md「雲端」的費用因此寫成「時價超過多少才會破上限」，不寫台北的實際金額；第一次演練後用帳單的實際費用取代。
 
 ## 7. 遊戲規則與數學
 

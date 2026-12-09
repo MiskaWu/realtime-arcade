@@ -2,7 +2,7 @@
 # 憲法第 15 條：部署不用長效金鑰。workflow 只能引用允許清單裡的秘密；雲端一律走 OIDC 的短效身分。
 # 允許：GITHUB_TOKEN（每次執行自動產生、執行完失效）、CLAUDE_CODE_OAUTH_TOKEN（審查 workflow 用的訂閱憑證，
 #       docs/handoff/11「審查的執行方式與憑證」）。要加新的秘密，先改這份清單並在 PR 說明理由（會加資安審查）。
-#       部署識別碼（deployed 清單）：OIDC 要換的角色、映像倉庫、部署包儲存桶、主機、租戶健康檢查網址。它們不是憑證，
+#       部署識別碼（deployed 清單）：OIDC 要換的角色（部署與演練）、映像倉庫、部署包儲存桶、主機、租戶健康檢查網址。它們不是憑證，
 #       拿到也換不到身分（角色的信任條件只收本 repo 的 OIDC），但含帳號編號與其他租戶的網址，不能進公開的執行紀錄
 #       （第 15 條）。用 vars 傳時，步驟標頭在 add-mask 之前就把值原樣印出；secrets 在標頭顯示 ***（D-2026-12-08-B-02）。
 # 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。不分大小寫：
@@ -14,7 +14,7 @@
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1
-deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY
+deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY ARCADE_GAMEDAY_ROLE
   DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS)
 allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}")
 secret_like="$(IFS='|'; echo "${allowed[*]}")|[A-Za-z0-9_]*(_ROLE|_REPOSITORY|_BUCKET|_HOST_ID|_HEALTH_URLS)"

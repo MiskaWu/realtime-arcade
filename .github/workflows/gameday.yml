@@ -1,0 +1,146 @@
+# 雲端演練（演練線 E；docs/handoff/05「E 演練」、02「演練用的臨時機器」、07 的 H 節）。只能從 main 手動觸發。
+#   prepare  交叉編譯 linux/arm64 的伺服器、bot、goose，展開計畫檔，打成演練包（臨時機器沒有 Go、沒有 jq）；不拿 id-token
+#   drill    演練前其他租戶健康（H3）→ 扮演演練角色 → tools/gameday/cloud/drill.sh：上傳演練包、開機器（伺服器 1 台、負載 1 台）、
+#            確認每台的自關保險 ≤ 4 小時、伺服器機跑劇本對帳（H2）、負載機對伺服器機跑容量階梯（H1）、收結果合併判定
+#            → 演練後其他租戶健康（H3）→ 結果存成產物 gameday-result
+#   cleanup  不論前面成敗或取消都跑：兩個群組設回 0，等到一台機器都不剩（H4）。自己換一次身分，drill 逾時也關得掉。
+# 保險（寫死）：臨時機器最晚 4 小時內自動終止（交接 05）。
+#   這個檔：prepare 20 + drill 120 + cleanup 30 分鐘（timeout-minutes），整個 workflow 不超過 3 小時；cleanup 用 always()。
+#   機器：aws-infra 的 gameday-expire.timer 在開機 gameday_max_hours（aws-infra 驗證 1～4）小時後把群組設回 0；
+#         drill.sh 開機後先在每台跑 guard.sh，確認計時器在跑、OnBootSec ≤ MAX_MACHINE_HOURS，不合格就不演練。
+#   台北每天 05:00 aws-infra 的排程再把兩個群組設一次 0。費用估算見 tools/gameday/README.md「雲端」。
+# 角色 github-gameday-arcade 的信任條件綁這個檔：sub 為 ref:refs/heads/main、job_workflow_ref 為 gameday.yml@refs/heads/main
+#   （aws-infra 的 projects.arcade.gameday.workflow）。所以不掛 environment（掛了 sub 會變）、不拆成可重用 workflow、
+#   觸發只有 workflow_dispatch。改檔名要先改 aws-infra。
+# 角色、儲存桶、租戶網址從 repo secrets 讀（步驟標頭顯示 ***），區域從 repo 變數讀；都不寫進檔案（憲法第 15 條）。
+#   群組名稱不是秘密（不含帳號編號），寫在下面的 env。
+# 只用 repo 已釘版的 action。改這個檔後跑 `make lint-ci`。
+name: gameday
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: 劇本（tools/gameday/scenarios/ 底下的檔）
+        default: tools/gameday/scenarios/default.yaml
+        type: string
+      ladder:
+        description: 跑容量階梯（搶記憶體）
+        default: true
+        type: boolean
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency: # 一次只一場演練：兩個群組的上限各只有 1、2 台
+  group: gameday
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.27.4" # 同 ci.yml
+  PROJECT: arcade
+  SERVER_GROUP: arcade-gameday-server
+  LOAD_GROUP: arcade-gameday-load
+  LOAD_MACHINES: "1"
+  LADDER_DURATION: 30m
+  MAX_MACHINE_HOURS: "4" # 機器自關保險的上限（交接 05：最晚 4 小時）；drill.sh 只收 1～4
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}" }
+      - name: 建演練包（linux/arm64）
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+          GAMEDAY_GOOS: linux
+          GAMEDAY_GOARCH: arm64
+        run: |
+          [[ $SCENARIO =~ ^tools/gameday/scenarios/[a-z0-9-]+\.yaml$ ]] || { echo "::error::劇本要是 tools/gameday/scenarios/ 底下的 .yaml"; exit 1; }
+          tools/gameday/prepare.sh "$RUNNER_TEMP/bundle"
+          tar -czf "$RUNNER_TEMP/bundle.tgz" -C "$RUNNER_TEMP/bundle" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gameday-bundle
+          path: ${{ runner.temp }}/bundle.tgz
+          retention-days: 7
+
+  drill:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write # 只給要扮演演練角色的 job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 確認識別碼都設了，遮蔽租戶網址
+        env:
+          ARCADE_GAMEDAY_ROLE: ${{ secrets.ARCADE_GAMEDAY_ROLE }}
+          DEPLOY_BUCKET: ${{ secrets.DEPLOY_BUCKET }}
+          TENANT_HEALTH_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: deploy/ci/deploy-ids.sh ARCADE_GAMEDAY_ROLE DEPLOY_BUCKET TENANT_HEALTH_URLS
+      - name: 演練前其他租戶健康（H3；不健康就不開機器）
+        env:
+          TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: tools/gameday/cloud/tenants.sh "$TENANT_URLS" 演練前 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gameday-bundle
+          path: ${{ runner.temp }}
+      - name: OIDC 權杖的 sub、ref、job_workflow_ref（和角色的信任條件對照）
+        run: deploy/ci/oidc-claims.sh
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ARCADE_GAMEDAY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200 # 同 drill 的 timeout-minutes；角色上限是 gameday_max_hours 小時
+          mask-aws-account-id: true
+      - name: 演練（開機器、自關保險、劇本對帳、容量階梯、合併判定）
+        env:
+          BUCKET: ${{ secrets.DEPLOY_BUCKET }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          LADDER: ${{ inputs.ladder }}
+        run: tools/gameday/cloud/drill.sh "$RUNNER_TEMP/bundle.tgz" "$RUNNER_TEMP/result" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: 演練後其他租戶健康（H3）
+        if: ${{ !cancelled() }}
+        env:
+          TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
+        run: tools/gameday/cloud/tenants.sh "$TENANT_URLS" 演練後 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: gameday-result
+          path: ${{ runner.temp }}/result
+          if-no-files-found: ignore
+          retention-days: 90
+
+  cleanup:
+    needs: [prepare, drill]
+    if: ${{ always() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # 只給要扮演演練角色的 job
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.ARCADE_GAMEDAY_ROLE }}
+          aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: 兩個群組設回 0，等到機器全部終止（H4）
+        run: tools/gameday/cloud/teardown.sh | tee -a "$GITHUB_STEP_SUMMARY"
