@@ -3,6 +3,7 @@ package app
 import (
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
@@ -22,7 +23,20 @@ func liveHeap() uint64 {
 	return m.HeapAlloc
 }
 
-// 玩到記憶體儲存上限的兩倍（中間會移除最久沒動的玩家），堆積不得超過預算。不平行跑：量的是整個行程的堆積。
+// steppingClock 每被問一次時間就往前 13 秒，換種子不會碰到每分鐘 5 次的上限。
+type steppingClock struct {
+	clock.Real
+	now time.Time
+}
+
+func (c *steppingClock) Now() time.Time {
+	c.now = c.now.Add(13 * time.Second)
+	return c.now
+}
+
+// 堆積不得超過預算。不平行跑：量的是整個行程的堆積。兩段負載：
+//   - 玩到記憶體儲存上限的兩倍（中間會移除最久沒動的玩家）。一筆裡最大的是局，所以只下注是最重的情況。
+//   - 接著 600 位玩家各換 1000 次種子、不下注（資安審查 M1）。修之前揭露的種子全部留著、不算進上限，量到約 83 MB。
 func TestMemoryStoreFitsTheContainer(t *testing.T) {
 	reg, err := engine.NewRegistry(lines.New())
 	if err != nil {
@@ -33,11 +47,18 @@ func TestMemoryStoreFitsTheContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	title := cat.Titles()[0]
-	svc, err := service(title, "", settle.NewMemory(memoryLimit), clock.Real{})
+	svc, err := service(title, "", settle.NewMemory(memoryLimit), &steppingClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, base, peak := t.Context(), liveHeap(), uint64(0)
+	measure := func() float64 {
+		if h := liveHeap(); h > base {
+			peak = max(peak, h-base)
+			return float64(h-base) / (1 << 20)
+		}
+		return 0
+	}
 	for rounds := 0; rounds < 2*memoryLimit; {
 		player := ids.UUID()
 		st, err := svc.Open(ctx, player)
@@ -59,12 +80,28 @@ func TestMemoryStoreFitsTheContainer(t *testing.T) {
 			rounds++
 		}
 		if rounds%(memoryLimit/4) < 50 {
-			if h := liveHeap(); h > base {
-				peak = max(peak, h-base)
-			}
+			measure()
 		}
 	}
-	t.Logf("上限 %d，堆積最多 %.1f MB", memoryLimit, float64(peak)/(1<<20))
+	spins := float64(peak) / (1 << 20)
+	for range 600 {
+		player := ids.UUID()
+		st, err := svc.Open(ctx, player)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commit := st.Account.Pending.Commit
+		for range 1000 {
+			acc, err := svc.Activate(ctx, player, "memory-test-client-seed", commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commit = acc.Pending.Commit
+		}
+	}
+	churn := measure()
+	runtime.KeepAlive(svc) // 量完才放：否則量的時候儲存已經被回收，量到 0
+	t.Logf("上限 %d：下注時最多 %.1f MB，換種子之後 %.1f MB", memoryLimit, spins, churn)
 	if peak > containerBudget {
 		t.Fatalf("記憶體儲存塞滿時用了 %.1f MB，超過 %d MB", float64(peak)/(1<<20), containerBudget>>20)
 	}
