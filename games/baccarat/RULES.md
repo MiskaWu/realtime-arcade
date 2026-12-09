@@ -48,6 +48,10 @@
 | 記憶體帳本的上界（第一版的替身） | 保留 12 局、注的紀錄 100,000 筆、玩家 20,000 位；在座的玩家不移除；刻意灌之後牌桌加帳本的堆積增量不超過 40 MiB，忘局與移除玩家後積分照樣守恆 | game-rules §6「記憶體替身只留最近的帳」 | `TestFloodStaysBounded`、`TestFullLedgerHeap`、`TestForgetsSettledOldRounds`、`TestEvictionOrder`、`TestSeatedPlayerKeepsAccountMidRound`、`TestLedgerCatchesReuseBeyondTableDedupe`、`TestLedgerOnlySeesOpenRound`、`TestLedgerMetrics` |
 | 牌桌去重紀錄的上界 | 每局最多 `TABLE_SEATS` × `BET_IDS_PER_ROUND` = 6,400 筆（同一局換人進出也一樣）；開局在座的玩家各保留 64 筆，之後才入座的人用完共用額度回 `BUSY`；每筆不留整則訊息 | table §5 檢查 3「全桌額度」、§8 | `TestRotationCannotStarveSeatedPlayers`、`TestFloodStaysBounded` |
 | 上行訊息速率 | 每位玩家每秒補 10 則、最多存 20 則，重連不重新給滿；超過以 4006 關線 | table §8 | `TestReconnectKeepsRateLimit`、`TestRateBookPerPlayerAndBounded` |
+| 關線碼與用戶端的動作 | 每個關線原因對一個關線碼；握手逾時 4002（保留憑證重連），憑證驗不過才是 4001（換新訪客）；伺服器的關線表與用戶端的動作表都和規格逐列一致 | protocol §3、§6.2 | `TestCloseTableMatchesProtocolDoc`、`TestHelloTimeoutKeepsIdentity`；前端 `games/baccarat/web/src/net/session.test.ts`「關線碼的動作和 protocol.md §6.2 一致」 |
+| 協定文件涵蓋 proto | `proto/baccarat/v1` 的每個訊息與錯誤碼都寫在協定文件裡 | protocol §5、§6.1 | `TestProtocolDocCoversProto` |
+| 離線時結算的那局 | 回來的第一份快照一定附上，不論牌桌在開局、發牌、結果展示或停桌；附過一次就不再附 | table §9、protocol §5.2 | `TestMissedResultInEveryPhase`、`TestResultWhileOffline` |
+| 排空關機送完才結束 | 關機返回時，每條連線已送完最後一局的結果並以 1001 關線 | table §10、protocol §3 | `TestShutdownReturnsAfterConnectionsFlushed`、`TestShutdownCloseSendsQueuedFirst` |
 
 ## 本遊戲額外的不變量
 
