@@ -1,6 +1,6 @@
 // 瀏覽器裡記住的東西：訪客憑證、最後看過的局、換種子紀錄與上次暫停的局。存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
-import type { SeedRecord } from '../shared/domain';
+import type { SeedRecord, SeedRecordState } from '../shared/domain';
 import type { Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
@@ -78,14 +78,18 @@ function writeEntry(key: string, title: string, value: unknown): void {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
+const RECORD_STATES: readonly SeedRecordState[] = ['sent', 'activated', 'diverted', 'closed'];
+const isRecordState = (v: unknown): v is SeedRecordState => RECORD_STATES.some((s) => s === v);
+
+/** 讀不懂的紀錄（含舊格式只有「進行中或已結束」的）當成沒有紀錄。 */
 export function loadSeedRecord(title: string): SeedRecord | null {
   const v = readMap(SEEDS)[title];
   if (!isObj(v)) return null;
-  const { commit, clientSeed, version, before, done } = v;
+  const { commit, clientSeed, version, before, state } = v;
   if (typeof commit !== 'string' || typeof clientSeed !== 'string') return null;
-  if (typeof version !== 'string' || typeof done !== 'boolean') return null;
+  if (typeof version !== 'string' || !isRecordState(state)) return null;
   if (before !== null && typeof before !== 'string') return null;
-  return { commit, clientSeed, version, before, done };
+  return { commit, clientSeed, version, before, state };
 }
 
 export function saveSeedRecord(title: string, r: SeedRecord | null): void {

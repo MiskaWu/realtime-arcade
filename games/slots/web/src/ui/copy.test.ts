@@ -9,7 +9,7 @@ const REC: SeedRecord = {
   clientSeed: 'mine',
   version: 'v1',
   before: null,
-  done: true,
+  state: 'activated',
 };
 const SERVER: ActiveSeed = { commit: 'c1', clientSeed: 'srv', version: 'v1', nextNonce: 4 };
 const LINE_BET: Settled = {
@@ -86,7 +86,9 @@ describe('種子警示的對話框（game-rules §2.3 第 5 點）', () => {
   });
 
   test('種子期變了：列伺服器的承諾與玩家種子和目前餘額', () => {
-    const d = dialog(seedHalt({ reason: 'epoch', server: { ...SERVER, commit: 'c2' } }));
+    const d = dialog(
+      seedHalt({ reason: 'epoch', server: { ...SERVER, commit: 'c2' }, sent: null }),
+    );
     expect(d.seeds).toEqual([
       ['伺服器的承諾', 'c2'],
       ['伺服器用的玩家種子', 'srv'],
@@ -153,16 +155,27 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
     pending: { commit: string; version: string } | null,
   ) => step(s, welcome(active, pending), fresh).state;
 
-  test('審查者的探針：送出玩家種子後斷線，重連帶回伺服器自己挑的一期，訊息列寫出無法核對', () => {
+  // D-2026-12-09-C-05：第一次進場的請求還沒有結果就帶回另一期，先停在種子警示；看過警示再重新整理才只標示。
+  test('審查者的探針：送出玩家種子後斷線，重連帶回伺服器自己挑的一期，停下並並列兩邊的種子', () => {
     const sent = enter(INITIAL, null, { commit: 'p1', version: 'v1' }); // 第一次進場，送出 seed-1
     const back = { ...INITIAL, record: sent.record }; // 斷線、重新整理
-    const s = enter(
-      back,
-      { commit: 'p2', clientSeed: 'server-picked', version: 'v1', nextNonce: 0 },
-      { commit: 'p3', version: 'v1' },
+    const picked = { commit: 'p2', clientSeed: 'server-picked', version: 'v1', nextNonce: 0 };
+    const s = enter(back, picked, { commit: 'p3', version: 'v1' });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    const d = dialog({ ...s, balance: 4900 });
+    expect(d.body).toBe(
+      '伺服器沒有用這個瀏覽器送出的玩家種子，另開了一期，無法證明結果公平，停止下注。積分以伺服器為準；重新整理後可繼續，但無法核對這一期。',
     );
-    expect(s).toMatchObject({ phase: 'idle', foreign: true });
-    expect(startText(s)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
+    expect(d.seeds).toEqual([
+      ['這個瀏覽器送出的玩家種子', 'seed-1'],
+      ['伺服器的承諾', 'p2'],
+      ['伺服器用的玩家種子', 'server-picked'],
+    ]);
+    expect(d.balance).toBe('目前餘額 4,900');
+    // 看過警示再重新整理：可以繼續，訊息列寫出無法核對。
+    const after = enter({ ...INITIAL, record: s.record }, picked, { commit: 'p3', version: 'v1' });
+    expect(after).toMatchObject({ phase: 'idle', foreign: true });
+    expect(startText(after)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
   });
 
   test('這個瀏覽器沒有紀錄（別的裝置啟用的）也標示；是這個瀏覽器啟用的照常寫「按旋轉開始」', () => {
@@ -178,5 +191,17 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
     ).state;
     expect(mine).toMatchObject({ phase: 'idle', foreign: false });
     expect(startText(mine)).toBe('按旋轉開始');
+  });
+
+  // #107 審查：畫面照警示本身說話。第 1.1 步重送時這一頁會暫時記住伺服器說的那一期，用「這一頁有沒有種子期」
+  // 判斷是不是第一次進場，對話框會退回舊說法。
+  test('警示帶著送出的玩家種子時，這一頁有種子期也用第一次進場的說法；沒帶時用舊說法', () => {
+    const server = { ...SERVER, commit: 'c2' };
+    const first = dialog(seedHalt({ reason: 'epoch', server, sent: 'mine' }, { seed: SERVER }));
+    expect(first.body).toContain('伺服器沒有用這個瀏覽器送出的玩家種子');
+    expect(first.seeds[0]).toEqual(['這個瀏覽器送出的玩家種子', 'mine']);
+    const same = dialog(seedHalt({ reason: 'epoch', server, sent: null }, { record: REC }));
+    expect(same.body).toContain('重新連線後');
+    expect(same.seeds.map(([k]) => k)).toEqual(['伺服器的承諾', '伺服器用的玩家種子']);
   });
 });

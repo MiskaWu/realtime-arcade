@@ -35,10 +35,13 @@ export interface Settled {
  *   replaced（版本沒變卻換了待啟用的種子）、missing（伺服器沒給可以啟用的種子）、rejected（下注或換種子因種子被拒）。
  * - epoch：重連後種子期或序號和這一頁先前看到的不一致；積分以伺服器為準，可能已經變動。
  * - settled：這一局已經結算，結果卻和送出的對不上；餘額是那一局結算後的值。
- * clientSeed 與 epoch 帶著伺服器說的已啟用種子期（沒有時是 null），畫面要並列兩邊（§2.3 第 5 點）。
+ * clientSeed 與 epoch 帶著伺服器說的已啟用種子期（clientSeed 沒有時是 null），畫面要並列兩邊（§2.3 第 5 點）。
+ * epoch 另帶這個瀏覽器送出、還沒有結果的玩家種子（第一次進場，C-05）；這一頁已經有種子期時是 null。
+ * 畫面照警示本身說話，不從這一頁的狀態推斷是哪一種（#107 審查）。
  */
 export type Warning =
-  | { readonly reason: 'clientSeed' | 'epoch'; readonly server: ActiveSeed | null }
+  | { readonly reason: 'clientSeed'; readonly server: ActiveSeed | null }
+  | { readonly reason: 'epoch'; readonly server: ActiveSeed; readonly sent: string | null }
   | { readonly reason: 'replaced' | 'missing' | 'rejected' }
   | Settled;
 
@@ -130,6 +133,25 @@ export interface Next {
 const to = (state: State, ...effects: Effect[]): Next => ({ state, effects });
 const halt = (s: State, reason: Exclude<HaltReason, 'seed'>): Next =>
   to({ ...s, phase: 'halted', request: null, halt: reason });
+
+/**
+ * 伺服器有過這個玩家的種子期，現在卻沒有：第一版是測試版重設了積分（C-02），不進種子警示（§2.4，D-2026-12-09-C-04）。
+ * 每一條路（同一頁重連、換種子途中斷線而送出前已經有一期、重新整理後換種子紀錄看得出伺服器有過種子期（hadEpoch：
+ * 送出前已經有一期，或紀錄是已啟用、伺服器另開了一期），以及憑證失效換了訪客；與 §2.4 的清單相同）都從這裡停下，
+ * 並清掉換種子紀錄：玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。上次暫停的局的提示一起清掉：
+ * 它說「餘額已照這個結果記帳」，重設之後不成立；「不是在這個瀏覽器啟用的」標示也一起清掉，那一期已經沒了。
+ * 餘額由呼叫端帶進來（Welcome 的那幾條是伺服器這次說的）。
+ */
+const reset = (s: State): Next =>
+  halt({ ...s, seed: null, record: null, flagged: null, foreign: false }, 'reset');
+
+/**
+ * 換種子紀錄看得出伺服器有過這個玩家的種子期（§2.3 第 3 點第 4 項）：送出時已經有一期；或紀錄是已啟用、伺服器另開了一期，
+ * 這兩種結束時伺服器有種子期（伺服器另開的那一期玩家在警示裡看過，重新整理後還能在那一期下注，#107 數學審查探針 3）。
+ * 送出時沒有一期、紀錄是已結束的不算：那是第一次進場停下，停下的那一刻伺服器沒有種子期（#107 程式審查）。
+ */
+const hadEpoch = (r: SeedRecord): boolean =>
+  r.state === 'activated' || r.state === 'diverted' || r.before !== null;
 
 /** 種子警示：停用旋轉與換種子；已結算對不上的那一局記下來，重新整理後還要提示。 */
 const warn = (s: State, w: Warning): Next =>
@@ -286,13 +308,12 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
     case 'timeout':
       return timeout(s);
     case 'halt':
-      return halt(s, e.reason);
+      // 憑證失效、換了訪客（main.ts）也是重設：一樣從 reset() 停下並清掉換種子紀錄，新訪客照第一次進場啟用。
+      return e.reason === 'reset' ? reset(s) : halt(s, e.reason);
   }
 }
 
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
-  // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分。
-  if (s.seed !== null && m.active === null) return halt(s, 'reset');
   const base: State = {
     ...s,
     online: true,
@@ -302,6 +323,8 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     betUnits: m.betUnits,
     rtp: m.rtp,
   };
+  // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分，餘額照伺服器這次說的。
+  if (s.seed !== null && m.active === null) return reset(base);
   // 種子期的問題排在版本之前：玩家種子被換、種子期不見了要照實報，不被同時發生的版本切換蓋成「遊戲更新了」。
   const seeded = epoch(s, base, m, fresh);
   if ('stop' in seeded) return seeded.stop;
@@ -329,38 +352,51 @@ function epoch(
 ): { readonly stop: Next } | { readonly send: Next } | { readonly go: State } {
   const rec = s.record;
   const a = m.active;
-  if (rec !== null && !rec.done) {
-    // 1.1 斷線或重新整理前正在換種子。
-    const closed: State = { ...next, record: { ...rec, done: true } };
+  if (rec?.state === 'sent') {
+    // 1.1 斷線或重新整理前正在換種子。下面除了「啟用已生效」與「伺服器另開了一期」都是沒有啟用就結束。
+    const closed: State = { ...next, record: { ...rec, state: 'closed' } };
     if (a?.commit === rec.commit) {
+      // 伺服器啟用了期望的承諾：記為已啟用；玩家種子對不上也是（伺服器有過這一期）。
+      const took: State = { ...next, record: { ...rec, state: 'activated' } };
       return matches(a, rec)
-        ? { go: { ...closed, seed: a, foreign: false } }
-        : { stop: warn(closed, clientSeed(a)) };
+        ? { go: { ...took, seed: a, foreign: false } }
+        : { stop: warn(took, clientSeed(a)) };
     }
     // 還沒生效：重送同一個請求（冪等，不經 §2.3 第 2 點的關卡），玩家種子不換。
     if (m.pending?.commit === rec.commit) {
       return { send: request({ ...next, seed: a }, 'seeding', activate(rec)) };
     }
-    if (a !== null && a.commit !== rec.before) return { go: { ...closed, seed: a, foreign: true } };
-    if (a === null && rec.before !== null)
-      return { stop: halt({ ...closed, seed: null }, 'reset') };
+    if (a !== null && a.commit !== rec.before) {
+      // 這個瀏覽器送出時親眼看到沒有種子期（第一次進場），請求還沒有結果卻帶回另一期：伺服器看過玩家種子之後
+      // 可以改用自己挑的另開一期，不當成別處啟用，停在種子警示（§2.2 第 1.1 步，D-2026-12-09-C-05）。
+      // 紀錄記為伺服器另開了一期：伺服器有過這個玩家的種子期，之後說沒有就是重設（hadEpoch）。
+      if (rec.before === null) {
+        const diverted: State = { ...next, record: { ...rec, state: 'diverted' } };
+        return { stop: warn(diverted, { reason: 'epoch', server: a, sent: rec.clientSeed }) };
+      }
+      return { go: { ...closed, seed: a, foreign: true } };
+    }
+    // 送出前已經有一期，伺服器現在卻沒有：測試版重設了積分（§2.4）。
+    if (a === null && hadEpoch(rec)) return { stop: reset(closed) };
     // 已啟用的仍是送出前那一期：待啟用的種子被換掉了（§2.3 第 4 點）。
     const p = m.pending;
     if (p === null) return { stop: warn(closed, { reason: 'missing' }) };
     if (p.version === rec.version) return { stop: warn(closed, { reason: 'replaced' }) };
-    // 版本切換造成的：第一版不做版本切換（§2.4），紀錄已結束，重新整理後從頭啟用。
+    // 版本切換造成的：第一版不做版本切換（§2.4），紀錄記為沒有啟用就結束，重新整理後從頭啟用。
     return { stop: halt(closed, 'outdated') };
   }
   if (a === null) {
-    // 1.2 沒有已啟用的種子期：看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
-    // 紀錄已結束卻沒有種子期，只會是測試版重設了積分（玩家此前不是在這一頁）：照第一次進入處理。
+    // 紀錄看得出伺服器有過這個玩家的種子期，現在卻沒有：測試版重設了積分（§2.4）。
+    if (rec !== null && hadEpoch(rec)) return { stop: reset(next) };
+    // 1.2 沒有已啟用的種子期：第一次進場，或上一次第一次進場停下時伺服器沒有種子期（沒有待啟用、待啟用被換掉、
+    // 版本變了），狀態一樣。看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
     if (m.pending === null) return { stop: warn(next, { reason: 'missing' }) };
     const record: SeedRecord = {
       commit: m.pending.commit,
       clientSeed: fresh.clientSeed(),
       version: m.pending.version,
       before: null,
-      done: false,
+      state: 'sent',
     };
     return { send: request({ ...next, seed: null, record }, 'seeding', activate(record)) };
   }
@@ -370,7 +406,7 @@ function epoch(
   }
   // 這一頁開始之後種子期變了，或同一期的序號倒退：第一版停下來，不自動換（§2.4）。
   if (s.seed !== null && (a.commit !== s.seed.commit || a.nextNonce < s.seed.nextNonce)) {
-    return { stop: warn(next, { reason: 'epoch', server: a }) };
+    return { stop: warn(next, { reason: 'epoch', server: a, sent: null }) };
   }
   const foreign = rec === null || (a.commit !== rec.commit && a.commit !== rec.before);
   return { go: { ...next, seed: a, foreign } };
@@ -387,7 +423,7 @@ function seedActivated(s: State, active: ActiveSeed | null): Next {
     phase: 'idle',
     request: null,
     seed: active,
-    record: { ...rec, done: true },
+    record: { ...rec, state: 'activated' },
     foreign: false,
   });
 }
