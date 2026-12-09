@@ -1,0 +1,182 @@
+import { describe, expect, test } from 'vitest';
+import type { ActiveSeed, SeedRecord } from '../shared/domain';
+import { INITIAL, step } from '../state/game';
+import type { Settled, State, Warning } from '../state/game';
+import { flaggedText, restartText, startText, stopDialog } from './copy';
+
+const REC: SeedRecord = {
+  commit: 'c1',
+  clientSeed: 'mine',
+  version: 'v1',
+  before: null,
+  done: true,
+};
+const SERVER: ActiveSeed = { commit: 'c1', clientSeed: 'srv', version: 'v1', nextNonce: 4 };
+const LINE_BET: Settled = {
+  reason: 'settled',
+  roundId: 'r1',
+  why: 'lineBet',
+  sent: 5,
+  got: 10,
+  charged: 100,
+  won: 0,
+};
+
+function seedHalt(warning: Warning, over: Partial<State> = {}): State {
+  return {
+    ...INITIAL,
+    phase: 'halted',
+    halt: 'seed',
+    warning,
+    betUnits: 10,
+    balance: 4900,
+    ...over,
+  };
+}
+
+function dialog(s: State) {
+  const d = stopDialog(s);
+  if (d === null) throw new Error('沒有對話框');
+  return d;
+}
+
+describe('種子警示的對話框（game-rules §2.3 第 5 點）', () => {
+  test('玩家種子不符：講實話（重新整理也會停在這裡、積分沒有變動），並列兩邊的玩家種子', () => {
+    const d = dialog(seedHalt({ reason: 'clientSeed', server: SERVER }, { record: REC }));
+    expect(d.title).toBe('種子核對失敗');
+    expect(d.body).toContain('積分沒有變動');
+    expect(d.body).toContain('還是對不上就會停在這裡');
+    expect(d.body).not.toContain('這次'); // 不是按旋轉觸發的，沒有「這次」可以指
+    expect(d.seeds).toEqual([
+      ['承諾', 'c1'],
+      ['這個瀏覽器送出的玩家種子', 'mine'],
+      ['伺服器用的玩家種子', 'srv'],
+    ]);
+    expect(d.button).toBe('重新整理');
+  });
+
+  test('玩家種子不符、版本也不同：列出兩邊的版本；伺服器沒有種子期也照實寫', () => {
+    const v = dialog(
+      seedHalt(
+        { reason: 'clientSeed', server: { ...SERVER, clientSeed: 'mine', version: 'v2' } },
+        { record: REC },
+      ),
+    );
+    expect(v.seeds).toContainEqual(['送出的版本', 'v1']);
+    expect(v.seeds).toContainEqual(['伺服器的版本', 'v2']);
+    const none = dialog(seedHalt({ reason: 'clientSeed', server: null }, { record: REC }));
+    expect(none.seeds).toContainEqual(['伺服器用的玩家種子', '（伺服器沒有已啟用的種子）']);
+  });
+
+  test('已結算但線注對不上：有自己的標題，寫出總押注、實際扣的、贏分與目前餘額，不列種子', () => {
+    const d = dialog(seedHalt(LINE_BET));
+    expect(d.title).not.toBe('種子核對失敗');
+    expect(d.body).toContain('不是你下注的總押注 50');
+    expect(d.body).toContain('扣了總押注 100、贏得 0');
+    expect(d.balance).toBe('目前餘額 4,900');
+    expect(d.seeds).toEqual([]);
+  });
+
+  test('已結算但玩家種子對不上：列目前的承諾與玩家種子', () => {
+    const d = dialog(seedHalt({ ...LINE_BET, why: 'clientSeed' }, { seed: SERVER }));
+    expect(d.seeds).toEqual([
+      ['目前的承諾', 'c1'],
+      ['目前的玩家種子', 'srv'],
+    ]);
+  });
+
+  test('種子期變了：列伺服器的承諾與玩家種子和目前餘額', () => {
+    const d = dialog(seedHalt({ reason: 'epoch', server: { ...SERVER, commit: 'c2' } }));
+    expect(d.seeds).toEqual([
+      ['伺服器的承諾', 'c2'],
+      ['伺服器用的玩家種子', 'srv'],
+    ]);
+    expect(d.balance).toBe('目前餘額 4,900');
+  });
+
+  test.each(['replaced', 'missing', 'rejected'] as const)(
+    '%s：積分沒有變動，和其他沒有結算的警示同一種說法',
+    (reason) => {
+      expect(dialog(seedHalt({ reason })).body).toContain('積分沒有變動');
+    },
+  );
+
+  test('其他停用沒有種子資訊；沒有停下就沒有對話框', () => {
+    const d = dialog({ ...INITIAL, phase: 'halted', halt: 'replaced' });
+    expect(d).toMatchObject({ title: '已在其他地方開啟', seeds: [], balance: '' });
+    expect(stopDialog(INITIAL)).toBeNull();
+  });
+});
+
+describe('上次暫停的局的提示', () => {
+  test('線注對不上：用總押注寫出下注的、實際扣的與贏分，不寫局號', () => {
+    expect(flaggedText(LINE_BET, 10)).toBe(
+      '上一局你下注總押注 50，伺服器扣了總押注 100、贏得 0，餘額已照這個結果記帳',
+    );
+  });
+
+  test('其他原因：說明無法核對，也寫出實際扣的與贏分', () => {
+    expect(flaggedText({ ...LINE_BET, why: 'nonce', charged: 50, won: 20 }, 10)).toBe(
+      '上一局的結果無法核對（結果沒有接著上一局的順序），伺服器扣了總押注 50、贏得 20，餘額已照這個結果記帳',
+    );
+  });
+
+  test('積分用完時，提示和「可以領新的」兩句都看得到', () => {
+    expect(restartText({ ...INITIAL, betUnits: 10 })).toBe('積分用完了，可以領新的 5,000');
+    expect(restartText({ ...INITIAL, betUnits: 10, flagged: LINE_BET })).toBe(
+      `${flaggedText(LINE_BET, 10)}。積分用完了，可以領新的 5,000`,
+    );
+  });
+});
+
+// 資安審查（#98）：伺服器另開一期、自己挑了玩家種子時，前端照樣收下，畫面卻沒有任何標示。
+describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 點第 3 項、§2.4）', () => {
+  const fresh = { roundId: () => 'r1', clientSeed: () => 'seed-1' };
+  const welcome = (
+    active: ActiveSeed | null,
+    pending: { commit: string; version: string } | null,
+  ) =>
+    ({
+      type: 'welcome',
+      balance: 5000,
+      lineBets: [1, 2, 5, 10],
+      betUnits: 10,
+      rtp: '24/25',
+      version: 'v1',
+      active,
+      pending,
+      unacked: null,
+    }) as const;
+  const enter = (
+    s: State,
+    active: ActiveSeed | null,
+    pending: { commit: string; version: string } | null,
+  ) => step(s, welcome(active, pending), fresh).state;
+
+  test('審查者的探針：送出玩家種子後斷線，重連帶回伺服器自己挑的一期，訊息列寫出無法核對', () => {
+    const sent = enter(INITIAL, null, { commit: 'p1', version: 'v1' }); // 第一次進場，送出 seed-1
+    const back = { ...INITIAL, record: sent.record }; // 斷線、重新整理
+    const s = enter(
+      back,
+      { commit: 'p2', clientSeed: 'server-picked', version: 'v1', nextNonce: 0 },
+      { commit: 'p3', version: 'v1' },
+    );
+    expect(s).toMatchObject({ phase: 'idle', foreign: true });
+    expect(startText(s)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
+  });
+
+  test('這個瀏覽器沒有紀錄（別的裝置啟用的）也標示；是這個瀏覽器啟用的照常寫「按旋轉開始」', () => {
+    const other = enter(INITIAL, { ...SERVER, nextNonce: 0 }, null);
+    expect(startText(other)).toBe('這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子');
+    const mine = step(
+      enter(INITIAL, null, { commit: 'p1', version: 'v1' }),
+      {
+        type: 'seedActivated',
+        active: { commit: 'p1', clientSeed: 'seed-1', version: 'v1', nextNonce: 0 },
+      },
+      fresh,
+    ).state;
+    expect(mine).toMatchObject({ phase: 'idle', foreign: false });
+    expect(startText(mine)).toBe('按旋轉開始');
+  });
+});

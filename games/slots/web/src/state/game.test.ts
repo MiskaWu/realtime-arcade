@@ -1,14 +1,18 @@
 import { describe, expect, test } from 'vitest';
-import type { ActiveSeed, Round, ServerMsg } from '../shared/domain';
+import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
 import { INITIAL, blocked, shownBalance, step } from './game';
 import type { Effect, Event, State } from './game';
 
 const V = 'h/1';
 const PENDING = { commit: 'p1', version: V };
-const ACTIVE: ActiveSeed = { commit: 'p1', clientSeed: 'seed-1', version: V };
+const ACTIVE: ActiveSeed = { commit: 'p1', clientSeed: 'seed-1', version: V, nextNonce: 0 };
+/** 伺服器結算一局就把下一個序號加一（settle）：Welcome 帶回剛結算、還沒確認的那一局時，種子期長這樣。 */
+const SETTLED: ActiveSeed = { ...ACTIVE, nextNonce: 1 };
 
 let n = 0;
 const fresh = { roundId: () => `r${++n}`, clientSeed: () => 'seed-1' };
+/** 每次產生的玩家種子都和第一次不同：用來確認重送的是紀錄裡的那一個。 */
+const otherSeeds = { roundId: () => `r${++n}`, clientSeed: () => 'seed-new' };
 
 function welcome(over: Partial<ServerMsg & { type: 'welcome' }> = {}): Event {
   return {
@@ -31,6 +35,8 @@ function round(id: string, over: Partial<Round> = {}): Round {
     lineBet: 1,
     totalBet: 10,
     commit: 'p1',
+    clientSeed: 'seed-1',
+    nonce: 0,
     stops: [0, 0, 0, 0, 0],
     window: Array<string>(15).fill('CHERRY'),
     wins: [],
@@ -42,15 +48,23 @@ function round(id: string, over: Partial<Round> = {}): Round {
 }
 
 /** 依序送事件，回傳最後的狀態與全部的副作用。 */
-function run(s: State, ...events: Event[]): { s: State; fx: Effect[] } {
+function runWith(f: typeof fresh, s: State, ...events: Event[]): { s: State; fx: Effect[] } {
   const fx: Effect[] = [];
   for (const e of events) {
-    const next = step(s, e, fresh);
+    const next = step(s, e, f);
     s = next.state;
     fx.push(...next.effects);
   }
   return { s, fx };
 }
+const run = (s: State, ...events: Event[]) => runWith(fresh, s, ...events);
+
+/** 重新整理：記憶體裡的都沒了，只剩 localStorage 的換種子紀錄與上次暫停的局。 */
+const reload = (s: State): State => ({ ...INITIAL, record: s.record, flagged: s.flagged });
+const spinId = (fx: Effect[]): string => {
+  const m = sent(fx).find((x) => x.type === 'spin');
+  return m?.type === 'spin' ? m.roundId : '';
+};
 
 const sent = (fx: Effect[]) => fx.flatMap((f) => (f.type === 'send' ? [f.msg] : []));
 const ready = () => run(INITIAL, welcome()).s;
@@ -80,8 +94,16 @@ describe('進場', () => {
 
   test('重連後種子期變了或不見了（伺服器重啟）：停下來', () => {
     expect(
-      run(ready(), { type: 'down' }, welcome({ active: { ...ACTIVE, commit: 'x' } })).s.halt,
-    ).toBe('seed');
+      run(ready(), { type: 'down' }, welcome({ active: { ...ACTIVE, commit: 'x' } })).s.warning,
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, commit: 'x' } });
+    // 同一期，序號卻比先前小：已結算的局被抹掉了。
+    expect(
+      run(
+        run(ready(), { type: 'down' }, welcome({ active: { ...ACTIVE, nextNonce: 3 } })).s,
+        { type: 'down' },
+        welcome({ active: { ...ACTIVE, nextNonce: 2 } }),
+      ).s.warning,
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, nextNonce: 2 } });
     expect(run(ready(), { type: 'down' }, welcome({ active: null, pending: PENDING })).s.halt).toBe(
       'reset',
     );
@@ -93,7 +115,7 @@ describe('進場', () => {
 
   test('有未確認的局：直接呈現它，停輪後確認', () => {
     const r = round('old', { lineBet: 5, totalBet: 50, balanceAfter: 5100, totalWin: 150 });
-    const { s } = run(INITIAL, welcome({ unacked: r }));
+    const { s } = run(INITIAL, welcome({ unacked: r, active: SETTLED }));
     expect(s.phase).toBe('landing');
     expect(s.lineBet).toBe(5);
     const { s: after, fx } = run(s, { type: 'landed' });
@@ -166,12 +188,23 @@ describe('一局', () => {
     expect(again.s.phase).toBe('waiting');
     expect(sent(again.fx)).toEqual([first]);
     const id = first?.type === 'spin' ? first.roundId : '';
-    expect(run(s, welcome({ unacked: round(id) })).s.phase).toBe('landing');
+    expect(run(s, welcome({ unacked: round(id), active: SETTLED })).s.phase).toBe('landing');
+  });
+
+  // 資安審查（#98）：核對要用送出時的種子期。Welcome 已經把下一個序號更新成 1，
+  // 拿更新後的比，誠實的伺服器帶回的局也會被判成跳號，玩家卡在種子警示。
+  test('斷線重連帶回手上這一局：序號和送出時的種子期比，不和 Welcome 更新後的比', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
+    const back = run(s, welcome({ unacked: round(spinId(fx)), active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', warning: null });
+    const done = run(back, { type: 'landed' }).s;
+    expect(done.phase).toBe('idle');
+    expect(done.seed?.nextNonce).toBe(1);
   });
 
   // 轉到一半斷線再重連是最常見的恢復路徑：帶回的就是手上這一局時，一樣要和送出的請求比。
   test.each([
-    ['重連的 Welcome', (_id: string, r: Round): Event => welcome({ unacked: r })],
+    ['重連的 Welcome', (_id: string, r: Round): Event => welcome({ unacked: r, active: SETTLED })],
     [
       '有沒看過的局的拒絕',
       (id: string, r: Round): Event => ({
@@ -205,7 +238,17 @@ describe('一局', () => {
     });
     expect(reject('unavailable-title')).toMatchObject({ phase: 'idle', notice: 'unavailable' });
     expect(reject('invalid', 0)).toMatchObject({ phase: 'idle', notice: 'failed', balance: 5000 });
-    expect(reject('seed')).toMatchObject({ phase: 'halted', halt: 'seed' });
+    // 局號已經用過：這次沒有扣注，但不能說那一局沒有成立。
+    expect(reject('conflict', 0)).toMatchObject({
+      phase: 'idle',
+      notice: 'conflict',
+      balance: 5000,
+    });
+    expect(reject('seed')).toMatchObject({
+      phase: 'halted',
+      halt: 'seed',
+      warning: { reason: 'rejected' },
+    });
     const busy = run(s, {
       type: 'rejected',
       roundId: id,
@@ -245,5 +288,249 @@ describe('一局', () => {
   test('停下來之後什麼事件都不理', () => {
     const s = run(ready(), { type: 'halt', reason: 'replaced' }).s;
     expect(run(s, welcome(), { type: 'spin' }).s).toBe(s);
+  });
+});
+
+const REC: SeedRecord = {
+  commit: 'p1',
+  clientSeed: 'seed-1',
+  version: V,
+  before: null,
+  done: false,
+};
+/** 第一次進入、送出 ActivateSeed 之後斷線。 */
+const midway = () => run(INITIAL, welcome({ active: null, pending: PENDING }), { type: 'down' }).s;
+const sameTab = (s: State) => s;
+
+describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 第 3 點）', () => {
+  test('送出 ActivateSeed 的同一步寫好換種子紀錄', () => {
+    const { s, fx } = run(INITIAL, welcome({ active: null, pending: PENDING }));
+    expect(s.record).toEqual(REC);
+    expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-1', commit: 'p1' }]);
+  });
+
+  test('啟用完成，紀錄記為已結束', () => {
+    const s = run(INITIAL, welcome({ active: null, pending: PENDING }), {
+      type: 'seedActivated',
+      active: ACTIVE,
+    }).s;
+    expect(s.record).toEqual({ ...REC, done: true });
+    expect(s.foreign).toBe(false);
+  });
+
+  test.each([
+    ['玩家種子', { ...ACTIVE, clientSeed: 'other' }],
+    ['版本組合', { ...ACTIVE, version: 'h9/1' }],
+  ])('SeedActivated 帶回的%s和送出的不同：停在種子警示', (_, active) => {
+    const s = run(INITIAL, welcome({ active: null, pending: PENDING }), {
+      type: 'seedActivated',
+      active,
+    }).s;
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: active });
+  });
+
+  // 換種子中斷線，同一頁重連或重新整理後只剩紀錄：兩種都照紀錄處理。
+  test.each([
+    ['同一頁重連', sameTab],
+    ['重新整理', reload],
+  ])('%s，還沒生效：重送同一個玩家種子，不換新的', (_, after) => {
+    const { s, fx } = runWith(
+      otherSeeds,
+      after(midway()),
+      welcome({ active: null, pending: PENDING }),
+    );
+    expect(s.phase).toBe('seeding');
+    expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-1', commit: 'p1' }]);
+    expect(s.record).toEqual(REC);
+  });
+
+  test.each([
+    ['同一頁重連', sameTab],
+    ['重新整理', reload],
+  ])('%s，已經生效且和紀錄相符：接受，可以轉', (_, after) => {
+    const { s, fx } = run(after(midway()), welcome());
+    expect(s).toMatchObject({ phase: 'idle', seed: ACTIVE, foreign: false });
+    expect(s.record?.done).toBe(true);
+    expect(sent(fx)).toEqual([]);
+  });
+
+  test.each([
+    ['同一頁重連', '玩家種子', sameTab, { active: { ...ACTIVE, clientSeed: 'other' } }],
+    ['重新整理', '玩家種子', reload, { active: { ...ACTIVE, clientSeed: 'other' } }],
+    [
+      '同一頁重連',
+      '版本組合',
+      sameTab,
+      { active: { ...ACTIVE, version: 'h9/1' }, version: 'h9/1' },
+    ],
+    ['重新整理', '版本組合', reload, { active: { ...ACTIVE, version: 'h9/1' }, version: 'h9/1' }],
+  ])(
+    '%s，Welcome 帶回的種子期%s和送出的不同：停在種子警示，不能轉',
+    (_, _what, after, over: Partial<ServerMsg & { type: 'welcome' }>) => {
+      const { s, fx } = run(after(midway()), welcome(over), { type: 'spin' });
+      expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+      expect(s.warning).toEqual({ reason: 'clientSeed', server: over.active });
+      expect(sent(fx)).toEqual([]);
+    },
+  );
+
+  test('啟用的是另一期（別的裝置或沒有紀錄）：標示「不是在這個瀏覽器啟用的」，不擋', () => {
+    const elsewhere = { ...ACTIVE, commit: 'p0', clientSeed: 'elsewhere' };
+    const { s } = run(reload(midway()), welcome({ active: elsewhere }));
+    expect(s).toMatchObject({ phase: 'idle', foreign: true, seed: elsewhere });
+    expect(s.record?.done).toBe(true);
+    expect(run(INITIAL, welcome()).s.foreign).toBe(true);
+  });
+
+  test('版本沒變，待啟用的種子卻被換掉：停在種子警示，不再送出', () => {
+    const { s, fx } = run(
+      reload(midway()),
+      welcome({ active: null, pending: { commit: 'p9', version: V } }),
+    );
+    expect(s).toMatchObject({ phase: 'halted', warning: { reason: 'replaced' } });
+    expect(s.record?.done).toBe(true);
+    expect(sent(fx)).toEqual([]);
+  });
+
+  // 資安審查（#98）：這幾支原本有的走不到（版本檢查排在前面，先停成「遊戲更新了」），有的沒有測試。
+  // 第一版的紀錄「送出前的已啟用承諾」一定是空的（沒有玩家主動換種子，C-02）；不是空的那兩列用手寫的紀錄，
+  // 給之後補上換種子時用。
+  const V2 = 'h9/1';
+  const P0 = { ...ACTIVE, commit: 'p0', clientSeed: 'seed-0' };
+  const changing = (): State => ({ ...INITIAL, record: { ...REC, before: 'p0' } });
+  test.each([
+    [
+      '伺服器沒有已啟用、也沒有待啟用的種子',
+      reload(midway()),
+      { active: null, pending: null },
+      'missing',
+    ],
+    [
+      '已啟用的仍是送出前那一期，沒有待啟用的種子',
+      changing(),
+      { active: P0, pending: null },
+      'missing',
+    ],
+    [
+      '版本沒變，待啟用的種子卻被換掉',
+      reload(midway()),
+      { active: null, pending: { commit: 'p9', version: V } },
+      'replaced',
+    ],
+    [
+      '送出前有一期，伺服器卻說沒有已啟用的種子期',
+      changing(),
+      { active: null, pending: { commit: 'p9', version: V } },
+      'reset',
+    ],
+    [
+      '版本切換換掉了待啟用的種子',
+      reload(midway()),
+      { active: null, pending: { commit: 'p9', version: V2 }, version: V2 },
+      'outdated',
+    ],
+  ])(
+    '換種子中斷線，%s：照 §2.2 第 1.1 步停下，紀錄記為已結束，不送出',
+    (_, s: State, over: Partial<ServerMsg & { type: 'welcome' }>, why) => {
+      const { s: after, fx } = run(s, welcome(over));
+      expect(after.phase).toBe('halted');
+      if (why === 'reset' || why === 'outdated') expect(after.halt).toBe(why);
+      else expect(after.warning).toEqual({ reason: why });
+      expect(after.record?.done).toBe(true);
+      expect(sent(fx)).toEqual([]);
+    },
+  );
+
+  test('第一次進場，伺服器沒有已啟用、也沒有待啟用的種子：停在種子警示（沒有可以啟用的種子）', () => {
+    const { s, fx } = run(INITIAL, welcome({ active: null, pending: null }));
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed', warning: { reason: 'missing' } });
+    expect(sent(fx)).toEqual([]);
+  });
+
+  // 審查建議 5：種子的問題要照實報，不被同時發生的版本切換蓋成「遊戲更新了」。
+  test.each([
+    ['換種子中斷線後', () => reload(midway())],
+    [
+      '紀錄已結束後重新整理',
+      () =>
+        reload(
+          run(INITIAL, welcome({ active: null, pending: PENDING }), {
+            type: 'seedActivated',
+            active: ACTIVE,
+          }).s,
+        ),
+    ],
+  ])('%s，玩家種子被換、生效版本也變了：報玩家種子不符，不是遊戲更新了', (_, start) => {
+    const active = { ...ACTIVE, clientSeed: 'other' };
+    const { s } = run(start(), welcome({ active, version: V2 }));
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: active });
+  });
+
+  test('同一頁重連，種子期變了、生效版本也變了：報種子期不一致，不是遊戲更新了', () => {
+    const active = { ...ACTIVE, commit: 'x' };
+    const { s } = run(ready(), { type: 'down' }, welcome({ active, version: V2 }));
+    expect(s.warning).toEqual({ reason: 'epoch', server: active });
+  });
+
+  test('種子都沒問題、只有版本和生效版本不同：照舊停下並說遊戲更新了', () => {
+    expect(run(reload(midway()), welcome({ version: V2 })).s.halt).toBe('outdated');
+    expect(
+      run(INITIAL, welcome({ active: null, pending: { commit: 'p1', version: V2 } })).s.halt,
+    ).toBe('outdated');
+  });
+
+  test('紀錄已結束後重新整理，同一期的玩家種子卻變了：停在種子警示', () => {
+    const done = run(INITIAL, welcome({ active: null, pending: PENDING }), {
+      type: 'seedActivated',
+      active: ACTIVE,
+    }).s;
+    expect(run(reload(done), welcome()).s.phase).toBe('idle'); // 對照組
+    const { s } = run(reload(done), welcome({ active: { ...ACTIVE, clientSeed: 'other' } }));
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: { ...ACTIVE, clientSeed: 'other' } });
+  });
+});
+
+describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () => {
+  test('序號一局一局連續：0、1、2', () => {
+    let s = ready();
+    for (const nonce of [0, 1, 2]) {
+      const w = run(s, { type: 'spin' });
+      const r = round(spinId(w.fx), { nonce, balanceBefore: s.balance, balanceAfter: s.balance });
+      s = run(w.s, { type: 'spinResult', round: r }, { type: 'landed' }).s;
+      expect(s.phase).toBe('idle');
+    }
+    expect(s.seed?.nextNonce).toBe(3);
+  });
+
+  test.each([
+    ['玩家種子不是這一期的', { clientSeed: 'other' }, 'clientSeed'],
+    ['序號跳號', { nonce: 1 }, 'nonce'],
+    ['線注被改寫', { lineBet: 2, totalBet: 20, balanceAfter: 4980 }, 'lineBet'],
+  ])('結果%s：停在種子警示、不確認，餘額照那一局結算後的值', (_, over: Partial<Round>, why) => {
+    const w = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    const id = spinId(w.fx);
+    const r = round(id, { lineBet: 5, totalBet: 50, balanceAfter: 4950, ...over });
+    const { s, fx } = run(w.s, { type: 'spinResult', round: r });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toMatchObject({ reason: 'settled', roundId: id, why, sent: 5 });
+    // 畫面要寫出實際扣了多少、贏了多少，不只寫線注。
+    expect(s.warning).toMatchObject({ charged: r.totalBet, won: r.totalWin });
+    expect(shownBalance(s)).toBe(r.balanceAfter);
+    expect(sent(fx)).toEqual([]);
+    expect(s.flagged).toEqual(s.warning);
+  });
+
+  test('重新整理後提示上次暫停的局；按下一次旋轉就不再提示', () => {
+    const w = run(ready(), { type: 'spin' });
+    const halted = run(w.s, {
+      type: 'spinResult',
+      round: round(spinId(w.fx), { clientSeed: 'other' }),
+    }).s;
+    const back = run(reload(halted), welcome()).s;
+    expect(back.flagged).toMatchObject({ reason: 'settled', why: 'clientSeed' });
+    expect(back.phase).toBe('idle');
+    expect(run(back, { type: 'spin' }).s.flagged).toBeNull();
   });
 });

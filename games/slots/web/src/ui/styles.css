@@ -469,16 +469,56 @@ p {
   stroke: currentColor;
   stroke-width: 4;
 }
+/* 停下來的對話框：一欄靠左，往前走的按鈕在右下角（design-brief 主要動作的位置）；直的畫面整塊貼底，拇指按得到 */
 .stop {
-  place-content: center;
-  justify-items: center;
+  place-content: safe center;
+  overflow-y: auto;
+  grid-template-columns: min(34em, 100%);
   gap: 14px;
   background: #0a0f14f2;
-  text-align: center;
   font-size: max(15px, calc(16 * var(--u)));
+  line-height: 1.5;
 }
 .stop h2 {
   font-size: max(22px, calc(24 * var(--u)));
+  line-height: 1.25;
+}
+.stop button {
+  justify-self: end;
+  min-height: 48px;
+}
+.stop .bl {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+/* 種子資訊：標籤一行、值一行；承諾 64 字固定折成兩行 32 字，可以選取複製 */
+.stop .sd {
+  display: grid;
+  margin: 0;
+  color: var(--soft);
+  font-size: max(12px, calc(12 * var(--u)));
+  user-select: text;
+  -webkit-user-select: text;
+}
+.stop .sd dd {
+  max-width: 32ch;
+  margin: 0 0 6px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  word-break: break-all;
+}
+/* 夠寬時標籤與值同一列，矮的橫向畫面才放得下 */
+@container (min-width: 520px) {
+  .stop .sd {
+    grid-template-columns: max-content auto;
+    column-gap: 12px;
+  }
+  .stop .sd dd {
+    margin-bottom: 4px;
+  }
+}
+.why[data-tone='alert'] {
+  color: var(--warn);
+  font-weight: 700;
 }
 .pn {
   color: var(--soft);
@@ -487,6 +527,9 @@ p {
 
 /* 直的畫面：轉輪在上、控制貼底，旋轉鍵在右下 */
 @container (orientation: portrait) {
+  .stop {
+    align-content: end;
+  }
   .g,
   .sheet,
   .stop {

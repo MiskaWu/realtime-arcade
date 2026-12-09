@@ -16,6 +16,10 @@ export interface Round {
   readonly totalBet: number;
   /** 這一局所屬種子期的承諾。 */
   readonly commit: string;
+  /** 這一局用的玩家種子；必須是那個種子期的（game-rules §2.3）。 */
+  readonly clientSeed: string;
+  /** 種子期內的序號，從 0 起連續。 */
+  readonly nonce: number;
   readonly stops: readonly number[];
   /** 盤面的符號 id：第 1 輪由上到下，再第 2 輪… */
   readonly window: readonly string[];
@@ -30,6 +34,8 @@ export interface ActiveSeed {
   readonly commit: string;
   readonly clientSeed: string;
   readonly version: string;
+  /** 這一期下一局的序號，也就是已經結算的局數。 */
+  readonly nextNonce: number;
 }
 
 /** 待啟用的種子。 */
@@ -39,7 +45,30 @@ export interface PendingSeed {
 }
 
 export type RejectCode =
-  'invalid' | 'unavailable-title' | 'seed' | 'version' | 'unseen' | 'insufficient' | 'busy';
+  | 'invalid'
+  /** 局號已經用過（例如舊分頁重送已經修剪的局號）：這次沒有扣注，不代表那一局沒有成立。 */
+  | 'conflict'
+  | 'unavailable-title'
+  | 'seed'
+  | 'version'
+  | 'unseen'
+  | 'insufficient'
+  | 'busy';
+
+/**
+ * 換種子紀錄（game-rules §2.1）：最後一次送出的 ActivateSeed。存在 localStorage，重新整理後仍在；
+ * §2.2 第 1.1 步與 §2.3 第 3 點的核對都以它為準。
+ */
+export interface SeedRecord {
+  /** 期望啟用的待啟用承諾。 */
+  readonly commit: string;
+  readonly clientSeed: string;
+  /** 那個待啟用種子的版本組合。 */
+  readonly version: string;
+  /** 送出前的已啟用承諾；第一次進入是 null。 */
+  readonly before: string | null;
+  readonly done: boolean;
+}
 
 /** 伺服器送來的訊息。 */
 export type ServerMsg =
