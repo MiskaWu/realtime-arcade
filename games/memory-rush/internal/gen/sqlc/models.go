@@ -30,6 +30,39 @@ type MatchPlayer struct {
 	Day      pgtype.Date
 }
 
+type MrLedgerEntry struct {
+	ID           int64
+	MatchID      pgtype.UUID
+	Seat         int16
+	ClientSeq    int64
+	AtMs         int64
+	Kind         int16
+	Amount       int64
+	BuildVersion string
+}
+
+type MrRefund struct {
+	ID           int64
+	MatchID      pgtype.UUID
+	Seat         int16
+	ClientSeq    int64
+	AtMs         int64
+	Amount       int64
+	BuildVersion string
+}
+
+type MrSettlement struct {
+	ID           int64
+	MatchID      pgtype.UUID
+	Seat         int16
+	ClientSeq    int64
+	AtMs         int64
+	Bet          int64
+	Payout       int64
+	Target       string
+	BuildVersion string
+}
+
 type Player struct {
 	ID        pgtype.UUID
 	Name      string

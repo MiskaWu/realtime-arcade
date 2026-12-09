@@ -53,6 +53,7 @@
 | Prometheus 指標、管理埠、優雅關機 | L3 公開埠 404、關機情境、指標基數檢查 |
 | L5 壓測腳本與結果檔 | `games/memory-rush/perf/results/*.json`；`make perf-report` 更新 README 指標表 |
 | 依 profile 做一輪最佳化 | `perf-analyst` 結論 + 前後 benchstat |
+| 營運統計端點 arcadeops v1：統計監聽埠、逐次命中與逐顆退款落庫、重複結算與帳本對帳 | [m-arcadeops-stats](../../../docs/acceptance/m-arcadeops-stats.md) T1–T12；366 天 `BUCKET_ALL` 的查詢耗時待 L5 量（裁決 M-01 第 6 點 (e)） |
 
 ## D6　加分項（可砍，依序）
 

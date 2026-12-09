@@ -70,6 +70,7 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 - 祕密（`MR_JWT_SECRET`、`MR_DATABASE_URL`）只從環境變數來，`.env` 不進版控、受 Claude Code deny 規則保護。
 - 連資料庫只接受 SCRAM 驗證（pgx 的 `require_auth=scram-sha-256`，寫死在 `store.OpenPostgres`）：資料庫要求明文密碼或 MD5、或不驗證就放行時，連線在送出密碼之前中止。共用主機上別的容器能登記同名的網路別名冒充資料庫；連線字串與 `PGREQUIREAUTH` 都放寬不了這條。驗收 [m-db-no-cleartext.md](acceptance/m-db-no-cleartext.md)，查證見 [references.md](references.md)。【強制：`games/memory-rush/internal/store/postgres_auth_test.go:TestOpenPostgresRefusesWeakAuth`、`postgres_auth_integration_test.go:TestOpenPostgresUsesSCRAM`】
 - 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕（主機名照用，例如部署平台的內網名稱）；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`games/memory-rush/internal/config/config_test.go:TestBindAddressGuards`】
+- 統計監聽埠：`MR_STATS_ADDR` 與營運金鑰 `MR_OPS_KEY`（輪替時另給 `MR_OPS_KEY_PREVIOUS`）一起給才開，只綁本機或私有網段（同 `MR_ADMIN_ADDR` 的判斷），不得與 `MR_ADDR`、`MR_ADMIN_ADDR` 相同，金鑰至少 32 位元組；都沒給時不開統計埠、啟動照常並記一行警告（platform/opsmetrics/SPEC.md §2；裁決 D-2026-12-10-M-01）。【強制：`games/memory-rush/internal/config/config_test.go:TestStatsListener`】
 - `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
 - `MR_TRUSTED_PROXIES`（預設空 = 不在代理後面）是受信任的反向代理清單，以逗號分隔，每項是一個本機或私有網段的位址（跟 `MR_ADMIN_ADDR` 同一個判斷）；主機名、網段、公開位址與帶介面代號的位址都在啟動時拒絕。部署平台的 edge 網路上還有別的專案的容器：名稱可以被它們用網路別名冒用，網段會連它們一起信任，所以只收位址；平台把 edge-caddy 固定在 `172.30.0.2`，部署包照填。限流用的來源位址只在 TCP 對端是清單裡的位址時改讀 `X-Real-IP`（`X-Forwarded-For` 一律不看：用戶端自己就能填，經 Cloudflare 時最右邊是 Cloudflare 的位址）；標頭缺少、重複或不是位址時退回對端並記警告（多半是站台設定漏了 `header_up`，全站訪客會被算成同一個來源）。驗收 E4。【強制：`games/memory-rush/internal/config/config_test.go:TestTrustedProxies`、`games/memory-rush/internal/app/realip_integration_test.go:TestRealIPFromEnvOverLoopback`】
 
@@ -218,6 +219,8 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 標籤不可放 `room_id`、`player_id`（基數爆炸）。【強制：L3 測試掃描 `/metrics` 輸出，任一 `mr_` 指標的序列數（不計直方圖的 `le`）> 50 即失敗，且輸出不得含房間或玩家 id】
 
 去同步只在用戶端偵測（測試掛鉤的 `desyncCount()`，L4 斷言為 0）；協定沒有上報管道，所以伺服器沒有去同步指標。
+
+營運統計（arcadeops v1）在統計監聽埠（§3 的 `MR_STATS_ADDR`），和 `/metrics`、`/debug` 分開：`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，要營運金鑰。數字從落庫的逐筆紀錄算：局終和局紀錄同一個交易寫入 `mr_settlements`（每發命中）、`mr_refunds`（每顆退款）、`mr_ledger_entries`（籌碼帳每一筆分錄），遷移 `0002_ops_records.sql`。對應與限制見 game-rules §15。【強制：`games/memory-rush/internal/app/stats_integration_test.go:TestStatsEndToEnd`】
 
 ## 8. 優雅關機
 

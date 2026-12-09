@@ -38,6 +38,23 @@
 | 玩家可以重算整局（驗牌） | 開局承諾種子、局終公開；竄改重播一定被發現 | `TestReplayDetectsTampering`、`TestVectorsPRF` |
 | Go、TypeScript、Python 三種實作逐位元一致 | 前端預測與驗牌要和伺服器算出同一個結果 | `TestVectorsHash`、`TestVectorsPath`、`TestVectorsBullet` |
 
+## 營運統計
+
+介面以 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) 為準；做法的裁決是 [D-2026-12-10-M-01](../../docs/decisions/2026-12-10-M-01.md)，搶記憶體的對應寫在 [game-rules §15](docs/spec/game-rules.md)。
+待遷移：查詢核心與營運金鑰比對和老虎機各一份（遊戲之間不得互相 import），`platform/opsmetrics` 提供共用版後改用；分錄寫在本遊戲自己的表，`platform/ledger` 有 PostgreSQL 轉接器並支援 SPEC §10 P 列的結算鍵與分錄種類後遷過去。
+
+| 規則 | 為什麼 | 測試或腳本 |
+|---|---|---|
+| 統計端點只在統計監聽埠，要營運金鑰（目前與上一把）；沒有金鑰與金鑰錯的回應相同；公開埠上是 404 | SPEC §2：後台以外的人連端點在不在都看不出來 | `TestStatsEndpointNeedsTheOpsKey`、`TestStatsEndToEnd` |
+| 統計監聽埠與營運金鑰一起給才開；只綁本機或私有網段，不與公開埠、管理埠共用；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計埠對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsListenerIsOptional` |
+| 本文、並行、範圍與列數的上限照 SPEC §4 | 後台查詢不拖垮遊戲 | `TestStatsEndpointTransport`、`TestStatsEndpointLimitsConcurrentQueries`、`TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
+| 結算與退款紀錄由房間從事件組出，分錄由 sim 的籌碼帳寫下，兩側和局紀錄同一個交易落庫；加總等於座位總帳 | SPEC §6.3：兩條程式路徑才算對帳；狀態雜湊與黃金重播不變 | `TestOutcomeCarriesOpsRecords`、`TestEveryMoveIsJournaled`、`TestJournalAgreesWithSeatTotals`、`TestMarketIndependence` |
+| 金額、重複結算與帳本對帳照 SPEC §6.1–§6.3；歸屬與重複在整場上算完才套範圍與過濾 | 後台靠這些數字發現重複派彩與漏寫分錄（憲法第 3 條） | `TestQueryAmounts`、`TestDuplicateSettlements`、`TestLedgerReconciliation`、`TestOrphansUseTheirOwnTime`、`TestDuplicatesInPostgres` |
+| 找場時一筆紀錄碰到範圍就讀整場，不用場的起訖裁剪、不先套維度過濾 | 裁決 M-01 第 6 點：否則場外的重複會漏掉 | `TestDuplicatesInPostgres`、`TestMemoryOpsContract`、`TestPostgresOpsContract` |
+| 局數一場在每一列各算一次，歸到結束的時刻；下注玩家數真人與補位 bot 分開 | SPEC §6.4 | `TestRoundsAndPlayers`、`TestStatsEndToEnd` |
+| 回應不帶玩家編號、場次編號 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesDoNotLeakIdentity`、`TestStatsEndToEnd` |
+| 理論 RTP 與變異數從規則數值算出 | 數值只有一個來源（game-rules §10） | `TestDescribe` |
+
 ## 弱網路門檻
 
 尚未強制：四種網路條件的共用套件（`tools/netsim`）由 F0 線交付，本遊戲的門檻數字由 FA 線填入。見 `scripts/conformance-pending.tsv`。

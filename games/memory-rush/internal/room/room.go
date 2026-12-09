@@ -14,6 +14,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
@@ -49,6 +50,7 @@ type Outcome struct {
 	Results            [rules.Seats]sim.Result
 	Replay             *pb.ReplayLog
 	Result             *pb.RoundResult
+	Ops                opsrec.Records // 營運統計的逐筆紀錄（ops.go）
 }
 
 // Persister 接收局終結果。Enqueue 不得阻塞；佇列滿時回 false，房間關線後改走同步寫入（重試規則在實作端）。
@@ -114,10 +116,10 @@ type Room struct {
 	clockAt atomic.Pointer[tickClock]
 	ended   atomic.Bool // closeAll 之後為 true；給其他 goroutine 讀（closed 只給 actor 用）
 
-	pending   []sim.FireInput
-	bulletBet map[uint32]uint8 // 飛行中子彈的押注，只為 RTP 指標
-	presence  []*pb.Event
-	hashRing  [hashRingSize]struct {
+	pending  []sim.FireInput
+	ops      opsCollector // 營運統計的逐筆紀錄（ops.go）；飛行中子彈的押注也從這裡查（RTP 指標）
+	presence []*pb.Event
+	hashRing [hashRingSize]struct {
 		tick uint32
 		hash uint64
 	}
@@ -152,7 +154,7 @@ func New(cfg Config) *Room {
 		ctrl:   make(chan any),
 		done:   make(chan struct{}),
 
-		bulletBet: make(map[uint32]uint8, 256),
+		ops: newOpsCollector(cfg.ServerBuild),
 	}
 	for i, s := range cfg.Seats {
 		if s.IsBot {
@@ -460,6 +462,7 @@ func (r *Room) begin(ctx context.Context, now time.Time) {
 		return
 	}
 	r.t0, r.startedAt = now, now
+	r.ops.begin(now)
 	r.rec.After(r.state)
 	r.recordHash()
 	r.publishClock(now)
@@ -499,19 +502,17 @@ func (r *Room) step(ctx context.Context, now time.Time) {
 			r.sendTo(c, rejected(rj.ClientSeq, rj.Reason), "fire_rejected")
 		}
 	}
+	r.ops.postings(res.Postings, res.Tick)
 	frame := &pb.Frame{Tick: res.Tick, Prices: prices(res.Prices), Events: make([]*pb.Event, 0, len(res.Events)+len(r.presence))}
 	for i := range res.Events {
 		e := &res.Events[i]
+		bet := r.ops.event(e, res.Tick)
 		switch e.Type {
 		case sim.EvBulletFired:
 			r.cfg.Metrics.FireTotal.WithLabelValues("accepted").Inc()
-			r.bulletBet[e.BulletID] = uint8(e.Bet)
 		case sim.EvHit:
-			r.cfg.Metrics.SettleHit(r.bulletBet[e.BulletID], e.Payout)
-			delete(r.bulletBet, e.BulletID)
-		case sim.EvBulletExpired:
-			delete(r.bulletBet, e.BulletID)
-		case sim.EvSpawned, sim.EvMarketNews, sim.EvPhaseChanged:
+			r.cfg.Metrics.SettleHit(uint8(bet), e.Payout) // 合法押注只有 1、2、5（rules.ValidBet），放得進 uint8
+		case sim.EvBulletExpired, sim.EvSpawned, sim.EvMarketNews, sim.EvPhaseChanged:
 			// 只轉送，不計指標。
 		}
 		frame.Events = append(frame.Events, toPBEvent(e))
@@ -553,7 +554,7 @@ func (r *Room) finish(ctx context.Context, now time.Time) {
 	out := &Outcome{
 		RoomID: r.cfg.ID, MatchID: r.cfg.MatchID, Seats: r.cfg.Seats, StartedAt: r.startedAt, EndedAt: now,
 		Seed: r.cfg.Seed, Commit: prf.Commit(&r.cfg.Seed), FinalHash: r.state.Hash(), Results: r.state.Results(),
-		Replay: log, Result: result,
+		Replay: log, Result: result, Ops: r.ops.recs,
 	}
 	r.cfg.Logger.InfoContext(ctx, "一局結束", "room_id", r.cfg.ID, "match_id", r.cfg.MatchID,
 		"final_hash", fmt.Sprintf("%016x", out.FinalHash))
