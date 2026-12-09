@@ -90,12 +90,12 @@
 | `eks_cluster_name`（固定 `arcade-eks`） | 寫在 `eks.yml` 裡，不另設變數 |
 | `region` | 沿用 repo 變數 `AWS_REGION` |
 
-節點拉的映像是預備環境的 `arcade-next` 倉庫（`image.yml` 在 `main` 推的那份），倉庫位址沿用 repo 變數 `ARCADE_NEXT_REPOSITORY`。
+節點拉的映像是預備環境的 `arcade-next` 倉庫（`image.yml` 在 `main` 推的那份），倉庫位址沿用 repo 變數 `ARCADE_NEXT_REPOSITORY`。Helm 套件的映像摘要必填（`倉庫:標籤@摘要`，#111），而 CI 角色不給 ECR 權限（上面第 5 點）：`eks.yml` 的標籤與摘要從 GitHub 上 `image.yml` 那次推送取得，不向 ECR 查，aws-infra 不必為此加權限。
 
 ### realtime-arcade 這邊會做的（下一個 PR，供對照）
 
 - `.github/workflows/eks.yml`：觸發只有 `workflow_dispatch`（只在 `main` 上有效，別的分支的 `sub` 不符合信任條件）與每天一次的 `schedule`。不加 `workflow_call`、`pull_request_target`、`workflow_run`、`push`。
-- 手動執行：扮演 `ARCADE_EKS_ROLE`、取得叢集連線、`helm upgrade --install --wait` 三款、經 port-forward 跑 L6、滾動更新與強制刪 Pod（和 `deploy/helm/kind.test.sh` 同一套檢查）、輸出報告。
+- 手動執行：扮演 `ARCADE_EKS_ROLE`、取得叢集連線、`helm upgrade --install --wait` 三款（帶 `image.digest`）、經 port-forward 跑 L6、滾動更新與強制刪 Pod（和 `deploy/helm/kind.test.sh` 同一套檢查）、輸出報告。
 - 每日排程：只查叢集還在不在、開了多久；超過 20 小時就開 issue 提醒擁有者關閉。CI 刪不了叢集，也不該刪。
 - 動到 workflow，PR 會加 `security-reviewer`。
 
