@@ -28,7 +28,6 @@ func TestLedgerConservation(t *testing.T) {
 			for step := range 1500 {
 				p := players[rng.intn(len(players))]
 				w.advance(time.Duration(rng.intn(20)) * time.Second)
-				before := len(w.store.Entries())
 				acc := w.enterQuietly(t, p)
 				opened[p] = true
 				if acc.Unacked != "" && rng.intn(3) > 0 { // 有時候晚一點才確認，有時候一直沒確認就繼續送
@@ -54,7 +53,7 @@ func TestLedgerConservation(t *testing.T) {
 						}
 					}
 				}
-				checkLedger(t, w, opened, before, step)
+				checkLedger(t, w, opened, step)
 			}
 			if settled < 100 {
 				t.Fatalf("只結算了 %d 局，序列沒有測到東西", settled)
@@ -76,7 +75,7 @@ func (w *world) enterQuietly(t *testing.T, player string) Account {
 	}
 }
 
-func checkLedger(t *testing.T, w *world, opened map[string]bool, before, step int) {
+func checkLedger(t *testing.T, w *world, opened map[string]bool, step int) {
 	t.Helper()
 	all := w.store.Entries()
 	bal := balances(all)
@@ -94,7 +93,7 @@ func checkLedger(t *testing.T, w *world, opened map[string]bool, before, step in
 			t.Fatalf("第 %d 步：%s 餘額 %d，分錄算出 %d", step, p, got, bal[playerAccount(p)])
 		}
 	}
-	for _, e := range all[before:] {
+	for _, e := range all {
 		if e.Amount <= 0 {
 			t.Fatalf("第 %d 步：分錄金額 %d 不是正數", step, e.Amount)
 		}

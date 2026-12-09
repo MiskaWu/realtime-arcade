@@ -55,8 +55,8 @@ func (*fakeFair) Commit(seed, hash [32]byte, rules uint32) [32]byte {
 	return sha256.Sum256(binary.BigEndian.AppendUint32(append(seed[:], hash[:]...), rules))
 }
 
-func (*fakeFair) Source(seed [32]byte, clientSeed string, nonce uint64) sim.Source {
-	return fakeSource(sha256.Sum256(fmt.Appendf(seed[:], "%s/%d", clientSeed, nonce)))
+func (*fakeFair) Source(seed [32]byte, clientSeed string, nonce uint64) (sim.Source, error) {
+	return fakeSource(sha256.Sum256(fmt.Appendf(seed[:], "%s/%d", clientSeed, nonce))), nil
 }
 
 type fakeSource [32]byte
@@ -93,7 +93,7 @@ func testVersion(id string, hash byte) Version {
 func newWorld(t *testing.T, effective string, store *Memory) *world {
 	t.Helper()
 	if store == nil {
-		store = NewMemory()
+		store = NewMemory(1 << 20)
 	}
 	w := &world{store: store, now: time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)}
 	s, err := New(Config{

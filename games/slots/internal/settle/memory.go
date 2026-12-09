@@ -1,28 +1,35 @@
 package settle
 
 import (
+	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"sync"
 )
 
-// Memory 是記憶體內的 Store：重啟就清空，用在測試與還沒接資料庫的環境。
+// Memory 是記憶體內的 Store：重啟就清空，用在測試與還沒接資料庫的第一版。
+// 紀錄的總數有上限，超過時整個移除最久沒動的玩家（連同他的分錄，加總仍然守恆）；被移除的人回來會重新開戶。
 type Memory struct {
 	mu      sync.Mutex
+	limit   int // 局紀錄加玩家數的上限
+	used    int
+	seq     uint64
 	players map[string]*memPlayer
-	ledger  []Entry
 }
 
 type memPlayer struct {
+	seq      uint64 // 最後一次寫入的順序
 	account  Account
+	ledger   []Entry
 	rounds   map[string]Round
 	order    []string // 局號，由舊到新
 	acked    map[string]bool
 	revealed map[uint64][32]byte // 種子期 id → 揭露的 server_seed
 }
 
-// NewMemory 建立空的儲存。
-func NewMemory() *Memory { return &Memory{players: map[string]*memPlayer{}} }
+// NewMemory 建立空的儲存；limit 是局紀錄加玩家數的上限。
+func NewMemory(limit int) *Memory { return &Memory{limit: limit, players: map[string]*memPlayer{}} }
 
 // Update 實作 Store。
 func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Snapshot) (Change, error)) error {
@@ -47,10 +54,14 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 		if p == nil {
 			p = &memPlayer{rounds: map[string]Round{}, acked: map[string]bool{}, revealed: map[uint64][32]byte{}}
 			m.players[player] = p
+			m.used++
 		}
 		p.account = *c.Account
+		m.seq++
+		p.seq = m.seq
 	}
 	if c.Round != nil {
+		m.used++
 		p.rounds[c.Round.ID] = *c.Round
 		p.order = append(p.order, c.Round.ID)
 	}
@@ -60,8 +71,27 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 	if c.Ended != nil {
 		p.revealed[c.Ended.ID] = c.Ended.Seed
 	}
-	m.ledger = append(m.ledger, c.Entries...)
+	if p != nil {
+		p.ledger = append(p.ledger, c.Entries...)
+		m.evict(p)
+	}
 	return nil
+}
+
+// evict 在超過上限時移除最久沒動的玩家，留一成餘裕；keep 是正在寫的那一位。
+func (m *Memory) evict(keep *memPlayer) {
+	if m.used <= m.limit {
+		return
+	}
+	ids := slices.SortedFunc(maps.Keys(m.players), func(a, b string) int { return cmp.Compare(m.players[a].seq, m.players[b].seq) })
+	for _, id := range ids {
+		p := m.players[id]
+		if m.used <= m.limit-m.limit/10 || p == keep {
+			return
+		}
+		m.used -= 1 + len(p.order)
+		delete(m.players, id)
+	}
 }
 
 func (p *memPlayer) find(id string) *Round {
@@ -93,9 +123,13 @@ func (m *Memory) History(_ context.Context, player string, limit int) ([]History
 	return out, nil
 }
 
-// Entries 回傳全部分錄的副本（對帳與測試用）。
+// Entries 回傳全部分錄的副本（對帳與測試用）；同一位玩家的分錄照寫入順序。
 func (m *Memory) Entries() []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return slices.Clone(m.ledger)
+	var out []Entry
+	for _, id := range slices.Sorted(maps.Keys(m.players)) {
+		out = append(out, m.players[id].ledger...)
+	}
+	return out
 }
