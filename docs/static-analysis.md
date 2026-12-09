@@ -36,7 +36,7 @@ L0 的完整內容。指令與 CI 對應見 [verification.md](verification.md) �
 | prealloc、perfsprint | 熱路徑上的小效能問題 |
 | gofumpt、gci（formatters） | 格式與 import 分組；gofumpt 明寫 `module-path`，lint 與 fmt 兩種模式的分組判斷才一致（lessons L-013） |
 
-staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立跑。
+staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立跑：主模組之外，每個工具模組（`tools/go.mod`、`tools/*/go.mod`，Makefile 自動找）掃它宣告的工具。
 
 ### 2.2 depguard 規則
 
@@ -68,7 +68,7 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 | ESLint + typescript-eslint | [`games/memory-rush/web/eslint.config.js`](../games/memory-rush/web/eslint.config.js) | `any`、浮動 Promise、非窮舉 switch、`enum`、非空斷言、state 層使用時間與亂數 |
 | dependency-cruiser | `games/memory-rush/web/.dependency-cruiser.cjs` | 分層違規（[frontend.md](frontend.md) §1）；`no-escape-package`：以相對路徑跨出遊戲套件（憲法第 13 條） |
 | knip | `games/memory-rush/web/knip.json` | 未使用的檔案、匯出、依賴 |
-| `check-no-payment.sh` | `go.mod`、`go.sum`、根目錄與 `games/memory-rush/web/` 的 `package.json`、`pnpm-lock.yaml`、`games/memory-rush/bots/python` 的宣告與鎖檔 | 憲法第 12 條：比對已知的金流、應用程式內購與廣告變現 SDK 名單（含間接依賴）。名單是絆線、不是完備清單；knip 只管「有沒有用到」，擋不了特定套件 |
+| `check-no-payment.sh` | `go.mod`、`go.sum`、每個工具模組的 `go.mod` 與 `go.sum`（`tools/`、`tools/*/`，自動找）、根目錄與每款遊戲 `web/` 的 `package.json`、`pnpm-lock.yaml`、每款遊戲 `bots/python` 的宣告與鎖檔 | 憲法第 12 條：比對已知的金流、應用程式內購與廣告變現 SDK 名單（含間接依賴）。名單是絆線、不是完備清單；knip 只管「有沒有用到」，擋不了特定套件 |
 | Prettier | `games/memory-rush/web/.prettierrc` | 格式 |
 
 ## 4. 協定與產生碼

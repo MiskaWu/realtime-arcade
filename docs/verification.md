@@ -51,7 +51,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 |---|---|---|
 | gofumpt、Prettier | 無格式差異 | `make fmt-check` |
 | golangci-lint v2（含 depguard、staticcheck） | 0 個問題 | `make lint-go` |
-| govulncheck | 0 個可達漏洞 | `make vuln` |
+| govulncheck | 主模組與每個工具模組（`tools/go.mod`、`tools/*/go.mod`）都 0 個可達漏洞 | `make vuln` |
 | `scripts/check-sim-purity.sh` | sim 無浮點、無 goroutine、無 map 走訪 | `make lint-sim` |
 | `tsc`（7.x）`--noEmit` | 0 個錯誤 | `pnpm -C games/memory-rush/web typecheck` |
 | ESLint（typescript-eslint，6.x API） | 0 錯 0 警告 | `pnpm -C games/memory-rush/web lint` |

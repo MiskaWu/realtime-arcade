@@ -85,6 +85,8 @@ $(if $(strip $(caps_problems)),$(error 能力宣告不一致：$(caps_problems))
 caps-check: # scripts/check-game-caps.sh 用：解析時守門已經跑過，走到這裡就是一致
 	@echo "遊戲能力宣告：$(words $(caps_games)) 款都和目錄樹一致"
 GO_PKGS   := ./...
+# 工具模組（tools/go.mod 與 tools/*/go.mod）自動找，不靠清單：清單寫死時新加的工具模組都漏掉過（#94 資安審查）。
+GO_TOOL_MODS := $(patsubst %/go.mod,%,$(sort $(wildcard tools/go.mod tools/*/go.mod)))
 FUZZTIME  ?= 30s
 N         ?= 3
 PKG       ?= ./$(GAME_DIR)/internal/sim
@@ -198,8 +200,12 @@ lint-sim: ## sim 純度補充檢查
 staticcheck: ## staticcheck 全檢查集
 	$(GOTOOL) staticcheck -checks all,-ST1000,-ST1003 $(GO_PKGS)
 
-vuln: ## govulncheck
-	$(GOTOOL) govulncheck $(GO_PKGS)
+vuln: ## govulncheck：主模組，與每個工具模組宣告的工具（tools/go.mod、tools/*/go.mod，自動找）
+# 工具模組自己沒有套件，掃它的 tool 指示（go list 的 tool 樣式）。全部掃完才判定，一個模組紅了其他的結果也看得到（lessons L-014）。
+	@rc=0; \
+	echo "$(GOTOOL) govulncheck $(GO_PKGS)"; $(GOTOOL) govulncheck $(GO_PKGS) || rc=1; \
+	for m in $(GO_TOOL_MODS); do echo "$(GOTOOL) govulncheck -C $$m tool"; $(GOTOOL) govulncheck -C $$m tool || rc=1; done; \
+	exit $$rc
 
 lint-games: ## 逐款 depguard 規則與 games/* 同步（改了 games/ 的目錄要先 make gen-lint）
 	scripts/gen-golangci.sh --check
