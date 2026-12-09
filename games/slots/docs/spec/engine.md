@@ -1,6 +1,7 @@
 # 老虎機引擎規格：資料格式、結構驗證、機制策略
 
 狀態：**待數學複核**（§5 的 `lines` 語意與 §7 的報告方法一併複核）。
+§5.4、§5.5、§10（第二款的路數、免費遊戲與引擎改動）已隨第二款通過數學複核：[../math-review/neon-quarry-2026-12-09.md](../math-review/neon-quarry-2026-12-09.md)。
 本檔讓第 2 項（引擎）與第 3 項（數學報告產生器）可以照著寫測試與實作；第二款只加資料與機制，不改引擎。
 玩家規則、亂數與結算見 [game-rules.md](game-rules.md)；第一款的數值見 [titles/neon-orchard.md](titles/neon-orchard.md)。
 

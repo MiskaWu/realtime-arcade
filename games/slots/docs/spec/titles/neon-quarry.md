@@ -1,6 +1,6 @@
 # 第二款「霓虹礦坑」數學規格（neon-quarry，rules_version = 1）
 
-狀態：**待數學複核**。複核通過前，資料檔與 `ways`、`free-games` 機制不合併；程式可以先寫、先送審（D-2026-12-09-S2-01）。
+狀態：**數學複核通過**（2026-12-09，[../../math-review/neon-quarry-2026-12-09.md](../../math-review/neon-quarry-2026-12-09.md)，§13）。資料檔的版本雜湊要等於紀錄裡的三個雜湊（§11.1）。
 本檔是第二款的數值設計稿與複核對象。建立 `games/slots/titles/neon-quarry/` 的資料檔時逐字照抄本檔的輪帶、賠付表與機制參數；
 之後**資料檔是唯一來源**：數學報告產生器從資料檔重算本檔的每一個數字；資料檔的版本雜湊必須等於數學複核紀錄裡的雜湊（§13）。
 名稱是暫名（[../../design-brief-neon-quarry.md](../../design-brief-neon-quarry.md) §7）。
@@ -460,9 +460,10 @@ strip=5,E R A B K J Q S D D J A K E Q B R J A K Q E B J A K Q D R J E B A K Q J
 
 ## 13. 數學複核
 
-- 狀態：**待複核**（`math-reviewer`，從嚴；模型與等級照 [docs/ai-workflow.md](../../../../../docs/ai-workflow.md) 「規則數學」那一列）。
+- 狀態：**通過**（2026-12-09，必須修 0）。紀錄：[../../math-review/neon-quarry-2026-12-09.md](../../math-review/neon-quarry-2026-12-09.md)，記下被複核的三個版本雜湊（§11.1）。
+- 複核者：`math-reviewer`（從嚴；模型與等級照 [docs/ai-workflow.md](../../../../../docs/ai-workflow.md) 「規則數學」那一列）。
 - 對象：本檔全文，加上 [../engine.md](../engine.md) §5.4、§5.5、§10 與 [../game-rules.md](../game-rules.md) §9.1。
-- 結論存 `games/slots/docs/math-review/neon-quarry-<日期>.md`，並記下被複核的三個版本雜湊（§11.1）。資料檔的版本雜湊與複核紀錄不一致時，conformance 失敗。
+- 資料檔的版本雜湊與複核紀錄不一致時，conformance 失敗。改了輪帶、賠付表或機制參數，雜湊會變，要重新複核，結論另存一份 `neon-quarry-<日期>.md`。
 
 ## 14. 降為純路數時
 
