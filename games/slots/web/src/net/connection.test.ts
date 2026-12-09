@@ -42,6 +42,7 @@ function setup() {
   const fatal: FatalReason[] = [];
   let downs = 0;
   const conn = new Connection({
+    title: { id: 'neon-orchard', reels: 5, rows: 3 },
     factory: () => {
       const s = new FakeSocket();
       sockets.push(s);

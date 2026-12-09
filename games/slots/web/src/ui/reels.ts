@@ -1,6 +1,6 @@
 // 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏與結果無關（game-rules §12.2）。
-import { LINES, REELS, ROWS, STRIP_IDS } from '../shared/title';
-import type { Round, Win } from '../shared/domain';
+import { stripIds } from '../shared/title';
+import type { Round, TitleView, Win } from '../shared/domain';
 import { hasSymbol, symbolSvg } from './symbols';
 
 const MIN_SPIN_MS = 1000;
@@ -10,15 +10,13 @@ const RAMP_MS = 140;
 const CELLS_PER_MS = 0.027;
 const FADE_MS = 300;
 
-/** 輪帶後面補幾格，捲到底時才接得上。 */
-const EXTRA = ROWS + 1;
-
 const mod = (a: number, n: number): number => ((a % n) + n) % n;
 
 interface Reel {
   readonly strip: HTMLElement;
   readonly cells: readonly HTMLElement[];
   readonly length: number;
+  readonly extra: number;
   /** 最上面那一列的位置，單位是格。 */
   y: number;
   stopping: { readonly at: number; readonly distance: number } | null;
@@ -40,30 +38,35 @@ export class Reels {
   private spin: Spin | null = null;
   private stops: readonly number[] = [12, 14, 24, 6, 11];
 
-  constructor(private readonly still: () => boolean) {
+  constructor(
+    private readonly t: TitleView,
+    private readonly still: () => boolean,
+  ) {
     this.el = document.createElement('div');
     this.el.className = 'reels';
-    this.reels = STRIP_IDS.map((ids, r) => {
+    this.el.style.gridTemplateColumns = `repeat(${t.reels}, 1fr)`;
+    const extra = t.rows + 1; // 輪帶後面補幾格，捲到底時才接得上
+    this.reels = stripIds(t).map((ids, r) => {
       const reel = document.createElement('div');
       reel.className = 'reel';
       const strip = document.createElement('div');
       strip.className = 'strip';
-      strip.style.height = `${((ids.length + EXTRA) / ROWS) * 100}%`;
-      const cells = [...ids, ...ids.slice(0, EXTRA)].map((id) => {
+      strip.style.height = `${((ids.length + extra) / t.rows) * 100}%`;
+      const cells = [...ids, ...ids.slice(0, extra)].map((id) => {
         const c = document.createElement('div');
         c.className = 'c';
-        c.style.height = `${100 / (ids.length + EXTRA)}%`;
+        c.style.height = `${100 / (ids.length + extra)}%`;
         c.innerHTML = symbolSvg(id);
         return c;
       });
       strip.append(...cells);
       reel.append(strip);
       this.el.append(reel);
-      return { strip, cells, length: ids.length, y: this.stops[r] ?? 0, stopping: null };
+      return { strip, cells, length: ids.length, extra, y: this.stops[r] ?? 0, stopping: null };
     });
     this.overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.overlay.classList.add('ln');
-    this.overlay.setAttribute('viewBox', `0 0 ${REELS * 100} ${ROWS * 100}`);
+    this.overlay.setAttribute('viewBox', `0 0 ${t.reels * 100} ${t.rows * 100}`);
     this.overlay.setAttribute('preserveAspectRatio', 'none');
     this.el.append(this.overlay);
     this.reels.forEach(place);
@@ -103,19 +106,35 @@ export class Reels {
     });
   }
 
-  /** 標出中獎線。 */
-  light(wins: readonly Win[]): void {
+  /** 標出中獎的格子：固定線另外畫線；路數標出前 count 輪的該符號與百搭；scatter 標出盤面上全部。 */
+  light(wins: readonly Win[], window: readonly string[]): void {
     this.clear();
     if (wins.length === 0) return;
     this.el.classList.add('lit');
-    this.overlay.innerHTML = wins
-      .map((w) => {
-        const rows = (LINES[w.line - 1] ?? []).slice(0, w.count);
-        rows.forEach((row, r) => this.cell(r, row)?.classList.add('on'));
-        const pts = rows.map((row, r) => `${r * 100 + 50},${row * 100 + 50}`).join(' ');
-        return `<polyline class="k" points="${pts}"/><polyline points="${pts}"/>`;
-      })
-      .join('');
+    const ev = this.t.evaluation;
+    if (ev.kind === 'lines') {
+      this.overlay.innerHTML = wins
+        .map((w) => {
+          const rows = (ev.lines[w.line - 1] ?? []).slice(0, w.count);
+          rows.forEach((row, r) => this.cell(r, row)?.classList.add('on'));
+          const pts = rows.map((row, r) => `${r * 100 + 50},${row * 100 + 50}`).join(' ');
+          return `<polyline class="k" points="${pts}"/><polyline points="${pts}"/>`;
+        })
+        .join('');
+      return;
+    }
+    const kind = new Map(this.t.symbols.map((s) => [s.id, s.kind]));
+    for (const w of wins) {
+      const scatter = kind.get(w.symbol) === 'scatter';
+      for (let reel = 0; reel < (scatter ? this.t.reels : w.count); reel++) {
+        for (let row = 0; row < this.t.rows; row++) {
+          const id = window[reel * this.t.rows + row] ?? '';
+          if (id === w.symbol || (!scatter && kind.get(id) === 'wild')) {
+            this.cell(reel, row)?.classList.add('on');
+          }
+        }
+      }
+    }
   }
 
   private clear(): void {
@@ -158,7 +177,7 @@ export class Reels {
       }
       place(r);
     });
-    if (s.round !== null && stopped === REELS) this.finish(s, s.round);
+    if (s.round !== null && stopped === this.t.reels) this.finish(s, s.round);
     else requestAnimationFrame(this.tick);
   };
 
@@ -182,16 +201,16 @@ export class Reels {
     const r = this.reels[reel];
     if (r === undefined) return;
     const top = mod(round.stops[reel] ?? 0, r.length);
-    for (let row = 0; row < ROWS; row++) {
-      const id = round.window[reel * ROWS + row] ?? '';
+    for (let row = 0; row < this.t.rows; row++) {
+      const id = round.window[reel * this.t.rows + row] ?? '';
       const c = r.cells[top + row];
-      if (c !== undefined && hasSymbol(id)) c.innerHTML = symbolSvg(id);
+      if (c !== undefined && hasSymbol(this.t.id, id)) c.innerHTML = symbolSvg(id);
     }
   }
 }
 
 function place(r: Reel): void {
-  r.strip.style.transform = `translateY(${(-mod(r.y, r.length) / (r.length + EXTRA)) * 100}%)`;
+  r.strip.style.transform = `translateY(${(-mod(r.y, r.length) / (r.length + r.extra)) * 100}%)`;
 }
 
 function easeOutBack(k: number): number {

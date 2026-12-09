@@ -39,6 +39,13 @@
   --CHERRY1: #b01f3f;
   --CHERRY2: #7a1029;
   --CHERRYl: #ff8ba0;
+  /* 主題：每一款可以在 themes/<id>.css 換掉（#app[data-title=…]） */
+  --glow1: #0e3a44;
+  --glow2: #10305f;
+  --sign: #ffe3f3;
+  --signglow: #ff5fb8;
+  --frame: var(--cyan);
+  --frameglow: #22d3c5;
 }
 * {
   box-sizing: border-box;
@@ -84,8 +91,8 @@ p {
   user-select: none;
   -webkit-user-select: none;
   background:
-    radial-gradient(60cqw 40cqw at 30% 20%, #0e3a44 0, transparent 70%),
-    radial-gradient(50cqw 40cqw at 92% 100%, #10305f 0, transparent 70%),
+    radial-gradient(60cqw 40cqw at 30% 20%, var(--glow1) 0, transparent 70%),
+    radial-gradient(50cqw 40cqw at 92% 100%, var(--glow2) 0, transparent 70%),
     repeating-linear-gradient(0deg, #0000 0 25px, #ffffff08 25px 26px), var(--bg);
 }
 .g,
@@ -127,10 +134,10 @@ p {
   font-size: calc(24 * var(--u));
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: #ffe3f3;
+  color: var(--sign);
   text-shadow:
-    0 0 calc(5 * var(--u)) #ff5fb8,
-    0 0 calc(16 * var(--u)) #ff5fb8;
+    0 0 calc(5 * var(--u)) var(--signglow),
+    0 0 calc(16 * var(--u)) var(--signglow);
 }
 .pts {
   flex: 1;
@@ -174,12 +181,12 @@ p {
   height: 100%;
   min-height: 0;
   max-height: 66cqw;
-  border: calc(3 * var(--u)) solid var(--cyan);
+  border: calc(3 * var(--u)) solid var(--frame);
   border-radius: calc(16 * var(--u));
   background: #070b10;
   box-shadow:
-    0 0 calc(16 * var(--u)) #22d3c5aa,
-    inset 0 0 calc(14 * var(--u)) #22d3c566;
+    0 0 calc(16 * var(--u)) color-mix(in srgb, var(--frameglow) 67%, transparent),
+    inset 0 0 calc(14 * var(--u)) color-mix(in srgb, var(--frameglow) 40%, transparent);
 }
 .won .mach {
   border-color: #ffe08a;
