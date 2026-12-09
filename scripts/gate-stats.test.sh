@@ -28,11 +28,12 @@ cat >"$work/prs.json" <<'EOF'
 EOF
 cat >"$work/runs.json" <<'EOF'
 [
- {"headBranch":"x/one","headSha":"a","event":"pull_request","workflowName":"ci","conclusion":"failure"},
+ {"headBranch":"x/one","headSha":"a","event":"pull_request","workflowName":"ci","conclusion":"failure","createdAt":"2026-12-09T05:00:00Z"},
  {"headBranch":"x/one","headSha":"b","event":"pull_request","workflowName":"ci","conclusion":"success"},
  {"headBranch":"x/four","headSha":"c","event":"pull_request","workflowName":"ci","conclusion":"success"},
- {"headBranch":"x/four","headSha":"c","event":"push","workflowName":"ci","conclusion":"failure"},
- {"headBranch":"x/six","headSha":"d","event":"pull_request_target","workflowName":"review","conclusion":"startup_failure"}
+ {"headBranch":"main","headSha":"m","event":"push","workflowName":"ci","conclusion":"failure","createdAt":"2026-12-09T05:00:00Z"},
+ {"headBranch":"x/six","headSha":"d","event":"pull_request_target","workflowName":"review","conclusion":"startup_failure"},
+ {"headBranch":"x/five","headSha":"e","event":"pull_request","workflowName":"ci","conclusion":"failure","createdAt":"2026-12-09T09:00:00Z"}
 ]
 EOF
 run() { env PATH="$work/bin:$PATH" CHECK_ROOT="$1" GATE_STATS_PRS="$work/prs.json" GATE_STATS_RUNS="$work/runs.json" GATE_STATS_NOW=2026-12-09T12:00:00Z "$here/gate-stats.sh" "${@:2}"; }
@@ -41,9 +42,11 @@ q() { jq -r "$1" "$d/docs/results/gate-stats.json"; }
 d=$(newrepo g1) || exit 1
 expect 0 "假資料：不呼叫 gh 就算得出來" run "$d"
 expect 0 "PR 總數 7" test "$(q .totals.prs)" = 7
-expect 0 "被門檻擋下的 PR：1、2、3、5、7 共 5 個（4 一路綠、6 只有啟動失敗）" test "$(q .totals.blocked_prs)" = 5
-expect 0 "其中因 CI 或審查被擋的是 1、2、3、5 共 4 個（7 只是被關掉）" test "$(q .totals.blocked_by_ci_or_review_prs)" = 4
-expect 0 "CI 紅過的 PR 有 1 個" test "$(q .totals.ci_red_prs)" = 1
+expect 0 "被門檻擋下的 PR（CI 紅過或審查不通過）：1、2、3、5 共 4 個；7 只是被關掉、不算" test "$(q .totals.blocked_prs)" = 4
+expect 0 "CI 紅過的 PR 有 2 個（1 和 5）" test "$(q .totals.ci_red_prs)" = 2
+expect 0 "#1 的紅和 main 同一小時內也紅：記為和 main 同時紅" test "$(q .totals.ci_red_prs_with_main_red)" = 1
+expect 0 "#5 的紅離 main 的紅超過一小時：記為只有 PR 自己紅" test "$(q .totals.ci_red_prs_pr_only)" = 1
+expect 0 "結果檔的 note 寫明 CI 紅可能含環境造成的失敗" test "$(q '.note | contains("環境造成")')" = true
 expect 0 "CI 紅的只算 pull_request 事件，main 上的 push 不算" test "$(q '.prs[]|select(.number==4)|.ci_failed_runs')" = 0
 expect 0 "審查不通過的輪數：#2 一輪、#3 一輪、#5 一輪，共 3" test "$(q .totals.review_fail_rounds)" = 3
 expect 0 "一般留言不算審查輪" test "$(q '.prs[]|select(.number==2)|.review_rounds')" = 2
