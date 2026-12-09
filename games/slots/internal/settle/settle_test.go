@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -348,11 +349,25 @@ func TestNoncesAreContiguousPerEpoch(t *testing.T) {
 					continue
 				}
 				id := rid(g*1000 + i)
-				if r, err := w.Spin(context.Background(), "p", SpinRequest{RoundID: id, Title: "test", LineBet: 1, Commit: st.Account.Active.Commit}); err == nil {
-					mu.Lock()
-					got = append(got, r)
-					mu.Unlock()
-					_, _ = w.Ack(context.Background(), "p", id)
+				// 換種子的這一條每次都轉到成功為止（被別條的未確認局擋下就重送同一局號），
+				// 每個種子期一定有局，交錯不靠排程的運氣（機器忙時曾只測到 2 期）。
+				for try := 0; ; try++ {
+					r, err := w.Spin(context.Background(), "p", SpinRequest{RoundID: id, Title: "test", LineBet: 1, Commit: st.Account.Active.Commit})
+					if err == nil {
+						mu.Lock()
+						got = append(got, r)
+						mu.Unlock()
+						_, _ = w.Ack(context.Background(), "p", id)
+						break
+					}
+					if g != 0 {
+						break
+					}
+					if try == 100_000 {
+						t.Errorf("換種子的那一條一直轉不成：%v", err)
+						return
+					}
+					runtime.Gosched()
 				}
 			}
 		})
