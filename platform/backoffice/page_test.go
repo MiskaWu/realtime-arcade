@@ -560,3 +560,12 @@ func TestEveryNumberHasAccessibleName(t *testing.T) {
 		}
 	}
 }
+
+// 樣本不足的說明要和定義一致：看的是有效樣本數 (ΣW)²/Q，不是押注金額（介面審查 2026-12-09）。
+func TestInsufficientNoteMatchesDefinition(t *testing.T) {
+	h := newHarness(t, true)
+	h.fake.Add(drillRec(at(10), "d1", 5000, 4800)) // 有效樣本數 = 5000²/5000 = 5,000，不到 10,000。
+	_, _, body := render(t, h.build(), "/ops/?range=all")
+	mustContain(t, body, "樣本不足", "有效樣本不到 1 萬筆")
+	mustNotContain(t, body, "押注還太少")
+}
