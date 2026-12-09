@@ -11,15 +11,15 @@
 |---|---|---|
 | 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade-next.miskawu.com/memory-rush/) | 企劃書、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學複核、數學報告 |
 | 百家樂：共用牌桌、三區下注 | [試玩](https://arcade-next.miskawu.com/baccarat/) | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學報告、玩家端驗算面板 |
-| 老虎機 | 進行中，審查中的 [PR](https://github.com/MiskaWu/realtime-arcade/pull/80) 合併後上線 | 目前只有規格階段，其餘門檻都還沒有 |
+| 老虎機：手機與桌機都能轉一局 | [試玩](https://arcade-next.miskawu.com/slots/) | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、數學複核、數學報告、紀錄頁與驗算面板 |
 
 ## 七項主張與目前的證據
 
 | 主張 | 目前的證據 |
 |---|---|
-| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體、百家樂已在預備環境；老虎機進行中（[PR](https://github.com/MiskaWu/realtime-arcade/pull/80)）。 |
-| C2 做得對 | 兩款都有 RTP 的窮舉與收斂測試；百家樂的[數學複核紀錄](games/baccarat/docs/math-review)有多輪。重複結算、弱網路與斷線的自動測試進行中，見[上表的門檻進度](scripts/conformance-pending.tsv)。 |
-| C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR。新增一款的邊際成本進行中，等老虎機合併後量。 |
+| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體、百家樂、老虎機三款都已合併進 `main` 並上預備環境（老虎機是 [#80](https://github.com/MiskaWu/realtime-arcade/pull/80)）；三款都還有門檻項目沒補齊。 |
+| C2 做得對 | 搶記憶體與百家樂有 RTP 的窮舉與收斂測試；百家樂的[數學複核紀錄](games/baccarat/docs/math-review)有多輪。重複結算、弱網路與斷線的自動測試進行中，見[上表的門檻進度](scripts/conformance-pending.tsv)。 |
+| C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR。新增一款的邊際成本（第二款起的人力與程式行數）進行中，量法還沒定。 |
 | C4 懂整門生意 | 版面與狀態稿已合併（[搶記憶體的設計稿](games/memory-rush/docs/design/README.md)）；營運後台介面進行中（[PR](https://github.com/MiskaWu/realtime-arcade/pull/75)）；GM 後台與 SinShot 進行中，進度看[交接文件](docs/handoff.md)。 |
 | C5 能上線與維運 | `main` 更新自動部署預備環境（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）已寫好，正式環境等擁有者核准，尚未用過；EKS 平行驗證進行中。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁最下方；沒過門檻不計數。每個數字都連到結果檔。 |
@@ -32,8 +32,8 @@
 <!-- numbers:begin -->
 | 項目 | 結果 | 出處 |
 |---|---|---|
-| 規格到第一個可玩版本（小時） | 搶記憶體 13.2、百家樂 34.9（老虎機等合併後補） | [spec-hours.json](docs/results/spec-hours.json) |
-| 被門檻擋下的 PR（個） | 63 個 PR 中有 37 個被擋下，其中 32 個是 CI 紅或審查不通過，其餘是衝突或拆分後關掉重切 | [gate-stats.json](docs/results/gate-stats.json) |
+| 規格到第一個可玩版本（小時） | 搶記憶體 13.2、百家樂 34.9、老虎機 36.6 | [spec-hours.json](docs/results/spec-hours.json) |
+| 被門檻擋下的 PR（個） | 63 個 PR 中有 33 個被 CI 或審查擋下：審查不通過 15 個 PR、共 25 輪；CI 紅過 21 個 PR，其中 16 個和 main 同一時段一起紅，可能是環境造成、不全是 PR 自己的問題。另有 17 個關掉沒合併（取代或重切），不算被擋下 | [gate-stats.json](docs/results/gate-stats.json) |
 <!-- numbers:end -->
 
 ## 請試著弄斷它
@@ -46,7 +46,7 @@
 
 ## 已知限制
 
-- 兩款都還有門檻項目沒補齊（見上面的門檻進度），所以還不進正式大廳、不計數。
+- 三款都還有門檻項目沒補齊（見上面的門檻進度），所以還不進正式大廳、不計數。
 - 審查 workflow（[review.yml](.github/workflows/review.yml)）目前沒有一次成功啟動；實際的審查由協調線派獨立審查代理執行，結論貼在 PR 留言，所以「合併由審查把關」目前是手動流程。
 - AI 代理使用擁有者的 GitHub 身分；審查與上架核准是流程規則加減速帶，不是技術隔離。
 - 搶記憶體的畫面是程式繪製的占位；手感調校需要真人在弱網路上試玩，尚未做。

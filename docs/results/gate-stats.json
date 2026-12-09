@@ -2,20 +2,20 @@
   "schema": 1,
   "what": "被門檻擋下的 PR 統計（作品集主張 C3）：被擋下 = CI 紅過或審查不通過；只讀 GitHub，判斷規則見 scripts/gate-stats.sh 開頭",
   "note": "限制：CI 紅過可能含環境造成的失敗，不全是門檻抓到 PR 自己的問題（例如工具新版讓 main 和所有開著的 PR 一起紅）。ci_red_prs_with_main_red 是這個 PR 的每一次紅，前後一小時內 main 上的 ci 也紅，ci_red_prs_pr_only 是其餘；一小時是估計值，只能粗略分開。關掉沒合併的 PR 不算被擋下（有的是取代、有的是方針改變），另列在 closed_unmerged_*。",
-  "fetched_at": "2026-12-09T06:49:33Z",
+  "fetched_at": "2026-12-09T07:04:47Z",
   "totals": {
     "prs": 63,
-    "merged_prs": 42,
+    "merged_prs": 43,
     "blocked_prs": 33,
     "ci_red_prs": 21,
-    "ci_red_prs_with_main_red": 15,
-    "ci_red_prs_pr_only": 6,
+    "ci_red_prs_with_main_red": 16,
+    "ci_red_prs_pr_only": 5,
     "review_fail_prs": 15,
     "review_rounds": 43,
     "review_fail_rounds": 25,
     "closed_unmerged_prs": 17,
     "closed_unmerged_recut": 17,
-    "startup_failure_runs": 119
+    "startup_failure_runs": 120
   },
   "prs": [
     {
@@ -43,9 +43,9 @@
       "review_rounds": 0,
       "review_fail_rounds": 0,
       "ci_failed_runs": 1,
-      "ci_failed_runs_with_main_red": 0,
+      "ci_failed_runs_with_main_red": 1,
       "review_workflow_failed_runs": 0,
-      "startup_failure_runs": 2,
+      "startup_failure_runs": 3,
       "closed_unmerged": false,
       "recut": false,
       "blocked": true
@@ -53,8 +53,8 @@
     {
       "number": 80,
       "title": "feat(slots): 老虎機第一版，手機與桌機都能轉一局",
-      "state": "OPEN",
-      "merged": false,
+      "state": "MERGED",
+      "merged": true,
       "head": "c/slots-ship-2",
       "review_rounds": 0,
       "review_fail_rounds": 0,
