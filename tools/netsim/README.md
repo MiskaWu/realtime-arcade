@@ -28,6 +28,8 @@ test('中等網路：不誤判重連', async ({ browser }) => {
   const context = await browser.newContext();
   // 一位玩家一個情境；要在頁面開 WebSocket 之前掛上
   const net = await Netsim.attach(context, { profile: 'medium' });
+  // 種子在開跑前記下：測試逾時就跑不到最後，那時才記會查不到
+  test.info().annotations.push({ type: 'netsim', description: `seed=${net.seed}` });
   const page = await context.newPage();
   await page.goto('/');
   // probe 在頁面裡執行，只能用頁面裡的東西（不能引用測試檔的變數）
@@ -35,7 +37,6 @@ test('中等網路：不誤判重連', async ({ browser }) => {
   // …玩一段…
   const { samples } = await stopSampler(page);
   const freezes = countStalls(samples, 'render', 100);
-  test.info().annotations.push({ type: 'netsim', description: `seed=${net.seed}` });
 });
 ```
 
@@ -48,6 +49,7 @@ test('中等網路：不誤判重連', async ({ browser }) => {
 | `net.startOutage()`／`net.endOutage()`／`net.outage(ms)`             | 斷網：進行中的連線停住（不關線），新連線停在「連線中」，一般請求停住；恢復後扣住的訊息依序送出。`endOutage()` 回傳恢復時刻 |
 | `net.cut(code = 1006)`                                               | 切斷所有進行中的 WebSocket：頁面收到異常關閉，伺服器那端也關掉                                                             |
 | `net.stats`                                                          | 開了幾條連線、上下行幾則、幾則因掉包重傳、切斷幾次                                                                         |
+| `maxOneWayMs(條件)`                                                  | 條件不變時，一則訊息單程最多等多久（含重傳）。自訂條件可以設 `maxRetries`（0 到 8，預設 8）限制最多重傳幾次（見「模型」）  |
 | `startSampler(page, probe)`／`mark(page, 名稱)`／`stopSampler(page)` | 頁面內每個畫面（requestAnimationFrame）記一筆 `{ t: Date.now(), ...probe() }`                                              |
 | `countStalls(樣本, 欄位, 門檻 ms, 進行中?)`                          | 值超過門檻沒前進的次數（畫面凍結）                                                                                         |
 | `countJumps(樣本, 欄位, 門檻)`                                       | 相鄰兩筆差超過門檻的次數（時鐘跳變）                                                                                       |
@@ -62,6 +64,7 @@ test('中等網路：不誤判重連', async ({ browser }) => {
 - **抖動**：每則訊息的單程延遲 = 延遲/2 ± 抖動/2，均勻分布；沒掉包時往返落在 延遲 ± 抖動。
 - **保序**：WebSocket 跑在 TCP 上，同一個方向後送的訊息不會比先送的早到。抖動大於送出間隔時，後一則會被前一則擋住，平均延遲因此略高於設定值（惡劣條件、每 50 ms 一則時約多 4 ms），這是 TCP 本來的行為。
 - **掉包**：TCP 會重傳，所以掉包不會讓訊息消失，而是讓它（和排在後面的）晚到。每則訊息、每個方向以掉包率判定；掉一次多等一個重傳逾時 `max(200 ms, 延遲 + 2 × 抖動)`，連續掉包時逾時加倍。依據：RFC 6298 §2 的 RTO = SRTT + 4·RTTVAR（往返均勻分布在 延遲 ± 抖動 時 RTTVAR ≈ 抖動/2），§5.5 的指數退避，下限取 Linux 的 200 ms（`TCP_RTO_MIN`）。現代 Linux 有 RACK-TLP，在連續送訊息時通常比逾時更早補送，所以這個換算偏保守（偏難），屬於推論。
+- **最多等多久**：一則訊息最多連續重傳 8 次，再掉就當作送到；自訂條件可以用 `maxRetries` 設得更少。條件不變時，一則訊息單程最多等 `maxOneWayMs(條件)` = 延遲/2 + 抖動/2 + 重傳逾時 × (2^最多重傳次數 − 1)，被前一則擋住也不會超過。標準條件的上限是 51 到 117 秒，但機率極小（3% 掉包連掉 8 次約 6.6e-13）；掉包率高的自訂條件會真的碰到：50% 掉包、不設上限時，8 次往返的測試約 8% 的種子要等超過 60 秒（L-1002）。
 - **建立連線**：TCP 握手與 WebSocket 升級各一個往返，期間頁面上的 WebSocket 停在「連線中」。
 - **一般請求**：一次請求加回應算一個往返（假設連線重用），整段延遲放在送出前，由瀏覽器自己送出（cookie、來源標頭照常）。掛上一般請求的攔截會關掉 HTTP 快取（Playwright 的 `route` 本來就這樣），量到的是沒有快取的載入。
 - **斷網**：模擬訊號消失。進行中的連線停住但不關（像 TCP 等重傳），新連線停在「連線中」直到恢復；遊戲自己的看門狗會判定斷線並重連。要模擬「連線被切斷」用 `cut()`。
@@ -90,6 +93,8 @@ test('中等網路：不誤判重連', async ({ browser }) => {
 ## 自測
 
 - `src/*.test.ts`（L1，`make l1-tool-netsim`）：四種條件的往返延遲、抖動範圍、掉包率、保序、重傳逾時與指數退避（固定種子清單加一個隨機種子，失敗時印出種子）；傳送管的斷網與恢復（假時鐘）；量測函式。
-- `e2e/netsim.spec.ts`（L4，`make l4-tool-netsim`）：在真的 Chromium 裡量頁面看到的 WebSocket 往返與一般請求延遲（四種條件）、高掉包時的重傳延遲、斷網（訊息扣住、新連線停在連線中、請求停住、恢復後依序送達）、切斷（1006）、頁面主動關線的順序、中途換條件。不起伺服器：頁面與回音伺服器都在測試行程內假造。
+- `e2e/netsim.spec.ts`（L4，`make l4-tool-netsim`）：在真的 Chromium 裡量頁面看到的 WebSocket 往返與一般請求延遲（四種條件）、高掉包時的重傳延遲與最多重傳次數、斷網（訊息扣住、新連線停在連線中、請求停住、恢復後依序送達）、切斷（1006）、頁面主動關線的順序、中途換條件。不起伺服器：頁面與回音伺服器都在測試行程內假造。
 
 本機負載很高時（例如很多 session 同時跑），計時會有幾十毫秒的雜訊；自測的容許範圍取「分得出條件、不被雜訊打紅」的寬度，精確的數字由 L1 的性質測試把關。
+
+測試的時間要算得出上限，不靠運氣：自測的每個測試開頁面時都宣告會經過幾次排程（一則訊息的一個方向算一次），開跑前先算「排程次數 × `maxOneWayMs`」，超過測試時間上限的一半就直接失敗並說明，不等到逾時；有掉包的條件因此都設了 `maxRetries`。種子也在開跑前記成測試註記。遊戲的測試要確定時間上限時照同樣的算法。

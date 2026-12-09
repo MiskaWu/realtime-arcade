@@ -1,6 +1,7 @@
 // 四種網路條件（docs/handoff/07 A 節、docs/acceptance/A4.md）。數值只定義在這裡，測試與遊戲一律引用。
 // latencyMs 是加在「往返」上的延遲：上行、下行各一半。ui-kit 的連線面板規格也是這個意思
 // （「注入 150 ms 延遲時，面板的延遲落在 150 ms 加上基準延遲的合理範圍內」，screens-and-states.md §3）。
+import { MAX_RETRIES } from './shaper';
 
 export const PROFILE_NAMES = ['baseline', 'light', 'medium', 'severe'] as const;
 export type ProfileName = (typeof PROFILE_NAMES)[number];
@@ -16,6 +17,11 @@ export interface NetProfile {
   readonly jitterMs: number;
   /** 每一則訊息、每個方向被掉包的機率（0 ≤ loss < 1）。TCP 會重傳，所以掉包換算成延遲，不會真的少一則（README「模型」）。 */
   readonly loss: number;
+  /**
+   * 一則訊息最多連續重傳幾次（0 到 8 的整數），不設就是 8；再掉就當作送到。給自訂的高掉包條件用：
+   * 測試要算得出網路最多讓它等多久（maxOneWayMs），掉包 50% 又不設上限時，一則訊息可以等到 51 秒（L-1002）。
+   */
+  readonly maxRetries?: number | undefined;
 }
 
 export const PROFILES: Readonly<Record<ProfileName, NetProfile>> = {
@@ -50,6 +56,9 @@ export function validateProfile(p: NetProfile): string[] {
   }
   if (!finite(p.loss) || p.loss < 0 || p.loss >= 1)
     errs.push(`掉包率要在 [0, 1) 之間：${String(p.loss)}`);
+  const r = p.maxRetries;
+  if (r !== undefined && !(Number.isInteger(r) && r >= 0 && r <= MAX_RETRIES))
+    errs.push(`最多重傳次數要是 0 到 ${String(MAX_RETRIES)} 的整數：${String(r)}`);
   return errs;
 }
 

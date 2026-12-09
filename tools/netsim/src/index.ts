@@ -7,4 +7,4 @@ export { mark, startSampler, stopSampler } from './sampler';
 export type { Probe } from './sampler';
 export { countJumps, countStalls, percentile, perMinute, recoveryMs } from './metrics';
 export type { Events, Sample, SampleValue } from './metrics';
-export { MIN_RTO_MS, retransmitTimeout } from './shaper';
+export { MAX_RETRIES, MIN_RTO_MS, maxOneWayMs, retransmitTimeout } from './shaper';

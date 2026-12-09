@@ -3,8 +3,13 @@ import type { NetProfile } from './profiles';
 
 /** Linux 的最小重傳逾時（TCP_RTO_MIN = HZ/5 = 200 ms）。RFC 6298 §2.4 建議 1 秒，實務上 Linux 用 200 ms。 */
 export const MIN_RTO_MS = 200;
-/** 一則訊息最多連續重傳幾次；再多就當作送到（避免無窮迴圈，3% 掉包下連掉 8 次的機率約 6.6e-13）。 */
-const MAX_RETRIES = 8;
+/**
+ * 條件沒設 maxRetries 時，一則訊息最多連續重傳幾次；再多就當作送到（3% 掉包下連掉 8 次的機率約 6.6e-13）。
+ * 掉包率高時這個上限真的會碰到：重傳逾時 200 ms 加倍 8 次，一則訊息要多等 51 秒（L-1002）。
+ */
+export const MAX_RETRIES = 8;
+
+const retries = (p: NetProfile): number => p.maxRetries ?? MAX_RETRIES;
 
 /** 可重現的 [0, 1) 均勻亂數（mulberry32）。 */
 export function mulberry32(seed: number): () => number {
@@ -36,11 +41,21 @@ export function retransmitPenalty(p: NetProfile, rand: () => number): number {
   if (p.loss <= 0) return 0;
   let extra = 0;
   let rto = retransmitTimeout(p);
-  for (let i = 0; i < MAX_RETRIES && rand() < p.loss; i++) {
+  for (let i = 0; i < retries(p) && rand() < p.loss; i++) {
     extra += rto;
     rto *= 2;
   }
   return extra;
+}
+
+/**
+ * 條件不變時，一則訊息單程最多等多久：延遲/2 + 抖動/2 + 重傳逾時 × (2^最多重傳次數 − 1)。
+ * 被前一則擋住（保序）也不會超過：前一則最晚在它自己送出後這麼久送到，而它不會比前一則早送出。
+ * 測試要先用它算出網路最多讓測試等多久，確定撐得進測試的時間上限；掉包率高時要配 maxRetries（L-1002）。
+ */
+export function maxOneWayMs(p: NetProfile): number {
+  const penalty = p.loss > 0 ? retransmitTimeout(p) * (2 ** retries(p) - 1) : 0;
+  return p.latencyMs / 2 + p.jitterMs / 2 + penalty;
 }
 
 /**
