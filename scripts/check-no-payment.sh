@@ -19,7 +19,13 @@ fi
 # 台灣（綠界 ecpay、藍新 newebpay、TapPay、LINE Pay、街口 jkopay）、應用程式內購（iap、revenuecat、purchases）、
 # 廣告變現（admob、adsense、google publisher tag、applovin、unity ads、ironsource）。
 pattern='(^|[^a-z0-9])(stripe|paypal|braintree|adyen|squareup|square-web-payments|razorpay|mollie|klarna|checkout-sdk|paddle|lemonsqueezy|ecpay|newebpay|tappay|linepay|line-pay|jkopay|react-native-iap|cordova-plugin-purchase|revenuecat|purchases-js|admob|adsense|google-publisher-tag|googletag|applovin|unity-ads|ironsource)([^a-z0-9]|$)'
-hits=$(grep -inE "$pattern" "${files[@]}" || true)
+# grep 的結束碼：0 有命中、1 沒命中、2 以上是讀檔失敗。讀不到的檔不能算乾淨（#111 資安審查）。
+hits=$(grep -inE "$pattern" "${files[@]}")
+rc=$?
+if ((rc > 1)); then
+  echo "讀不到依賴檔，無從判定（grep 結束碼 $rc）" >&2
+  exit 2
+fi
 if [[ -n $hits ]]; then
   echo "依賴裡出現金流或廣告變現的 SDK（憲法第 12 條）："
   echo "$hits"

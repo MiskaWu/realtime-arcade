@@ -20,7 +20,7 @@
 | 換版 | 一個副本；`maxSurge 1`、`maxUnavailable 0`：新的就緒了才停舊的 | 主機上 a/b 兩個位子的做法 |
 | 對外 | Service 一律 ClusterIP，類型不開放設定（範本寫死；values 寫了 `service.type` 會被當成打錯的欄位擋下），80 轉容器的 8080 | 叢集上不對外開；驗證經 port-forward。對外開會用明文繞過 edge 的 TLS，來源也變成節點位址，每 IP 的登入限流失效 |
 
-服務類型、映像摘要、密鑰名稱這三項，部署端用 `--skip-schema-validation` 關掉結構描述時，範本自己也守住（`test.sh` 的「繞過結構描述」幾項）。
+部署端用 `--skip-schema-validation` 關掉結構描述時，範本自己也守住：服務類型寫死、映像摘要與遊戲名稱在範本裡驗格式，其他每個值都加引號、轉整數或經 `toYaml`，只能是一個值。值帶換行時沒加引號就會變成 YAML 結構，曾經可以多塞一份 LoadBalancer 的 Service 或塞進 privileged（#111 資安審查）。`test.sh` 的「繞過結構描述」幾項走訪 `values.yaml` 的每個值，各換成帶換行的字串，新加的欄位自動涵蓋；範本讀了 `values.yaml` 沒宣告的欄位就走訪不到，所以新欄位一律寫進 `values.yaml`（結構描述本來也這樣要求）。
 
 和主機的差別只有三處：叢集上沒有 edge-caddy（`MR_TRUSTED_PROXIES` 預設不設，伺服器只看連線的對端）、沒有資料庫（搶記憶體用記憶體儲存）、停止前多等 5 秒。
 

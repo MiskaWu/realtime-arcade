@@ -4,6 +4,7 @@
 搶記憶體用記憶體儲存（不給 MR_DATABASE_URL），MR_TRUSTED_PROXIES 預設不設。
 */ -}}
 {{- range $id := .Values.games }}
+{{- include "arcade.checkGameId" $id }}
 {{- $ctx := dict "root" $ "id" $id }}
 {{- $s := include "arcade.settings" $ctx | fromJson }}
 {{- $needed := add (int $s.preStopSleepSeconds) (int $s.shutdownTimeoutSeconds) }}
@@ -48,7 +49,7 @@ spec:
       containers:
         - name: server
           image: {{ include "arcade.image" $ | quote }}
-          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | quote }}
           command: ["/app/{{ $id }}/server"]
           ports:
             - name: http

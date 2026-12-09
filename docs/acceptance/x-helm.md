@@ -19,5 +19,5 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| XH9 | Service 一律 ClusterIP、映像一律 `倉庫:標籤@摘要`、密鑰名稱與鍵只當字串：部署端用 `--skip-schema-validation` 關掉結構描述也一樣 | `test.sh` 的「繞過結構描述」幾項；`kind.test.sh` 用摘要參照部署 |
+| XH9 | Service 一律 ClusterIP、映像一律 `倉庫:標籤@摘要`、`values.yaml` 的每個值都只當一個值（帶換行也不會變成另一份資源或另一個欄位）：部署端用 `--skip-schema-validation` 關掉結構描述也一樣 | `test.sh` 的「繞過結構描述」幾項，走訪 `values.yaml` 的每個值；`kind.test.sh` 用摘要參照部署 |
 | XH10 | 每個 Go 工具模組（`tools/go.mod`、`tools/*/go.mod`，自動找、不靠清單）都進弱點掃描與金流 SDK 掃描；`tools/k8s` 的 Helm、kind 與 go 版本和 references 對得上 | `scripts/makefile-layers.test.sh`、`scripts/check-no-payment.test.sh`、`make vuln`、`scripts/check-versions.sh` |

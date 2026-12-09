@@ -11,6 +11,7 @@
 #   7. 擋錯的值：沒給映像或摘要、用 latest、遊戲清單空的、名稱不合格、覆寫打錯欄位、停止寬限不大於關機期限、副本數 2、
 #      設了服務類型、密鑰名稱不合格。
 #   7b. 繞過結構描述（--skip-schema-validation）時範本自己也守住：服務仍是 ClusterIP、沒摘要就失敗、密鑰名稱只當字串。
+#   7c. 同樣繞過結構描述，values.yaml 的每個值換成帶換行的字串，都只當一個值，不會變成 YAML 結構。
 #   8. helm lint --strict 通過。
 # 結構對不對 Kubernetes API（未知欄位、型別）不在這裡驗：kind.test.sh 對真的 API 伺服器嚴格比對。
 # 用法：deploy/helm/test.sh。需要 go、jq。每項各自記結果，一項紅不遮住其他項（lessons L-014）；
@@ -186,6 +187,47 @@ if render "$tmp/ns-secret.json" "${image[@]}" "${noschema[@]}" --set-string 'jwt
 else
   bad "繞過結構描述：密鑰名稱與鍵只當字串" "$(head -c 400 "$tmp/ns-secret.json.err")"
 fi
+
+# ---- 7c. 繞過結構描述時，每個設定值都只能是一個值（#111 資安審查）----
+# 範本把值當文字貼進 YAML：沒加引號的值帶換行就能多塞一份資源或一個欄位（實測：service.port 塞進一份 LoadBalancer 的
+# Service，image.pullPolicy 塞進 privileged）。走訪 values.yaml 的每個值（新加的欄位自動涵蓋），各換成「x、換行、記號」：
+#   範本自己擋下（fail 的 execution error）：通過；
+#   產生成功，記號只出現在「x、換行、記號」原樣還原的字串裡（引號或區塊字串），或沒出現（int 轉成數字）：通過；
+#   其他都是換行進了 YAML 的結構：YAML 解析失敗、記號變成鍵、或接在空白後面變成別的字串，都不通過。
+mark=ZZMARK
+paths=$(go -C "$root/tools/yq" tool yq -o=json '.' "$chart/values.yaml" | jq -c '[paths(scalars) | map(if type == "number" then 0 else . end)] | unique | .[]')
+for p in '["service","port"]' '["image","pullPolicy"]' '["games",0]'; do
+  grep -qxF -- "$p" <<<"$paths" || bad "繞過結構描述：走訪設定值" "清單裡沒有 $p（讀 values.yaml 失敗？）"
+done
+i=0
+while IFS= read -r p; do
+  i=$((i + 1))
+  jq -n --argjson p "$p" --arg v $'x\n'"$mark" --arg d "$digest" \
+    '{image: {repository: "registry.example/realtime-arcade", tag: "sha-0123456", digest: $d}} | setpath($p; $v)' >"$tmp/fz$i.values.json"
+  { helm_run template arcade "$chart" --namespace arcade --skip-schema-validation -f "$tmp/fz$i.values.json" >"$tmp/fz$i.yaml" 2>"$tmp/fz$i.err"; echo $? >"$tmp/fz$i.rc"; } &
+done <<<"$paths"
+wait
+i=0
+while IFS= read -r p; do
+  i=$((i + 1))
+  name="繞過結構描述：$(jq -r 'reduce .[] as $x (""; if ($x | type) == "number" then . + "[\($x)]" elif . == "" then $x else . + "." + $x end)' <<<"$p") 帶換行只當一個值"
+  if [[ $(cat "$tmp/fz$i.rc") != 0 ]]; then
+    if grep -q 'execution error' "$tmp/fz$i.err" && ! grep -q 'YAML parse error' "$tmp/fz$i.err"; then
+      ok "$name"
+    else
+      bad "$name" "換行進了 YAML 的結構：$(head -c 300 "$tmp/fz$i.err")"
+    fi
+  elif ! to_json <"$tmp/fz$i.yaml" >"$tmp/fz$i.json" 2>"$tmp/fz$i.err"; then
+    bad "$name" "換行進了 YAML 的結構，產出解析不了：$(head -c 300 "$tmp/fz$i.err")"
+  else
+    got=$(jq -r --arg m "$mark" --arg want $'x\n'"$mark" '
+      if ([.. | objects | keys[] | select(contains($m))] | length) > 0 then "記號變成了鍵"
+      else [.. | strings | select(contains($m))] as $s
+        | if ($s | length) == 0 or ($s | all(contains($want))) then "ok" else "記號接進了別的字串：\($s[0] | @json)" end
+      end' "$tmp/fz$i.json")
+    same "$name" "$got" ok "換行進了 YAML 的結構：$got"
+  fi
+done <<<"$paths"
 
 # ---- 8. helm lint ----
 if out=$(helm_run lint --strict "$chart" "${image[@]}" 2>&1); then

@@ -5,6 +5,16 @@
 {{- printf "%s-%s" .root.Release.Name .id | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/*
+遊戲名稱：和結構描述的 gameId 同一條規則。名稱會進資源名稱、標籤與指令，部署端用 --skip-schema-validation 關掉結構描述時
+也要擋：帶換行的名稱會變成 YAML 結構（#111 資安審查）。每個 range $id 的開頭呼叫，不輸出任何東西。
+*/}}
+{{- define "arcade.checkGameId" -}}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{0,40}[a-z0-9]$" (toString .)) -}}
+{{- fail (printf "games 的名稱 %q 不合格：小寫英數與連字號，2～42 字，英文字母開頭" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "arcade.selectorLabels" -}}
 app.kubernetes.io/name: {{ .id }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}
