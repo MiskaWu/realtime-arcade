@@ -52,8 +52,13 @@ games:
 |---|---|---|
 | memory-rush | `bet`（1、2、5）、`min_gap`／`max_gap`（兩發之間的 tick，20 tick = 1 秒，下限是冷卻 4） | `invalid_bet`、`bad_angle`、`stale_seq`、`garbage` |
 | baccarat | `bet_chance`（%）、`bets_per_round` [下限, 上限]、`stake_units` [下限, 上限]（押注單位 20 分）、`areas`（各區機率 %，加總 100） | `bad_amount`、`over_limit`、`bad_area`、`wrong_round`、`dup_bet_id`、`garbage` |
+| slots | `title`（款式 id，省略用第一款）、`line_bets`（要在款式的線注選項裡；付不起就改押較小的，都付不起就不再轉）、`gap_ms` [下限, 上限]（兩局之間的毫秒，下限 250） | `bad_line_bet`、`bad_round_id`、`bad_commit`、`conflict`、`replay`、`unseen`、`garbage`、`trimmed_replay` |
 
 `garbage` 送解不開的位元組：伺服器要關線（4003），bot 重連後照常玩。其他的要被拒；被接受就算對帳沒過。
+老虎機的 `replay` 原樣重送上一局，規格是拿回同一個結果、不再結算（算在 `rejected`），拿到不同的結果算被接受；
+`trimmed_replay` 原樣重送 50 局以前的局號（記憶體儲存只留最近 50 局的紀錄），規格是 `ROUND_ID_CONFLICT`，拿到結果就算被接受。
+它要等 bot 累積超過 50 局才送得出去，所以惡意族群轉得快，並把它排在最後；`unseen` 接在一局拿到結果、還沒確認的時候送。
+拒絕的理由和規格不同時記成 bot 錯誤（對帳沒過）。
 
 ## 計畫檔（JSON，plan 1）
 
@@ -66,8 +71,10 @@ games:
 |---|---|---|
 | memory-rush | PostgreSQL `match_players`（伺服器每局結束後非同步落庫；驅動等到列出現，最多 30 秒） | 一個 bot 在一局的座位：籌碼、押注、派彩、座位號都要相等；同一個 bot 同一局有兩列算重複結算 |
 | baccarat | 協定的每一筆回報與伺服器 JSON 日誌（帳本在伺服器記憶體裡；arcadeops 的統計介面合併後改讀它） | 每一注：bot 用開局承諾驗種子、用公開種子自己算勝方與應拿回的分，和伺服器回報的比；每次回報的餘額（接受下注、個人結算、重連快照）都和 bot 的帳比；最後重連一次讀帳本的餘額；每一局伺服器日誌記的注數等於所有 bot 被接受的注數 |
+| slots | 協定的每一筆回報與局紀錄（帳本在伺服器記憶體裡，每局不寫日誌） | 每一局：結算前餘額等於 bot 的帳、總押注是線注 × 線數、各線贏分加總等於總贏分、結算後 = 前 − 押 + 贏、序號接著同一個種子期的上一局（缺號就是伺服器結算了 bot 不知道的局）；重連與結束時的餘額；結束時讀每個 bot 最近 50 局的局紀錄逐欄比對（更早的只剩加總，由逐局的餘額接續與序號連號涵蓋），再換一次種子讓伺服器揭露種子，每一局重算停點、盤面與贏分 |
 
-斷線期間的帳：memory-rush 以重連快照補上（記 `gap_rebases`），百家樂以快照裡的注與上一局結果補上。補上的帳之後照常比對。
+斷線期間的帳：memory-rush 以重連快照補上（記 `gap_rebases`），百家樂以快照裡的注與上一局結果補上，
+老虎機以重連時伺服器附的未確認局補上（就是斷線前送出的那一局；沒有就以同一個局號重送，伺服器只結算一次）。補上的帳之後照常比對。
 伺服器日誌裡的錯誤（ERROR）照訊息計數，有就不算通過。
 
 ## 結果檔
@@ -93,11 +100,11 @@ games:
 
 一款遊戲通過 = 對過的列大於 0，且 `mismatched_rows`、`diff_points`、`duplicate_settlements`、`missing_on_server`、`missing_on_bot`、`unverified_rows`、
 `malicious.accepted` 都是 0、沒有錯誤；整體通過 = 每款都通過，驅動與伺服器的結束碼都是 0。
-`ack_ms` 是 bot 送出到伺服器回覆的時間（memory-rush：開火到 BulletFired 或 FireRejected；百家樂：下注到 BetAccepted 或 BetRejected），本機量的不代表雲端。
+`ack_ms` 是 bot 送出到伺服器回覆的時間（memory-rush：開火到 BulletFired 或 FireRejected；百家樂：下注到 BetAccepted 或 BetRejected；老虎機：開局到 SpinResult 或 Rejected，重送的不算；三款都從訊息寫出之後起算，不含網路不穩族群自己加的延遲），本機量的不代表雲端。
 
 ## 新增一款遊戲
 
 1. 在 `games/<id>/internal/gameday/` 寫驅動：讀計畫檔、每個 bot 自己記帳、和伺服器的帳逐筆對，輸出上面的結果格式；`cmd/bot` 加 `gameday` 子指令（`--plan`、`--base`、`--server-log`、`--out`、`--check`）。
 2. 劇本的 `games` 加一段。`run.sh` 不用改。
 
-memory-rush 與百家樂的驅動目前各有一份計畫、結果與送出協程的程式（ADR-0001：第二款先複製、兩款都過 L0–L4 後抽到 `platform/`）。
+三款的驅動目前各有一份計畫、結果與亂數的程式（ADR-0001：先在各款做出可用版本，之後一次抽到 `platform/`）。

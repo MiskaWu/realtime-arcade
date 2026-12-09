@@ -50,3 +50,14 @@ games:
         stake_units: [1, 10]
         areas: { player: 50, banker: 50 }
         attacks: [bad_amount, over_limit, bad_area, wrong_round, dup_bet_id, garbage]
+  slots:
+    bots: 20 # 每個 bot 是獨立的玩家，各自開戶 5,000
+    play: # line_bets：會押的線注（款式的選項 1、2、5、10；總押注 = 線注 × 10 線，付不起就改押較小的）；gap_ms：兩局之間隔幾毫秒（下限 250，照連線的速率上限）
+      casual: { line_bets: [1, 2], gap_ms: [2000, 5000] }
+      normal: { line_bets: [1, 2, 5], gap_ms: [800, 2000] }
+      whale: { line_bets: [5, 10], gap_ms: [300, 600] }
+      flaky: { line_bets: [1, 2, 5], gap_ms: [800, 2000] }
+      malicious: # 轉得快，才會累積超過 50 局，重送已修剪的局號（trimmed_replay）才送得出去
+        line_bets: [1]
+        gap_ms: [250, 400]
+        attacks: [bad_line_bet, bad_round_id, bad_commit, conflict, replay, unseen, garbage, trimmed_replay]
