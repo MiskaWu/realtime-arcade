@@ -2,9 +2,9 @@
 # 產生大廳頁：web-lobby/render.sh <上架的遊戲> <遊戲…>
 #   <上架的遊戲>  release/manifest.json 列了的遊戲，以空白分隔，可以是空字串（deploy/ci/games.sh released）
 #   <遊戲…>       這個環境放哪幾款（deploy/ci/games.sh <環境> list）
-# 印出整頁 HTML：lobby.html 的 __LOBBY_CARDS__ 換成遊戲卡、__LOBBY_NOTE__ 與 __LOBBY_BAR_NOTE__ 換成未上架的說明（標題區與頂列各一）、__LOBBY_TOOLS__ 換成後台區。
+# 印出整頁 HTML：lobby.html 的 __LOBBY_CARDS__ 換成遊戲卡、__LOBBY_NOTE__ 與 __LOBBY_BAR_NOTE__ 換成「預覽版」的說明（標題區與頂列各一）、__LOBBY_TOOLS__ 換成後台區。
 # 卡片照 catalog.json 的 games（LOBBY_CATALOG 可換成別的檔，測試用）的順序：只列這個環境放了的遊戲；同一款可以有好幾張（老虎機的各款式），
-# 每款至少一張。不在上架清單裡的遊戲標「未上架」，所以預備環境看得出哪些正式環境還沒有，正式環境（只放上架的）不會出現這個標記。
+# 每款至少一張。不在上架清單裡的遊戲標「預覽版」（還沒正式推出、可以先玩），正式環境（只放上架的）不會出現這個標記。
 # 部署時整頁寫進站台設定、由 Caddy 原樣送出（deploy/bundle/build.sh），所以：
 #   - 文字欄位照 HTML 跳脫；不能有換行、tab、反斜線（Caddy 會吃掉 \{ 的反斜線）
 #   - 整頁不能出現 {名稱} 這種字樣：Caddy 會當成佔位換成請求的值（{path}），{$VAR} 會換成環境變數。範本的 CSS 規則內容都含冒號，不會對上
@@ -62,7 +62,7 @@ while IFS=$'\t' read -r id game path name kind blurb art; do
   covered+="$game "
   tag=''
   if ! has "$game" "${released[@]}"; then
-    tag="<span class=\"tag\" data-testid=\"lobby-unlisted-$id\">未上架</span>"
+    tag="<span class=\"tag\" data-testid=\"lobby-unlisted-$id\">預覽版</span>"
     unlisted=1
   fi
   esc "$name"; n=$escaped
@@ -127,9 +127,9 @@ fi
 
 note='' bar_note=''
 if ((unlisted)); then
-  note='<p class="note" data-testid="lobby-unlisted-note">標<b>未上架</b>的只在預備環境，正式環境還看不到。</p>'
+  note='<p class="note" data-testid="lobby-unlisted-note">標<b>預覽版</b>的還沒正式推出，可以先玩。</p>'
   # 手機橫向時標題區只留給讀屏，說明改在頂列右側看得到；讀屏已經讀過上面那句，這份不重複
-  bar_note='<span class="bar-note" data-testid="lobby-unlisted-bar-note" aria-hidden="true">預備環境：標「未上架」的正式環境還沒有</span>'
+  bar_note='<span class="bar-note" data-testid="lobby-unlisted-bar-note" aria-hidden="true">預覽版：還沒正式推出，可以先玩</span>'
 fi
 page=$(<"$template")
 page=${page//__LOBBY_NOTE__/"$note"}

@@ -342,7 +342,7 @@ FAKE_SERVER_GAMES=$three games "正式：沒有搶記憶體" 1 "memory-rush" -- 
 manifest "{"
 games "正式：上架清單不是 JSON" 1 "release/manifest.json" -- prod list
 skip_list ""
-# 上架了哪些（大廳用來決定標不標「未上架」）：沒有上架清單就是一款都沒有，不看能力宣告
+# 上架了哪些（大廳用來決定標不標「預覽版」）：沒有上架清單就是一款都沒有，不看能力宣告
 rm -f "$gr/release/manifest.json"
 FAKE_MAKE_FAIL=1 games "上架的：沒有上架清單就是空的" 0 "" -- released
 manifest "{\"version\":\"v1.0.0\",\"games\":[{\"id\":\"memory-rush\"},\"slots\"]}"

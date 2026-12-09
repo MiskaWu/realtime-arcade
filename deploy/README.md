@@ -99,13 +99,13 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 ### 大廳
 
 網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工）：列出這個環境放的每一款，每款有名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列營運後台與 GM 後台（建置中）。
-沒列在 `release/manifest.json` 的標「未上架」：預備環境看得出哪些正式環境還沒有；正式環境只放上架的，不會出現這個標記。
+沒列在 `release/manifest.json` 的標「預覽版」（說明寫「還沒正式推出，可以先玩」，用字是擁有者 2026-12-09 定的）：預備環境看得出哪些還沒正式推出；正式環境只放上架的，不會出現這個標記。
 
 - 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的遊戲…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
   代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（大括號包住的佔位、環境變數、反斜線加大括號），`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
 - 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; style-src 'unsafe-inline'`（不准腳本與外部資源）、`X-Content-Type-Options: nosniff`。
-- 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「未上架」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
+- 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
 - 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
 - 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面、不分環境。
   還沒上線，所以一律標「建置中」、不連過去；`build.sh` 照大廳頁上標建置中的每一格接一段 `backoffice/site.caddy`，預留 `/<後台>`、`/<後台>/…` 回 503「建置中」（`text/plain`、不快取），不落到根目錄的 404。

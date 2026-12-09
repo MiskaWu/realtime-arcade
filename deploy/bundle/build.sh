@@ -11,7 +11,7 @@
 #   game/site.caddy   每款一段轉送，接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
 # backoffice/site.caddy 是每個建置中的後台一段（__TOOL__ 換成後台的 id），接進 __TOOL_BLOCKS__：預留 /<後台>/ 回 503「建置中」。
-# 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「未上架」）。
+# 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「預覽版」）。
 # 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
 # 打包設 COPYFILE_DISABLE=1、不存延伸屬性：macOS 的 tar 會把延伸屬性存成 ._<檔名>，平台的 tenant-deploy 看到 quadlet/ 裡的隱藏檔就整包拒收。
 set -uo pipefail
@@ -38,7 +38,7 @@ for g in "${games[@]}"; do
 done
 [[ "$seen" == *" memory-rush "* ]] || die "遊戲清單一定要有 memory-rush：資料庫、遷移、備份是它的"
 
-# 大廳頁：上架清單決定哪幾款標「未上架」（正式環境只放上架的，所以不會出現）
+# 大廳頁：上架清單決定哪幾款標「預覽版」（正式環境只放上架的，所以不會出現）
 released=$("$root/deploy/ci/games.sh" released) || die "讀不到上架清單（deploy/ci/games.sh released）"
 lobby=$("$root/web-lobby/render.sh" "$released" "${games[@]}") || die "產生不出大廳頁（web-lobby/render.sh）"
 # 站台設定把整頁放在 respond <<LOBBY_HTML … LOBBY_HTML 200 裡：頁面自己有一行以標記開頭，heredoc 就會提早結束

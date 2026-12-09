@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # 「條件 && ok || no」：ok 只印一行、一定成功，不會兩個都跑
-# web-lobby/render.sh 的回歸測試：大廳列出這個環境放的每一款、沒上架的標「未上架」、每張卡的「開始」連到該款的網址；
+# web-lobby/render.sh 的回歸測試：大廳列出這個環境放的每一款、沒上架的標「預覽版」、每張卡的「開始」連到該款的網址；
 # 後台（營運後台、GM 後台）列在遊戲後面、標「建置中」且不連過去；
 # 目錄寫錯、會被 Caddy 換掉的字樣（{path}、{$VAR}、\{）都擋下。用法：web-lobby/render.test.sh（只在暫存目錄裡寫檔）。
 set -uo pipefail
@@ -34,13 +34,19 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
     c=$(card "$tmp/next.html" "$g")
     if [[ -z "$c" ]]; then no "沒有 $g 的卡"; continue; fi
     [[ "$(start_href "$tmp/next.html" "$g")" == "/$g/" ]] && ok "$g：「開始」連到 /$g/（遊戲網址照舊）" || no "$g：「開始」連到「$(start_href "$tmp/next.html" "$g")」"
-    grep -q "data-testid=\"lobby-unlisted-$g\"" <<<"$c" && grep -q '未上架' <<<"$c" && ok "$g：標未上架" || no "$g：沒標未上架"
+    grep -q "data-testid=\"lobby-unlisted-$g\"" <<<"$c" && grep -q '預覽版' <<<"$c" && ok "$g：標預覽版" || no "$g：沒標預覽版"
     grep -q '<h2>' <<<"$c" && grep -q 'class="blurb"' <<<"$c" && ok "$g：有名稱與一句話介紹" || no "$g：缺名稱或介紹"
   done
   order=$(sed -nE 's/.*data-testid="lobby-card-([a-z0-9-]+)".*/\1/p' "$tmp/next.html" | tr '\n' ' ')
   [[ "$order" == "memory-rush baccarat slots " ]] && ok "照目錄的順序排（$order）" || no "卡的順序是「$order」，要照目錄 memory-rush baccarat slots"
-  grep -q 'data-testid="lobby-unlisted-note"' "$tmp/next.html" && ok "有未上架的說明" || no "有未上架的卡，卻沒有說明"
-  grep -q 'data-testid="lobby-unlisted-bar-note"' "$tmp/next.html" && ok "頂列也有未上架的說明（手機橫向標題區收起時看得到）" || no "頂列沒有未上架的說明"
+  grep -q 'data-testid="lobby-unlisted-note"' "$tmp/next.html" && ok "有預覽版的說明" || no "有預覽版的卡，卻沒有說明"
+  grep -q 'data-testid="lobby-unlisted-bar-note"' "$tmp/next.html" && ok "頂列也有預覽版的說明（手機橫向標題區收起時看得到）" || no "頂列沒有預覽版的說明"
+  # 說明講的是「還沒正式推出、可以先玩」（擁有者 2026-12-09 定的用字），不是環境的名字
+  for t in note bar-note; do
+    s=$(grep -oE "data-testid=\"lobby-unlisted-$t\"[^<]*(<b>[^<]*</b>[^<]*)?" "$tmp/next.html")
+    grep -q '預覽版' <<<"$s" && grep -q '還沒正式推出' <<<"$s" && grep -q '可以先玩' <<<"$s" &&
+      ok "$t 說明預覽版是還沒正式推出、可以先玩" || no "$t 的說明要講預覽版是還沒正式推出、可以先玩（目前「$s」）"
+  done
   if grep -n '__LOBBY_' "$tmp/next.html"; then no "頁面留下沒換掉的佔位（上面幾行）"; else ok "範本的佔位都換掉了"; fi
   # 後台：兩張都在、都標建置中、還沒上線就不連過去；排在遊戲卡後面
   for t in ops gm; do
@@ -60,17 +66,17 @@ else
   no "三款產生不出來：$(cat "$tmp/next.html.err")"
 fi
 
-# 2. 上架了的那款不標未上架
+# 2. 上架了的那款不標預覽版
 if render "$tmp/mixed.html" "memory-rush" baccarat memory-rush slots; then
-  if card "$tmp/mixed.html" memory-rush | grep -q '未上架'; then no "上架了的 memory-rush 還標未上架"; else ok "上架了的不標未上架"; fi
-  card "$tmp/mixed.html" slots | grep -q '未上架' && ok "沒上架的照樣標" || no "沒上架的 slots 沒標"
+  if card "$tmp/mixed.html" memory-rush | grep -q '預覽版'; then no "上架了的 memory-rush 還標預覽版"; else ok "上架了的不標預覽版"; fi
+  card "$tmp/mixed.html" slots | grep -q '預覽版' && ok "沒上架的照樣標" || no "沒上架的 slots 沒標"
 else
   no "上架一款時產生不出來：$(cat "$tmp/mixed.html.err")"
 fi
 
-# 3. 正式環境：只放上架的，不出現未上架與別款
+# 3. 正式環境：只放上架的，不出現預覽版與別款
 if render "$tmp/prod.html" "memory-rush" memory-rush; then
-  if grep -qE '未上架|lobby-card-(baccarat|slots)' "$tmp/prod.html"; then no "正式環境出現未上架或沒放的遊戲"; else ok "正式環境只有上架的、沒有未上架"; fi
+  if grep -qE '預覽版|lobby-card-(baccarat|slots)' "$tmp/prod.html"; then no "正式環境出現預覽版或沒放的遊戲"; else ok "正式環境只有上架的、沒有預覽版"; fi
   [[ "$(start_href "$tmp/prod.html" memory-rush)" == /memory-rush/ ]] && ok "正式環境的搶記憶體連到 /memory-rush/" || no "正式環境的搶記憶體連結不對"
   [[ -n "$(tool "$tmp/prod.html" ops)" && -n "$(tool "$tmp/prod.html" gm)" ]] && ok "正式環境也列後台（不分環境）" || no "正式環境沒列後台"
 else
@@ -126,7 +132,7 @@ if render "$tmp/esc.html" "" memory-rush slots; then
   grep -qF '&lt;b&gt;搶&lt;/b&gt;' "$tmp/esc.html" && ! grep -qF '<b>搶' "$tmp/esc.html" && ok "名稱照 HTML 跳脫" || no "名稱沒跳脫"
   grep -qF 'A &amp; B &quot;C&quot;' "$tmp/esc.html" && ok "介紹照 HTML 跳脫" || no "介紹沒跳脫"
   [[ "$(start_href "$tmp/esc.html" neon-quarry)" == '/slots/?title=neon-quarry&amp;x=1' ]] && ok "同一款的第二張卡有自己的網址" || no "第二張卡的網址是「$(start_href "$tmp/esc.html" neon-quarry)」"
-  card "$tmp/esc.html" neon-quarry | grep -q 'lobby-unlisted-neon-quarry' && ok "第二張卡跟著它的遊戲標未上架" || no "第二張卡沒標未上架"
+  card "$tmp/esc.html" neon-quarry | grep -q 'lobby-unlisted-neon-quarry' && ok "第二張卡跟著它的遊戲標預覽版" || no "第二張卡沒標預覽版"
 else
   no "跳脫與第二張卡的目錄產生不出來：$(cat "$tmp/esc.html.err")"
 fi

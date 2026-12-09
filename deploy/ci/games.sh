@@ -3,7 +3,7 @@
 # 用法：games.sh <next|prod> list             要放的遊戲，以空白分隔
 #       games.sh <next|prod> urls <網域>      同上，寫成 L6 要的「<遊戲>=https://<網域>/<遊戲>/」
 #       games.sh <next|prod> skipped          宣告了 server、這個環境卻不放的遊戲（L6 的 L6_SKIP），沒有就印空行
-#       games.sh released                     上架清單列了的遊戲（大廳用它決定標不標「未上架」），沒有上架清單就印空行
+#       games.sh released                     上架清單列了的遊戲（大廳用它決定標不標「預覽版」），沒有上架清單就印空行
 # 兩個環境都只從宣告了 server 的遊戲裡挑（make print-games CAPS=server，和映像同一個來源）：
 #   next  扣掉 deploy/next-skip-games.txt 裡暫時不放的
 #   prod  只要 release/manifest.json 列了的：沒上架的遊戲不會出現在正式環境
