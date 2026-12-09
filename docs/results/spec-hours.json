@@ -27,14 +27,14 @@
     },
     {
       "game": "slots",
-      "status": "pending",
-      "hours": null,
+      "status": "measured",
+      "hours": 36.6,
       "start_at": "2026-12-07T18:27:52Z",
       "start_source": "pr_opened",
       "start_ref": "#9",
-      "playable_at": null,
-      "playable_ref": null,
-      "note": "PR #80 審查中，合併後填入該 commit"
+      "playable_at": "2026-12-09T07:01:54Z",
+      "playable_ref": "71d26a0",
+      "note": "PR #80 合併：老虎機第一版，手機與桌機都能轉一局"
     }
   ]
 }
