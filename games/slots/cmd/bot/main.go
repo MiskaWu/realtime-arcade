@@ -19,7 +19,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/botclient"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
 
@@ -84,7 +84,7 @@ func run(logger *slog.Logger, args []string) error {
 
 // firstTitle 從內建的款式資料取第一款的 id：款式名稱只來自資料，程式裡不寫死。
 func firstTitle() (string, error) {
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		return "", fmt.Errorf("註冊機制: %w", err)
 	}

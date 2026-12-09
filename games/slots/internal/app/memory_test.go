@@ -9,7 +9,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
@@ -41,7 +41,7 @@ func (c *steppingClock) Now() time.Time {
 //   - 最後一位玩家用最低線注一直轉，到被擋下（記住的局號到上限）或積分用完為止：修剪掉的局號要記住（同一局號最多結算一次），
 //     這是單一玩家能讓儲存長到的最大量。上限本身的行為由 settle 的 TestMemoryRefusesNewRoundsWhenFull 測。
 func TestMemoryStoreFitsTheContainer(t *testing.T) {
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		t.Fatal(err)
 	}
