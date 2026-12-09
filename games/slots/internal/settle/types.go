@@ -102,6 +102,10 @@ type Snapshot struct {
 	Account *Account // nil = 還沒開戶
 	Round   *Round   // 操作指定的局號已有的紀錄
 	Unacked *Round   // 未確認的那一局
+	// Forgotten：操作指定的局號結算過，但紀錄已經修剪掉（記憶體儲存只留最近的局）。拿不回原結果，結算一律拒絕。
+	Forgotten bool
+	// Full：這位玩家記住的局號已到儲存的上限，不能再開新局。
+	Full bool
 }
 
 // Change 是一個操作的全部寫入，由 Store 一次生效。

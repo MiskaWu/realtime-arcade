@@ -105,7 +105,7 @@ func checkLedger(t *testing.T, w *world, opened map[string]bool, step int) {
 func TestSettleOnceUnderDuplicateReorderAndRetry(t *testing.T) {
 	w := newWorld(t, "v1", nil)
 	commit := w.enter(t, "p").Active.Commit
-	const rounds, dup = 20, 16
+	const rounds, dup = keptRounds + 10, 16 // 比記憶體儲存留的局多，最舊的 10 局的紀錄會被修剪
 	first := make([]Round, rounds)
 	for n := range rounds {
 		got := make([]Round, dup)
@@ -125,15 +125,30 @@ func TestSettleOnceUnderDuplicateReorderAndRetry(t *testing.T) {
 		first[n] = got[0]
 		w.ack(t, "p", n)
 	}
+	entries := len(w.store.Entries())
 	for i := range rounds {
 		n := i * 7 % rounds // 亂序重送很久以前的局
+		before := w.state(t, "p")
 		r, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(n), Title: "test", LineBet: 2, Commit: commit})
+		if n < rounds-keptRounds {
+			// 紀錄已修剪：拿不回原結果，但一樣不能再結算（定理 3）。
+			if codeOf(err) != RoundIDConflict || !reflect.DeepEqual(w.state(t, "p"), before) {
+				t.Fatalf("重送已修剪的第 %d 局：%+v, %v", n, r, err)
+			}
+			continue
+		}
 		if err != nil || !reflect.DeepEqual(r, first[n]) {
 			t.Fatalf("重送第 %d 局：%+v, %v", n, r, err)
 		}
 	}
 	all := w.store.Entries()
+	if len(all) != entries {
+		t.Fatalf("重送之後分錄從 %d 筆變成 %d 筆", entries, len(all))
+	}
 	for n, r := range first {
+		if n < rounds-keptRounds {
+			continue // 分錄已併起來，加總由下面的對帳檢查
+		}
 		es := roundEntries(all, "p", r.ID)
 		want := 1
 		if r.TotalWin > 0 {
@@ -146,8 +161,11 @@ func TestSettleOnceUnderDuplicateReorderAndRetry(t *testing.T) {
 			t.Fatalf("第 %d 局的金額不對：%+v", n, r)
 		}
 	}
+	if bal := balances(all); bal[playerAccount("p")] != w.balance(t, "p") || bal[platformAccount] != -OpeningGrant {
+		t.Fatalf("帳不平：%v", bal)
+	}
 	rows, err := w.History(t.Context(), "p", MaxHistory)
-	if err != nil || len(rows) != rounds {
+	if err != nil || len(rows) != keptRounds {
 		t.Fatalf("紀錄 %d 筆、%v", len(rows), err)
 	}
 }

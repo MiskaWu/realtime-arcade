@@ -136,10 +136,14 @@ func (s *Service) Spin(ctx context.Context, player string, req SpinRequest) (Rou
 			out = *r
 			return Change{}, nil, nil
 		}
+		// 結算過、紀錄已修剪的局號：拿不回原結果，參數同不同都拒絕，不能再結算一次（定理 3）。
+		if snap.Forgotten {
+			return Change{}, &Rejection{Code: RoundIDConflict, Account: snap.Account}, nil
+		}
 		// 2. 換掉過期的待啟用種子；之後被拒也保留。
 		acc, changed := s.refresh(*snap.Account)
 		// 3–8. 依固定順序檢查。
-		if code := s.check(acc, req); code != 0 {
+		if code := s.check(acc, req, snap.Full); code != 0 {
 			return keep(acc, changed), &Rejection{Code: code, Account: &acc, Round: ifUnseen(code, snap.Unacked)}, nil
 		}
 		// 9. 開獎並寫入。
@@ -159,10 +163,10 @@ func (s *Service) Spin(ctx context.Context, player string, req SpinRequest) (Rou
 	return out, nil
 }
 
-// check 是 game-rules §6 第 3–8 步；0 代表通過。
-func (s *Service) check(acc Account, req SpinRequest) Code {
+// check 是 game-rules §6 第 3–8 步；0 代表通過。full 是儲存回報這位玩家不能再開新局（第 3 步）。
+func (s *Service) check(acc Account, req SpinRequest, full bool) Code {
 	switch {
-	case s.closed.Load():
+	case s.closed.Load() || full:
 		return TitleUnavailable
 	case acc.Active == nil || acc.Active.Commit != req.Commit:
 		return SeedCommitMismatch

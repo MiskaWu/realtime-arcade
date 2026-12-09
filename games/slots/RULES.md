@@ -57,7 +57,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 承諾、亂數與停點 | 承諾涵蓋 `server_seed` 與版本組合；`K`、PRF、`counter = nonce × 2^16 + draw`、拒絕取樣 | [game-rules §4](docs/spec/game-rules.md) | `TestNeonOrchardVectors`、`TestCommitCoversEveryInput`：games/slots/internal/sim：neon-orchard §11 的三個承諾與八組測試向量（三個版本、Wild 開頭、同分）；以可注入的亂數來源強制走到重抽與抽樣次數用完 |
 | 版本雜湊 | neon-orchard §11.1 的三個值 | [engine §3.6](docs/spec/engine.md)、[neon-orchard §11.1](docs/spec/titles/neon-orchard.md) | `TestNeonOrchardVersionHash`：games/slots/internal/engine：標準文字與雜湊等於 §11.1（第 2 項）；資料檔算出的雜湊等於 §11.1（第 4 項） |
 | 帳本不變量 | 所有帳戶（玩家加各莊家帳戶）的餘額加總 = 平台發出的總積分；每局分錄加總為 0；玩家餘額恆 ≥ 0；莊家帳戶允許為負 | [game-rules §6](docs/spec/game-rules.md) 定理 1、2 | `TestLedgerConservation`：結算套件 games/slots/internal/settle 的 L1 性質測試：記憶體內帳本替身跑隨機操作序列，每一步斷言加總等於累計發放、每局分錄加總為 0、玩家餘額 ≥ 0；固定種子清單加隨機種子 |
-| 每局只結算一次 | 同一（玩家、局號）最多一筆紀錄、一組分錄 | [game-rules §6](docs/spec/game-rules.md) 定理 3、§7 | `TestSettleOnceUnderDuplicateReorderAndRetry`、`TestRetriedSpinSettlesOnce`：結算套件：重複、亂序、並行送同一局號（L1，第 5 項）；經真實連線重送（L3，第 6 項） |
+| 每局只結算一次 | 同一（玩家、局號）最多一筆紀錄、一組分錄 | [game-rules §6](docs/spec/game-rules.md) 定理 3、§7 | `TestSettleOnceUnderDuplicateReorderAndRetry`、`TestTrimmedRoundIDsNeverSettleAgain`、`TestRetriedSpinSettlesOnce`：結算套件：重複、亂序、並行送同一局號，含紀錄已修剪的局（L1，第 5 項）；修剪掉的局號同參數、換線注重送都被拒（L1）；經真實連線重送（L3，第 6 項） |
 | 限制值與時間 | [game-rules §16](docs/spec/game-rules.md) 整張表（同時連線、未確認的局、重算與重送次數、換種子速率、版本切換頻率、筆數、轉動與確認中的時間） | [game-rules §16](docs/spec/game-rules.md) | `待建`（第 5、6、7 項）：伺服器端的邊界測試（第 5、6 項）；games/slots/web 以注入的時鐘驗證時間（第 7 項） |
 
 ## 本遊戲額外的不變量

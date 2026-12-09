@@ -2,17 +2,18 @@ package settle
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 )
 
-// stored 是儲存裡實際存了多少筆：每位玩家本身、每一局、每一個揭露的種子。上限要管的就是這些。
+// stored 是儲存裡實際存了多少筆：每位玩家本身、每一局、每一個揭露的種子、每 forgottenPerUnit 個記住的局號。上限要管的就是這些。
 func stored(m *Memory) int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	n := 0
 	for _, p := range m.players {
-		n += 1 + len(p.order) + len(p.revealed)
+		n += 1 + len(p.order) + len(p.revealed) + (len(p.forgotten)+forgottenPerUnit-1)/forgottenPerUnit
 	}
 	return n
 }
@@ -114,4 +115,55 @@ func TestMemoryKeepsOnlyTheLatestRounds(t *testing.T) {
 	if again := w.spin(t, "heavy", total-1, 1); again.ID != rid(total-1) || w.balance(t, "heavy") != balance {
 		t.Fatalf("重送最近一局：%s，餘額 %d → %d", again.ID, balance, w.balance(t, "heavy"))
 	}
+}
+
+// 積分複審：修剪掉的局號再送來，不論參數同不同，都不能再結算（定理 3：同一局號最多結算一次，沒有「只算最近 50 局」的但書）。
+// 正常用戶端走得到：等結果時斷線、重連的 Welcome 沒有未確認的局，就會用同一局號重送。
+func TestTrimmedRoundIDsNeverSettleAgain(t *testing.T) {
+	w := newWorld(t, "v1", NewMemory(1<<20))
+	w.enter(t, "p")
+	for n := range keptRounds + 10 {
+		w.spin(t, "p", n, 2)
+		w.ack(t, "p", n)
+	}
+	commit := w.state(t, "p").Account.Active.Commit
+	for _, req := range []SpinRequest{
+		{RoundID: rid(0), Title: "test", LineBet: 2, Commit: commit},  // 同參數
+		{RoundID: rid(1), Title: "test", LineBet: 10, Commit: commit}, // 換線注
+	} {
+		before, entries := w.state(t, "p"), len(w.store.Entries())
+		r, err := w.Spin(t.Context(), "p", req)
+		if codeOf(err) != RoundIDConflict {
+			t.Fatalf("重送已修剪的 %s（線注 %d）：%+v, %v", req.RoundID, req.LineBet, r, err)
+		}
+		if after := w.state(t, "p"); !reflect.DeepEqual(after, before) || len(w.store.Entries()) != entries {
+			t.Fatalf("被拒之後狀態或分錄變了：餘額 %d → %d、序號 %d → %d", before.Account.Balance, after.Account.Balance,
+				before.Account.Active.NextNonce, after.Account.Active.NextNonce)
+		}
+	}
+	checkAccounting(t, w.store)
+}
+
+// 記住的局號也有上限：到了就不再開新局（回款式暫停），記憶體才有上界。已結算的最近一局照樣拿得回來。
+func TestMemoryRefusesNewRoundsWhenFull(t *testing.T) {
+	m := NewMemory(1 << 20)
+	m.forgottenLimit = 5
+	w := newWorld(t, "v1", m)
+	w.enter(t, "p")
+	last := keptRounds + 5
+	for n := range last {
+		w.spin(t, "p", n, 1)
+		w.ack(t, "p", n)
+	}
+	before := w.state(t, "p")
+	if _, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(last), Title: "test", LineBet: 1, Commit: before.Account.Active.Commit}); codeOf(err) != TitleUnavailable {
+		t.Fatalf("記住的局號滿了還能開新局：%v", err)
+	}
+	if !reflect.DeepEqual(w.state(t, "p"), before) {
+		t.Fatal("被拒之後狀態變了")
+	}
+	if r := w.spin(t, "p", last-1, 1); r.ID != rid(last-1) || w.balance(t, "p") != before.Account.Balance {
+		t.Fatalf("重送最近一局：%+v", r)
+	}
+	checkAccounting(t, w.store)
 }
