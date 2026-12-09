@@ -1,11 +1,11 @@
 // 主畫面（設計稿甲「霓虹夜街」）：把狀態畫出來，把玩家的操作交出去。
 import { blocked, broke, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
-import type { Round, Win } from '../shared/domain';
-import { LINES, SYMBOLS, symbolName } from '../shared/title';
+import type { Round, TitleView, Win } from '../shared/domain';
+import { symbolName } from '../shared/title';
 import { flaggedText, restartText, stopDialog } from './copy';
 import { Reels } from './reels';
-import { SYMBOL_DEFS, symbolSvg } from './symbols';
+import { symbolDefs, symbolSvg } from './symbols';
 
 export interface Actions {
   spin(): void;
@@ -39,8 +39,8 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-const SHELL = `${SYMBOL_DEFS}<main class="g">
-<header class="hd"><h1 class="sign">霓虹果園</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
+const shell = (t: TitleView): string => `${symbolDefs(t.id)}<main class="g">
+<header class="hd"><h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
@@ -68,16 +68,17 @@ export class View {
   /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
     private readonly root: HTMLElement,
+    private readonly t: TitleView,
     private readonly act: Actions,
     notice: string,
   ) {
-    root.innerHTML = SHELL;
+    root.innerHTML = shell(t);
     for (const e of root.querySelectorAll('.notice')) e.textContent = notice;
     this.main = must(root, '.g');
     this.spinButton = must(root, '.spin');
     this.sheet = must(root, '.sheet');
     this.stop = must(root, '.stop');
-    this.reels = new Reels(() => this.still.matches);
+    this.reels = new Reels(t, () => this.still.matches);
     must(root, '.mach').append(this.reels.el);
     this.spinButton.addEventListener('click', () => {
       this.press();
@@ -186,7 +187,7 @@ export class View {
     const won = r.totalWin >= r.totalBet;
     this.text('.win .lb', r.totalWin > 0 && !won ? '回收' : '贏分');
     this.text('.sr', r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`);
-    this.reels.light(r.wins);
+    this.reels.light(r.wins, r.window);
     this.main.classList.toggle('won', won);
     this.main.classList.toggle('big', r.totalWin >= r.totalBet * BIG_WIN);
     if (won && !this.still.matches) this.countUp(r);
@@ -196,8 +197,8 @@ export class View {
     this.cycle = window.setInterval(() => {
       const w = r.wins[i++ % r.wins.length];
       if (w === undefined) return;
-      this.reels.light([w]);
-      this.text('.why', describe(w));
+      this.reels.light([w], r.window);
+      this.text('.why', this.describe(w));
     }, CYCLE_MS);
   }
 
@@ -245,7 +246,8 @@ export class View {
     if (r === null) return '按旋轉開始';
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
-    return r.wins.length > 1 ? `${r.wins.length} 條線中獎` : describe(first);
+    if (r.wins.length === 1) return this.describe(first);
+    return `${r.wins.length} ${this.t.evaluation.kind === 'lines' ? '條線' : '組'}中獎`;
   }
 
   private renderHalt(s: State): void {
@@ -288,23 +290,41 @@ export class View {
   private help(): string {
     const s = this.state;
     const lb = s?.lineBet ?? 1;
-    const units = s?.betUnits ?? LINES.length;
+    const units = s?.betUnits ?? 0;
     const bets = s?.lineBets ?? [];
     const [a, b] = (s?.rtp ?? '').split('/').map(Number);
     const rtp = a !== undefined && b !== undefined ? `${((a / b) * 100).toFixed(2)}%` : '';
-    const rows = SYMBOLS.map(
-      (x) =>
-        `<tr><td>${symbolSvg(x.id)}${x.name}</td>${x.pays.map((v) => `<td>${fmt(v * lb)}</td>`).join('')}</tr>`,
-    ).join('');
-    const lines = LINES.map(
-      (l, n) =>
-        `<div><svg viewBox="0 0 100 60"><polyline points="${l.map((r, i) => `${i * 20 + 10},${r * 20 + 10}`).join(' ')}"/></svg>${n + 1}</div>`,
-    ).join('');
+    const rows = this.t.symbols
+      .map(
+        (x) =>
+          `<tr><td>${symbolSvg(x.id)}${x.name}</td>${x.pays.map((v) => `<td>${v === 0 ? '—' : fmt(v * lb)}</td>`).join('')}</tr>`,
+      )
+      .join('');
+    const ev = this.t.evaluation;
+    const lines =
+      ev.kind !== 'lines'
+        ? ''
+        : `<div class="lines">${ev.lines
+            .map(
+              (l, n) =>
+                `<div><svg viewBox="0 0 100 60"><polyline points="${l.map((r, i) => `${i * 20 + 10},${r * 20 + 10}`).join(' ')}"/></svg>${n + 1}</div>`,
+            )
+            .join('')}</div>`;
     const range =
-      bets.length === 0
+      bets.length === 0 || units === 0
         ? ''
         : `每局總押注最少 ${fmt(Math.min(...bets) * units)}、最多 ${fmt(Math.max(...bets) * units)}。`;
-    return `<table><thead><tr><th>中獎積分（線注 ${lb}）</th><th>3 連</th><th>4 連</th><th>5 連</th></tr></thead><tbody>${rows}</tbody></table><div><p>從最左邊起，同一條線上連續 3 個以上相同就中獎。百搭星可以代替任何符號。10 條線都算，每條線只付最高的一組。</p><p>${range}${rtp === '' ? '' : `理論回報率 ${rtp}，是長期平均，每種線注都一樣。`}</p><div class="lines">${lines}</div></div>`;
+    const per = ev.kind === 'lines' ? '' : '，每一路';
+    return `<table><thead><tr><th>中獎積分（線注 ${lb}${per}）</th><th>3 連</th><th>4 連</th><th>5 連</th></tr></thead><tbody>${rows}</tbody></table><div><p>${this.t.rules}</p><p>${range}${rtp === '' ? '' : `理論回報率 ${rtp}，是長期平均，每種線注都一樣。`}</p>${lines}</div>`;
+  }
+
+  /** 一筆贏分的說明：固定線寫線號；路數只寫符號與連幾輪（路數不在紀錄裡，game-rules §9.1）。 */
+  private describe(w: Win): string {
+    const name = symbolName(this.t, w.symbol);
+    if (this.t.evaluation.kind === 'lines')
+      return `第 ${w.line} 線・${name} ${w.count} 連・${fmt(w.amount)}`;
+    const kind = this.t.symbols.find((s) => s.id === w.symbol)?.kind;
+    return `${name} ${w.count} ${kind === 'scatter' ? '個' : '連'}・${fmt(w.amount)}`;
   }
 
   private text(sel: string, t: string): void {
@@ -318,6 +338,3 @@ function span(t: string): HTMLSpanElement {
   e.textContent = t;
   return e;
 }
-
-const describe = (w: Win): string =>
-  `第 ${w.line} 線・${symbolName(w.symbol)} ${w.count} 連・${fmt(w.amount)}`;

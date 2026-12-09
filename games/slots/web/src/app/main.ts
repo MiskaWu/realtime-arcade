@@ -3,9 +3,9 @@ import '../ui/styles.css';
 import { Connection } from '../net/connection';
 import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
 import { guestLogin, wsUrl } from '../net/login';
+import { pickTitle } from '../shared/title';
 import { INITIAL, step } from '../state/game';
 import type { Effect, Event, Fresh, State } from '../state/game';
-import { TITLE_ID } from '../shared/title';
 import { View } from '../ui/view';
 import {
   clearLogin,
@@ -21,6 +21,8 @@ import {
 
 /** 頁面所在的目錄：部署在 /slots/ 底下時就是 https://<網域>/slots/。 */
 const root = document.baseURI;
+/** 這一頁玩的款式：網址的 ?title=<id>。 */
+const title = pickTitle(location.search);
 const LOGIN_RETRY_MS = 3000;
 
 /** 純積分聲明的文字只寫在 index.html；拿不到就不啟動，不讓畫面少了聲明。 */
@@ -65,6 +67,7 @@ class App {
   constructor(el: HTMLElement) {
     this.view = new View(
       el,
+      title,
       {
         spin: () => {
           this.dispatch({ type: 'spin' });
@@ -87,9 +90,10 @@ class App {
     );
     const url = wsUrl(root);
     this.conn = new Connection({
+      title,
       factory: (): SocketLike => new WebSocket(url),
       sched,
-      hello: () => ({ type: 'hello', token: this.token, presented: loadPresented() }),
+      hello: () => ({ type: 'hello', token: this.token, presented: loadPresented(title.id) }),
       onMessage: (m) => {
         this.dispatch(m);
       },
@@ -114,8 +118,8 @@ class App {
     // 登入之後才讀：換了訪客，上一個訪客的紀錄已經清掉。
     this.state = {
       ...this.state,
-      record: loadSeedRecord(TITLE_ID),
-      flagged: loadFlagged(TITLE_ID),
+      record: loadSeedRecord(title.id),
+      flagged: loadFlagged(title.id),
     };
     this.view.render(this.state);
     this.conn.connect();
@@ -160,8 +164,8 @@ class App {
     const next = step(before, e, fresh);
     this.state = next.state;
     // 存的東西跟著狀態走，而且在送出這一步的訊息之前（§2.3 第 2 點：先寫紀錄再送 ActivateSeed）。
-    if (this.state.record !== before.record) saveSeedRecord(TITLE_ID, this.state.record);
-    if (this.state.flagged !== before.flagged) saveFlagged(TITLE_ID, this.state.flagged);
+    if (this.state.record !== before.record) saveSeedRecord(title.id, this.state.record);
+    if (this.state.flagged !== before.flagged) saveFlagged(title.id, this.state.flagged);
     if (this.state.request === null) sched.clearTimeout(this.timer);
     for (const f of next.effects) this.run(f);
     if (this.state.phase === 'halted' && before.phase !== 'halted') this.conn.stop();
@@ -171,7 +175,7 @@ class App {
   private run(f: Effect): void {
     switch (f.type) {
       case 'send':
-        if (f.msg.type === 'ack') savePresented(f.msg.roundId);
+        if (f.msg.type === 'ack') savePresented(title.id, f.msg.roundId);
         this.conn.send(f.msg);
         return;
       case 'timeoutIn':
@@ -189,4 +193,6 @@ class App {
 
 const el = document.getElementById('app');
 if (el === null) throw new Error('找不到 #app');
+document.title = title.name;
+el.dataset['title'] = title.id; // 主題（ui/themes/<id>.css）照這個切換
 void new App(el).start();

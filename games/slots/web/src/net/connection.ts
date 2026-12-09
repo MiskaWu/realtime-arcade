@@ -1,6 +1,6 @@
 // 遊戲的 WebSocket：連上先送 Hello、定時 Ping、太久沒收到訊息就重建、斷線後退避重連。
 // 時間與 WebSocket 由呼叫端注入，測試用假的。
-import type { ClientMsg, ServerMsg } from '../shared/domain';
+import type { ClientMsg, ServerMsg, TitleView } from '../shared/domain';
 import { decode, encode } from './codec';
 
 /** 用到的 WebSocket 子集。 */
@@ -22,6 +22,8 @@ export interface Scheduler {
 export type FatalReason = 'unauthenticated' | 'replaced' | 'outdated';
 
 export interface ConnectionOptions {
+  /** 這一頁玩的款式：Hello、Spin 帶它的 id，盤面照它的大小檢查。 */
+  readonly title: Pick<TitleView, 'id' | 'reels' | 'rows'>;
   readonly factory: () => SocketLike;
   readonly sched: Scheduler;
   readonly hello: () => ClientMsg;
@@ -69,7 +71,7 @@ export class Connection {
       if (!(ev.data instanceof ArrayBuffer)) return;
       this.heardAt = this.o.sched.now();
       this.attempts = 0;
-      const m = decode(new Uint8Array(ev.data));
+      const m = decode(new Uint8Array(ev.data), this.o.title);
       if (m !== null) this.o.onMessage(m);
     };
     ws.onclose = (ev) => {
@@ -92,7 +94,7 @@ export class Connection {
 
   /** 沒接上就丟掉，由呼叫端的重送處理。 */
   send(m: ClientMsg): void {
-    if (this.ws !== null && this.isOpen) this.ws.send(encode(m));
+    if (this.ws !== null && this.isOpen) this.ws.send(encode(m, this.o.title));
   }
 
   /** 不再連線。 */

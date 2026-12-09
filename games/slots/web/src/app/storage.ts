@@ -1,9 +1,10 @@
-// 瀏覽器裡記住的東西：訪客憑證、最後看過的局、換種子紀錄與上次暫停的局。存不了（隱私模式）就只在這一頁有效。
+// 瀏覽器裡記住的東西：訪客憑證、每一款最後看過的局、換種子紀錄與上次暫停的局。存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
 import type { SeedRecord } from '../shared/domain';
 import type { Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
+/** 每一款一個：未確認的局是各款分開的（game-rules §7）。 */
 const PRESENTED = 'slots.presented';
 /** 款式 id 對換種子紀錄（game-rules §2.1：以玩家與款式為鍵）；換訪客時清空，所以只存款式。 */
 const SEEDS = 'slots.seeds';
@@ -54,12 +55,13 @@ export function clearLogin(): void {
   write(SESSION, '');
 }
 
-export function loadPresented(): string {
-  return read(PRESENTED) ?? '';
+export function loadPresented(titleId: string): string {
+  const v = readMap(PRESENTED)[titleId];
+  return typeof v === 'string' ? v : '';
 }
 
-export function savePresented(roundId: string): void {
-  write(PRESENTED, roundId);
+export function savePresented(titleId: string, roundId: string): void {
+  writeEntry(PRESENTED, titleId, roundId);
 }
 
 function readMap(key: string): Record<string, unknown> {

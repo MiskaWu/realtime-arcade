@@ -4,18 +4,20 @@ import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slo
 import { fromBinary } from '@bufbuild/protobuf';
 import { decode, encode } from './codec';
 
+const T = { id: 'neon-quarry', reels: 5, rows: 3 };
+
 const wire = (payload: Parameters<typeof create<typeof ServerMessageSchema>>[1]) =>
   toBinary(ServerMessageSchema, create(ServerMessageSchema, payload));
 
-test('下注帶局號、款式、線注與承諾', () => {
+test('下注帶局號、這一頁的款式、線注與承諾', () => {
   const m = fromBinary(
     ClientMessageSchema,
-    encode({ type: 'spin', roundId: 'r', lineBet: 5, commit: 'c' }),
+    encode({ type: 'spin', roundId: 'r', lineBet: 5, commit: 'c' }, T),
   );
   expect(m.payload.case).toBe('spin');
   expect(m.payload.value).toMatchObject({
     roundId: 'r',
-    titleId: 'neon-orchard',
+    titleId: 'neon-quarry',
     lineBet: 5n,
     expectedCommit: 'c',
   });
@@ -29,6 +31,7 @@ test('拒絕碼轉成前端的分類', () => {
         value: { roundId: 'r', code: RejectCode.INSUFFICIENT_CREDITS, balance: 7n },
       },
     }),
+    T,
   );
   expect(m).toMatchObject({
     type: 'rejected',
@@ -41,12 +44,13 @@ test('拒絕碼轉成前端的分類', () => {
 
 test('盤面格數不對、整數超出安全範圍都是錯', () => {
   const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('C') };
-  expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }))).toMatchObject({
+  expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     type: 'spinResult',
   });
   expect(() =>
     decode(
       wire({ payload: { case: 'spinResult', value: { round: { ...round, window: ['C'] } } } }),
+      T,
     ),
   ).toThrow();
   expect(() =>
@@ -54,6 +58,7 @@ test('盤面格數不對、整數超出安全範圍都是錯', () => {
       wire({
         payload: { case: 'spinResult', value: { round: { ...round, totalWin: 1n << 60n } } },
       }),
+      T,
     ),
   ).toThrow();
 });
@@ -67,22 +72,22 @@ test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
     stops: [0, 0, 0, 0, 0],
     window: Array<string>(15).fill('C'),
   };
-  expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }))).toMatchObject({
+  expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     round: { clientSeed: 'x', nonce: 7 },
   });
   const seeds = { active: { commit: 'c', clientSeed: 'x', nextNonce: 8n } };
-  expect(decode(wire({ payload: { case: 'seedActivated', value: { seeds } } }))).toMatchObject({
+  expect(decode(wire({ payload: { case: 'seedActivated', value: { seeds } } }), T)).toMatchObject({
     active: { commit: 'c', clientSeed: 'x', nextNonce: 8 },
   });
 });
 
 test('局號已經用過和格式錯分開：前者不能說那一局沒有成立', () => {
   const reject = (code: RejectCode) =>
-    decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }));
+    decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }), T);
   expect(reject(RejectCode.ROUND_ID_CONFLICT)).toMatchObject({ code: 'conflict' });
   expect(reject(RejectCode.INVALID_REQUEST)).toMatchObject({ code: 'invalid' });
 });
 
 test('不認得的訊息略過', () => {
-  expect(decode(new Uint8Array())).toBeNull();
+  expect(decode(new Uint8Array(), T)).toBeNull();
 });
