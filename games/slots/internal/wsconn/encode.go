@@ -67,10 +67,10 @@ func round(r *settle.Round) *pb.Round {
 		Stops: make([]int32, len(r.Stops)), Wins: make([]*pb.Win, len(r.Wins)),
 	}
 	for i, s := range r.Stops {
-		out.Stops[i] = int32(s) //nolint:gosec // 停點小於輪帶長度
+		out.Stops[i] = int32(s)
 	}
 	for i, w := range r.Wins {
-		out.Wins[i] = &pb.Win{Line: int32(w.Line), Symbol: w.Symbol, Count: int32(w.Count), Multiplier: w.Multiplier, Amount: w.Amount} //nolint:gosec // 線號與連線數都很小
+		out.Wins[i] = &pb.Win{Line: int32(w.Line), Symbol: w.Symbol, Count: int32(w.Count), Multiplier: w.Multiplier, Amount: w.Amount}
 	}
 	return out
 }
