@@ -137,9 +137,10 @@ const halt = (s: State, reason: Exclude<HaltReason, 'seed'>): Next =>
 /**
  * 伺服器有過這個玩家的種子期，現在卻沒有：第一版是測試版重設了積分（C-02），不進種子警示（§2.4，D-2026-12-09-C-04）。
  * 每一條路（同一頁重連、重新整理後紀錄是已啟用、換種子途中送出前已經有一期、憑證失效換了訪客）都從這裡停下，
- * 並清掉換種子紀錄：玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。
+ * 並清掉換種子紀錄：玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。上次暫停的局的提示一起清掉：
+ * 它說「餘額已照這個結果記帳」，重設之後不成立。餘額由呼叫端帶進來（Welcome 的那幾條是伺服器這次說的）。
  */
-const reset = (s: State): Next => halt({ ...s, seed: null, record: null }, 'reset');
+const reset = (s: State): Next => halt({ ...s, seed: null, record: null, flagged: null }, 'reset');
 
 /**
  * 換種子紀錄看得出伺服器有過這個玩家的種子期：這個瀏覽器啟用成功過，或送出時已經有一期（§2.3 第 3 點第 4 項）。
@@ -308,8 +309,6 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
 }
 
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
-  // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分。
-  if (s.seed !== null && m.active === null) return reset(s);
   const base: State = {
     ...s,
     online: true,
@@ -319,6 +318,8 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     betUnits: m.betUnits,
     rtp: m.rtp,
   };
+  // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分，餘額照伺服器這次說的。
+  if (s.seed !== null && m.active === null) return reset(base);
   // 種子期的問題排在版本之前：玩家種子被換、種子期不見了要照實報，不被同時發生的版本切換蓋成「遊戲更新了」。
   const seeded = epoch(s, base, m, fresh);
   if ('stop' in seeded) return seeded.stop;
