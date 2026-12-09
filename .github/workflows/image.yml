@@ -30,6 +30,10 @@ on:
       - go.sum
       - tools/go.mod
       - tools/go.sum
+      - tools/k8s/go.mod # Helm（deploy/helm/test.sh）
+      - tools/k8s/go.sum
+      - tools/yq/go.mod # deploy/helm/test.sh 用它把產生的資源轉成 JSON
+      - tools/yq/go.sum
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -49,6 +53,10 @@ on:
       - go.sum
       - tools/go.mod
       - tools/go.sum
+      - tools/k8s/go.mod # Helm（deploy/helm/test.sh）
+      - tools/k8s/go.sum
+      - tools/yq/go.mod # deploy/helm/test.sh 用它把產生的資源轉成 JSON
+      - tools/yq/go.sum
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -126,10 +134,10 @@ jobs:
 
   bundle:
     # 部署包（deploy/bundle）與部署腳本（deploy/ci）：回歸測試、兩個環境各產生一次（產生時就跑檢查）、站台設定能被 Caddy 解析，
-    # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）。
+    # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）；最後是 Helm 套件的靜態檢查。
     if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15 # Helm 從原始碼建（tools/k8s），冷快取時多幾分鐘
     permissions:
       contents: read
     steps:
@@ -159,6 +167,11 @@ jobs:
           done
       - name: 站台設定的行為（每款在 /<遊戲>/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
         run: deploy/bundle/site.test.sh
+      # Helm 套件（EKS 平行驗證，deploy/helm）：資源上限與關機期限要和上面的部署包單元一致，改了單元沒改套件就在這裡紅。
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: tools/k8s/go.sum }
+      - name: Helm 套件的靜態檢查（每款的 Deployment 與 Service、探針、停止寬限、和部署包單元一致、擋錯的值、helm lint）
+        run: deploy/helm/test.sh
 
   build-next:
     # 在 arm64 機器上原生建 linux/arm64 映像（共用主機是 arm64），存成這個 run 的產物交給 push-next。

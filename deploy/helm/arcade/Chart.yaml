@@ -1,0 +1,9 @@
+# realtime-arcade 各款遊戲的伺服器，給 EKS 平行驗證用（docs/eks-validation.md；說明在 deploy/helm/README.md）。
+# 主要的部署仍是共用主機上的部署包（deploy/bundle）；兩邊的資源上限與關機期限由 deploy/helm/test.sh 對齊。
+apiVersion: v2
+name: arcade
+description: realtime-arcade 各款遊戲的伺服器：每款一個 Deployment 與 Service（純積分網頁小遊戲）
+type: application
+version: 0.1.0
+# 用到的欄位都是穩定版；下限取 EKS 延伸支援裡最舊的版本（docs/references.md「EKS」）
+kubeVersion: ">=1.32.0-0"

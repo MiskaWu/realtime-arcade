@@ -1,0 +1,125 @@
+{{- /*
+每款一個 Deployment。容器設定比照部署包的單元（deploy/bundle 的兩份範本）：同一份映像、同一組 MR_* 變數、
+同樣的資源上限與關機期限、唯讀、非 root、拿掉全部權能。差別只在叢集這邊沒有 edge-caddy 與資料庫：
+搶記憶體用記憶體儲存（不給 MR_DATABASE_URL），MR_TRUSTED_PROXIES 預設不設。
+*/ -}}
+{{- range $id := .Values.games }}
+{{- $ctx := dict "root" $ "id" $id }}
+{{- $s := include "arcade.settings" $ctx | fromJson }}
+{{- $needed := add (int $s.preStopSleepSeconds) (int $s.shutdownTimeoutSeconds) }}
+{{- if le (int $s.terminationGracePeriodSeconds) $needed }}
+{{- fail (printf "%s：terminationGracePeriodSeconds（%d）必須大於 preStopSleepSeconds 加 shutdownTimeoutSeconds（%d），否則排空到一半就被強制停掉" $id (int $s.terminationGracePeriodSeconds) $needed) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arcade.name" $ctx }}
+  labels:
+    {{- include "arcade.labels" $ctx | nindent 4 }}
+spec:
+  replicas: {{ int $s.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "arcade.selectorLabels" $ctx | nindent 6 }}
+  # 先起新的、就緒了才停舊的（主機上 a/b 兩個位子的做法）。舊 Pod 收到 SIGTERM 後 /readyz 先回 503、
+  # 公開埠保持開著讓斷線的玩家重連，局打完才結束（docs/backend.md §8）。
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        {{- include "arcade.labels" $ctx | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # 必須大於 preStop 的等待加關機總期限（上面的 fail 擋）；到期還沒結束才送 SIGKILL
+      terminationGracePeriodSeconds: {{ int $s.terminationGracePeriodSeconds }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: {{ include "arcade.image" $ | quote }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["/app/{{ $id }}/server"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: MR_ADDR
+              value: "0.0.0.0:8080"
+            # /metrics 與 /debug/pprof 只在容器內
+            - name: MR_ADMIN_ADDR
+              value: "127.0.0.1:9090"
+            - name: MR_WEB_DIR
+              value: "/app/{{ $id }}/web"
+            - name: MR_SHUTDOWN_TIMEOUT_MS
+              value: {{ mul (int $s.shutdownTimeoutSeconds) 1000 | quote }}
+            {{- with $s.goMemLimit }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $s.trustedProxies }}
+            - name: MR_TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
+            - name: MR_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.jwtSecret.name }}
+                  key: {{ $.Values.jwtSecret.key }}
+          # Pod 開始終止和轉送規則拿掉它是同時發生的：先照常服務幾秒，等規則更新了才送 SIGTERM。
+          # 映像沒有 shell，用 Kubernetes 內建的 sleep 動作，不能寫 exec sleep。
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ int $s.preStopSleepSeconds }}
+          # 啟動：最多等 60 秒（單元的 TimeoutStartSec）
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          # 就緒看 /readyz：排空時回 503，新的請求不再送進來（單元的健康檢查：每 5 秒、等 4 秒、連 3 次）
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 4
+            failureThreshold: 3
+          # 存活看 /healthz：排空中的 Pod 仍是活的，不能因為 /readyz 的 503 被殺掉
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 4
+            failureThreshold: 3
+          resources:
+            {{- toYaml $s.resources | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # 根檔案系統唯讀；/tmp 給一小塊可寫的空間（主機上 podman 的 ReadOnly 也會掛 tmpfs 在 /tmp）
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+{{- end }}
