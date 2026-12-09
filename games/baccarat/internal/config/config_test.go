@@ -5,19 +5,21 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 // MR_GM_TOKEN 沒給時 GM 端點不存在（protocol.md §8）；給了要至少 32 位元組；日誌裡只看得到有沒有給，看不到值。
-// GM 埠要 MR_GM_ADDR、MR_GM_TOKEN、MR_GM_PEER_NET 三個都有才開，缺一個就不開、也不報錯；
-// 網段格式不對或不是整段私有時也不開、不報錯，GMSkipReason 給出要寫進警告的原因（protocol.md §8）。
+// GM 埠要 MR_GM_PORT、MR_GM_TOKEN、MR_GM_PEER_NET 三個都有才開，缺一個就不開、也不報錯；
+// 網段或埠號不合格時也不開、不報錯，GMSkipReason 給出要寫進警告的原因（protocol.md §8）。
+// 位址不從設定來（不查名稱），所以沒有 MR_GM_ADDR。
 func TestGMPort(t *testing.T) {
 	const long = "gm-token-for-config-test-0123456789"
 	const peer = "10.89.7.0/24"
 	tests := []struct {
 		name   string
-		addr   string
+		port   string
 		tok    string
 		peer   string
 		wantOn bool
@@ -25,30 +27,28 @@ func TestGMPort(t *testing.T) {
 		err    error
 	}{
 		{"三個都沒給", "", "", "", false, "", nil},
-		{"只給權杖", "", long, "", false, "MR_GM_ADDR", nil},
-		{"只給位址", "10.0.0.5:9091", "", "", false, "MR_GM_TOKEN", nil},
-		{"只給網段", "", "", peer, false, "MR_GM_ADDR", nil},
-		{"沒給網段", "10.0.0.5:9091", long, "", false, "MR_GM_PEER_NET", nil},
-		{"三個都給", "10.0.0.5:9091", long, peer, true, "", nil},
-		{"主機名稱照收", "gm-baccarat-a:9091", long, peer, true, "", nil},
-		{"本機", "127.0.0.1:9091", long, peer, true, "", nil},
-		{"網段帶主機位元照收", "gm-baccarat-a:9091", long, "10.89.7.5/24", true, "", nil},
-		{"IPv6 私有網段", "gm-baccarat-a:9091", long, "fd00:89:7::/64", true, "", nil},
-		{"網段格式不對", "gm-baccarat-a:9091", long, "10.89.7.0", false, "MR_GM_PEER_NET", nil},
-		{"網段是公網", "gm-baccarat-a:9091", long, "8.8.8.0/24", false, "MR_GM_PEER_NET", nil},
-		{"網段只有開頭是私有", "gm-baccarat-a:9091", long, "192.168.0.0/15", false, "MR_GM_PEER_NET", nil},
-		{"網段是全部位址", "gm-baccarat-a:9091", long, "0.0.0.0/0", false, "MR_GM_PEER_NET", nil},
-		{"權杖太短", "10.0.0.5:9091", long[:31], peer, false, "", ErrInvalid},
-		{"權杖太短、沒給位址也擋", "", long[:31], "", false, "", ErrInvalid},
-		{"綁全部介面", "0.0.0.0:9091", long, peer, false, "", ErrInvalid},
-		{"省略主機", ":9091", long, peer, false, "", ErrInvalid},
-		{"公網位址", "8.8.8.8:9091", long, peer, false, "", ErrInvalid},
-		{"沒有埠", "10.0.0.5", long, peer, false, "", ErrInvalid},
+		{"只給權杖", "", long, "", false, "MR_GM_PORT", nil},
+		{"只給埠號", "9091", "", "", false, "MR_GM_TOKEN", nil},
+		{"只給網段", "", "", peer, false, "MR_GM_PORT", nil},
+		{"沒給網段", "9091", long, "", false, "MR_GM_PEER_NET", nil},
+		{"三個都給", "9091", long, peer, true, "", nil},
+		{"網段帶主機位元照收", "9091", long, "10.89.7.5/24", true, "", nil},
+		{"IPv6 私有網段", "9091", long, "fd00:89:7::/64", true, "", nil},
+		{"網段格式不對", "9091", long, "10.89.7.0", false, "MR_GM_PEER_NET", nil},
+		{"網段是公網", "9091", long, "8.8.8.0/24", false, "MR_GM_PEER_NET", nil},
+		{"網段只有開頭是私有", "9091", long, "192.168.0.0/15", false, "MR_GM_PEER_NET", nil},
+		{"網段是全部位址", "9091", long, "0.0.0.0/0", false, "MR_GM_PEER_NET", nil},
+		{"埠號帶主機", "10.89.7.5:9091", long, peer, false, "MR_GM_PORT", nil},
+		{"埠號是 0", "0", long, peer, false, "MR_GM_PORT", nil},
+		{"埠號超過 65535", "65536", long, peer, false, "MR_GM_PORT", nil},
+		{"埠號是負的", "-1", long, peer, false, "MR_GM_PORT", nil},
+		{"權杖太短", "9091", long[:31], peer, false, "", ErrInvalid},
+		{"權杖太短、沒給埠號也擋", "", long[:31], "", false, "", ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := map[string]string{"MR_TEST_MODE": "1"}
-			for k, v := range map[string]string{"MR_GM_ADDR": tt.addr, "MR_GM_TOKEN": tt.tok, "MR_GM_PEER_NET": tt.peer} {
+			for k, v := range map[string]string{"MR_GM_PORT": tt.port, "MR_GM_TOKEN": tt.tok, "MR_GM_PEER_NET": tt.peer} {
 				if v != "" {
 					env[k] = v
 				}
@@ -63,8 +63,8 @@ func TestGMPort(t *testing.T) {
 			if c.GMEnabled() != tt.wantOn {
 				t.Errorf("GMEnabled() = %v，要 %v", c.GMEnabled(), tt.wantOn)
 			}
-			if tt.wantOn && (c.GMAddr != tt.addr || !slices.Equal(c.GMToken, []byte(tt.tok)) || c.GMPeerNet != netip.MustParsePrefix(tt.peer).Masked()) {
-				t.Errorf("GMAddr = %q、GMToken = %q、GMPeerNet = %v，要 %q、%q、%q", c.GMAddr, c.GMToken, c.GMPeerNet, tt.addr, tt.tok, tt.peer)
+			if tt.wantOn && (strconv.Itoa(c.GMPort) != tt.port || !slices.Equal(c.GMToken, []byte(tt.tok)) || c.GMPeerNet != netip.MustParsePrefix(tt.peer).Masked()) {
+				t.Errorf("GMPort = %d、GMToken = %q、GMPeerNet = %v，要 %s、%q、%q", c.GMPort, c.GMToken, c.GMPeerNet, tt.port, tt.tok, tt.peer)
 			}
 			if r := c.GMSkipReason(); (tt.reason == "") != (r == "") || !strings.Contains(r, tt.reason) {
 				t.Errorf("GMSkipReason() = %q，要含 %q", r, tt.reason)

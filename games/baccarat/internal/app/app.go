@@ -123,7 +123,7 @@ func (a *App) Start(ctx context.Context) {
 	go func() { a.tableErr <- a.table.Run(tctx) }()
 }
 
-// Listeners 是 Serve 要服務的埠。GM 是 nil 就沒有 GM 埠（MR_GM_ADDR 與 MR_GM_TOKEN 缺一個時）。
+// Listeners 是 Serve 要服務的埠。GM 是 nil 就沒有 GM 埠（ListenGM 沒開時，protocol.md §8）。
 type Listeners struct {
 	Public, Admin, GM net.Listener
 }

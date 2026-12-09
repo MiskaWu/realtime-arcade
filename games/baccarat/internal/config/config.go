@@ -23,12 +23,13 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
-	GMAddr          string       // GM 埠（protocol.md §8）；可以是主機名稱，IP 只能是本機或私有網段
+	GMPort          int          // GM 埠的埠號（protocol.md §8）；位址取本機網卡上落在 GMPeerNet 的那一個；沒給或不合格時是 0
 	GMToken         []byte       // GM 端點的權杖（至少 32 位元組）
-	GMPeerNet       netip.Prefix // GM 私有網路的網段：只綁解析結果裡落在這裡的本機位址；格式不對或不是整段私有時是零值
+	GMPeerNet       netip.Prefix // GM 私有網路的網段；沒給、格式不對或不是整段私有時是零值
 
-	gmPeerGiven   bool   // MR_GM_PEER_NET 有給（含格式不對的）
-	gmPeerProblem string // MR_GM_PEER_NET 有給但不能用的原因
+	gmPortGiven bool   // MR_GM_PORT 有給（含不合格的）
+	gmPeerGiven bool   // MR_GM_PEER_NET 有給（含不合格的）
+	gmProblem   string // 有給卻不能用的原因（埠號或網段）
 }
 
 // 讀設定時的錯誤。
@@ -70,11 +71,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := checkPrivateAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
 	}
-	if c.GMAddr = get("MR_GM_ADDR", ""); c.GMAddr != "" {
-		if err := checkPrivateAddr(c.GMAddr); err != nil {
-			return c, fmt.Errorf("MR_GM_ADDR %q 只能綁本機或私有網段: %w", c.GMAddr, err)
-		}
-	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
 		// 預設密鑰寫在公開的原始碼裡：綁到對外介面時，任何人都能簽 token。
@@ -90,38 +86,52 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
-	// GM 埠要 MR_GM_ADDR、這把密鑰與 MR_GM_PEER_NET 都有才開，缺一個就不開、不報錯；正式環境三個都不給（protocol.md §8）。
+	// GM 埠要 MR_GM_PORT、這把密鑰與 MR_GM_PEER_NET 都有才開，缺一個就不開、不報錯；正式環境三個都不給（protocol.md §8）。
 	if gm := get("MR_GM_TOKEN", ""); gm != "" {
 		if len(gm) < 32 {
 			return c, fmt.Errorf("MR_GM_TOKEN 至少 32 位元組: %w", ErrInvalid)
 		}
 		c.GMToken = []byte(gm)
 	}
-	// 網段不能用時只是不開 GM 埠（寫警告），不讓伺服器起不來：GM 埠的問題不該擋住遊戲。
+	// 埠號與網段不能用時只是不開 GM 埠（寫警告），不讓伺服器起不來：GM 埠的問題不該擋住遊戲。
+	var problems []string
+	if raw := get("MR_GM_PORT", ""); raw != "" {
+		c.gmPortGiven = true
+		if p, err := strconv.Atoi(raw); err == nil && p >= 1 && p <= 65535 {
+			c.GMPort = p
+		} else {
+			problems = append(problems, fmt.Sprintf("MR_GM_PORT %q 不是 1–65535 的埠號（只給埠，位址取本機網卡）", raw))
+		}
+	}
 	if raw := get("MR_GM_PEER_NET", ""); raw != "" {
 		c.gmPeerGiven = true
-		c.GMPeerNet, c.gmPeerProblem = parsePeerNet(raw)
+		var p string
+		if c.GMPeerNet, p = parsePeerNet(raw); p != "" {
+			problems = append(problems, p)
+		}
 	}
+	c.gmProblem = strings.Join(problems, "；")
 	return c, nil
 }
 
-// GMEnabled 回報要不要開 GM 埠：MR_GM_ADDR、MR_GM_TOKEN、MR_GM_PEER_NET 都有、網段可用才開。
-func (c Config) GMEnabled() bool { return c.GMAddr != "" && c.GMToken != nil && c.GMPeerNet.IsValid() }
+// GMEnabled 回報要不要開 GM 埠：MR_GM_PORT、MR_GM_TOKEN、MR_GM_PEER_NET 都有、而且都合格才開。
+func (c Config) GMEnabled() bool { return c.GMPort != 0 && c.GMToken != nil && c.GMPeerNet.IsValid() }
 
-// GMSkipReason 是 GM 埠不開、而且該寫警告的原因：三個變數只給了一部分，或網段不能用。
+// GMSkipReason 是 GM 埠不開、而且該寫警告的原因：三個變數只給了一部分，或埠號、網段不合格。
 // GM 埠會開、或三個都沒給（正式環境）時是空字串。
 func (c Config) GMSkipReason() string {
-	if c.GMEnabled() || (c.GMAddr == "" && c.GMToken == nil && !c.gmPeerGiven) {
+	given := c.gmPortGiven || c.GMPort != 0
+	if c.GMEnabled() || (!given && c.GMToken == nil && !c.gmPeerGiven && !c.GMPeerNet.IsValid()) {
 		return ""
 	}
-	if c.gmPeerProblem != "" {
-		return c.gmPeerProblem
+	if c.gmProblem != "" {
+		return c.gmProblem
 	}
 	var missing []string
 	for _, m := range []struct {
 		name string
 		ok   bool
-	}{{"MR_GM_ADDR", c.GMAddr != ""}, {"MR_GM_TOKEN", c.GMToken != nil}, {"MR_GM_PEER_NET", c.gmPeerGiven}} {
+	}{{"MR_GM_PORT", given}, {"MR_GM_TOKEN", c.GMToken != nil}, {"MR_GM_PEER_NET", c.gmPeerGiven || c.GMPeerNet.IsValid()}} {
 		if !m.ok {
 			missing = append(missing, m.name)
 		}
@@ -167,7 +177,7 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkPrivateAddr：管理埠與 GM 埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
+// checkPrivateAddr：管理埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
 // 主機名在啟動時無法判斷位址範圍（例如部署平台的內網名稱），照用。
 func checkPrivateAddr(addr string) error {
 	h, _, err := net.SplitHostPort(addr)
@@ -226,6 +236,6 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "gm_addr", c.GMAddr, "gm_peer_net", peer, "gm_endpoints", c.GMEnabled(),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "gm_port", c.GMPort, "gm_peer_net", peer, "gm_endpoints", c.GMEnabled(),
 	}
 }
