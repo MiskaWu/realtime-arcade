@@ -1,0 +1,70 @@
+package gm
+
+import (
+	"errors"
+	"fmt"
+)
+
+// 呼叫端的錯：沒有寫稽核紀錄，指令編號也沒有用掉，改好之後可以用同一個編號再送。
+var (
+	ErrInvalid     = errors.New("指令的內容不合規定")
+	ErrKeyConflict = errors.New("同一個指令編號已經有內容不同的指令")
+)
+
+// 指令被拒：寫進稽核紀錄、用掉了指令編號；同一個編號再送回同一個錯。對映的代碼見 codes。
+var (
+	ErrForbidden       = errors.New("這個帳號的角色不能做這個動作")
+	ErrWritesDisabled  = errors.New("這個環境關閉了寫入") // 重送懸著的意圖時也回它，但不寫紀錄：意圖留到寫入打開再完成
+	ErrSelfApproval    = errors.New("不能決定自己提出的申請")
+	ErrInsufficient    = errors.New("玩家的積分不夠扣")
+	ErrNoRequest       = errors.New("沒有這筆申請")
+	ErrNotPending      = errors.New("這筆申請已經決定過了")
+	ErrExpired         = errors.New("這筆申請已經過了有效期限")
+	ErrBalanceLimit    = errors.New("調整之後的餘額會超過帳本的上限")
+	ErrGameUnavailable = errors.New("這款遊戲已經不在設定裡")
+)
+
+// 儲存端的錯。
+var (
+	ErrDuplicateCommand = errors.New("這個指令編號已經有稽核紀錄")
+	ErrCorrupt          = errors.New("稽核紀錄壞了")
+)
+
+// Code 是被拒的原因寫進稽核紀錄時的代碼。
+type Code string
+
+// codes 是代碼與錯誤的對照：寫紀錄時由錯誤查代碼，重送時由代碼查回同一個錯誤。
+var codes = [...]struct {
+	code Code
+	err  error
+}{
+	{"forbidden", ErrForbidden},
+	{"writes_disabled", ErrWritesDisabled},
+	{"self_approval", ErrSelfApproval},
+	{"insufficient", ErrInsufficient},
+	{"no_request", ErrNoRequest},
+	{"not_pending", ErrNotPending},
+	{"expired", ErrExpired},
+	{"balance_limit", ErrBalanceLimit},
+	{"game_unavailable", ErrGameUnavailable},
+}
+
+// codeOf 是錯誤的代碼；不在對照表上的錯誤沒有代碼。
+func codeOf(err error) (Code, bool) {
+	for _, c := range codes {
+		if errors.Is(err, c.err) {
+			return c.code, true
+		}
+	}
+	return "", false
+}
+
+// errOf 是代碼對映的錯誤；不認得的代碼代表紀錄壞了。
+func errOf(c Code) error {
+	for _, e := range codes {
+		if e.code == c {
+			return e.err
+		}
+	}
+	return fmt.Errorf("不認得的代碼 %q：%w", c, ErrCorrupt)
+}
