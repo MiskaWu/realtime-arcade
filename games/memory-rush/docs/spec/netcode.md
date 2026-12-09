@@ -106,7 +106,7 @@ D = clamp( ceil((rtt / 2 + jitterP95) / 50) + 1, 2, 6 )       // 單位 tick；�
 | 情況 | 處理 |
 |---|---|
 | 收到 `FireRejected{client_seq}` | 移除該預測子彈（播熄火特效）、`displayChips` 加回押注；依原因修正本地冷卻或籌碼認知 |
-| 1 秒內沒有 ack 也沒有 reject | 視同被拒並回滾；連線標記為可疑，若連續發生則主動重連（已經在重連時不再觸發） |
+| 1 秒內沒有 ack 也沒有 reject | 視同被拒並回滾；連線標記為可疑，若連續發生則主動重連（已經在重連、或重連的快照還沒到時不觸發） |
 | 重連後 | 以快照的 `last_client_seq` 判斷哪些已處理：已處理的看快照裡有沒有對應子彈；未處理的全部回滾。下一個 `client_seq` 取 `max(本地下一號, last_client_seq + 1)`：快照的值只用來往上調，不得把本地序號倒回去（還在路上的開火可能尚未計入快照，重用序號會被判為過期，lessons L-003） |
 
 不預測的東西：命中、擊殺、派彩、庫存、行情。這些只在事件到達且 `renderTick` 越過後才顯示。
@@ -204,7 +204,7 @@ u32  next_target_id, u32 next_bullet_id
 | `predictions()` | 最近 32 發的預測結果 `{clientSeq, bet, status, bulletId, reason}`，`status` 為 `pending`／`bound`／`rejected`／`timeout`／`dropped` |
 | `fireUnchecked(angle, bet)` | 跳過本地預檢直接送出（只給測試觸發伺服器拒絕用） |
 | `reconnectCount()`、`connStatus()`、`dropConnection()` | 重連次數、連線狀態；主動斷線並走重連流程 |
-| `aimRange()` | 自己座位的合法角度範圍 `[lo, hi]` |
+| `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |
 

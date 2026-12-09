@@ -79,6 +79,8 @@ export class Connection {
   private lastFrameAt = 0;
   private lastErrorCode = 0;
   private stopped = false;
+  /** 這條連線的快照到了：上一條連線還沒有結果的開火已經照它收掉（netcode §6「重連後」）。 */
+  private synced = false;
 
   constructor(private readonly o: ConnectionOptions) {}
 
@@ -124,11 +126,15 @@ export class Connection {
   }
 
   /**
-   * 連線可疑（例如連續 ack 逾時）：主動斷線並重連。只對接上的連線有意義：已經在重連時不理，
-   * 否則斷線前送出的開火陸續逾時，會跳過退避把同一局的重連額度用完。
+   * 連線可疑（例如連續 ack 逾時）：主動斷線並重連。這條連線接上、快照也到了才算數：在那之前逾時的
+   * 多半是上一條連線送出的開火，還沒照快照對過帳，理了會跳過退避把同一局的重連額度用完（lessons L-702）。
    */
   reconnectNow(reason: string): void {
-    if (this.stopped || this.status !== 'open') return;
+    if (this.status === 'open' && this.synced) this.restart(reason);
+  }
+
+  private restart(reason: string): void {
+    if (this.stopped) return;
     const ws = this.ws;
     this.ws = null;
     if (ws !== null) {
@@ -140,6 +146,7 @@ export class Connection {
 
   private open(): void {
     if (this.stopped) return;
+    this.synced = false;
     this.setStatus(this.reconnects === 0 ? 'connecting' : 'reconnecting', '連線中');
     let ws: SocketLike;
     try {
@@ -176,6 +183,7 @@ export class Connection {
     if (msg === null) return;
     if (msg.type === 'frame') this.lastFrameAt = now;
     if (msg.type === 'welcome') this.backoffIndex = 0;
+    if (msg.type === 'snapshot') this.synced = true;
     if (msg.type === 'error') this.lastErrorCode = msg.error.code;
     this.o.onMessage(msg, now);
   }
@@ -230,7 +238,7 @@ export class Connection {
       this.watchdogTimer = 0;
       if (this.ws === null) return;
       if (this.watchdogOn && this.o.sched.now() - this.lastFrameAt > FRAME_TIMEOUT_MS) {
-        this.reconnectNow('1 秒沒有收到 Frame');
+        this.restart('1 秒沒有收到 Frame');
         return;
       }
       this.armWatchdog();

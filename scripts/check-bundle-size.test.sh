@@ -9,7 +9,19 @@ tmp=$(mktemp -d) || exit 1
 trap 'rm -r "$tmp"' EXIT
 # 和 Makefile 的 web-build-check 一樣，用前端套件宣告的 Node 版本執行。
 read -ra pnpm <<<"${PNPM:-corepack pnpm}"
-run() { "${pnpm[@]}" -C "$root/games/memory-rush/web" exec node "$root/scripts/check-bundle-size.mjs" "$@"; }
+# 先進到前端目錄，不用 pnpm 的 -C：corepack 從目前目錄往上找 packageManager 決定 pnpm 版本，找不到就用最新版（lessons L-705）。
+run() { (cd "$root/games/memory-rush/web" && "${pnpm[@]}" exec node "$root/scripts/check-bundle-size.mjs" "$@"); }
+
+# 假的 pnpm 照 corepack 的方式往上找：從 repo 外面呼叫 run，也要找到 repo 的 package.json。
+cat >"$tmp/fake-pnpm" <<'SH'
+#!/usr/bin/env bash
+d=$PWD
+until grep -qs '"packageManager"' "$d/package.json"; do [[ -n $d ]] || exit 1; d=${d%/*}; done
+echo "$d/package.json"
+SH
+chmod +x "$tmp/fake-pnpm" || exit 1
+found=$(cd "$tmp" && pnpm=("$tmp/fake-pnpm") && run) || fail "從 repo 外面呼叫時，往上找不到鎖 pnpm 版本的 package.json"
+[[ $found -ef $root/package.json ]] || fail "pnpm 的版本要照 repo 的 package.json，實際找到 $found"
 
 for d in rel abs; do
   mkdir -p "$tmp/$d/assets"

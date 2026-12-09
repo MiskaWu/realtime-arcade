@@ -132,3 +132,56 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
   const end = await sample(page);
   expect(end.desync).toBe(0);
 });
+
+test('放開的事件少了一個也會停火', async ({ page }) => {
+  await joinGame(page, 'e2e-chord');
+  await waitPhase(page, Phase.Playing);
+  const vp = page.viewportSize();
+  if (vp === null) throw new Error('no viewport');
+  await page.mouse.move(vp.width / 2, vp.height / 3);
+  /** 開始按之後確定在連射。 */
+  const firing = async (): Promise<void> => {
+    const before = await maxSeq(page);
+    await expect.poll(() => maxSeq(page)).toBeGreaterThanOrEqual(before + 2);
+  };
+  const expectStopped = async (why: string): Promise<void> => {
+    await page.waitForTimeout(AFTER_COOLDOWN_MS);
+    const n = await maxSeq(page);
+    await page.waitForTimeout(1_000);
+    expect(await maxSeq(page), why).toBe(n);
+  };
+
+  // 滑鼠同時按兩顆鍵：瀏覽器只在第一顆按下、最後一顆放開時送 pointerdown／pointerup，中間的變化是 pointermove
+  await test.step('左鍵按著時按右鍵，先放左鍵', async () => {
+    await page.mouse.down();
+    await firing();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up();
+    await expectStopped('左鍵放開了（右鍵還按著）還在開火');
+    await page.mouse.up({ button: 'right' });
+    await expectStopped('兩顆鍵都放開了還在開火');
+  });
+  await test.step('左鍵按著時點一下右鍵：照樣連射，放開左鍵才停', async () => {
+    await page.mouse.down();
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.up({ button: 'right' });
+    await firing();
+    await page.mouse.up();
+    await expectStopped('放開左鍵之後還在開火');
+  });
+  // macOS 按著 Option 時，空白鍵的 key 是不換行空白（U+00A0）；實體鍵的 code 不變。
+  // Playwright 用自己的鍵盤配置，按 Alt 不會換字元，所以照瀏覽器實際送的內容發
+  await test.step('按著空白鍵時按 Option，再放開空白鍵', async () => {
+    await page.keyboard.down(' ');
+    await firing();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key: '\u00a0',
+      code: 'Space',
+      windowsVirtualKeyCode: 32,
+      modifiers: 1,
+    });
+    await expectStopped('空白鍵放開了還在開火');
+  });
+});

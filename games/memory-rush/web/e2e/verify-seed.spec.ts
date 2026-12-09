@@ -6,25 +6,11 @@ import { Phase, autoFire, joinGame, waitPhase, waitResult } from './helpers';
 test('結算後驗牌：六項全部打勾', async ({ page }) => {
   await joinGame(page, 'e2e-verify');
   await waitPhase(page, Phase.Playing);
+  const result = page.getByTestId('result');
+  // 開局就按下空白鍵、一路按著撐到結算：按下時面板一定還沒出現，不用趕在結算前的一小段時間內按（lessons L-040）
+  await page.keyboard.down(' ');
   await autoFire(page, 300, 2);
   await waitResult(page);
-  const result = page.getByTestId('result');
-
-  // 收到結算到面板出現之間（renderTick 走到 1800 再加 0.5 秒）按下空白鍵、一路按著。
-  // 按下那一刻面板必須還沒出現，否則測的是「對著按鈕按空白鍵」，不是這個情境。
-  await page.evaluate(() => {
-    window.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key !== ' ' || e.repeat) return;
-        const hidden = document.querySelector('[data-testid="result"]')?.hasAttribute('hidden');
-        document.body.dataset['spaceDownResultHidden'] = String(hidden);
-      },
-      { capture: true, once: true },
-    );
-  });
-  await page.keyboard.down(' ');
-  await expect(page.locator('body')).toHaveAttribute('data-space-down-result-hidden', 'true');
   await expect(result).toBeVisible({ timeout: 15_000 });
   // 防誤觸（state/result-guard.ts）：還按著就不開放，按多久都一樣；等的時間比「至少 1 秒」長就好
   const again = page.getByTestId('again');
@@ -36,7 +22,15 @@ test('結算後驗牌：六項全部打勾', async ({ page }) => {
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
   await page.mouse.down();
   await page.keyboard.down(' ');
-  await page.keyboard.up(' ');
+  // 放開時按著 Option：macOS 送的 key 是不換行空白，認不出來的話會以為還按著，按鈕就永遠不開放
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: '\u00a0',
+    code: 'Space',
+    windowsVirtualKeyCode: 32,
+    modifiers: 1,
+  });
   await page.waitForTimeout(1_500);
   await expect(again).toBeDisabled();
   await page.mouse.up();

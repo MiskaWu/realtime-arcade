@@ -70,7 +70,7 @@ export interface ViewHandlers {
   /** 移動；hover = 滑鼠（沒有按著也能瞄準）。 */
   onPointerMove(id: number, hover: boolean, angle: number): void;
   onPointerUp(id: number, angle: number): void;
-  /** 被系統取消（來電、系統手勢）：不會再有放開。 */
+  /** 沒有按著了，但不會有放開事件：被系統取消（來電、系統手勢），或滑鼠兩顆鍵交錯放開。 */
   onPointerCancel(id: number): void;
 }
 
@@ -238,6 +238,11 @@ export class GameView {
     // PixiJS 的 EventSystem 沒有向瀏覽器註冊 pointercancel（8.23.0），掛在 stage 上不會被叫到，所以直接聽 canvas
     app.canvas.addEventListener('pointercancel', (e) => {
       this.handlers.onPointerCancel(e.pointerId);
+    });
+    // 滑鼠同時按兩顆鍵時，先放開的那顆不送 pointerup，只送 buttons 變了的 pointermove；在視窗外放開也可能收不到。
+    // 所以放開不只看 pointerup：按著的指標動了，而主要按鍵已經不在 buttons 裡，就是放開了。
+    window.addEventListener('pointermove', (e) => {
+      if ((e.buttons & 1) === 0) this.handlers.onPointerCancel(e.pointerId);
     });
     // 場地上沒有右鍵選單：macOS 的 Ctrl 加左鍵會跳出選單，放開的事件就收不到
     app.canvas.addEventListener('contextmenu', (e) => {

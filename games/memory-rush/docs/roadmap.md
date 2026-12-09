@@ -42,7 +42,7 @@
 | 斷線重連、快照恢復 | L3 重連情境、L4 `reconnect` |
 | 惡意輸入情境 | L3 惡意 bot 全數被拒 |
 | 結算畫面、一級驗牌（TS 重算） | L4 `verify-seed` |
-| 按住連射、冷卻中補開一發、結算動作列靠右（2026-12-09 擁有者試玩後，[驗收條件](../../../docs/acceptance/m-hold-to-fire.md)） | Vitest `trigger.test.ts`；L4 `hold-fire`、`verify-seed` |
+| 按住連射、冷卻中補開一發、結算動作列靠右（2026-12-09 擁有者試玩後，[驗收條件](../../../docs/acceptance/m-hold-to-fire.md)、[後續修正](../../../docs/acceptance/m-hold-to-fire-fixes.md)） | Vitest `trigger.test.ts`；L4 `hold-fire`、`verify-seed` |
 | test hook、Playwright 四頁同房 | `make verify-l4` |
 
 ## D5　資料庫、觀測、壓測
