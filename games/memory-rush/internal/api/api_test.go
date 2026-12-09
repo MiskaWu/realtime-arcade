@@ -23,12 +23,23 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 var testKey = []byte("0123456789abcdef0123456789abcdef")
+
+// testSigner 用和正式組裝相同的簽發者（app.tokenIssuer）。
+func testSigner(t *testing.T) *session.Signer {
+	t.Helper()
+	s, err := session.New("memoryrush", testKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
 
 type fakeMatcher struct {
 	ticket match.Ticket
@@ -62,7 +73,7 @@ type fixture struct {
 	h       http.Handler
 	matcher *fakeMatcher
 	store   *countingStore
-	signer  *token.Signer
+	signer  *session.Signer
 }
 
 func newFixture(t *testing.T, webDir string) *fixture {
@@ -70,7 +81,7 @@ func newFixture(t *testing.T, webDir string) *fixture {
 	f := &fixture{
 		matcher: &fakeMatcher{ticket: match.Ticket{RoomID: "room-1", MatchID: "match-1", Seat: 2}},
 		store:   &countingStore{Memory: store.NewMemory()},
-		signer:  token.New(testKey),
+		signer:  testSigner(t),
 	}
 	var web fs.FS
 	if webDir != "" {
@@ -148,11 +159,12 @@ func TestGuestLoginIssuesAccessToken(t *testing.T) {
 	if resp.GetDisplayName() != "Alice" {
 		t.Errorf("名稱應去掉控制與格式字元及前後空白，實際 %q", resp.GetDisplayName())
 	}
-	c, err := f.signer.Verify(resp.GetAccessToken(), token.KindAccess, time.Now())
+	var c session.Claims
+	err := f.signer.Verify(resp.GetAccessToken(), session.KindAccess, time.Now(), &c)
 	if err != nil || c.Sub != resp.GetPlayerId() || c.Name != "Alice" {
 		t.Fatalf("access token 不符：%v %+v", err, c)
 	}
-	if _, err := f.signer.Verify(resp.GetAccessToken(), token.KindRoom, time.Now()); err == nil {
+	if err := f.signer.Verify(resp.GetAccessToken(), room.TokenKind, time.Now(), &room.TokenClaims{}); err == nil {
 		t.Error("access token 不應能當 room token 用")
 	}
 }
@@ -216,7 +228,7 @@ func TestJoinMatch(t *testing.T) {
 		wantError(t, f.do(t, "POST", "/v1/match/join", ok, nil), http.StatusUnauthorized, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)
 	})
 	t.Run("room token 不能當 access token", func(t *testing.T) {
-		rt, err := f.signer.Sign(token.Claims{Kind: token.KindRoom, Sub: "x"}, time.Now(), time.Minute)
+		rt, err := f.signer.Sign(&room.TokenClaims{Claims: session.Claims{Kind: room.TokenKind, Sub: "x"}}, time.Now(), time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +247,8 @@ func TestJoinMatch(t *testing.T) {
 		if resp.GetRoomId() != "room-1" || resp.GetSeat() != 2 || resp.GetWsUrl() != "v1/ws" {
 			t.Fatalf("回應不符：%v", &resp)
 		}
-		c, err := f.signer.Verify(resp.GetRoomToken(), token.KindRoom, time.Now())
+		var c room.TokenClaims
+		err := f.signer.Verify(resp.GetRoomToken(), room.TokenKind, time.Now(), &c)
 		if err != nil || c.Sub != access.GetPlayerId() || c.Room != "room-1" || c.Match != "match-1" || c.Seat != 2 {
 			t.Fatalf("room token 不符：%v %+v", err, c)
 		}

@@ -15,8 +15,8 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // 連線參數（protocol.md §3、§5，netcode §13）。
@@ -144,7 +144,7 @@ type Hub struct {
 	mu      sync.Mutex
 	rooms   map[string]*Room
 	wg      sync.WaitGroup
-	signer  *token.Signer
+	signer  *session.Signer
 	clock   clock.Clock
 	metrics *Metrics
 	logger  *slog.Logger
@@ -152,7 +152,7 @@ type Hub struct {
 }
 
 // NewHub 建立登錄表。
-func NewHub(signer *token.Signer, clk clock.Clock, m *Metrics, logger *slog.Logger, origins []string) *Hub {
+func NewHub(signer *session.Signer, clk clock.Clock, m *Metrics, logger *slog.Logger, origins []string) *Hub {
 	return &Hub{rooms: map[string]*Room{}, signer: signer, clock: clk, metrics: m, logger: logger, origins: origins}
 }
 
@@ -231,8 +231,8 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 		h.reject(ctx, ws, pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, 4004)
 		return
 	}
-	claims, err := h.signer.Verify(hello.GetRoomToken(), token.KindRoom, h.clock.Now())
-	if err != nil {
+	var claims TokenClaims
+	if err := h.signer.Verify(hello.GetRoomToken(), TokenKind, h.clock.Now(), &claims); err != nil {
 		h.reject(ctx, ws, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED, 4001)
 		return
 	}

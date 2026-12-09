@@ -15,8 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -25,9 +23,10 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // 參數。
@@ -36,7 +35,6 @@ const (
 	LeaderboardTTL    = 5 * time.Second
 	LeaderboardLimit  = 20
 	LeaderboardMax    = 100
-	MaxNameRunes      = 16
 	maxBodyBytes      = 4 << 10
 	bodyReadTimeout   = 5 * time.Second // 讀請求本文的期限（公開埠不設 ReadTimeout，見 decode）
 	busyRetryAfterSec = 2
@@ -64,7 +62,7 @@ type HashLookup func(ctx context.Context, roomID string, tick uint32) (uint64, b
 
 // Config 是 api 的依賴。
 type Config struct {
-	Signer   *token.Signer
+	Signer   *session.Signer
 	Matcher  Matcher
 	Store    Store
 	WS       http.Handler // GET /v1/ws（room.Hub）
@@ -133,42 +131,22 @@ func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
-	name := cleanName(req.GetDisplayName())
-	if name == "" {
-		name = fmt.Sprintf("Guest-%04d", ids.Uint64()%10000)
-	}
+	name := session.DisplayName(req.GetDisplayName(), ids.Uint64())
 	p := store.Player{ID: ids.UUID(), Name: name}
 	if err := s.cfg.Store.CreatePlayer(r.Context(), p); err != nil {
 		s.internal(w, r, "建立玩家失敗", err)
 		return
 	}
 	now := s.cfg.Clock.Now()
-	tok, err := s.cfg.Signer.Sign(token.Claims{Kind: token.KindAccess, Sub: p.ID, Name: name}, now, token.AccessTTL)
+	claims := session.Claims{Kind: session.KindAccess, Sub: p.ID, Name: name}
+	tok, err := s.cfg.Signer.Sign(&claims, now, session.AccessTTL)
 	if err != nil {
 		s.internal(w, r, "簽發 access token 失敗", err)
 		return
 	}
 	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
-		PlayerId: p.ID, DisplayName: name, AccessToken: tok, ExpiresAt: now.Add(token.AccessTTL).Unix(),
+		PlayerId: p.ID, DisplayName: name, AccessToken: tok, ExpiresAt: claims.Exp,
 	})
-}
-
-// cleanName 去掉控制字元與前後空白，截到 16 個字元（proto 註解：伺服器會過濾）。
-func cleanName(s string) string {
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "")
-	}
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
-	s = strings.TrimSpace(s)
-	if utf8.RuneCountInString(s) > MaxNameRunes {
-		s = strings.TrimSpace(string([]rune(s)[:MaxNameRunes]))
-	}
-	return s
 }
 
 func (s *Server) joinMatch(w http.ResponseWriter, r *http.Request) {
@@ -205,9 +183,9 @@ func (s *Server) joinMatch(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, r, "配對失敗", err)
 		return
 	}
-	tok, err := s.cfg.Signer.Sign(token.Claims{
-		Kind: token.KindRoom, Sub: claims.Sub, Room: t.RoomID, Match: t.MatchID, Seat: uint32(t.Seat),
-	}, s.cfg.Clock.Now(), token.RoomTTL)
+	tok, err := s.cfg.Signer.Sign(&room.TokenClaims{
+		Claims: session.Claims{Kind: room.TokenKind, Sub: claims.Sub}, Room: t.RoomID, Match: t.MatchID, Seat: uint32(t.Seat),
+	}, s.cfg.Clock.Now(), room.TokenTTL)
 	if err != nil {
 		s.internal(w, r, "簽發 room token 失敗", err)
 		return
@@ -317,16 +295,16 @@ func (s *Server) debugHash(w http.ResponseWriter, r *http.Request) {
 }
 
 // bearer 驗 access_token。
-func (s *Server) bearer(w http.ResponseWriter, r *http.Request) (token.Claims, bool) {
+func (s *Server) bearer(w http.ResponseWriter, r *http.Request) (session.Claims, bool) {
+	var c session.Claims
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)
-		return token.Claims{}, false
+		return c, false
 	}
-	c, err := s.cfg.Signer.Verify(strings.TrimSpace(raw), token.KindAccess, s.cfg.Clock.Now())
-	if err != nil {
+	if err := s.cfg.Signer.Verify(strings.TrimSpace(raw), session.KindAccess, s.cfg.Clock.Now(), &c); err != nil {
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)
-		return token.Claims{}, false
+		return c, false
 	}
 	return c, true
 }
