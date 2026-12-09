@@ -29,8 +29,11 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
+
+// tokenIssuer 是本遊戲 token 的 iss；和別款共用密鑰時靠它分開（protocol.md §4）。
+const tokenIssuer = "memoryrush"
 
 // persistDrain 是關機時等落庫佇列排空的上限（backend.md §8 第 3 步）；等房間打完時會從總期限裡先留下這一段。
 const persistDrain = 10 * time.Second
@@ -76,6 +79,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		o(a)
 	}
 	a.Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	// 簽發器最先建：密鑰不合格就啟動失敗，還沒有東西要收。
+	signer, err := session.New(tokenIssuer, cfg.JWTSecret)
+	if err != nil {
+		return nil, fmt.Errorf("建立 token 簽發器: %w", err)
+	}
 	// 前端目錄以 os.Root 開：「..」與指到目錄外的符號連結都打不開。開不了就啟動失敗，不默默回 404。
 	// 在連資料庫之前開，失敗時沒有東西要收。
 	var web fs.FS
@@ -98,7 +106,6 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		}
 		a.store = pg
 	}
-	signer := token.New(cfg.JWTSecret)
 	roomMetrics := room.NewMetrics(a.Registry)
 	a.writer = store.NewWriter(a.store, clk, logger, a.Registry)
 	a.Hub = room.NewHub(signer, clk, roomMetrics, logger, cfg.AllowedOrigins)

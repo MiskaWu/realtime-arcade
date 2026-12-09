@@ -12,7 +12,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/token"
 )
 
 const (
@@ -180,7 +179,7 @@ func (g guestReq) request(t *testing.T) *http.Request {
 func guestLogin(t *testing.T, trust []netip.Addr, logger *slog.Logger) func(*http.Request) int {
 	t.Helper()
 	h := New(Config{
-		Signer: token.New(testKey), Matcher: &fakeMatcher{ticket: match.Ticket{RoomID: "room-1", MatchID: "match-1"}},
+		Signer: testSigner(t), Matcher: &fakeMatcher{ticket: match.Ticket{RoomID: "room-1", MatchID: "match-1"}},
 		Store: &countingStore{Memory: store.NewMemory()}, Clock: clock.Real{}, Logger: logger,
 		GuestCap: 1, Proxies: trust,
 	}).Handler()
