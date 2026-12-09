@@ -5,6 +5,13 @@ export { Netsim } from './netsim';
 export type { Connector, NetsimOptions, NetsimStats, Upstream, WsMessage } from './netsim';
 export { mark, startSampler, stopSampler } from './sampler';
 export type { Probe } from './sampler';
-export { countJumps, countStalls, percentile, perMinute, recoveryMs } from './metrics';
+export {
+  countJumps,
+  countStalls,
+  frameIntervals,
+  percentile,
+  perMinute,
+  recoveryMs,
+} from './metrics';
 export type { Events, Sample, SampleValue } from './metrics';
 export { MIN_RTO_MS, retransmitTimeout } from './shaper';

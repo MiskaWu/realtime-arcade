@@ -1,6 +1,14 @@
 // 量測函式：從頁面取樣序列算凍結、跳變、恢復時間（05「F0 地基」PR 4 的量測項目）。
 import { describe, expect, test } from 'vitest';
-import { countJumps, countStalls, percentile, perMinute, recoveryMs, type Sample } from './metrics';
+import {
+  countJumps,
+  countStalls,
+  frameIntervals,
+  percentile,
+  perMinute,
+  recoveryMs,
+  type Sample,
+} from './metrics';
 
 /** 每 16 ms 一筆；render 依給定的函式前進。 */
 function series(
@@ -41,12 +49,44 @@ describe('countStalls（畫面凍結：值超過門檻時間沒前進）', () =>
     expect(countStalls(s, 'render', 100, (x) => x['active'] === true).count).toBe(0);
   });
 
+  test('畫面之間隔超過門檻、但每一畫都有前進：0 次（測試主機掉幀不是遊戲凍結）', () => {
+    const s: Sample[] = [];
+    for (let t = 0; t <= 3000; t += 150) s.push({ t, render: t / 50 });
+    expect(countStalls(s, 'render', 100).count).toBe(0);
+  });
+
+  test('畫面隔很久、下一畫的值還是一樣：算（畫出來的畫面確實停住）', () => {
+    const s: Sample[] = [
+      { t: 0, render: 0 },
+      { t: 16, render: 1 },
+      { t: 170, render: 1 },
+      { t: 186, render: 2 },
+    ];
+    const r = countStalls(s, 'render', 100);
+    expect(r.count).toBe(1);
+    expect(r.longestMs).toBe(154);
+  });
+
   test('欄位不是數字時直接失敗，不會默默算成 0 次', () => {
     const s: Sample[] = [
       { t: 0, render: 1 },
       { t: 16, render: 'x' },
     ];
     expect(() => countStalls(s, 'render', 100)).toThrow(/render/);
+  });
+});
+
+describe('frameIntervals（畫面間隔：判斷測試主機畫得夠不夠快）', () => {
+  test('相鄰兩筆的時間差；非進行中的樣本切斷，不跨過去算', () => {
+    const s: Sample[] = [
+      { t: 0, on: true },
+      { t: 20, on: true },
+      { t: 70, on: true },
+      { t: 500, on: false },
+      { t: 900, on: true },
+      { t: 930, on: true },
+    ];
+    expect(frameIntervals(s, (x) => x['on'] === true)).toEqual([20, 50, 30]);
   });
 });
 
