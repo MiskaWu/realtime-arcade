@@ -312,7 +312,7 @@ func buildDrillData(g GameView, rv *RangeView, d DrillView) drillData {
 			row.Note = fmt.Sprintf("偏離理論值超過 %s 個標準差；正常情況下約千分之三的機會，會列入檢查。", fmt.Sprint(zScore))
 		case VerdictInsufficient:
 			row.Band, row.Verdict, row.Tone = bandText(r.Band)+"（僅供參考）", "樣本不足", "muted"
-			row.Note = "押注還太少，容許帶僅供參考，不判定。"
+			row.Note = "有效樣本不到 1 萬筆，容許帶僅供參考，還不能判定。"
 		case VerdictNoBand:
 			row.Band, row.Verdict, row.Tone = "—", "不畫帶", "muted"
 			row.Note = "遊戲沒有提供算容許帶需要的數字。"
