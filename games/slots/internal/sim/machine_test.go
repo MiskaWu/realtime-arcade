@@ -1,0 +1,252 @@
+package sim
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"testing"
+)
+
+// hashSource 是測試用的亂數來源：SHA-256(種子 ‖ draw)。
+type hashSource uint64
+
+func (h hashSource) Uint64(draw uint16) uint64 {
+	var buf [10]byte
+	binary.BigEndian.PutUint64(buf[:8], uint64(h))
+	binary.BigEndian.PutUint16(buf[8:], draw)
+	sum := sha256.Sum256(buf[:])
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+// countStep 是測試用的判獎：中列每有一個符號 0 就付 3 倍線注。
+type countStep struct{}
+
+func (countStep) Apply(s *Spin) error {
+	for reel := range s.Title().Reels {
+		if s.At(reel, 1) == 0 {
+			s.AddWin(Win{Line: reel + 1, Symbol: 0, Count: 1, Multiplier: 3})
+		}
+	}
+	return nil
+}
+
+// bonusStep 是測試用的追加流程：從同一個 draw 序列再抽兩次，並換掉盤面（子局）。
+type bonusStep struct{}
+
+func (bonusStep) Apply(s *Spin) error {
+	for range 2 {
+		v, err := s.Draw(5)
+		if err != nil {
+			return err
+		}
+		s.SetStop(0, int(v))
+		if v > 0 {
+			s.AddWin(Win{Symbol: 1, Multiplier: int64(v)})
+		}
+	}
+	return nil
+}
+
+var errStep = errors.New("機制失敗")
+
+type failStep struct{}
+
+func (failStep) Apply(*Spin) error { return errStep }
+
+func testTitle() *Title {
+	return &Title{
+		ID: "test-title", Reels: 3, Rows: 3,
+		Symbols: []SymbolDef{{Code: "A", ID: "A", Kind: Normal}, {Code: "B", ID: "B", Kind: Normal}, {Code: "W", ID: "WILD", Kind: Wild}},
+		Pays:    [][]int64{make([]int64, 4), make([]int64, 4), make([]int64, 4)},
+	}
+}
+
+func testConfig(steps ...Step) Config {
+	return Config{
+		Title: testTitle(), Version: "v1", Units: 10, Steps: steps,
+		Strips: [][]Symbol{{0, 1, 2, 1, 1}, {1, 0, 2, 1, 0, 1, 1}, {2, 2, 0, 1}},
+	}
+}
+
+func newTestMachine(tb testing.TB, steps ...Step) *Machine {
+	tb.Helper()
+	m, err := NewMachine(testConfig(steps...))
+	if err != nil {
+		tb.Fatalf("NewMachine: %v", err)
+	}
+	return m
+}
+
+// 盤面只由停點與輪帶算出，超過帶尾接回帶頭（game-rules §4、§5）。
+func TestWindowComesFromStops(t *testing.T) {
+	t.Parallel()
+	m := newTestMachine(t, countStep{})
+	// 停點 = u mod L：4 mod 5、6 mod 7、3 mod 4，都停在帶尾。
+	got, err := m.Spin(fixedSource{4, 6, 3}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{4, 6, 3}; !slices.Equal(got.Stops, want) {
+		t.Errorf("停點 %v，應為 %v", got.Stops, want)
+	}
+	// 第 1 輪 1 0 1、第 2 輪 1 1 0、第 3 輪 1 2 2（由上到下）。
+	if want := []Symbol{1, 0, 1, 1, 1, 0, 1, 2, 2}; !slices.Equal(got.Window, want) {
+		t.Errorf("盤面 %v，應為 %v", got.Window, want)
+	}
+	if got.Draws != 3 {
+		t.Errorf("用掉 %d 次抽樣，應為 3", got.Draws)
+	}
+}
+
+// 對每一輪的每一個停點，視窗都等於輪帶上連續的三格（取餘數）。
+func TestWindowWrapsAtEveryStop(t *testing.T) {
+	t.Parallel()
+	m := newTestMachine(t)
+	s := m.NewSpin(nil)
+	for reel, strip := range testConfig().Strips {
+		for stop := range strip {
+			s.SetStop(reel, stop)
+			for row := range 3 {
+				if got, want := s.At(reel, row), strip[(stop+row)%len(strip)]; got != want {
+					t.Fatalf("第 %d 輪停在 %d，第 %d 列是 %d，應為 %d", reel+1, stop, row, got, want)
+				}
+			}
+		}
+	}
+}
+
+// 拒絕取樣的重抽會往後挪：被丟的亂數不影響後面各輪的順序。
+func TestRejectedDrawShiftsLaterReels(t *testing.T) {
+	t.Parallel()
+	m := newTestMachine(t)
+	// 2^64 mod 5 = 1，所以 2^64 − 1 對第 1 輪要丟棄；第 1 輪用第二個值。
+	got, err := m.Spin(fixedSource{math.MaxUint64, 2, 5, 1}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{2, 5, 1}; !slices.Equal(got.Stops, want) || got.Draws != 4 {
+		t.Errorf("停點 %v（%d 次抽樣），應為 %v（4 次）", got.Stops, got.Draws, want)
+	}
+}
+
+// 贏分與線注成正比；總押注 = 單位數 × 線注（game-rules §3、§5）。
+func TestWinScalesWithLineBet(t *testing.T) {
+	t.Parallel()
+	m := newTestMachine(t, countStep{}, bonusStep{})
+	wins := 0
+	for seed := range hashSource(200) {
+		base, err := m.Spin(seed, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if base.TotalWin > 0 {
+			wins++
+		}
+		for _, bet := range []int64{1, 2, 5, 10, MaxLineBet} {
+			got, err := m.Spin(seed, bet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.LineBet != bet || got.TotalBet != 10*bet || got.TotalWin != base.TotalWin*bet {
+				t.Fatalf("種子 %d 線注 %d：押 %d 贏 %d，應為押 %d 贏 %d", seed, bet, got.TotalBet, got.TotalWin, 10*bet, base.TotalWin*bet)
+			}
+			var sum int64
+			for i, w := range got.Wins {
+				if w.Amount != w.Multiplier*bet || w.Multiplier != base.Wins[i].Multiplier {
+					t.Fatalf("種子 %d 線注 %d：明細 %+v 與倍數不符", seed, bet, w)
+				}
+				sum += w.Amount
+			}
+			if sum != got.TotalWin {
+				t.Fatalf("種子 %d 線注 %d：明細加總 %d ≠ 總贏分 %d", seed, bet, sum, got.TotalWin)
+			}
+		}
+	}
+	if wins == 0 {
+		t.Fatal("200 個種子沒有任何一局有贏分，這個測試沒有測到東西")
+	}
+}
+
+// 追加流程換掉工作區的盤面時，結果仍是停輪當下的盤面（顯示的盤面就是停點算出的盤面）。
+func TestResultKeepsBaseWindow(t *testing.T) {
+	t.Parallel()
+	plain, bonus := newTestMachine(t, countStep{}), newTestMachine(t, countStep{}, bonusStep{})
+	for seed := range hashSource(50) {
+		a, errA := plain.Spin(seed, 1)
+		b, errB := bonus.Spin(seed, 1)
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		if !slices.Equal(a.Stops, b.Stops) || !slices.Equal(a.Window, b.Window) {
+			t.Fatalf("種子 %d：追加流程改到了停點或盤面（%v → %v）", seed, a, b)
+		}
+		if b.Draws < a.Draws+2 {
+			t.Fatalf("種子 %d：追加流程的抽樣沒有接在停點之後（%d → %d）", seed, a.Draws, b.Draws)
+		}
+	}
+}
+
+func TestSpinErrors(t *testing.T) {
+	t.Parallel()
+	m := newTestMachine(t, countStep{})
+	for _, bet := range []int64{0, -1, MaxLineBet + 1, math.MaxInt64} {
+		if _, err := m.Spin(hashSource(1), bet); !errors.Is(err, ErrLineBet) {
+			t.Errorf("線注 %d 的錯誤是 %v，應為 ErrLineBet", bet, err)
+		}
+	}
+	if _, err := m.Spin(fixedSource{math.MaxUint64}, 1); !errors.Is(err, ErrDrawBudget) {
+		t.Errorf("抽樣次數用完的錯誤是 %v，應為 ErrDrawBudget", err)
+	}
+	if _, err := newTestMachine(t, failStep{}).Spin(hashSource(1), 1); !errors.Is(err, errStep) {
+		t.Errorf("機制失敗的錯誤是 %v，應包著 errStep", err)
+	}
+	// 追加流程抽到用完：停點三次成功，之後一直被拒絕。
+	src := fixedSource{0, 0, 0, math.MaxUint64}
+	if _, err := newTestMachine(t, bonusStep{}).Spin(src, 1); !errors.Is(err, ErrDrawBudget) {
+		t.Errorf("追加流程抽樣用完的錯誤是 %v，應為 ErrDrawBudget", err)
+	}
+}
+
+func TestNewMachineRejectsBrokenModel(t *testing.T) {
+	t.Parallel()
+	for name, broken := range map[string]func(*Config){
+		"沒有款式":    func(c *Config) { c.Title = nil },
+		"單位數為 0":  func(c *Config) { c.Units = 0 },
+		"少一條輪帶":   func(c *Config) { c.Strips = c.Strips[:2] },
+		"輪帶短於列數":  func(c *Config) { c.Strips[1] = []Symbol{0, 1} },
+		"未宣告的符號":  func(c *Config) { c.Strips[2][0] = 3 },
+		"賠付表少一列":  func(c *Config) { c.Title.Pays = c.Title.Pays[:2] },
+		"賠付表長度不對": func(c *Config) { c.Title.Pays[0] = c.Title.Pays[0][:3] },
+	} {
+		c := testConfig(countStep{})
+		broken(&c)
+		if _, err := NewMachine(c); !errors.Is(err, ErrMachine) {
+			t.Errorf("%s：錯誤是 %v，應為 ErrMachine", name, err)
+		}
+	}
+}
+
+// 憲法第 2 條：同輸入同輸出。CI 另以 -count=20 -race 重跑這一支；經真正的機制與金鑰的版本在 internal/fair。
+func TestDeterminism(t *testing.T) {
+	t.Parallel()
+	a, b := newTestMachine(t, countStep{}, bonusStep{}), newTestMachine(t, countStep{}, bonusStep{})
+	distinct := make(map[string]bool)
+	for seed := range hashSource(100) {
+		x, errX := a.Spin(seed, 5)
+		y, errY := b.Spin(seed, 5)
+		if errX != nil || errY != nil {
+			t.Fatal(errX, errY)
+		}
+		sx, sy := fmt.Sprintf("%+v", x), fmt.Sprintf("%+v", y)
+		if sx != sy {
+			t.Fatalf("種子 %d：同一組輸入的結果不同\n%s\n%s", seed, sx, sy)
+		}
+		distinct[sx] = true
+	}
+	if len(distinct) < 50 {
+		t.Errorf("100 個種子只有 %d 種結果，亂數沒有真的用到", len(distinct))
+	}
+}
