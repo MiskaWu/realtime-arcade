@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "what": "規格開始到第一個可玩版本合併的時數（驗收 B17）；時數是作者時間的差，不是工作時間",
+  "source": "scripts/spec-hours.tsv 與 git 歷史；start_source 為 pr_opened 時，起點用規格 PR 的開啟時間",
+  "games": [
+    {
+      "game": "memory-rush",
+      "status": "measured",
+      "hours": 13.2,
+      "start_at": "2026-12-04T17:12:54Z",
+      "start_source": "commit",
+      "start_ref": "33be9d4",
+      "playable_at": "2026-12-05T06:24:45Z",
+      "playable_ref": "2d4eac0",
+      "note": "第一個含前端連線、渲染與 HUD 的 commit（這一批 commit 的作者時間都是 12/05 14:24，是整批提交的時間，不是各項的實際完成時間）"
+    },
+    {
+      "game": "baccarat",
+      "status": "measured",
+      "hours": 34.9,
+      "start_at": "2026-12-07T17:56:47Z",
+      "start_source": "pr_opened",
+      "start_ref": "#4",
+      "playable_at": "2026-12-09T04:50:45Z",
+      "playable_ref": "f4fc661",
+      "note": "PR #77 合併：登入、共用牌桌、三區下注、發牌結算"
+    },
+    {
+      "game": "slots",
+      "status": "pending",
+      "hours": null,
+      "start_at": "2026-12-07T18:27:52Z",
+      "start_source": "pr_opened",
+      "start_ref": "#9",
+      "playable_at": null,
+      "playable_ref": null,
+      "note": "PR #80 審查中，合併後填入該 commit"
+    }
+  ]
+}
