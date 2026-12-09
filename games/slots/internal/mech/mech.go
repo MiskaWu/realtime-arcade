@@ -42,6 +42,12 @@ type Compiled interface {
 	ExpectedReturn(strips [][]sim.Symbol) (*big.Rat, error)
 }
 
+// Binder 是要用款式判獎機制的追加流程（例如免費遊戲要判子局的盤面、要算免費輪帶的期望值）。
+// 載入器編譯完全部機制後，把判獎機制交給它；之後才開獎、才算期望值（engine.md §10 第 1 項）。
+type Binder interface {
+	Bind(evaluator Compiled) error
+}
+
 // Info 是機制在載入時宣告的性質。
 type Info struct {
 	Canonical   string // 標準參數字串，進版本雜湊（engine.md §3.6）

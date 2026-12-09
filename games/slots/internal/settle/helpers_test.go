@@ -25,13 +25,18 @@ func (tripleStep) Apply(s *sim.Spin) error {
 
 func testMachine(t *testing.T, version string, hash byte) *sim.Machine {
 	t.Helper()
+	return testMachineWith(t, version, hash, tripleStep{})
+}
+
+func testMachineWith(t *testing.T, version string, hash byte, steps ...sim.Step) *sim.Machine {
+	t.Helper()
 	title := &sim.Title{
 		ID: "test", Name: "測試", Reels: 3, Rows: 1,
 		Symbols: []sim.SymbolDef{{Code: "A", ID: "ACE", Kind: sim.Normal}, {Code: "B", ID: "BAR", Kind: sim.Normal}},
 		Pays:    [][]int64{{0, 0, 0, 8}, {0, 0, 0, 60}}, // 8 < 10：回收；60：中獎
 	}
 	strip := []sim.Symbol{0, 0, 1}
-	m, err := sim.NewMachine(sim.Config{Title: title, Version: version, Hash: [32]byte{hash}, Strips: [][]sim.Symbol{strip, strip, strip}, Units: 10, Steps: []sim.Step{tripleStep{}}})
+	m, err := sim.NewMachine(sim.Config{Title: title, Version: version, Hash: [32]byte{hash}, Strips: [][]sim.Symbol{strip, strip, strip}, Units: 10, Steps: steps})
 	if err != nil {
 		t.Fatal(err)
 	}

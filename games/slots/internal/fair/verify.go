@@ -76,18 +76,33 @@ func Verify(server Seed, r Round, find func(hash [32]byte) (*sim.Machine, bool))
 	check(&d, "total_bet", r.TotalBet, want.TotalBet)
 	checkEach(&d, "stops", r.Stops, want.Stops)
 	checkEach(&d, "window", r.Window, want.Window)
-	if check(&d, "wins", fmt.Sprintf("%d 條線", len(r.Wins)), fmt.Sprintf("%d 條線", len(want.Wins))) {
-		for i, w := range want.Wins {
-			at := fmt.Sprintf("wins[%d].", i)
-			check(&d, at+"line", r.Wins[i].Line, w.Line)
-			check(&d, at+"symbol", r.Wins[i].Symbol, w.Symbol)
-			check(&d, at+"count", r.Wins[i].Count, w.Count)
-			check(&d, at+"multiplier", r.Wins[i].Multiplier, w.Multiplier)
-			check(&d, at+"amount", r.Wins[i].Amount, w.Amount)
+	checkWins(&d, "wins", r.Wins, want.Wins)
+	// 子局的數目由基本局的盤面決定；每一轉的停點接著同一個亂數序列算（game-rules §9.1）。
+	if check(&d, "subs", fmt.Sprintf("%d 轉", len(r.Subs)), fmt.Sprintf("%d 轉", len(want.Subs))) {
+		for i, s := range want.Subs {
+			at := fmt.Sprintf("subs[%d].", i)
+			check(&d, at+"index", r.Subs[i].Index, s.Index)
+			checkEach(&d, at+"stops", r.Subs[i].Stops, s.Stops)
+			checkEach(&d, at+"window", r.Subs[i].Window, s.Window)
+			checkWins(&d, at+"wins", r.Subs[i].Wins, s.Wins)
 		}
 	}
 	check(&d, "total_win", r.TotalWin, want.TotalWin)
 	return d.err()
+}
+
+func checkWins(d *diff, field string, recorded, computed []Win) {
+	if !check(d, field, fmt.Sprintf("%d 筆", len(recorded)), fmt.Sprintf("%d 筆", len(computed))) {
+		return
+	}
+	for i, w := range computed {
+		at := fmt.Sprintf("%s[%d].", field, i)
+		check(d, at+"line", recorded[i].Line, w.Line)
+		check(d, at+"symbol", recorded[i].Symbol, w.Symbol)
+		check(d, at+"count", recorded[i].Count, w.Count)
+		check(d, at+"multiplier", recorded[i].Multiplier, w.Multiplier)
+		check(d, at+"amount", recorded[i].Amount, w.Amount)
+	}
 }
 
 // diff 收集不一致的欄位。

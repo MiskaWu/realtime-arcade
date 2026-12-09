@@ -103,14 +103,23 @@ type Round struct {
 	Commit       [32]byte
 	Stops        []int
 	Window       []string // 停輪當下的符號 id：第 1 輪由上到下，再第 2 輪…
-	Wins         []Win
-	TotalBet     int64 // 線數 × 線注
-	TotalWin     int64
+	Wins         []Win    // 基本局的贏分（含 scatter 那一筆）
+	Subs         []Sub    // 免費遊戲的每一轉；沒有免費遊戲時是空的（game-rules §9.1）
+	TotalBet     int64    // 線數 × 線注
+	TotalWin     int64    // 基本局加全部子局
+}
+
+// Sub 是免費遊戲的一轉。
+type Sub struct {
+	Index  int // 轉次，1 起
+	Stops  []int
+	Window []string
+	Wins   []Win // 贏分已乘上免費遊戲的倍數
 }
 
 // Win 是一條中獎線。
 type Win struct {
-	Line       int // 1 起
+	Line       int // 線號，1 起；路數與 scatter 的贏分是 0
 	Symbol     string
 	Count      int
 	Multiplier int64 // 線注倍數
@@ -140,16 +149,29 @@ func Play(m *sim.Machine, server Seed, in Input) (Round, error) {
 		RulesVersion: sim.RulesVersion,
 		Commit:       Commit(server, m.Hash(), sim.RulesVersion),
 		Stops:        res.Stops,
-		Window:       make([]string, len(res.Window)),
-		Wins:         make([]Win, len(res.Wins)),
+		Window:       symbolIDs(t, res.Window),
+		Wins:         wins(t, res.Wins),
 		TotalBet:     res.TotalBet,
 		TotalWin:     res.TotalWin,
 	}
-	for i, s := range res.Window {
-		r.Window[i] = t.Symbols[s].ID
-	}
-	for i, w := range res.Wins {
-		r.Wins[i] = Win{Line: w.Line, Symbol: t.Symbols[w.Symbol].ID, Count: w.Count, Multiplier: w.Multiplier, Amount: w.Amount}
+	for i, s := range res.Subs {
+		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(t, s.Window), Wins: wins(t, s.Wins)})
 	}
 	return r, nil
+}
+
+func symbolIDs(t *sim.Title, window []sim.Symbol) []string {
+	out := make([]string, len(window))
+	for i, s := range window {
+		out[i] = t.Symbols[s].ID
+	}
+	return out
+}
+
+func wins(t *sim.Title, ws []sim.Win) []Win {
+	out := make([]Win, len(ws))
+	for i, w := range ws {
+		out[i] = Win{Line: w.Line, Symbol: t.Symbols[w.Symbol].ID, Count: w.Count, Multiplier: w.Multiplier, Amount: w.Amount}
+	}
+	return out
 }

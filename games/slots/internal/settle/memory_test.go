@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 )
 
 // stored 是儲存裡實際存了多少筆：每位玩家本身、每一局、每一個揭露的種子、每 forgottenPerUnit 個記住的局號。上限要管的就是這些。
@@ -14,6 +16,9 @@ func stored(m *Memory) int {
 	n := 0
 	for _, p := range m.players {
 		n += 1 + len(p.order) + len(p.revealed) + (len(p.forgotten)+forgottenPerUnit-1)/forgottenPerUnit
+		for _, r := range p.rounds {
+			n += len(r.Subs)
+		}
 	}
 	return n
 }
@@ -74,6 +79,38 @@ func TestMemoryCountsRevealedSeeds(t *testing.T) {
 		if r.Seed == nil {
 			t.Fatalf("第 %s 局的種子期已結束，紀錄卻沒有揭露的種子", r.Round.ID)
 		}
+	}
+}
+
+// 子局也算筆數（engine.md §10 第 2 項）：上限是照「一筆約 1 KB」訂的，一局 25 轉免費遊戲的紀錄約是一般局的十幾倍，
+// 只照局數算的話，全部都是大局時會超出容器的預算。多位玩家一直轉（有觸發、有修剪、有移除），計數始終等於實際筆數、不超過上限。
+func TestMemoryCountsSubSpins(t *testing.T) {
+	store := NewMemory(400) // 一位玩家最多 1 + 50 局 + 100 轉；6 位會超過，中間要移除
+	s, err := New(Config{
+		Versions:  []Version{testVersion("v1", 1)},
+		Machines:  []*sim.Machine{testMachineWith(t, "v1", 1, tripleStep{}, bonusStep{})},
+		Effective: "v1", LineBets: []int64{1, 2, 5, 10}, Fair: &fakeFair{},
+		Store: store, Now: func() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &world{Service: s, store: store}
+	triggered := 0
+	for i := range 6 {
+		player := fmt.Sprintf("p%d", i)
+		w.enter(t, player)
+		for n := range MaxHistory + 10 {
+			r := w.spin(t, player, n, 1)
+			if len(r.Subs) > 0 {
+				triggered++
+			}
+			w.ack(t, player, n)
+			checkAccounting(t, w.store)
+		}
+	}
+	if triggered < 20 {
+		t.Fatalf("只觸發 %d 局，沒有涵蓋到子局", triggered)
 	}
 }
 

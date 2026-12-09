@@ -27,11 +27,19 @@ type Win struct {
 	Amount     int64 // 倍數 × 線注；由 Machine.Spin 填
 }
 
+// Sub 是追加流程在同一局裡多轉的一轉（例如免費遊戲，engine.md §5.5 第 3 步）；贏分的倍數已乘上追加流程的倍數。
+type Sub struct {
+	Stops  []int
+	Window []Symbol
+	Wins   []Win
+}
+
 // Result 是一局的結果。
 type Result struct {
 	Stops    []int    // 每輪的停點
 	Window   []Symbol // 停輪當下的盤面：第 1 輪由上到下，再第 2 輪…
-	Wins     []Win
+	Wins     []Win    // 基本局的贏分（含追加流程在基本局盤面上付的，例如 scatter）
+	Subs     []Sub    // 子局，照轉次；沒有時是空的
 	LineBet  int64
 	TotalBet int64
 	TotalWin int64
@@ -117,11 +125,18 @@ func (m *Machine) Spin(src Source, lineBet int64) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.Wins, r.Draws, r.TotalWin = s.wins, s.drawer.Used(), multiplier*lineBet
-	for i := range r.Wins {
-		r.Wins[i].Amount = r.Wins[i].Multiplier * lineBet
+	r.Wins, r.Subs, r.Draws, r.TotalWin = s.wins, s.subs, s.drawer.Used(), multiplier*lineBet
+	fillAmounts(r.Wins, lineBet)
+	for i := range r.Subs {
+		fillAmounts(r.Subs[i].Wins, lineBet)
 	}
 	return r, nil
+}
+
+func fillAmounts(wins []Win, lineBet int64) {
+	for i := range wins {
+		wins[i].Amount = wins[i].Multiplier * lineBet
+	}
 }
 
 // NewSpin 建立一局的工作區。窮舉時以 SetStop 與 Evaluate 反覆使用，走的就是 Machine.Spin 的同一條路；不抽樣時 src 可以是 nil。
@@ -137,6 +152,7 @@ type Spin struct {
 	stops  []int
 	window []Symbol
 	wins   []Win
+	subs   []Sub
 }
 
 // Title 是這一款的規則。
@@ -157,6 +173,12 @@ func (s *Spin) Draw(n uint64) (uint64, error) { return s.drawer.Draw(n) }
 // AddWin 追加一筆贏分。
 func (s *Spin) AddWin(w Win) { s.wins = append(s.wins, w) }
 
+// Subs 是到目前為止的子局。
+func (s *Spin) Subs() []Sub { return s.subs }
+
+// AddSub 追加一轉子局；它的贏分算進總贏分。
+func (s *Spin) AddSub(sub Sub) { s.subs = append(s.subs, sub) }
+
 // SetStop 把第 reel 輪停在 stop，更新那一輪的盤面。
 func (s *Spin) SetStop(reel, stop int) {
 	rows := s.m.cfg.Title.Rows
@@ -164,9 +186,9 @@ func (s *Spin) SetStop(reel, stop int) {
 	copy(s.window[reel*rows:(reel+1)*rows], s.m.tracks[reel][stop:])
 }
 
-// Evaluate 對目前的盤面依序套用全部機制，回傳總倍數。先前的贏分會清掉。
+// Evaluate 對目前的盤面依序套用全部機制，回傳總倍數（含子局）。先前的贏分與子局會清掉。
 func (s *Spin) Evaluate() (int64, error) {
-	s.wins = s.wins[:0]
+	s.wins, s.subs = s.wins[:0], nil
 	for _, step := range s.m.cfg.Steps {
 		if err := step.Apply(s); err != nil {
 			return 0, fmt.Errorf("套用機制: %w", err)
@@ -175,6 +197,11 @@ func (s *Spin) Evaluate() (int64, error) {
 	var total int64
 	for i := range s.wins {
 		total += s.wins[i].Multiplier
+	}
+	for i := range s.subs {
+		for j := range s.subs[i].Wins {
+			total += s.subs[i].Wins[j].Multiplier
+		}
 	}
 	return total, nil
 }

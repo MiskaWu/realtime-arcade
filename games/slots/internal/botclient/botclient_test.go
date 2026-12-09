@@ -14,8 +14,8 @@ import (
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
-// fakeServer 回固定的 Welcome，Spin 回 balanceAfter 指定的餘額（贏分 0、總押注照線注乘 10）。
-func fakeServer(t *testing.T, balanceAfter int64) string {
+// fakeServer 回固定的 Welcome，Spin 回 balanceAfter 指定的餘額（贏分 0、總押注照線注乘 10）；edit 可以再改回的局。
+func fakeServer(t *testing.T, balanceAfter int64, edit ...func(*pb.Round)) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/guest", func(w http.ResponseWriter, _ *http.Request) {
@@ -58,10 +58,14 @@ func fakeServer(t *testing.T, balanceAfter int64) string {
 				}}})
 			case m.GetSpin() != nil:
 				s := m.GetSpin()
-				write(r.Context(), &pb.ServerMessage{Payload: &pb.ServerMessage_SpinResult{SpinResult: &pb.SpinResult{Round: &pb.Round{
+				rd := &pb.Round{
 					RoundId: s.GetRoundId(), Commit: "c", LineBet: s.GetLineBet(), TotalBet: s.GetLineBet() * 10,
 					BalanceBefore: 5000, BalanceAfter: balanceAfter,
-				}}}})
+				}
+				for _, e := range edit {
+					e(rd)
+				}
+				write(r.Context(), &pb.ServerMessage{Payload: &pb.ServerMessage_SpinResult{SpinResult: &pb.SpinResult{Round: rd}}})
 			}
 		}
 	})
@@ -91,5 +95,28 @@ func TestLoginFailure(t *testing.T) {
 	t.Cleanup(srv.Close)
 	if _, err := (&Client{Base: srv.URL}).Play(t.Context(), Options{Title: "t", Rounds: 1, LineBet: 1}); !errors.Is(err, ErrLogin) {
 		t.Fatalf("要報登入失敗，得到 %v", err)
+	}
+}
+
+// 免費遊戲的贏分在每一轉裡（game-rules §9.1）：總贏分是基本局加全部子局，bot 對帳要算進去。
+func TestPlayCountsFreeSpins(t *testing.T) {
+	t.Parallel()
+	free := func(total int64) func(*pb.Round) {
+		return func(r *pb.Round) {
+			r.Wins = []*pb.Win{{Symbol: "CART", Count: 3, Amount: 5}}
+			r.FreeSpins = []*pb.FreeSpin{
+				{Index: 1},
+				{Index: 2, Wins: []*pb.Win{{Symbol: "RUBY", Count: 3, Amount: 30}}},
+			}
+			r.TotalWin = total
+		}
+	}
+	o := Options{Title: "t", Rounds: 1, LineBet: 1, ClientSeed: "x"}
+	r, err := (&Client{Base: fakeServer(t, 5025, free(35))}).Play(t.Context(), o)
+	if err != nil || r.Balance != 5025 || r.Won != 35 {
+		t.Fatalf("基本局 5 加免費遊戲 30：%+v, %v", r, err)
+	}
+	if _, err := (&Client{Base: fakeServer(t, 4995, free(5))}).Play(t.Context(), o); !errors.Is(err, ErrLedger) {
+		t.Fatalf("總贏分漏了免費遊戲要報對帳錯誤，得到 %v", err)
 	}
 }
