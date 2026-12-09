@@ -33,11 +33,15 @@ import (
 // prefix 是部署時的網址前綴：edge-caddy 剝掉它再轉給伺服器，前綴以外一律 404。
 const prefix = "/baccarat"
 
+// gmKey 是整合測試的 MR_GM_TOKEN：GM 埠的端點開著。
+const gmKey = "l3-integration-gm-token-0123456789abcdef"
+
 // rig 在 synctest bubble 內起完整伺服器，掛在前綴底下。
 type rig struct {
 	t    *testing.T
 	app  *App
 	srv  *httptest.Server
+	stop func() error // 關機：牌桌排空、連線送完
 	down bool
 }
 
@@ -46,16 +50,32 @@ func newRig(t *testing.T) *rig {
 	return newRigWrapped(t, nil)
 }
 
-// newRigWrapped 同 newRig，公開埠的處理器先經過 wrap（nil 表示不包）。
-func newRigWrapped(t *testing.T, wrap func(http.Handler) http.Handler) *rig {
+// newApp 組裝一份伺服器（還沒啟動牌桌）。
+func newApp(t *testing.T) *App {
 	t.Helper()
 	a, err := New(t.Context(), config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 40 * time.Second,
+		GMToken: []byte(gmKey),
 	}, slog.New(slog.DiscardHandler), clock.Real{}, "l3")
 	if err != nil {
 		t.Fatal(err)
 	}
+	return a
+}
+
+// newRigWrapped 同 newRig，公開埠的處理器先經過 wrap（nil 表示不包）。
+func newRigWrapped(t *testing.T, wrap func(http.Handler) http.Handler) *rig {
+	t.Helper()
+	a := newApp(t)
 	a.Start(t.Context())
+	r := newRigFor(t, a, wrap)
+	r.stop = func() error { return a.Shutdown(context.Background()) }
+	return r
+}
+
+// newRigFor 讓玩家經記憶體網路連到 a 的公開處理器（掛在前綴底下）；關機由呼叫端設 r.stop。
+func newRigFor(t *testing.T, a *App, wrap func(http.Handler) http.Handler) *rig {
+	t.Helper()
 	h := a.Handler()
 	if wrap != nil {
 		h = wrap(h)
@@ -73,7 +93,7 @@ func (r *rig) shutdown() {
 		return
 	}
 	r.down = true
-	if err := r.app.Shutdown(context.Background()); err != nil {
+	if err := r.stop(); err != nil {
 		r.t.Errorf("關機：%v", err)
 	}
 }
@@ -90,6 +110,26 @@ func (r *rig) get(path string) int {
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode
+}
+
+// gm 從 GM 埠的處理器打 GM 端點（帶權杖），回傳狀態碼與本文。
+func (r *rig) gm(method, path, body string) (int, string) {
+	r.t.Helper()
+	req := httptest.NewRequestWithContext(r.t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+gmKey)
+	w := httptest.NewRecorder()
+	r.app.gm.Handler.ServeHTTP(w, req)
+	return w.Code, strings.TrimSpace(w.Body.String())
+}
+
+// adjust 從 GM 埠記一筆 GM 調整，要求生效、調整後餘額是 want。
+func (r *rig) adjust(key, player string, amount, want int64) {
+	r.t.Helper()
+	body := fmt.Sprintf(`{"key":%q,"player":%q,"amount":%d,"note":"整合測試"}`, key, player, amount)
+	code, got := r.gm(http.MethodPost, "/internal/gm/v1/adjust", body)
+	if code != http.StatusOK || got != fmt.Sprintf(`{"result":"applied","balance":%d}`, want) {
+		r.t.Fatalf("GM 調整 %s：得到 %d %s，應生效、餘額 %d", key, code, got, want)
+	}
 }
 
 func (r *rig) login(name string) *pb.GuestLoginResponse {
@@ -261,6 +301,50 @@ func TestPlayOneRoundUnderPathPrefix(t *testing.T) {
 		}
 		if next := wait(c, (*pb.ServerMessage).GetRoundOpened); next.GetRoundId() == opened.GetRoundId() {
 			t.Fatal("沒有開新的一局")
+		}
+	})
+}
+
+// GM 調整之後玩家看得到新餘額（protocol.md §8，第一版不推送）：在座時，下一筆被接受的注與那局的個人結算帶調整後的餘額；
+// 重新整理（同一張憑證重連）時，快照的餘額也是調整後的。公開埠打不到 GM 端點。
+func TestAdjustShowsOnReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		if got := r.get(prefix + "/internal/gm/v1/balance?player=x"); got != http.StatusNotFound {
+			t.Fatalf("公開埠打到了 GM 端點：%d", got)
+		}
+		l := r.login("阿華")
+		c := r.dial(l)
+		if s := wait(c, (*pb.ServerMessage).GetTableSnapshot); s.GetBalance() != 10000 {
+			t.Fatalf("快照：%v", s)
+		}
+		player := l.GetPlayerId()
+		r.adjust("l3-credit", player, 2500, 12500)
+
+		opened := wait(c, (*pb.ServerMessage).GetRoundOpened)
+		c.bet(opened.GetRoundId(), pb.Area_AREA_BANKER, 100)
+		if acc := wait(c, (*pb.ServerMessage).GetBetAccepted); acc.GetBalance() != 12400 {
+			t.Fatalf("補發後的下一筆注：回執的餘額 %d，應為 12400", acc.GetBalance())
+		}
+		mine := wait(c, (*pb.ServerMessage).GetMyResult)
+		seed := prf.Seed(mine.GetSeed())
+		st, err := sim.Settle(rules.AreaBanker, 100, sim.Resolve(sim.Deal(&seed)).Outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := 12400 + st.Return(); int64(mine.GetBalance()) != want {
+			t.Fatalf("那局的個人結算：餘額 %d，應為 %d", mine.GetBalance(), want)
+		}
+
+		after := int64(mine.GetBalance()) - 400
+		r.adjust("l3-debit", player, -400, after)
+		_ = c.ws.CloseNow()
+		c = r.dial(l)
+		if s := wait(c, (*pb.ServerMessage).GetTableSnapshot); int64(s.GetBalance()) != after {
+			t.Fatalf("扣回後重連：快照的餘額 %d，應為 %d", s.GetBalance(), after)
+		}
+		if code, got := r.gm(http.MethodGet, "/internal/gm/v1/balance?player="+player, ""); code != http.StatusOK || got != fmt.Sprintf(`{"balance":%d}`, after) {
+			t.Fatalf("GM 查餘額：%d %s", code, got)
 		}
 	})
 }

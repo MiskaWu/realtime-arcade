@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
@@ -13,7 +14,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 )
 
-// 記憶體版帳本（正式的上界）跑整套契約：六項保證、守恆、餘額不為負，重複、亂序、重送、併發下每注只結算一次。
+// 記憶體版帳本（正式的上界）跑整套契約：七項保證、守恆、餘額不為負，重複、亂序、重送、併發下每注只結算一次，GM 調整每個鍵只生效一次。
 func TestLedgerContract(t *testing.T) {
 	t.Parallel()
 	ledgertest.Run(t, func(*testing.T) ledgertest.Target { return ledger.NewMemory() })
@@ -85,7 +86,7 @@ func (b *book) gone(p ledger.PlayerID, retired int64) {
 
 func (b *book) size() (players, rounds, bets int) { return b.Size() }
 
-// conserved 斷言積分守恆：列出的玩家（含已被移除的，餘額是 0）＋莊家＋這些局的託管＋移出帳本＝發出的積分；
+// conserved 斷言積分守恆：列出的玩家（含已被移除的，餘額是 0）＋莊家＋這些局的託管＋移出帳本＝發出的積分＋GM 調整的淨額；
 // 莊家損益照依種類的合計（保留的局加上忘掉的局）重算也對得上。
 func (b *book) conserved(players []ledger.PlayerID, rounds []ledger.RoundID) {
 	b.t.Helper()
@@ -111,11 +112,12 @@ func (b *book) conserved(players []ledger.PlayerID, rounds []ledger.RoundID) {
 	h, err1 := b.House(ctx)
 	g, err2 := b.Granted(ctx)
 	ret, err3 := b.Retired(ctx)
-	if err1 != nil || err2 != nil || err3 != nil {
-		b.t.Fatal(err1, err2, err3)
+	adj, err4 := b.Adjusted(ctx)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		b.t.Fatal(err1, err2, err3, err4)
 	}
-	if sum+escrow+h+ret != g {
-		b.t.Fatalf("不守恆：玩家 %d＋託管 %d＋莊家 %d＋移出帳本 %d ≠ 發出 %d", sum, escrow, h, ret, g)
+	if sum+escrow+h+ret != g+adj {
+		b.t.Fatalf("不守恆：玩家 %d＋託管 %d＋莊家 %d＋移出帳本 %d ≠ 發出 %d＋GM 調整 %d", sum, escrow, h, ret, g, adj)
 	}
 	if h != wantHouse {
 		b.t.Fatalf("莊家 %d，照依種類的合計應為 %d", h, wantHouse)
@@ -384,6 +386,19 @@ func TestFullLedgerHeap(t *testing.T) {
 	err := m.PlaceBet(ctx, ledger.Bet{Ref: ledger.Ref{Player: "guest-x", Bet: "x"}, Round: "t-x", Area: rules.AreaBanker, Stake: 20})
 	if !errors.Is(err, ledger.ErrFull) {
 		t.Fatalf("填滿之後應回 ErrFull，得到 %v", err)
+	}
+	// GM 鍵也填滿：每個都用最長的鍵與附註。
+	note := strings.Repeat("字", ledger.MaxNoteBytes/3)
+	for i := range ledger.MaxAdjustKeys {
+		a := ledger.Adjustment{
+			Key: fmt.Sprintf("%0*d", ledger.MaxAdjustKeyBytes, i), Player: ledger.PlayerID(fmt.Sprintf("guest-%026d", i%ledger.MaxPlayers)), Amount: 1, Note: note,
+		}
+		if _, err := m.Adjust(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := m.Adjust(ctx, ledger.Adjustment{Key: "x", Player: "guest-x", Amount: 1, Note: note}); !errors.Is(err, ledger.ErrFull) {
+		t.Fatalf("GM 鍵填滿之後應回 ErrFull，得到 %v", err)
 	}
 	grown := heapAlloc() - before
 	np, nr, nb := m.Size()

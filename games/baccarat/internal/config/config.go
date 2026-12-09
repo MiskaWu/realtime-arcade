@@ -23,6 +23,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
+	GMAddr          string       // GM 埠（protocol.md §8）；可以是主機名稱，IP 只能是本機或私有網段
+	GMToken         []byte       // GM 端點的權杖（至少 32 位元組）；和 GMAddr 都有才開 GM 埠
 }
 
 // 讀設定時的錯誤。
@@ -61,8 +63,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
 	}
-	if err := checkAdminAddr(c.AdminAddr); err != nil {
+	if err := checkPrivateAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
+	}
+	if c.GMAddr = get("MR_GM_ADDR", ""); c.GMAddr != "" {
+		if err := checkPrivateAddr(c.GMAddr); err != nil {
+			return c, fmt.Errorf("MR_GM_ADDR %q 只能綁本機或私有網段: %w", c.GMAddr, err)
+		}
 	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
@@ -79,8 +86,18 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
+	// GM 埠要 MR_GM_ADDR 與這把密鑰都有才開，缺一個就不開、不報錯；正式環境兩個都不給（protocol.md §8）。
+	if gm := get("MR_GM_TOKEN", ""); gm != "" {
+		if len(gm) < 32 {
+			return c, fmt.Errorf("MR_GM_TOKEN 至少 32 位元組: %w", ErrInvalid)
+		}
+		c.GMToken = []byte(gm)
+	}
 	return c, nil
 }
+
+// GMEnabled 回報要不要開 GM 埠：MR_GM_ADDR 與 MR_GM_TOKEN 都有才開。
+func (c Config) GMEnabled() bool { return c.GMAddr != "" && c.GMToken != nil }
 
 // isLoopback 回報 host:port 是否綁在本機（localhost、127.0.0.0/8、::1）。
 func isLoopback(addr string) bool {
@@ -95,9 +112,9 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkAdminAddr：管理埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
+// checkPrivateAddr：管理埠與 GM 埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
 // 主機名在啟動時無法判斷位址範圍（例如部署平台的內網名稱），照用。
-func checkAdminAddr(addr string) error {
+func checkPrivateAddr(addr string) error {
 	h, _, err := net.SplitHostPort(addr)
 	if err != nil || h == "" {
 		return ErrInvalid
@@ -150,6 +167,6 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "gm_addr", c.GMAddr, "gm_endpoints", c.GMEnabled(),
 	}
 }

@@ -132,6 +132,7 @@ func TestStatic(t *testing.T) {
 	for path, want := range map[string]int{
 		"/": 200, "/table": 200, "/assets/app-1.js": 200,
 		"/assets/none.js": 404, "/v1/none": 404, "/metrics": 404, "/debug/pprof/": 404,
+		"/internal/gm/v1/balance?player=a": 404, "/internal/gm/v1/adjust": 404, "/internal": 404, "/internal%2fgm/v1/balance": 404,
 	} {
 		w := do(t, s, http.MethodGet, path, "", "1.1.1.1", "")
 		if w.Code != want {
@@ -140,5 +141,9 @@ func TestStatic(t *testing.T) {
 		if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("X-Frame-Options") != "DENY" {
 			t.Errorf("%s 沒有安全標頭", path)
 		}
+	}
+	// GM 端點只在 GM 埠：公開埠用 POST 打也是 404，不是「方法不允許」（protocol.md §4、§8）。
+	if w := do(t, s, http.MethodPost, "/internal/gm/v1/adjust", `{}`, "1.1.1.1", ""); w.Code != http.StatusNotFound {
+		t.Errorf("公開埠 POST GM 端點得到 %d，應為 404", w.Code)
 	}
 }

@@ -24,6 +24,8 @@ const (
 	MaxPlayers = 20_000
 	// MaxForgotten 是記得多少個已忘掉的局號（約 20 小時的局數），讓這些局的新扣款照樣回 ErrEscrowClosed。
 	MaxForgotten = 4_096
+	// MaxAdjustKeys 是記住結果的 GM 調整鍵數上限（每個最多約 800 位元組，合計約 8 MB）。GM 鍵不隨玩家或局忘掉。
+	MaxAdjustKeys = 10_000
 )
 
 // Limits 是記憶體帳本的上界；NewMemory 用上面的常數，測試可以用小的值。
@@ -37,6 +39,8 @@ type Limits struct {
 	MaxPlayers int
 	// MaxForgotten：已忘掉的局號記得幾個。
 	MaxForgotten int
+	// MaxAdjustKeys：記住結果的 GM 調整鍵數。滿了，新的鍵回 ErrFull、不留紀錄；已記住的鍵照樣回原結果。
+	MaxAdjustKeys int
 }
 
 // Memory 是記憶體版的帳本：platform/ledger 的替身，程序結束就沒了。一把鎖管整本帳，所以每筆交易都是原子的。
@@ -57,6 +61,8 @@ type Memory struct {
 	forgotLog []RoundID // 環狀，長度 MaxForgotten
 	forgotAt  int
 	bets      map[Ref]*betRecord
+	adjusts   map[string]*adjustRecord // GM 鍵（不含 gm/ 前綴）→ 第一次的確定結果；不隨玩家或局忘掉
+	adjusted  int64                    // GM 調整的淨額
 	stats     Stats
 }
 
@@ -66,6 +72,7 @@ type Stats struct {
 	EarlyForgottenRounds int64 // 注的紀錄滿了、在保留的局數內提早忘掉的局數
 	FullBets             int64 // 注的紀錄滿了、提早忘局也騰不出空間而拒絕的扣款數
 	FullPlayers          int64 // 玩家數滿了、沒有可以移除的玩家而拒絕的新帳戶數
+	FullAdjustKeys       int64 // GM 鍵的紀錄滿了而拒絕的 GM 調整數
 }
 
 // Stats 見型別說明。
@@ -101,22 +108,86 @@ type betRecord struct {
 }
 
 var (
-	_ Ledger  = (*Memory)(nil)
-	_ Auditor = (*Memory)(nil)
+	_ Ledger   = (*Memory)(nil)
+	_ Auditor  = (*Memory)(nil)
+	_ Adjuster = (*Memory)(nil)
 )
+
+// GM 調整的淨額不會溢位：生效的補發每筆不超過 MaxAdjustedBalance（補完的餘額不超過它），扣回每筆不超過當時的錢包，
+// 錢包又只能靠贏慢慢超過它（TestAdjustCapLeavesRoomForWins）。鍵數乘上限放不進 int64 時這行編譯不過。
+const _ int64 = MaxAdjustKeys * MaxAdjustedBalance
+
+// adjustRecord 是一個 GM 鍵第一次的確定結果。
+type adjustRecord struct {
+	adj     Adjustment
+	balance int64 // 生效時的調整後 W[p]
+	err     error // nil 是生效；否則是 ErrInsufficient、ErrLimit 或 ErrNoAccount
+}
+
+// Adjust 見 Adjuster。GM 鍵另外存，不隨玩家被移除或局被忘掉：被移除再進來的玩家收到重送也不會再生效。
+func (m *Memory) Adjust(_ context.Context, a Adjustment) (int64, error) {
+	if !a.valid() {
+		return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, ErrInvalid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rec, seen := m.adjusts[a.Key]
+	if !seen {
+		if len(m.adjusts) >= m.lim.MaxAdjustKeys {
+			m.stats.FullAdjustKeys++
+			return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, ErrFull)
+		}
+		rec = &adjustRecord{adj: a}
+		acc := m.players[a.Player]
+		switch {
+		case acc == nil:
+			rec.err = ErrNoAccount
+		case acc.wallet+a.Amount < 0: // 只看錢包：託管中的注不算
+			rec.err = ErrInsufficient
+		case a.Amount > 0 && acc.wallet+a.Amount > MaxAdjustedBalance:
+			rec.err = ErrLimit
+		default:
+			acc.wallet += a.Amount
+			m.adjusted += a.Amount
+			rec.balance = acc.wallet
+		}
+		if acc != nil {
+			m.touch(a.Player, acc)
+		}
+		m.adjusts[a.Key] = rec
+	}
+	switch {
+	case rec.adj != a:
+		return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, ErrKeyConflict)
+	case rec.err != nil:
+		return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, rec.err)
+	default:
+		return rec.balance, nil
+	}
+}
+
+// Adjusted 見 Auditor。
+func (m *Memory) Adjusted(context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.adjusted, nil
+}
 
 // NewMemory 建一本空的帳，用正式的上界。
 func NewMemory() *Memory {
-	return NewMemoryWithLimits(Limits{KeepRounds: KeepRounds, MaxBets: MaxBets, MaxPlayers: MaxPlayers, MaxForgotten: MaxForgotten})
+	return NewMemoryWithLimits(Limits{
+		KeepRounds: KeepRounds, MaxBets: MaxBets, MaxPlayers: MaxPlayers, MaxForgotten: MaxForgotten, MaxAdjustKeys: MaxAdjustKeys,
+	})
 }
 
 // NewMemoryWithLimits 建一本空的帳；每個上界至少是 1。
 func NewMemoryWithLimits(l Limits) *Memory {
 	l.KeepRounds, l.MaxBets, l.MaxPlayers, l.MaxForgotten = max(l.KeepRounds, 1), max(l.MaxBets, 1), max(l.MaxPlayers, 1), max(l.MaxForgotten, 1)
+	l.MaxAdjustKeys = max(l.MaxAdjustKeys, 1)
 	return &Memory{
 		lim: l, players: map[PlayerID]*account{}, fresh: list.New(), used: list.New(),
 		rounds: map[RoundID]*roundBook{}, forgotten: map[RoundID]struct{}{}, forgotLog: make([]RoundID, l.MaxForgotten),
-		bets: map[Ref]*betRecord{},
+		bets: map[Ref]*betRecord{}, adjusts: map[string]*adjustRecord{},
 	}
 }
 

@@ -2,9 +2,65 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// MR_GM_TOKEN 沒給時 GM 端點不存在（protocol.md §8）；給了要至少 32 位元組；日誌裡只看得到有沒有給，看不到值。
+// GM 埠要 MR_GM_ADDR 與 MR_GM_TOKEN 兩個都有才開，缺一個就不開、也不報錯（protocol.md §8）。
+func TestGMPort(t *testing.T) {
+	const long = "gm-token-for-config-test-0123456789"
+	tests := []struct {
+		name   string
+		addr   string
+		tok    string
+		wantOn bool
+		err    error
+	}{
+		{"兩個都沒給", "", "", false, nil},
+		{"只給權杖", "", long, false, nil},
+		{"只給位址", "10.0.0.5:9091", "", false, nil},
+		{"兩個都給", "10.0.0.5:9091", long, true, nil},
+		{"主機名稱照收", "gm-baccarat-a:9091", long, true, nil},
+		{"本機", "127.0.0.1:9091", long, true, nil},
+		{"權杖太短", "10.0.0.5:9091", long[:31], false, ErrInvalid},
+		{"權杖太短、沒給位址也擋", "", long[:31], false, ErrInvalid},
+		{"綁全部介面", "0.0.0.0:9091", long, false, ErrInvalid},
+		{"省略主機", ":9091", long, false, ErrInvalid},
+		{"公網位址", "8.8.8.8:9091", long, false, ErrInvalid},
+		{"沒有埠", "10.0.0.5", long, false, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"MR_TEST_MODE": "1"}
+			if tt.addr != "" {
+				env["MR_GM_ADDR"] = tt.addr
+			}
+			if tt.tok != "" {
+				env["MR_GM_TOKEN"] = tt.tok
+			}
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			if c.GMEnabled() != tt.wantOn {
+				t.Errorf("GMEnabled() = %v，要 %v", c.GMEnabled(), tt.wantOn)
+			}
+			if tt.wantOn && (c.GMAddr != tt.addr || !slices.Equal(c.GMToken, []byte(tt.tok))) {
+				t.Errorf("GMAddr = %q、GMToken = %q，要 %q、%q", c.GMAddr, c.GMToken, tt.addr, tt.tok)
+			}
+			masked := fmt.Sprint(c.Masked()...)
+			if strings.Contains(masked, long) || !strings.Contains(masked, fmt.Sprint("gm_endpoints", tt.wantOn)) {
+				t.Errorf("日誌的設定 %q 應只寫 GM 埠開了沒，不寫權杖", masked)
+			}
+		})
+	}
+}
 
 func lookup(m map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) {

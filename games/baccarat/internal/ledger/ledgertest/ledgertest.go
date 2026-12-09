@@ -21,6 +21,7 @@ import (
 // Target 是受測的帳本。
 type Target interface {
 	ledger.Ledger
+	ledger.Adjuster
 	ledger.Auditor
 }
 
@@ -45,6 +46,13 @@ func Run(t *testing.T, open func(t *testing.T) Target) {
 		{"同時送：扣款不會超過餘額", concurrentBets},
 		{"同時送：結算與退款只有一個生效", concurrentClose},
 		{"同時送：關閉託管與在途的扣款互斥", concurrentEscrow},
+		{"GM 調整：補發與扣回", adjustBasics},
+		{"GM 調整：同一個鍵只生效一次", adjustIdempotent},
+		{"GM 調整：餘額不足是確定結果", adjustInsufficient},
+		{"GM 調整：上限", adjustLimit},
+		{"GM 調整：沒有帳戶", adjustNoAccount},
+		{"GM 調整：不合規定的內容不留紀錄", adjustInvalid},
+		{"同時送：GM 調整同一個鍵只生效一次、扣回不會超過餘額", concurrentAdjust},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -90,8 +98,8 @@ func (e *env) state(players []ledger.PlayerID, rounds []ledger.RoundID) string {
 	e.Helper()
 	ctx := e.Context()
 	var s strings.Builder
-	fmt.Fprintf(&s, "H=%d G=%d R=%d 忘掉的局=%v", must[int64](e)(e.House(ctx)), must[int64](e)(e.Granted(ctx)), must[int64](e)(e.Retired(ctx)),
-		must[ledger.Totals](e)(e.Forgotten(ctx)))
+	fmt.Fprintf(&s, "H=%d G=%d R=%d A=%d 忘掉的局=%v", must[int64](e)(e.House(ctx)), must[int64](e)(e.Granted(ctx)), must[int64](e)(e.Retired(ctx)),
+		must[int64](e)(e.Adjusted(ctx)), must[ledger.Totals](e)(e.Forgotten(ctx)))
 	for _, p := range players {
 		fmt.Fprintf(&s, " W[%s]=%d", p, e.balance(p))
 	}
@@ -106,7 +114,7 @@ func (e *env) state(players []ledger.PlayerID, rounds []ledger.RoundID) string {
 func (e *env) invariants(players []ledger.PlayerID, rounds []ledger.RoundID) {
 	e.Helper()
 	ctx := e.Context()
-	granted := must[int64](e)(e.Granted(ctx))
+	granted := must[int64](e)(e.Granted(ctx)) + must[int64](e)(e.Adjusted(ctx)) // GM 調整的淨額和發放一樣是從外面進來的積分
 	house := must[int64](e)(e.House(ctx))
 	retired := must[int64](e)(e.Retired(ctx))
 	var wallets, escrows, wantHouse, wantWallets int64
@@ -146,7 +154,7 @@ func (e *env) invariants(players []ledger.PlayerID, rounds []ledger.RoundID) {
 	h, w := flows(gone)
 	wantHouse, wantWallets = wantHouse+h, wantWallets+w
 	if wallets+escrows+house+retired != granted {
-		e.Fatalf("不守恆：玩家 %d + 託管 %d + 莊家 %d + 移出帳本 %d ≠ 發過的 %d", wallets, escrows, house, retired, granted)
+		e.Fatalf("不守恆：玩家 %d + 託管 %d + 莊家 %d + 移出帳本 %d ≠ 發過的加 GM 調整 %d", wallets, escrows, house, retired, granted)
 	}
 	if house != wantHouse || wallets+retired != granted+wantWallets {
 		e.Fatalf("莊家 %d、玩家合計 %d，照依種類的合計應為 %d、%d", house, wallets, wantHouse, granted+wantWallets)
@@ -445,8 +453,8 @@ func (r *rng) n(k int) int {
 	return int((z ^ (z >> 31)) % uint64(k))
 }
 
-// anyOrder 是性質測試：從很小的一池鍵裡隨機送扣款、結算、退款、關閉託管，鍵會一再重複、內容有時不同、了結可能先到。
-// 每一步都斷言不變量，並斷言同一筆交易的確定結果之後不會變。固定種子 20 個加一個隨機種子，失敗時印出種子。
+// anyOrder 是性質測試：從很小的一池鍵裡隨機送扣款、結算、退款、關閉託管與 GM 調整，鍵會一再重複、內容有時不同、了結可能先到。
+// 每一步都斷言不變量（含 GM 調整的守恆式），並斷言同一筆交易的確定結果之後不會變。固定種子 20 個加一個隨機種子，失敗時印出種子。
 func anyOrder(e *env) {
 	ctx := e.Context()
 	var random [8]byte
@@ -467,10 +475,32 @@ func anyOrder(e *env) {
 		e.grant(mine...)
 		bets, closes := map[ledger.Bet]error{}, map[ledger.Close]error{}
 		closedBy := map[ledger.Ref]ledger.Close{}
+		type outcome struct {
+			balance int64
+			err     error
+		}
+		adjusts := map[ledger.Adjustment]outcome{}
+		adjustedBy := map[string]ledger.Adjustment{}
 		for step := range 200 {
 			b := bet(mine[r.n(2)], ledger.BetID(strconv.Itoa(r.n(12))), myRounds[r.n(2)], rules.Area(1+r.n(3)), int64(1000*(1+r.n(3))))
 			what := fmt.Sprintf("種子 %#x 第 %d 步", seed, step)
-			switch op := r.n(20); {
+			switch op := r.n(24); {
+			case op >= 20:
+				a := adjust(fmt.Sprintf("g%d-%d", n, r.n(6)), mine[r.n(2)], []int64{500, -500, 3_000, -8_000}[r.n(4)])
+				got, err := e.Adjust(ctx, a)
+				if !oneOf(err, nil, ledger.ErrInsufficient, ledger.ErrKeyConflict) {
+					e.Fatalf("%s：GM 調整 %+v 得到 %v", what, a, err)
+				}
+				if first, seen := adjusts[a]; seen && (reason(err) != reason(first.err) || got != first.balance) {
+					e.Fatalf("%s：重送 GM 調整 %+v 得到 %d %v，第一次是 %d %v", what, a, got, err, first.balance, first.err)
+				}
+				adjusts[a] = outcome{got, err}
+				if prev, done := adjustedBy[a.Key]; done && !errors.Is(err, ledger.ErrKeyConflict) && prev != a {
+					e.Fatalf("%s：同一個 GM 鍵接受了兩種內容：%+v、%+v", what, prev, a)
+				}
+				if !errors.Is(err, ledger.ErrKeyConflict) {
+					adjustedBy[a.Key] = a
+				}
 			case op < 9:
 				err := e.PlaceBet(ctx, b)
 				if !oneOf(err, nil, ledger.ErrInsufficient, ledger.ErrEscrowClosed, ledger.ErrKeyConflict) {
@@ -509,7 +539,9 @@ func anyOrder(e *env) {
 
 // reason 取出拒絕的原因，去掉包在外面的說明，才能互相比較。
 func reason(err error) string {
-	for _, r := range []error{ledger.ErrInsufficient, ledger.ErrEscrowClosed, ledger.ErrKeyConflict, ledger.ErrUnknownBet, ledger.ErrInvalid} {
+	for _, r := range []error{
+		ledger.ErrInsufficient, ledger.ErrEscrowClosed, ledger.ErrKeyConflict, ledger.ErrUnknownBet, ledger.ErrInvalid, ledger.ErrNoAccount, ledger.ErrLimit,
+	} {
 		if errors.Is(err, r) {
 			return r.Error()
 		}
@@ -629,4 +661,186 @@ func concurrentEscrow(e *env) {
 			e.Fatalf("局 %s 全退之後餘額 %d", r, got)
 		}
 	}
+}
+
+// adjust 是一筆 GM 調整。
+func adjust(key string, p ledger.PlayerID, amount int64) ledger.Adjustment {
+	return ledger.Adjustment{Key: key, Player: p, Amount: amount, Note: "原因 " + key}
+}
+
+// adjusted 斷言 GM 調整生效、回傳的調整後餘額是 want。
+func (e *env) adjusted(what string, a ledger.Adjustment, want int64) {
+	e.Helper()
+	got, err := e.Adjust(e.Context(), a)
+	e.ok(what, err)
+	if got != want {
+		e.Fatalf("%s：回傳的餘額 %d，應為 %d", what, got, want)
+	}
+}
+
+// refused 斷言 GM 調整被拒、原因是 want。
+func (e *env) refused(what string, a ledger.Adjustment, want error) {
+	e.Helper()
+	_, err := e.Adjust(e.Context(), a)
+	e.want(what, err, want)
+}
+
+func adjustBasics(e *env) {
+	ctx := e.Context()
+	players, rounds := []ledger.PlayerID{"a", "b"}, []ledger.RoundID{"r"}
+	e.grant(players...)
+	e.adjusted("補發", adjust("k1", "a", 500), ledger.NewPlayerGrant+500)
+	e.adjusted("扣回", adjust("k2", "a", -300), ledger.NewPlayerGrant+200)
+	if got := e.balance("a"); got != ledger.NewPlayerGrant+200 {
+		e.Fatalf("餘額 %d，應為 %d", got, ledger.NewPlayerGrant+200)
+	}
+	if got := must[int64](e)(e.Adjusted(ctx)); got != 200 {
+		e.Fatalf("GM 調整的淨額 %d，應為 200", got)
+	}
+	// 託管中的注不算：押了 10,000 之後只剩 200 可以扣。
+	b := bet("a", "1", "r", rules.AreaPlayer, ledger.NewPlayerGrant)
+	e.ok("扣款", e.PlaceBet(ctx, b))
+	e.refused("扣回超過錢包（不算託管）", adjust("k3", "a", -201), ledger.ErrInsufficient)
+	e.adjusted("扣到 0", adjust("k4", "a", -200), 0)
+	// GM 的鍵和注的鍵是不同的命名空間：同樣叫 1 也互不影響。
+	e.adjusted("和注同名的 GM 鍵", adjust("1", "a", 50), 50)
+	e.ok("結算", e.CloseBet(ctx, e.settle(b, rules.PlayerWins)))
+	e.adjusted("另一位玩家", adjust("k5", "b", -ledger.NewPlayerGrant), 0)
+	if got := must[int64](e)(e.Adjusted(ctx)); got != 50-ledger.NewPlayerGrant { // +500 −300 −200 +50 −10,000
+		e.Fatalf("GM 調整的淨額 %d", got)
+	}
+	e.invariants(players, rounds)
+}
+
+func adjustIdempotent(e *env) {
+	ctx := e.Context()
+	players, rounds := []ledger.PlayerID{"a", "b"}, []ledger.RoundID{"r"}
+	e.grant(players...)
+	a := adjust("k", "a", 500)
+	e.adjusted("補發", a, ledger.NewPlayerGrant+500)
+	e.ok("扣款", e.PlaceBet(ctx, bet("a", "1", "r", rules.AreaPlayer, 100)))
+	once := e.state(players, rounds)
+	// 重送回同一個結果，連當時的調整後餘額也一樣；帳不動。
+	e.adjusted("重送", a, ledger.NewPlayerGrant+500)
+	other := a
+	other.Note = "另一個原因"
+	for _, x := range []ledger.Adjustment{adjust("k", "a", 400), adjust("k", "a", -500), adjust("k", "b", 500), other} {
+		e.refused(fmt.Sprintf("同鍵不同內容 %+v", x), x, ledger.ErrKeyConflict)
+	}
+	if got := e.state(players, rounds); got != once {
+		e.Fatalf("重送改了帳：\n前 %s\n後 %s", once, got)
+	}
+	e.invariants(players, rounds)
+}
+
+func adjustInsufficient(e *env) {
+	ctx := e.Context()
+	players := []ledger.PlayerID{"a"}
+	e.grant(players...)
+	over := adjust("k", "a", -ledger.NewPlayerGrant-1)
+	before := e.state(players, nil)
+	e.refused("扣回超過餘額", over, ledger.ErrInsufficient)
+	if got := e.state(players, nil); got != before {
+		e.Fatalf("被拒的扣回改了帳：\n前 %s\n後 %s", before, got)
+	}
+	// 拒絕是這個鍵的確定結果：之後餘額夠了，重送仍是拒絕；新的鍵才會成功。
+	e.adjusted("補發", adjust("k2", "a", 5), ledger.NewPlayerGrant+5)
+	e.refused("餘額夠了重送", over, ledger.ErrInsufficient)
+	e.refused("被拒的鍵換內容", adjust("k", "a", -1), ledger.ErrKeyConflict)
+	e.adjusted("扣到剛好 0", adjust("k3", "a", -ledger.NewPlayerGrant-5), 0)
+	if got := must[int64](e)(e.Adjusted(ctx)); got != -ledger.NewPlayerGrant {
+		e.Fatalf("GM 調整的淨額 %d，應為 %d", got, -ledger.NewPlayerGrant)
+	}
+	e.invariants(players, nil)
+}
+
+func adjustLimit(e *env) {
+	players := []ledger.PlayerID{"a"}
+	e.grant(players...)
+	room := int64(ledger.MaxAdjustedBalance - ledger.NewPlayerGrant)
+	over := adjust("k", "a", room+1)
+	before := e.state(players, nil)
+	e.refused("補發後超過上限", over, ledger.ErrLimit)
+	if got := e.state(players, nil); got != before {
+		e.Fatalf("被拒的補發改了帳：\n前 %s\n後 %s", before, got)
+	}
+	e.adjusted("補到剛好上限", adjust("k2", "a", room), ledger.MaxAdjustedBalance)
+	e.refused("在上限再補 1", adjust("k3", "a", 1), ledger.ErrLimit)
+	e.adjusted("在上限扣回", adjust("k4", "a", -1_000), ledger.MaxAdjustedBalance-1_000)
+	// 確定結果：餘額降下來之後重送仍是超過上限。
+	e.refused("餘額降了重送", over, ledger.ErrLimit)
+	e.refused("在上限時被拒的鍵重送", adjust("k3", "a", 1), ledger.ErrLimit)
+	e.invariants(players, nil)
+}
+
+func adjustNoAccount(e *env) {
+	ctx := e.Context()
+	a := adjust("k", "unseen", 500)
+	e.refused("沒有帳戶", a, ledger.ErrNoAccount)
+	if got := e.balance("unseen"); got != 0 {
+		e.Fatalf("沒有帳戶的玩家餘額 %d", got)
+	}
+	if g := must[int64](e)(e.Granted(ctx)); g != 0 {
+		e.Fatalf("GM 調整替沒來過的玩家開了戶：發出 %d", g)
+	}
+	// 確定結果：玩家之後進來了，重送仍是沒有帳戶；新的鍵才會生效。
+	e.grant("unseen")
+	e.refused("開戶之後重送", a, ledger.ErrNoAccount)
+	e.adjusted("新的鍵", adjust("k2", "unseen", 500), ledger.NewPlayerGrant+500)
+	e.invariants([]ledger.PlayerID{"unseen"}, nil)
+}
+
+func adjustInvalid(e *env) {
+	players := []ledger.PlayerID{"a"}
+	e.grant(players...)
+	before := e.state(players, nil)
+	long := strings.Repeat("k", ledger.MaxAdjustKeyBytes+1)
+	for _, a := range []ledger.Adjustment{
+		adjust("k", "a", 0),
+		adjust("k", "a", ledger.MaxAdjustAmount+1),
+		adjust("k", "a", -ledger.MaxAdjustAmount-1),
+		adjust("k", "a", -1<<63),
+		{Key: "k", Player: "a", Amount: 1, Note: ""},
+		{Key: "k", Player: "a", Amount: 1, Note: strings.Repeat("字", 167)}, // 501 位元組
+		{Key: "k", Player: "a", Amount: 1, Note: "\xff"},
+		adjust("", "a", 1), adjust("gm/k", "a", 1), adjust("k k", "a", 1), adjust(long, "a", 1),
+		adjust("k", "", 1), adjust("k", "a/b", 1), adjust("k", "玩家", 1), adjust("k", ledger.PlayerID(long), 1),
+	} {
+		e.refused(fmt.Sprintf("不合規定 %+v", a), a, ledger.ErrInvalid)
+	}
+	if got := e.state(players, nil); got != before {
+		e.Fatalf("不合規定的調整改了帳：\n前 %s\n後 %s", before, got)
+	}
+	// 沒有留紀錄：同一個鍵送合法的內容會生效；邊界上的值都合法（附註剛好 500 位元組）。
+	e.adjusted("同一個鍵送合法內容", ledger.Adjustment{Key: "k", Player: "a", Amount: 1, Note: strings.Repeat("字", 166) + "xx"}, ledger.NewPlayerGrant+1)
+	e.adjusted("最長的鍵", adjust(strings.Repeat("k", ledger.MaxAdjustKeyBytes), "a", -1), ledger.NewPlayerGrant)
+	e.adjusted("鍵的每一種字元", adjust("AZaz09._:-", "a", 1), ledger.NewPlayerGrant+1)
+	e.invariants(players, nil)
+}
+
+func concurrentAdjust(e *env) {
+	e.grant("a")
+	type result struct {
+		balance int64
+		err     error
+	}
+	res := make([]result, 40)
+	together(len(res), func(i int) { // 20 個鍵各送兩次，每筆扣 2,000，餘額只夠 5 筆
+		b, err := e.Adjust(e.Context(), adjust(fmt.Sprint("k", i/2), "a", -2_000))
+		res[i] = result{b, err}
+	})
+	applied := 0
+	for i := 0; i < len(res); i += 2 {
+		x, y := res[i], res[i+1]
+		if reason(x.err) != reason(y.err) || x.balance != y.balance || !oneOf(x.err, nil, ledger.ErrInsufficient) {
+			e.Fatalf("鍵 %d 兩次的結果：%v、%v", i/2, x, y)
+		}
+		if x.err == nil {
+			applied++
+		}
+	}
+	if applied != 5 || e.balance("a") != 0 {
+		e.Fatalf("生效 %d 筆、餘額 %d，應為 5 筆、0", applied, e.balance("a"))
+	}
+	e.invariants([]ledger.PlayerID{"a"}, nil)
 }

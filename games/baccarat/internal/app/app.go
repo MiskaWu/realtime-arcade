@@ -21,6 +21,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/api"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/gmapi"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
@@ -41,6 +42,7 @@ type App struct {
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
 	admin   *http.Server
+	gm      *http.Server // GM 埠（protocol.md §8）；沒有 GM 埠的 listener 時不服務
 
 	stopTable context.CancelFunc
 	tableErr  chan error // 容量 1：牌桌結束的原因
@@ -73,6 +75,10 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: adminHandler(reg), ReadHeaderTimeout: 5 * time.Second}
+	// GM 埠只有 GM 的兩個端點；本文上限 4 KiB，10 秒讀不完就斷。
+	gm := http.NewServeMux()
+	gmapi.Register(gm, gmapi.Config{Token: cfg.GMToken, Ledger: led, Logger: logger})
+	a.gm = &http.Server{Handler: gm, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	return a, nil
 }
 
@@ -90,6 +96,8 @@ func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
 			func(s ledger.Stats) int64 { return s.FullBets }),
 		counter("baccarat_ledger_full_players_total", "沒有可以移除的玩家而拒絕的新帳戶數（玩家進桌收到坐不下）",
 			func(s ledger.Stats) int64 { return s.FullPlayers }),
+		counter("baccarat_ledger_full_adjust_keys_total", "GM 鍵的紀錄滿了而拒絕的 GM 調整數（GM 收到結果不明）",
+			func(s ledger.Stats) int64 { return s.FullAdjustKeys }),
 	)
 }
 
@@ -115,13 +123,26 @@ func (a *App) Start(ctx context.Context) {
 	go func() { a.tableErr <- a.table.Run(tctx) }()
 }
 
-// Serve 在兩個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
-func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
+// Listeners 是 Serve 要服務的埠。GM 是 nil 就沒有 GM 埠（MR_GM_ADDR 與 MR_GM_TOKEN 缺一個時）。
+type Listeners struct {
+	Public, Admin, GM net.Listener
+}
+
+// gmCloseWait 是關 GM 埠時等處理中的請求的上限：本文最多 4 KiB、帳本一筆交易，正常幾毫秒就完。
+const gmCloseWait = 2 * time.Second
+
+// Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
+func (a *App) Serve(ctx context.Context, l Listeners) error {
 	a.Start(ctx)
-	errc := make(chan error, 2)
-	go func() { errc <- serve(a.public, public) }()
-	go func() { errc <- serve(a.admin, admin) }()
-	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
+	errc := make(chan error, 3)
+	go func() { errc <- serve(a.public, l.Public) }()
+	go func() { errc <- serve(a.admin, l.Admin) }()
+	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
+	if l.GM != nil {
+		go func() { errc <- serve(a.gm, l.GM) }()
+		attrs = append(attrs, "gm", l.GM.Addr().String())
+	}
+	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 
 	var runErr error
 	select {
@@ -131,7 +152,12 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin))
+	// GM 埠最先關，之後才排空（protocol.md §8）：換版時新舊位子共用同一個名稱，舊位子關了 GM 才會改打新位子；
+	// 不先關，排空那半分鐘的調整會進舊位子的帳，然後跟著程序消失。
+	gmCtx, gmCancel := context.WithTimeout(total, gmCloseWait)
+	gmErr := closeHTTP(gmCtx, a.gm)
+	gmCancel()
+	err := errors.Join(runErr, gmErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin))
 	if a.webRoot != nil {
 		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
 	}

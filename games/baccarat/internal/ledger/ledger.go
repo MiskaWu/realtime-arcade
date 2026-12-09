@@ -6,6 +6,7 @@ package ledger
 import (
 	"context"
 	"errors"
+	"unicode/utf8"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
@@ -14,14 +15,29 @@ import (
 // NewPlayerGrant 是新玩家第一次進來時發的積分。
 const NewPlayerGrant = 10_000
 
+// GM 調整的上限（game-rules §6「GM 調整」）。
+const (
+	// MaxAdjustAmount 是一筆 GM 調整金額的絕對值上限，和 platform/ledger 的單筆上限相同。超過是內容不合規定。
+	MaxAdjustAmount = 1<<53 - 1
+	// MaxAdjustedBalance 是 GM 調整之後 W[p] 的上限，超過回 ErrLimit。比 2^53 小很多：結算不能拒絕，
+	// 之後再怎麼贏（一局最多淨贏 16,000、一局至少約 19 秒）也要幾十萬年才到得了前端能精確表示的 2^53−1。
+	MaxAdjustedBalance = 1_000_000_000_000
+	// MaxNoteBytes 是 GM 調整附註的上限（位元組），和 platform/ledger、GM 的原因上限相同。
+	MaxNoteBytes = 500
+	// MaxAdjustKeyBytes 是 GM 的編號長度上限，格式和 GM 的編號相同：[A-Za-z0-9._:-]{1,128}。
+	MaxAdjustKeyBytes = 128
+)
+
 // 帳本的拒絕。除了 ErrInvalid、ErrUnknownBet 與 ErrFull，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
 var (
 	ErrInsufficient = errors.New("餘額不足")
 	ErrEscrowClosed = errors.New("這局的託管已關閉")
 	ErrKeyConflict  = errors.New("同一個交易鍵已經有內容不同的交易")
-	ErrUnknownBet   = errors.New("沒有這筆已生效的注") // 沒有記錄：注之後生效了，可以用同一個鍵再送
-	ErrInvalid      = errors.New("交易的內容不合規定") // 沒有記錄：呼叫端寫錯
-	ErrFull         = errors.New("帳本已滿")      // 沒有記錄：記憶體帳本到了上界，稍後可以用同一個鍵再送
+	ErrNoAccount    = errors.New("沒有這位玩家的帳戶")  // GM 調整：不替沒來過或已被移出帳本的玩家開戶
+	ErrLimit        = errors.New("調整後的餘額超過上限") // GM 調整：見 MaxAdjustedBalance
+	ErrUnknownBet   = errors.New("沒有這筆已生效的注")  // 沒有記錄：注之後生效了，可以用同一個鍵再送
+	ErrInvalid      = errors.New("交易的內容不合規定")  // 沒有記錄：呼叫端寫錯
+	ErrFull         = errors.New("帳本已滿")       // 沒有記錄：記憶體帳本到了上界，稍後可以用同一個鍵再送
 )
 
 // PlayerID 是玩家。三種識別字都不得是空字串或含「/」（交易鍵用「/」分段）。
@@ -90,8 +106,49 @@ type Ledger interface {
 	RoundBets(ctx context.Context, r RoundID) ([]Bet, error)
 }
 
+// Adjustment 是一筆 GM 調整：GM 調整帳戶 A 與玩家錢包 W[p] 之間，交易鍵 gm/<Key>。內容是 Player、Amount、Note。
+type Adjustment struct {
+	Key    string // GM 的指令或申請編號，不含 gm/ 前綴
+	Player PlayerID
+	Amount int64  // 正數補發、負數扣回；不為 0，絕對值不超過 MaxAdjustAmount
+	Note   string // 原因，不可改；合法的 UTF-8，最多 MaxNoteBytes 位元組
+}
+
+// valid 回報內容合不合 game-rules §6「GM 調整」：鍵與玩家是 GM 的編號格式、金額不為 0 且在單筆上限內、附註必填且是合法的 UTF-8。
+func (a Adjustment) valid() bool {
+	return ValidGMID(a.Key) && ValidGMID(string(a.Player)) &&
+		a.Amount != 0 && a.Amount >= -MaxAdjustAmount && a.Amount <= MaxAdjustAmount &&
+		a.Note != "" && len(a.Note) <= MaxNoteBytes && utf8.ValidString(a.Note)
+}
+
+// ValidGMID 回報 s 是不是 GM 的編號格式 [A-Za-z0-9._:-]{1,MaxAdjustKeyBytes}：GM 調整的鍵與玩家都用它
+// （和 GM 那一側的編號同一個格式；百家樂的玩家編號是 UUID，合這個格式）。
+func ValidGMID(s string) bool {
+	if s == "" || len(s) > MaxAdjustKeyBytes {
+		return false
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '.', c == '_', c == ':', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Adjuster 是 GM 調整的寫入（game-rules §6「GM 調整」），牌桌不需要。
+type Adjuster interface {
+	// Adjust 記一筆 GM 調整，回傳這筆生效之後的 W[p]（重送回同一個值）。
+	// 確定的拒絕（同內容重送回同一個）：ErrInsufficient、ErrLimit、ErrNoAccount；內容不同回 ErrKeyConflict。
+	// 不留紀錄：ErrInvalid、ErrFull。其他錯誤代表結果不明，以同一個鍵重送。
+	Adjust(ctx context.Context, a Adjustment) (int64, error)
+}
+
 // Auditor 是對帳用的讀取，牌桌不需要。
 type Auditor interface {
+	// Adjusted 是 GM 調整的淨額：生效的補發為正、扣回為負。Σ W[p] + Σ E[r] + H + Retired 恆等於 Granted + Adjusted。
+	Adjusted(ctx context.Context) (int64, error)
 	// RoundTotals 是這局依種類的合計。
 	RoundTotals(ctx context.Context, r RoundID) (Totals, error)
 	// Escrow 是 E[r]。

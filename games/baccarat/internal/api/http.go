@@ -110,7 +110,8 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" {
+		// 管理埠與 GM 埠才有的路徑（protocol.md §4、§8）：公開埠一律 404，不落到前端，也不回「方法不允許」。
+		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" || p == "/internal" || strings.HasPrefix(p, "/internal/") {
 			http.NotFound(w, r)
 			return
 		}
