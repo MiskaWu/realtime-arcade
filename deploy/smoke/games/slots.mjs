@@ -65,7 +65,8 @@ try {
   }
   await page.screenshot({ path: join(outDir, "1-ready.png") });
 
-  await page.getByRole("button", { name: `線注 ${LINE_BET}` }).tap();
+  // 完全比對：「線注 1」會部分比對到「線注 10」
+  await page.getByRole("button", { name: `線注 ${LINE_BET}`, exact: true }).tap();
   const before = await balance();
   await spin.tap();
   await page.waitForTimeout(300);
