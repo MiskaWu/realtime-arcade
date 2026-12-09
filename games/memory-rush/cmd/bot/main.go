@@ -2,6 +2,7 @@
 //
 //	bot play --count 3                        # 3 個 bot 同時配對，各打一局
 //	bot loadtest --step-rooms 25 --duration 5m --out games/memory-rush/perf/results
+//	bot gameday --plan plan.json --out result.json   # 演練：照計畫上桌，結束時和資料庫逐筆對帳（tools/gameday）
 package main
 
 import (
@@ -23,7 +24,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/loadtest"
 )
 
-var errUsage = errors.New("用法：bot play|loadtest [旗標]")
+var errUsage = errors.New("用法：bot play|loadtest|gameday [旗標]")
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -44,6 +45,8 @@ func run(logger *slog.Logger, args []string) error {
 		return play(ctx, logger, args[1:])
 	case "loadtest":
 		return load(ctx, logger, args[1:])
+	case "gameday":
+		return drill(ctx, logger, args[1:])
 	}
 	return errUsage
 }

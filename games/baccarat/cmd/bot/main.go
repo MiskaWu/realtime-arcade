@@ -1,6 +1,7 @@
 // Command bot 是百家樂的無頭 bot：訪客登入、押一注、等到結算，走真實的 HTTPS 與 WebSocket。
 //
 //	bot play --base https://host/baccarat --count 3 --name L6   # 3 個 bot 同時上桌，各打完一局
+//	bot gameday --plan plan.json --server-log server.log --out result.json   # 演練（tools/gameday）
 //
 // 每個 bot 打完印一行「一局結束」（L6 冒煙以此計數）；押注的那一局作廢也算失敗。任何一個失敗，結束碼就不是 0。
 package main
@@ -21,7 +22,7 @@ import (
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 )
 
-var errUsage = errors.New("用法：bot play [--base 網址] [--count 數量] [--name 名稱前綴]")
+var errUsage = errors.New("用法：bot play [--base 網址] [--count 數量] [--name 名稱前綴]，或 bot gameday --plan 計畫檔 --out 結果檔")
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -32,12 +33,18 @@ func main() {
 }
 
 func run(logger *slog.Logger, args []string) error {
-	if len(args) == 0 || args[0] != "play" {
+	if len(args) == 0 {
 		return errUsage
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return play(ctx, logger, args[1:])
+	switch args[0] {
+	case "play":
+		return play(ctx, logger, args[1:])
+	case "gameday":
+		return drill(ctx, logger, args[1:])
+	}
+	return errUsage
 }
 
 func play(ctx context.Context, logger *slog.Logger, args []string) error {

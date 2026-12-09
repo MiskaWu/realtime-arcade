@@ -149,6 +149,31 @@ func (p *Postgres) GetReplay(ctx context.Context, matchID string) (Replay, error
 	return Replay{Log: row.Log, Result: row.Result}, nil
 }
 
+// SeatsByPlayers 列出這些玩家在每一局的座位，依局與座位排序（演練對帳用，只讀）。
+func (p *Postgres) SeatsByPlayers(ctx context.Context, playerIDs []string) ([]PlayerSeat, error) {
+	ids := make([]pgtype.UUID, len(playerIDs))
+	for i, s := range playerIDs {
+		var err error
+		if ids[i], err = parseUUID(s); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	rows, err := p.q.SeatsByPlayers(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("seats by players: %w", err)
+	}
+	out := make([]PlayerSeat, len(rows))
+	for i, r := range rows {
+		out[i] = PlayerSeat{MatchID: r.MatchID.String(), MatchPlayer: MatchPlayer{
+			Seat: uint8(r.Seat), PlayerID: r.PlayerID.String(), // 座位 0–3（資料表 CHECK）
+			Score: uint64(max(r.Score, 0)), Chips: uint64(max(r.Chips, 0)), Wagered: uint64(max(r.Wagered, 0)), PaidOut: uint64(max(r.PaidOut, 0)),
+		}}
+	}
+	return out, nil
+}
+
 // Ping 確認資料庫可用（/readyz）。
 func (p *Postgres) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)

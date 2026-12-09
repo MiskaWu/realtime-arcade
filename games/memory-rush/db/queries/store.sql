@@ -31,3 +31,10 @@ ORDER BY b.best_score DESC, b.player_id;
 
 -- name: GetReplay :one
 SELECT log, result FROM replays WHERE match_id = $1;
+
+-- name: SeatsByPlayers :many
+-- 演練對帳（tools/gameday）：這些玩家在 match_players 的每一列，依局與座位排序。只讀。
+SELECT mp.match_id, mp.seat, mp.player_id::uuid AS player_id, mp.score, mp.chips, mp.wagered, mp.paid_out
+FROM match_players mp
+WHERE mp.player_id = ANY(@player_ids::uuid[])
+ORDER BY mp.match_id, mp.seat;

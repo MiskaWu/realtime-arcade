@@ -323,6 +323,13 @@ perf-report: ## 由 games/memory-rush/perf/results 更新 README 指標表
 explain: db-up ## 假資料上的 EXPLAIN (ANALYZE, BUFFERS)，存 games/memory-rush/perf/explain/（DAYS、MATCHES_PER_DAY、PLAYERS 可調）
 	scripts/explain.sh
 
+##@ 演練
+# 本機演練要搶記憶體的資料庫（對帳讀 match_players）；其他 TARGET 由 run.sh 回絕，不先起資料庫。
+TARGET   ?= local
+SCENARIO ?= tools/gameday/scenarios/default.yaml
+gameday: $(if $(filter local,$(TARGET)),$(DB_DEPS) migrate) ## 劇本裡的遊戲同時跑，bot 總帳和伺服器的帳逐筆對帳（TARGET=local；SCENARIO 換劇本；tools/gameday/README.md）
+	TARGET=$(TARGET) SCENARIO=$(SCENARIO) tools/gameday/run.sh
+
 ##@ 資料庫（podman）
 db-up: ## 啟動本機 postgres 容器（已在跑就略過）
 	@if ! $(PODMAN) container exists $(PG_NAME); then \

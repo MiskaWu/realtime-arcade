@@ -62,15 +62,15 @@ type Result struct {
 // PlayOne 以訪客登入，在下一個還來得及的下注時段押 amount 在 area，等到這一局的結算再關線。
 // 押注的那一局作廢時回 ErrVoided：注雖然退回了，這一局沒有打完。
 func (c *Client) PlayOne(ctx context.Context, name string, area pb.Area, amount uint32) (*Result, error) {
-	base, err := url.Parse(strings.TrimSuffix(c.Base, "/") + "/")
-	if err != nil {
-		return nil, fmt.Errorf("服務根 %q: %w", c.Base, err)
-	}
-	login, err := c.login(ctx, base, name)
+	base, err := c.BaseURL()
 	if err != nil {
 		return nil, err
 	}
-	ws, err := c.dial(ctx, base, login.GetWsUrl())
+	login, err := c.Login(ctx, base, name)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := c.Dial(ctx, base, login.GetWsUrl())
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +88,15 @@ func (c *Client) PlayOne(ctx context.Context, name string, area pb.Area, amount 
 	return s.res, nil
 }
 
+// BaseURL 是服務根，結尾補上斜線：相對參照（v1/…）才會解析在前綴底下。
+func (c *Client) BaseURL() (*url.URL, error) {
+	base, err := url.Parse(strings.TrimSuffix(c.Base, "/") + "/")
+	if err != nil {
+		return nil, fmt.Errorf("服務根 %q: %w", c.Base, err)
+	}
+	return base, nil
+}
+
 func (c *Client) httpClient() *http.Client {
 	if c.HTTP != nil {
 		return c.HTTP
@@ -95,7 +104,8 @@ func (c *Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
-func (c *Client) login(ctx context.Context, base *url.URL, name string) (*pb.GuestLoginResponse, error) {
+// Login 以訪客登入；base 是服務根（結尾帶斜線，見 BaseURL）。
+func (c *Client) Login(ctx context.Context, base *url.URL, name string) (*pb.GuestLoginResponse, error) {
 	body, err := proto.Marshal(&pb.GuestLoginRequest{DisplayName: name})
 	if err != nil {
 		return nil, fmt.Errorf("編碼登入請求: %w", err)
@@ -125,7 +135,8 @@ func (c *Client) login(ctx context.Context, base *url.URL, name string) (*pb.Gue
 	return &out, nil
 }
 
-func (c *Client) dial(ctx context.Context, base *url.URL, wsURL string) (*websocket.Conn, error) {
+// Dial 依登入回應的 ws_url 建立 WebSocket（還沒送 Hello）。
+func (c *Client) Dial(ctx context.Context, base *url.URL, wsURL string) (*websocket.Conn, error) {
 	ref, err := url.Parse(wsURL)
 	if err != nil {
 		return nil, fmt.Errorf("ws_url %q: %w", wsURL, err)
