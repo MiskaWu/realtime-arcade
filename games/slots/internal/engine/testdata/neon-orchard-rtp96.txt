@@ -1,0 +1,42 @@
+slots.title/v1
+id=neon-orchard
+grid=5x3
+symbol=W,WILD,wild
+symbol=7,SEVEN,normal
+symbol=B,BELL,normal
+symbol=M,MELON,normal
+symbol=G,GRAPE,normal
+symbol=P,PLUM,normal
+symbol=L,LEMON,normal
+symbol=C,CHERRY,normal
+mechanic=lines;min_count=3;lines=1,1,1,1,1/0,0,0,0,0/2,2,2,2,2/0,1,2,1,0/2,1,0,1,2/1,0,0,0,1/1,2,2,2,1/0,0,1,2,2/2,2,1,0,0/0,1,1,1,0
+pay=WILD,3,50
+pay=WILD,4,250
+pay=WILD,5,1000
+pay=SEVEN,3,50
+pay=SEVEN,4,200
+pay=SEVEN,5,1000
+pay=BELL,3,30
+pay=BELL,4,120
+pay=BELL,5,500
+pay=MELON,3,25
+pay=MELON,4,80
+pay=MELON,5,300
+pay=GRAPE,3,15
+pay=GRAPE,4,50
+pay=GRAPE,5,150
+pay=PLUM,3,12
+pay=PLUM,4,40
+pay=PLUM,5,120
+pay=LEMON,3,10
+pay=LEMON,4,25
+pay=LEMON,5,100
+pay=CHERRY,3,8
+pay=CHERRY,4,20
+pay=CHERRY,5,60
+version=rtp96;rtp=24/25
+strip=1,B W 7 M L G P C L B M C G P L C B 7 M L G P C L B M G P L C
+strip=2,W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C
+strip=3,W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C
+strip=4,W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C
+strip=5,W B P L M C G 7 P L B C P L M G W C B P L P C L M B G P L C
