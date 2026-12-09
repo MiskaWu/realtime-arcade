@@ -1,8 +1,10 @@
-// 牌桌畫面（設計稿 B「左右對決」）：建一次 DOM，之後只照 View 更新。玩家操作以 Intent 交給 app。
+// 牌桌畫面（設計稿 B「左右對決」，美術方向「深夜絨布」）：建一次 DOM，之後只照 View 更新。玩家操作以 Intent 交給 app。
 import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
 import { AREA_NAME, AREAS, CHIPS, rankOf, suitOf } from '../shared/rules';
 import type { AreaView, ChipTag, ShownCard, View } from '../state/view';
+import { LEAVE_DIALOG, LOBBY_LINK, leaveNeedsConfirm } from './lobby';
+import { balanceGlows, chipFlies, draftAmount, flyingChip } from './motion';
 import { NOTICE } from './notice';
 
 export type Intent =
@@ -121,13 +123,57 @@ function tagNode(t: ChipTag): HTMLElement {
 /** 桌機（1280×720）或手機（844×390）的邏輯尺寸，整塊縮放；手機直拿時轉 90 度。 */
 const SIZE = { phone: [844, 390], desk: [1280, 720] } as const;
 const DESK_MIN_PX = 560;
+/** 頂列原本的高度（舞台座標）；回大廳的膠囊比它高時，頂列跟著加高。 */
+const TOP_MIN = { phone: 44, desk: 64 } as const;
+/** 膠囊和頂列內容之間留的空隙（螢幕上的 px）。 */
+const LOBBY_GAP = 10;
+/** 押注時籌碼飛過去的時間（art/styles/baccarat/tokens.json 的 motion.slow）。 */
+const FLY_MS = 320;
+
+/** 玩家要求減少動態時，動效一律不播（CSS 那邊同一條件關掉 animation）。 */
+function still(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+/**
+ * 元素水平中點、由上往下 fy（0 是上緣、1 是下緣）的那一點在舞台座標裡的位置。
+ * 舞台整塊縮放與旋轉，offset 系列不受 transform 影響，正好是舞台座標。
+ */
+function pointIn(stage: HTMLElement, el: HTMLElement, fy: number): { x: number; y: number } {
+  let x = el.offsetWidth / 2;
+  let y = el.offsetHeight * fy;
+  let n: HTMLElement | null = el;
+  while (n !== null && n !== stage) {
+    x += n.offsetLeft;
+    y += n.offsetTop;
+    const p: Element | null = n.offsetParent;
+    n = p instanceof HTMLElement ? p : null;
+  }
+  return { x, y };
+}
+
+/** 重播一次只播一遍的 CSS 動畫：拿掉 class、強制排版、再加回去。 */
+function replay(e: HTMLElement, cls: string): void {
+  e.classList.remove(cls);
+  e.getBoundingClientRect();
+  e.classList.add(cls);
+}
 
 export class TableUi {
   private readonly stage = document.createElement('div');
+  /** 不縮放的一層，跟舞台同方向（手機直拿時一起轉 90 度）：放回大廳的膠囊與它的對話框，觸控目標才是真的 44px。 */
+  private readonly hud = document.createElement('div');
+  private readonly link: HTMLAnchorElement;
+  private readonly leave: HTMLElement;
   private readonly main: HTMLButtonElement;
   private readonly overAction: HTMLButtonElement;
   private mainAction: View['main']['action'] = null;
   private overKind: 'resume' | 'reload' | null = null;
+  /** 上一次畫的草稿金額；null 是還沒畫過（第一次畫不飛）。動效看的是變化，不是狀態本身。 */
+  private readonly drafts: Record<Area, number | null> = { P: null, B: null, T: null };
+  private balance = '';
+  /** 這時候按回大廳要不要先問（上一次畫的畫面算出來的）。 */
+  private leaveAsk = false;
 
   constructor(
     private readonly frame: HTMLElement,
@@ -136,10 +182,17 @@ export class TableUi {
     frame.classList.add('frame');
     this.stage.className = 'stage';
     this.stage.innerHTML = HTML;
-    frame.replaceChildren(this.stage);
+    this.hud.className = 'hud';
+    this.hud.innerHTML = LOBBY_LINK + LEAVE_DIALOG;
+    frame.replaceChildren(this.stage, this.hud);
+    const link = must(this.hud, '[data-testid=lobby-link]');
+    if (!(link instanceof HTMLAnchorElement)) throw new Error('回大廳不是連結');
+    this.link = link;
+    this.leave = must(this.hud, '[data-h=leave]');
     this.main = mustButton(this.stage, '[data-act=main]');
     this.overAction = mustButton(this.stage, '[data-act=over]');
     this.bind();
+    this.bindLeave();
     new ResizeObserver(() => {
       this.fit();
     }).observe(frame);
@@ -153,31 +206,88 @@ export class TableUi {
     st.classList.toggle('counting', v.counting);
     st.classList.toggle('last', v.last);
     st.style.setProperty('--p', v.ring.toFixed(3));
-    this.put('balance', v.balance);
+    this.renderBalance(v);
     this.put('center', v.center);
     this.put('sub', v.sub);
     this.put('amount', v.amount);
     this.slot('amount').classList.toggle('up', v.up);
     this.put('net', NET_TEXT[v.net]);
     this.put('toast', v.toast);
-    for (const area of AREAS) this.renderArea(area, v.areas[area], v.canBet);
+    for (const area of AREAS) this.renderArea(area, v.areas[area], v);
     for (const side of SIDES) this.renderHand(side, v);
     this.renderHistory(v.history);
     this.renderControls(v);
     this.renderOverlay(v.overlay);
+    this.leaveAsk = leaveNeedsConfirm(v);
   }
 
-  private renderArea(area: Area, a: AreaView, canBet: boolean): void {
-    must(this.stage, `[data-look=${area}]`).dataset['mood'] = a.look;
-    must(this.stage, `button[data-area=${area}]`).setAttribute('aria-disabled', String(!canBet));
+  /** 積分；這局贏了而且積分變了，就閃一下金色。 */
+  private renderBalance(v: View): void {
+    if (balanceGlows(this.balance, v.balance, v.up)) {
+      replay(must(this.stage, '.bal'), 'gain');
+    }
+    this.balance = v.balance;
+    this.put('balance', v.balance);
+  }
+
+  private renderArea(area: Area, a: AreaView, v: View): void {
+    const look = must(this.stage, `[data-look=${area}]`);
+    look.dataset['mood'] = a.look;
+    // 籤的張數：和區三張時讓出「全桌」那行，籤才放得下。
+    look.dataset['tags'] = String(a.chips.length);
+    must(this.stage, `button[data-area=${area}]`).setAttribute('aria-disabled', String(!v.canBet));
     text(must(this.stage, `[data-tt=${area}]`), a.total);
     const key = a.chips.map((t) => t.kind + t.text).join('|');
-    list(must(this.stage, `[data-my=${area}]`), key, () => a.chips.map(tagNode));
+    const my = must(this.stage, `[data-my=${area}]`);
+    list(my, key, () => a.chips.map(tagNode));
+    // 還沒確認的注變多了（點了押注區、或押上局）：一枚對應面額的籌碼從籌碼列飛到這一區。
+    const before = this.drafts[area];
+    const now = draftAmount(a);
+    if (before !== null && chipFlies(before, a)) {
+      this.fly(flyingChip(now - before, CHIPS), my.querySelector<HTMLElement>('.draft') ?? my);
+    }
+    this.drafts[area] = now;
+  }
+
+  /** 籌碼從籌碼列飛向那張還沒確認的籤，到籤的下緣就淡掉，不蓋住籤上的字。 */
+  private fly(chip: number, to: HTMLElement): void {
+    const from = this.stage.querySelector<HTMLElement>(`[data-chip="${String(chip)}"]`);
+    if (from === null || still()) return;
+    const e = document.createElement('i');
+    if (typeof e.animate !== 'function') return;
+    const a = pointIn(this.stage, from, 0.5);
+    const b = pointIn(this.stage, to, 1);
+    e.className = `fly c${String(chip)}`;
+    e.setAttribute('aria-hidden', 'true');
+    e.style.left = px(a.x);
+    e.style.top = px(a.y);
+    this.stage.append(e);
+    const run = e.animate(
+      [
+        { transform: 'none', opacity: 1 },
+        {
+          transform: `translate(${px((b.x - a.x) * 0.85)}, ${px((b.y - a.y) * 0.85)}) scale(0.62)`,
+          opacity: 0.9,
+          offset: 0.8,
+        },
+        { transform: `translate(${px(b.x - a.x)}, ${px(b.y - a.y)}) scale(0.55)`, opacity: 0 },
+      ],
+      { duration: FLY_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
+    const done = (): void => {
+      e.remove();
+    };
+    run.onfinish = done;
+    run.oncancel = done;
   }
 
   private renderHand(side: Side, v: View): void {
     const cards = v.cards[side];
-    text(must(this.stage, `[data-pt=${side}]`), v.points[side]);
+    const pt = must(this.stage, `[data-pt=${side}]`);
+    const moved = pt.textContent !== v.points[side];
+    text(pt, v.points[side]);
+    // 點數跟著新翻的那張牌變：等牌翻過一半（露出牌面）才出現，不要比牌先洩底。
+    if (moved && cards.some((c) => c.fresh) && !still()) replay(pt, 'late');
     const key = cards.map((c) => c.card).join(',');
     list(must(this.stage, `[data-cards=${side}]`), key, () => {
       const nodes: Node[] = cards.map(cardNode);
@@ -251,6 +361,44 @@ export class TableUi {
     });
   }
 
+  /** 回大廳：這局已下注就先問一次；Esc 與點背景都等於「留在這局」。 */
+  private bindLeave(): void {
+    this.link.addEventListener('click', (e) => {
+      // 另開分頁（⌘／Ctrl／Shift 點、中鍵）照瀏覽器的做法，不攔。
+      if (!this.leaveAsk || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+        return;
+      e.preventDefault();
+      this.askLeave(true);
+    });
+    must(this.leave, '[data-leave=stay]').addEventListener('click', () => {
+      this.askLeave(false);
+    });
+    must(this.leave, '[data-leave=go]').addEventListener('click', () => {
+      window.location.assign(this.link.href);
+    });
+    this.leave.addEventListener('click', (e) => {
+      if (e.target === this.leave) this.askLeave(false);
+    });
+    this.leave.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this.askLeave(false);
+      } else if (e.key === 'Tab') {
+        // 焦點只在兩顆按鈕之間輪流，不跑到後面的牌桌。
+        e.preventDefault();
+        const next = document.activeElement?.getAttribute('data-leave') === 'stay' ? 'go' : 'stay';
+        must(this.leave, `[data-leave=${next}]`).focus();
+      }
+    });
+  }
+
+  private askLeave(open: boolean): void {
+    this.leave.hidden = !open;
+    this.stage.inert = open;
+    this.link.inert = open;
+    (open ? must(this.leave, '[data-leave=stay]') : this.link).focus();
+  }
+
   private slot(name: string): HTMLElement {
     return must(this.stage, `[data-h=${name}]`);
   }
@@ -271,6 +419,22 @@ export class TableUi {
     this.stage.style.transform = upright
       ? `translate(${px((w + H * s) / 2)}, ${px((h - W * s) / 2)}) rotate(90deg) scale(${String(s)})`
       : `translate(${px((w - W * s) / 2)}, ${px((h - H * s) / 2)}) scale(${String(s)})`;
+    // 不縮放的那一層跟舞台同方向；在它的座標裡，舞台左上角在 (left, top)。
+    const [lw, lh] = upright ? [h, w] : [w, h];
+    this.hud.style.width = px(lw);
+    this.hud.style.height = px(lh);
+    this.hud.style.transform = upright ? `translate(${px(w)}, 0) rotate(90deg)` : '';
+    const left = (lw - W * s) / 2;
+    const top = (lh - H * s) / 2;
+    // 頂列讓位：左邊留到膠囊右緣再空一格，高度至少到膠囊下緣再空一點（換成舞台座標）。
+    const l = this.link;
+    const room = (l.offsetLeft + l.offsetWidth + LOBBY_GAP - left) / s;
+    const tall = (l.offsetTop + l.offsetHeight + LOBBY_GAP / 2 - top) / s;
+    this.stage.style.setProperty('--lobby-w', px(Math.ceil(Math.max(0, room))));
+    this.stage.style.setProperty(
+      '--top-h',
+      px(Math.ceil(Math.max(TOP_MIN[desk ? 'desk' : 'phone'], tall))),
+    );
   }
 }
 
