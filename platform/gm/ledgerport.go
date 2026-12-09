@@ -16,6 +16,7 @@ import (
 const (
 	MaxLedgerAmount = 1<<53 - 1 // 單筆分錄與任何帳戶餘額的絕對值上限
 	MaxNoteBytes    = 500       // 交易附註的上限（位元組）；GM 把原因寫進附註，所以原因也受這個限制
+	MaxPage         = 100       // 帳本明細一次最多幾筆
 )
 
 // 帳本回的錯誤，與 platform/ledger 同義。ErrLedgerInsufficient 與 ErrLedgerLimit 是這個交易鍵的確定結果：
@@ -76,4 +77,24 @@ type Ledger interface {
 	Post(ctx context.Context, tx Tx) error
 	// Balance 是帳戶的餘額；沒用過的帳戶是 0。
 	Balance(ctx context.Context, a Account) (int64, error)
+	// History 列出帳戶序號大於 after 的明細，照序號遞增，最多 limit 筆（1 到 MaxPage）；參數不合（CheckPage）回 ErrLedgerInvalid。
+	History(ctx context.Context, a Account, after int64, limit int) ([]Line, error)
+}
+
+// Line 是帳戶明細的一列，與 platform/ledger 相同。
+type Line struct {
+	Seq     int64 // 帳本內的序號：一筆生效的交易一號，從 1 起、只增，跨帳戶共用（同一筆交易的各列同號）
+	Key     string
+	Amount  int64
+	Balance int64 // 記完這筆之後的餘額
+	Note    string
+	At      time.Time
+}
+
+// CheckPage 檢查明細查詢的參數：after 不為負、limit 在 1 到 MaxPage。
+func CheckPage(after int64, limit int) error {
+	if after < 0 || limit < 1 || limit > MaxPage {
+		return fmt.Errorf("明細從 %d 之後、一頁 %d 筆：%w", after, limit, ErrLedgerInvalid)
+	}
+	return nil
 }

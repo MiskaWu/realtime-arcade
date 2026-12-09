@@ -30,6 +30,7 @@ const MaxAdjustLimit = 1_000_000_000_000
 // Deps 是服務用到的連接埠。
 type Deps struct {
 	Ledgers map[GameID]Ledger // 每款遊戲一本帳；Policy.Games 的每一款都要有
+	Rounds  map[GameID]Rounds // 每款遊戲的局紀錄；Policy.Games 的每一款都要有
 	Audit   Audit
 	Clock   Clock
 }
@@ -56,6 +57,7 @@ type Service struct {
 	mu      sync.Mutex
 	policy  Policy
 	ledgers map[GameID]Ledger
+	rounds  map[GameID]Rounds
 	audit   Audit
 	clock   Clock
 }
@@ -75,11 +77,18 @@ func New(p Policy, d Deps) (*Service, error) {
 		}
 		ledgers[g] = d.Ledgers[g]
 	}
+	rounds := make(map[GameID]Rounds, len(p.Games))
+	for _, g := range p.Games {
+		if d.Rounds[g] == nil {
+			return nil, fmt.Errorf("%s 沒有接局紀錄：%w", g, ErrInvalid)
+		}
+		rounds[g] = d.Rounds[g]
+	}
 	if p.AdjustThreshold < 0 || p.AdjustLimit <= p.AdjustThreshold || p.AdjustLimit > MaxAdjustLimit || p.AdjustWindow <= 0 || p.RequestTTL <= 0 {
 		return nil, fmt.Errorf("門檻 %d、時間範圍 %s、上限 %d、有效期限 %s：%w", p.AdjustThreshold, p.AdjustWindow, p.AdjustLimit, p.RequestTTL, ErrInvalid)
 	}
 	p.Games = slices.Clone(p.Games)
-	return &Service{policy: p, ledgers: ledgers, audit: d.Audit, clock: d.Clock}, nil
+	return &Service{policy: p, ledgers: ledgers, rounds: rounds, audit: d.Audit, clock: d.Clock}, nil
 }
 
 // Do 執行一道寫入指令，一道指令只寫一筆稽核紀錄：

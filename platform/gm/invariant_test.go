@@ -3,6 +3,7 @@ package gm_test
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -59,6 +60,7 @@ func runRandom(t *testing.T, seed uint64, steps int) {
 	}
 	issued := make([]gm.Command, 0, steps) // 送過的指令，拿來重送
 	cumulative := 0                        // 單筆在門檻內、因為累計而成為申請的次數
+	views := 0                             // 查到資料的查詢次數
 	var prev []gm.Record
 	for step := range steps {
 		who := actors[rng.intn(len(actors))]
@@ -71,11 +73,37 @@ func runRandom(t *testing.T, seed uint64, steps int) {
 		if adj, ok := cmd.(gm.Adjust); ok && err == nil && !r.Replay && r.Outcome == gm.OutcomePending && max(adj.Amount, -adj.Amount) <= threshold {
 			cumulative++
 		}
+		if rng.intn(5) == 0 { // 夾一次查詢：查詢的紀錄不能干擾下面的不變量
+			if viewRandom(t, e, who, players[rng.intn(len(players))], seed, step) {
+				views++
+			}
+		}
 		prev = checkInvariants(t, e, prev, fmt.Sprintf("種子 %d 第 %d 步（%s 送 %+v）", seed, step, who.ID, cmd))
+	}
+	if views == 0 {
+		t.Fatalf("種子 %d：%d 步裡沒有一次查到資料，查詢的不變量等於沒測到", seed, steps)
 	}
 	if cumulative == 0 {
 		t.Fatalf("種子 %d：%d 步裡沒有一筆因為累計而成為申請，拆單的不變量等於沒測到", seed, steps)
 	}
+}
+
+// viewRandom 查一位玩家：查到的餘額要和帳本相同；除了不合規定的帳號（不寫紀錄），每次查詢剛好寫一筆紀錄。回報有沒有查到資料。
+func viewRandom(t *testing.T, e *env, who gm.Actor, p gm.PlayerID, seed uint64, step int) bool {
+	t.Helper()
+	before := len(e.records(t))
+	v, err := e.view(t, who, query(p))
+	want := before + 1
+	if errors.Is(err, gm.ErrInvalid) {
+		want = before
+	}
+	if got := len(e.records(t)); got != want {
+		t.Fatalf("種子 %d 第 %d 步：%s 查 %s 之後紀錄 %d 筆，要 %d 筆（%v）", seed, step, who.ID, p, got, want, err)
+	}
+	if err == nil && v.Balance != e.balance(t, wallet(p)) {
+		t.Fatalf("種子 %d 第 %d 步：%s 查到 %s 的餘額 %d，帳本是 %d", seed, step, who.ID, p, v.Balance, e.balance(t, wallet(p)))
+	}
+	return err == nil
 }
 
 func randomCommand(rng *splitmix, step int, issued []gm.Command) gm.Command {

@@ -36,6 +36,7 @@ func balance(t *testing.T, l gm.Ledger, a gm.Account) int64 {
 // newLedger 回一本空的帳。
 func RunLedger(t *testing.T, newLedger func(t *testing.T) gm.Ledger) {
 	t.Helper()
+	runHistory(t, newLedger)
 	t.Run("只收合計為零的交易", func(t *testing.T) {
 		l := newLedger(t)
 		p := wallet("p")
@@ -166,6 +167,32 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 			before = all
 		}
 		if err := gm.VerifyChain(before); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("沒有指令編號的紀錄（查詢）可以有很多筆", func(t *testing.T) {
+		a := newAudit(t)
+		for i := range 3 {
+			r := record("", "p")
+			r.Action, r.Input = gm.ActionViewPlayer, gm.Input{Game: game, Player: "p"}
+			if _, err := a.Append(t.Context(), r); err != nil {
+				t.Fatalf("第 %d 次附加沒有指令編號的紀錄：%v", i+1, err)
+			}
+		}
+		if _, err := a.Append(t.Context(), record("c1", "p")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.Append(t.Context(), record("c1", "p")); !errors.Is(err, gm.ErrDuplicateCommand) {
+			t.Fatalf("有編號的紀錄附加第二次：%v，要 ErrDuplicateCommand", err)
+		}
+		if n := len(list(t, a, gm.Filter{Command: "c1"})); n != 1 {
+			t.Fatalf("依編號 c1 列出 %d 筆，要 1 筆", n)
+		}
+		all := list(t, a, gm.Filter{})
+		if len(all) != 4 {
+			t.Fatalf("有 %d 筆，要 4 筆", len(all))
+		}
+		if err := gm.VerifyChain(all); err != nil {
 			t.Fatal(err)
 		}
 	})

@@ -259,7 +259,9 @@ func TestWritesDisabled(t *testing.T) {
 func TestNewRejectsBadPolicy(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	deps := func() gm.Deps { return gm.Deps{Ledgers: e.deps(), Audit: e.audit, Clock: e.clock} }
+	deps := func() gm.Deps {
+		return gm.Deps{Ledgers: e.deps(), Rounds: e.roundDeps(), Audit: e.audit, Clock: e.clock}
+	}
 	if _, err := gm.New(policy(), deps()); err != nil {
 		t.Fatalf("原樣的規定建不起來：%v", err)
 	}
@@ -281,10 +283,12 @@ func TestNewRejectsBadPolicy(t *testing.T) {
 		}
 	}
 	badDeps := map[string]func(*gm.Deps){
-		"少一款遊戲的帳": func(d *gm.Deps) { delete(d.Ledgers, "slots") },
-		"帳是 nil":  func(d *gm.Deps) { d.Ledgers[game] = nil },
-		"沒有稽核紀錄":  func(d *gm.Deps) { d.Audit = nil },
-		"沒有時鐘":    func(d *gm.Deps) { d.Clock = nil },
+		"少一款遊戲的帳":   func(d *gm.Deps) { delete(d.Ledgers, "slots") },
+		"帳是 nil":    func(d *gm.Deps) { d.Ledgers[game] = nil },
+		"少一款遊戲的局紀錄": func(d *gm.Deps) { delete(d.Rounds, "slots") },
+		"局紀錄是 nil":  func(d *gm.Deps) { d.Rounds[game] = nil },
+		"沒有稽核紀錄":    func(d *gm.Deps) { d.Audit = nil },
+		"沒有時鐘":      func(d *gm.Deps) { d.Clock = nil },
 	}
 	for name, mutate := range badDeps {
 		d := deps()

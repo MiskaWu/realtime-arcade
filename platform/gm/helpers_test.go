@@ -53,6 +53,7 @@ type env struct {
 	svc     *gm.Service
 	ledger  *memstore.Ledger // 百家樂（game）的帳
 	ledgers map[gm.GameID]*memstore.Ledger
+	rounds  map[gm.GameID]*memstore.Rounds
 	audit   *memstore.Audit
 	clock   *fakeClock
 }
@@ -70,12 +71,13 @@ func newEnv(t *testing.T) *env {
 func newEnvWith(t *testing.T, p gm.Policy, wrap func(gm.Audit) gm.Audit) *env {
 	t.Helper()
 	books := map[gm.GameID]*memstore.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()}
-	e := &env{ledger: books[game], ledgers: books, audit: memstore.NewAudit(), clock: &fakeClock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}}
+	played := map[gm.GameID]*memstore.Rounds{game: memstore.NewRounds(), "slots": memstore.NewRounds()}
+	e := &env{ledger: books[game], ledgers: books, rounds: played, audit: memstore.NewAudit(), clock: &fakeClock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}}
 	var a gm.Audit = e.audit
 	if wrap != nil {
 		a = wrap(a)
 	}
-	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: a, Clock: e.clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Rounds: e.roundDeps(), Audit: a, Clock: e.clock})
 	if err != nil {
 		t.Fatalf("建服務：%v", err)
 	}
@@ -157,6 +159,15 @@ func (e *env) deps() map[gm.GameID]gm.Ledger {
 	out := make(map[gm.GameID]gm.Ledger, len(e.ledgers))
 	for g, l := range e.ledgers {
 		out[g] = l
+	}
+	return out
+}
+
+// roundDeps 是接給服務的各款遊戲的局紀錄。
+func (e *env) roundDeps() map[gm.GameID]gm.Rounds {
+	out := make(map[gm.GameID]gm.Rounds, len(e.rounds))
+	for g, r := range e.rounds {
+		out[g] = r
 	}
 	return out
 }

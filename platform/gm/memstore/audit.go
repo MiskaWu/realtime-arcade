@@ -9,7 +9,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 )
 
-// Audit 是記憶體版的稽核紀錄：只能附加。存進去與拿出來的都是副本，呼叫端改了不影響已經存下的紀錄。
+// Audit 是記憶體版的稽核紀錄：只能附加。同一個指令編號只能有一筆；沒有指令編號的紀錄（查詢）不受這個限制。存進去與拿出來的都是副本，呼叫端改了不影響已經存下的紀錄。
 type Audit struct {
 	mu       sync.Mutex
 	records  []gm.Record
@@ -25,7 +25,7 @@ func NewAudit() *Audit { return &Audit{commands: map[gm.CommandID]bool{}} }
 func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.commands[r.Command] {
+	if r.Command != "" && a.commands[r.Command] {
 		return gm.Record{}, fmt.Errorf("指令 %q：%w", r.Command, gm.ErrDuplicateCommand)
 	}
 	prev := ""
@@ -36,7 +36,9 @@ func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	r.Roles = slices.Clone(r.Roles)
 	r = gm.Chain(prev, r)
 	a.records = append(a.records, r)
-	a.commands[r.Command] = true
+	if r.Command != "" {
+		a.commands[r.Command] = true
+	}
 	return clone(r), nil
 }
 

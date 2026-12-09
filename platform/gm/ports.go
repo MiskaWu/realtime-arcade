@@ -20,7 +20,7 @@ type RequestID string
 // Audit 是稽核紀錄：只能附加、只能讀。沒有修改與刪除的方法，這是刻意的（驗收 G3）。
 type Audit interface {
 	// Append 附加一筆，回傳存下來的樣子（Seq、Prev、Hash 由它依 Chain 填）。
-	// 同一個指令編號已經有紀錄時回 ErrDuplicateCommand，不附加。
+	// 同一個指令編號已經有紀錄時回 ErrDuplicateCommand，不附加；沒有指令編號的紀錄（查詢）不受這個限制。
 	Append(ctx context.Context, r Record) (Record, error)
 	// List 依 Seq 由小到大列出符合條件的紀錄；回的是副本。
 	List(ctx context.Context, f Filter) ([]Record, error)

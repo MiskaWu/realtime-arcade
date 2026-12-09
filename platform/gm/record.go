@@ -40,7 +40,7 @@ type Input struct {
 	Request RequestID `json:"request,omitempty"`
 }
 
-// Record 是一筆稽核紀錄：一道指令一筆，不論生效、成為申請或被拒。前後以雜湊串起來（Chain）。
+// Record 是一筆稽核紀錄：一道指令一筆，不論生效、成為申請或被拒；查玩家（ViewPlayer）也一次一筆，沒有指令編號。前後以雜湊串起來（Chain）。
 type Record struct {
 	Seq       uint64     `json:"seq"`
 	At        time.Time  `json:"at"`

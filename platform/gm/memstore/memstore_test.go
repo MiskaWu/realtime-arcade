@@ -15,3 +15,15 @@ func TestLedgerContract(t *testing.T) {
 func TestAuditContract(t *testing.T) {
 	gmtest.RunAudit(t, func(*testing.T) gm.Audit { return memstore.NewAudit() })
 }
+
+func TestRoundsContract(t *testing.T) {
+	gmtest.RunRounds(t, func(_ *testing.T, played map[gm.PlayerID][]gm.Round) gm.Rounds {
+		r := memstore.NewRounds()
+		for p, rs := range played {
+			for _, rd := range rs {
+				r.Add(p, rd)
+			}
+		}
+		return r
+	})
+}

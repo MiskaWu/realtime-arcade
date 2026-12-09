@@ -22,6 +22,8 @@ type Ledger struct {
 	mu       sync.Mutex
 	balances map[gm.Account]int64
 	results  map[string]result // 用過的交易鍵：第一次的內容與結果
+	lines    map[gm.Account][]gm.Line
+	seq      int64 // 最後一筆生效的交易的序號
 }
 
 type result struct {
@@ -38,7 +40,7 @@ var _ gm.Ledger = (*Ledger)(nil)
 
 // NewLedger 建一本空的帳。
 func NewLedger() *Ledger {
-	return &Ledger{balances: map[gm.Account]int64{}, results: map[string]result{}}
+	return &Ledger{balances: map[gm.Account]int64{}, results: map[string]result{}, lines: map[gm.Account][]gm.Line{}}
 }
 
 // GrantAccount 是 Grant 發積分用的系統帳戶。
@@ -78,8 +80,10 @@ func (l *Ledger) Post(_ context.Context, tx gm.Tx) error {
 	if err != nil {
 		return err
 	}
-	for a, v := range next {
-		l.balances[a] = v
+	l.seq++
+	for _, e := range n.Entries {
+		l.balances[e.Account] = next[e.Account]
+		l.lines[e.Account] = append(l.lines[e.Account], gm.Line{Seq: l.seq, Key: n.Key, Amount: e.Amount, Balance: next[e.Account], Note: n.Note, At: n.At})
 	}
 	return nil
 }
@@ -105,6 +109,18 @@ func (l *Ledger) Balance(_ context.Context, a gm.Account) (int64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.balances[a], nil
+}
+
+// History 見 gm.Ledger。
+func (l *Ledger) History(_ context.Context, a gm.Account, after int64, limit int) ([]gm.Line, error) {
+	if err := gm.CheckPage(after, limit); err != nil {
+		return nil, fmt.Errorf("%s 的明細：%w", a, err)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ls := l.lines[a]
+	i, _ := slices.BinarySearchFunc(ls, after+1, func(x gm.Line, seq int64) int { return cmp.Compare(x.Seq, seq) })
+	return slices.Clone(ls[i:min(len(ls), i+limit)]), nil
 }
 
 // normalize 照 platform/ledger 的 Normalize：檢查交易本身，回分錄依帳戶排序的副本。
