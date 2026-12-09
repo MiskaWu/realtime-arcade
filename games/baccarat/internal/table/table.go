@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -46,6 +47,7 @@ type Table struct {
 	conns   map[ledger.PlayerID]*conn // 只有 Run 的 goroutine 碰
 	slow    []ledger.PlayerID         // 這個事件裡因為送出佇列滿被踢掉、還沒離開牌桌的玩家；只有 Run 的 goroutine 碰
 	rates   *rateBook                 // 每位玩家的送出額度，各連線的讀取 goroutine 共用
+	serving *serving                  // 還在處理的連線數；排空關機等它歸零
 	inputs  chan inbound
 	ctrl    chan any
 	done    chan struct{}
@@ -70,7 +72,7 @@ type (
 // New 建立牌桌（還沒開始跑）。
 func New(cfg Config) *Table {
 	t := &Table{
-		cfg: cfg, conns: map[ledger.PlayerID]*conn{}, rates: newRateBook(), inputs: make(chan inbound, inputQueue), ctrl: make(chan any),
+		cfg: cfg, conns: map[ledger.PlayerID]*conn{}, rates: newRateBook(), serving: newServing(), inputs: make(chan inbound, inputQueue), ctrl: make(chan any),
 		done: make(chan struct{}), drained: make(chan struct{}),
 	}
 	t.core = newCore(coreConfig{
@@ -85,7 +87,7 @@ func (t *Table) Run(ctx context.Context) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			t.cfg.Logger.ErrorContext(ctx, "牌桌 panic", "panic", fmt.Sprint(p))
-			t.kickAll(pb.ErrorCode_ERROR_CODE_INTERNAL, 1011)
+			t.kickAll(closeInternal)
 			err = errPanic
 		}
 	}()
@@ -101,7 +103,7 @@ func (t *Table) Run(ctx context.Context) (err error) {
 		}
 		select {
 		case <-ctx.Done():
-			t.kickAll(pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, 1001)
+			t.kickAll(closeShutdown)
 			return nil
 		case in := <-t.inputs:
 			t.core.advance(ctx, t.cfg.Clock.Now()) // 處理任何事件之前，先把到期的截止推進完（table.md §1）
@@ -152,7 +154,7 @@ func (t *Table) join(ctx context.Context, c *conn) error {
 		return fmt.Errorf("join: %w", err)
 	}
 	if old != nil {
-		t.kick(old, pb.ErrorCode_ERROR_CODE_REPLACED, 4009)
+		t.kick(old, closeReplaced)
 	}
 	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
 	return nil
@@ -175,14 +177,14 @@ func (t *Table) leaveSlow(ctx context.Context) {
 	t.slow = t.slow[:0]
 }
 
-func (t *Table) kick(c *conn, code pb.ErrorCode, status int) {
-	t.cfg.Metrics.CloseTotal.WithLabelValues(statusLabel(status)).Inc()
-	c.kick(code, status)
+func (t *Table) kick(c *conn, why closeReason) {
+	t.cfg.Metrics.CloseTotal.WithLabelValues(statusLabel(closes[why].status)).Inc()
+	c.kick(why)
 }
 
-func (t *Table) kickAll(code pb.ErrorCode, status int) {
+func (t *Table) kickAll(why closeReason) {
 	for p, c := range t.conns {
-		t.kick(c, code, status)
+		t.kick(c, why)
 		delete(t.conns, p)
 	}
 }
@@ -206,7 +208,7 @@ func (t *Table) broadcast(m *pb.ServerMessage) {
 // offer 排入送出佇列；滿了就踢掉這條慢連線，它的注照常結算（table.md §8）。玩家在這個事件處理完時離開牌桌（leaveSlow）。
 func (t *Table) offer(c *conn, b []byte) {
 	if !c.offer(b) {
-		t.kick(c, pb.ErrorCode_ERROR_CODE_SLOW_CONSUMER, 4008)
+		t.kick(c, closeSlowConsumer)
 		if t.conns[c.player] == c {
 			delete(t.conns, c.player)
 			t.cfg.Metrics.Players.Set(float64(len(t.conns)))
@@ -261,3 +263,45 @@ func (t *Table) Drained() <-chan struct{} { return t.drained }
 
 // Done 在 Run 結束後關閉。
 func (t *Table) Done() <-chan struct{} { return t.done }
+
+// Idle 在呼叫當下還在處理的連線全部結束（送完佇列並關線）時關閉；當下沒有就已經是關閉的。
+// 排空關機在 Done 之後等它：牌桌停了，各連線還在送最後一局的結果，程序在那之前結束，結果就送不到（protocol.md §3 第 8 步）。
+func (t *Table) Idle() <-chan struct{} { return t.serving.idle() }
+
+// serving 數還在處理的連線（ServeHTTP 還沒返回）。不用 sync.WaitGroup：排空期間仍可能有新連線進來，
+// WaitGroup 不允許在 Wait 進行中從 0 加回來。
+type serving struct {
+	mu   sync.Mutex
+	n    int
+	zero chan struct{} // n 為 0 時是關閉的；n 從 0 變 1 時換新的
+}
+
+func newServing() *serving {
+	z := make(chan struct{})
+	close(z)
+	return &serving{zero: z}
+}
+
+func (s *serving) add() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.n == 0 {
+		s.zero = make(chan struct{})
+	}
+	s.n++
+}
+
+func (s *serving) done() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.n--
+	if s.n == 0 {
+		close(s.zero)
+	}
+}
+
+func (s *serving) idle() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.zero
+}

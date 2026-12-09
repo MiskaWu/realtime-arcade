@@ -446,10 +446,7 @@ func (c *core) snapshot(ctx context.Context, now time.Time, p ledger.PlayerID) *
 		ProtocolVersion: ProtocolVersion, ServerTimeMs: now.UnixMilli(), TableId: c.cfg.TableID, Phase: c.phase,
 		History: c.history, Balance: c.balance(ctx, p), ServerBuild: c.cfg.ServerBuild, DisplayName: c.players[p],
 	}
-	if m, ok := c.missed[p]; ok {
-		s.LastResult = m.res
-		delete(c.missed, p)
-	}
+	s.LastResult = c.unseenResult(ctx, p)
 	if c.phase == pb.TablePhase_TABLE_PHASE_PAUSED {
 		s.PauseReason = c.paused
 		return s
@@ -463,9 +460,26 @@ func (c *core) snapshot(ctx context.Context, now time.Time, p ledger.PlayerID) *
 	}
 	if c.phase == pb.TablePhase_TABLE_PHASE_RESULT {
 		s.ResultUntilMs = c.resultUntil.UnixMilli()
-		s.LastResult = c.myResult(ctx, p)
 	}
 	return s
+}
+
+// unseenResult 是快照的 last_result：這位玩家有注、還沒看過的最近一局結果（protocol.md §5.2）。快照附哪一局只在這裡決定，
+// 原本兩處各寫一次，結果展示中重連時本局的空結果蓋掉了離線那局（lessons L-803）。
+// 結果展示中、本局自己有注時附本局；否則附離線時結算、還沒附過的那局，附了才刪。兩者不會同時有：本局押得進去，
+// 表示他開局後在線上，那時的快照已經附過離線那局。
+func (c *core) unseenResult(ctx context.Context, p ledger.PlayerID) *pb.MyResult {
+	if c.phase == pb.TablePhase_TABLE_PHASE_RESULT {
+		if r := c.myResult(ctx, p); r != nil {
+			return r
+		}
+	}
+	m, ok := c.missed[p]
+	if !ok {
+		return nil
+	}
+	delete(c.missed, p)
+	return m.res
 }
 
 // balance 讀餘額；讀不到時記錯誤並回 0（記憶體帳本不會發生）。

@@ -91,17 +91,49 @@ func (r *rateBook) size() int {
 	return len(r.buckets)
 }
 
-type closeReq struct {
-	code   pb.ErrorCode
+// closeReason 是伺服器關線的原因。呼叫端只說原因；關線碼、要不要先送 Error、要不要先送完佇列都從 closes 查。
+type closeReason int
+
+const (
+	closeLeft            closeReason = iota + 1 // 用戶端已經離開，伺服器收尾
+	closeIdle                                   // 15 秒沒收到任何訊息
+	closeShutdown                               // 排空關機，或牌桌停止之後才進桌
+	closeInternal                               // 牌桌 panic，或進桌時發生意外的錯誤
+	closeUnauthenticated                        // Hello 的憑證驗不過
+	closeHelloTimeout                           // 連上之後 helloTimeout 內沒收到 Hello
+	closeInvalid                                // 訊息不合法
+	closeVersion                                // protocol_version 不符
+	closeFull                                   // 坐不下
+	closeRateLimited                            // 送太快
+	closeSlowConsumer                           // 送出佇列滿了
+	closeReplaced                               // 同一位玩家的新連線入座
+)
+
+// closeSpec 是一種關線原因在線上的樣子（protocol.md §6.2）。
+type closeSpec struct {
 	status websocket.StatusCode
-	flush  bool // 關線前先把已排入的訊息送完（sendQueuedOnClose）
+	code   pb.ErrorCode // UNSPECIFIED：關線前不送 Error
+	// flush：關線前先依序送完已排入的訊息。關線指令和訊息走兩條 channel，寫出端兩邊都有東西時 select 隨機挑，
+	// 所以「先排入的先送到」要在這裡明講，不能靠誰先到（lessons L-801）。其餘的關線直接丟掉佇列：
+	// 佇列滿的連線送不動、被取代的連線沒人在看、送太快或錯誤的連線不必再送。
+	flush bool
 }
 
-// sendQueuedOnClose 列出關線前要先送完已排入訊息的原因。關線指令和訊息走兩條 channel，寫出端兩邊都有東西時
-// select 隨機挑，所以「先排入的先送到」要靠這張表明講，不能靠誰先到。其餘的關線直接丟掉佇列：
-// 佇列滿的連線送不動、被取代的連線沒人在看、送太快或錯誤的連線不必再送。
-var sendQueuedOnClose = map[pb.ErrorCode]bool{
-	pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN: true, // 排空關機：玩家先看到最後一局的結果，才被關線（table.md §10）
+// closes 是關線原因的唯一來源；TestCloseTableMatchesProtocolDoc 逐列比對 protocol.md §6.2，前端的 CLOSE_ACTION 也比對同一張表。
+// 一個關線碼只對應一種用戶端動作：握手逾時的憑證沒有問題，不能用會讓用戶端換成新訪客的 4001（lessons L-802）。
+var closes = map[closeReason]closeSpec{
+	closeLeft:            {status: websocket.StatusNormalClosure},
+	closeIdle:            {status: websocket.StatusGoingAway},
+	closeShutdown:        {status: websocket.StatusGoingAway, code: pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, flush: true},
+	closeInternal:        {status: websocket.StatusInternalError, code: pb.ErrorCode_ERROR_CODE_INTERNAL},
+	closeUnauthenticated: {status: 4001, code: pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED},
+	closeHelloTimeout:    {status: 4002},
+	closeInvalid:         {status: 4003, code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT},
+	closeVersion:         {status: 4004, code: pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION},
+	closeFull:            {status: 4005, code: pb.ErrorCode_ERROR_CODE_TABLE_FULL},
+	closeRateLimited:     {status: 4006, code: pb.ErrorCode_ERROR_CODE_RATE_LIMITED},
+	closeSlowConsumer:    {status: 4008, code: pb.ErrorCode_ERROR_CODE_SLOW_CONSUMER},
+	closeReplaced:        {status: 4009, code: pb.ErrorCode_ERROR_CODE_REPLACED},
 }
 
 // conn 是一條 WebSocket 連線；player、name 在 Hello 通過後固定。out 由 actor 與 reader 寫、writer 讀。
@@ -110,13 +142,13 @@ type conn struct {
 	player ledger.PlayerID
 	name   string
 	out    chan []byte
-	stop   chan closeReq // 容量 1
+	stop   chan closeReason // 容量 1
 	once   sync.Once
 	alive  atomic.Bool
 }
 
 func newConn(ws *websocket.Conn, player ledger.PlayerID, name string) *conn {
-	c := &conn{ws: ws, player: player, name: name, out: make(chan []byte, outQueueCap), stop: make(chan closeReq, 1)}
+	c := &conn{ws: ws, player: player, name: name, out: make(chan []byte, outQueueCap), stop: make(chan closeReason, 1)}
 	c.alive.Store(true)
 	return c
 }
@@ -134,11 +166,11 @@ func (c *conn) offer(b []byte) bool {
 	}
 }
 
-// kick 以錯誤碼關線。佇列中尚未送出的訊息照 sendQueuedOnClose 先送完或丟掉；之後 offer 不再排入。
-func (c *conn) kick(code pb.ErrorCode, status int) {
+// kick 照關線原因關線。佇列中尚未送出的訊息照 closes 的 flush 先送完或丟掉；之後 offer 不再排入。
+func (c *conn) kick(why closeReason) {
 	c.once.Do(func() {
 		c.alive.Store(false)
-		c.stop <- closeReq{code: code, status: websocket.StatusCode(status), flush: sendQueuedOnClose[code]}
+		c.stop <- why
 	})
 }
 
@@ -153,16 +185,17 @@ func (c *conn) writeLoop(ctx context.Context, m *Metrics) {
 				_ = c.ws.CloseNow()
 				return
 			}
-		case req := <-c.stop:
-			if req.flush {
+		case why := <-c.stop:
+			spec := closes[why]
+			if spec.flush {
 				c.flush(ctx)
 			}
 			reason := ""
-			if req.code != 0 {
-				c.write(ctx, encode(errorMessage(req.code)))
-				reason = req.code.String()
+			if spec.code != pb.ErrorCode_ERROR_CODE_UNSPECIFIED {
+				c.write(ctx, encode(errorMessage(spec.code)))
+				reason = spec.code.String()
 			}
-			_ = c.ws.Close(req.status, reason)
+			_ = c.ws.Close(spec.status, reason)
 			return
 		case <-ctx.Done():
 			_ = c.ws.CloseNow()
@@ -216,6 +249,8 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return // Accept 已寫出錯誤回應
 	}
+	t.serving.add()
+	defer t.serving.done()
 	ws.SetReadLimit(readLimit)
 	t.cfg.Metrics.Connections.Inc()
 	defer t.cfg.Metrics.Connections.Dec()
@@ -227,12 +262,12 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if hello.GetProtocolVersion() != ProtocolVersion {
-		t.refuse(ctx, ws, pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, 4004)
+		t.refuse(ctx, ws, closeVersion)
 		return
 	}
 	claims, err := t.cfg.Signer.Verify(hello.GetAccessToken(), t.cfg.Clock.Now())
 	if err != nil {
-		t.refuse(ctx, ws, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED, 4001)
+		t.refuse(ctx, ws, closeUnauthenticated)
 		return
 	}
 	c := newConn(ws, ledger.PlayerID(claims.Sub), claims.Name)
@@ -242,20 +277,20 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.writeLoop(ctx, t.cfg.Metrics)
 	}()
 	if err := t.Join(ctx, c); err != nil {
-		code, status := pb.ErrorCode_ERROR_CODE_INTERNAL, 1011
+		why := closeInternal
 		switch {
 		case errors.Is(err, ErrFull), errors.Is(err, ledger.ErrFull): // 帳本沒有可以移除的玩家，也是坐不下
-			code, status = pb.ErrorCode_ERROR_CODE_TABLE_FULL, 4005
+			why = closeFull
 		case errors.Is(err, ErrClosed):
-			code, status = pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, 1001
+			why = closeShutdown
 		}
-		t.kick(c, code, status)
+		t.kick(c, why)
 		<-writerDone
 		return
 	}
 	t.readLoop(ctx, c)
 	t.Leave(c)
-	c.kick(0, int(websocket.StatusNormalClosure)) // 若 writer 還在跑，讓它結束
+	c.kick(closeLeft) // 若 writer 還在跑，讓它結束
 	<-writerDone
 }
 
@@ -279,12 +314,12 @@ func (t *Table) readHello(ctx context.Context, ws *websocket.Conn) (*pb.Hello, e
 	}()
 	select {
 	case <-timer.C:
-		t.refuse(ctx, ws, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED, 4001)
+		t.refuse(ctx, ws, closeHelloTimeout)
 		<-ch
 		return nil, errHello
 	case res := <-ch:
 		if res.err == nil && res.hello == nil {
-			t.refuse(ctx, ws, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, 4003)
+			t.refuse(ctx, ws, closeInvalid)
 		}
 		if res.hello == nil {
 			return nil, errHello
@@ -293,20 +328,26 @@ func (t *Table) readHello(ctx context.Context, ws *websocket.Conn) (*pb.Hello, e
 	}
 }
 
-// refuse 在交給牌桌之前關線。
-func (t *Table) refuse(ctx context.Context, ws *websocket.Conn, code pb.ErrorCode, status int) {
-	t.cfg.Metrics.CloseTotal.WithLabelValues(statusLabel(status)).Inc()
-	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-	defer cancel()
-	_ = ws.Write(wctx, websocket.MessageBinary, encode(errorMessage(code)))
-	_ = ws.Close(websocket.StatusCode(status), code.String())
+// refuse 在交給牌桌之前關線（還沒有送出佇列，照 closes 送 Error 後關線）。
+func (t *Table) refuse(ctx context.Context, ws *websocket.Conn, why closeReason) {
+	spec := closes[why]
+	t.cfg.Metrics.CloseTotal.WithLabelValues(statusLabel(spec.status)).Inc()
+	reason := ""
+	if spec.code != pb.ErrorCode_ERROR_CODE_UNSPECIFIED {
+		wctx, cancel := context.WithTimeout(ctx, writeTimeout)
+		_ = ws.Write(wctx, websocket.MessageBinary, encode(errorMessage(spec.code)))
+		cancel()
+		reason = spec.code.String()
+	}
+	_ = ws.Close(spec.status, reason)
 }
 
-// statusLabel 把關線碼收斂成固定集合，避免指標標籤基數失控。
-func statusLabel(s int) string {
-	switch s {
-	case 1000, 1001, 1011, 4001, 4003, 4004, 4005, 4006, 4008, 4009:
-		return strconv.Itoa(s)
+// statusLabel 把關線碼收斂成 closes 用到的固定集合，避免指標標籤基數失控。
+func statusLabel(s websocket.StatusCode) string {
+	for _, spec := range closes {
+		if spec.status == s {
+			return strconv.Itoa(int(s))
+		}
 	}
 	return "other"
 }
@@ -344,7 +385,7 @@ func (t *Table) readLoop(ctx context.Context, c *conn) {
 	for {
 		select {
 		case <-idle.C:
-			t.kick(c, 0, int(websocket.StatusGoingAway))
+			t.kick(c, closeIdle)
 			return
 		case <-t.done:
 			return
@@ -355,11 +396,11 @@ func (t *Table) readLoop(ctx context.Context, c *conn) {
 			idle.Reset(idleTimeout)
 			now := t.cfg.Clock.Now()
 			if !t.rates.take(c.player, now) {
-				t.kick(c, pb.ErrorCode_ERROR_CODE_RATE_LIMITED, 4006)
+				t.kick(c, closeRateLimited)
 				return
 			}
 			if !in.ok || !t.handle(c, in.m, now) {
-				t.kick(c, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, 4003)
+				t.kick(c, closeInvalid)
 				return
 			}
 		}

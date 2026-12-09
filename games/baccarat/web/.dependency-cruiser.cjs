@@ -33,9 +33,14 @@ module.exports = {
     {
       name: 'no-escape-package',
       severity: 'error',
-      comment: '不得以相對路徑跨出本套件；遊戲之間互不依賴（憲法第 13 條）',
+      comment:
+        '不得以相對路徑跨出本套件；遊戲之間互不依賴（憲法第 13 條）。例外：關線碼對照測試讀本遊戲的 protocol.md（lessons L-802）',
       from: { path: '^src/' },
-      to: { dependencyTypes: ['local'], path: '^\\.\\./' },
+      to: {
+        dependencyTypes: ['local'],
+        path: '^\\.\\./',
+        pathNot: ['^\\.\\./docs/spec/protocol\\.md$'],
+      },
     },
     { name: 'no-circular', severity: 'error', from: {}, to: { circular: true } },
   ],

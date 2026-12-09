@@ -18,7 +18,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
-	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 )
 
 // 關機的關線（SHUTTING_DOWN）先送完已經排入的訊息：最後一局的結果還在送出佇列裡時就收到關線指令，玩家照樣先收到結果、
@@ -36,7 +35,7 @@ func TestShutdownCloseSendsQueuedFirst(t *testing.T) {
 			for i := range queued {
 				c.offer([]byte{byte(i)})
 			}
-			c.kick(pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, int(websocket.StatusGoingAway))
+			c.kick(closeShutdown)
 			c.writeLoop(context.WithoutCancel(r.Context()), NewMetrics(nil))
 		}))
 		srv.Client() // 第一次呼叫才啟動並填 URL
@@ -93,9 +92,9 @@ func TestSlowConsumerLeavesTable(t *testing.T) {
 		time.Sleep(BetWindow + time.Second)
 		synctest.Wait()
 		select {
-		case req := <-slow.stop:
-			if req.status != 4008 {
-				t.Fatalf("佇列滿應以 4008 關線：%d", req.status)
+		case why := <-slow.stop:
+			if s := closes[why].status; s != 4008 {
+				t.Fatalf("佇列滿應以 4008 關線：%d", s)
 			}
 		default:
 			t.Fatal("佇列滿了沒有被踢")
