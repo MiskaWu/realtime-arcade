@@ -338,7 +338,7 @@ gm_cases=(
   "資料卷檔借用別的卷名稱|sed -i.bak 's/^VolumeName=.*/VolumeName=arcade-db/' quadlet/$project-db.volume|VolumeName="
   "多了 .kube 單元|printf '[Kube]\nYaml=/x.yaml\n' >quadlet/$project-evil.kube|.kube"
   "段外的設定|printf 'Foo=bar\n[Container]\n' >quadlet/$project-x-gm@.container.d/$project-a.conf|段外的設定"
-  "Secret= 一行兩個秘密（quadlet 照空白拆開）|printf '[Container]\nSecret=${project}_jwt_secret,type=env,target=MR_X ${project}_gm_token,type=env,target=MR_GM_TOKEN\n' >>quadlet/$project-x-slots@.container|一行一個秘密"
+  "Secret= 一行兩個秘密|printf '[Container]\nSecret=${project}_jwt_secret,type=env,target=MR_X ${project}_gm_token,type=env,target=MR_GM_TOKEN\n' >>quadlet/$project-x-slots@.container|一行一個秘密"
   "以「-」結尾的單元檔名（截名）|cp quadlet/$project-migrate.container quadlet/$project-.container|截名"
   "以「-」結尾的 drop-in 資料夾名（截名）|cp quadlet/$project-migrate.container quadlet/$project-.container && mkdir quadlet/$project-.container.d && printf '[Container]\nEnvironment=X=1\n' >quadlet/$project-.container.d/z.conf|container.d：.*截名"
   "私有網路上放了沒被呼叫的遊戲|printf '[Container]\nNetwork=$project-gm-net.network\nSecret=${project}_gm_token,type=env,target=MR_GM_TOKEN\nEnvironment=MR_GM_PEER_NET=10.250.1.0/24\n' >>quadlet/$project-x-slots@.container|只放"
@@ -346,7 +346,7 @@ gm_cases=(
   "CRLF 換行|perl -pi -e 's/\n/\r\n/' quadlet/$project-x-slots@.container|CRLF"
   "容器名稱用私有網路上的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=$project-baccarat-gm#' quadlet/$project-x-slots@.container|只能在"
   "容器名稱不以專案開頭|sed -i.bak 's#^ContainerName=.*#ContainerName=other-slots-%i#' quadlet/$project-x-slots@.container|ContainerName="
-  "edge 網路的選項帶 ip|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,ip=172.30.0.2#' quadlet/$project-x-slots@.container|只收 alias"
+  "網路的選項不是 alias|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#Network=edge.network:alias=$project-slots-%i,ip=10.89.0.9#' quadlet/$project-x-slots@.container|只收 alias"
   "私有網路兩個 Subnet|printf 'Subnet=10.250.2.0/24\n' >>quadlet/$project-gm-net.network|只能有一個"
   "Requires 拉主機上的單元|sed -i.bak 's#^Requires=.*#Requires=sshd.service#' quadlet/$project-migrate.container|Requires="
   # 只收範本產生的寫法（D-2026-12-10-B-01）：每個鍵的值有固定格式、一行一個值、只收範本用到的選項，檔名照固定格式
@@ -364,14 +364,40 @@ gm_cases=(
   "說明帶 % 展開|sed -i.bak 's/^Description=.*/Description=x %h/' quadlet/$project-migrate.container|不是範本產生的寫法"
   "單元檔名有底線|sed 's/^VolumeName=.*/VolumeName=$project-db_x/' quadlet/$project-db.volume >quadlet/$project-db_x.volume|單元檔名要照固定格式"
   "drop-in 檔名不照格式|mv $d_bac quadlet/$project-x-baccarat@.container.d/zz.conf|drop-in 資料夾裡只放"
+  # 第四輪（D-2026-12-10-B-01 的收窄）：每一行的樣子、名稱照單元檔名、資料庫以外的容器都有三個加固設定
+  "段名中間有空白|sed -i.bak 's/^\[Service\]\$/[ Service ]/' quadlet/$project-x-slots@.container|不是範本產生的樣子"
+  "段名裡夾空白|sed -i.bak 's/^\[Container\]\$/[Con tainer]/' quadlet/$project-x-slots@.container|不是範本產生的樣子"
+  "網路檔的段名中間有空白|sed -i.bak 's/^\[Network\]\$/[ Network ]/' quadlet/$project-gm-net.network|不是範本產生的樣子"
+  "段名後面接控制字元|perl -pi -e 's/^\[Service\]\$/[Service]\f/' quadlet/$project-x-slots@.container|不是範本產生的樣子"
+  "鍵名前面有控制字元|perl -pi -e 's/^MemoryMax=/\x0bMemoryMax=/' quadlet/$project-x-slots@.container|不是範本產生的樣子"
+  "同一個段在一個檔裡寫兩次|printf '[Container]\nEnvironment=MR_X=1\n' >>$d_bac|重複了"
+  "拿掉 DropCapability|sed -i.bak '/^DropCapability=/d' quadlet/$project-x-slots@.container|要有 DropCapability=ALL"
+  "拿掉 NoNewPrivileges|sed -i.bak '/^NoNewPrivileges=/d' quadlet/$project-migrate.container|要有 NoNewPrivileges=true"
+  "拿掉 ReadOnly|sed -i.bak '/^ReadOnly=/d' quadlet/$project-x-gm@.container|要有 ReadOnly=true"
+  "容器名稱用資料庫的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=$project-db#' quadlet/$project-x-slots@.container|ContainerName="
+  "容器名稱用另一款的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=$project-memory-rush-%i#' quadlet/$project-x-slots@.container|ContainerName="
+  "edge 上多掛另一款的名稱|sed -i.bak 's#^Network=edge.network:alias=$project-slots-%i\$#&,alias=$project-memory-rush-%i#' quadlet/$project-x-slots@.container|別名"
+  "專案網路上掛資料庫的名稱|printf 'Network=$project.network:alias=$project-db\n' >>$d_bac|別名"
+  "同一條網路加入兩次|printf 'Network=$project-gm-net.network\n' >>$d_gm|寫了兩次"
+  "drop-in 資料夾裡有兩個檔|cp $d_bac quadlet/$project-x-baccarat@.container.d/$project-gm2.conf|只放一個檔"
+  "資料庫網路檔的 drop-in|mkdir quadlet/$project.network.d && printf '[Network]\nInternal=true\n' >quadlet/$project.network.d/$project-gm.conf|資料夾只能是範本單元檔"
 )
 
-for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}"; do
+# 正式環境（專案 arcade）的部署包才看得出來的案例：預備環境的名稱（arcade-next-…）也以 arcade- 開頭
+prod_cases=(
+  "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
+  "正式包在 edge 多掛預備環境的名稱|sed -i.bak 's#^Network=edge.network:alias=arcade-slots-%i\$#&,alias=arcade-next-memory-rush-%i#' quadlet/arcade-x-slots@.container|別名"
+  "正式包多一個預備環境名稱的單元檔|cp quadlet/arcade-migrate.container quadlet/arcade-next-zz.container|單元檔名要照固定格式"
+)
+
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${prod_cases[@]/#/prod|}"; do
   IFS='|' read -r b name mutate want <<<"$c"
+  p=$project
+  [[ "$b" == prod ]] && p=arcade
   dir="$tmp/case"
-  rm -rf "$dir"; cp -R "$tmp/$b/$project" "$dir"
+  rm -rf "$dir"; cp -R "$tmp/$b/$p" "$dir"
   (cd "$dir" && eval "$mutate" && find . -name "*.bak" -delete) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
-  if "$here/check.sh" "$dir" "$project" >"$tmp/case.log" 2>&1; then
+  if "$here/check.sh" "$dir" "$p" >"$tmp/case.log" 2>&1; then
     echo "失敗：「$name」沒被擋下"; fail=1
   elif ! grep -q -- "$want" "$tmp/case.log"; then
     echo "失敗：「$name」被擋下了，但訊息沒提到「$want」："; sed 's/^/  /' "$tmp/case.log"; fail=1
