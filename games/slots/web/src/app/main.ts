@@ -12,6 +12,14 @@ import { clearLogin, loadLogin, loadPresented, saveLogin, savePresented } from '
 const root = document.baseURI;
 const LOGIN_RETRY_MS = 3000;
 
+/** 純積分聲明的文字只寫在 index.html；拿不到就不啟動，不讓畫面少了聲明。 */
+function pointsOnlyNotice(): string {
+  const t = document.getElementById('points-only');
+  const text = t instanceof HTMLTemplateElement ? t.content.textContent.trim() : '';
+  if (text === '') throw new Error('index.html 沒有 #points-only');
+  return text;
+}
+
 const sched: Scheduler = {
   now: () => performance.now(),
   setTimeout: (fn, ms) => window.setTimeout(fn, ms),
@@ -44,24 +52,28 @@ class App {
   private readonly view: View;
 
   constructor(el: HTMLElement) {
-    this.view = new View(el, {
-      spin: () => {
-        this.dispatch({ type: 'spin' });
+    this.view = new View(
+      el,
+      {
+        spin: () => {
+          this.dispatch({ type: 'spin' });
+        },
+        bet: (lineBet) => {
+          this.dispatch({ type: 'bet', lineBet });
+        },
+        landed: () => {
+          this.dispatch({ type: 'landed' });
+        },
+        reload: () => {
+          location.reload();
+        },
+        restart: () => {
+          clearLogin();
+          location.reload();
+        },
       },
-      bet: (lineBet) => {
-        this.dispatch({ type: 'bet', lineBet });
-      },
-      landed: () => {
-        this.dispatch({ type: 'landed' });
-      },
-      reload: () => {
-        location.reload();
-      },
-      restart: () => {
-        clearLogin();
-        location.reload();
-      },
-    });
+      pointsOnlyNotice(),
+    );
     const url = wsUrl(root);
     this.conn = new Connection({
       factory: (): SocketLike => new WebSocket(url),
