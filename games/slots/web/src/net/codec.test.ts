@@ -58,6 +58,31 @@ test('盤面格數不對、整數超出安全範圍都是錯', () => {
   ).toThrow();
 });
 
+// 前端核對一局時要比玩家種子與序號（game-rules §2.3、§4），解碼不能丟掉它們。
+test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
+  const round = {
+    roundId: 'r',
+    clientSeed: 'x',
+    nonce: 7n,
+    stops: [0, 0, 0, 0, 0],
+    window: Array<string>(15).fill('C'),
+  };
+  expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }))).toMatchObject({
+    round: { clientSeed: 'x', nonce: 7 },
+  });
+  const seeds = { active: { commit: 'c', clientSeed: 'x', nextNonce: 8n } };
+  expect(decode(wire({ payload: { case: 'seedActivated', value: { seeds } } }))).toMatchObject({
+    active: { commit: 'c', clientSeed: 'x', nextNonce: 8 },
+  });
+});
+
+test('局號已經用過和格式錯分開：前者不能說那一局沒有成立', () => {
+  const reject = (code: RejectCode) =>
+    decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }));
+  expect(reject(RejectCode.ROUND_ID_CONFLICT)).toMatchObject({ code: 'conflict' });
+  expect(reject(RejectCode.INVALID_REQUEST)).toMatchObject({ code: 'invalid' });
+});
+
 test('不認得的訊息略過', () => {
   expect(decode(new Uint8Array())).toBeNull();
 });

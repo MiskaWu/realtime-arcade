@@ -480,6 +480,15 @@ p {
 .stop h2 {
   font-size: max(22px, calc(24 * var(--u)));
 }
+.stop > p {
+  max-width: 36em;
+}
+.stop .sd {
+  color: var(--soft);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(11px, calc(12 * var(--u)));
+  overflow-wrap: anywhere;
+}
 .pn {
   color: var(--soft);
   font-size: max(12px, calc(13 * var(--u)));

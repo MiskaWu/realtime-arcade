@@ -1,6 +1,6 @@
-// 一局的狀態機（docs/spec/game-rules.md §2 的第一版範圍）：事件進來，算出新狀態與要做的事。
-// 純函式：局號、玩家種子由呼叫端帶進來，送訊息與計時由呼叫端做。
-import type { ActiveSeed, ClientMsg, Round, ServerMsg } from '../shared/domain';
+// 一局的狀態機（docs/spec/game-rules.md §2；第一版做哪些列見 §2.4）：事件進來，算出新狀態與要做的事。
+// 純函式：局號、玩家種子由呼叫端帶進來；送訊息、計時，以及把換種子紀錄與上次暫停的局存進 localStorage 由呼叫端做。
+import type { ActiveSeed, ClientMsg, Round, SeedRecord, ServerMsg } from '../shared/domain';
 
 export type Phase =
   | 'loading' // 還沒收到 Welcome
@@ -10,10 +10,36 @@ export type Phase =
   | 'landing' // 有結果，等轉輪停下
   | 'halted'; // 停下來，玩家重新整理才會繼續
 
+/** seed 一定帶著 State.warning，說明是哪一種種子警示。 */
 export type HaltReason = 'replaced' | 'outdated' | 'seed' | 'reset';
+
+/** 一局的結果哪裡和送出的請求對不上。 */
+export type Mismatch = 'lineBet' | 'commit' | 'totalBet' | 'clientSeed' | 'nonce';
+
+/** 已經結算、結果卻和送出的請求對不上的局。 */
+export interface Settled {
+  readonly reason: 'settled';
+  readonly roundId: string;
+  readonly why: Mismatch;
+  /** 送出的線注與結果的線注。 */
+  readonly sent: number;
+  readonly got: number;
+}
+
+/**
+ * 種子警示的原因（game-rules §2.3 第 5 點）。畫面依類別決定能不能說「積分沒有變動」：
+ * - 沒有結算，這次沒有扣注：clientSeed（啟用的種子期帶的玩家種子或版本組合和送出的不同）、
+ *   replaced（版本沒變卻換了待啟用的種子）、missing（伺服器沒給可以啟用的種子）、rejected（下注或換種子因種子被拒）。
+ * - epoch：重連後種子期或序號和這一頁先前看到的不一致；積分以伺服器為準，可能已經變動。
+ * - settled：這一局已經結算，結果卻和送出的對不上；餘額是那一局結算後的值。
+ */
+export type Warning =
+  | { readonly reason: 'clientSeed' | 'replaced' | 'missing' | 'rejected' | 'epoch' }
+  | Settled;
 
 type Spin = ClientMsg & { type: 'spin' };
 type Activate = ClientMsg & { type: 'activate' };
+type Welcome = ServerMsg & { type: 'welcome' };
 
 export interface State {
   readonly phase: Phase;
@@ -32,8 +58,16 @@ export interface State {
   readonly tries: number;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
-  readonly notice: '' | 'unavailable' | 'failed' | 'insufficient';
+  readonly notice: '' | 'unavailable' | 'failed' | 'conflict' | 'insufficient';
   readonly halt: HaltReason | null;
+  /** 換種子紀錄（§2.1）；呼叫端在它改變時存進 localStorage，而且在送出這一步的訊息之前。 */
+  readonly record: SeedRecord | null;
+  /** 已啟用的種子期不是在這個瀏覽器啟用的（§2.3 第 3 點）：只標示，不擋。 */
+  readonly foreign: boolean;
+  /** halt 是 seed 時的原因。 */
+  readonly warning: Warning | null;
+  /** 上次暫停的那一局；呼叫端存進 localStorage，重新整理後提示，下一次旋轉就清掉。 */
+  readonly flagged: Settled | null;
 }
 
 export type Event =
@@ -44,7 +78,7 @@ export type Event =
   | { readonly type: 'landed' }
   /** 請求送出後太久沒有回應。 */
   | { readonly type: 'timeout' }
-  | { readonly type: 'halt'; readonly reason: HaltReason };
+  | { readonly type: 'halt'; readonly reason: Exclude<HaltReason, 'seed'> };
 
 export type Effect =
   | { readonly type: 'send'; readonly msg: ClientMsg }
@@ -72,6 +106,10 @@ export const INITIAL: State = {
   round: null,
   notice: '',
   halt: null,
+  record: null,
+  foreign: false,
+  warning: null,
+  flagged: null,
 };
 
 /** 第 1 次重送在 3 秒後，之後每 5 秒；最多 3 次，再沒有回應就重建連線（game-rules §16）。 */
@@ -85,8 +123,22 @@ export interface Next {
 }
 
 const to = (state: State, ...effects: Effect[]): Next => ({ state, effects });
-const halt = (s: State, reason: HaltReason): Next =>
+const halt = (s: State, reason: Exclude<HaltReason, 'seed'>): Next =>
   to({ ...s, phase: 'halted', request: null, halt: reason });
+
+/** 種子警示：停用旋轉與換種子；已結算對不上的那一局記下來，重新整理後還要提示。 */
+const warn = (s: State, w: Warning): Next =>
+  to({
+    ...s,
+    phase: 'halted',
+    request: null,
+    halt: 'seed',
+    warning: w,
+    flagged: w.reason === 'settled' ? w : s.flagged,
+  });
+
+const CLIENT_SEED: Warning = { reason: 'clientSeed' };
+const EPOCH: Warning = { reason: 'epoch' };
 
 function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): Next {
   return to(
@@ -97,28 +149,64 @@ function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): 
 }
 
 /**
- * 伺服器回的局是不是這個請求的結果：線注、承諾相同，總押注是線注乘以單位數。
- * 單局驗算只看得到局本身，被一致地改寫時照樣對得上，所以要和送出的請求比；不符就停在種子警示、不確認。
+ * 伺服器回的局哪裡不是這個請求的結果；是就回傳 null。比的是線注、承諾、總押注是線注乘以單位數，
+ * 以及玩家種子是這一期的、序號是這一期的下一個（§2.3 第 3 點、§4）。
+ * 單局驗算只看得到局本身，被一致地改寫時照樣對得上，所以要和送出的請求與這一頁記住的種子期比。
+ * s 是送出請求那時的狀態：重連的 Welcome 會更新種子期，比對要用更新之前的。
  */
-function answers(s: State, req: Spin, r: Round): boolean {
-  return (
-    r.lineBet === req.lineBet && r.commit === req.commit && r.totalBet === r.lineBet * s.betUnits
-  );
+function mismatch(s: State, req: Spin, r: Round): Mismatch | null {
+  if (r.lineBet !== req.lineBet) return 'lineBet';
+  if (r.commit !== req.commit) return 'commit';
+  if (r.totalBet !== r.lineBet * s.betUnits) return 'totalBet';
+  const seed = s.seed;
+  if (seed?.clientSeed !== r.clientSeed) return 'clientSeed';
+  if (r.nonce !== seed.nextNonce) return 'nonce';
+  return null;
 }
 
+/** 已經結算、卻對不上：停在種子警示、不確認；餘額照那一局結算後的值，不跳回扣注前。 */
+const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
+  warn(
+    { ...s, balance: r.balanceAfter },
+    { reason: 'settled', roundId: r.roundId, why, sent: req.lineBet, got: r.lineBet },
+  );
+
+/** 呈現一局；同一期的局把下一個序號推到它之後。 */
 const present = (s: State, round: Round): Next =>
-  to({ ...s, phase: 'landing', request: null, round, notice: '' });
+  to({
+    ...s,
+    phase: 'landing',
+    request: null,
+    round,
+    notice: '',
+    seed:
+      s.seed !== null && s.seed.commit === round.commit
+        ? { ...s.seed, nextNonce: Math.max(s.seed.nextNonce, round.nonce + 1) }
+        : s.seed,
+  });
 
 /**
- * 重連或拒絕帶回的局：是手上請求的結果就先核對（answers），不符就停在種子警示；
+ * 重連或拒絕帶回的局：是手上請求的結果就先核對（mismatch，用 prev 的種子期），不符就停在種子警示；
  * 不是（例如重新整理後拿回的局）就照常呈現，沒有請求可比。
  */
-function presentReturned(s: State, req: State['request'], round: Round): Next {
-  if (req?.type === 'spin' && req.roundId === round.roundId && !answers(s, req, round)) {
-    return halt(s, 'seed');
+function presentReturned(next: State, prev: State, round: Round): Next {
+  const req = prev.request;
+  if (req?.type === 'spin' && req.roundId === round.roundId) {
+    const why = mismatch(prev, req, round);
+    if (why !== null) return settledMismatch(next, req, round, why);
   }
-  return present(s, round);
+  return present(next, round);
 }
+
+const activate = (r: SeedRecord): Activate => ({
+  type: 'activate',
+  clientSeed: r.clientSeed,
+  commit: r.commit,
+});
+
+/** 啟用的種子期帶著紀錄裡送出的玩家種子與版本組合（§2.3 第 3 點第 1 項）。 */
+const matches = (a: ActiveSeed, r: SeedRecord): boolean =>
+  a.clientSeed === r.clientSeed && a.version === r.version;
 
 export function totalBet(s: State): number {
   return s.lineBet * s.betUnits;
@@ -152,9 +240,11 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return welcome(s, e, fresh);
     case 'seedActivated':
       return seedActivated(s, e.active);
-    case 'spinResult':
+    case 'spinResult': {
       if (s.request?.type !== 'spin' || s.request.roundId !== e.round.roundId) return to(s);
-      return answers(s, s.request, e.round) ? present(s, e.round) : halt(s, 'seed');
+      const why = mismatch(s, s.request, e.round);
+      return why === null ? present(s, e.round) : settledMismatch(s, s.request, e.round, why);
+    }
     case 'rejected':
       return rejected(s, e);
     case 'versionChanged':
@@ -165,7 +255,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return to({ ...s, online: false, phase: s.phase === 'seeding' ? 'loading' : s.phase });
     case 'spin':
       if (blocked(s) !== null || s.seed === null) return to(s);
-      return request({ ...s, notice: '' }, 'waiting', {
+      return request({ ...s, notice: '', flagged: null }, 'waiting', {
         type: 'spin',
         roundId: fresh.roundId(),
         lineBet: s.lineBet,
@@ -188,12 +278,11 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
   }
 }
 
-function welcome(s: State, m: ServerMsg & { type: 'welcome' }, fresh: Fresh): Next {
-  // 這一頁已經有種子期：伺服器給的一定要是同一個，不同就停下來（不自動換種子）。
+function welcome(s: State, m: Welcome, fresh: Fresh): Next {
+  // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分。
   if (s.seed !== null && m.active === null) return halt(s, 'reset');
-  if (s.seed !== null && m.active?.commit !== s.seed.commit) return halt(s, 'seed');
   if ((m.active ?? m.pending)?.version !== m.version) return halt(s, 'outdated');
-  const next: State = {
+  const base: State = {
     ...s,
     online: true,
     balance: m.balance,
@@ -201,31 +290,90 @@ function welcome(s: State, m: ServerMsg & { type: 'welcome' }, fresh: Fresh): Ne
     lineBet: m.lineBets.includes(s.lineBet) ? s.lineBet : (m.lineBets[0] ?? 0),
     betUnits: m.betUnits,
     rtp: m.rtp,
-    seed: m.active,
   };
-  if (m.active === null) {
-    if (m.pending === null) return halt(s, 'seed');
-    // 第一次進來：看到承諾之後才產生玩家種子。
-    return request(next, 'seeding', {
-      type: 'activate',
-      clientSeed: fresh.clientSeed(),
-      commit: m.pending.commit,
-    });
-  }
+  const seeded = epoch(s, base, m, fresh);
+  if ('stop' in seeded) return seeded.stop;
+  const next = seeded.go;
   if (s.phase === 'landing' && s.round !== null) return to(next);
   if (m.unacked !== null) {
-    return presentReturned({ ...next, lineBet: m.unacked.lineBet }, s.request, m.unacked);
+    return presentReturned({ ...next, lineBet: m.unacked.lineBet }, s, m.unacked);
   }
   if (s.request?.type === 'spin') return request(next, 'waiting', s.request); // 同一局號重送，不會重複扣分
   return to({ ...next, phase: 'idle', request: null });
 }
 
+/**
+ * Welcome 程序第 1 步（§2.2）：決定種子期。stop 是到此為止（警示、停下、或送出 ActivateSeed），
+ * go 是種子期確定了、接著處理未確認的局。
+ */
+function epoch(
+  s: State,
+  next: State,
+  m: Welcome,
+  fresh: Fresh,
+): { readonly stop: Next } | { readonly go: State } {
+  const rec = s.record;
+  const a = m.active;
+  if (rec !== null && !rec.done) {
+    // 1.1 斷線或重新整理前正在換種子。
+    const closed: State = { ...next, record: { ...rec, done: true } };
+    if (a?.commit === rec.commit) {
+      return matches(a, rec)
+        ? { go: { ...closed, seed: a, foreign: false } }
+        : { stop: warn(closed, CLIENT_SEED) };
+    }
+    // 還沒生效：重送同一個請求（冪等，不經 §2.3 第 2 點的關卡），玩家種子不換。
+    if (m.pending?.commit === rec.commit) {
+      return { stop: request({ ...next, seed: a }, 'seeding', activate(rec)) };
+    }
+    if (a !== null && a.commit !== rec.before) return { go: { ...closed, seed: a, foreign: true } };
+    if (a === null && rec.before !== null) return { stop: halt({ ...closed, seed: null }, 'reset') };
+    // 已啟用的仍是送出前那一期：待啟用的種子被換掉了（§2.3 第 4 點）。
+    const p = m.pending;
+    if (p === null) return { stop: warn(closed, { reason: 'missing' }) };
+    if (p.version === rec.version) return { stop: warn(closed, { reason: 'replaced' }) };
+    // 版本切換造成的：第一版不做版本切換（§2.4），紀錄已結束，重新整理後從頭啟用。
+    return { stop: halt(closed, 'outdated') };
+  }
+  if (a === null) {
+    // 1.2 沒有已啟用的種子期：看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
+    // 紀錄已結束卻沒有種子期，只會是測試版重設了積分（玩家此前不是在這一頁）：照第一次進入處理。
+    if (m.pending === null) return { stop: warn(next, { reason: 'missing' }) };
+    const record: SeedRecord = {
+      commit: m.pending.commit,
+      clientSeed: fresh.clientSeed(),
+      version: m.pending.version,
+      before: null,
+      done: false,
+    };
+    return { stop: request({ ...next, seed: null, record }, 'seeding', activate(record)) };
+  }
+  // 1.3 核對已啟用的種子期（§2.3 第 3 點）。
+  if (rec !== null && a.commit === rec.commit && !matches(a, rec)) {
+    return { stop: warn(next, CLIENT_SEED) };
+  }
+  // 這一頁開始之後種子期變了，或同一期的序號倒退：第一版停下來，不自動換（§2.4）。
+  if (s.seed !== null && (a.commit !== s.seed.commit || a.nextNonce < s.seed.nextNonce)) {
+    return { stop: warn(next, EPOCH) };
+  }
+  const foreign = rec === null || (a.commit !== rec.commit && a.commit !== rec.before);
+  return { go: { ...next, seed: a, foreign } };
+}
+
 function seedActivated(s: State, active: ActiveSeed | null): Next {
   if (s.request?.type !== 'activate') return to(s);
-  if (active?.commit !== s.request.commit || active.clientSeed !== s.request.clientSeed) {
-    return halt(s, 'seed');
+  const rec = s.record;
+  if (active === null || rec?.commit !== active.commit || !matches(active, rec)) {
+    return warn(s, CLIENT_SEED);
   }
-  return to({ ...s, phase: 'idle', request: null, seed: active });
+  return to({
+    ...s,
+    phase: 'idle',
+    request: null,
+    seed: active,
+    record: { ...rec, done: true },
+    foreign: false,
+  });
 }
 
 function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
@@ -234,14 +382,12 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
     return to({ ...s, tries: s.tries + 1 }, retryTimer(Math.max(m.retryAfterMs, 1000)));
   }
   if (m.code === 'version') return halt(s, 'outdated');
-  if (m.code === 'seed' || s.request.type === 'activate') return halt(s, 'seed');
+  if (m.code === 'seed' || s.request.type === 'activate') return warn(s, { reason: 'rejected' });
   if (m.roundId !== s.request.roundId) return to(s);
   const idle: State = { ...s, phase: 'idle', request: null, balance: m.balance };
   switch (m.code) {
     case 'unseen':
-      return m.unseen === null
-        ? to({ ...idle, notice: 'failed' })
-        : presentReturned(idle, s.request, m.unseen);
+      return m.unseen === null ? to({ ...idle, notice: 'failed' }) : presentReturned(idle, s, m.unseen);
     case 'unavailable-title':
       return to({ ...idle, notice: 'unavailable' });
     case 'insufficient':
@@ -249,6 +395,8 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
     case 'invalid':
       // 格式錯的拒絕不帶餘額。
       return to({ ...idle, balance: s.balance, notice: 'failed' });
+    case 'conflict':
+      return to({ ...idle, balance: s.balance, notice: 'conflict' });
   }
 }
 

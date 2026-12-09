@@ -1,8 +1,14 @@
-// 瀏覽器裡記住的東西：訪客憑證與最後看過的局。存不了（隱私模式）就只在這一頁有效。
+// 瀏覽器裡記住的東西：訪客憑證、最後看過的局、換種子紀錄與上次暫停的局。存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
+import type { SeedRecord } from '../shared/domain';
+import type { Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
 const PRESENTED = 'slots.presented';
+/** 款式 id 對換種子紀錄（game-rules §2.1：以玩家與款式為鍵）；換訪客時清空，所以只存款式。 */
+const SEEDS = 'slots.seeds';
+/** 款式 id 對上次暫停的局。 */
+const FLAGGED = 'slots.flagged';
 /** 快到期的憑證不用：Hello 之後才過期沒關係，連線不會因此中斷。 */
 const MARGIN_SEC = 60;
 
@@ -36,10 +42,12 @@ export function loadLogin(nowSec: number): Login | null {
   }
 }
 
-/** 換一個訪客：上一個訪客看過的局也不算數了。 */
+/** 換一個訪客：上一個訪客看過的局、換種子紀錄與暫停的局也不算數了。 */
 export function saveLogin(l: Login): void {
   write(SESSION, JSON.stringify(l));
   write(PRESENTED, '');
+  write(SEEDS, '');
+  write(FLAGGED, '');
 }
 
 export function clearLogin(): void {
@@ -52,4 +60,50 @@ export function loadPresented(): string {
 
 export function savePresented(roundId: string): void {
   write(PRESENTED, roundId);
+}
+
+function readMap(key: string): Record<string, unknown> {
+  try {
+    const v: unknown = JSON.parse(read(key) ?? '{}');
+    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeEntry(key: string, title: string, value: unknown): void {
+  const rest = Object.entries(readMap(key)).filter(([k]) => k !== title);
+  write(key, JSON.stringify(Object.fromEntries(value === null ? rest : [...rest, [title, value]])));
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+export function loadSeedRecord(title: string): SeedRecord | null {
+  const v = readMap(SEEDS)[title];
+  if (!isObj(v)) return null;
+  const { commit, clientSeed, version, before, done } = v;
+  if (typeof commit !== 'string' || typeof clientSeed !== 'string') return null;
+  if (typeof version !== 'string' || typeof done !== 'boolean') return null;
+  if (before !== null && typeof before !== 'string') return null;
+  return { commit, clientSeed, version, before, done };
+}
+
+export function saveSeedRecord(title: string, r: SeedRecord | null): void {
+  writeEntry(SEEDS, title, r);
+}
+
+const MISMATCH: readonly Mismatch[] = ['lineBet', 'commit', 'totalBet', 'clientSeed', 'nonce'];
+
+export function loadFlagged(title: string): Settled | null {
+  const v = readMap(FLAGGED)[title];
+  if (!isObj(v)) return null;
+  const { reason, roundId, why, sent, got } = v;
+  if (reason !== 'settled' || typeof roundId !== 'string') return null;
+  if (typeof sent !== 'number' || typeof got !== 'number') return null;
+  const w = MISMATCH.find((m) => m === why);
+  return w === undefined ? null : { reason: 'settled', roundId, why: w, sent, got };
+}
+
+export function saveFlagged(title: string, f: Settled | null): void {
+  writeEntry(FLAGGED, title, f);
 }

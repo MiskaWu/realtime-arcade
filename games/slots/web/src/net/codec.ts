@@ -123,7 +123,7 @@ export function decode(b: Uint8Array): ServerMsg | null {
 const REJECT: Readonly<Record<Code, RejectCode>> = {
   [Code.UNSPECIFIED]: 'invalid',
   [Code.INVALID_REQUEST]: 'invalid',
-  [Code.ROUND_ID_CONFLICT]: 'invalid',
+  [Code.ROUND_ID_CONFLICT]: 'conflict',
   [Code.TITLE_UNAVAILABLE]: 'unavailable-title',
   [Code.SEED_COMMIT_MISMATCH]: 'seed',
   [Code.SEED_EXHAUSTED]: 'seed',
@@ -140,7 +140,12 @@ const version = (v: pb.Version | undefined): string =>
 function active(s: pb.SeedState | undefined): (ServerMsg & { type: 'seedActivated' })['active'] {
   const a = s?.active;
   if (a === undefined) return null;
-  return { commit: a.commit, clientSeed: a.clientSeed, version: version(a.version) };
+  return {
+    commit: a.commit,
+    clientSeed: a.clientSeed,
+    version: version(a.version),
+    nextNonce: num(a.nextNonce),
+  };
 }
 
 function pending(s: pb.SeedState | undefined): (ServerMsg & { type: 'welcome' })['pending'] {
@@ -157,6 +162,8 @@ function round(r: pb.Round): Round {
     lineBet: num(r.lineBet),
     totalBet: num(r.totalBet),
     commit: r.commit,
+    clientSeed: r.clientSeed,
+    nonce: num(r.nonce),
     stops: r.stops,
     window: r.window,
     wins: r.wins.map((w) => ({
