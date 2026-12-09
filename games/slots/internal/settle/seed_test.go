@@ -10,7 +10,7 @@ import (
 func TestOpenGrantsOnce(t *testing.T) {
 	w := newWorld(t, "v1", nil)
 	a := w.state(t, "p")
-	if a.Account.Balance != OpeningGrant || a.Account.Active != nil || a.Account.Pending.Version != w.Effective() {
+	if a.Account.Balance != OpeningGrant || a.Account.Active != nil || a.Account.Pending.Version != w.Info().Effective {
 		t.Fatalf("開戶：%+v", a)
 	}
 	if b := w.state(t, "p"); !reflect.DeepEqual(a, b) || len(w.store.Entries()) != 1 {

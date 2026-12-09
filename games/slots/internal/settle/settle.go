@@ -68,8 +68,18 @@ func New(c Config) (*Service, error) {
 	return &Service{cfg: c, effective: c.Versions[i]}, nil
 }
 
-// Effective 是生效中的版本。
-func (s *Service) Effective() Version { return s.effective }
+// Info 是這一款對外公開的資料。
+type Info struct {
+	Title     string
+	LineBets  []int64
+	Units     int64 // 總押注是線注的幾倍
+	Effective Version
+}
+
+// Info 回傳這一款對外公開的資料。
+func (s *Service) Info() Info {
+	return Info{Title: s.Title(), LineBets: s.cfg.LineBets, Units: s.units(s.effective), Effective: s.effective}
+}
 
 // Title 是款式 id。
 func (s *Service) Title() string { return s.cfg.Machines[0].Title().ID }
