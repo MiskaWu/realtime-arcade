@@ -3,8 +3,9 @@ import { blocked, broke, canSkip, progress, shownBalance, totalBet } from '../st
 import type { State } from '../state/game';
 import type { Board, Round, SymbolInfo, TitleView, Win } from '../shared/domain';
 import { stripIds, symbolName } from '../shared/title';
-import { flaggedText, restartText, stopDialog } from './copy';
+import { flaggedText, freeLines, freeSummary, restartText, stopDialog } from './copy';
 import { FREE_PACE, Reels } from './reels';
+import { SpinKey } from './spinkey';
 import { symbolDefs, symbolSvg } from './symbols';
 
 export interface Actions {
@@ -78,6 +79,8 @@ export class View {
   private pause = 0;
   private readonly baseStrips: readonly string[][];
   private readonly freeStrips: readonly string[][];
+  /** 旋轉鍵換了意思（旋轉、略過播放、重新開始）之後短時間不收輸入。 */
+  private readonly spinKey = new SpinKey(() => performance.now());
 
   /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
@@ -132,7 +135,7 @@ export class View {
   }
 
   private press(): void {
-    if (this.state === null) return;
+    if (this.state === null || !this.spinKey.ready()) return;
     if (canSkip(this.state)) this.act.skip();
     else if (this.canRestart(this.state)) this.act.restart();
     else this.act.spin();
@@ -245,19 +248,12 @@ export class View {
   /** 免費遊戲播放中常駐的進度：第幾轉、贏分倍數、累計贏分。 */
   private hud(r: Round): void {
     const p = progress(r, this.boardLanded ? this.board : this.board - 1);
-    const mult = this.t.freeGames?.multiplier ?? 1;
-    if (this.board === 0) {
-      const scatter = r.wins
-        .filter((w) => this.kind(w.symbol) === 'scatter')
-        .map((w) => this.describe(w));
-      this.text('.win .lb', `免費遊戲 ${String(p.of)} 轉`);
-      this.text('.why', [...scatter, `免費遊戲贏分 × ${String(mult)}`].join('，'));
-      this.text('.sr', `送 ${String(p.of)} 轉免費遊戲`);
-    } else {
-      this.text('.win .lb', `免費遊戲 第 ${String(this.board)}／${String(p.of)} 轉`);
-      this.text('.why', `贏分 × ${String(mult)}・免費遊戲累計 ${fmt(p.free)}`);
-    }
-    this.text('.win .num', fmt(p.total));
+    const rolling = !this.boardLanded && this.still.matches;
+    const l = freeLines(this.board, p, this.t.freeGames?.multiplier ?? 1, rolling);
+    this.text('.win .lb', l.label);
+    this.text('.win .num', l.num);
+    this.text('.why', l.why);
+    if (this.board === 0) this.text('.sr', `送 ${String(p.of)} 轉免費遊戲`);
   }
 
   /** 結束或略過：不再排下一轉，轉輪直接停在最後的盤面。 */
@@ -313,6 +309,7 @@ export class View {
     const why = blocked(s);
     const restart = this.canRestart(s);
     const skip = canSkip(s);
+    this.spinKey.set(skip ? 'skip' : restart ? 'restart' : 'spin');
     this.spinButton.textContent = skip ? '略過播放' : restart ? '重新開始' : '旋轉';
     this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart && !skip));
     this.main.classList.toggle('rolling', s.phase === 'waiting' || s.phase === 'landing');
@@ -344,10 +341,7 @@ export class View {
     if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
     if (r === null) return '按旋轉開始';
-    if (r.freeSpins.length > 0) {
-      const p = progress(r, r.freeSpins.length);
-      return `免費遊戲 ${String(p.of)} 轉・累計 ${fmt(p.free)}`;
-    }
+    if (r.freeSpins.length > 0) return freeSummary(progress(r, r.freeSpins.length));
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
     if (r.wins.length === 1) return this.describe(first);

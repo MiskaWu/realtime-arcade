@@ -605,10 +605,25 @@ p {
     animation: none !important;
   }
 }
-/* 免費遊戲播放中（game-rules §12.4）：贏分框亮起來，旋轉鍵換成略過播放。 */
+/* 免費遊戲播放中（game-rules §12.4）：轉輪外框與贏分框亮起來，旋轉鍵換成略過播放。 */
+.free .mach {
+  border-color: var(--signglow);
+  box-shadow: 0 0 calc(24 * var(--u)) var(--signglow);
+}
 .free .win {
   box-shadow: 0 0 calc(18 * var(--u)) var(--signglow);
 }
 .free .win .lb {
   color: var(--sign);
+}
+/* 說明列在播放中只佔一行：折行會把贏分框撐高、把略過鍵推出畫面（矮的橫向畫面）。 */
+.free .why {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.free .spin {
+  font-size: calc(19 * var(--u));
+  letter-spacing: 0;
 }

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, SeedRecord } from '../shared/domain';
 import { INITIAL } from '../state/game';
 import type { Settled, State, Warning } from '../state/game';
-import { flaggedText, restartText, stopDialog } from './copy';
+import { flaggedText, freeLines, freeSummary, restartText, stopDialog } from './copy';
 
 const REC: SeedRecord = {
   commit: 'c1',
@@ -126,5 +126,34 @@ describe('上次暫停的局的提示', () => {
     expect(restartText({ ...INITIAL, betUnits: 10, flagged: LINE_BET })).toBe(
       `${flaggedText(LINE_BET, 10)}。積分用完了，可以領新的 5,000`,
     );
+  });
+});
+
+// 介面審查 B2、B4：免費遊戲播放中，大數字和它的標籤、說明列要講同一件事。
+describe('免費遊戲播放中的贏分框（game-rules §12.4）', () => {
+  // 一局：基本局贏 1,270（礦車 1,250 加一組 20），送 10 轉、贏分 × 3；第 2 轉停好時免費遊戲累計 300。
+  // 第一個參數是畫面上那一轉，進度只算到停好的那一轉為止。
+  const p = (free: number) => ({ spin: 0, of: 10, free, total: 1270 + free });
+
+  test('觸發那一刻：大數字是基本局贏分，說明列寫送幾轉與倍數', () => {
+    const l = freeLines(0, p(0), 3, false);
+    expect(l.label).toBe('基本局贏分');
+    expect(l.why).toBe('送 10 轉免費遊戲・贏分 ×\u00a03');
+    expect(l.num).toBe('1,270');
+  });
+
+  test('播放中：大數字標成整局累計，不拿「第幾轉」當它的標籤', () => {
+    const l = freeLines(2, p(300), 3, false);
+    expect(l.label).toBe('累計贏分');
+    expect(l.why).toBe('第 2／10 轉・免費遊戲 300');
+    expect(l.num).toBe('1,570');
+  });
+
+  test('減少動態時轉輪不動：轉動中的那一轉要寫出來', () => {
+    expect(freeLines(3, p(300), 3, true).why).toBe('第 3／10 轉（轉動中）・免費遊戲 300');
+  });
+
+  test('結束：寫出基本局和免費遊戲各贏多少，加起來是大數字', () => {
+    expect(freeSummary(p(3600))).toBe('基本局 1,270 ＋ 免費遊戲 3,600');
   });
 });

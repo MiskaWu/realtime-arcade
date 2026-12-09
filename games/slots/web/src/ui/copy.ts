@@ -1,7 +1,7 @@
 // 停下來的對話框與訊息列的文字（game-rules §2.3 第 5 點、§12）。純函式：畫面層只把它放進 DOM。
 // 用詞照下注區：玩家看到的是「總押注」，不是線注；沒有結算的一律說「積分沒有變動」。
 import type { ActiveSeed } from '../shared/domain';
-import type { HaltReason, Mismatch, Settled, State, Warning } from '../state/game';
+import type { HaltReason, Mismatch, Settled, State, Warning, progress } from '../state/game';
 
 export interface Dialog {
   readonly title: string;
@@ -142,4 +142,37 @@ export function stopDialog(s: State): Dialog | null {
   }
   const [title, body, button] = HALT[s.halt];
   return { title, body, button, seeds: [], balance: '' };
+}
+
+/** 免費遊戲的進度：第幾轉、共幾轉、免費遊戲累計、整局累計（state/game 的 progress）。 */
+type Progress = ReturnType<typeof progress>;
+
+/** 贏分框的三行：大數字的標籤、大數字、說明列。 */
+export interface WinLines {
+  label: string;
+  num: string;
+  why: string;
+}
+
+/**
+ * 免費遊戲播放中的贏分框（game-rules §12.4）。大數字一律是到目前為止的整局累計；
+ * 觸發那一刻它只有基本局，所以標成基本局贏分。spin 是畫面上那一轉（0 是基本局），
+ * rolling 是那一轉在轉、而且轉輪不動（減少動態），要用字說出來。
+ */
+export function freeLines(spin: number, p: Progress, mult: number, rolling: boolean): WinLines {
+  const num = fmt(p.total);
+  if (spin === 0) {
+    return {
+      label: '基本局贏分',
+      num,
+      why: `送 ${String(p.of)} 轉免費遊戲・贏分 ×\u00a0${String(mult)}`,
+    };
+  }
+  const at = `第 ${String(spin)}／${String(p.of)} 轉${rolling ? '（轉動中）' : ''}`;
+  return { label: '累計贏分', num, why: `${at}・免費遊戲 ${fmt(p.free)}` };
+}
+
+/** 有免費遊戲的局播完或略過之後的說明列：兩部分各贏多少，加起來是大數字。 */
+export function freeSummary(p: Progress): string {
+  return `基本局 ${fmt(p.total - p.free)} ＋ 免費遊戲 ${fmt(p.free)}`;
 }
