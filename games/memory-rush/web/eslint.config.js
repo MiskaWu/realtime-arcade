@@ -118,6 +118,13 @@ export default tseslint.config(
           message:
             '多頁同房用 e2e/helpers.ts 的 joinTogether()：全部載入、填好名稱後才一起按開始；各頁各自 joinGame 會把載入時間算進 3 秒的湊人窗（lessons L-040）。',
         },
+        {
+          // 等固定時間再斷言頁面已經做完什麼，CI 機器忙時就會紅（lessons L-902）。spec 裡的固定等待只能經
+          // helpers.ts 兩個寫明用意的函式；helpers.ts 本身不是 spec，不受這條限制。
+          selector: 'CallExpression[callee.property.name="waitForTimeout"]',
+          message:
+            '不直接用固定等待（lessons L-902）：要等頁面上的事，用 waitForFunction／expect.poll 等那件事本身；「至少等這麼久再做下一個動作」用 e2e/helpers.ts 的 atLeast()；「之後什麼都沒發生」用 quietFor()，它先等頁面回報收尾才開始計時。',
+        },
       ],
     },
   },

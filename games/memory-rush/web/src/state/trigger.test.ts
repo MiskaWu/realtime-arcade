@@ -281,3 +281,45 @@ describe('兩個來源', () => {
     expect(r.shots).toEqual([0]);
   });
 });
+
+describe('靜下來（idle）：按著的都放開、記住的那一發也開完或丟掉（lessons L-902）', () => {
+  it('一開始是靜的；按住時不是；放開且沒有記住的那一發才是', () => {
+    const r = new Rig();
+    expect(r.trigger.idle).toBe(true);
+    r.press();
+    expect(r.trigger.idle).toBe(false);
+    r.runUntil(300);
+    r.release();
+    expect(r.trigger.idle).toBe(true);
+  });
+
+  it('冷卻中點一下：放開了還不靜，補開的那一發開出去才靜；之後不會再開', () => {
+    const r = new Rig();
+    r.click();
+    r.runUntil(40);
+    r.click();
+    expect(r.trigger.idle).toBe(false);
+    while (!r.trigger.idle) r.runUntil(r.now + FRAME_MS);
+    const n = r.shots.length;
+    expect(n).toBe(2);
+    r.runUntil(r.now + 3000);
+    expect(r.shots).toHaveLength(n);
+  });
+
+  it('被擋下（籌碼不夠）：手指還按著也算靜，因為不重新按就不會再開', () => {
+    const r = new Rig();
+    r.chips = 0;
+    r.press();
+    expect(r.shots).toEqual([]);
+    expect(r.trigger.idle).toBe(true);
+  });
+
+  it('全部放開：連記住的那一發也丟掉，立刻是靜的', () => {
+    const r = new Rig();
+    r.click();
+    r.runUntil(40);
+    r.press();
+    r.trigger.releaseAll();
+    expect(r.trigger.idle).toBe(true);
+  });
+});

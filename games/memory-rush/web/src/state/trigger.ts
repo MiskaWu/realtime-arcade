@@ -42,6 +42,14 @@ export class Trigger {
     this.held &= ~src;
   }
 
+  /**
+   * 靜下來：沒有按著的來源，也沒有記住的那一發。不重新按下就不會再開（被擋下時 held 已清成 0，也算）。
+   * L4 以它判斷「放開之後的補開已經結束」，不用測試端的計時去猜（lessons L-902）。
+   */
+  get idle(): boolean {
+    return this.held === 0 && !this.queued;
+  }
+
   /** 全部放開、連記住的那一發也丟掉（視窗失焦、切到背景、換房間）。 */
   releaseAll(): void {
     this.held = 0;

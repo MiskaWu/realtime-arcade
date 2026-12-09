@@ -1,7 +1,7 @@
 // L4：「我要驗牌」一級（game-rules §12）——打完一局，結算面板出現，六項全部吻合。
 // 順便驗結算動作列（art-direction §7），以及連點或按著空白鍵撐到結算都不會按到結算的按鈕（art-direction §8）。
 import { expect, test } from '@playwright/test';
-import { Phase, autoFire, joinGame, waitPhase, waitResult } from './helpers';
+import { Phase, atLeast, autoFire, joinGame, waitPhase, waitResult } from './helpers';
 
 test('結算後驗牌：六項全部打勾', async ({ page }) => {
   await joinGame(page, 'e2e-verify');
@@ -14,7 +14,7 @@ test('結算後驗牌：六項全部打勾', async ({ page }) => {
   await expect(result).toBeVisible({ timeout: 15_000 });
   // 防誤觸（state/result-guard.ts）：還按著就不開放，按多久都一樣；等的時間比「至少 1 秒」長就好
   const again = page.getByTestId('again');
-  await page.waitForTimeout(1_500);
+  await atLeast(page, 1_500);
   await expect(again).toBeDisabled();
   // 換成在「再來一局」上按住滑鼠，再放開空白鍵：按著不放時瀏覽器會一直送 repeat 的 keydown
   const target = await again.boundingBox();
@@ -31,7 +31,7 @@ test('結算後驗牌：六項全部打勾', async ({ page }) => {
     windowsVirtualKeyCode: 32,
     modifiers: 1,
   });
-  await page.waitForTimeout(1_500);
+  await atLeast(page, 1_500);
   await expect(again).toBeDisabled();
   await page.mouse.up();
   // 停手之後才開放，焦點在主要動作；放開的那兩下都沒有按到

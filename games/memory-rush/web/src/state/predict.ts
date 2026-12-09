@@ -51,6 +51,8 @@ export interface PredictionOutcome {
   status: PredictionStatus;
   bulletId: number;
   reason: number;
+  /** 建立這一發時的本地時間（毫秒）；L4 用它檢查間隔不短於冷卻（lessons L-902）。 */
+  pressedAt: number;
 }
 
 export interface PrecheckInput {
@@ -130,7 +132,14 @@ export class Predictor {
     };
     this.active.push(p);
     this.lastLocalFireAt = now;
-    this.remember({ clientSeq: p.clientSeq, bet, status: 'pending', bulletId: 0, reason: 0 });
+    this.remember({
+      clientSeq: p.clientSeq,
+      bet,
+      status: 'pending',
+      bulletId: 0,
+      reason: 0,
+      pressedAt: now,
+    });
     return p;
   }
 

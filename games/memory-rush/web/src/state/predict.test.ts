@@ -184,3 +184,12 @@ describe('回滾', () => {
     expect(p.nextSeq).toBe(3);
   });
 });
+
+describe('結果紀錄帶按下的時間（測試鉤子用，lessons L-902）', () => {
+  it('每一筆記下建立那一發時的本地時間', () => {
+    const p = new Predictor();
+    p.create(1000, 0, 3072, 1, 0, 200);
+    p.create(1300, 0, 3072, 1, 0, 200);
+    expect(p.history.map((h) => h.pressedAt)).toEqual([1000, 1300]);
+  });
+});

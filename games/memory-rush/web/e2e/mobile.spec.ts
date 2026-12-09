@@ -1,12 +1,12 @@
 // L4：行動版（frontend §10）——橫向可玩、觸控按下即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
 import { type Page, expect, test } from '@playwright/test';
-import { Phase, joinGame, waitPhase } from './helpers';
+import { Phase, atLeast, joinGame, quietFor, triggerIdle, waitPhase } from './helpers';
 
 test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
   await joinGame(page, 'e2e-mobile');
   await expect(page.locator('.rotate-hint')).toBeHidden();
   await waitPhase(page, Phase.Playing);
-  await page.waitForTimeout(300);
+  await atLeast(page, 300);
 
   for (const b of await page.locator('[data-bet]').all()) {
     const box = await b.boundingBox();
@@ -59,31 +59,34 @@ function shots(page: Page): Promise<number> {
 test('觸控被系統取消：停火，之後點一下照樣只開一發', async ({ page }) => {
   await joinGame(page, 'e2e-cancel');
   await waitPhase(page, Phase.Playing);
-  await page.waitForTimeout(300);
+  await atLeast(page, 300);
   const vp = page.viewportSize();
   if (vp === null) throw new Error('no viewport');
   const field = { x: vp.width / 2, y: vp.height / 3 };
   const cdp = await page.context().newCDPSession(page);
 
   // 來電、系統手勢、通知下拉都會取消觸控：瀏覽器送 pointercancel，不會再送 pointerup
+  // 按著到頁面連開兩發再取消：看頁面開了幾發，不用固定秒數猜（lessons L-902）
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
-  await page.waitForTimeout(600);
+  await expect.poll(() => shots(page), { message: '按著沒有連射' }).toBeGreaterThanOrEqual(2);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-  const held = await shots(page);
-  expect(held).toBeGreaterThanOrEqual(2);
-  await page.waitForTimeout(1_000);
-  expect(await shots(page), '取消之後沒有手指還在開火').toBe(held);
+  const held = await quietFor(
+    page,
+    triggerIdle,
+    () => shots(page),
+    1_000,
+    '取消之後沒有手指還在開火',
+  );
 
   await page.touchscreen.tap(field.x, field.y);
   await expect.poll(() => shots(page)).toBe(held + 1);
-  await page.waitForTimeout(1_000);
-  expect(await shots(page), '點一下之後停不下來').toBe(held + 1);
+  await quietFor(page, triggerIdle, () => shots(page), 1_000, '點一下之後停不下來');
 });
 
 test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({ page }) => {
   await joinGame(page, 'e2e-hold');
   await waitPhase(page, Phase.Playing);
-  await page.waitForTimeout(300);
+  await atLeast(page, 300);
   const vp = page.viewportSize();
   if (vp === null) throw new Error('no viewport');
   const field = { x: vp.width / 2, y: vp.height / 3, id: 0 };
@@ -93,11 +96,9 @@ test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({
   const touch = async (type: 'touchStart' | 'touchEnd', touchPoints: Point[]): Promise<void> => {
     await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   };
-  /** 手指還按著，但不該再開火。 */
+  /** 手指還按著，但不該再開火：扳機自己回報靜下來，之後 1 秒不再開。 */
   const expectStopped = async (why: string): Promise<void> => {
-    const n = await shots(page);
-    await page.waitForTimeout(1_000);
-    expect(await shots(page), why).toBe(n);
+    await quietFor(page, triggerIdle, () => shots(page), 1_000, why);
   };
 
   await test.step('第二指點場地：不改瞄準，放開它照樣連射', async () => {
@@ -105,7 +106,7 @@ test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({
     await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(2);
     const aim = await page.evaluate(() => window.__MR_TEST__?.aimAngle());
     await touch('touchStart', [field, other]);
-    await page.waitForTimeout(300);
+    await atLeast(page, 300);
     expect(await page.evaluate(() => window.__MR_TEST__?.aimAngle()), '瞄準被第二指帶走').toBe(aim);
     await touch('touchEnd', [other]);
     const n = await shots(page);

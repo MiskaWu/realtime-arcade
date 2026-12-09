@@ -3,14 +3,14 @@
 // 籌碼一律同一瞬間取樣再比較：被接受的那發隨時可能打中拿到派彩（lessons L-040）。
 import { expect, test } from '@playwright/test';
 import { BULLET_LIFETIME } from '../src/shared/rules';
-import { Phase, aimAt, joinGame, sample, sampleAround, waitPhase } from './helpers';
+import { Phase, aimAt, atLeast, joinGame, sample, sampleAround, waitPhase } from './helpers';
 
 const RATE_LIMITED = 1;
 
 test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回、不去同步', async ({ page }) => {
   await joinGame(page, 'e2e-reject');
   await waitPhase(page, Phase.Playing);
-  await page.waitForTimeout(500);
+  await atLeast(page, 500);
   const angle = await aimAt(page, 120);
 
   // 兩發都先預測、各扣一次顯示籌碼
@@ -52,7 +52,7 @@ test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回�
   expect(await page.evaluate(() => window.__MR_TEST__?.desyncCount())).toBe(0);
 
   // 被拒之後照常可以開火，序號接續
-  await page.waitForTimeout(300);
+  await atLeast(page, 300);
   const next = await page.evaluate((a) => window.__MR_TEST__?.fire(a, 1) ?? 0, angle);
   expect(next).toBeGreaterThan(second);
   await page.waitForFunction(

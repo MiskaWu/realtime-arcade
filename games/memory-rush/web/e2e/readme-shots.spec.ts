@@ -2,7 +2,7 @@
 // 四個頁面同房打一局：第 1 頁在遊戲中段截一張，結算後按「我要驗牌」再截一張，存到 docs/images/。
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { Phase, autoFire, joinTogether, waitPhase, waitResult } from './helpers';
+import { Phase, atLeast, autoFire, joinTogether, waitPhase, waitResult } from './helpers';
 
 const OUT = '../docs/images';
 
@@ -20,7 +20,7 @@ test('README 截圖：遊戲中與驗牌', async ({ browser }) => {
     const first = pages[0];
     if (first === undefined) throw new Error('no page');
     // 30 秒左右場上目標、子彈與行情都有了
-    await first.waitForTimeout(30_000);
+    await atLeast(first, 30_000);
     await first.screenshot({ path: `${OUT}/gameplay.png` });
 
     await Promise.all(pages.map((p) => waitResult(p)));

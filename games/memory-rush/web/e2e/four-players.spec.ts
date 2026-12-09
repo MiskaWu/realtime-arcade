@@ -1,23 +1,39 @@
 // L4：四個瀏覽器同房打完一局；每個快照點四方雜湊與伺服器一致、去同步 = 0、最終雜湊與 RoundResult 相符。
+//
+// 對帳不在對局中從外面輪詢（lessons L-902）：每頁自己記下整局每份快照「本機算出的雜湊」與「快照帶來的伺服器雜湊」，
+// 斷線到補上快照之間記成一段區間（測試鉤子 checkpoints()）。一局結束後讀一次、逐點對帳，每一點都要有交代：
+// 比過且一致，或落在那一頁的斷線區間裡。測試端的步調和頁面、伺服器脫鉤（CI 機器忙）時不會漏點，也不用門檻。
+// 快照帶來的雜湊和伺服器 /debug/hash 是同一個函式在同一個 tick 算的（room/encode.go 的 StateHash 與 recordHash）。
 import { expect, test } from '@playwright/test';
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { SNAPSHOT_INTERVAL } from '../src/shared/rules';
+import { auditCheckpoints, serverConflicts } from '../src/state/checkpoints';
+import type { CheckpointView } from '../src/state/checkpoints';
 import {
   Phase,
   ROUND_TICKS,
   attachStates,
   autoFire,
   joinTogether,
-  serverHash,
   waitPhase,
   waitResult,
 } from './helpers';
 
-test('四人同房：雜湊一致、去同步為 0、驗牌通過', async ({ browser, request }) => {
+/**
+ * 四頁各自用軟體繪圖（CI 沒有 GPU）。1280×720 時一局要用掉約 7.5 核（本機實測），CI 機器只有 4 核，
+ * 頁面收 Frame 跟不上，斷線偵測（1 秒沒有 Frame）就會重連，一頁一局最多 5 次、用完整局失敗。
+ * 這支測的是狀態一致、不是畫面，所以縮小視窗把負載壓回機器撐得住的範圍；重連還是可能發生，對帳時有交代。
+ */
+const VIEWPORT = { width: 640, height: 360 };
+
+test('四人同房：雜湊一致、去同步為 0、驗牌通過', async ({ browser }) => {
   test.setTimeout(170_000);
-  const contexts = await Promise.all([0, 1, 2, 3].map(() => browser.newContext()));
+  const contexts = await Promise.all(
+    [0, 1, 2, 3].map(() => browser.newContext({ viewport: VIEWPORT })),
+  );
   const pages: Page[] = await Promise.all(contexts.map((c) => c.newPage()));
   try {
-    await play(pages, request);
+    await play(pages);
   } catch (e: unknown) {
     await attachStates(pages);
     throw e;
@@ -26,7 +42,7 @@ test('四人同房：雜湊一致、去同步為 0、驗牌通過', async ({ bro
   }
 });
 
-async function play(pages: Page[], request: APIRequestContext): Promise<void> {
+async function play(pages: Page[]): Promise<void> {
   // 四頁都載入、填好名稱後才一起按開始，落在 3 秒的湊人窗內（lessons L-040）
   const room = await joinTogether(
     pages,
@@ -40,7 +56,7 @@ async function play(pages: Page[], request: APIRequestContext): Promise<void> {
 
   // 被拒的開火只通知開火者本人；其他三頁不能因此去同步（netcode §7、lessons L-004）。
   // 第一頁送一發不合法押注（3），再在同一瞬間連發兩發（第二發落在冷卻內）。
-  // 被拒之後到下一份快照（每 20 tick）之間，第一頁不能再有被接受的開火：
+  // 被拒之後到下一份快照之間，第一頁不能再有被接受的開火：
   // 否則其他頁會從那發的 BulletFired 補上序號，雜湊碰巧又對上，測不到（2026-12-05 突變實測過）。
   const shooter = pages[0];
   if (shooter === undefined) throw new Error('no page');
@@ -64,50 +80,28 @@ async function play(pages: Page[], request: APIRequestContext): Promise<void> {
       { message: '第一頁的不合法開火應被伺服器拒絕' },
     )
     .toBeGreaterThanOrEqual(2);
-  await shooter.waitForTimeout(1500);
+  // 收到退回時，第一頁的鏡像最多落後伺服器退回的那個 tick 一格；等它自己記到 tick 再晚一個快照間隔的快照，
+  // 那一份一定是伺服器在退回之後才產生的。等的是頁面上的事件，不是固定的秒數。
+  const rejectedAt = await shooter.evaluate(() => window.__MR_TEST__?.tick() ?? 0);
+  await shooter.waitForFunction(
+    (t) => window.__MR_TEST__?.checkpoints().points.some((p) => p.tick >= t) ?? false,
+    rejectedAt + SNAPSHOT_INTERVAL,
+    { timeout: 20_000 },
+  );
   await autoFire(shooter, 260, 1);
 
-  // 每個快照點（每 20 tick = 每秒）都比：四頁的 hashAt(t) 彼此相同，也等於伺服器的。
-  // 四個頁面同時跑 PixiJS 時 evaluate 很慢，逐秒輪詢會漏點；改成每 3 秒批次讀回保留窗（200 tick）內的所有快照點。
-  const first = pages[0];
-  if (first === undefined) throw new Error('no page');
-  let checked = 0;
-  let lastChecked = 0;
-  for (let done = false; !done;) {
-    done = await first.evaluate(() => window.__MR_TEST__?.result() !== null);
-    const views = await Promise.all(
-      pages.map((p) =>
-        p.evaluate((after) => {
-          const h = window.__MR_TEST__;
-          const out: Record<number, string> = {};
-          if (h === undefined) return { desync: -1, out };
-          const top = Math.floor(h.tick() / 20) * 20;
-          for (let t = Math.max(after + 20, top - 180); t <= top; t += 20) {
-            const v = h.hashAt(t);
-            if (v !== null) out[t] = v;
-          }
-          return { desync: h.desyncCount(), out };
-        }, lastChecked),
-      ),
-    );
-    for (const v of views) expect(v.desync).toBe(0);
-    const ticks = Object.keys(views[0]?.out ?? {})
-      .map(Number)
-      .filter((t) => views.every((v) => v.out[t] !== undefined))
-      .sort((a, b) => a - b);
-    for (const t of ticks) {
-      const server = await serverHash(request, room, t);
-      if (server === null) continue; // 已超出伺服器保留窗或房間已收掉
-      for (const v of views) expect(v.out[t], `tick ${String(t)}`).toBe(server);
-      checked++;
-      lastChecked = t;
-    }
-    if (!done) await first.waitForTimeout(3000);
-  }
-  // 整局 1800 tick 有 90 個快照點；允許頭尾少數幾個落在保留窗之外
-  expect(checked).toBeGreaterThanOrEqual(80);
-
   await Promise.all(pages.map((p) => waitResult(p)));
+  const books = await Promise.all(
+    pages.map((p) =>
+      p.evaluate(() => {
+        const h = window.__MR_TEST__;
+        if (h === undefined) throw new Error('沒有測試鉤子');
+        return { view: h.checkpoints(), reconnects: h.reconnectCount() };
+      }),
+    ),
+  );
+  auditAll(room, books);
+
   for (const p of pages) {
     expect(await p.evaluate(() => window.__MR_TEST__?.desyncCount())).toBe(0);
     expect(await p.evaluate(() => window.__MR_TEST__?.tick())).toBe(ROUND_TICKS);
@@ -119,9 +113,37 @@ async function play(pages: Page[], request: APIRequestContext): Promise<void> {
   }
 
   // 其中一位按「我要驗牌」：六項全部吻合
+  const first = pages[0];
+  if (first === undefined) throw new Error('no page');
   await expect(first.getByTestId('result')).toBeVisible({ timeout: 15_000 });
   await first.getByTestId('verify').click();
   const items = first.locator('[data-verify-item]');
   await expect(items).toHaveCount(6);
   await expect(first.locator('[data-verify-item][data-ok="false"]')).toHaveCount(0);
+}
+
+/**
+ * 逐頁對帳：整局 ROUND_TICKS / SNAPSHOT_INTERVAL 個快照點，每一點比過且一致，或落在那一頁的斷線區間裡；
+ * 斷線區間數等於重連次數；四頁收到的同一 tick 伺服器雜湊相同（tick 0 除外，見 serverConflicts）。有重連就記在報告的註記裡，不算失敗。
+ */
+function auditAll(room: string, books: { view: CheckpointView; reconnects: number }[]): void {
+  const total = ROUND_TICKS / SNAPSHOT_INTERVAL;
+  for (const [i, b] of books.entries()) {
+    const a = auditCheckpoints(b.view, ROUND_TICKS, SNAPSHOT_INTERVAL);
+    const who = `房間 ${room} 第 ${String(i + 1)} 頁（重連 ${String(b.reconnects)} 次，斷線區間 ${JSON.stringify(b.view.gaps)}）`;
+    expect(a.mismatched, `${who}：本機與伺服器的雜湊不同`).toEqual([]);
+    expect(a.missing, `${who}：這些快照點沒收到，也不在斷線區間裡`).toEqual([]);
+    expect(b.view.gaps, `${who}：斷線區間數要等於重連次數`).toHaveLength(b.reconnects);
+    expect(a.compared + a.excused.length, `${who}：快照點總數`).toBe(total);
+    if (a.excused.length > 0) {
+      test.info().annotations.push({
+        type: '重連',
+        description: `${who}：${String(a.excused.length)} 個快照點沒有比（${a.excused.join(', ')}）`,
+      });
+    }
+  }
+  expect(
+    serverConflicts(books.map((b) => b.view)),
+    `房間 ${room}：各頁收到的同一 tick 伺服器雜湊不同`,
+  ).toEqual([]);
 }

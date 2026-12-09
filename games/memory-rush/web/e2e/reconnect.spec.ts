@@ -1,6 +1,6 @@
 // L4：斷線重連（netcode §9）——以快照整個取代狀態、序號只往上接（lessons L-003）、不去同步。
 import { type PlaywrightTestArgs, expect, test } from '@playwright/test';
-import { Phase, aimAt, joinGame, sampleAround, serverHash, waitPhase } from './helpers';
+import { Phase, aimAt, atLeast, joinGame, sampleAround, serverHash, waitPhase } from './helpers';
 
 test('局中斷線：重連後追上、雜湊與伺服器一致、可繼續開火', async ({ page, request }) => {
   await joinGame(page, 'e2e-reconnect');
@@ -9,7 +9,7 @@ test('局中斷線：重連後追上、雜湊與伺服器一致、可繼續開�
   let lastSeq = 0;
   for (let i = 0; i < 3; i++) {
     lastSeq = await page.evaluate((a) => window.__MR_TEST__?.fire(a, 1) ?? 0, angle);
-    await page.waitForTimeout(250);
+    await atLeast(page, 250);
   }
   expect(lastSeq).toBeGreaterThan(0);
 
@@ -69,7 +69,7 @@ async function offline3s(
 ): Promise<void> {
   await joinGame(page, 'e2e-offline');
   await waitPhase(page, Phase.Playing);
-  await page.waitForTimeout(500);
+  await atLeast(page, 500);
   if (holding) {
     // 斷線前送出的幾發會在離線期間陸續逾時
     const vp = page.viewportSize();
@@ -80,10 +80,15 @@ async function offline3s(
   }
   const t0 = await page.evaluate(() => window.__MR_TEST__?.tick() ?? 0);
   await context.setOffline(true);
-  await page.waitForTimeout(3_000);
-  // 離線期間收不到 Frame：tick 停住、1 秒看門狗觸發重連
+  await atLeast(page, 3_000);
+  // 離線期間收不到 Frame：tick 停住（機器慢只會走得更少）
   expect((await page.evaluate(() => window.__MR_TEST__?.tick() ?? 0)) - t0).toBeLessThan(30);
-  expect(await page.evaluate(() => window.__MR_TEST__?.reconnectCount() ?? 0)).toBeGreaterThan(0);
+  // 1 秒看門狗觸發重連：等頁面回報，不在固定的秒數斷定已經發生（lessons L-902）
+  await expect
+    .poll(() => page.evaluate(() => window.__MR_TEST__?.reconnectCount() ?? 0), {
+      message: '離線期間看門狗沒有觸發重連',
+    })
+    .toBeGreaterThan(0);
   await context.setOffline(false);
   await page.waitForFunction(() => window.__MR_TEST__?.connStatus() === 'open', undefined, {
     timeout: 10_000,
