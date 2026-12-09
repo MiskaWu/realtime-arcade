@@ -154,25 +154,47 @@ export interface WinLines {
   why: string;
 }
 
+/** 觸發免費遊戲的那一組：符號名稱、個數、它的贏分。 */
+export interface Trigger {
+  readonly name: string;
+  readonly count: number;
+  readonly amount: number;
+}
+
 /**
- * 免費遊戲播放中的贏分框（game-rules §12.4）。大數字一律是到目前為止的整局累計；
- * 觸發那一刻它只有基本局，所以標成基本局贏分。spin 是畫面上那一轉（0 是基本局），
- * rolling 是那一轉在轉、而且轉輪不動（減少動態），要用字說出來。
+ * 免費遊戲播放中的贏分框（game-rules §12.4）。spin 是畫面上那一轉，0 是觸發的展示：大字是送幾轉；
+ * 之後大字一律是到目前為止的整局累計。rolling 是那一轉在轉、而且轉輪不動（減少動態），要用字說出來。
  */
-export function freeLines(spin: number, p: Progress, mult: number, rolling: boolean): WinLines {
+export function freeLines(
+  spin: number,
+  p: Progress,
+  mult: number,
+  rolling: boolean,
+  trigger: Trigger | null,
+): WinLines {
   const num = fmt(p.total);
+  const times = `免費遊戲贏分 ×\u00a0${String(mult)}`;
   if (spin === 0) {
-    return {
-      label: '基本局贏分',
-      num,
-      why: `送 ${String(p.of)} 轉免費遊戲・贏分 ×\u00a0${String(mult)}`,
-    };
+    // 觸發的展示：最重要的消息（送幾轉）放大字，標籤寫是什麼觸發的與倍數。
+    const label =
+      trigger === null ? times : `${trigger.name} ${String(trigger.count)} 個・${times}`;
+    const base = fmt(p.total);
+    const why =
+      trigger === null
+        ? `基本局贏分 ${base}`
+        : trigger.amount === p.total
+          ? `${trigger.name}贏 ${base}`
+          : `${trigger.name}贏 ${fmt(trigger.amount)}・基本局 ${base}`;
+    return { label, num: `${String(p.of)} 轉`, why };
   }
-  const at = `第 ${String(spin)}／${String(p.of)} 轉${rolling ? '（轉動中）' : ''}`;
-  return { label: '累計贏分', num, why: `${at}・免費遊戲 ${fmt(p.free)}` };
+  // 矮的橫向畫面一行只放得下「第 25／25 轉・免費遊戲 12,345」，所以倍數放在標籤列，
+  // 轉動中先頂掉小計（大數字仍是整局累計）。
+  const at = `第 ${String(spin)}／${String(p.of)} 轉`;
+  const why = rolling ? `${at}・轉動中` : `${at}・免費遊戲 ${fmt(p.free)}`;
+  return { label: `累計贏分・${times}`, num, why };
 }
 
 /** 有免費遊戲的局播完或略過之後的說明列：兩部分各贏多少，加起來是大數字。 */
 export function freeSummary(p: Progress): string {
-  return `基本局 ${fmt(p.total - p.free)} ＋ 免費遊戲 ${fmt(p.free)}`;
+  return `基本局 ${fmt(p.total - p.free)}＋免費遊戲 ${fmt(p.free)}`;
 }

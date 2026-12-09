@@ -135,25 +135,33 @@ describe('免費遊戲播放中的贏分框（game-rules §12.4）', () => {
   // 第一個參數是畫面上那一轉，進度只算到停好的那一轉為止。
   const p = (free: number) => ({ spin: 0, of: 10, free, total: 1270 + free });
 
-  test('觸發那一刻：大數字是基本局贏分，說明列寫送幾轉與倍數', () => {
-    const l = freeLines(0, p(0), 3, false);
-    expect(l.label).toBe('基本局贏分');
-    expect(l.why).toBe('送 10 轉免費遊戲・贏分 ×\u00a03');
-    expect(l.num).toBe('1,270');
+  // 介面審查（第二輪）：觸發那一刻最重要的消息用了最小的字，也沒寫是什麼觸發的。
+  const cart = { name: '礦車', count: 3, amount: 1250 };
+  test('觸發那一刻：大字是送幾轉，標籤寫什麼觸發與倍數，說明列寫基本局贏了什麼', () => {
+    const l = freeLines(0, p(0), 3, false, cart);
+    expect(l.label).toBe('礦車 3 個・免費遊戲贏分 ×\u00a03');
+    expect(l.num).toBe('10 轉');
+    expect(l.why).toBe('礦車贏 1,250・基本局 1,270');
+    expect(freeLines(0, { ...p(0), total: 1250 }, 3, false, cart).why).toBe('礦車贏 1,250');
+    expect(freeLines(0, p(0), 3, false, null)).toMatchObject({
+      label: '免費遊戲贏分 ×\u00a03',
+      why: '基本局贏分 1,270',
+    });
   });
 
-  test('播放中：大數字標成整局累計，不拿「第幾轉」當它的標籤', () => {
-    const l = freeLines(2, p(300), 3, false);
-    expect(l.label).toBe('累計贏分');
+  test('播放中：大數字標成整局累計，倍數一直看得到，不拿「第幾轉」當它的標籤', () => {
+    const l = freeLines(2, p(300), 3, false, cart);
+    expect(l.label).toBe('累計贏分・免費遊戲贏分 ×\u00a03');
     expect(l.why).toBe('第 2／10 轉・免費遊戲 300');
     expect(l.num).toBe('1,570');
   });
 
+  // 矮的橫向畫面一行只放得下「第 25／25 轉・免費遊戲 12,345」：轉動中先頂掉小計，大數字仍是累計。
   test('減少動態時轉輪不動：轉動中的那一轉要寫出來', () => {
-    expect(freeLines(3, p(300), 3, true).why).toBe('第 3／10 轉（轉動中）・免費遊戲 300');
+    expect(freeLines(3, p(300), 3, true, cart).why).toBe('第 3／10 轉・轉動中');
   });
 
   test('結束：寫出基本局和免費遊戲各贏多少，加起來是大數字', () => {
-    expect(freeSummary(p(3600))).toBe('基本局 1,270 ＋ 免費遊戲 3,600');
+    expect(freeSummary(p(3600))).toBe('基本局 1,270＋免費遊戲 3,600');
   });
 });

@@ -616,8 +616,8 @@ p {
 .free .win .lb {
   color: var(--sign);
 }
-/* 說明列在播放中只佔一行：折行會把贏分框撐高、把略過鍵推出畫面（矮的橫向畫面）。 */
-.free .why {
+/* 有免費遊戲的局（播放中與播完）說明列只佔一行：折行會把贏分框撐高、把旋轉鍵推出畫面（矮的橫向畫面）。 */
+.bonus .why {
   overflow: hidden;
   font-weight: 700;
   text-overflow: ellipsis;

@@ -28,6 +28,8 @@ const CONFIRMING_TRIES = 1;
 /** 免費遊戲：基本局停好後先停在觸發的盤面多久，之後兩轉之間停多久（game-rules §16）。 */
 const FREE_START_MS = 1200;
 const FREE_PAUSE_MS = 400;
+/** 有免費遊戲的局播完或略過之後，結果至少留多久才收下一局（game-rules §16）。 */
+const FREE_HOLD_MS = 2000;
 
 const NOTICE: Readonly<Record<State['notice'], string>> = {
   '': '',
@@ -80,7 +82,12 @@ export class View {
   private readonly baseStrips: readonly string[][];
   private readonly freeStrips: readonly string[][];
   /** 旋轉鍵換了意思（旋轉、略過播放、重新開始）之後短時間不收輸入。 */
-  private readonly spinKey = new SpinKey(() => performance.now());
+  private readonly spinKey = new SpinKey(() => performance.now(), {
+    'spin>skip': FREE_START_MS, // 觸發的展示期間不收略過
+    'skip>spin': FREE_HOLD_MS, // 免費遊戲的結果先留在畫面上
+  });
+  /** 旋轉鍵不收輸入的時間到了，重畫一次讓它亮回來。 */
+  private armTimer = 0;
 
   /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
@@ -249,7 +256,12 @@ export class View {
   private hud(r: Round): void {
     const p = progress(r, this.boardLanded ? this.board : this.board - 1);
     const rolling = !this.boardLanded && this.still.matches;
-    const l = freeLines(this.board, p, this.t.freeGames?.multiplier ?? 1, rolling);
+    const sc = r.wins.find((w) => this.kind(w.symbol) === 'scatter');
+    const trigger =
+      sc === undefined
+        ? null
+        : { name: symbolName(this.t, sc.symbol), count: sc.count, amount: sc.amount };
+    const l = freeLines(this.board, p, this.t.freeGames?.multiplier ?? 1, rolling, trigger);
     this.text('.win .lb', l.label);
     this.text('.win .num', l.num);
     this.text('.why', l.why);
@@ -311,9 +323,19 @@ export class View {
     const skip = canSkip(s);
     this.spinKey.set(skip ? 'skip' : restart ? 'restart' : 'spin');
     this.spinButton.textContent = skip ? '略過播放' : restart ? '重新開始' : '旋轉';
-    this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart && !skip));
+    // 鍵剛換意思、還不收輸入時也停用：看得出按了沒用，不會有按下去的動畫。
+    const wait = this.spinKey.wait();
+    const off = (why !== null && !restart && !skip) || wait > 0;
+    this.spinButton.setAttribute('aria-disabled', String(off));
+    clearTimeout(this.armTimer);
+    if (wait > 0) {
+      this.armTimer = window.setTimeout(() => {
+        if (this.state !== null) this.renderStatus(this.state);
+      }, wait);
+    }
     this.main.classList.toggle('rolling', s.phase === 'waiting' || s.phase === 'landing');
     this.main.classList.toggle('free', skip);
+    this.main.classList.toggle('bonus', (s.round?.freeSpins.length ?? 0) > 0);
     const conn = must(this.root, '.conn');
     conn.textContent = s.online ? '連線正常' : s.phase === 'loading' ? '連線中' : '重新連線中';
     conn.dataset['ok'] = String(s.online);
