@@ -34,8 +34,7 @@ export interface Settled {
  * - settled：這一局已經結算，結果卻和送出的對不上；餘額是那一局結算後的值。
  */
 export type Warning =
-  | { readonly reason: 'clientSeed' | 'replaced' | 'missing' | 'rejected' | 'epoch' }
-  | Settled;
+  { readonly reason: 'clientSeed' | 'replaced' | 'missing' | 'rejected' | 'epoch' } | Settled;
 
 type Spin = ClientMsg & { type: 'spin' };
 type Activate = ClientMsg & { type: 'activate' };
@@ -327,7 +326,8 @@ function epoch(
       return { stop: request({ ...next, seed: a }, 'seeding', activate(rec)) };
     }
     if (a !== null && a.commit !== rec.before) return { go: { ...closed, seed: a, foreign: true } };
-    if (a === null && rec.before !== null) return { stop: halt({ ...closed, seed: null }, 'reset') };
+    if (a === null && rec.before !== null)
+      return { stop: halt({ ...closed, seed: null }, 'reset') };
     // 已啟用的仍是送出前那一期：待啟用的種子被換掉了（§2.3 第 4 點）。
     const p = m.pending;
     if (p === null) return { stop: warn(closed, { reason: 'missing' }) };
@@ -387,7 +387,9 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
   const idle: State = { ...s, phase: 'idle', request: null, balance: m.balance };
   switch (m.code) {
     case 'unseen':
-      return m.unseen === null ? to({ ...idle, notice: 'failed' }) : presentReturned(idle, s, m.unseen);
+      return m.unseen === null
+        ? to({ ...idle, notice: 'failed' })
+        : presentReturned(idle, s, m.unseen);
     case 'unavailable-title':
       return to({ ...idle, notice: 'unavailable' });
     case 'insufficient':

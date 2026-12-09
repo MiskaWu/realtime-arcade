@@ -278,7 +278,13 @@ describe('一局', () => {
   });
 });
 
-const REC: SeedRecord = { commit: 'p1', clientSeed: 'seed-1', version: V, before: null, done: false };
+const REC: SeedRecord = {
+  commit: 'p1',
+  clientSeed: 'seed-1',
+  version: V,
+  before: null,
+  done: false,
+};
 /** 第一次進入、送出 ActivateSeed 之後斷線。 */
 const midway = () => run(INITIAL, welcome({ active: null, pending: PENDING }), { type: 'down' }).s;
 const sameTab = (s: State) => s;
@@ -315,7 +321,11 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     ['同一頁重連', sameTab],
     ['重新整理', reload],
   ])('%s，還沒生效：重送同一個玩家種子，不換新的', (_, after) => {
-    const { s, fx } = runWith(otherSeeds, after(midway()), welcome({ active: null, pending: PENDING }));
+    const { s, fx } = runWith(
+      otherSeeds,
+      after(midway()),
+      welcome({ active: null, pending: PENDING }),
+    );
     expect(s.phase).toBe('seeding');
     expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-1', commit: 'p1' }]);
     expect(s.record).toEqual(REC);
@@ -334,7 +344,12 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   test.each([
     ['同一頁重連', '玩家種子', sameTab, { active: { ...ACTIVE, clientSeed: 'other' } }],
     ['重新整理', '玩家種子', reload, { active: { ...ACTIVE, clientSeed: 'other' } }],
-    ['同一頁重連', '版本組合', sameTab, { active: { ...ACTIVE, version: 'h9/1' }, version: 'h9/1' }],
+    [
+      '同一頁重連',
+      '版本組合',
+      sameTab,
+      { active: { ...ACTIVE, version: 'h9/1' }, version: 'h9/1' },
+    ],
     ['重新整理', '版本組合', reload, { active: { ...ACTIVE, version: 'h9/1' }, version: 'h9/1' }],
   ])(
     '%s，Welcome 帶回的種子期%s和送出的不同：停在種子警示，不能轉',
@@ -390,20 +405,17 @@ describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () 
     ['玩家種子不是這一期的', { clientSeed: 'other' }, 'clientSeed'],
     ['序號跳號', { nonce: 1 }, 'nonce'],
     ['線注被改寫', { lineBet: 2, totalBet: 20, balanceAfter: 4980 }, 'lineBet'],
-  ])(
-    '結果%s：停在種子警示、不確認，餘額照那一局結算後的值',
-    (_, over: Partial<Round>, why) => {
-      const w = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
-      const id = spinId(w.fx);
-      const r = round(id, { lineBet: 5, totalBet: 50, balanceAfter: 4950, ...over });
-      const { s, fx } = run(w.s, { type: 'spinResult', round: r });
-      expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
-      expect(s.warning).toMatchObject({ reason: 'settled', roundId: id, why, sent: 5 });
-      expect(shownBalance(s)).toBe(r.balanceAfter);
-      expect(sent(fx)).toEqual([]);
-      expect(s.flagged).toEqual(s.warning);
-    },
-  );
+  ])('結果%s：停在種子警示、不確認，餘額照那一局結算後的值', (_, over: Partial<Round>, why) => {
+    const w = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    const id = spinId(w.fx);
+    const r = round(id, { lineBet: 5, totalBet: 50, balanceAfter: 4950, ...over });
+    const { s, fx } = run(w.s, { type: 'spinResult', round: r });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toMatchObject({ reason: 'settled', roundId: id, why, sent: 5 });
+    expect(shownBalance(s)).toBe(r.balanceAfter);
+    expect(sent(fx)).toEqual([]);
+    expect(s.flagged).toEqual(s.warning);
+  });
 
   test('重新整理後提示上次暫停的局；按下一次旋轉就不再提示', () => {
     const w = run(ready(), { type: 'spin' });
