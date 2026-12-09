@@ -390,12 +390,13 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
       expect(s).toMatchObject({ phase: 'halted', halt: 'seed', seed: null, foreign: false });
       expect(shownBalance(s)).toBe(777);
       expect(s.warning).toEqual({ reason: 'epoch', server: elsewhere, sent: 'seed-1' });
-      expect(s.record?.state).toBe('closed');
+      // 紀錄記著伺服器另開了一期：伺服器有過這個玩家的種子期，之後說沒有就是重設（探針 3）。
+      expect(s.record?.state).toBe('diverted');
       expect(sent(fx)).toEqual([]);
     },
   );
 
-  test('看過警示再重新整理：紀錄已結束，照一般核對只標示「不是在這個瀏覽器啟用的」', () => {
+  test('看過警示再重新整理：照一般核對只標示「不是在這個瀏覽器啟用的」', () => {
     const warned = run(reload(midway()), welcome({ active: elsewhere })).s;
     const { s } = run(reload(warned), welcome({ active: elsewhere }));
     expect(s).toMatchObject({ phase: 'idle', foreign: true, seed: elsewhere });
@@ -413,8 +414,9 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     expect(run(INITIAL, welcome())).toMatchObject({ s: { phase: 'idle', foreign: true } });
   });
 
-  // #107 程式審查：「紀錄已結束」不等於「啟用過」。第一次進場沒有啟用成功就結束的紀錄，伺服器之後說沒有種子期，
-  // 是和第一次進場一樣的狀態，不是重設：直接照第一次進場啟用，不顯示「積分已經重設」（missing 那條根本沒有重設）。
+  // #107 程式審查：「紀錄已結束」不等於「啟用過」。第一次進場停下的那一刻伺服器沒有種子期（沒有待啟用、待啟用被換掉、
+  // 版本變了），之後伺服器說沒有種子期，是和第一次進場一樣的狀態，不是重設：直接照第一次進場啟用，不顯示「積分已經重設」。
+  // 伺服器另開一期（C-05）不在這裡：那一刻伺服器有種子期，見下一組（探針 3）。
   test.each([
     [
       '同版本換掉待啟用種子',
@@ -427,11 +429,6 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
       'outdated',
     ],
     ['沒有待啟用種子', welcome({ active: null, pending: null }), 'missing'],
-    [
-      '伺服器另開一期（C-05）',
-      welcome({ active: { ...ACTIVE, commit: 'p0', clientSeed: 'x' } }),
-      'epoch',
-    ],
   ])(
     '第一次進場送出後斷線、重新整理，%s而停下；再重新整理、伺服器沒有種子期：照第一次進場啟用，不是重設',
     (_, first, why) => {
@@ -445,6 +442,46 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
       );
       expect(s).toMatchObject({ phase: 'seeding', halt: null });
       expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-new', commit: 'p9' }]);
+    },
+  );
+
+  // #107 數學審查第二輪（探針 3）：伺服器另開一期時，伺服器確實有過這個玩家的種子期，玩家看過警示、重新整理後
+  // 還能在那一期下注。之後伺服器說沒有種子期是測試版重設：停在重設、餘額照伺服器，不靜默啟用。
+  const diverted = { ...ACTIVE, commit: 'p0', clientSeed: 'elsewhere' };
+  const warnedDiverted = () => {
+    const s = run(reload(midway()), welcome({ active: diverted })).s;
+    expect(s.warning).toMatchObject({ reason: 'epoch' });
+    return s;
+  };
+  const playedOnDiverted = () => {
+    const idle = run(reload(warnedDiverted()), welcome({ active: diverted })).s;
+    expect(idle).toMatchObject({ phase: 'idle', foreign: true, seed: diverted });
+    const w = run(idle, { type: 'spin' });
+    const r = round(spinId(w.fx), { commit: 'p0', clientSeed: 'elsewhere' });
+    const s = run(w.s, { type: 'spinResult', round: r }, { type: 'landed' }).s;
+    expect(s).toMatchObject({ phase: 'idle', balance: 4990 });
+    return s;
+  };
+  test.each([
+    ['看過警示就重新整理', () => reload(warnedDiverted())],
+    ['重新整理、在那一期玩了一局，再重新整理', () => reload(playedOnDiverted())],
+    ['重新整理、在那一期玩了一局，同一頁重連', () => run(playedOnDiverted(), { type: 'down' }).s],
+  ])(
+    '伺服器另開一期，%s後伺服器沒有種子期：停在重設、餘額照伺服器、清掉紀錄與別處啟用的標示，不送出',
+    (_, start) => {
+      const { s, fx } = run(
+        start(),
+        welcome({ active: null, pending: { commit: 'p9', version: V }, balance: 777 }),
+      );
+      expect(s).toMatchObject({
+        phase: 'halted',
+        halt: 'reset',
+        record: null,
+        seed: null,
+        foreign: false,
+      });
+      expect(shownBalance(s)).toBe(777);
+      expect(sent(fx)).toEqual([]);
     },
   );
 
@@ -581,7 +618,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   test.each([
     ['換種子中斷線後', () => reload(midway())],
     [
-      '紀錄已結束後重新整理',
+      '紀錄是已啟用時重新整理',
       () =>
         reload(
           run(INITIAL, welcome({ active: null, pending: PENDING }), {
@@ -610,7 +647,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     ).toBe('outdated');
   });
 
-  test('紀錄已結束後重新整理，同一期的玩家種子卻變了：停在種子警示', () => {
+  test('紀錄是已啟用時重新整理，同一期的玩家種子卻變了：停在種子警示', () => {
     const done = run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
       active: ACTIVE,

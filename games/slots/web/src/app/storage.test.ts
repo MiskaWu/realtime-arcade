@@ -31,10 +31,13 @@ const REC: SeedRecord = {
 };
 
 describe('換種子紀錄的儲存（game-rules §2.1）', () => {
-  test.each(['sent', 'activated', 'closed'] as const)('三種狀態都存得進、讀得回：%s', (state) => {
-    saveSeedRecord('t', { ...REC, state });
-    expect(loadSeedRecord('t')).toEqual({ ...REC, state });
-  });
+  test.each(['sent', 'activated', 'diverted', 'closed'] as const)(
+    '四種狀態都存得進、讀得回：%s',
+    (state) => {
+      saveSeedRecord('t', { ...REC, state });
+      expect(loadSeedRecord('t')).toEqual({ ...REC, state });
+    },
+  );
 
   // D-2026-12-09-C-04：重設要真的把那一筆從 localStorage 拿掉，重新整理後才會照第一次進場啟用。
   test('存空值會把那一款的紀錄移除，其他款不動', () => {

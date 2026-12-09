@@ -138,15 +138,19 @@ const halt = (s: State, reason: Exclude<HaltReason, 'seed'>): Next =>
  * 伺服器有過這個玩家的種子期，現在卻沒有：第一版是測試版重設了積分（C-02），不進種子警示（§2.4，D-2026-12-09-C-04）。
  * 每一條路（同一頁重連、重新整理後紀錄是已啟用、換種子途中送出前已經有一期、憑證失效換了訪客）都從這裡停下，
  * 並清掉換種子紀錄：玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。上次暫停的局的提示一起清掉：
- * 它說「餘額已照這個結果記帳」，重設之後不成立。餘額由呼叫端帶進來（Welcome 的那幾條是伺服器這次說的）。
+ * 它說「餘額已照這個結果記帳」，重設之後不成立；「不是在這個瀏覽器啟用的」標示也一起清掉，那一期已經沒了。
+ * 餘額由呼叫端帶進來（Welcome 的那幾條是伺服器這次說的）。
  */
-const reset = (s: State): Next => halt({ ...s, seed: null, record: null, flagged: null }, 'reset');
+const reset = (s: State): Next =>
+  halt({ ...s, seed: null, record: null, flagged: null, foreign: false }, 'reset');
 
 /**
- * 換種子紀錄看得出伺服器有過這個玩家的種子期：這個瀏覽器啟用成功過，或送出時已經有一期（§2.3 第 3 點第 4 項）。
- * 只是「已結束」不算：第一次進場沒有啟用成功就停下的，伺服器從來沒有種子期（#107 審查）。
+ * 換種子紀錄看得出伺服器有過這個玩家的種子期（§2.3 第 3 點第 4 項）：送出時已經有一期；或這次送出結束時伺服器有一期，
+ * 也就是啟用成功、或伺服器另開了一期（玩家在警示裡看過，重新整理後還能在那一期下注，#107 數學審查探針 3）。
+ * 只是「已結束」不算：結束的那一刻伺服器沒有種子期（#107 程式審查）。
  */
-const hadEpoch = (r: SeedRecord): boolean => r.state === 'activated' || r.before !== null;
+const hadEpoch = (r: SeedRecord): boolean =>
+  r.state === 'activated' || r.state === 'diverted' || r.before !== null;
 
 /** 種子警示：停用旋轉與換種子；已結算對不上的那一局記下來，重新整理後還要提示。 */
 const warn = (s: State, w: Warning): Next =>
@@ -348,7 +352,7 @@ function epoch(
   const rec = s.record;
   const a = m.active;
   if (rec?.state === 'sent') {
-    // 1.1 斷線或重新整理前正在換種子。下面除了「啟用已生效」都是沒有啟用就結束。
+    // 1.1 斷線或重新整理前正在換種子。下面除了「啟用已生效」與「伺服器另開了一期」都是沒有啟用就結束。
     const closed: State = { ...next, record: { ...rec, state: 'closed' } };
     if (a?.commit === rec.commit) {
       // 伺服器啟用了期望的承諾：記為已啟用；玩家種子對不上也是（伺服器有過這一期）。
@@ -364,8 +368,10 @@ function epoch(
     if (a !== null && a.commit !== rec.before) {
       // 這個瀏覽器送出時親眼看到沒有種子期（第一次進場），請求還沒有結果卻帶回另一期：伺服器看過玩家種子之後
       // 可以改用自己挑的另開一期，不當成別處啟用，停在種子警示（§2.2 第 1.1 步，D-2026-12-09-C-05）。
+      // 紀錄記為伺服器另開了一期：伺服器有過這個玩家的種子期，之後說沒有就是重設（hadEpoch）。
       if (rec.before === null) {
-        return { stop: warn(closed, { reason: 'epoch', server: a, sent: rec.clientSeed }) };
+        const diverted: State = { ...next, record: { ...rec, state: 'diverted' } };
+        return { stop: warn(diverted, { reason: 'epoch', server: a, sent: rec.clientSeed }) };
       }
       return { go: { ...closed, seed: a, foreign: true } };
     }
@@ -381,9 +387,8 @@ function epoch(
   if (a === null) {
     // 紀錄看得出伺服器有過這個玩家的種子期，現在卻沒有：測試版重設了積分（§2.4）。
     if (rec !== null && hadEpoch(rec)) return { stop: reset(next) };
-    // 1.2 沒有已啟用的種子期：第一次進場，或上一次第一次進場沒有啟用成功就停下（沒有待啟用、待啟用被換掉、
-    // 版本變了、伺服器另開一期），伺服器從來沒有種子期，狀態一樣。看到承諾之後才產生玩家種子；
-    // 送出前先寫紀錄（§2.3 第 2 點第 3 項）。
+    // 1.2 沒有已啟用的種子期：第一次進場，或上一次第一次進場停下時伺服器沒有種子期（沒有待啟用、待啟用被換掉、
+    // 版本變了），狀態一樣。看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
     if (m.pending === null) return { stop: warn(next, { reason: 'missing' }) };
     const record: SeedRecord = {
       commit: m.pending.commit,

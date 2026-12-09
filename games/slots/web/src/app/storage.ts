@@ -78,7 +78,7 @@ function writeEntry(key: string, title: string, value: unknown): void {
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-const RECORD_STATES: readonly SeedRecordState[] = ['sent', 'activated', 'closed'];
+const RECORD_STATES: readonly SeedRecordState[] = ['sent', 'activated', 'diverted', 'closed'];
 const isRecordState = (v: unknown): v is SeedRecordState => RECORD_STATES.some((s) => s === v);
 
 /** 讀不懂的紀錄（含舊格式只有「進行中或已結束」的）當成沒有紀錄。 */
