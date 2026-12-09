@@ -24,6 +24,9 @@ export interface Settled {
   /** 送出的線注與結果的線注。 */
   readonly sent: number;
   readonly got: number;
+  /** 這一局實際扣的總押注與贏分（照伺服器的結果記帳的就是這兩個數）。 */
+  readonly charged: number;
+  readonly won: number;
 }
 
 /**
@@ -32,9 +35,12 @@ export interface Settled {
  *   replaced（版本沒變卻換了待啟用的種子）、missing（伺服器沒給可以啟用的種子）、rejected（下注或換種子因種子被拒）。
  * - epoch：重連後種子期或序號和這一頁先前看到的不一致；積分以伺服器為準，可能已經變動。
  * - settled：這一局已經結算，結果卻和送出的對不上；餘額是那一局結算後的值。
+ * clientSeed 與 epoch 帶著伺服器說的已啟用種子期（沒有時是 null），畫面要並列兩邊（§2.3 第 5 點）。
  */
 export type Warning =
-  { readonly reason: 'clientSeed' | 'replaced' | 'missing' | 'rejected' | 'epoch' } | Settled;
+  | { readonly reason: 'clientSeed' | 'epoch'; readonly server: ActiveSeed | null }
+  | { readonly reason: 'replaced' | 'missing' | 'rejected' }
+  | Settled;
 
 type Spin = ClientMsg & { type: 'spin' };
 type Activate = ClientMsg & { type: 'activate' };
@@ -136,8 +142,7 @@ const warn = (s: State, w: Warning): Next =>
     flagged: w.reason === 'settled' ? w : s.flagged,
   });
 
-const CLIENT_SEED: Warning = { reason: 'clientSeed' };
-const EPOCH: Warning = { reason: 'epoch' };
+const clientSeed = (server: ActiveSeed | null): Warning => ({ reason: 'clientSeed', server });
 
 function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): Next {
   return to(
@@ -167,7 +172,15 @@ function mismatch(s: State, req: Spin, r: Round): Mismatch | null {
 const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
   warn(
     { ...s, balance: r.balanceAfter },
-    { reason: 'settled', roundId: r.roundId, why, sent: req.lineBet, got: r.lineBet },
+    {
+      reason: 'settled',
+      roundId: r.roundId,
+      why,
+      sent: req.lineBet,
+      got: r.lineBet,
+      charged: r.totalBet,
+      won: r.totalWin,
+    },
   );
 
 /** 呈現一局；同一期的局把下一個序號推到它之後。 */
@@ -319,7 +332,7 @@ function epoch(
     if (a?.commit === rec.commit) {
       return matches(a, rec)
         ? { go: { ...closed, seed: a, foreign: false } }
-        : { stop: warn(closed, CLIENT_SEED) };
+        : { stop: warn(closed, clientSeed(a)) };
     }
     // 還沒生效：重送同一個請求（冪等，不經 §2.3 第 2 點的關卡），玩家種子不換。
     if (m.pending?.commit === rec.commit) {
@@ -350,11 +363,11 @@ function epoch(
   }
   // 1.3 核對已啟用的種子期（§2.3 第 3 點）。
   if (rec !== null && a.commit === rec.commit && !matches(a, rec)) {
-    return { stop: warn(next, CLIENT_SEED) };
+    return { stop: warn(next, clientSeed(a)) };
   }
   // 這一頁開始之後種子期變了，或同一期的序號倒退：第一版停下來，不自動換（§2.4）。
   if (s.seed !== null && (a.commit !== s.seed.commit || a.nextNonce < s.seed.nextNonce)) {
-    return { stop: warn(next, EPOCH) };
+    return { stop: warn(next, { reason: 'epoch', server: a }) };
   }
   const foreign = rec === null || (a.commit !== rec.commit && a.commit !== rec.before);
   return { go: { ...next, seed: a, foreign } };
@@ -364,7 +377,7 @@ function seedActivated(s: State, active: ActiveSeed | null): Next {
   if (s.request?.type !== 'activate') return to(s);
   const rec = s.record;
   if (active === null || rec?.commit !== active.commit || !matches(active, rec)) {
-    return warn(s, CLIENT_SEED);
+    return warn(s, clientSeed(active));
   }
   return to({
     ...s,

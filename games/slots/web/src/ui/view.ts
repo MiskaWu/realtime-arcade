@@ -1,8 +1,9 @@
 // 主畫面（設計稿甲「霓虹夜街」）：把狀態畫出來，把玩家的操作交出去。
 import { blocked, broke, shownBalance, totalBet } from '../state/game';
-import type { HaltReason, Settled, State, Warning } from '../state/game';
+import type { State } from '../state/game';
 import type { Round, Win } from '../shared/domain';
 import { LINES, SYMBOLS, symbolName } from '../shared/title';
+import { flaggedText, restartText, stopDialog } from './copy';
 import { Reels } from './reels';
 import { SYMBOL_DEFS, symbolSvg } from './symbols';
 
@@ -22,58 +23,11 @@ const BIG_WIN = 10;
 /** 送出後重送過就算「確認中」。 */
 const CONFIRMING_TRIES = 1;
 
-const HALT: Readonly<
-  Record<Exclude<HaltReason, 'seed'>, readonly [title: string, body: string, button: string]>
-> = {
-  replaced: ['已在其他地方開啟', '同一時間只能在一個分頁玩。', '在這裡玩'],
-  outdated: ['遊戲更新了', '重新整理就能繼續玩。', '重新整理'],
-  reset: ['測試版更新了', '積分已經重設，重新整理就能繼續玩。', '重新整理'],
-};
-
-/** 沒有結算的警示才能說沒有扣注；種子期變了或已經結算的，積分以伺服器為準（game-rules §2.3 第 5 點）。 */
-const NOT_CHARGED = '下注已暫停，這次沒有扣注。';
-const WARNING: Readonly<Record<Exclude<Warning['reason'], 'settled'>, string>> = {
-  clientSeed: `已啟用的種子期帶的玩家種子或版本，和這個瀏覽器送出的不一樣。${NOT_CHARGED}`,
-  replaced: `版本沒有更新，待啟用的種子卻被換掉了。${NOT_CHARGED}`,
-  missing: `伺服器沒有提供可以啟用的種子。${NOT_CHARGED}`,
-  rejected: `伺服器以種子為由拒絕了這次請求。${NOT_CHARGED}`,
-  epoch: '重新連線後，已啟用的種子期或序號和剛才不一樣。積分以伺服器為準，可能已經變動。',
-};
-
-/** 已結算的局哪裡對不上。 */
-function mismatchText(f: Settled): string {
-  switch (f.why) {
-    case 'lineBet':
-      return `送出線注 ${fmt(f.sent)}，結果是線注 ${fmt(f.got)}`;
-    case 'commit':
-      return '結果不屬於目前的種子期';
-    case 'totalBet':
-      return '總押注不是線注乘以線數';
-    case 'clientSeed':
-      return '結果用的玩家種子不是你的';
-    case 'nonce':
-      return '結果的序號沒有接著上一局';
-  }
-}
-
-function warningText(w: Warning | null): string {
-  if (w === null) return '';
-  if (w.reason !== 'settled') return WARNING[w.reason];
-  return `這一局已經結算，結果卻和你送出的對不上：${mismatchText(w)}。餘額已照伺服器的結果記帳，下注已暫停。`;
-}
-
-/** 警示時顯示目前的承諾與玩家種子（§2.3 第 5 點）。 */
-function seedInfo(s: State): string {
-  if (s.seed !== null) return `承諾 ${s.seed.commit}・玩家種子 ${s.seed.clientSeed}`;
-  if (s.record !== null) return `待啟用承諾 ${s.record.commit}・玩家種子 ${s.record.clientSeed}`;
-  return '';
-}
-
 const NOTICE: Readonly<Record<State['notice'], string>> = {
   '': '',
   unavailable: '維護中，請稍後再試',
   failed: '這一局沒有成立，積分沒有變動',
-  conflict: '這個局號已經用過，這次沒有扣注',
+  conflict: '這個局號已經用過，積分沒有變動',
   insufficient: '積分不足，請調低線注',
 };
 
@@ -94,7 +48,7 @@ const SHELL = `${SYMBOL_DEFS}<main class="g">
 <button class="spin" type="button" data-testid="spin">旋轉</button>
 </main>
 <section class="sheet" hidden role="dialog" aria-label="說明"><header><h2>說明</h2><span class="notice"></span><button type="button">關閉</button></header><div class="cols"></div></section>
-<section class="stop" hidden role="alertdialog"><h2></h2><p></p><p class="sd"></p><p class="pn notice"></p><button type="button"></button></section>
+<section class="stop" hidden role="alertdialog" aria-labelledby="stop-title" aria-describedby="stop-body stop-balance"><h2 id="stop-title"></h2><p id="stop-body"></p><dl class="sd"></dl><p class="bl" id="stop-balance"></p><p class="pn notice"></p><button type="button"></button></section>
 <div class="sr" aria-live="polite"></div>`;
 
 export class View {
@@ -108,6 +62,8 @@ export class View {
   private landing = '';
   private shown: Round | null = null;
   private cycle = 0;
+  /** 已經念給讀屏的提醒，同一句不重念。 */
+  private announced = '';
 
   /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
@@ -265,11 +221,17 @@ export class View {
     const conn = must(this.root, '.conn');
     conn.textContent = s.online ? '連線正常' : s.phase === 'loading' ? '連線中' : '重新連線中';
     conn.dataset['ok'] = String(s.online);
-    this.text('.why', this.message(s, why, restart));
+    const text = this.message(s, why, restart);
+    // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
+    const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
+    must(this.root, '.why').dataset['tone'] = alert ? 'alert' : '';
+    this.text('.why', text);
+    if (alert && this.announced !== text) this.text('.sr', text);
+    this.announced = alert ? text : '';
   }
 
   private message(s: State, why: ReturnType<typeof blocked>, restart: boolean): string {
-    if (restart) return '積分用完了，可以領新的 5,000';
+    if (restart) return restartText(s);
     if (s.phase === 'waiting' && s.tries >= CONFIRMING_TRIES) {
       return '正在確認這一局，不會重複扣分';
     }
@@ -278,9 +240,7 @@ export class View {
     if (why === 'busy') return this.still.matches ? '轉動中' : '';
     if (s.notice !== '') return NOTICE[s.notice];
     if (why === 'insufficient') return NOTICE.insufficient;
-    if (s.flagged !== null) {
-      return `上次暫停的局 ${s.flagged.roundId.slice(0, 8)} 已照伺服器的結果記帳：${mismatchText(s.flagged)}`;
-    }
+    if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
     if (r === null) return '按旋轉開始';
     const first = r.wins[0];
@@ -289,17 +249,26 @@ export class View {
   }
 
   private renderHalt(s: State): void {
-    this.stop.hidden = s.halt === null;
-    this.main.inert = s.halt !== null || !this.sheet.hidden;
-    if (s.halt === null) return;
-    const [title, body, button] =
-      s.halt === 'seed' ? ['種子核對失敗', warningText(s.warning), '重新整理'] : HALT[s.halt];
-    must(this.stop, 'h2').textContent = title;
-    must(this.stop, 'p').textContent = body;
-    const info = s.halt === 'seed' ? seedInfo(s) : '';
-    must(this.stop, '.sd').textContent = info;
-    must(this.stop, '.sd').hidden = info === '';
-    must(this.stop, 'button').textContent = button;
+    const d = stopDialog(s);
+    this.stop.hidden = d === null;
+    this.main.inert = d !== null || !this.sheet.hidden;
+    if (d === null) return;
+    must(this.stop, 'h2').textContent = d.title;
+    must(this.stop, '#stop-body').textContent = d.body;
+    const sd = must(this.stop, '.sd');
+    sd.replaceChildren(
+      ...d.seeds.flatMap(([label, value]) => {
+        const dt = document.createElement('dt');
+        const dd = document.createElement('dd');
+        dt.textContent = label;
+        dd.textContent = value;
+        return [dt, dd];
+      }),
+    );
+    sd.hidden = d.seeds.length === 0;
+    must(this.stop, '.bl').textContent = d.balance;
+    must(this.stop, '.bl').hidden = d.balance === '';
+    must(this.stop, 'button').textContent = d.button;
     must(this.stop, 'button').focus({ preventScroll: true });
   }
 

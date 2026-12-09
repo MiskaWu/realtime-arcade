@@ -97,11 +97,13 @@ const MISMATCH: readonly Mismatch[] = ['lineBet', 'commit', 'totalBet', 'clientS
 export function loadFlagged(title: string): Settled | null {
   const v = readMap(FLAGGED)[title];
   if (!isObj(v)) return null;
-  const { reason, roundId, why, sent, got } = v;
+  const { reason, roundId, why, sent, got, charged, won } = v;
   if (reason !== 'settled' || typeof roundId !== 'string') return null;
   if (typeof sent !== 'number' || typeof got !== 'number') return null;
+  if (typeof charged !== 'number' || typeof won !== 'number') return null;
   const w = MISMATCH.find((m) => m === why);
-  return w === undefined ? null : { reason: 'settled', roundId, why: w, sent, got };
+  if (w === undefined) return null;
+  return { reason: 'settled', roundId, why: w, sent, got, charged, won };
 }
 
 export function saveFlagged(title: string, f: Settled | null): void {

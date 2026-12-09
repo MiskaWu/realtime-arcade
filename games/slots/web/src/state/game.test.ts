@@ -93,7 +93,7 @@ describe('進場', () => {
   test('重連後種子期變了或不見了（伺服器重啟）：停下來', () => {
     expect(
       run(ready(), { type: 'down' }, welcome({ active: { ...ACTIVE, commit: 'x' } })).s.warning,
-    ).toEqual({ reason: 'epoch' });
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, commit: 'x' } });
     // 同一期，序號卻比先前小：已結算的局被抹掉了。
     expect(
       run(
@@ -101,7 +101,7 @@ describe('進場', () => {
         { type: 'down' },
         welcome({ active: { ...ACTIVE, nextNonce: 2 } }),
       ).s.warning,
-    ).toEqual({ reason: 'epoch' });
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, nextNonce: 2 } });
     expect(run(ready(), { type: 'down' }, welcome({ active: null, pending: PENDING })).s.halt).toBe(
       'reset',
     );
@@ -313,7 +313,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
       type: 'seedActivated',
       active,
     }).s;
-    expect(s).toMatchObject({ phase: 'halted', halt: 'seed', warning: { reason: 'clientSeed' } });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: active });
   });
 
   // 換種子中斷線，同一頁重連或重新整理後只剩紀錄：兩種都照紀錄處理。
@@ -355,7 +356,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     '%s，Welcome 帶回的種子期%s和送出的不同：停在種子警示，不能轉',
     (_, _what, after, over: Partial<ServerMsg & { type: 'welcome' }>) => {
       const { s, fx } = run(after(midway()), welcome(over), { type: 'spin' });
-      expect(s).toMatchObject({ phase: 'halted', halt: 'seed', warning: { reason: 'clientSeed' } });
+      expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+      expect(s.warning).toEqual({ reason: 'clientSeed', server: over.active });
       expect(sent(fx)).toEqual([]);
     },
   );
@@ -385,7 +387,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     }).s;
     expect(run(reload(done), welcome()).s.phase).toBe('idle'); // 對照組
     const { s } = run(reload(done), welcome({ active: { ...ACTIVE, clientSeed: 'other' } }));
-    expect(s.warning).toEqual({ reason: 'clientSeed' });
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: { ...ACTIVE, clientSeed: 'other' } });
   });
 });
 
@@ -412,6 +414,8 @@ describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () 
     const { s, fx } = run(w.s, { type: 'spinResult', round: r });
     expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
     expect(s.warning).toMatchObject({ reason: 'settled', roundId: id, why, sent: 5 });
+    // 畫面要寫出實際扣了多少、贏了多少，不只寫線注。
+    expect(s.warning).toMatchObject({ charged: r.totalBet, won: r.totalWin });
     expect(shownBalance(s)).toBe(r.balanceAfter);
     expect(sent(fx)).toEqual([]);
     expect(s.flagged).toEqual(s.warning);
