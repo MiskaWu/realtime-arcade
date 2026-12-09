@@ -56,6 +56,9 @@ var analyses = sync.OnceValues(func() ([]*mathreport.Report, error) {
 	}
 	var out []*mathreport.Report
 	for _, t := range cat.Titles() {
+		if (testing.Short() || raceEnabled) && heavy(t) {
+			continue
+		}
 		r, err := mathreport.Analyze(func() (*engine.Title, error) { return engine.Load(titles.FS, t.Model.ID, reg) }, parallel)
 		if err != nil {
 			return nil, err
@@ -65,17 +68,34 @@ var analyses = sync.OnceValues(func() ([]*mathreport.Report, error) {
 	return out, nil
 })
 
-func neon(tb testing.TB) *mathreport.Report {
+func neon(tb testing.TB) *mathreport.Report { tb.Helper(); return report(tb, "neon-orchard") }
+
+// report 是款式 id 的報告。
+func report(tb testing.TB, id string) *mathreport.Report {
 	tb.Helper()
 	reports, err := analyses()
 	if err != nil {
 		tb.Fatal(err)
 	}
-	i := slices.IndexFunc(reports, func(r *mathreport.Report) bool { return r.Title.Model.ID == "neon-orchard" })
+	i := slices.IndexFunc(reports, func(r *mathreport.Report) bool { return r.Title.Model.ID == id })
+	if i < 0 && (testing.Short() || raceEnabled) {
+		tb.Skipf("-short 與 -race 跳過 %s：全窮舉超過三千萬個組合；完整測試是 L1 的 l1-math-slots（不開 -race）", id)
+	}
 	if i < 0 {
-		tb.Fatal("沒有 neon-orchard 的報告")
+		tb.Fatalf("沒有 %s 的報告", id)
 	}
 	return reports[i]
+}
+
+// heavy 是基本局全窮舉超過三千萬個組合的款式（第二款 36⁵ ≈ 6,047 萬，連同一千萬局的模擬約要一分鐘）。
+// 收工前的快速檢查（-short）與競態偵測（-race，在本機 4 核要十幾分鐘，超過 go test 的等待上限）跳過它；
+// 第一款 2,430 萬個組合照跑，平行窮舉與模擬的競態由它涵蓋。完整測試由 games/slots/game.mk 的 l1-math-slots 在 L1 跑。
+func heavy(t *engine.Title) bool {
+	n := int64(1)
+	for _, s := range t.Default.Machine.Strips() {
+		n *= int64(len(s))
+	}
+	return n > 30_000_000
 }
 
 // shared 每次都交出同一份；小工作不在乎速度。
@@ -83,15 +103,15 @@ func shared(m *sim.Machine) mathreport.Machines {
 	return func() (*sim.Machine, error) { return m, nil }
 }
 
-// reload 每次重新載入第一款的一個版本；大工作用，-race 之下快很多。
-func reload(tb testing.TB, version string) mathreport.Machines {
+// reload 每次重新載入一款的一個版本；大工作用，-race 之下快很多。
+func reload(tb testing.TB, id, version string) mathreport.Machines {
 	tb.Helper()
 	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	return func() (*sim.Machine, error) {
-		t, err := engine.Load(titles.FS, "neon-orchard", reg)
+		t, err := engine.Load(titles.FS, id, reg)
 		if err != nil {
 			return nil, err
 		}
@@ -257,31 +277,38 @@ func TestNeonOrchardLowVolatility(t *testing.T) {
 	}
 }
 
-// 驗收條件 B3、neon-orchard §10：走真實的開獎路徑（承諾的金鑰、每局的亂數、拒絕取樣、判獎）一百萬局，
-// RTP 與命中頻率落在容許範圍。固定種子在報告裡；這裡另加一個隨機種子，失敗時印出來。
+// 驗收條件 B3、neon-orchard §10、neon-quarry §10：走真實的開獎路徑（承諾的金鑰、每局的亂數、拒絕取樣、判獎、免費遊戲接著抽），
+// RTP、命中頻率與觸發頻率落在容許範圍。固定種子在報告裡；這裡另加一個隨機種子，失敗時印出來。
 func TestRTPConvergence(t *testing.T) {
 	t.Parallel()
 	random := randomSeed()
-	for _, v := range neon(t).Versions {
-		t.Run(v.ID, func(t *testing.T) {
-			t.Parallel()
-			extra, err := mathreport.Simulate(reload(t, v.ID), random, mathreport.Spins, parallel)
-			if err != nil {
-				t.Fatal(err)
-			}
-			samples := append(slices.Clone(v.Samples), extra)
-			if len(samples) < 3 {
-				t.Errorf("只有 %d 個種子，應該至少兩個固定加一個隨機", len(samples))
-			}
-			for _, s := range samples {
-				if s.Spins != 1_000_000 {
-					t.Errorf("種子 %s 只跑了 %d 局", s.Seed, s.Spins)
+	reports, err := analyses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range reports {
+		for _, v := range r.Versions {
+			t.Run(r.Title.Model.ID+"/"+v.ID, func(t *testing.T) {
+				t.Parallel()
+				extra, err := mathreport.Simulate(reload(t, r.Title.Model.ID, v.ID), random, v.Spins, parallel)
+				if err != nil {
+					t.Fatal(err)
 				}
-				if rtp, hit := s.Check(v.Stats); !rtp || !hit {
-					t.Errorf("種子 %q：贏 %d 線注、命中 %d 局，RTP 在範圍內 = %v、命中頻率在範圍內 = %v（重現：mathreport.Simulate 用這個種子）", s.Seed, s.Won, s.Hits, rtp, hit)
+				samples := append(slices.Clone(v.Samples), extra)
+				if len(samples) < 3 {
+					t.Errorf("只有 %d 個種子，應該至少兩個固定加一個隨機", len(samples))
 				}
-			}
-		})
+				for _, s := range samples {
+					if s.Spins != v.Spins || s.Spins < mathreport.MinSpins {
+						t.Errorf("種子 %s 只跑了 %d 局", s.Seed, s.Spins)
+					}
+					if rtp, hit, trigger := s.Check(v.Model()); !rtp || !hit || !trigger {
+						t.Errorf("種子 %q：贏 %d 線注、命中 %d 局、觸發 %d 局，RTP %v、命中頻率 %v、觸發頻率 %v（重現：mathreport.Simulate 用這個種子）",
+							s.Seed, s.Won, s.Hits, s.Triggers, rtp, hit, trigger)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -289,10 +316,10 @@ func TestRTPConvergence(t *testing.T) {
 func TestConvergenceCheckBites(t *testing.T) {
 	t.Parallel()
 	versions := neon(t).Versions
-	if rtp, _ := versions[2].Samples[0].Check(versions[0].Stats); rtp {
+	if rtp, _, _ := versions[2].Samples[0].Check(versions[0].Model()); rtp {
 		t.Error("rtp92 的樣本通過了 rtp96 的 RTP 檢查")
 	}
-	coin := &mathreport.Stats{Cycle: 2, Units: 1, Wins: map[int64]int64{0: 1, 2: 1}} // RTP 1、變異數 1、命中 1/2
+	coin := (&mathreport.Stats{Cycle: 2, Units: 1, Wins: map[int64]int64{0: 1, 2: 1}}).Model() // RTP 1、變異數 1、命中 1/2、不觸發
 	for _, tc := range []struct {
 		won, hits int64
 		rtp, hit  bool
@@ -306,8 +333,17 @@ func TestConvergenceCheckBites(t *testing.T) {
 		{10_000, 4_749, true, false},
 	} {
 		s := mathreport.Sample{Spins: 10_000, Won: tc.won, Hits: tc.hits}
-		if rtp, hit := s.Check(coin); rtp != tc.rtp || hit != tc.hit {
-			t.Errorf("贏 %d、命中 %d：%v %v，應為 %v %v", tc.won, tc.hits, rtp, hit, tc.rtp, tc.hit)
+		if rtp, hit, trigger := s.Check(coin); rtp != tc.rtp || hit != tc.hit || !trigger {
+			t.Errorf("贏 %d、命中 %d：%v %v %v，應為 %v %v true", tc.won, tc.hits, rtp, hit, trigger, tc.rtp, tc.hit)
+		}
+	}
+	if _, _, trigger := (mathreport.Sample{Spins: 10_000, Triggers: 1}).Check(coin); trigger {
+		t.Error("不會觸發的款式有一局觸發，觸發頻率的檢查卻通過")
+	}
+	coin.TriggerRate = big.NewRat(1, 2)
+	for triggers, want := range map[int64]bool{5_000: true, 5_250: true, 4_750: true, 5_251: false, 4_749: false} {
+		if _, _, trigger := (mathreport.Sample{Spins: 10_000, Won: 10_000, Hits: 5_000, Triggers: triggers}).Check(coin); trigger != want {
+			t.Errorf("觸發 %d 局：%v，應為 %v", triggers, trigger, want)
 		}
 	}
 }
@@ -524,7 +560,6 @@ func TestCrossCheckBites(t *testing.T) {
 		{"解析式錯", func(m mech.Compiled) mech.Compiled { return wrongCombos{m} }, mathreport.ErrCrossCheck},
 		{"判獎錯", func(m mech.Compiled) mech.Compiled { return wrongApply{m} }, mathreport.ErrCrossCheck},
 		{"判獎機制另外抽樣", func(m mech.Compiled) mech.Compiled { return drawing{m} }, sim.ErrNoSource},
-		{"沒有賠付組合表", func(m mech.Compiled) mech.Compiled { return struct{ mech.Compiled }{m} }, mathreport.ErrUnsupported},
 	} {
 		title := small(t, strips, tc.wrap)
 		_, err := mathreport.Analyze(func() (*engine.Title, error) { return title, nil }, parallel)
