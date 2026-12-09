@@ -28,6 +28,7 @@ type book struct {
 	commits  map[string][]byte // 局 → 種子承諾
 	perRound map[string]int    // 局 → 自己被接受的注數（和伺服器日誌對）
 	lastBet  map[string]*betRec
+	conn     int // 第幾條連線（connected 時加一）
 
 	t tally
 }
@@ -40,15 +41,16 @@ type betRec struct {
 	amount uint32
 	voided bool
 	attack Attack // 不是空字串就是惡意輸入
+	conn   int    // 送出時是第幾條連線
 }
 
 // tally 是一個 bot 的對帳計數；Run 結束時合進 Result。
 type tally struct {
-	rows, mismatched, dups, missServer, missBot, unverified, gaps int
-	diff, wagered, returned                                       uint64
-	mal                                                           MaliciousStats
-	rejects                                                       map[string]int
-	examples                                                      []Mismatch
+	rows, mismatched, dups, missServer, missBot, unverified, gaps, lost int
+	diff, wagered, returned                                             uint64
+	mal                                                                 MaliciousStats
+	rejects                                                             map[string]int
+	examples                                                            []Mismatch
 }
 
 func newBook(bot string) *book {
@@ -76,8 +78,14 @@ func (b *book) check(where string, server uint64) {
 	}
 }
 
+// connected 標記新的一條連線。
+func (b *book) connected() { b.conn++ }
+
 // sent 記一注已送出。
-func (b *book) sent(r *betRec) { b.pending[key(r.id)] = r }
+func (b *book) sent(r *betRec) {
+	r.conn = b.conn
+	b.pending[key(r.id)] = r
+}
 
 func (b *book) roundOpened(round string, commit []byte) {
 	if round != "" && len(commit) > 0 {
@@ -180,11 +188,12 @@ func (b *book) verifySeed(round string, seed []byte, winner pb.Area) (rules.Outc
 	}
 	var s prf.Seed
 	copy(s[:], seed)
-	if c, ok := b.commits[round]; ok {
-		if sum := sha256.Sum256(seed); !bytes.Equal(sum[:], c) {
-			b.t.mismatched++
-			b.example(round, "種子和開局承諾不符", 0, 0)
-		}
+	if c, ok := b.commits[round]; !ok { // 規格 §5.4 第 1 步：沒有下注前收到的承諾，種子就驗不了
+		b.t.mismatched++
+		b.example(round, "沒收到這一局的開局承諾（開局與快照都沒帶），揭露的種子沒有東西可比", 0, 0)
+	} else if sum := sha256.Sum256(seed); !bytes.Equal(sum[:], c) {
+		b.t.mismatched++
+		b.example(round, "種子和開局承諾不符", 0, 0)
 	}
 	o := sim.Resolve(sim.Deal(&s)).Outcome
 	if winner != pb.Area_AREA_UNSPECIFIED && pb.Area(o) != winner {
@@ -224,9 +233,14 @@ func (b *book) myResult(m *pb.MyResult) {
 		}
 		seen[k] = true
 		r := b.accepted[k]
-		if r == nil && b.pending[k] != nil && b.pending[k].round == round { // 斷線時被接受又結算：補上
-			b.t.gaps++
-			r = b.pending[k]
+		if p := b.pending[k]; r == nil && p != nil && p.round == round {
+			if p.conn == b.conn { // 連線沒斷：伺服器接受了卻沒回（每一注都要回接受或拒絕），不是補帳
+				b.t.lost++
+				b.example(round+"/"+k, "連線沒斷，卻沒收到這一注的接受回覆", int64(p.amount), int64(ret.GetAmount()))
+			} else { // 斷線時被接受又結算：補上
+				b.t.gaps++
+			}
+			r = p
 			b.accept(k, r, ret.GetAmount())
 		}
 		if r == nil {

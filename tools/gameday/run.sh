@@ -133,13 +133,16 @@ printf '%s\n' "${results[@]}" | jq -s \
     games: (map({(.game): .}) | add),
     totals: {rows: sum("rows"), mismatched_rows: sum("mismatched_rows"), diff_points: sum("diff_points"),
              duplicate_settlements: sum("duplicate_settlements"), missing_on_server: sum("missing_on_server"),
-             missing_on_bot: sum("missing_on_bot"), unverified_rows: sum("unverified_rows")},
+             missing_on_bot: sum("missing_on_bot"), unverified_rows: sum("unverified_rows"), unconserved_rows: sum("unconserved_rows"),
+             snapshot_rebases: sum("snapshot_rebases"), lost_replies: sum("lost_replies")},
     ok: all(.[]; .ok == true and .driver_exit == 0 and .server_exit == 0)
   }' >"$out/result.json" || { echo "合併結果失敗"; exit 1; }
 
 jq -r '.games[] |
   "  \(.verdict)" +
-  (if .bots then "\n    bot \(.bots)、局 \(.rounds)、押 \(.wagered) 回 \(.returned)（RTP \(.rtp)）、重連 \(.reconnects)、補帳 \(.gap_rebases)、回覆 p50 \(.ack_ms.p50) p99 \(.ack_ms.p99) 毫秒" +
+  (if .bots then "\n    bot \(.bots)、局 \(.rounds)、押 \(.wagered) 回 \(.returned)（RTP \(.rtp)）、重連 \(.reconnects)、補帳 \(.gap_rebases)" +
+    (if has("snapshot_rebases") then "（定期快照對不上 \(.snapshot_rebases)／比了 \(.snapshot_checks) 則）" else "" end) +
+    "、回覆 p50 \(.ack_ms.p50) p99 \(.ack_ms.p99) 毫秒" +
     "\n    惡意輸入 送 \(.malicious.sent)：拒 \(.malicious.rejected)、關線 \(.malicious.closed)、沒回 \(.malicious.unanswered)、被接受 \(.malicious.accepted)" else "" end) +
   (if .server_exit != 0 then "\n    伺服器關機結束碼 \(.server_exit)" else "" end) +
   ([.examples[]? | "\n    例：\(.bot) \(.key) \(.what)（bot \(.bot_value)，伺服器 \(.server_value)）"] | .[:5] | join(""))' "$out/result.json"
@@ -148,5 +151,8 @@ if [[ $ok == true ]]; then
   echo "gameday：對帳通過（${#games[@]} 款遊戲 $rows 列，差額 $diff、重複結算 $dups）結果檔 $out/result.json"
   exit 0
 fi
-echo "gameday：對帳沒過（差額 $diff、重複結算 $dups），見 $out/result.json"
+problems=$(jq -r '.totals | [["對不上的列", .mismatched_rows], ["差額", .diff_points], ["重複結算", .duplicate_settlements],
+  ["伺服器少記", .missing_on_server], ["bot 少記", .missing_on_bot], ["沒對到", .unverified_rows], ["不守恆", .unconserved_rows],
+  ["快照對不上", .snapshot_rebases], ["回覆遺失", .lost_replies]] | map("\(.[0]) \(.[1] // 0)") | join("、")' "$out/result.json") || problems="合併結果讀不到"
+echo "gameday：對帳沒過（$problems），見 $out/result.json"
 exit 1

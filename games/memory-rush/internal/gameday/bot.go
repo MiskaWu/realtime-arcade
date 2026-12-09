@@ -41,6 +41,8 @@ type Config struct {
 	PersistWait time.Duration
 	// ServerLog 是伺服器的 JSON 日誌；不是 nil 時，裡面的錯誤（ERROR）照訊息分類計數，有就不算通過。
 	ServerLog func() (io.ReadCloser, error)
+	// Intercept 不是 nil 時，bot 收到的每則訊息先交給它（測試用來注入伺服器的錯，確認對帳會紅）。
+	Intercept func(bot string, msg *pb.ServerMessage)
 }
 
 // 局內的保險：一局最多重連幾次、登入重試幾次。
@@ -77,7 +79,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	for i := range cfg.Plan.Bots {
 		spec := cfg.Plan.Bots[i]
 		res.Populations[spec.Population]++
-		b := &bot{spec: spec, cli: cli, clk: clk, rng: newRNG(spec.Seed, uint64(i)), errors: map[string]int{}}
+		b := &bot{spec: spec, cli: cli, clk: clk, rng: newRNG(spec.Seed, uint64(i)), errors: map[string]int{}, intercept: cfg.Intercept}
 		bots[i] = b
 		wg.Go(func() { b.run(ctx, deadline) })
 	}
@@ -173,6 +175,7 @@ type bot struct {
 	reconnects int
 	mal        MaliciousStats
 	errors     map[string]int
+	intercept  func(bot string, msg *pb.ServerMessage)
 }
 
 // addrPattern 是錯誤訊息裡的位址與埠號：每條連線不同，不拿掉的話同一種錯誤會拆成很多類。
@@ -265,6 +268,7 @@ type match struct {
 	rec    *SeatRecord
 
 	seen                   bool // 收過快照
+	fresh                  bool // 這條連線還沒收過快照
 	chips, wagered, paidOt uint64
 	bullets                map[uint32]uint64 // 自己在飛的子彈 → 押注
 	maxSeq, lastAcked      uint32
@@ -285,6 +289,7 @@ func (m *match) session(ctx context.Context, ws *websocket.Conn) (bool, error) {
 		cancel() // 先取消：送出協程可能正在延遲裡等
 		out.stop()
 	}()
+	m.connected()
 	msgs, readErr := readLoop(ctx, ws)
 	ping := b.clk.NewTicker(pingEvery)
 	defer ping.Stop()
@@ -312,6 +317,9 @@ func (m *match) session(ctx context.Context, ws *websocket.Conn) (bool, error) {
 		case msg, ok := <-msgs:
 			if !ok {
 				return m.closed(<-readErr)
+			}
+			if b.intercept != nil {
+				b.intercept(b.spec.Name, msg)
 			}
 			m.handle(msg, out)
 		}
@@ -408,8 +416,13 @@ func (m *match) apply(e *pb.Event) {
 	}
 }
 
-// rebase 在收到快照時核對自己的帳。第一次快照應是開局的帳；重連後的快照和自己的帳不同，代表斷線期間有事件沒收到：
-// 改用快照的數字，記一次缺口（結果檔的 gap_rebases），不能假裝 bot 自己算到了。
+// rebase 在收到快照時核對自己的帳（netcode §2、§5）。快照有三種：
+//   - 第一條連線的第一則：要是開局的帳（籌碼 StartingChips、押注 0、派彩 0、沒有子彈）。
+//   - 同一條連線上的定期快照：緊接在同一 tick 的 Frame 之後送，只照事件記帳的 bot 一定和它相同。
+//     這兩種有差都是對不上：記差額與例子（snapshot_rebases，算進對不上的列），再改用快照的數字，下一則才是獨立的比對。
+//   - 重連後新連線的第一則：斷線期間漏看的事件只能從這裡補。和自己的帳不同時改用快照的數字，記一次補帳（gap_rebases）。
+//
+// 每一則都改用伺服器數字的話，bot 的帳最多一秒就被伺服器取代，對帳就變成伺服器和伺服器比（lessons L-1100）。
 func (m *match) rebase(s *pb.Snapshot) {
 	var me *pb.PlayerState
 	for _, p := range s.GetPlayers() {
@@ -426,20 +439,59 @@ func (m *match) rebase(s *pb.Snapshot) {
 			snapBullets[bl.GetId()] = uint64(bl.GetBet())
 		}
 	}
+	reconnect := m.fresh && m.seen
+	m.fresh = false
+	what := "同一條連線的快照和 bot 照事件記的帳不同"
 	if !m.seen {
 		m.seen = true
-		m.chips = rules.StartingChips
+		m.chips, m.wagered, m.paidOt, m.bullets = rules.StartingChips, 0, 0, map[uint32]uint64{}
+		what = "開局的快照不是開局的帳"
 	}
-	same := m.chips == me.GetChips() && m.wagered == me.GetWagered() && m.paidOt == me.GetPaidOut() && len(snapBullets) == len(m.bullets)
-	for id, bet := range snapBullets {
-		same = same && m.bullets[id] == bet
+	if !reconnect {
+		m.rec.SnapshotChecks++
 	}
-	if same {
+	d := absDiff(m.chips, me.GetChips()) + absDiff(m.wagered, me.GetWagered()) + absDiff(m.paidOt, me.GetPaidOut()) + bulletDiff(m.bullets, snapBullets)
+	if d == 0 {
 		return
 	}
-	m.rec.Gaps++
+	if reconnect {
+		m.rec.ReconnectRebases++
+	} else {
+		m.rec.SnapshotRebases++
+		m.rec.SnapshotDiff += d
+		m.rec.Examples = append(m.rec.Examples, Mismatch{
+			Bot: m.rec.Bot, Key: fmt.Sprintf("%s/座位 %d/tick %d", m.rec.MatchID, m.seat, s.GetTick()), BotV: int64(m.chips), Server: int64(me.GetChips()),
+			What: fmt.Sprintf("%s：bot 籌碼 %d 押注 %d 派彩 %d 在途 %d；快照 %d %d %d %d", what,
+				m.chips, m.wagered, m.paidOt, sum(m.bullets), me.GetChips(), me.GetWagered(), me.GetPaidOut(), sum(snapBullets)),
+		})
+	}
 	m.chips, m.wagered, m.paidOt, m.bullets = me.GetChips(), me.GetWagered(), me.GetPaidOut(), snapBullets
 }
+
+// bulletDiff 是兩邊在途子彈押注的差：同一顆子彈押注不同、或只有一邊有，都算進差額。
+func bulletDiff(a, b map[uint32]uint64) uint64 {
+	var d uint64
+	for id, bet := range a {
+		d += absDiff(bet, b[id])
+	}
+	for id, bet := range b {
+		if _, ok := a[id]; !ok {
+			d += bet
+		}
+	}
+	return d
+}
+
+func sum(bullets map[uint32]uint64) uint64 {
+	var n uint64
+	for _, bet := range bullets {
+		n += bet
+	}
+	return n
+}
+
+// connected 標記新的一條連線：下一則快照是這條連線的第一則。
+func (m *match) connected() { m.fresh = true }
 
 func (m *match) finish(r *pb.RoundResult) {
 	for _, p := range r.GetResults() {
@@ -447,7 +499,7 @@ func (m *match) finish(r *pb.RoundResult) {
 			m.rec.ResultChips = p.GetChips()
 		}
 	}
-	m.rec.Chips, m.rec.Wagered, m.rec.PaidOut = m.chips, m.wagered, m.paidOt
+	m.rec.Chips, m.rec.Wagered, m.rec.PaidOut, m.rec.InFlight = m.chips, m.wagered, m.paidOt, sum(m.bullets)
 	m.rec.Complete = true
 }
 

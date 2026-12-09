@@ -122,6 +122,7 @@ func (r *Result) merge(t *tally) {
 	r.MissingOnBot += t.missBot
 	r.Unverified += t.unverified
 	r.GapRebases += t.gaps
+	r.LostReplies += t.lost
 	r.Wagered += t.wagered
 	r.Returned += t.returned
 	r.Malicious.Sent += t.mal.Sent
@@ -245,6 +246,7 @@ func (b *bot) connect(ctx context.Context, f func(*sender, <-chan *pb.ServerMess
 		return false, fmt.Errorf("送 Hello: %w", err)
 	}
 	b.round, b.open, b.stakes = "", false, map[rules.Area]int64{}
+	b.book.connected()
 	msgs, readErr := readLoop(ctx, ws)
 	return f(out, msgs, readErr)
 }

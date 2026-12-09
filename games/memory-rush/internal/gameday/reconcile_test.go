@@ -44,7 +44,10 @@ func TestReconcile(t *testing.T) {
 		},
 		{
 			name: "派彩差 5", bot: ok, server: []store.PlayerSeat{okRows[0], row(pB, m1, 2, 1010, 10, 25), okRows[2]},
-			check:   func(r *Result) bool { return r.Mismatched == 1 && r.DiffPoints == 5 && len(r.Examples) == 1 },
+			// 只改派彩、籌碼沒跟著變，伺服器那一列也不守恆：兩件事各留一個例子
+			check: func(r *Result) bool {
+				return r.Mismatched == 1 && r.DiffPoints == 5 && r.Unconserved == 1 && len(r.Examples) == 2
+			},
 			verdict: "1 對不上的列",
 		},
 		{
@@ -70,6 +73,21 @@ func TestReconcile(t *testing.T) {
 		{
 			name: "沒打完的局不算對過，伺服器那一列也不算 bot 少記", bot: []SeatRecord{ok[0], ok[1], func() SeatRecord { r := ok[2]; r.Complete = false; return r }()}, server: okRows,
 			check: func(r *Result) bool { return r.Unverified == 1 && r.MissingOnBot == 0 && r.Rows == 2 }, verdict: "1 沒打完",
+		},
+		{
+			// 規格 §10 定理 1 的每座位版本：籌碼 + 在途押注 + 已結算押注 − 派彩 = 開局籌碼。bot 照抄了伺服器的錯，兩邊相等也要抓到。
+			name: "伺服器的列不守恆（bot 照抄）", bot: []SeatRecord{rec(pA, m1, 1, 995, 30, 20), ok[1], ok[2]},
+			server: []store.PlayerSeat{row(pA, m1, 1, 995, 30, 20), okRows[1], okRows[2]},
+			check:  func(r *Result) bool { return r.Unconserved == 2 && r.Mismatched == 0 }, verdict: "2 不守恆的列",
+		},
+		{
+			name: "bot 沒對到的伺服器列也查守恆", bot: ok[:2], server: append(okRows[:2:2], row(pA, m2, 0, 1001, 0, 0)),
+			check: func(r *Result) bool { return r.Unconserved == 1 && r.MissingOnBot == 1 }, verdict: "1 不守恆的列",
+		},
+		{
+			name: "bot 的帳把在途押注算進去才守恆", bot: []SeatRecord{func() SeatRecord { r := rec(pA, m1, 1, 980, 30, 20); r.InFlight = 10; return r }(), ok[1], ok[2]},
+			server: []store.PlayerSeat{row(pA, m1, 1, 980, 30, 20), okRows[1], okRows[2]},
+			check:  func(r *Result) bool { return r.Unconserved == 1 && r.Mismatched == 0 }, verdict: "1 不守恆的列",
 		},
 		{name: "一列都沒有不算通過", check: func(r *Result) bool { return r.Rows == 0 }, verdict: "一列都沒有對到"},
 	}

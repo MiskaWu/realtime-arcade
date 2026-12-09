@@ -241,3 +241,60 @@ func TestReconcileLog(t *testing.T) {
 		t.Fatalf("對帳結果不對：%+v", r)
 	}
 }
+
+// 規格 §5.4 第 1 步：驗算要拿下注前收到的承諾比。開局與快照都沒帶承諾的局，揭露的種子沒有東西可比，要記對不上，不能跳過。
+func TestBookRequiresCommit(t *testing.T) {
+	f := newFixture("r1", 4)
+	for name, run := range map[string]func(b *book){
+		"公開結果": func(b *book) {
+			b.roundResult(&pb.RoundResult{RoundId: f.round, Seed: f.seed, Winner: pb.Area(f.outcome)})
+		},
+		"個人結算": func(b *book) { b.myResult(myResult(f, uint64(ledger.NewPlayerGrant))) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBook("t")
+			b.snapshot(&pb.TableSnapshot{RoundId: f.round, Balance: ledger.NewPlayerGrant}) // 沒帶承諾
+			run(b)
+			if b.t.mismatched != 1 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "承諾") {
+				t.Fatalf("沒收到承諾要記一筆對不上：%+v", b.t)
+			}
+		})
+	}
+}
+
+// 連線沒斷卻沒收到接受回覆、直接在個人結算看到這一注：伺服器漏回了，記回覆遺失、判定不通過，不算補帳；這一注照常結算。
+// 斷線重連後才看到的，才是補帳。
+func TestBookLostReplyOnLiveConnection(t *testing.T) {
+	f := newFixture("r1", 6)
+	area := pb.Area_AREA_BANKER
+	got := ret(t, area, 300, f.outcome)
+	start := func() *book {
+		b := newBook("t")
+		b.connected()
+		b.snapshot(&pb.TableSnapshot{RoundId: f.round, SeedCommit: f.commit, Balance: ledger.NewPlayerGrant})
+		b.sent(&betRec{id: id(1), round: f.round, area: area, amount: 300})
+		return b
+	}
+	settle := func(b *book) {
+		b.myResult(myResult(f, uint64(ledger.NewPlayerGrant)-300+uint64(got), &pb.BetReturn{BetId: id(1), Area: area, Amount: 300, Returned: got}))
+	}
+	b := start()
+	settle(b)
+	// 列：開戶快照、這一注、結算後餘額
+	if b.t.lost != 1 || b.t.gaps != 0 || b.t.mismatched != 0 || b.t.rows != 3 || len(b.t.examples) != 1 {
+		t.Fatalf("同一條連線：要記一筆回覆遺失、不算補帳、照常結算：%+v", b.t)
+	}
+	r := &Result{Game: GameID, Errors: map[string]int{}}
+	r.merge(&b.t)
+	r.finish()
+	if r.OK || r.LostReplies != 1 || !strings.Contains(r.Verdict, "回覆遺失") {
+		t.Fatalf("回覆遺失要判定不通過：%s", r.Verdict)
+	}
+
+	b = start()
+	b.connected() // 斷線重連：舊連線上被接受，回覆沒收到
+	settle(b)
+	if b.t.lost != 0 || b.t.gaps != 1 || b.t.mismatched != 0 {
+		t.Fatalf("重連後才看到算補帳：%+v", b.t)
+	}
+}

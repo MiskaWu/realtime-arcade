@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 )
 
@@ -17,18 +18,26 @@ type SeatRecord struct {
 	Fired, Refunded         uint64 // 只供參考：開火與退款不落庫
 	ResultChips             uint64
 	Complete                bool // 收到 RoundResult：沒收到的局 bot 的帳不完整，不拿來對
-	Gaps                    int  // 重連時快照和自己的帳不同、改用快照的次數
+	ReconnectRebases        int  // 重連後新連線的第一則快照和自己的帳不同、改用快照的次數（斷線期間漏看的事件）
+	SnapshotRebases         int  // 同一條連線上（含開局）快照和自己的帳不同、改用快照的次數：每一次都是對不上
+	SnapshotDiff            uint64
+	SnapshotChecks          int        // 比過的快照則數
+	InFlight                uint64     // 局終時 bot 記得還在飛的押注
+	Examples                []Mismatch // 快照對不上的例子
 }
 
 type seatKey struct{ player, match string }
 
 // Reconcile 把 bot 的帳和伺服器落庫的座位逐局逐座位比對，結果累加進 r。
 // 一局一位玩家在伺服器只能有一列；比對籌碼、押注、派彩與座位，另外比 bot 的帳和局終訊息的籌碼。
+// 兩邊的每一列各自還要守恆（game-rules §10 定理 1 的每座位版本）：籌碼 + 在途押注 + 已結算押注 − 派彩 = 開局籌碼；
+// bot 照抄了伺服器的錯、兩邊相等時，靠這一條抓。
 func Reconcile(r *Result, bot []SeatRecord, server []store.PlayerSeat) {
 	rows := map[seatKey][]store.PlayerSeat{}
 	for _, s := range server {
 		k := seatKey{s.PlayerID, s.MatchID}
 		rows[k] = append(rows[k], s)
+		r.conserved("", s.MatchID+"/座位 "+strconv.FormatUint(uint64(s.Seat), 10), "伺服器的列", s.Chips, 0, s.Wagered, s.PaidOut)
 	}
 	seen := map[seatKey]bool{}
 	rounds := map[string]bool{}
@@ -37,7 +46,12 @@ func Reconcile(r *Result, bot []SeatRecord, server []store.PlayerSeat) {
 		k := seatKey{b.PlayerID, b.MatchID}
 		seen[k] = true
 		rounds[b.MatchID] = true
-		r.GapRebases += b.Gaps
+		r.GapRebases += b.ReconnectRebases
+		r.SnapshotChecks += b.SnapshotChecks
+		r.SnapshotRebases += b.SnapshotRebases
+		r.Mismatched += b.SnapshotRebases
+		r.DiffPoints += b.SnapshotDiff
+		r.Examples = append(r.Examples, b.Examples...)
 		if !b.Complete {
 			r.Unverified++
 			continue
@@ -46,6 +60,7 @@ func Reconcile(r *Result, bot []SeatRecord, server []store.PlayerSeat) {
 		r.Wagered += b.Wagered
 		r.Returned += b.PaidOut
 		key := b.MatchID + "/座位 " + strconv.FormatUint(uint64(b.Seat), 10)
+		r.conserved(b.Bot, key, "bot 的帳", b.Chips, b.InFlight, b.Wagered, b.PaidOut)
 		if b.ResultChips != b.Chips {
 			r.mismatch(b.Bot, key, "bot 的籌碼與局終訊息不同", b.Chips, b.ResultChips)
 			continue
@@ -85,6 +100,19 @@ func (r *Result) mismatch(bot, key, what string, b, s uint64) {
 	r.Mismatched++
 	r.DiffPoints += absDiff(b, s)
 	r.Examples = append(r.Examples, Mismatch{Bot: bot, Key: key, What: what, BotV: int64(b), Server: int64(s)})
+}
+
+// conserved 查一列守恆；不守恆記一列與例子（例子的兩個值是算出來的總和與開局籌碼）。
+func (r *Result) conserved(bot, key, who string, chips, inFlight, wagered, paid uint64) {
+	total := int64(chips) + int64(inFlight) + int64(wagered) - int64(paid)
+	if total == rules.StartingChips {
+		return
+	}
+	r.Unconserved++
+	r.Examples = append(r.Examples, Mismatch{
+		Bot: bot, Key: key, BotV: total, Server: rules.StartingChips,
+		What: fmt.Sprintf("%s不守恆：籌碼 %d + 在途 %d + 押注 %d − 派彩 %d = %d，應為 %d", who, chips, inFlight, wagered, paid, total, rules.StartingChips),
+	})
 }
 
 func absDiff(a, b uint64) uint64 {

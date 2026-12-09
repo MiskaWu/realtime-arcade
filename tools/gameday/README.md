@@ -70,11 +70,17 @@ games:
 | 遊戲 | 伺服器那一側 | 一列是什麼 |
 |---|---|---|
 | memory-rush | PostgreSQL `match_players`（伺服器每局結束後非同步落庫；驅動等到列出現，最多 30 秒） | 一個 bot 在一局的座位：籌碼、押注、派彩、座位號都要相等；同一個 bot 同一局有兩列算重複結算 |
-| baccarat | 協定的每一筆回報與伺服器 JSON 日誌（帳本在伺服器記憶體裡；arcadeops 的統計介面合併後改讀它） | 每一注：bot 用開局承諾驗種子、用公開種子自己算勝方與應拿回的分，和伺服器回報的比；每次回報的餘額（接受下注、個人結算、重連快照）都和 bot 的帳比；最後重連一次讀帳本的餘額；每一局伺服器日誌記的注數等於所有 bot 被接受的注數 |
+| baccarat | 協定的每一筆回報與伺服器 JSON 日誌（帳本在伺服器記憶體裡；arcadeops 的統計介面合併後改讀它） | 每一注：bot 用開局承諾驗種子（開局與快照都沒帶承諾的局算對不上）、用公開種子自己算勝方與應拿回的分，和伺服器回報的比；每次回報的餘額（接受下注、個人結算、重連快照）都和 bot 的帳比；最後重連一次讀帳本的餘額；每一局伺服器日誌記的注數等於所有 bot 被接受的注數 |
 | slots | 協定的每一筆回報與局紀錄（帳本在伺服器記憶體裡，每局不寫日誌） | 每一局：結算前餘額等於 bot 的帳、總押注是線注 × 線數、各線贏分加總等於總贏分、結算後 = 前 − 押 + 贏、序號接著同一個種子期的上一局（缺號就是伺服器結算了 bot 不知道的局）；重連與結束時的餘額；結束時讀每個 bot 最近 50 局的局紀錄逐欄比對（更早的只剩加總，由逐局的餘額接續與序號連號涵蓋），再換一次種子讓伺服器揭露種子，每一局重算停點、盤面與贏分 |
 
-斷線期間的帳：memory-rush 以重連快照補上（記 `gap_rebases`），百家樂以快照裡的注與上一局結果補上，
-老虎機以重連時伺服器附的未確認局補上（就是斷線前送出的那一局；沒有就以同一個局號重送，伺服器只結算一次）。補上的帳之後照常比對。
+memory-rush 的快照：第一條連線的第一則要是開局的帳（籌碼 1,000、押注 0、派彩 0、沒有子彈）；
+同一條連線上的定期快照（每 20 tick，緊接在同一 tick 的 Frame 之後）逐則和 bot 照事件記的帳比，
+有差就算對不上（`snapshot_rebases`，必須是 0；`snapshot_checks` 是比過的則數），記差額後才改用快照的數字。
+只有重連後新連線的第一則可以補上斷線期間的帳（`gap_rebases`）。每一列另外查守恆（game-rules §10 定理 1 的每座位版本）：
+籌碼 + 在途押注 + 已結算押注 − 派彩 = 1,000，bot 的列與伺服器的列各自查（`unconserved_rows`），bot 照抄了伺服器的錯也抓得到。
+
+斷線期間的帳：百家樂以快照裡的注與上一局結果補上（`gap_rebases`）；連線沒斷，卻沒收到接受回覆、到個人結算才看到的注，
+記回覆遺失（`lost_replies`），不算補帳。老虎機以重連時伺服器附的未確認局補上（就是斷線前送出的那一局；沒有就以同一個局號重送，伺服器只結算一次）。補上的帳之後照常比對。
 伺服器日誌裡的錯誤（ERROR）照訊息計數，有就不算通過。
 
 ## 結果檔
@@ -89,11 +95,13 @@ games:
   games: {<遊戲>: {
     game, scenario, scenario_sha256, server_source, started_at, ended_at, bots, populations, rounds,
     rows, mismatched_rows, diff_points, duplicate_settlements, missing_on_server, missing_on_bot, unverified_rows, gap_rebases,
+    snapshot_rebases, snapshot_checks, unconserved_rows（memory-rush）, lost_replies（百家樂）,
     wagered, returned, rtp,
     malicious: {sent, rejected, closed, accepted, unanswered, kinds},
     reconnects, ack_ms: {n, p50, p99, max}, errors, examples, ok, verdict,
     driver_exit, server_exit }},
-  totals: {rows, mismatched_rows, diff_points, duplicate_settlements, missing_on_server, missing_on_bot, unverified_rows},
+  totals: {rows, mismatched_rows, diff_points, duplicate_settlements, missing_on_server, missing_on_bot, unverified_rows,
+           unconserved_rows, snapshot_rebases, lost_replies},
   ok
 }
 ```

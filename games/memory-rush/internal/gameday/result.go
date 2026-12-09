@@ -35,6 +35,9 @@ type Result struct {
 	MissingOnBot    int    `json:"missing_on_bot"`        // 伺服器有、bot 沒記
 	Unverified      int    `json:"unverified_rows"`       // bot 沒打完、沒辦法對的列
 	GapRebases      int    `json:"gap_rebases"`           // 重連時以快照補上斷線期間的帳的次數
+	SnapshotRebases int    `json:"snapshot_rebases"`      // 同一條連線上快照和 bot 的帳不同、改用伺服器數字的次數（每次都算對不上，必須是 0）
+	SnapshotChecks  int    `json:"snapshot_checks"`       // 比過的快照則數
+	Unconserved     int    `json:"unconserved_rows"`      // 不守恆的列（bot 與伺服器各自算）：籌碼 + 在途押注 + 已結算押注 − 派彩 ≠ 開局籌碼
 
 	Wagered  uint64  `json:"wagered"`
 	Returned uint64  `json:"returned"`
@@ -106,6 +109,8 @@ func (r *Result) finish() {
 		what string
 	}{
 		{r.Mismatched, "對不上的列"},
+		{r.SnapshotRebases, "則快照和 bot 照事件記的帳不同"},
+		{r.Unconserved, "不守恆的列"},
 		{r.Duplicates, "重複結算"},
 		{r.MissingOnServer, "伺服器少記"},
 		{r.MissingOnBot, "bot 少記"},
@@ -114,7 +119,7 @@ func (r *Result) finish() {
 		{len(r.Errors), "種 bot 錯誤"},
 	}
 	r.OK = r.Rows > 0
-	r.Verdict = fmt.Sprintf("%s：對了 %d 列，差額 %d，重複結算 %d", r.Game, r.Rows, r.DiffPoints, r.Duplicates)
+	r.Verdict = fmt.Sprintf("%s：對了 %d 列（另比了 %d 則快照），差額 %d，重複結算 %d", r.Game, r.Rows, r.SnapshotChecks, r.DiffPoints, r.Duplicates)
 	if r.Rows == 0 {
 		r.Verdict += "；一列都沒有對到"
 	}

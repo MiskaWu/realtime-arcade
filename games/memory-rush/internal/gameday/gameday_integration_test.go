@@ -15,6 +15,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
 )
 
 // countingSeats 記下對帳讀了幾列，確認結果裡的列數真的來自伺服器的帳，不是 bot 自己對自己。
@@ -45,40 +46,16 @@ const testPlan = `{
 // 四種族群同房打完一局：bot 自己記的帳和伺服器落庫的每一列都對得上；惡意輸入全被拒或關線，網路不穩的 bot 重連後照樣對得上。
 func TestGamedayReconcilesAgainstStore(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		plan, err := LoadPlan(strings.NewReader(testPlan))
-		if err != nil {
-			t.Fatal(err)
-		}
-		st := store.NewMemory()
-		cfg := config.Config{
-			JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), TestMode: true, GuestPerMin: 100,
-			MatchWait: 3 * time.Second, HelloWait: 5 * time.Second, MaxRooms: 10, ShutdownTimeout: 120 * time.Second,
-		}
-		a, err := app.New(t.Context(), cfg, slog.New(slog.DiscardHandler), clock.Real{}, "l3", app.WithStore(st))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.Start(t.Context())
-		srv := httptest.NewTestServer(t, a.Handler())
-		t.Cleanup(func() {
-			if err := a.Shutdown(context.Background()); err != nil {
-				t.Errorf("shutdown: %v", err)
-			}
-			a.Close()
-		})
-		seats := &countingSeats{SeatReader: st}
-		res, err := Run(t.Context(), Config{
-			Base: srv.URL, HTTP: srv.Client(), DialHTTP: srv.Client(), Plan: plan, Seats: seats,
-			Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler),
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		res, seats := runL3(t, nil)
 		if !res.OK || res.Rows != 4 || res.DiffPoints != 0 || res.Duplicates != 0 {
 			t.Fatalf("對帳應通過、4 列：%s\n%+v", res.Verdict, res)
 		}
 		if seats.rows != res.Rows {
 			t.Errorf("伺服器回了 %d 列，結果卻寫對了 %d 列", seats.rows, res.Rows)
+		}
+		// 每秒一則定期快照，一局 90 秒、4 個 bot：比對真的有做，而且同一條連線上從來沒有改用伺服器的數字
+		if res.SnapshotChecks < 4*60 || res.SnapshotRebases != 0 {
+			t.Errorf("定期快照應逐則比對且全部相同：比了 %d 則、改用伺服器的數字 %d 次", res.SnapshotChecks, res.SnapshotRebases)
 		}
 		if res.Malicious.Sent == 0 || res.Malicious.Accepted != 0 || res.Malicious.Rejected+res.Malicious.Closed+res.Malicious.Unanswered != res.Malicious.Sent ||
 			res.Malicious.Unanswered > 2 {
@@ -94,4 +71,63 @@ func TestGamedayReconcilesAgainstStore(t *testing.T) {
 			t.Errorf("應有押注與回覆時間：%+v", res)
 		}
 	})
+}
+
+// 不重連的 bot 收到的每一則命中派彩都多 1：bot 自己的帳和伺服器不同，對帳要紅（不能被下一則定期快照默默蓋掉）。
+func TestGamedayCatchesTamperedPayout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		res, _ := runL3(t, func(bot string, m *pb.ServerMessage) {
+			if bot != "gd-normal-1" {
+				return
+			}
+			for _, e := range m.GetFrame().GetEvents() {
+				if h := e.GetHit(); h != nil {
+					h.Payout++
+				}
+			}
+		})
+		if res.OK || res.SnapshotRebases == 0 || res.Mismatched == 0 || res.DiffPoints == 0 {
+			t.Fatalf("派彩被改過要判定不通過：%s\n%+v", res.Verdict, res)
+		}
+		for _, e := range res.Examples {
+			if e.Bot != "gd-normal-1" {
+				t.Errorf("只有被改的 bot 會對不上，例子卻有 %+v", e)
+			}
+		}
+	})
+}
+
+// runL3 起一個進程內的伺服器，讓 testPlan 的 bot 打一局；intercept 不是 nil 時，bot 收到的每則訊息先經過它。
+func runL3(t *testing.T, intercept func(bot string, m *pb.ServerMessage)) (*Result, *countingSeats) {
+	t.Helper()
+	plan, err := LoadPlan(strings.NewReader(testPlan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := store.NewMemory()
+	cfg := config.Config{
+		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), TestMode: true, GuestPerMin: 100,
+		MatchWait: 3 * time.Second, HelloWait: 5 * time.Second, MaxRooms: 10, ShutdownTimeout: 120 * time.Second,
+	}
+	a, err := app.New(t.Context(), cfg, slog.New(slog.DiscardHandler), clock.Real{}, "l3", app.WithStore(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Start(t.Context())
+	srv := httptest.NewTestServer(t, a.Handler())
+	t.Cleanup(func() {
+		if serr := a.Shutdown(context.Background()); serr != nil {
+			t.Errorf("shutdown: %v", serr)
+		}
+		a.Close()
+	})
+	seats := &countingSeats{SeatReader: st}
+	res, err := Run(t.Context(), Config{
+		Base: srv.URL, HTTP: srv.Client(), DialHTTP: srv.Client(), Plan: plan, Seats: seats,
+		Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler), Intercept: intercept,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res, seats
 }
