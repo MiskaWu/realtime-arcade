@@ -3,11 +3,12 @@ package mechset
 
 import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/freegames"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/ways"
 )
 
 // All 是全部機制。
 func All() []mech.Mechanic {
-	return []mech.Mechanic{lines.New(), ways.New()}
+	return []mech.Mechanic{lines.New(), ways.New(), freegames.New()}
 }
