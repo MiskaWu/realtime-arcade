@@ -36,6 +36,7 @@ import { verifyRound } from '../state/verify';
 import type { VerifyItem } from '../state/verify';
 import { Hud, newHudModel } from '../ui/hud';
 import { Lobby } from '../ui/lobby';
+import { LobbyLink, leaveNeedsConfirm } from '../ui/lobby-link';
 import { ResultPanel, VerifyPanel } from '../ui/result';
 import { GameView } from '../view/scene';
 import type { FrameInput } from '../view/scene';
@@ -112,8 +113,11 @@ export class Game {
   private lowEndFrames = 0;
   private lowEndDone = false;
   private inRoom = false;
-  /** 「請轉橫向」蓋住畫面時暫停輸入（frontend §10）。 */
-  private inputPaused = false;
+  /**
+   * 暫停輸入的原因：「請轉橫向」蓋住畫面（frontend §10）、回大廳的確認框開著。
+   * 任何一個還在就暫停；各自開關，不會一方關掉時順手恢復另一方的暫停。
+   */
+  private readonly pauses = new Set<'portrait' | 'leave-confirm'>();
   /** 扳機每幀用的開火動作；建一次，不在熱路徑建立閉包。 */
   private readonly fireAtAim = (): number => this.requestFire(this.aimAngle, this.bet, false);
   private readonly hudModel = newHudModel();
@@ -122,6 +126,7 @@ export class Game {
   private readonly lobby: Lobby;
   private readonly resultPanel: ResultPanel;
   private readonly verifyPanel: VerifyPanel;
+  private readonly lobbyLink: LobbyLink;
 
   constructor(
     overlay: HTMLElement,
@@ -163,6 +168,13 @@ export class Game {
       this.verifyPanel.hide();
       this.resultPanel.root.hidden = false;
     });
+    // 最後建立：DOM 順序在面板之後，鍵盤 Tab 從遊戲內容開始；外觀上由 CSS 固定在左上角最上層
+    this.lobbyLink = new LobbyLink(overlay, {
+      needsConfirm: () => leaveNeedsConfirm(this.inRoom, this.mirror.state.phase),
+      onModalChange: (open) => {
+        this.setPause('leave-confirm', open);
+      },
+    });
   }
 
   /** 建立 PixiJS 場景並掛上主迴圈。 */
@@ -188,8 +200,16 @@ export class Game {
       { reducedMotion: this.deps.reducedMotion, resolution },
     );
     this.view = view;
+    // 名牌讓開左上角的回大廳膠囊：量它在畫面上的實際外框，視窗大小變了再量一次
+    const keepout = (): void => {
+      const r = this.lobbyLink.root.getBoundingClientRect();
+      view.setKeepout(r.width > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null);
+    };
+    keepout();
+    window.addEventListener('resize', keepout);
     view.app.ticker.add((t) => {
       this.tick(t.deltaMS);
+      this.lobbyLink.sync();
     });
     document.addEventListener('visibilitychange', () => {
       // 放開的事件可能收不到，一律放開
@@ -210,6 +230,9 @@ export class Game {
 
   showGallery(): void {
     this.lobby.hide();
+    // 素材展示頁不是遊戲畫面，不放回大廳；截圖基準也不用跟著平台外觀改
+    this.lobbyLink.hide();
+    this.view?.setKeepout(null);
     this.view?.showGallery();
   }
 
@@ -541,13 +564,22 @@ export class Game {
   }
 
   private acceptsInput(): boolean {
-    return this.inRoom && !this.inputPaused;
+    return this.inRoom && this.pauses.size === 0;
   }
 
-  /** 暫停或恢復輸入；暫停時按著的一律放開。 */
+  /** 「請轉橫向」蓋住畫面時暫停輸入、轉回來恢復（main.ts）。 */
   setInputPaused(paused: boolean): void {
-    this.inputPaused = paused;
-    if (paused) this.input.releaseAll();
+    this.setPause('portrait', paused);
+  }
+
+  /** 暫停或恢復一個原因；暫停時按著的一律放開。 */
+  private setPause(reason: 'portrait' | 'leave-confirm', on: boolean): void {
+    if (on) {
+      this.pauses.add(reason);
+      this.input.releaseAll();
+    } else {
+      this.pauses.delete(reason);
+    }
   }
 
   /** 扳機要開就開；籌碼不夠被擋下時押注鈕抖一下，提示改押注（被擋就停，只會抖這一次）。 */
@@ -688,6 +720,7 @@ export class Game {
         if (now - this.resultStageAt < RESULT_DELAY_MS) return;
         this.enterResult('guarded', now);
         this.inRoom = false;
+        this.lobbyLink.sync(); // 先關掉回大廳的確認框（框裡寫的是「看不到結算」），結算才露出來
         this.resultPanel.show(this.result, this.seat);
         return;
       case 'guarded':

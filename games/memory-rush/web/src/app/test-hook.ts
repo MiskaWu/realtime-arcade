@@ -41,6 +41,8 @@ export interface MrTestHook {
   errorCount(): number;
   /** 物件池成長總次數（pool_grow_total，frontend §6）。 */
   poolGrowTotal(): number;
+  /** 各座位名牌在螢幕上的外框（CSS px）：畫布內容 uicheck 量不到，回大廳膠囊的讓位靠它檢查。 */
+  plateRects(): { seat: number; x: number; y: number; w: number; h: number }[];
 }
 
 declare global {
@@ -86,6 +88,7 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
     verify: () => json(game.lastVerify.map((i) => ({ key: i.key, ok: i.ok, summary: i.summary }))),
     errorCount: () => reporter.count,
     poolGrowTotal: () => poolStats.growTotal,
+    plateRects: () => json(game.view?.plateRects() ?? []),
   };
   Object.defineProperty(window, '__MR_TEST__', { value: Object.freeze(hook), configurable: true });
 }
