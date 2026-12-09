@@ -1,0 +1,61 @@
+# 結構由 values.schema.json 檢查：打錯欄位、名稱不合格、副本數不是 1 都會直接失敗。
+
+# 要部署的遊戲：每款一個 Deployment 與 Service。部署端照部署包的清單給（deploy/ci/games.sh <環境> list），
+# 例如 --set 'games={baccarat,memory-rush}'；名稱要是映像裡有 /app/<名稱>/server 的遊戲。
+games:
+  - memory-rush
+  - baccarat
+  - slots
+
+image:
+  repository: "" # 必填，例如 ECR 倉庫的網址
+  tag: "" # 必填，不可覆寫的標籤（sha-<7> 或 vX.Y.Z），不收 latest
+  digest: "" # 選填 sha256:<64 位十六進位>；有就寫成 倉庫:標籤@摘要，和部署包一樣
+  pullPolicy: IfNotPresent
+
+# 登入密鑰：既有的 Secret，各款共用同一把（deploy/README.md「新遊戲的伺服器要配合什麼」）。
+# 套件不產生、也不收密鑰的值：值不進 Helm 的發布紀錄。
+jwtSecret:
+  name: arcade-jwt
+  key: jwt_secret
+
+# 每款的預設，比照部署包的別款單元（deploy/bundle/game/quadlet/__PROJECT__-x-__GAME__@.container）。
+# test.sh 會拿這裡的值和單元比對，改一邊沒改另一邊就紅。
+defaults:
+  # 只能是 1：房間在單一行程的記憶體裡，配對與 WebSocket 落到不同 Pod 就找不到房間。
+  # 要多副本得先有跟著 cookie 走的轉送（主機上由 edge-caddy 做），不在這次驗證的範圍。
+  replicas: 1
+  shutdownTimeoutSeconds: 30 # 伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS）
+  # 停止前先等幾秒再送 SIGTERM：Pod 開始終止和轉送規則拿掉它是同時發生的，沒有局在打的伺服器會在規則更新前
+  # 就關掉連接埠，這段時間送進來的連線被拒（kind 實測：滾動更新時 1～3 次連不上，deploy/helm/README.md）。
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 45 # 停止寬限，必須大於 preStopSleepSeconds + 關機總期限（單元的 StopTimeout）
+  goMemLimit: 96MiB # 讓 Go 在碰到記憶體上限之前先回收；空字串就不設
+  trustedProxies: "" # MR_TRUSTED_PROXIES；空字串就不設，伺服器只看連線的對端位址
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
+# 個別遊戲覆寫 defaults：只寫不同的欄位，寫了的欄位整個取代（resources 也是整個取代）。
+overrides:
+  # 搶記憶體比照它自己的單元（deploy/bundle/templates/quadlet/__PROJECT__-memory-rush@.container）：
+  # 進行中的局打完並落庫，關機總期限 120 秒、停止等待 150 秒；256 MB、一顆 CPU；單元沒設 GOMEMLIMIT。
+  memory-rush:
+    shutdownTimeoutSeconds: 120
+    terminationGracePeriodSeconds: 150
+    goMemLimit: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 256Mi
+
+service:
+  type: ClusterIP
+  port: 80
