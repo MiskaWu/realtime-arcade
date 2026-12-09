@@ -1,0 +1,22 @@
+# D 營運後台（唯讀公開頁第一版）：驗收條件
+
+來源：[docs/handoff/05-session-prompts.md](../handoff/05-session-prompts.md)「D 營運後台」交付 4、5 的最小集（協調線 2026-12-09 指定：每款每版本的實際 RTP 對理論值與容許帶、押注、派彩、淨額、局數、同時在線），
+[07](../handoff/07-acceptance-criteria.md) 的 F 節，[ADR-0002](../adr/0002-ops-backoffice.md) §8，統計介面規格 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) 的 §4、§6.1、§6.4、§11。
+
+範圍：`platform/backoffice` 的伺服器與頁面，資料只經各遊戲的 `GameStatsService`；各遊戲的統計端點還沒實作，用契約替身（`platform/backoffice/statsfake`）做頁面與測試。
+不在這一版：DAU、新訪客、工作階段長度、重連與去同步、重複結算與帳本對帳差額、延遲 p99、部署與演練與 GM 操作的標記、對帳測試（F2，等演練線與各遊戲端點）、四種網路（F5）、uicheck（F6，ui-kit 元件程式還沒有）。
+
+| # | 條件 | 檢查方式 |
+|---|---|---|
+| BO1 | 每款遊戲、每次公開的演練、每個（RTP 版本, 下注種類）顯示實際 RTP、理論值、理論值 ±3σ 的容許帶；帶外標「超出」，有效樣本數不到 10,000 標「樣本不足」不判定；σ² 或平方和缺少時不畫帶（SPEC §6.1.1） | `go test ./platform/backoffice/...` 的 `TestRTPBandVerdicts` |
+| BO2 | 每次公開的演練顯示押注、派彩、莊家淨收（押注 − 派彩），標明是遊戲內虛擬積分；局數；同時在線的峰值與平均（SPEC §6.4） | `TestPageShowsDrillNumbers` |
+| BO3 | 每個數字可點開看到來源：遊戲 `Describe` 給的欄位來源（說明、查詢原文），以及後台送出的查詢（F1） | `TestEveryNumberHasSourceAndLabel` |
+| BO4 | 每個 bot 的數字旁標「模擬族群」（F3 第二部分，SPEC §3 顯示規則） | `TestEveryNumberHasSourceAndLabel` |
+| BO5 | 公開頁不放真人資料：SPEC §11 的 L3 斷言逐條各有測試（開關預設關閉、補位 bot、開放前的演練、清單以外的版本、400 天前用過的編號、C 之後的資料、C 不晚於開放時刻、判斷出錯、設定錯誤、允許清單的格式、兩道縱深防禦、顯示查詢的範圍、只有真人押過的組合）（F4） | `TestPublicDefaultClosed`、`TestPublicNoHumanOrFillRows`、`TestPublicHumanWithDrillBotWhenClosed`、`TestPublicPreOpenDrillExcluded`、`TestPublicDrillWithUnlistedBuildExcluded`、`TestPublicDrillIDReused400DaysEarlier`、`TestPublicNothingAfterC`、`TestPublicCNotAfterOpen`、`TestPublicCTakesVersionQueryBoundary`、`TestPublicJudgmentErrors`、`TestConfigRejectsBadValues`、`TestPublicRecheckAfterPublished`、`TestPublicSecondJudgmentWithinRefresh`、`TestPublicDisplayQueriesWithinOpenAndC`、`TestPublicDescribeCombosOnlyFromDrillRows` |
+| BO6 | 界線倒退：照 SPEC §4「取用端遇到倒退」標記並隱藏那款、重啟後仍在、人工清除；重疊的請求不互相比較 | `TestBoundaryRegressionExample`、`TestBoundaryRegressionHidesGame` |
+| BO7 | 介面版本不符、判斷出錯、設定錯誤時那款不顯示任何數字，並寫出原因（SPEC §4 顯示狀態） | `TestGameStatusVersionMismatch`、`TestPublicJudgmentErrors` |
+| BO8 | 訪客的輸入只能挑白名單裡的時間範圍；回應一律從快取給，訪客怎麼換參數都不會多打遊戲的查詢 | `TestVisitorCannotTriggerQueries` |
+| BO9 | 唯讀與限流：只收 GET、HEAD；每個來源每分鐘有上限，超過回 429；回應帶安全標頭（不允許腳本與外部資源） | `TestServerReadOnlyAndHeaders`、`TestServerBeforeFirstRefresh`、`TestServerRateLimit` |
+| BO10 | 頁面樣式只用平台設計符記（`art/styles/platform/tokens.json`），樣式表裡的值與符記檔一致 | `TestStyleUsesPlatformTokens` |
+| BO11 | 手機（390 寬）與桌機（1280 寬）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
+| A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |
