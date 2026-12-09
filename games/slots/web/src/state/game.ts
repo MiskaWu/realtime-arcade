@@ -131,6 +131,13 @@ const to = (state: State, ...effects: Effect[]): Next => ({ state, effects });
 const halt = (s: State, reason: Exclude<HaltReason, 'seed'>): Next =>
   to({ ...s, phase: 'halted', request: null, halt: reason });
 
+/**
+ * 伺服器沒有種子期、這個瀏覽器卻啟用過：第一版是測試版重設了積分（C-02），不進種子警示（§2.4，D-2026-12-09-C-04）。
+ * 三條路（同一頁重連、重新整理後紀錄已結束、換種子途中）都從這裡停下，並清掉換種子紀錄：
+ * 玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。
+ */
+const reset = (s: State): Next => halt({ ...s, seed: null, record: null }, 'reset');
+
 /** 種子警示：停用旋轉與換種子；已結算對不上的那一局記下來，重新整理後還要提示。 */
 const warn = (s: State, w: Warning): Next =>
   to({
@@ -292,7 +299,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
 
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分。
-  if (s.seed !== null && m.active === null) return halt(s, 'reset');
+  if (s.seed !== null && m.active === null) return reset(s);
   const base: State = {
     ...s,
     online: true,
@@ -341,9 +348,13 @@ function epoch(
     if (m.pending?.commit === rec.commit) {
       return { send: request({ ...next, seed: a }, 'seeding', activate(rec)) };
     }
-    if (a !== null && a.commit !== rec.before) return { go: { ...closed, seed: a, foreign: true } };
-    if (a === null && rec.before !== null)
-      return { stop: halt({ ...closed, seed: null }, 'reset') };
+    if (a !== null && a.commit !== rec.before) {
+      // 這個瀏覽器送出時親眼看到沒有種子期（第一次進場），請求還沒有結果卻帶回另一期：伺服器看過玩家種子之後
+      // 可以改用自己挑的另開一期，不當成別處啟用，停在種子警示（§2.2 第 1.1 步，D-2026-12-09-C-05）。
+      if (rec.before === null) return { stop: warn(closed, { reason: 'epoch', server: a }) };
+      return { go: { ...closed, seed: a, foreign: true } };
+    }
+    if (a === null && rec.before !== null) return { stop: reset(closed) };
     // 已啟用的仍是送出前那一期：待啟用的種子被換掉了（§2.3 第 4 點）。
     const p = m.pending;
     if (p === null) return { stop: warn(closed, { reason: 'missing' }) };
@@ -352,8 +363,9 @@ function epoch(
     return { stop: halt(closed, 'outdated') };
   }
   if (a === null) {
-    // 1.2 沒有已啟用的種子期：看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
-    // 紀錄已結束卻沒有種子期，只會是測試版重設了積分（玩家此前不是在這一頁）：照第一次進入處理。
+    // 這個瀏覽器啟用過（紀錄已結束），伺服器卻沒有種子期：測試版重設了積分。
+    if (rec !== null) return { stop: reset(next) };
+    // 1.2 沒有已啟用的種子期（第一次進場）：看到承諾之後才產生玩家種子；送出前先寫紀錄（§2.3 第 2 點第 3 項）。
     if (m.pending === null) return { stop: warn(next, { reason: 'missing' }) };
     const record: SeedRecord = {
       commit: m.pending.commit,
