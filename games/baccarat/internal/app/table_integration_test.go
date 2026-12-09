@@ -41,7 +41,10 @@ type rig struct {
 	down bool
 }
 
-func newRig(t *testing.T) *rig { return newRigWrapped(t, nil) }
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	return newRigWrapped(t, nil)
+}
 
 // newRigWrapped 同 newRig，公開埠的處理器先經過 wrap（nil 表示不包）。
 func newRigWrapped(t *testing.T, wrap func(http.Handler) http.Handler) *rig {

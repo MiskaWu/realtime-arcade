@@ -449,28 +449,32 @@ func TestResultWhileOffline(t *testing.T) {
 
 // 離線時結算的那局，回來的第一份快照一定附上，不論牌桌當下在哪個階段（protocol.md §5.2、table §9）；附過一次就不再附。
 // 下一局的結果展示中重連時，原本被「本局自己的結果」（他本局沒注，是空的）蓋掉，那局的結果就永遠看不到（#79，lessons L-803）。
+// 同一局的結果展示中回來時，附的本局結果就是離線那局：附過了，之後再重連不能再附（#95 快審，lessons L-803）。
+// again 在第二次重連前推進牌桌：同一局的結果展示期間每次重連都附本局結果是規格，所以要等到下一局才看得出有沒有再附。
 func TestMissedResultInEveryPhase(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		phase pb.TablePhase
 		to    func(r *rig)
+		again func(r *rig)
 	}{
-		{"下一局收注中", pb.TablePhase_TABLE_PHASE_OPEN, func(r *rig) { r.step(ResultHold) }},
+		{"同一局結果展示中", pb.TablePhase_TABLE_PHASE_RESULT, func(*rig) {}, func(r *rig) { r.step(ResultHold) }},
+		{"下一局收注中", pb.TablePhase_TABLE_PHASE_OPEN, func(r *rig) { r.step(ResultHold) }, nil},
 		{"下一局發牌中", pb.TablePhase_TABLE_PHASE_DEALING, func(r *rig) {
 			r.step(ResultHold)
 			r.mustBet(bob, pb.Area_AREA_BANKER, 60)
 			r.step(BetWindow)
-		}},
+		}, nil},
 		{"下一局結果展示中", pb.TablePhase_TABLE_PHASE_RESULT, func(r *rig) {
 			r.step(ResultHold)
 			r.mustBet(bob, pb.Area_AREA_BANKER, 60)
 			r.toResult()
-		}},
+		}, nil},
 		{"停桌中", pb.TablePhase_TABLE_PHASE_PAUSED, func(r *rig) {
 			r.leave(bob)
 			r.step(ResultHold)
-		}},
+		}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -490,8 +494,11 @@ func TestMissedResultInEveryPhase(t *testing.T) {
 				t.Fatalf("離線時結算的那局（%s），回來的快照沒有附上：%v", missed, got)
 			}
 			r.leave(alice)
+			if tc.again != nil {
+				tc.again(r)
+			}
 			if s = r.join(alice); s.GetLastResult() != nil {
-				t.Fatalf("看過的結果又附了一次：%v", s.GetLastResult())
+				t.Fatalf("看過的結果又附了一次（牌桌在 %v）：%v", r.c.phase, s.GetLastResult())
 			}
 		})
 	}

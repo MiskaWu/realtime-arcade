@@ -466,11 +466,15 @@ func (c *core) snapshot(ctx context.Context, now time.Time, p ledger.PlayerID) *
 
 // unseenResult 是快照的 last_result：這位玩家有注、還沒看過的最近一局結果（protocol.md §5.2）。快照附哪一局只在這裡決定，
 // 原本兩處各寫一次，結果展示中重連時本局的空結果蓋掉了離線那局（lessons L-803）。
-// 結果展示中、本局自己有注時附本局；否則附離線時結算、還沒附過的那局，附了才刪。兩者不會同時有：本局押得進去，
-// 表示他開局後在線上，那時的快照已經附過離線那局。
+// 結果展示中、本局自己有注時附本局；否則附離線時結算、還沒附過的那局。離線那局不論從哪一支附出去都算附過、要刪：
+// 本局結算時他離線、又在同一局的結果展示中回來，附的本局就是離線那局，不刪的話之後每次重連都會再附一次（lessons L-803）。
+// 離線那局比本局舊、本局又有注的情況不會發生：本局押得進去，表示他開局後在線上，那時的快照已經附過離線那局。
 func (c *core) unseenResult(ctx context.Context, p ledger.PlayerID) *pb.MyResult {
 	if c.phase == pb.TablePhase_TABLE_PHASE_RESULT {
 		if r := c.myResult(ctx, p); r != nil {
+			if m, ok := c.missed[p]; ok && m.seq == c.seq {
+				delete(c.missed, p)
+			}
 			return r
 		}
 	}

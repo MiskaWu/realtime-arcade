@@ -264,7 +264,8 @@ func (t *Table) Drained() <-chan struct{} { return t.drained }
 // Done 在 Run 結束後關閉。
 func (t *Table) Done() <-chan struct{} { return t.done }
 
-// Idle 在呼叫當下還在處理的連線全部結束（送完佇列並關線）時關閉；當下沒有就已經是關閉的。
+// Idle 在處理中的連線數回到 0（每條都送完佇列並關線）時關閉；呼叫當下就是 0 則已經是關閉的。
+// 數的是全部連線，不是呼叫當下那幾條：排空期間一直有新連線進來、數字一直沒回到 0 時，呼叫端會等到自己的期限。
 // 排空關機在 Done 之後等它：牌桌停了，各連線還在送最後一局的結果，程序在那之前結束，結果就送不到（protocol.md §3 第 8 步）。
 func (t *Table) Idle() <-chan struct{} { return t.serving.idle() }
 
