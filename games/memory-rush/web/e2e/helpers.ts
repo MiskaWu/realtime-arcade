@@ -240,3 +240,36 @@ export async function attachStates(pages: readonly Page[]): Promise<void> {
     });
   }
 }
+
+/** 會讓扳機放開的事件，用 markShotsAt 記下它發生那一刻的發數。 */
+export type ReleaseEvent = 'pointercancel' | 'portrait';
+
+/**
+ * 在頁面裡掛一次性的監聽：event 發生的那一刻記下目前開了幾發（client_seq 的最大值），用 shotsAtMark 讀回。
+ * 監聽和頁面自己的處理落在同一次事件分派裡，中間不跑任何一幀，扳機來不及多開，所以記下的就是事件當下的發數。
+ * 轉直向的媒體查詢照抄 main.ts；兩邊不一樣時監聽不會觸發，shotsAtMark 直接失敗，不會默默通過。
+ */
+export async function markShotsAt(page: Page, event: ReleaseEvent): Promise<void> {
+  await page.evaluate((e) => {
+    const root = document.documentElement;
+    delete root.dataset['e2eShotsAt'];
+    const mark = (): void => {
+      const seqs = window.__MR_TEST__?.predictions().map((p) => p.clientSeq) ?? [];
+      root.dataset['e2eShotsAt'] = String(Math.max(0, ...seqs));
+    };
+    if (e === 'pointercancel') {
+      window.addEventListener('pointercancel', mark, { capture: true, once: true });
+      return;
+    }
+    const mq = window.matchMedia('(orientation: portrait) and (max-width: 900px)');
+    mq.addEventListener('change', mark, { once: true });
+    Reflect.set(window, '__e2eMarkQuery', mq); // 留住參照：沒人參照的 MediaQueryList 可能被回收，監聽就不會觸發
+  }, event);
+}
+
+/** markShotsAt 記下的發數；事件沒有發生時失敗。 */
+export async function shotsAtMark(page: Page): Promise<number> {
+  const v = await page.evaluate(() => document.documentElement.dataset['e2eShotsAt']);
+  if (v === undefined) throw new Error('記號的事件沒有發生（轉直向的媒體查詢和 main.ts 不一樣？）');
+  return Number(v);
+}

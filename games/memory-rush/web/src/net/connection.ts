@@ -70,6 +70,8 @@ export class Connection {
   private ws: SocketLike | null = null;
   private status: ConnStatus = 'connecting';
   private reconnects = 0;
+  /** 成功接回的次數：重連後的新連線收到第一份快照才算（第一次連上不算）。 */
+  private resumes = 0;
   private backoffIndex = 0;
   private pingTimer = 0;
   private burstLeft = 0;
@@ -84,8 +86,14 @@ export class Connection {
 
   constructor(private readonly o: ConnectionOptions) {}
 
+  /** 排過幾次重連（含沒接上就又斷的那幾次）；同一局的額度看這個。 */
   get reconnectCount(): number {
     return this.reconnects;
+  }
+
+  /** 成功接回的次數（測試鉤子用）：一次斷線重試幾次都只算一次。 */
+  get resumeCount(): number {
+    return this.resumes;
   }
 
   get state(): ConnStatus {
@@ -183,7 +191,10 @@ export class Connection {
     if (msg === null) return;
     if (msg.type === 'frame') this.lastFrameAt = now;
     if (msg.type === 'welcome') this.backoffIndex = 0;
-    if (msg.type === 'snapshot') this.synced = true;
+    if (msg.type === 'snapshot') {
+      if (!this.synced && this.reconnects > 0) this.resumes++;
+      this.synced = true;
+    }
     if (msg.type === 'error') this.lastErrorCode = msg.error.code;
     this.o.onMessage(msg, now);
   }

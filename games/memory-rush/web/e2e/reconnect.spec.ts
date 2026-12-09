@@ -87,6 +87,7 @@ async function offline3s(
   await expect
     .poll(() => page.evaluate(() => window.__MR_TEST__?.reconnectCount() ?? 0), {
       message: '離線期間看門狗沒有觸發重連',
+      timeout: 2_000, // 已經離線 3 秒、看門狗 1 秒就該觸發：不用等到預設的上限
     })
     .toBeGreaterThan(0);
   await context.setOffline(false);

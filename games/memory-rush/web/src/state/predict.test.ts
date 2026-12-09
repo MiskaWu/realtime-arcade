@@ -2,13 +2,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { Phase, RejectReason } from '../shared/rules';
-import {
-  ACK_TIMEOUT_MS,
-  CONVERGE_MS,
-  FIRE_SPACING_MS,
-  Predictor,
-  SUSPICIOUS_TIMEOUTS,
-} from './predict';
+import { FIRE_SPACING_MS } from './fire-spacing';
+import { ACK_TIMEOUT_MS, CONVERGE_MS, Predictor, SUSPICIOUS_TIMEOUTS } from './predict';
 
 const SEAT = 0;
 const ANGLE = 3072;

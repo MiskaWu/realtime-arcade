@@ -3,7 +3,8 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FIRE_COOLDOWN, Phase, RejectReason, TICK_MS } from '../shared/rules';
-import { FIRE_SPACING_MS, Predictor } from './predict';
+import { FIRE_SPACING_MS } from './fire-spacing';
+import { Predictor } from './predict';
 import { Trigger, TriggerSource } from './trigger';
 
 const FRAME_MS = 1000 / 60;

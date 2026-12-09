@@ -34,7 +34,10 @@ export interface MrTestHook {
     pressedAt: number;
   }[];
   fireUnchecked(angle: number, bet: number): number;
+  /** 排過幾次重連（含沒接上的那幾次）。 */
   reconnectCount(): number;
+  /** 成功接回幾次：重連後收到第一份快照才算，一次斷線重試幾次都只算一次。 */
+  resumeCount(): number;
   /** 整局每個快照點的帳與斷線區間（lessons L-902）；一局結束後讀一次，用 auditCheckpoints 對帳。 */
   checkpoints(): CheckpointView;
   /** 扳機靜下來了：沒有按著，也沒有記住要補開的那一發。 */
@@ -80,6 +83,7 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
     predictions: () => json(game.predictor.history),
     fireUnchecked: (angle, bet) => game.requestFire(angle, bet, true),
     reconnectCount: () => game.connection()?.reconnectCount ?? 0,
+    resumeCount: () => game.connection()?.resumeCount ?? 0,
     checkpoints: () => json(game.checkpoints.view()),
     triggerIdle: () => game.triggerIdle,
     dropConnection: () => {

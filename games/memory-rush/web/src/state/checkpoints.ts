@@ -12,7 +12,10 @@ export interface Checkpoint {
   readonly server: string;
 }
 
-/** 一段斷線：from 是斷線時鏡像的 tick，to 是補上的那份快照的 tick；兩者之間的快照點沒有收到。 */
+/**
+ * 一段斷線：from 是斷線時鏡像的 tick，to 是補上的那份快照的 tick。from（含）到 to（不含）之間沒有收到的快照點都算有交代：
+ * 伺服器先送第 t tick 的 Frame、再送快照，斷線落在兩者之間時鏡像已在 t，那一份快照卻沒到。收到了的照樣比。
+ */
 export interface Gap {
   readonly from: number;
   readonly to: number;
@@ -75,7 +78,7 @@ export function auditCheckpoints(
   for (let t = every; t <= lastTick; t += every) {
     const p = at.get(t);
     if (p === undefined) {
-      if (v.gaps.some((g) => g.from < t && t < g.to)) out.excused.push(t);
+      if (v.gaps.some((g) => g.from <= t && t < g.to)) out.excused.push(t);
       else out.missing.push(t);
     } else if (p.local === null) {
       out.excused.push(t);

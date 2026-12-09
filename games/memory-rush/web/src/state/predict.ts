@@ -1,17 +1,13 @@
 // netcode §6：只預測自己的子彈。按下開火就出膛（時間扭曲收斂），ack 後綁定 bullet_id，被拒或逾時就回滾。
 // 純邏輯：時間由呼叫端傳入；不預測命中、擊殺、派彩、庫存與行情。
 import { BETS, RejectReason, TICK_MS, isPlayingPhase } from '../shared/rules';
+import { FIRE_SPACING_MS } from './fire-spacing';
 import { angleValid } from './geom';
 
 /** 預測收斂時間 Tc（netcode §13）。 */
 export const CONVERGE_MS = 400;
 /** ack 逾時（netcode §13）。 */
 export const ACK_TIMEOUT_MS = 1000;
-/**
- * 本地開火間隔下限。伺服器以 tick 計冷卻（4 tick = 200 ms）；本地多留 25 ms 吸收網路抖動，
- * 避免兩發在伺服器端落在相距不到 4 tick 的 tick 而被拒。
- */
-export const FIRE_SPACING_MS = 225;
 /** 綁定時視覺年齡與權威年齡的差距，至少花這麼久平滑接上。 */
 const BIND_BLEND_MS = 150;
 /** 連續幾次 ack 逾時就主動重連。 */

@@ -6,14 +6,33 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { FIRE_COOLDOWN, TICK_MS } from '../src/shared/rules';
+import { FIRE_SPACING_MS } from '../src/state/fire-spacing';
 import { Phase, joinGame, quietFor, sample, triggerIdle, waitPhase } from './helpers';
 import type { PredictionView } from './helpers';
 
 /**
- * 伺服器冷卻（200 ms）。本地冷卻（predict.ts 的 FIRE_SPACING_MS）比它多 25 ms 的抖動餘裕；
- * predict.ts 會連帶載入 JSON 資料、Playwright 載不動，所以這裡用伺服器冷卻當兩發間隔的下限。
+ * 伺服器冷卻（200 ms），兩發間隔的下限：要驗的是伺服器一定收（本地間隔 FIRE_SPACING_MS 比它多 25 ms 的抖動餘裕）。
  */
 const COOLDOWN_MS = FIRE_COOLDOWN * TICK_MS;
+
+/**
+ * 按住連射不能打太慢：相鄰兩發間隔的中位數不超過本地間隔加這麼多。頁面每幀才試一次（一幀約 17 ms），
+ * 留約 6 幀給 CI 機器忙時拉長的幀。只看中位數：偶爾一幀卡住不算，整段都慢才算。
+ */
+const SLOW_SLACK_MS = 100;
+
+/** 按住連射的間隔中位數在上限內（每段至少 4 發，所以至少 3 個間隔）。 */
+function expectNotSlow(shots: PredictionView[]): void {
+  const gaps = shots
+    .slice(1)
+    .map((p, i) => p.pressedAt - (shots[i]?.pressedAt ?? 0))
+    .sort((a, b) => a - b);
+  const median = gaps[Math.floor(gaps.length / 2)] ?? 0;
+  expect(
+    median,
+    `按住連射的間隔中位數 ${String(median)} ms（${gaps.join(', ')}）`,
+  ).toBeLessThanOrEqual(FIRE_SPACING_MS + SLOW_SLACK_MS);
+}
 
 /** 目前送出過的最大 client_seq。 */
 async function maxSeq(page: Page): Promise<number> {
@@ -97,6 +116,7 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
       await page.mouse.up();
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
+    expectNotSlow(shots);
   });
 
   await test.step('按住空白鍵：一直連射到第 4 發才放開，放開就停', async () => {
@@ -106,6 +126,7 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
       await page.keyboard.up(' ');
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
+    expectNotSlow(shots);
   });
 
   await test.step('冷卻中連點三下：第一下立刻開、後兩下合成補開的一發', async () => {

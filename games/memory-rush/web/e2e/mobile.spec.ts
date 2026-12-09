@@ -1,6 +1,15 @@
 // L4：行動版（frontend §10）——橫向可玩、觸控按下即開火、按鈕 ≥ 44 px、直向顯示轉向提示。
 import { type Page, expect, test } from '@playwright/test';
-import { Phase, atLeast, joinGame, quietFor, triggerIdle, waitPhase } from './helpers';
+import {
+  Phase,
+  atLeast,
+  joinGame,
+  markShotsAt,
+  quietFor,
+  shotsAtMark,
+  triggerIdle,
+  waitPhase,
+} from './helpers';
 
 test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
   await joinGame(page, 'e2e-mobile');
@@ -69,6 +78,7 @@ test('觸控被系統取消：停火，之後點一下照樣只開一發', async
   // 按著到頁面連開兩發再取消：看頁面開了幾發，不用固定秒數猜（lessons L-902）
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [field] });
   await expect.poll(() => shots(page), { message: '按著沒有連射' }).toBeGreaterThanOrEqual(2);
+  await markShotsAt(page, 'pointercancel');
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   const held = await quietFor(
     page,
@@ -77,6 +87,8 @@ test('觸控被系統取消：停火，之後點一下照樣只開一發', async
     1_000,
     '取消之後沒有手指還在開火',
   );
+  // 觸控取消照一般放開處理（fire-input.ts 的 pointerUp）：冷卻中記住的那一發照樣補開，所以最多多 1 發
+  expect(held, '取消之後多開了不只一發').toBeLessThanOrEqual((await shotsAtMark(page)) + 1);
 
   await page.touchscreen.tap(field.x, field.y);
   await expect.poll(() => shots(page)).toBe(held + 1);
@@ -96,9 +108,16 @@ test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({
   const touch = async (type: 'touchStart' | 'touchEnd', touchPoints: Point[]): Promise<void> => {
     await cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   };
-  /** 手指還按著，但不該再開火：扳機自己回報靜下來，之後 1 秒不再開。 */
-  const expectStopped = async (why: string): Promise<void> => {
-    await quietFor(page, triggerIdle, () => shots(page), 1_000, why);
+  /**
+   * 手指還按著，但不該再開火：扳機自己回報靜下來，之後 1 秒不再開。
+   * 失焦與轉直向是「全部放開」（連冷卻中記住的那一發也丟掉），靜下來時的發數不能比事件當下多。
+   */
+  const expectStopped = async (why: string, atEvent: number): Promise<void> => {
+    const settled = await quietFor(page, triggerIdle, () => shots(page), 1_000, why);
+    expect(
+      settled,
+      `${why}：事件當下 ${String(atEvent)} 發，靜下來時 ${String(settled)} 發`,
+    ).toBeLessThanOrEqual(atEvent);
   };
 
   await test.step('第二指點場地：不改瞄準，放開它照樣連射', async () => {
@@ -113,17 +132,23 @@ test('按住連射：第二指不搶，失焦與轉成直向都停火', async ({
     await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
   });
   await test.step('失焦', async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
-    await expectStopped('失焦之後還在開火');
+    // 發數與失焦在同一個 JS 工作裡讀與送，中間不跑任何一幀
+    const atBlur = await page.evaluate(() => {
+      const n = Math.max(0, ...(window.__MR_TEST__?.predictions().map((p) => p.clientSeq) ?? []));
+      window.dispatchEvent(new Event('blur'));
+      return n;
+    });
+    await expectStopped('失焦之後還在開火', atBlur);
     await touch('touchEnd', [field]);
   });
   await test.step('轉成直向', async () => {
     await touch('touchStart', [field]);
     const n = await shots(page);
     await expect.poll(() => shots(page)).toBeGreaterThanOrEqual(n + 2);
+    await markShotsAt(page, 'portrait');
     await page.setViewportSize({ width: vp.height, height: vp.width });
     await expect(page.locator('.rotate-hint')).toBeVisible();
-    await expectStopped('「請轉橫向」蓋住畫面還在開火');
+    await expectStopped('「請轉橫向」蓋住畫面還在開火', await shotsAtMark(page));
     await touch('touchEnd', [field]);
   });
   await test.step('轉回橫向：點一下照樣開火', async () => {

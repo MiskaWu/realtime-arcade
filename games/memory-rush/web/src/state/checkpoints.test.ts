@@ -53,6 +53,31 @@ describe('CheckpointLog 與 auditCheckpoints', () => {
     expect(a.compared).toBe(5);
   });
 
+  it('斷線剛好落在第 t tick 的 Frame 之後、快照之前：t 算有交代', () => {
+    // 伺服器先送第 t tick 的 Frame、再送快照；Frame 套用後鏡像已在 t，斷線時記下 from = t，這一份快照沒有收到。
+    const log = new CheckpointLog();
+    play(log, EVERY, 60);
+    log.drop(80);
+    log.snapshot(117, null, 'h117');
+    play(log, 120, 140);
+    const a = auditCheckpoints(log.view(), 140, EVERY);
+    expect(a.missing).toEqual([]);
+    expect(a.excused).toEqual([80, 100]);
+    expect(a.compared).toBe(5);
+  });
+
+  it('第 t tick 的快照收到之後才斷線：t 照樣比過，不算進斷線區間', () => {
+    const log = new CheckpointLog();
+    play(log, EVERY, 80);
+    log.drop(80);
+    log.snapshot(117, null, 'h117');
+    play(log, 120, 140);
+    const a = auditCheckpoints(log.view(), 140, EVERY);
+    expect(a.missing).toEqual([]);
+    expect(a.excused).toEqual([100]);
+    expect(a.compared).toBe(6);
+  });
+
   it('沒有斷線卻少了點：列為漏掉', () => {
     const log = new CheckpointLog();
     play(log, EVERY, 60);

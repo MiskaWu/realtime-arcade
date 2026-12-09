@@ -26,6 +26,11 @@ import {
  */
 const VIEWPORT = { width: 640, height: 360 };
 
+/**
+ * 一頁比過的快照點少於這個比例時，在報告標警告（不算失敗）：點都落在斷線區間裡時對帳照樣通過，卻幾乎沒有比到東西。
+ */
+const MIN_COMPARED = 0.1;
+
 test('四人同房：雜湊一致、去同步為 0、驗牌通過', async ({ browser }) => {
   test.setTimeout(170_000);
   const contexts = await Promise.all(
@@ -96,7 +101,11 @@ async function play(pages: Page[]): Promise<void> {
       p.evaluate(() => {
         const h = window.__MR_TEST__;
         if (h === undefined) throw new Error('沒有測試鉤子');
-        return { view: h.checkpoints(), reconnects: h.reconnectCount() };
+        return {
+          view: h.checkpoints(),
+          reconnects: h.reconnectCount(),
+          resumes: h.resumeCount(),
+        };
       }),
     ),
   );
@@ -124,17 +133,27 @@ async function play(pages: Page[]): Promise<void> {
 
 /**
  * 逐頁對帳：整局 ROUND_TICKS / SNAPSHOT_INTERVAL 個快照點，每一點比過且一致，或落在那一頁的斷線區間裡；
- * 斷線區間數等於重連次數；四頁收到的同一 tick 伺服器雜湊相同（tick 0 除外，見 serverConflicts）。有重連就記在報告的註記裡，不算失敗。
+ * 斷線區間數等於成功接回的次數（一次斷線可能重試好幾次才接上，所以不比排過幾次重連）；四頁收到的同一 tick 伺服器雜湊相同
+ * （tick 0 除外，見 serverConflicts）。有重連就記在報告的註記裡，不算失敗；一頁比過的點不到 MIN_COMPARED 時另標警告。
  */
-function auditAll(room: string, books: { view: CheckpointView; reconnects: number }[]): void {
+function auditAll(
+  room: string,
+  books: { view: CheckpointView; reconnects: number; resumes: number }[],
+): void {
   const total = ROUND_TICKS / SNAPSHOT_INTERVAL;
   for (const [i, b] of books.entries()) {
     const a = auditCheckpoints(b.view, ROUND_TICKS, SNAPSHOT_INTERVAL);
-    const who = `房間 ${room} 第 ${String(i + 1)} 頁（重連 ${String(b.reconnects)} 次，斷線區間 ${JSON.stringify(b.view.gaps)}）`;
+    const who = `房間 ${room} 第 ${String(i + 1)} 頁（排過 ${String(b.reconnects)} 次重連、接回 ${String(b.resumes)} 次，斷線區間 ${JSON.stringify(b.view.gaps)}）`;
     expect(a.mismatched, `${who}：本機與伺服器的雜湊不同`).toEqual([]);
     expect(a.missing, `${who}：這些快照點沒收到，也不在斷線區間裡`).toEqual([]);
-    expect(b.view.gaps, `${who}：斷線區間數要等於重連次數`).toHaveLength(b.reconnects);
+    expect(b.view.gaps, `${who}：斷線區間數要等於成功接回的次數`).toHaveLength(b.resumes);
     expect(a.compared + a.excused.length, `${who}：快照點總數`).toBe(total);
+    if (a.compared < total * MIN_COMPARED) {
+      test.info().annotations.push({
+        type: '警告',
+        description: `${who}：只比到 ${String(a.compared)}/${String(total)} 個快照點，這一頁幾乎沒有對到帳`,
+      });
+    }
     if (a.excused.length > 0) {
       test.info().annotations.push({
         type: '重連',
