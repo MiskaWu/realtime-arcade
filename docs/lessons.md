@@ -571,8 +571,8 @@ flowchart LR
 - 症狀：老虎機的演練 bot 收尾時先讀局紀錄、再換種子。伺服器在局紀錄替還在用的種子期帶了正確的伺服器種子（揭露前外洩，拿到的人算得出這一期之後的每一局），之後換種子時又揭露錯的種子：e81baa4 的報告是 0 列對不上、通過。同一情境在 e0bb8f9 是 3 列對不上（審查者量的）。
 - 根因：第二輪為了「收尾換種子的回覆遺失時，舊一期的種子只剩局紀錄拿得到」，讓局紀錄帶的種子也拿來驗算。說明寫的是「已結束的種子期」，程式卻收下每一筆種子，沒查那一期是不是還在用（`game.proto` HistoryEntry：還在用是空字串）。用它驗過的局標成已驗，換種子時揭露的種子就被跳過，不再驗。這一類錯是：新增一個「從對方拿驗算依據」的來源時，只寫了正常情況怎麼用，沒把規格對這份資料的前提（什麼時候才能出現）寫成檢查；而且「已驗過就跳過」讓先到的資料蓋掉後到的。
 - 為什麼沒有更早被抓到：測試只有「誠實的伺服器帶對的種子會驗過」與「帶錯的種子會紅」，沒有「帶了規格上還不該出現的種子」。帶錯的種子本來就會因重算不符而紅，只看紅不紅分不出外洩有沒有被抓到。第二輪的改壞法只改既有的判斷，沒有針對新加的資料來源設計反例。
-- 修正：#91 第五顆 commit。帳本記下伺服器最近一次說還在用的種子期（Welcome、SeedActivated）；局紀錄在那一期帶了種子，記一列「揭露前外洩」，種子不拿來驗算，那一期的局等換種子時揭露的種子再驗。驗算記下每一期用過的種子，同一期前後揭露了不同的種子記一列，不因為局已經驗過就跳過。收尾換種子的回覆遺失、重連後從局紀錄拿到舊一期種子的驗算照舊。
-- 強制手段：`games/slots/internal/gameday/book_test.go` 的 `TestBookHistoryActiveSeedLeak`（確切一列、例子是「揭露前外洩」、那幾局沒標成已驗、之後揭露錯的種子是 4 列）、`TestBookRevealConflict`（同一期兩個種子記一列）、`TestBookHistoryRevealsEndedEpochs`（合法路徑沒驗到為 0）；`gameday_integration_test.go` 的「紀錄頁替還在用的種子期帶了正確的種子」（只有一列、唯一的例子是外洩）與資安第三輪的情境（要有重算不符、不通過），以及 `TestGamedayLostFinalSwapReply`（回覆遺失仍通過）。前五條在 e81baa4 上都失敗過。
+- 修正：#91 第六顆 commit（16623f9）。帳本記下伺服器最近一次說還在用的種子期（Welcome、SeedActivated）；局紀錄在那一期帶了種子，記一列「揭露前外洩」，種子不拿來驗算，那一期的局等換種子時揭露的種子再驗。驗算記下每一期用過的種子，同一期前後揭露了不同的種子記一列，不因為局已經驗過就跳過。收尾換種子的回覆遺失、重連後從局紀錄拿到舊一期種子的驗算照舊。
+- 強制手段：`games/slots/internal/gameday/book_test.go` 的 `TestBookHistoryActiveSeedLeak`（確切一列、例子是「揭露前外洩」、那幾局沒標成已驗、之後揭露錯的種子是 4 列）、`TestBookRevealConflict`（同一期兩個種子記一列）、`TestBookHistoryRevealsEndedEpochs`（合法路徑沒驗到為 0）；`gameday_integration_test.go` 的「紀錄頁替還在用的種子期帶了正確的種子」（只有一列、唯一的例子是外洩）與資安第三輪的情境（要有重算不符、不通過），以及 `TestGamedayLostFinalSwapReply`（回覆遺失仍通過）。`TestBookHistoryActiveSeedLeak`、`TestBookRevealConflict` 與兩條整合案例在 e81baa4 上失敗過（把這些測試放到 e81baa4 的帳本旁實跑：4 條紅）；`TestBookHistoryRevealsEndedEpochs` 與 `TestGamedayLostFinalSwapReply` 是合法路徑的護欄，舊程式本來就過。
 - 狀態：部分強制。缺口：只擋這一個資料來源；之後再加「從伺服器拿驗算依據」的來源（例如其他遊戲的揭露欄位），要自己記得替「規格上不該出現的資料出現了」寫一條反例，斷言對到確切的列與例子，沒有檢查會提醒。
 - 相關：L-1100；`proto/slots/v1/game.proto` HistoryEntry；`games/slots/docs/spec/game-rules.md` §2.3、§9；D-2026-12-09-Z-10（`docs/decisions/2026-12-09-Z-10.md`）
 
