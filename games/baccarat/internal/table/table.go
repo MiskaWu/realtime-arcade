@@ -44,6 +44,8 @@ type Table struct {
 	cfg     Config
 	core    *core
 	conns   map[ledger.PlayerID]*conn // 只有 Run 的 goroutine 碰
+	slow    []ledger.PlayerID         // 這個事件裡因為送出佇列滿被踢掉、還沒離開牌桌的玩家；只有 Run 的 goroutine 碰
+	rates   *rateBook                 // 每位玩家的送出額度，各連線的讀取 goroutine 共用
 	inputs  chan inbound
 	ctrl    chan any
 	done    chan struct{}
@@ -68,7 +70,7 @@ type (
 // New 建立牌桌（還沒開始跑）。
 func New(cfg Config) *Table {
 	t := &Table{
-		cfg: cfg, conns: map[ledger.PlayerID]*conn{}, inputs: make(chan inbound, inputQueue), ctrl: make(chan any),
+		cfg: cfg, conns: map[ledger.PlayerID]*conn{}, rates: newRateBook(), inputs: make(chan inbound, inputQueue), ctrl: make(chan any),
 		done: make(chan struct{}), drained: make(chan struct{}),
 	}
 	t.core = newCore(coreConfig{
@@ -112,6 +114,7 @@ func (t *Table) Run(ctx context.Context) (err error) {
 		case <-timer.C:
 			t.core.advance(ctx, t.cfg.Clock.Now())
 		}
+		t.leaveSlow(ctx)
 		if !drained && t.core.drained() {
 			drained = true
 			close(t.drained)
@@ -125,35 +128,51 @@ func (t *Table) control(ctx context.Context, m any) {
 		req.reply <- t.join(ctx, req.c)
 	case leaveReq:
 		if t.conns[req.c.player] == req.c { // 已被新連線取代的不算離開
-			t.drop(req.c.player)
+			t.drop(ctx, req.c.player)
 		}
 	case drainReq:
 		t.core.drain(ctx, t.cfg.Clock.Now())
 	}
 }
 
+// join 讓連線的玩家入座（第一次見到的玩家由帳本發積分；第一版的帳本在記憶體裡，伺服器重啟後舊 token 的玩家也會重新拿到一份）。
+// 同一位玩家已有連線時換成新的，舊的以 4009 關線。
 func (t *Table) join(ctx context.Context, c *conn) error {
 	old := t.conns[c.player]
 	if old == nil && len(t.conns) >= Seats {
 		return ErrFull
 	}
-	// 第一次見到的玩家發積分；第一版的帳本在記憶體裡，伺服器重啟後舊 token 的玩家也會重新拿到一份。
-	if err := t.cfg.Ledger.Grant(ctx, c.player); err != nil {
-		return fmt.Errorf("grant: %w", err)
+	t.conns[c.player] = c // 快照送到新連線
+	if err := t.core.join(ctx, t.cfg.Clock.Now(), c.player, c.name); err != nil {
+		if old != nil {
+			t.conns[c.player] = old
+		} else {
+			delete(t.conns, c.player)
+		}
+		return fmt.Errorf("join: %w", err)
 	}
 	if old != nil {
 		t.kick(old, pb.ErrorCode_ERROR_CODE_REPLACED, 4009)
 	}
-	t.conns[c.player] = c
 	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
-	t.core.join(ctx, t.cfg.Clock.Now(), c.player, c.name)
 	return nil
 }
 
-func (t *Table) drop(p ledger.PlayerID) {
+func (t *Table) drop(ctx context.Context, p ledger.PlayerID) {
 	delete(t.conns, p)
 	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
-	t.core.leave(p)
+	t.core.leave(ctx, p)
+}
+
+// leaveSlow 讓送出佇列滿、被踢掉的玩家離開牌桌。踢人發生在 core 送訊息的途中，不能在那裡改 core 的狀態，
+// 所以留到這個事件處理完再做；這期間又連上的不算離開。
+func (t *Table) leaveSlow(ctx context.Context) {
+	for _, p := range t.slow {
+		if t.conns[p] == nil {
+			t.core.leave(ctx, p)
+		}
+	}
+	t.slow = t.slow[:0]
 }
 
 func (t *Table) kick(c *conn, code pb.ErrorCode, status int) {
@@ -184,11 +203,15 @@ func (t *Table) broadcast(m *pb.ServerMessage) {
 	}
 }
 
-// offer 排入送出佇列；滿了就踢掉這條慢連線，它的注照常結算（table.md §8）。
+// offer 排入送出佇列；滿了就踢掉這條慢連線，它的注照常結算（table.md §8）。玩家在這個事件處理完時離開牌桌（leaveSlow）。
 func (t *Table) offer(c *conn, b []byte) {
 	if !c.offer(b) {
 		t.kick(c, pb.ErrorCode_ERROR_CODE_SLOW_CONSUMER, 4008)
-		t.drop(c.player)
+		if t.conns[c.player] == c {
+			delete(t.conns, c.player)
+			t.cfg.Metrics.Players.Set(float64(len(t.conns)))
+			t.slow = append(t.slow, c.player)
+		}
 	}
 }
 

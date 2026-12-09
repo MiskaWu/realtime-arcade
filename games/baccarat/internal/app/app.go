@@ -61,8 +61,10 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	signer := token.New(cfg.JWTSecret)
+	led := ledger.NewMemory()
+	registerLedger(reg, led)
 	a.table = table.New(table.Config{
-		ID: tableID(), Ledger: ledger.NewMemory(), NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
+		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
 		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins,
 	})
 	a.api = api.New(api.Config{
@@ -72,6 +74,23 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: adminHandler(reg), ReadHeaderTimeout: 5 * time.Second}
 	return a, nil
+}
+
+// registerLedger 把記憶體帳本碰到上界的次數接成指標，營運看得到帳本是不是常常滿（game-rules §6「記憶體替身只留最近的帳」）。
+func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
+	counter := func(name, help string, get func(ledger.Stats) int64) prometheus.Collector {
+		return prometheus.NewCounterFunc(prometheus.CounterOpts{Name: name, Help: help}, func() float64 { return float64(get(led.Stats())) })
+	}
+	reg.MustRegister(
+		counter("baccarat_ledger_evicted_players_total", "記憶體帳本到了玩家數上界時移除的玩家數",
+			func(s ledger.Stats) int64 { return s.EvictedPlayers }),
+		counter("baccarat_ledger_early_forgotten_rounds_total", "注的紀錄滿了、在保留的局數內提早忘掉的局數",
+			func(s ledger.Stats) int64 { return s.EarlyForgottenRounds }),
+		counter("baccarat_ledger_full_bets_total", "注的紀錄滿了而拒絕的扣款數（玩家收到 BUSY）",
+			func(s ledger.Stats) int64 { return s.FullBets }),
+		counter("baccarat_ledger_full_players_total", "沒有可以移除的玩家而拒絕的新帳戶數（玩家進桌收到坐不下）",
+			func(s ledger.Stats) int64 { return s.FullPlayers }),
+	)
 }
 
 func adminHandler(reg *prometheus.Registry) http.Handler {

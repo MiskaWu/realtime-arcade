@@ -32,6 +32,7 @@ func Run(t *testing.T, open func(t *testing.T) Target) {
 		run  func(e *env)
 	}{
 		{"發積分只發一次", grantOnce},
+		{"入座發積分也只發一次，離座不動餘額", seatOnce},
 		{"保證1 被拒的交易沒有任何效果", atomic},
 		{"保證2 同一個鍵只生效一次", idempotent},
 		{"保證3 餘額不足整筆拒絕", insufficient},
@@ -89,7 +90,8 @@ func (e *env) state(players []ledger.PlayerID, rounds []ledger.RoundID) string {
 	e.Helper()
 	ctx := e.Context()
 	var s strings.Builder
-	fmt.Fprintf(&s, "H=%d G=%d", must[int64](e)(e.House(ctx)), must[int64](e)(e.Granted(ctx)))
+	fmt.Fprintf(&s, "H=%d G=%d R=%d 忘掉的局=%v", must[int64](e)(e.House(ctx)), must[int64](e)(e.Granted(ctx)), must[int64](e)(e.Retired(ctx)),
+		must[ledger.Totals](e)(e.Forgotten(ctx)))
 	for _, p := range players {
 		fmt.Fprintf(&s, " W[%s]=%d", p, e.balance(p))
 	}
@@ -106,6 +108,7 @@ func (e *env) invariants(players []ledger.PlayerID, rounds []ledger.RoundID) {
 	ctx := e.Context()
 	granted := must[int64](e)(e.Granted(ctx))
 	house := must[int64](e)(e.House(ctx))
+	retired := must[int64](e)(e.Retired(ctx))
 	var wallets, escrows, wantHouse, wantWallets int64
 	for _, p := range players {
 		w := e.balance(p)
@@ -129,20 +132,36 @@ func (e *env) invariants(players []ledger.PlayerID, rounds []ledger.RoundID) {
 			}
 		}
 		k := must[ledger.Totals](e)(e.RoundTotals(ctx, r))
-		bet, lose, push, pay, refund := k[sim.KindBet], k[sim.KindLose], k[sim.KindPush], k[sim.KindPayout], k[sim.KindRefund]
-		closed := lose.Count + push.Count + pay.Count + refund.Count
-		if bet.Count != int64(len(all)) || bet.Stake != staked || closed != int64(len(all)-len(open)) || escrow != inEscrow {
+		if bet := k[sim.KindBet]; bet.Count != int64(len(all)) || bet.Stake != staked || closedCount(k) != int64(len(all)-len(open)) || escrow != inEscrow {
 			e.Fatalf("局 %s 對不上：託管 %d、託管中的注合計 %d、已生效 %d 筆共 %d、依種類 %v", r, escrow, inEscrow, len(all), staked, k)
 		}
-		wantHouse += lose.Stake - pay.Win
-		wantWallets += push.Stake + pay.Stake + pay.Win + refund.Stake - bet.Stake
+		h, w := flows(k)
+		wantHouse, wantWallets = wantHouse+h, wantWallets+w
 	}
-	if wallets+escrows+house != granted {
-		e.Fatalf("不守恆：玩家 %d + 託管 %d + 莊家 %d ≠ 發過的 %d", wallets, escrows, house, granted)
+	// 忘掉的局（只留最近的帳時）每一注都了結了；它們的合計照樣要對得上莊家與玩家。
+	gone := must[ledger.Totals](e)(e.Forgotten(ctx))
+	if closedCount(gone) != gone[sim.KindBet].Count {
+		e.Fatalf("忘掉的局還有沒了結的注：%v", gone)
 	}
-	if house != wantHouse || wallets != granted+wantWallets {
+	h, w := flows(gone)
+	wantHouse, wantWallets = wantHouse+h, wantWallets+w
+	if wallets+escrows+house+retired != granted {
+		e.Fatalf("不守恆：玩家 %d + 託管 %d + 莊家 %d + 移出帳本 %d ≠ 發過的 %d", wallets, escrows, house, retired, granted)
+	}
+	if house != wantHouse || wallets+retired != granted+wantWallets {
 		e.Fatalf("莊家 %d、玩家合計 %d，照依種類的合計應為 %d、%d", house, wallets, wantHouse, granted+wantWallets)
 	}
+}
+
+// closedCount 是了結的筆數：輸、和局退本金、派彩、作廢退款。
+func closedCount(k ledger.Totals) int64 {
+	return k[sim.KindLose].Count + k[sim.KindPush].Count + k[sim.KindPayout].Count + k[sim.KindRefund].Count
+}
+
+// flows 是這些合計讓莊家與玩家各淨增多少（§6 的分錄表）。
+func flows(k ledger.Totals) (house, wallets int64) {
+	bet, lose, push, pay, refund := k[sim.KindBet], k[sim.KindLose], k[sim.KindPush], k[sim.KindPayout], k[sim.KindRefund]
+	return lose.Stake - pay.Win, push.Stake + pay.Stake + pay.Win + refund.Stake - bet.Stake
 }
 
 func bet(p ledger.PlayerID, id ledger.BetID, r ledger.RoundID, a rules.Area, stake int64) ledger.Bet {
@@ -193,6 +212,29 @@ func grantOnce(e *env) {
 	if got := e.balance("沒見過"); got != 0 {
 		e.Fatalf("沒見過的玩家餘額 %d", got)
 	}
+	e.invariants([]ledger.PlayerID{"a"}, []ledger.RoundID{"r"})
+}
+
+func seatOnce(e *env) {
+	ctx := e.Context()
+	for range 3 {
+		e.ok("入座", e.Seat(ctx, "a"))
+		e.grant("a")
+		if got := e.balance("a"); got != ledger.NewPlayerGrant {
+			e.Fatalf("餘額 %d，應為 %d", got, ledger.NewPlayerGrant)
+		}
+	}
+	b := bet("a", "1", "r", rules.AreaPlayer, 100)
+	e.ok("扣款", e.PlaceBet(ctx, b))
+	e.ok("離座", e.Unseat(ctx, "a"))
+	e.ok("結算", e.CloseBet(ctx, e.settle(b, rules.BankerWins)))
+	e.ok("再入座", e.Seat(ctx, "a"))
+	if got := e.balance("a"); got != ledger.NewPlayerGrant-100 {
+		e.Fatalf("離座再入座後餘額 %d，應為 %d", got, ledger.NewPlayerGrant-100)
+	}
+	e.ok("沒見過的玩家離座", e.Unseat(ctx, "沒見過"))
+	e.want("空的玩家入座", e.Seat(ctx, ""), ledger.ErrInvalid)
+	e.want("空的玩家離座", e.Unseat(ctx, ""), ledger.ErrInvalid)
 	e.invariants([]ledger.PlayerID{"a"}, []ledger.RoundID{"r"})
 }
 
