@@ -56,7 +56,19 @@ for f in games/memory-rush/internal/sim/ledger/ledger.go games/memory-rush/inter
   expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5"
 done
 m=$(plan '' games/memory-rush/internal/room/metrics.go)
-expect 0 "第一輪：room 的指標檔不加資安（只有種子揭露、下行編碼、連線限制那三個檔加）" bash -c "$fns; lacks '$m' security-reviewer"
+expect 0 "第一輪：room 的指標檔不加資安（只有種子揭露、下行編碼、連線限制與 token 欄位的檔加）" bash -c "$fns; lacks '$m' security-reviewer"
+# token 欄位與用途值放在哪個套件都派資安：檔名含 token 的通則（#88 資安審查必須修 1：room/token.go 第 1、2 輪都沒派）。
+# 搶記憶體的房間 token、百家樂與老虎機把 platform/session 接起來的轉接層與它們的測試，各一案。
+for f in games/memory-rush/internal/room/token.go games/memory-rush/internal/room/token_test.go \
+  games/baccarat/internal/app/tokens.go games/slots/internal/app/tokens_test.go; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5"
+done
+# 對照：token 只出現在目錄名、或不是 Go 檔，不靠這條通則（各自由別的規則決定）
+for f in games/demo/internal/tokenizer/lex.go games/demo/internal/bot/token.md; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 不因檔名通則加資安" bash -c "$fns; lacks '$m' security-reviewer"
+done
 # scripts/ 全部加資安（D-2026-12-08-Z-04）。ci-changes 決定必要檢查跑不跑、check-sim-tests 由 ci.yml 直接呼叫、
 # check-game-conformance 與 conformance-pending.tsv 是上架閘門（#45 第二輪資安審查必須修 1 的反例）；
 # new-game、scaffold.test、腳手架範本、golden-init 經 make test-scripts 在 CI 執行（#45 第三輪必須修 1 的反例）。
@@ -89,7 +101,7 @@ expect 0 "第二輪：動到數學路徑只派一份數學" bash -c "$fns; rows 
 m=$(planp 3 - games/demo/internal/bot/move.go games/demo/docs/design-brief.md)
 expect 0 "第三輪：其他只派一份綜合" bash -c "$fns; rows '$m' 1 && has_row '$m' general-reviewer claude-opus-5-5"
 # 第二輪起差異碰到資安路徑照派資安（#45 資安審查必須修 1 的四個反例）
-for f in .github/workflows/ci.yml games/memory-rush/internal/token/token.go go.mod scripts/review-gate.sh; do
+for f in .github/workflows/ci.yml games/memory-rush/internal/room/token.go games/baccarat/internal/app/tokens.go go.mod scripts/review-gate.sh; do
   m=$(planp 2 - "$f")
   expect 0 "第二輪：差異有 $f 加資安" bash -c "$fns; rows '$m' 2 && has_row '$m' security-reviewer claude-opus-5-5"
 done
