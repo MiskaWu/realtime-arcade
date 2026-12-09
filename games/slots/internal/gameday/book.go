@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
@@ -23,10 +25,20 @@ type roundRec struct {
 	lineBet int64
 	round   *pb.Round
 	checked bool // 已依揭露的種子驗算過
+	bad     bool // 這一列已經算進對不上的列：之後再發現問題只加例子與差額，不重複算列
+	// betOff、winOff：逐局核對時總押注、總贏分已經記過差額；依種子重算時同一筆錯不再算一次
+	betOff, winOff bool
+}
+
+// epoch 是 bot 啟用的一個種子期。
+type epoch struct {
+	client string // bot 啟用這一期時送的玩家種子
+	next   uint64 // 這一期下一局應有的序號
 }
 
 // book 是一個 bot 的總帳：開戶 5,000，每局扣總押注、加贏分。每次伺服器回報（SpinResult、Rejected 附帶的餘額、
 // Welcome）都和它對；對不上記一筆差額，之後改用伺服器的數字繼續（一筆錯不讓後面每一筆都跟著錯）。
+// 差額只算積分；局號、線注、承諾、玩家種子、序號對不上記成對不上的列，不加差額。
 type book struct {
 	bot     string
 	balance int64
@@ -34,24 +46,27 @@ type book struct {
 	opened  bool
 	rounds  map[string]*roundRec
 	order   []string          // 局號，照結算順序
-	nonces  map[string]uint64 // 承諾 → 這個種子期下一局應有的序號
+	epochs  map[string]*epoch // 承諾 → bot 啟用的種子期
+	asks    map[string]string // 送出過的 ActivateSeed：期望的承諾 → 玩家種子（game-rules §2.3 的換種子紀錄）
 	t       tally
 }
 
 // tally 是一個 bot 的對帳數字，Run 最後合併成 Result。
 type tally struct {
-	rows, mismatched, dups, missServer, missBot, unverified int
-	diff, wagered, returned                                 uint64
-	mal                                                     MaliciousStats
-	examples                                                []Mismatch
+	rows, mismatched, dups, missServer, missBot, unverified, lost int
+	diff, wagered, returned                                       uint64
+	mal                                                           MaliciousStats
+	examples                                                      []Mismatch
 }
 
 // ErrLedger 是 bot 的帳和伺服器回報的對不上（記成一筆差異，不中止）。
 var ErrLedger = errors.New("帳對不上")
 
 func newBook(bot string) *book {
-	return &book{bot: bot, rounds: map[string]*roundRec{}, nonces: map[string]uint64{}}
+	return &book{bot: bot, rounds: map[string]*roundRec{}, epochs: map[string]*epoch{}, asks: map[string]string{}}
 }
+
+func absDiff(a, b int64) uint64 { return uint64(max(a-b, b-a)) }
 
 func (b *book) example(k, what string, bot, server int64) {
 	b.t.examples = append(b.t.examples, Mismatch{Bot: b.bot, Key: k, What: what, BotV: bot, Server: server})
@@ -85,13 +100,37 @@ func (b *book) balanceCheck(where string, server int64) {
 	}
 }
 
-// activated 記下新種子期的序號起點（ActivateSeed 之後、或 Welcome 已有啟用的種子期）。
-func (b *book) activated(a *pb.ActiveSeed) {
-	if a.GetCommit() == "" {
+// asked 記下送出的 ActivateSeed：期望的承諾與玩家種子。送出前呼叫（回覆可能遺失，重連時要靠它核對）。
+func (b *book) asked(commit, clientSeed string) { b.asks[commit] = clientSeed }
+
+// seedState 核對伺服器說的已啟用種子期（SeedActivated、Welcome；game-rules §2.3 第 3 點、定理 4 前提 (d)），並記下序號起點：
+//   - bot 已經登記的種子期：玩家種子要和 bot 啟用時送的相同。
+//   - bot 要求過的承諾：玩家種子要等於送出的，相同才登記。
+//   - bot 沒要求過的承諾不能變成已啟用；a 是 nil（伺服器說沒有已啟用的種子期）而 bot 已經啟用過，也不對。
+//
+// 對不上的種子期不登記：之後在那一期開的每一局都會記對不上。
+func (b *book) seedState(where string, a *pb.ActiveSeed) {
+	c := a.GetCommit()
+	if c == "" {
+		if len(b.epochs) > 0 {
+			b.mismatch(where, "bot 啟用過種子期，伺服器卻說沒有已啟用的種子期", 0, 0)
+		}
 		return
 	}
-	if _, ok := b.nonces[a.GetCommit()]; !ok {
-		b.nonces[a.GetCommit()] = a.GetNextNonce()
+	k := where + "/" + c[:min(len(c), 12)]
+	if e, ok := b.epochs[c]; ok {
+		if a.GetClientSeed() != e.client {
+			b.mismatch(k, "已啟用種子期的玩家種子和 bot 啟用時送的不同", 0, 0)
+		}
+		return
+	}
+	switch s, ok := b.asks[c]; {
+	case !ok:
+		b.mismatch(k, "伺服器說已啟用的種子期不是 bot 要求啟用的", 0, 0)
+	case a.GetClientSeed() != s:
+		b.mismatch(k, "啟用的種子期玩家種子和 bot 送出的不同", 0, 0)
+	default:
+		b.epochs[c] = &epoch{client: s, next: a.GetNextNonce()}
 	}
 }
 
@@ -105,17 +144,16 @@ func (b *book) settle(id string, lineBet int64, commit string, r *pb.Round) bool
 		return false
 	}
 	b.t.rows++
-	rowBad := false
-	bad := func(what string, bot, server int64) {
-		if !rowBad {
-			b.t.mismatched++
-			rowBad = true
+	rec := &roundRec{id: id, lineBet: lineBet, round: r}
+	bad := func(what string, bot, server int64, credits bool) {
+		b.rowBad(rec)
+		if credits {
+			b.t.diff += absDiff(bot, server)
 		}
-		b.t.diff += uint64(max(bot-server, server-bot))
 		b.example(id, what, bot, server)
 	}
 	if r.GetRoundId() != id || r.GetLineBet() != lineBet || r.GetCommit() != commit {
-		bad("回的不是送出的這一局（局號、線注或承諾不同）", lineBet, r.GetLineBet())
+		bad("回的不是送出的這一局（局號、線注或承諾不同）", lineBet, r.GetLineBet(), false)
 	}
 	bet := lineBet * b.units
 	var won int64
@@ -123,37 +161,66 @@ func (b *book) settle(id string, lineBet int64, commit string, r *pb.Round) bool
 		won += w.GetAmount()
 	}
 	if r.GetTotalBet() != bet {
-		bad("總押注不是線注 × 線數", bet, r.GetTotalBet())
+		rec.betOff = true
+		bad("總押注不是線注 × 線數", bet, r.GetTotalBet(), true)
 	}
 	if won != r.GetTotalWin() {
-		bad("各線贏分加總和總贏分不同", won, r.GetTotalWin())
+		rec.winOff = true
+		bad("各線贏分加總和總贏分不同", won, r.GetTotalWin(), true)
 	}
 	if r.GetBalanceBefore() != b.balance {
-		bad("結算前餘額和自己記的不同", b.balance, r.GetBalanceBefore())
+		bad("結算前餘額和自己記的不同", b.balance, r.GetBalanceBefore(), true)
 	}
 	if want := r.GetBalanceBefore() - r.GetTotalBet() + r.GetTotalWin(); r.GetBalanceAfter() != want {
-		bad("結算後餘額不是前 − 押 + 贏", want, r.GetBalanceAfter())
+		bad("結算後餘額不是前 − 押 + 贏", want, r.GetBalanceAfter(), true)
 	}
-	if next, ok := b.nonces[r.GetCommit()]; !ok {
-		bad("這一局的種子期 bot 沒有啟用過", 0, 1)
-	} else if r.GetNonce() != next {
-		bad("序號沒有接著上一局（中間有 bot 不知道的局，或重複用了序號）", int64(next), int64(r.GetNonce()))
+	if e, ok := b.epochs[r.GetCommit()]; !ok {
+		bad("這一局的種子期 bot 沒有啟用過", 0, 0, false)
+	} else {
+		if r.GetClientSeed() != e.client {
+			bad("這一局的玩家種子不是 bot 啟用這一期時送的那一個", 0, 0, false)
+		}
+		if r.GetNonce() != e.next {
+			bad("序號沒有接著上一局（中間有 bot 不知道的局，或重複用了序號）", int64(e.next), int64(r.GetNonce()), false)
+		}
+		e.next = r.GetNonce() + 1
 	}
-	b.nonces[r.GetCommit()] = r.GetNonce() + 1
 	b.t.wagered += uint64(max(r.GetTotalBet(), 0))
 	b.t.returned += uint64(max(r.GetTotalWin(), 0))
 	b.balance = r.GetBalanceAfter()
-	b.rounds[id] = &roundRec{id: id, lineBet: lineBet, round: r}
+	b.rounds[id] = rec
 	b.order = append(b.order, id)
 	return true
 }
 
-// sameRound 比對同一局號的兩份紀錄（重送拿回的、紀錄頁讀到的）：任何一欄不同都算重複結算。
+// rowBad 把一列算進對不上的列；已經算過就不再算。
+func (b *book) rowBad(rec *roundRec) {
+	if !rec.bad {
+		rec.bad = true
+		b.t.mismatched++
+	}
+}
+
+// sameRound 比對重送同一局號拿回的結果（重送、惡意重送）和第一次回的：任何一欄不同都是伺服器又結算了一次，算重複結算。
 func (b *book) sameRound(id string, want, got *pb.Round) {
 	if d := diffRound(want, got); d != "" {
 		b.t.dups++
-		b.example(id, "同一局號拿回不同的紀錄："+d, want.GetBalanceAfter(), got.GetBalanceAfter())
+		b.example(id, "同一局號拿回不同的結果："+d, want.GetBalanceAfter(), got.GetBalanceAfter())
 	}
+}
+
+// sameRecord 比對同一局後來讀到的紀錄（紀錄頁、未確認的局）和當初回的結果：任何一欄不同都是紀錄對不上（算列），
+// 差額取積分欄位（總押注、總贏分、結算前後餘額）裡差最多的那一個。
+func (b *book) sameRecord(where string, rec *roundRec, got *pb.Round) {
+	want := rec.round
+	d := diffRound(want, got)
+	if d == "" {
+		return
+	}
+	b.rowBad(rec)
+	b.t.diff += max(absDiff(want.GetTotalBet(), got.GetTotalBet()), absDiff(want.GetTotalWin(), got.GetTotalWin()),
+		absDiff(want.GetBalanceBefore(), got.GetBalanceBefore()), absDiff(want.GetBalanceAfter(), got.GetBalanceAfter()))
+	b.example(rec.id, where+"和當初回的結果不同："+d, want.GetBalanceAfter(), got.GetBalanceAfter())
 }
 
 // diffRound 回第一個不同的欄位；相同回空字串。時間與 HistoryEntry 才有的欄位不比。
@@ -176,12 +243,22 @@ func diffRound(a, b *pb.Round) string {
 }
 
 // history 和伺服器的局紀錄逐筆對（由新到舊、最多 historyLimit 局）：
-// 伺服器有、bot 沒記的是 bot 少記（伺服器替玩家多結算了）；bot 最近的局伺服器沒有的是伺服器少記；同一局號出現兩次是重複結算。
-func (b *book) history(entries []*pb.HistoryEntry) {
+// 伺服器有、bot 沒記的是 bot 少記（伺服器替玩家多結算了）；bot 最近的局伺服器沒有的是伺服器少記；同一局號出現兩次是重複結算；
+// 同一局的紀錄和當初回的結果不同是紀錄對不上。已結束的種子期，紀錄會帶那一期的伺服器種子：拿來驗算那一期
+// （收尾換種子的回覆遺失時，那一期的種子只剩這裡拿得到）。
+func (b *book) history(entries []*pb.HistoryEntry, cat *catalog) {
 	seen := map[string]bool{}
+	revealed := map[string]string{}
 	for _, e := range entries {
 		r := e.GetRound()
 		id := r.GetRoundId()
+		if s := e.GetServerSeed(); s != "" {
+			if old, ok := revealed[r.GetCommit()]; ok && old != s {
+				b.mismatch(id, "紀錄頁同一個種子期揭露了不同的伺服器種子", 0, 0)
+			} else {
+				revealed[r.GetCommit()] = s
+			}
+		}
 		if seen[id] {
 			b.t.dups++
 			b.example(id, "紀錄頁同一局號出現兩次", 1, 2)
@@ -194,7 +271,7 @@ func (b *book) history(entries []*pb.HistoryEntry) {
 			b.example(id, "伺服器的紀錄有這一局，bot 沒有", 0, r.GetTotalBet())
 			continue
 		}
-		b.sameRound(id, rec.round, r)
+		b.sameRecord("紀錄頁的這一局", rec, r)
 	}
 	recent := b.order[max(len(b.order)-historyLimit, 0):]
 	for _, id := range recent {
@@ -203,9 +280,16 @@ func (b *book) history(entries []*pb.HistoryEntry) {
 			b.example(id, "bot 最近的局，伺服器的紀錄沒有", b.rounds[id].round.GetTotalBet(), 0)
 		}
 	}
+	if cat != nil {
+		for _, c := range slices.Sorted(maps.Keys(revealed)) {
+			b.verify(c, revealed[c], cat)
+		}
+	}
 }
 
 // verify 以揭露的伺服器種子驗算這個種子期的每一局（game-rules §9 第 1–4 步：承諾、停點、盤面、贏分）。
+// 不符的局算一列對不上；差額是紀錄與重算的總押注、總贏分之差（逐局核對時已經記過差額的那一欄不再算），
+// 例子的兩個值是重算的總贏分與紀錄的總贏分。重算不出來（款式或輸入不對）時重算值記 0、不加差額。
 func (b *book) verify(commit, serverSeed string, cat *catalog) {
 	raw, err := hex.DecodeString(serverSeed)
 	if err != nil || len(raw) != len(fair.Seed{}) {
@@ -221,13 +305,67 @@ func (b *book) verify(commit, serverSeed string, cat *catalog) {
 		}
 		rec.checked = true
 		in, err := fairRound(rec.round)
-		if err == nil {
-			err = fair.Verify(seed, in, cat.machine)
-		}
 		if err != nil {
-			b.t.mismatched++
-			b.example(id, "依揭露的種子重算不符："+err.Error(), rec.round.GetTotalWin(), rec.round.GetTotalWin())
+			b.rowBad(rec)
+			b.example(id, "依揭露的種子重算不符："+err.Error(), 0, rec.round.GetTotalWin())
+			continue
 		}
+		if err = fair.Verify(seed, in, cat.machine); err == nil {
+			continue
+		}
+		b.rowBad(rec)
+		var recomputed int64
+		if m, ok := cat.machine(in.VersionHash); ok {
+			if want, perr := fair.Play(m, seed, in.Input); perr == nil {
+				recomputed = want.TotalWin
+				if !rec.winOff {
+					b.t.diff += absDiff(rec.round.GetTotalWin(), want.TotalWin)
+				}
+				if !rec.betOff {
+					b.t.diff += absDiff(rec.round.GetTotalBet(), want.TotalBet)
+				}
+			}
+		}
+		b.example(id, "依揭露的種子重算不符："+err.Error(), recomputed, rec.round.GetTotalWin())
+	}
+}
+
+// unacked 處理伺服器說還沒確認的局（Welcome 或 UNSEEN_RESULTS 附帶的）：是手上待決的那一局 p 就當成它的結果、回 true；
+// 是已經記過的（確認在斷線時丟了）就逐欄比對；都不是就是伺服器替這個玩家結算了 bot 不知道的局。
+func (b *book) unacked(u *pb.Round, p *pendingSpin) bool {
+	id := u.GetRoundId()
+	switch rec := b.rounds[id]; {
+	case p != nil && id == p.id:
+		b.settle(id, p.lineBet, p.commit, u)
+		return true
+	case rec != nil:
+		b.sameRecord("未確認的這一局", rec, u)
+	default:
+		b.t.missBot++
+		b.example(id, "伺服器說有一局沒確認，bot 沒有送過這一局", 0, u.GetTotalBet())
+	}
+	return false
+}
+
+// replayed 核對原樣重送上一局拿回的結果：要和第一次逐欄相同（餘額不動、沒有再結算），不同就是被接受。
+func (b *book) replayed(orig *roundRec, r *pb.Round) {
+	if diffRound(orig.round, r) != "" {
+		b.t.mal.Accepted++
+		b.sameRound(orig.id, orig.round, r)
+		return
+	}
+	b.t.mal.Rejected++ // 沒有再結算：拿回的是原結果
+}
+
+// attackAccepted 是伺服器接受了不合法輸入（漏洞）：記下來，並照伺服器做的事記帳，讓後面的對帳不被這一筆拖著錯。
+func (b *book) attackAccepted(kind Attack, r *pb.Round) {
+	b.t.mal.Accepted++
+	id := r.GetRoundId()
+	b.example(id, "不合法輸入 "+string(kind)+" 被伺服器接受", 0, r.GetTotalBet())
+	if old, ok := b.rounds[id]; ok {
+		b.sameRound(id, old.round, r)
+	} else {
+		b.settle(id, r.GetLineBet(), r.GetCommit(), r)
 	}
 }
 

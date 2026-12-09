@@ -229,6 +229,7 @@ func TestReconcileLog(t *testing.T) {
 		`{"level":"INFO","msg":"一局結束","round_id":"r2","bets":2}`,
 		`{"level":"INFO","msg":"一局結束","round_id":"r3","bets":1}`,
 		`{"level":"INFO","msg":"一局結束","round_id":"r4","bets":0}`,
+		`{"level":"INFO","msg":"一局結束","round_id":"r1","bets":0}`, // 同一局結束兩次：注數不變，仍是重複結算
 		`{"level":"ERROR","msg":"扣款失敗","round_id":"r2"}`,
 	}, "\n")
 	r := &Result{Errors: map[string]int{}}
@@ -236,8 +237,8 @@ func TestReconcileLog(t *testing.T) {
 	if err := reconcileLog(r, map[string]int{"r1": 3, "r2": 1, "r5": 1}, open); err != nil {
 		t.Fatal(err)
 	}
-	// r1 對；r2 注數不同；r5 伺服器沒有；r3 伺服器多；r4 沒有注不算
-	if r.Rows != 3 || r.Mismatched != 1 || r.MissingOnServer != 1 || r.MissingOnBot != 1 || r.Errors["server: 扣款失敗"] != 1 {
+	// r1 對、但結束了兩次；r2 注數不同；r5 伺服器沒有；r3 伺服器多；r4 沒有注不算
+	if r.Rows != 3 || r.Duplicates != 1 || r.Mismatched != 1 || r.MissingOnServer != 1 || r.MissingOnBot != 1 || r.Errors["server: 扣款失敗"] != 1 {
 		t.Fatalf("對帳結果不對：%+v", r)
 	}
 }
@@ -255,10 +256,18 @@ func TestBookRequiresCommit(t *testing.T) {
 			b := newBook("t")
 			b.snapshot(&pb.TableSnapshot{RoundId: f.round, Balance: ledger.NewPlayerGrant}) // 沒帶承諾
 			run(b)
-			if b.t.mismatched != 1 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "承諾") {
+			if b.t.mismatched != 1 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "沒收到這一局的開局承諾") {
 				t.Fatalf("沒收到承諾要記一筆對不上：%+v", b.t)
 			}
 		})
+	}
+	// 同一局的公開結果與個人結算都會驗種子：同一個問題只算一列、留一個例子
+	b := newBook("t")
+	b.snapshot(&pb.TableSnapshot{RoundId: f.round, Balance: ledger.NewPlayerGrant})
+	b.roundResult(&pb.RoundResult{RoundId: f.round, Seed: f.seed, Winner: pb.Area(f.outcome)})
+	b.myResult(myResult(f, uint64(ledger.NewPlayerGrant)))
+	if b.t.mismatched != 1 || len(b.t.examples) != 1 {
+		t.Fatalf("同一局兩條路都驗到沒有承諾，只算一列：%+v", b.t)
 	}
 }
 

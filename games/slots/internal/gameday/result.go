@@ -38,6 +38,7 @@ type Result struct {
 	MissingOnBot    int    `json:"missing_on_bot"`        // 伺服器有、bot 沒記
 	Unverified      int    `json:"unverified_rows"`       // bot 沒打完、沒辦法對的列
 	GapRebases      int    `json:"gap_rebases"`           // 重連時以快照補上斷線期間的帳的次數
+	LostReplies     int    `json:"lost_replies"`          // 連線沒斷，等不到這一局的結果（伺服器沒回）
 
 	Wagered  uint64  `json:"wagered"`
 	Returned uint64  `json:"returned"`
@@ -109,6 +110,8 @@ func (r *Result) finish() {
 		what string
 	}{
 		{r.Mismatched, "對不上的列"},
+		{int(min(r.DiffPoints, math.MaxInt32)), "分差額"},
+		{r.LostReplies, "局等不到結果（連線沒斷）"},
 		{r.Duplicates, "重複結算"},
 		{r.MissingOnServer, "伺服器少記"},
 		{r.MissingOnBot, "bot 少記"},

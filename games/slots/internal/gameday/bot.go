@@ -29,6 +29,8 @@ type Config struct {
 	Logger *slog.Logger
 	// ServerLog 開啟伺服器的 JSON 日誌：錯誤行算進判定。nil 表示不讀，結果檔寫明。
 	ServerLog func() (io.ReadCloser, error)
+	// Intercept 在 bot 處理每一則伺服器訊息之前呼叫，可以改寫它；回 false 就當成沒收到（整合測試注入伺服器錯誤用，正式演練是 nil）。
+	Intercept func(bot string, m *pb.ServerMessage) bool
 }
 
 const (
@@ -75,7 +77,7 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 		res.Populations[spec.Population]++
 		b := &bot{
 			spec: spec, title: cat.titles[spec.Name], cat: cat, h: h, base: strings.TrimSuffix(cfg.Base, "/"), clk: clk,
-			rng: newRNG(spec.Seed, uint64(i)), net: newRNG(spec.Seed, 0x5eed), book: newBook(spec.Name), errors: map[string]int{},
+			rng: newRNG(spec.Seed, uint64(i)), net: newRNG(spec.Seed, 0x5eed), book: newBook(spec.Name), errors: map[string]int{}, intercept: cfg.Intercept,
 		}
 		bots[i] = b
 		wg.Go(func() { b.run(ctx, deadline) })
@@ -112,6 +114,7 @@ func (r *Result) merge(t *tally) {
 	r.MissingOnServer += t.missServer
 	r.MissingOnBot += t.missBot
 	r.Unverified += t.unverified
+	r.LostReplies += t.lost
 	r.Wagered += t.wagered
 	r.Returned += t.returned
 	r.Malicious.Sent += t.mal.Sent
@@ -130,15 +133,16 @@ func (r *Result) merge(t *tally) {
 
 // bot 是一個演練 bot。只有自己的 goroutine 會動它的欄位。
 type bot struct {
-	spec  Bot
-	title string
-	cat   *catalog
-	h     *http.Client
-	base  string
-	clk   clock.Clock
-	rng   *rng // 玩法（線注、間隔）
-	net   *rng // 送出延遲
-	book  *book
+	spec      Bot
+	title     string
+	cat       *catalog
+	h         *http.Client
+	base      string
+	clk       clock.Clock
+	rng       *rng // 玩法（線注、間隔）
+	net       *rng // 送出延遲
+	book      *book
+	intercept func(bot string, m *pb.ServerMessage) bool
 
 	token     string
 	ws        *websocket.Conn
@@ -238,7 +242,7 @@ func (b *bot) connect(ctx context.Context) error {
 	if err = b.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Hello{Hello: hello}}, nil); err != nil {
 		return err
 	}
-	m, err := read(ctx, ws, false)
+	m, err := b.recv(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -258,9 +262,10 @@ func (b *bot) connect(ctx context.Context) error {
 		b.book.balanceCheck("重連時的餘額", w.GetBalance())
 	}
 	b.pendSeed = w.GetSeeds().GetPending().GetCommit()
-	if a := w.GetSeeds().GetActive(); a != nil {
+	a := w.GetSeeds().GetActive()
+	b.book.seedState("進場時的種子期", a) // 第一次進場沒有種子期；之後要是 bot 啟用的那一期
+	if a != nil {
 		b.commit = a.GetCommit()
-		b.book.activated(a)
 	} else if _, _, err := b.activate(ctx); err != nil {
 		return err
 	}
@@ -271,39 +276,35 @@ func (b *bot) connect(ctx context.Context) error {
 	return nil
 }
 
-// unseen 處理伺服器說還沒確認的局：是手上待決的那一局就當成它的結果；是已經記過的（確認在斷線時丟了）就逐欄比對；
-// 都不是就是伺服器替這個玩家結算了 bot 不知道的局。最後補送確認。
+// unseen 處理伺服器說還沒確認的局（book.unacked），最後補送確認。
 func (b *bot) unseen(ctx context.Context, u *pb.Round) error {
-	id := u.GetRoundId()
-	switch rec := b.book.rounds[id]; {
-	case b.pending != nil && id == b.pending.id:
-		b.book.settle(id, b.pending.lineBet, b.pending.commit, u)
+	if b.book.unacked(u, b.pending) {
 		b.pending = nil
-	case rec != nil:
-		b.book.sameRound(id, rec.round, u)
-	default:
-		b.book.t.missBot++
-		b.book.example(id, "伺服器說有一局沒確認，bot 沒有送過這一局", 0, u.GetTotalBet())
 	}
-	return b.ack(ctx, id)
+	return b.ack(ctx, u.GetRoundId())
 }
 
 // activate 以新的隨機玩家種子啟用待啟用的種子，回傳揭露的舊伺服器種子與它的承諾（第一次啟用時是空字串）。
+// 送出前先在帳本記下期望的承諾與玩家種子（回覆遺失時，重連的 Welcome 要靠它核對）；待啟用的種子換新時，
+// 照新的承諾重送要換一個新的玩家種子：伺服器看過的玩家種子不配另一個待啟用種子（game-rules §2.3 第 1 點）。
+// 伺服器回的已啟用種子期由帳本核對（book.seedState），對不上記差異、不中止。
 func (b *bot) activate(ctx context.Context) (revealed, old string, err error) {
-	seed := strings.ReplaceAll(ids.UUID(), "-", "") // 32 個十六進位字元，和前端預設的格式相同（game-rules §16）
+	newSeed := func() string { return strings.ReplaceAll(ids.UUID(), "-", "") } // 32 個十六進位字元，和前端預設的格式相同（game-rules §16）
+	seed := newSeed()
 	msg := &pb.ClientMessage{Payload: &pb.ClientMessage_ActivateSeed{ActivateSeed: &pb.ActivateSeed{ClientSeed: seed, ExpectedCommit: b.pendSeed}}}
 	for try := 0; ; try++ {
+		b.book.asked(b.pendSeed, seed)
 		if err := b.send(ctx, msg, nil); err != nil {
 			return "", "", err
 		}
-		m, err := read(ctx, b.ws, false)
+		m, err := b.recv(ctx, false)
 		if err != nil {
 			return "", "", err
 		}
 		if rej := m.GetRejected(); rej != nil {
 			if p := rej.GetSeeds().GetPending().GetCommit(); rej.GetCode() == pb.RejectCode_REJECT_CODE_SEED_COMMIT_MISMATCH && p != "" && p != b.pendSeed && try < maxRetries {
-				b.pendSeed = p // 待啟用的種子過期換新了：照新的承諾再送一次
-				msg.GetActivateSeed().ExpectedCommit = p
+				b.pendSeed, seed = p, newSeed() // 待啟用的種子換新了：照新的承諾、用新的玩家種子再送一次
+				msg.GetActivateSeed().ExpectedCommit, msg.GetActivateSeed().ClientSeed = p, seed
 				continue
 			}
 			if (rej.GetCode() == pb.RejectCode_REJECT_CODE_RATE_LIMITED || rej.GetCode() == pb.RejectCode_REJECT_CODE_UNAVAILABLE) && try < maxRetries {
@@ -315,13 +316,13 @@ func (b *bot) activate(ctx context.Context) (revealed, old string, err error) {
 			return "", "", fmt.Errorf("%w: 啟用種子期 %s", errRejected, rej.GetCode())
 		}
 		sa := m.GetSeedActivated()
-		a := sa.GetSeeds().GetActive()
-		if sa == nil || a.GetCommit() != b.pendSeed || a.GetClientSeed() != seed {
-			return "", "", fmt.Errorf("%w: 啟用的種子期和送出的不同", errProtocol)
+		if sa == nil {
+			return "", "", fmt.Errorf("%w: 回 ActivateSeed 的不是 SeedActivated", errProtocol)
 		}
+		a := sa.GetSeeds().GetActive()
+		b.book.seedState("啟用", a)
 		old = b.commit
 		b.commit, b.pendSeed = a.GetCommit(), sa.GetSeeds().GetPending().GetCommit()
-		b.book.activated(a)
 		return sa.GetRevealedServerSeed(), old, nil
 	}
 }
@@ -405,8 +406,13 @@ func (b *bot) exchange(ctx context.Context, p *pendingSpin, unseen bool) error {
 			return err
 		}
 		sent := b.clk.Now() // 寫出之後才起算：網路不穩族群自己加的上行延遲不算進回覆時間（和另兩款相同）
-		m, err := read(ctx, b.ws, false)
+		m, err := b.recv(ctx, false)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				// 連線沒斷、等到上限也沒有結果：伺服器沒回（重連後照常以同一局號重送或從未確認的局補上）
+				b.book.t.lost++
+				b.book.example(p.id, "連線沒斷，等不到這一局的結果", 0, 0)
+			}
 			return err
 		}
 		if !p.resent && try == 0 {
@@ -499,7 +505,7 @@ func (b *bot) idle(ctx context.Context, d time.Duration) error {
 			if err := b.send(ctx, ping, nil); err != nil {
 				return err
 			}
-			if _, err := read(ctx, b.ws, true); err != nil {
+			if _, err := b.recv(ctx, true); err != nil {
 				return err
 			}
 		}
@@ -543,7 +549,7 @@ func (b *bot) finalOnce(ctx context.Context) error {
 	if err := b.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_History{History: &pb.History{Limit: historyLimit}}}, nil); err != nil {
 		return err
 	}
-	m, err := read(ctx, b.ws, false)
+	m, err := b.recv(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -551,7 +557,7 @@ func (b *bot) finalOnce(ctx context.Context) error {
 	if page == nil {
 		return fmt.Errorf("%w: 回 History 的不是 HistoryPage", errProtocol)
 	}
-	b.book.history(page.GetEntries())
+	b.book.history(page.GetEntries(), b.cat)
 	revealed, old, err := b.activate(ctx)
 	if err != nil {
 		return err
@@ -575,5 +581,15 @@ func sleep(ctx context.Context, clk clock.Clock, d time.Duration) bool {
 		return false
 	case <-t.C:
 		return true
+	}
+}
+
+// recv 讀下一則回覆（read），交給 Intercept 看過；被 Intercept 丟掉的當成沒收到、繼續等下一則。
+func (b *bot) recv(ctx context.Context, wantPong bool) (*pb.ServerMessage, error) {
+	for {
+		m, err := read(ctx, b.ws, wantPong)
+		if err != nil || b.intercept == nil || b.intercept(b.spec.Name, m) {
+			return m, err
+		}
 	}
 }

@@ -134,7 +134,9 @@ printf '%s\n' "${results[@]}" | jq -s \
     totals: {rows: sum("rows"), mismatched_rows: sum("mismatched_rows"), diff_points: sum("diff_points"),
              duplicate_settlements: sum("duplicate_settlements"), missing_on_server: sum("missing_on_server"),
              missing_on_bot: sum("missing_on_bot"), unverified_rows: sum("unverified_rows"), unconserved_rows: sum("unconserved_rows"),
-             snapshot_rebases: sum("snapshot_rebases"), lost_replies: sum("lost_replies")},
+             snapshot_rebases: sum("snapshot_rebases"), lost_replies: sum("lost_replies"),
+             malicious_accepted: map(.malicious.accepted // 0) | add, errors: map(.errors // {} | add // 0) | add,
+             bad_exits: map(select((.driver_exit // 0) != 0 or (.server_exit // 0) != 0)) | length},
     ok: all(.[]; .ok == true and .driver_exit == 0 and .server_exit == 0)
   }' >"$out/result.json" || { echo "合併結果失敗"; exit 1; }
 
@@ -153,6 +155,7 @@ if [[ $ok == true ]]; then
 fi
 problems=$(jq -r '.totals | [["對不上的列", .mismatched_rows], ["差額", .diff_points], ["重複結算", .duplicate_settlements],
   ["伺服器少記", .missing_on_server], ["bot 少記", .missing_on_bot], ["沒對到", .unverified_rows], ["不守恆", .unconserved_rows],
-  ["快照對不上", .snapshot_rebases], ["回覆遺失", .lost_replies]] | map("\(.[0]) \(.[1] // 0)") | join("、")' "$out/result.json") || problems="合併結果讀不到"
+  ["快照對不上", .snapshot_rebases], ["回覆遺失", .lost_replies], ["被接受的惡意輸入", .malicious_accepted],
+  ["錯誤（bot 與伺服器日誌）", .errors], ["結束碼不是 0 的款", .bad_exits]] | map("\(.[0]) \(.[1] // 0)") | join("、")' "$out/result.json") || problems="合併結果讀不到"
 echo "gameday：對帳沒過（$problems），見 $out/result.json"
 exit 1

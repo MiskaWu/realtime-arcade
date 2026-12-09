@@ -422,8 +422,14 @@ func (m *match) apply(e *pb.Event) {
 //     這兩種有差都是對不上：記差額與例子（snapshot_rebases，算進對不上的列），再改用快照的數字，下一則才是獨立的比對。
 //   - 重連後新連線的第一則：斷線期間漏看的事件只能從這裡補。和自己的帳不同時改用快照的數字，記一次補帳（gap_rebases）。
 //
+// 快照沒有自己的座位也算對不上（三種都是）：沒有數字可比，帳不動。
+//
 // 每一則都改用伺服器數字的話，bot 的帳最多一秒就被伺服器取代，對帳就變成伺服器和伺服器比（lessons L-1100）。
 func (m *match) rebase(s *pb.Snapshot) {
+	// 先決定這一則的角色再看內容：重連後的第一則不管有沒有自己的座位，都用掉了補帳的機會，
+	// 否則缺座位的那一則之後，下一則定期快照會被當成重連那一則、差異被補帳吸收。
+	reconnect := m.fresh && m.seen
+	m.fresh = false
 	var me *pb.PlayerState
 	for _, p := range s.GetPlayers() {
 		if uint8(p.GetSeat()) == m.seat {
@@ -431,6 +437,12 @@ func (m *match) rebase(s *pb.Snapshot) {
 		}
 	}
 	if me == nil {
+		m.rec.SnapshotChecks++
+		m.rec.SnapshotRebases++
+		m.rec.Examples = append(m.rec.Examples, Mismatch{
+			Bot: m.rec.Bot, Key: fmt.Sprintf("%s/座位 %d/tick %d", m.rec.MatchID, m.seat, s.GetTick()), BotV: int64(m.chips),
+			What: "快照沒有自己的座位",
+		})
 		return
 	}
 	snapBullets := map[uint32]uint64{}
@@ -439,8 +451,6 @@ func (m *match) rebase(s *pb.Snapshot) {
 			snapBullets[bl.GetId()] = uint64(bl.GetBet())
 		}
 	}
-	reconnect := m.fresh && m.seen
-	m.fresh = false
 	what := "同一條連線的快照和 bot 照事件記的帳不同"
 	if !m.seen {
 		m.seen = true

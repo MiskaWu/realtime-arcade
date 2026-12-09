@@ -31,7 +31,8 @@ type seatKey struct{ player, match string }
 // Reconcile 把 bot 的帳和伺服器落庫的座位逐局逐座位比對，結果累加進 r。
 // 一局一位玩家在伺服器只能有一列；比對籌碼、押注、派彩與座位，另外比 bot 的帳和局終訊息的籌碼。
 // 兩邊的每一列各自還要守恆（game-rules §10 定理 1 的每座位版本）：籌碼 + 在途押注 + 已結算押注 − 派彩 = 開局籌碼；
-// bot 照抄了伺服器的錯、兩邊相等時，靠這一條抓。
+// 守恆只抓得到「不守恆」的錯（例如派彩記進籌碼卻沒記進派彩）：bot 從快照補帳時照抄了這種錯、兩邊相等，靠這一條抓。
+// 伺服器一致多付（事件、快照、落庫都照多付的數字記）仍然守恆，這裡抓不到；要依規則重算每一發的派彩才抓得到，還沒做。
 func Reconcile(r *Result, bot []SeatRecord, server []store.PlayerSeat) {
 	rows := map[seatKey][]store.PlayerSeat{}
 	for _, s := range server {

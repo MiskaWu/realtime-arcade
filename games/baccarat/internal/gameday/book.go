@@ -24,9 +24,10 @@ type book struct {
 	pending  map[string]*betRec // 送出、還沒有回覆
 	accepted map[string]*betRec // 已接受、還沒結算
 	settled  map[string]bool
-	results  map[string]string // 局 → 已處理的個人結算內容（重送同樣內容不算重複結算）
-	commits  map[string][]byte // 局 → 種子承諾
-	perRound map[string]int    // 局 → 自己被接受的注數（和伺服器日誌對）
+	results  map[string]string          // 局 → 已處理的個人結算內容（重送同樣內容不算重複結算）
+	commits  map[string][]byte          // 局 → 種子承諾
+	seedBad  map[string]map[string]bool // 局 → 驗種子已記過的問題（公開結果與個人結算各驗一次，同一局只算一列）
+	perRound map[string]int             // 局 → 自己被接受的注數（和伺服器日誌對）
 	lastBet  map[string]*betRec
 	conn     int // 第幾條連線（connected 時加一）
 
@@ -56,7 +57,7 @@ type tally struct {
 func newBook(bot string) *book {
 	return &book{
 		bot: bot, pending: map[string]*betRec{}, accepted: map[string]*betRec{}, settled: map[string]bool{},
-		results: map[string]string{}, commits: map[string][]byte{}, perRound: map[string]int{}, lastBet: map[string]*betRec{},
+		results: map[string]string{}, commits: map[string][]byte{}, seedBad: map[string]map[string]bool{}, perRound: map[string]int{}, lastBet: map[string]*betRec{},
 		t: tally{rejects: map[string]int{}},
 	}
 }
@@ -182,23 +183,19 @@ func (b *book) roundResult(r *pb.RoundResult) {
 
 func (b *book) verifySeed(round string, seed []byte, winner pb.Area) (rules.Outcome, bool) {
 	if len(seed) != len(prf.Seed{}) {
-		b.t.mismatched++
-		b.example(round, "種子長度不對", int64(len(prf.Seed{})), int64(len(seed)))
+		b.seedProblem(round, "種子長度不對", int64(len(prf.Seed{})), int64(len(seed)))
 		return 0, false
 	}
 	var s prf.Seed
 	copy(s[:], seed)
 	if c, ok := b.commits[round]; !ok { // 規格 §5.4 第 1 步：沒有下注前收到的承諾，種子就驗不了
-		b.t.mismatched++
-		b.example(round, "沒收到這一局的開局承諾（開局與快照都沒帶），揭露的種子沒有東西可比", 0, 0)
+		b.seedProblem(round, "沒收到這一局的開局承諾（開局與快照都沒帶），揭露的種子沒有東西可比", 0, 0)
 	} else if sum := sha256.Sum256(seed); !bytes.Equal(sum[:], c) {
-		b.t.mismatched++
-		b.example(round, "種子和開局承諾不符", 0, 0)
+		b.seedProblem(round, "種子和開局承諾不符", 0, 0)
 	}
 	o := sim.Resolve(sim.Deal(&s)).Outcome
 	if winner != pb.Area_AREA_UNSPECIFIED && pb.Area(o) != winner {
-		b.t.mismatched++
-		b.example(round, "伺服器的勝方和種子算出的不同", int64(o), int64(winner))
+		b.seedProblem(round, "伺服器的勝方和種子算出的不同", int64(o), int64(winner))
 	}
 	return o, true
 }
@@ -291,5 +288,19 @@ func (b *book) unsettled() {
 	b.t.unverified += len(b.accepted)
 	for k, r := range b.accepted {
 		b.example(r.round+"/"+k, "演練結束時還沒結算", int64(r.amount), 0)
+	}
+}
+
+// seedProblem 記驗種子的一個問題：同一局只算一列對不上，同一個問題只留一個例子（公開結果與個人結算都會驗同一局）。
+func (b *book) seedProblem(round, what string, bot, server int64) {
+	seen := b.seedBad[round]
+	if seen == nil {
+		seen = map[string]bool{}
+		b.seedBad[round] = seen
+		b.t.mismatched++
+	}
+	if !seen[what] {
+		seen[what] = true
+		b.example(round, what, bot, server)
 	}
 }

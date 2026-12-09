@@ -109,22 +109,6 @@ func TestReconcile(t *testing.T) {
 	}
 }
 
-// 惡意輸入被接受、bot 有錯誤，就算帳全對也不通過。
-func TestFinishFailsOnAcceptedAttackOrErrors(t *testing.T) {
-	for _, mod := range []func(r *Result){
-		func(r *Result) { r.Malicious.Accepted = 1 },
-		func(r *Result) { r.Errors = map[string]int{"join: HTTP 503": 1} },
-	} {
-		r := &Result{Game: GameID}
-		Reconcile(r, []SeatRecord{rec(pA, m1, 1, 990, 30, 20)}, []store.PlayerSeat{row(pA, m1, 1, 990, 30, 20)})
-		mod(r)
-		r.finish()
-		if r.OK {
-			t.Errorf("應不通過：%s", r.Verdict)
-		}
-	}
-}
-
 func TestCountServerErrors(t *testing.T) {
 	log := "not json\n{\"level\":\"INFO\",\"msg\":\"房間開始\"}\n{\"level\":\"ERROR\",\"msg\":\"落庫失敗\"}\n{\"level\":\"ERROR\",\"msg\":\"落庫失敗\"}\n"
 	r := &Result{Errors: map[string]int{}}

@@ -109,6 +109,7 @@ func (r *Result) finish() {
 		what string
 	}{
 		{r.Mismatched, "對不上的列"},
+		{int(min(r.DiffPoints, math.MaxInt32)), "分差額"},
 		{r.SnapshotRebases, "則快照和 bot 照事件記的帳不同"},
 		{r.Unconserved, "不守恆的列"},
 		{r.Duplicates, "重複結算"},

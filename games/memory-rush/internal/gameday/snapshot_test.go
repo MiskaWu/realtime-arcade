@@ -88,6 +88,26 @@ func TestSnapshotRoles(t *testing.T) {
 			gapRebases: 1, snapRebases: 1, diff: 1, checks: 3, chips: 1003, wagered: 2, paidOut: 4,
 		},
 		{
+			name: "重連後第一則快照沒有自己的座位：算對不上，下一則是定期快照、照常比", run: func(m *match) {
+				m.connected()
+				m.rebase(snap(1000, 0, 0))
+				m.apply(fired(7, 2))
+				m.connected()
+				m.rebase(&pb.Snapshot{Tick: 40})
+				m.rebase(snap(1003, 2, 4))
+			},
+			// 第二則：bot 998/0/0、在途 2，快照 1003/2/4、沒有子彈：5 + 2 + 4 + 2
+			snapRebases: 2, diff: 13, checks: 3, chips: 1003, wagered: 2, paidOut: 4,
+		},
+		{
+			name: "開局第一則沒有自己的座位：算對不上，下一則仍要是開局的帳", run: func(m *match) {
+				m.connected()
+				m.rebase(&pb.Snapshot{})
+				m.rebase(snap(1001, 0, 0))
+			},
+			snapRebases: 2, diff: 1, checks: 2, chips: 1001,
+		},
+		{
 			name: "重連後第一則快照相同：不算補帳", run: func(m *match) {
 				m.connected()
 				m.rebase(snap(1000, 0, 0))

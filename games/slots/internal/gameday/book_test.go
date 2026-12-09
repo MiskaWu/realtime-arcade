@@ -3,7 +3,10 @@ package gameday
 import (
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
@@ -66,7 +69,8 @@ func (tb *table) round(id string, nonce uint64, lineBet, before int64) *pb.Round
 func (tb *table) open() *book {
 	b := newBook("gd-test-1")
 	b.welcome(&pb.Welcome{Balance: startBalance, BetUnits: 10})
-	b.activated(&pb.ActiveSeed{Commit: tb.commit, ClientSeed: tb.client})
+	b.asked(tb.commit, tb.client)
+	b.seedState("啟用", &pb.ActiveSeed{Commit: tb.commit, ClientSeed: tb.client})
 	return b
 }
 
@@ -107,7 +111,7 @@ func TestBookMatchesSpecRounds(t *testing.T) {
 	tb := newTable(t)
 	b := tb.open()
 	rs := tb.play(b, 30, 2)
-	b.history(entries(rs))
+	b.history(entries(rs), nil)
 	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
 	b.unverified()
 	clean(t, b)
@@ -130,11 +134,13 @@ func TestBookCatchesServerErrors(t *testing.T) {
 		tamper func(r *pb.Round)
 		diff   uint64
 	}{
-		"結算前餘額不是 bot 的帳": {func(r *pb.Round) { r.BalanceBefore += 7; r.BalanceAfter += 7 }, 7},
-		"結算後餘額算錯":        {func(r *pb.Round) { r.BalanceAfter += 3 }, 3},
-		"各線贏分加總和總贏分不同":   {func(r *pb.Round) { r.TotalWin += 5; r.BalanceAfter += 5 }, 5},
-		"總押注不是線注 × 線數":   {func(r *pb.Round) { r.TotalBet = 1; r.BalanceAfter += 19 }, 19},
-		"序號跳號":           {func(r *pb.Round) { r.Nonce = 3 }, 2},
+		"結算前餘額不是 bot 的帳":              {func(r *pb.Round) { r.BalanceBefore += 7; r.BalanceAfter += 7 }, 7},
+		"結算後餘額算錯":                     {func(r *pb.Round) { r.BalanceAfter += 3 }, 3},
+		"各線贏分加總和總贏分不同":                {func(r *pb.Round) { r.TotalWin += 5; r.BalanceAfter += 5 }, 5},
+		"總押注不是線注 × 線數":                {func(r *pb.Round) { r.TotalBet = 1; r.BalanceAfter += 19 }, 19},
+		"序號跳號（不是積分，不算差額）":             {func(r *pb.Round) { r.Nonce = 3 }, 0},
+		"局號不是送出的（不算差額）":               {func(r *pb.Round) { r.RoundId = id(7) }, 0},
+		"線注不是送出的（總押注照 bot 的線注算，不算差額）": {func(r *pb.Round) { r.LineBet = 1 }, 0},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -176,7 +182,7 @@ func TestBookHistory(t *testing.T) {
 	extra := tb.round(id(9), 9, 1, 0)
 	es := entries(append([]*pb.Round{rs[0], rs[1]}, extra))
 	es = append(es, es[len(es)-1]) // rs[0] 出現兩次
-	b.history(es)
+	b.history(es, nil)
 	if b.t.missBot != 1 || b.t.missServer != 1 || b.t.dups != 1 {
 		t.Fatalf("應各記一筆：bot 少記、伺服器少記、重複：%+v", b.t)
 	}
@@ -187,7 +193,7 @@ func TestBookHistoryOnlyRecent(t *testing.T) {
 	tb := newTable(t)
 	b := tb.open()
 	rs := tb.play(b, historyLimit+5, 1)
-	b.history(entries(rs[5:]))
+	b.history(entries(rs[5:]), nil)
 	clean(t, b)
 }
 
@@ -228,5 +234,206 @@ func TestBookBalanceChecks(t *testing.T) {
 	b.balanceCheck("重連", 4010)
 	if b.t.mismatched != 2 || b.t.diff != 1010 {
 		t.Fatalf("重連時的餘額不同應再記一筆：%+v", b.t)
+	}
+}
+
+// overpay 是伺服器一致多付 1 分：多一條贏 1 分的線，總贏分與結算後餘額跟著加，局內每個加總都還對得上。
+func overpay(r *pb.Round) {
+	r.Wins = append(r.Wins, &pb.Win{Line: 1, Symbol: "x", Count: 3, Multiplier: 1, Amount: 1})
+	r.TotalWin++
+	r.BalanceAfter++
+}
+
+// 伺服器一致多付 1 分：逐局的加總都對，只有依揭露的種子重算抓得到；差額是重算與紀錄的差 1，例子填重算值與紀錄值。
+func TestBookVerifyOverpay(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	tb.play(b, 2, 1)
+	r := tb.round(id(2), 2, 1, b.balance)
+	overpay(r)
+	b.settle(id(2), 1, tb.commit, r)
+	clean(t, b)
+	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
+	if b.t.mismatched != 1 || b.t.diff != 1 {
+		t.Fatalf("多付 1 分：要記一列、差額 1：%+v", b.t)
+	}
+	if e := b.t.examples[0]; e.BotV != r.GetTotalWin()-1 || e.Server != r.GetTotalWin() {
+		t.Fatalf("例子要填重算值 %d 與紀錄值 %d：%+v", r.GetTotalWin()-1, r.GetTotalWin(), e)
+	}
+}
+
+// 逐局已經記過對不上的列，重算又不符：列只算一次，同一筆錯（總贏分）的差額也只算一次。
+func TestBookVerifyCountsRowOnce(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	r := tb.round(id(0), 0, 1, b.balance)
+	r.TotalWin += 4 // 各線加總對不上：逐局記 4；重算也差 4
+	r.BalanceAfter += 4
+	b.settle(id(0), 1, tb.commit, r)
+	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
+	if b.t.mismatched != 1 || b.t.diff != 4 {
+		t.Fatalf("同一列同一筆錯只算一次：%+v", b.t)
+	}
+}
+
+// 每一局的玩家種子都要是 bot 啟用這一期時送的那一個（game-rules §2.3 第 3 點、定理 4 前提 (d)）。
+// 伺服器自己挑玩家種子開的局，局內完全自洽、揭露種子後也重算得過，只有這一條抓得到。
+func TestBookClientSeed(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	other := *tb
+	other.client = "server-picked"
+	r := other.round(id(0), 0, 1, b.balance)
+	b.settle(id(0), 1, tb.commit, r)
+	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
+	if b.t.mismatched != 1 || b.t.diff != 0 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "玩家種子") {
+		t.Fatalf("伺服器自選的玩家種子要記一列對不上（不是積分，不算差額）：%+v", b.t)
+	}
+}
+
+// 伺服器說的已啟用種子期（Welcome、SeedActivated）也要核對：玩家種子要等於 bot 送的；bot 沒要求過的種子期不能變成已啟用。
+func TestBookSeedState(t *testing.T) {
+	tb := newTable(t)
+	cases := map[string]struct {
+		run        func(b *book)
+		mismatched int
+	}{
+		"啟用的就是 bot 要求的": {func(b *book) {
+			b.asked("c1", "s1")
+			b.seedState("重連", &pb.ActiveSeed{Commit: "c1", ClientSeed: "s1"})
+		}, 0},
+		"啟用了 bot 要求的種子期，玩家種子卻不同": {func(b *book) {
+			b.asked("c1", "s1")
+			b.seedState("重連", &pb.ActiveSeed{Commit: "c1", ClientSeed: "s2"})
+		}, 1},
+		"已啟用的種子期，重連時玩家種子變了": {func(b *book) {
+			b.seedState("重連", &pb.ActiveSeed{Commit: tb.commit, ClientSeed: "s2"})
+		}, 1},
+		"bot 沒要求過的種子期": {func(b *book) {
+			b.seedState("重連", &pb.ActiveSeed{Commit: "c9", ClientSeed: "s9"})
+		}, 1},
+		"bot 啟用過，伺服器卻說沒有已啟用的種子期": {func(b *book) { b.seedState("重連", nil) }, 1},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := tb.open()
+			c.run(b)
+			if b.t.mismatched != c.mismatched || b.t.diff != 0 {
+				t.Fatalf("應記 %d 列對不上、不算差額：%+v", c.mismatched, b.t)
+			}
+		})
+	}
+	// bot 沒要求過的種子期開的局：每一局都記對不上
+	b := tb.open()
+	b.seedState("重連", &pb.ActiveSeed{Commit: "c9", ClientSeed: "s9"})
+	r := tb.round(id(0), 0, 1, b.balance)
+	r.Commit = "c9"
+	b.settle(id(0), 1, "c9", r)
+	if b.t.mismatched != 2 {
+		t.Fatalf("bot 沒啟用過的種子期開的局也要記：%+v", b.t)
+	}
+}
+
+// 紀錄頁或未確認的局和當初回的結果不同：是紀錄對不上（算列與差額），不是重複結算；重送同一局號拿回不同結果才是重複結算。
+func TestBookRecordDiffers(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	rs := tb.play(b, 3, 1)
+	changed := proto.Clone(rs[1]).(*pb.Round)
+	changed.BalanceAfter += 6
+	changed.TotalWin += 6
+	b.history(entries([]*pb.Round{rs[0], changed, rs[2]}), nil)
+	if b.t.mismatched != 1 || b.t.dups != 0 || b.t.diff != 6 {
+		t.Fatalf("紀錄頁的局和當初不同要記一列、差額 6，不算重複結算：%+v", b.t)
+	}
+	b = tb.open()
+	rs = tb.play(b, 1, 1)
+	changed = proto.Clone(rs[0]).(*pb.Round)
+	changed.BalanceBefore -= 2
+	changed.BalanceAfter -= 2
+	b.unacked(changed, nil)
+	if b.t.mismatched != 1 || b.t.dups != 0 || b.t.diff != 2 || b.t.missBot != 0 {
+		t.Fatalf("未確認的局和當初不同要記一列、差額 2：%+v", b.t)
+	}
+}
+
+// 未確認的局：是手上待決的那一局就當成它的結果；記過的逐欄比；都不是就是 bot 少記。
+func TestBookUnacked(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	r := tb.round(id(0), 0, 2, b.balance)
+	if !b.unacked(r, &pendingSpin{id: id(0), lineBet: 2, commit: tb.commit}) || b.t.rows != 1 {
+		t.Fatalf("待決的那一局要當成它的結果：%+v", b.t)
+	}
+	if b.unacked(r, nil) {
+		t.Fatal("記過的局不是待決的")
+	}
+	clean(t, b)
+	if b.unacked(tb.round(id(5), 5, 1, 0), nil) || b.t.missBot != 1 {
+		t.Fatalf("bot 沒送過的局要記 bot 少記：%+v", b.t)
+	}
+}
+
+// 惡意輸入：重送上一局拿回不同的結果（只有結算後餘額不同也算）是被接受、重複結算；拿回原結果是被拒。
+// 其他不合法輸入拿到結果就是被接受。
+func TestBookAttackOutcomes(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	rs := tb.play(b, 1, 1)
+	orig := b.rounds[id(0)]
+	b.replayed(orig, rs[0])
+	if b.t.mal.Rejected != 1 || b.t.mal.Accepted != 0 {
+		t.Fatalf("拿回原結果是被拒：%+v", b.t.mal)
+	}
+	again := proto.Clone(rs[0]).(*pb.Round)
+	again.BalanceAfter++
+	b.replayed(orig, again)
+	if b.t.mal.Accepted != 1 || b.t.dups != 1 {
+		t.Fatalf("結算後餘額不同就是再結算了一次：%+v", b.t)
+	}
+	b.attackAccepted(AttackBadLineBet, tb.round(id(1), 1, 3, b.balance))
+	if b.t.mal.Accepted != 2 || b.t.rows != 2 {
+		t.Fatalf("不合法的線注拿到結果是被接受，照伺服器做的事記帳：%+v", b.t)
+	}
+}
+
+// 逐欄比對：結算前後餘額只要有一個不同就算不同。
+func TestDiffRoundBalances(t *testing.T) {
+	tb := newTable(t)
+	r := tb.round(id(0), 0, 1, startBalance)
+	for name, mod := range map[string]func(x *pb.Round){
+		"結算前餘額": func(x *pb.Round) { x.BalanceBefore++ },
+		"結算後餘額": func(x *pb.Round) { x.BalanceAfter++ },
+	} {
+		x := proto.Clone(r).(*pb.Round)
+		mod(x)
+		if diffRound(r, x) == "" {
+			t.Errorf("%s不同要算不同", name)
+		}
+	}
+}
+
+// 紀錄頁帶著已結束種子期的伺服器種子：收尾換種子的回覆遺失時，靠它驗算那一期，不會整期算成沒驗到。
+func TestBookHistoryRevealsEndedEpochs(t *testing.T) {
+	tb := newTable(t)
+	for name, c := range map[string]struct {
+		seed       fair.Seed
+		mismatched int
+	}{
+		"種子對": {tb.seed, 0},
+		"種子錯": {fair.Seed{}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := tb.open()
+			es := entries(tb.play(b, 3, 1))
+			for _, e := range es {
+				e.ServerSeed = hex.EncodeToString(c.seed[:])
+			}
+			b.history(es, tb.cat)
+			b.unverified()
+			if b.t.unverified != 0 || b.t.mismatched != c.mismatched {
+				t.Fatalf("紀錄頁揭露的種子要拿來驗算：%+v", b.t)
+			}
+		})
 	}
 }

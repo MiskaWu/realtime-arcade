@@ -69,13 +69,14 @@ func (b *bot) attackOnce(ctx context.Context, kind Attack) error {
 	if err := b.send(ctx, msg, raw); err != nil {
 		return err
 	}
-	m, err := read(ctx, b.ws, false)
+	m, err := b.recv(ctx, false)
 	if err != nil {
 		return b.noReply(err)
 	}
 	if r := m.GetSpinResult(); r != nil {
 		if replay != nil {
-			return b.replayed(replay, r.GetRound())
+			b.book.replayed(replay, r.GetRound())
+			return nil
 		}
 		return b.accepted(ctx, kind, r.GetRound())
 	}
@@ -100,7 +101,7 @@ func (b *bot) attackUnseen(ctx context.Context, p *pendingSpin) error {
 	if err := b.send(ctx, b.spinMsg(id, p.lineBet, b.commit), nil); err != nil {
 		return err
 	}
-	m, err := read(ctx, b.ws, false)
+	m, err := b.recv(ctx, false)
 	if err != nil {
 		return b.noReply(err)
 	}
@@ -117,7 +118,7 @@ func (b *bot) attackUnseen(ctx context.Context, p *pendingSpin) error {
 		b.fail("malicious", fmt.Errorf("%w: unseen 回 %s（附帶的局對不對：%t）", errMalicious, rej.GetCode(), u.GetRoundId() == p.id))
 		return nil
 	}
-	b.book.sameRound(p.id, b.book.rounds[p.id].round, u)
+	b.book.sameRecord("UNSEEN_RESULTS 附帶的這一局", b.book.rounds[p.id], u)
 	return nil
 }
 
@@ -141,28 +142,10 @@ func (b *bot) noReply(err error) error {
 	return err
 }
 
-// replayed 核對原樣重送上一局拿回的結果：要和第一次逐欄相同（餘額不動、沒有再結算），不同就是被接受。
-func (b *bot) replayed(orig *roundRec, r *pb.Round) error {
-	if diffRound(orig.round, r) != "" {
-		b.book.t.mal.Accepted++
-		b.book.sameRound(orig.id, orig.round, r)
-		return nil
-	}
-	b.book.t.mal.Rejected++ // 沒有再結算：拿回的是原結果
-	return nil
-}
-
-// accepted 是伺服器接受了不合法輸入（漏洞）：記下來，並照伺服器做的事記帳、確認，讓後面的對帳不被這一筆拖著錯。
+// accepted 是伺服器接受了不合法輸入（book.attackAccepted），之後補送確認。
 func (b *bot) accepted(ctx context.Context, kind Attack, r *pb.Round) error {
-	b.book.t.mal.Accepted++
-	id := r.GetRoundId()
-	b.book.example(id, "不合法輸入 "+string(kind)+" 被伺服器接受", 0, r.GetTotalBet())
-	if old, ok := b.book.rounds[id]; ok {
-		b.book.sameRound(id, old.round, r)
-	} else {
-		b.book.settle(id, r.GetLineBet(), r.GetCommit(), r)
-	}
-	return b.ack(ctx, id)
+	b.book.attackAccepted(kind, r)
+	return b.ack(ctx, r.GetRoundId())
 }
 
 // last 是最近結算的一局；還沒有就是 nil。

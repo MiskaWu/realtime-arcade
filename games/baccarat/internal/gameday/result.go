@@ -110,6 +110,7 @@ func (r *Result) finish() {
 		what string
 	}{
 		{r.Mismatched, "對不上的列"},
+		{int(min(r.DiffPoints, math.MaxInt32)), "分差額"},
 		{r.LostReplies, "則接受回覆遺失"},
 		{r.Duplicates, "重複結算"},
 		{r.MissingOnServer, "伺服器少記"},
