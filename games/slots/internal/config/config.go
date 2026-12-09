@@ -1,4 +1,4 @@
-// Package config 從 SLOTS_ 前綴的環境變數讀設定。規則數值不是設定，在 games/slots/titles。
+// Package config 從環境變數讀設定。變數名和搶記憶體相同（MR_ 開頭；deploy/README.md「新遊戲的伺服器要配合什麼」），部署時每款用同一份容器範本。規則數值不是設定，在 games/slots/titles。
 // 待遷移：從 games/memory-rush/internal/config 複製，platform/runtime 交付後改用它。
 package config
 
@@ -30,7 +30,7 @@ var (
 	ErrInvalid = errors.New("設定值不合法")
 )
 
-// devSecret 寫在公開的原始碼裡，只在 SLOTS_DEV=1 而且公開埠綁本機時使用。
+// devSecret 寫在公開的原始碼裡，只在 MR_TEST_MODE=1 而且公開埠綁本機時使用。
 const devSecret = "slots-dev-mode-secret-do-not-use-in-prod" //nolint:gosec // 不是密鑰：綁到對外介面時拒絕啟動
 
 // Load 以 lookup（通常是 os.LookupEnv）讀設定並驗證。
@@ -42,32 +42,32 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return def
 	}
 	c := Config{
-		Addr: get("SLOTS_ADDR", "127.0.0.1:8080"), WebDir: get("SLOTS_WEB_DIR", ""),
-		Version: get("SLOTS_VERSION", ""), AllowedOrigins: list(get("SLOTS_ALLOWED_ORIGINS", "")),
+		Addr: get("MR_ADDR", "127.0.0.1:8080"), WebDir: get("MR_WEB_DIR", ""),
+		Version: get("MR_SLOTS_RTP_VERSION", ""), AllowedOrigins: list(get("MR_ALLOWED_ORIGINS", "")),
 	}
-	timeout, err := strconv.Atoi(get("SLOTS_SHUTDOWN_TIMEOUT_MS", "20000"))
+	timeout, err := strconv.Atoi(get("MR_SHUTDOWN_TIMEOUT_MS", "30000"))
 	if err != nil || timeout < 0 {
-		return c, fmt.Errorf("SLOTS_SHUTDOWN_TIMEOUT_MS: %w", ErrInvalid)
+		return c, fmt.Errorf("MR_SHUTDOWN_TIMEOUT_MS: %w", ErrInvalid)
 	}
 	c.ShutdownTimeout = time.Duration(timeout) * time.Millisecond
-	if c.GuestPerMin, err = strconv.Atoi(get("SLOTS_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
-		return c, fmt.Errorf("SLOTS_GUEST_PER_MIN: %w", ErrInvalid)
+	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
+		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
 	}
-	if c.TrustedProxies, err = proxies(list(get("SLOTS_TRUSTED_PROXIES", ""))); err != nil {
-		return c, fmt.Errorf("SLOTS_TRUSTED_PROXIES: %w", err)
+	if c.TrustedProxies, err = proxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
+		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
 	}
-	secret := get("SLOTS_JWT_SECRET", "")
-	if secret == "" && get("SLOTS_DEV", "") == "1" {
+	secret := get("MR_JWT_SECRET", "")
+	if secret == "" && get("MR_TEST_MODE", "") == "1" {
 		if !loopback(c.Addr) {
-			return c, fmt.Errorf("SLOTS_DEV 的預設密鑰只能在 SLOTS_ADDR 綁本機時使用（%s）: %w", c.Addr, ErrInvalid)
+			return c, fmt.Errorf("MR_TEST_MODE 的預設密鑰只能在 MR_ADDR 綁本機時使用（%s）: %w", c.Addr, ErrInvalid)
 		}
 		secret = devSecret
 	}
 	if secret == "" {
-		return c, fmt.Errorf("SLOTS_JWT_SECRET: %w", ErrMissing)
+		return c, fmt.Errorf("MR_JWT_SECRET: %w", ErrMissing)
 	}
 	if len(secret) < 32 {
-		return c, fmt.Errorf("SLOTS_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
+		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
 	return c, nil
