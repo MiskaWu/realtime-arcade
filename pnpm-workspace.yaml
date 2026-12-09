@@ -1,5 +1,7 @@
 packages:
   - games/*/web
+  # 共用的測試工具（tools/netsim、tools/uicheck）；tools/ 底下沒有 package.json 的目錄（Go 工具的 go.mod）不算套件
+  - tools/*
 minimumReleaseAgeExclude:
   - globster@1.0.1
   - knip@6.51.1

@@ -86,6 +86,17 @@ for id in "${ids[@]}"; do
   fi
 done
 
+# 共用的前端測試工具（tools/<名稱>/package.json：netsim、uicheck）：有變更就跑型別檢查與單元測試（瀏覽器自測在 L4）
+for pkg in tools/*/package.json; do
+  [[ -f "$pkg" ]] || continue
+  dir=${pkg%/package.json}
+  tool_changed=$(grep -E "^(package\.json|pnpm-(lock|workspace)\.yaml)\$|^$dir/" <<<"$changed" || true)
+  if [[ -n "$tool_changed" && -d "$dir/node_modules" ]]; then
+    step "$dir：tsc --noEmit" "${pnpm_cmd[@]}" -C "$dir" typecheck
+    step "$dir：vitest" "${pnpm_cmd[@]}" -C "$dir" exec vitest run
+  fi
+done
+
 if [[ -n "$ci_changed" ]]; then
   step "actionlint" go tool -modfile=tools/actionlint/go.mod actionlint -shellcheck=scripts/shellcheck.sh
   step "workflow shell（帶 pipefail 的 bash）" scripts/check-workflow-shell.sh
