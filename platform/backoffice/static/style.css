@@ -1,0 +1,229 @@
+:root {
+  /* 平台設計符記（art/styles/platform/tokens.json）；值由 TestStyleUsesPlatformTokens 對照，只在這一段定義。 */
+  --color-bg-0: #0A0F14;
+  --color-bg-1: #111821;
+  --color-bg-2: #1A2430;
+  --color-border: #2A3746;
+  --color-text-1: #F1F5F9;
+  --color-text-2: #B6C2CF;
+  --color-text-3: #8695A7;
+  --color-primary: #3B9EFF;
+  --color-primaryFill-rest: #1F6FD1;
+  --color-onPrimaryFill: #FFFFFF;
+  --color-secondary: #7A8CA5;
+  --color-accent: #22D3C5;
+  --color-success: #34D399;
+  --color-warning: #FBBF24;
+  --color-danger: #F87171;
+  --font-family-ui: -apple-system, BlinkMacSystemFont, "PingFang TC", Inter, "Noto Sans TC", system-ui, sans-serif;
+  --font-family-mono: "JetBrains Mono", ui-monospace, monospace;
+  --font-size-xs: 12px;
+  --font-size-sm: 14px;
+  --font-size-md: 16px;
+  --font-size-lg: 20px;
+  --font-size-xl: 24px;
+  --font-size-2xl: 32px;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-bold: 700;
+  --font-lineHeight-body: 1.6;
+  --font-lineHeight-heading: 1.2;
+  --radius-sm: 6px;
+  --radius-md: 12px;
+  --radius-pill: 999px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --shadow-card: 0 4px 16px rgba(0,0,0,0.35);
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--color-bg-0); color-scheme: dark; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+body {
+  margin: 0;
+  color: var(--color-text-1);
+  font-family: var(--font-family-ui);
+  font-size: var(--font-size-md);
+  line-height: var(--font-lineHeight-body);
+  -webkit-text-size-adjust: 100%;
+}
+
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 var(--space-4); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+h1, h2, h3 { line-height: var(--font-lineHeight-heading); margin: 0; }
+h1 { font-size: var(--font-size-xl); font-weight: var(--font-weight-bold); letter-spacing: -.02em; }
+h2 { font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); }
+h3 { font-size: var(--font-size-md); font-weight: var(--font-weight-bold); }
+
+.top {
+  background: var(--color-bg-1);
+  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-6) 0 var(--space-4);
+}
+.eyebrow { margin: 0 0 var(--space-2); color: var(--color-accent); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
+.summary { margin: var(--space-3) 0 0; font-size: var(--font-size-md); font-weight: var(--font-weight-medium); max-width: 68ch; }
+.lede { margin: var(--space-2) 0 0; color: var(--color-text-2); font-size: var(--font-size-sm); max-width: 68ch; }
+.lede strong { color: var(--color-text-1); font-weight: var(--font-weight-bold); }
+.meta { margin: var(--space-2) 0 0; color: var(--color-text-3); font-size: var(--font-size-sm); }
+
+/* 時間範圍：分段選擇，選中的用平台的實心色；外框用 secondary（3:1 以上）。 */
+.seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin-top: var(--space-4);
+  padding: var(--space-1);
+  max-width: 420px;
+  border: 1px solid var(--color-secondary);
+  border-radius: var(--radius-md);
+}
+.seg a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-2);
+  font-size: var(--font-size-sm);
+  text-decoration: none;
+  text-align: center;
+}
+.seg a:hover { color: var(--color-text-1); background: var(--color-bg-2); }
+.seg a[aria-current="page"] { color: var(--color-onPrimaryFill); background: var(--color-primaryFill-rest); font-weight: var(--font-weight-bold); }
+a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* 各款遊戲的摘要，點了跳到那一款。 */
+.jump { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+@media (min-width: 720px) { .jump { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.jump a {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-bg-2);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-1);
+  text-decoration: none;
+}
+.jump a:hover { background: var(--color-border); }
+.jump-name { font-weight: var(--font-weight-bold); }
+.jump-line { color: var(--color-text-2); font-size: var(--font-size-xs); }
+
+.game { padding: var(--space-6) 0; border-bottom: 1px solid var(--color-border); scroll-margin-top: var(--space-4); }
+.game-head, .drill-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+
+/* 狀態膠囊（中性）、判定文字（有色）、標籤（底色塊）是三種不同的外觀。 */
+.chip {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 20px;
+  white-space: nowrap;
+}
+.tag { padding: 0 var(--space-2); background: var(--color-bg-2); border-radius: var(--radius-sm); color: var(--color-text-2); font-size: var(--font-size-xs); }
+.tone-neutral, .tone-muted { color: var(--color-text-2); }
+.tone-ok { color: var(--color-success); }
+.tone-warn { color: var(--color-warning); }
+.tone-danger { color: var(--color-danger); }
+
+.reason, .empty { margin: var(--space-3) 0 0; color: var(--color-text-1); }
+.detail { margin: var(--space-1) 0 0; color: var(--color-text-3); font-size: var(--font-size-sm); }
+
+.drill {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+}
+
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
+@media (min-width: 720px) { .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1024px) { .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.stat { padding: var(--space-3); background: var(--color-bg-2); border-radius: var(--radius-sm); min-width: 0; }
+.stat:has(details[open]) { grid-column: 1 / -1; } /* 點開來源時佔滿整列，說明才讀得下 */
+.label { margin: 0; color: var(--color-text-2); font-size: var(--font-size-sm); }
+.sub { display: block; margin: 0; color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); }
+
+.metric summary { display: flex; align-items: baseline; gap: var(--space-2); min-height: 44px; padding-top: var(--space-1); cursor: pointer; list-style: none; }
+.metric summary::-webkit-details-marker { display: none; }
+.num { font-family: var(--font-family-mono); font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.more { color: var(--color-primary); font-size: var(--font-size-xs); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.metric[open] > summary .more { color: var(--color-text-3); }
+
+.src {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-bg-0);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-2);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.src p { margin: 0 0 var(--space-2); }
+.src .plain { color: var(--color-text-1); font-size: var(--font-size-sm); }
+.src .kind, .src .who { color: var(--color-text-3); }
+.src code, .src pre { font-family: var(--font-family-mono); }
+.src pre {
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  max-height: 240px;
+  overflow: auto;
+  background: var(--color-bg-1);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-1);
+  white-space: pre-wrap;
+}
+.tech > summary { display: flex; align-items: center; min-height: 44px; color: var(--color-primary); cursor: pointer; text-decoration: underline; }
+
+/* RTP 表：固定欄寬，點開的來源在格子裡換行，不會把表撐破。 */
+table { width: 100%; margin-top: var(--space-4); border-collapse: collapse; font-size: var(--font-size-sm); table-layout: fixed; }
+caption { text-align: left; padding-bottom: var(--space-2); color: var(--color-text-1); font-weight: var(--font-weight-bold); }
+.caption-note { display: block; color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); }
+th, td { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); text-align: left; vertical-align: top; }
+thead th { color: var(--color-text-3); font-weight: var(--font-weight-medium); border-top: 0; }
+tbody th { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+td .num { font-size: var(--font-size-md); white-space: nowrap; }
+.verdict-text { display: block; font-weight: var(--font-weight-bold); }
+.note { display: block; color: var(--color-text-3); font-size: var(--font-size-xs); }
+.band { font-family: var(--font-family-mono); color: var(--color-text-2); padding-top: var(--space-3); }
+.tone-band-muted { color: var(--color-text-3); }
+
+/* 窄螢幕：每一列是一張小卡，欄名放在值的左邊，不用橫向捲動；角色寫在標記上，讀屏仍當表格念。 */
+@media (max-width: 719px) {
+  table, caption, tbody, tr, th, td { display: block; }
+  thead { display: none; }
+  tr.rtp { padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+  tbody th, tbody td { border-top: 0; padding: var(--space-1) 0; }
+  tbody th { padding-bottom: var(--space-1); font-size: var(--font-size-md); }
+  tbody td { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: baseline; gap: var(--space-3); }
+  tbody td::before { content: attr(data-label); color: var(--color-text-3); font-size: var(--font-size-xs); }
+  .band { padding-top: var(--space-1); }
+}
+@media (min-width: 720px) {
+  .top { padding: var(--space-8) 0 var(--space-6); }
+  h1 { font-size: var(--font-size-2xl); }
+  .wrap { padding: 0 var(--space-6); }
+  thead th:nth-child(1) { width: 18%; }
+  thead th:nth-child(2) { width: 20%; }
+  thead th:nth-child(5) { width: 18%; }
+}
+
+.notes { padding: var(--space-6) var(--space-4) var(--space-8); color: var(--color-text-2); font-size: var(--font-size-sm); }
+.notes h2 { font-size: var(--font-size-md); margin-bottom: var(--space-2); }
+.notes ul { margin: 0; padding-left: var(--space-6); }
+.notes li { margin-bottom: var(--space-1); }
+.declare { margin: 0 0 var(--space-4); color: var(--color-text-2); }
