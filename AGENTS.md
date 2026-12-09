@@ -120,6 +120,7 @@ UI 的 PR 之前要有企劃書、Design 產物與已核准的風格，流程見
 - `games/memory-rush/internal/sim` 不能 import `time`、`math`、`math/rand`、`sync`、`os`、`net`、`log/slog`；要亂數用 `prf`，要時間用 tick。
 - `testing/synctest` 的 bubble 內不能用真實網路；L3 用 `httptest.NewTestServer` 的記憶體網路。
 - TypeScript 有兩個版本並存：`tsc` 是 7.x（型別檢查），ESLint 用的是 6.x 的 API。升級時兩個一起看。
+- 本機服務與測試的固定埠一律走 `scripts/lib/games.sh` 的 `port`/`local_addr`，基準在 1024–32767：Linux 的臨時埠範圍 32768–60999 會被連出去的連線占用，固定埠放進去會偶發撞埠（lessons L-1500）。
 - 行情的中間值必須維持在 2^53 以內，前端驗牌才能用 `number` 重算。
 - 前端性質測試要產生負數時寫 `0 - x`，不寫 `-x`：x = 0 時 `-x` 是 `-0`，protobuf 解回 `+0`，`toEqual` 判不相等（lessons L-005）。
 - 一個檢查因為已知原因失敗（例如產生檔還沒產生、golangci-lint 報 typecheck）時，它的其他結果也一起看不到，不能當成「其餘都過」。先用別的方式拿到真正的結果，例如在放入產生檔的副本裡跑（lessons L-014）。

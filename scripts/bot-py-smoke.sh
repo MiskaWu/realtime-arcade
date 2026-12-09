@@ -6,8 +6,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/games.sh
 G=$(one_game) || exit 1
-ADDR=${MR_SMOKE_ADDR:-127.0.0.1:$(port 38080)}
-ADMIN=${MR_SMOKE_ADMIN:-127.0.0.1:$(port 39090)}
+ADDR=${MR_SMOKE_ADDR:-$(local_addr 27080)} || exit 1
+ADMIN=${MR_SMOKE_ADMIN:-$(local_addr 27090)} || exit 1
 
 go build -o bin/server ./games/$G/cmd/server || exit 1
 mkdir -p bin/logs || exit 1

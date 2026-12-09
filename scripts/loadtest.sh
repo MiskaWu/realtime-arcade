@@ -7,8 +7,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 source scripts/lib/games.sh
 G=$(one_game) || exit 1
-ADDR=${MR_L5_ADDR:-127.0.0.1:$(port 28080)}
-ADMIN=${MR_L5_ADMIN:-127.0.0.1:$(port 29090)}
+ADDR=${MR_L5_ADDR:-$(local_addr 28080)} || exit 1
+ADMIN=${MR_L5_ADMIN:-$(local_addr 29090)} || exit 1
 DURATION=${DURATION:-5m}
 STEP_ROOMS=${STEP_ROOMS:-25}
 STEP_EVERY=${STEP_EVERY:-100s}
