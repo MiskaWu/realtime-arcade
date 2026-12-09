@@ -19,6 +19,7 @@
 | github.com/coder/websocket | v1.8.15 | 06-15（頁面未標年，pkg.go.dev 標 2026） | D | <https://github.com/coder/websocket/releases> |
 | github.com/jackc/pgx/v5 | v5.13.0 | 2026-11-11 | R | <https://pkg.go.dev/github.com/jackc/pgx/v5>（README：支援 Go 1.25+、PostgreSQL 14+）；2026-12-05 以 `go list -m -json` 確認發佈時間 |
 | github.com/prometheus/client_golang | v1.25.0 | 2026-10-08 | R | `go list -m -json github.com/prometheus/client_golang@latest`（proxy.golang.org）；管理埠 `/metrics` 用官方用戶端 |
+| go.yaml.in/yaml/v3 | v3.0.6 | 2026-10-13 | R | `go list -m -json go.yaml.in/yaml/v3@v3.0.6`（proxy.golang.org）；老虎機的款式資料檔（games/slots/docs/spec/engine.md §3）。模組圖原本就經 prometheus/common 帶著 v3.0.5；v4.0.0 在 2026-11-04 才發佈，先用 v3 |
 | google.golang.org/protobuf | v1.36.12 | 2026-08-10 | R | `go list -m -json google.golang.org/protobuf@v1.36.12`（proxy.golang.org）；Go 產生碼的執行期與 `protoc-gen-go`，版本隨 `make proto` 的產生器 |
 | sqlc | v1.31.1 | 2026-04-22 | D | <https://github.com/sqlc-dev/sqlc/releases> |
 | goose（遷移） | v3.29.0 | 10-11 | D | <https://github.com/pressly/goose/releases>（v3.28.0 起最低 Go 1.26） |
