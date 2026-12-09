@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -305,11 +306,16 @@ func TestAtMostOneUnackedRound(t *testing.T) {
 	w.spin(t, "p", 99, 1)
 }
 
-// 同一種子期的序號從 0 起連續，含並行的 Spin 與換種子交錯。
+// 同一種子期的序號從 0 起連續，含並行的 Spin 與換種子交錯。看的是每次下注拿到的局，
+// 不是存起來的紀錄（記憶體儲存只留最近 keptRounds 局）。
 func TestNoncesAreContiguousPerEpoch(t *testing.T) {
 	w := newWorld(t, "v1", nil)
 	w.enter(t, "p")
-	var wg sync.WaitGroup
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		got []Round
+	)
 	for g := range 8 {
 		wg.Go(func() {
 			for i := range 60 {
@@ -324,26 +330,29 @@ func TestNoncesAreContiguousPerEpoch(t *testing.T) {
 					continue
 				}
 				id := rid(g*1000 + i)
-				if _, err := w.Spin(context.Background(), "p", SpinRequest{RoundID: id, Title: "test", LineBet: 1, Commit: st.Account.Active.Commit}); err == nil {
+				if r, err := w.Spin(context.Background(), "p", SpinRequest{RoundID: id, Title: "test", LineBet: 1, Commit: st.Account.Active.Commit}); err == nil {
+					mu.Lock()
+					got = append(got, r)
+					mu.Unlock()
 					_, _ = w.Ack(context.Background(), "p", id)
 				}
 			}
 		})
 	}
 	wg.Wait()
-	rows, err := w.store.History(t.Context(), "p", 1<<20)
-	if err != nil {
-		t.Fatal(err)
+	nonces := map[uint64][]uint64{}
+	for _, r := range got {
+		nonces[r.EpochID] = append(nonces[r.EpochID], r.Nonce)
 	}
-	next := map[uint64]uint64{}
-	for i := range rows {
-		r := rows[len(rows)-1-i].Round // 由舊到新
-		if r.Nonce != next[r.EpochID] {
-			t.Fatalf("種子期 %d：序號 %d，要 %d", r.EpochID, r.Nonce, next[r.EpochID])
+	for epoch, ns := range nonces {
+		slices.Sort(ns)
+		for i, n := range ns {
+			if n != uint64(i) {
+				t.Fatalf("種子期 %d：第 %d 小的序號是 %d（全部 %v）", epoch, i, n, ns)
+			}
 		}
-		next[r.EpochID]++
 	}
-	if len(next) < 3 || len(rows) < 50 {
-		t.Fatalf("只有 %d 期、%d 局，沒有測到交錯", len(next), len(rows))
+	if len(nonces) < 3 || len(got) < 50 {
+		t.Fatalf("只有 %d 期、%d 局，沒有測到交錯", len(nonces), len(got))
 	}
 }

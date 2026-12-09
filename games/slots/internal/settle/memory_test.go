@@ -75,3 +75,43 @@ func TestMemoryCountsRevealedSeeds(t *testing.T) {
 		}
 	}
 }
+
+// 「能不能玩」審查建議：一位玩家一直轉，存的局數不能跟著長大（移除不會動正在寫的人，上限擋不住他）。
+// 紀錄頁最多看 MaxHistory 局、重送與確認只碰最近一局，所以每位玩家只留最近 MaxHistory 局；
+// 移掉的局的分錄併起來，帳照樣平；所屬種子期已經沒有局的揭露種子也一起移掉。
+func TestMemoryKeepsOnlyTheLatestRounds(t *testing.T) {
+	w := newWorld(t, "v1", NewMemory(1<<20))
+	w.enter(t, "heavy")
+	const total = 4*MaxHistory + 7
+	for n := range total {
+		w.spin(t, "heavy", n, 1)
+		w.ack(t, "heavy", n)
+		if n%10 == 9 {
+			w.activate(t, "heavy")
+		}
+		checkAccounting(t, w.store)
+	}
+	if n := stored(w.store); n > 1+2*MaxHistory {
+		t.Fatalf("轉了 %d 局，存了 %d 筆", total, n)
+	}
+
+	rows, err := w.History(t.Context(), "heavy", MaxHistory)
+	if err != nil || len(rows) != MaxHistory || rows[0].Round.ID != rid(total-1) || rows[MaxHistory-1].Round.ID != rid(total-MaxHistory) {
+		t.Fatalf("紀錄頁：%d 筆，%v", len(rows), err)
+	}
+	active := w.state(t, "heavy").Account.Active.ID
+	for _, r := range rows {
+		if (r.Seed != nil) != (r.Round.EpochID < active) {
+			t.Fatalf("第 %s 局（種子期 %d，目前 %d）：揭露的種子 %v", r.Round.ID, r.Round.EpochID, active, r.Seed != nil)
+		}
+	}
+
+	balance := w.balance(t, "heavy")
+	bal := balances(w.store.Entries())
+	if bal[platformAccount] != -OpeningGrant || bal[playerAccount("heavy")] != balance {
+		t.Fatalf("帳不平：%v，餘額 %d", bal, balance)
+	}
+	if again := w.spin(t, "heavy", total-1, 1); again.ID != rid(total-1) || w.balance(t, "heavy") != balance {
+		t.Fatalf("重送最近一局：%s，餘額 %d → %d", again.ID, balance, w.balance(t, "heavy"))
+	}
+}

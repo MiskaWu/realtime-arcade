@@ -88,7 +88,7 @@ type Round struct {
 type Entry struct {
 	From, To string
 	Amount   int64
-	Round    string // 局號；開戶發放時是空字串
+	Round    string // 局號；開戶發放與記憶體儲存併起來的舊局是空字串
 }
 
 // 帳戶名稱。平台帳戶是發放的來源，它的負餘額就是發出的總積分。

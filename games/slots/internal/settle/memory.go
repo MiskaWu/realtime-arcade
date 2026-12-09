@@ -26,7 +26,15 @@ type memPlayer struct {
 	order    []string // 局號，由舊到新
 	acked    map[string]bool
 	revealed map[uint64][32]byte // 種子期 id → 揭露的 server_seed；只存有局的種子期（紀錄頁驗算用）
+	folded   map[route]int64     // 移掉的局的分錄，按付款與收款帳戶併起來
 }
+
+// route 是一筆分錄的付款與收款帳戶。
+type route struct{ from, to string }
+
+// keptRounds 是每位玩家留下的局數：紀錄頁最多看 MaxHistory 局，重送與確認只會碰最近一局。
+// 移掉的局號再被送來會當成新的一局照常扣押注；開獎看的是種子與序號，不是局號，所以換不到東西。
+const keptRounds = MaxHistory
 
 // cost 是一位玩家占的筆數：玩家本身、每一局、每一個揭露的種子。會隨玩家操作變多的東西都要算在這裡，
 // 否則上限永遠不會觸發移除（資安審查 M1：只換種子、不下注，揭露的種子無限累積）。分錄跟著局走，算在局裡。
@@ -70,7 +78,7 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 	}
 	if c.Account != nil {
 		if p == nil {
-			p = &memPlayer{rounds: map[string]Round{}, acked: map[string]bool{}, revealed: map[uint64][32]byte{}}
+			p = &memPlayer{rounds: map[string]Round{}, acked: map[string]bool{}, revealed: map[uint64][32]byte{}, folded: map[route]int64{}}
 			m.players[player] = p
 		}
 		p.account = *c.Account
@@ -92,10 +100,36 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 	}
 	if p != nil {
 		p.ledger = append(p.ledger, c.Entries...)
+		p.trim()
 		m.used += p.cost() - before
 		m.evict(p)
 	}
 	return nil
+}
+
+// trim 只留最近 keptRounds 局。移掉的局的分錄併進 folded（各帳戶的加總不變）；
+// 所屬種子期已經沒有局的揭露種子也移掉。局照時間附加，種子期 id 遞增，所以留下的局最舊的那一局的種子期以前都沒有局了。
+func (p *memPlayer) trim() {
+	drop := len(p.order) - keptRounds
+	if drop <= 0 {
+		return
+	}
+	gone := make(map[string]bool, drop)
+	for _, id := range p.order[:drop] {
+		gone[id] = true
+		delete(p.rounds, id)
+		delete(p.acked, id)
+	}
+	p.order = slices.Delete(p.order, 0, drop)
+	p.ledger = slices.DeleteFunc(p.ledger, func(e Entry) bool {
+		if gone[e.Round] {
+			p.folded[route{e.From, e.To}] += e.Amount
+			return true
+		}
+		return false
+	})
+	oldest := p.rounds[p.order[0]].EpochID
+	maps.DeleteFunc(p.revealed, func(id uint64, _ [32]byte) bool { return id < oldest })
 }
 
 // evict 在超過上限時移除最久沒動的玩家，留一成餘裕；keep 是正在寫的那一位。
@@ -149,7 +183,13 @@ func (m *Memory) Entries() []Entry {
 	defer m.mu.Unlock()
 	var out []Entry
 	for _, id := range slices.Sorted(maps.Keys(m.players)) {
-		out = append(out, m.players[id].ledger...)
+		p := m.players[id]
+		for _, r := range slices.SortedFunc(maps.Keys(p.folded), func(a, b route) int {
+			return cmp.Or(cmp.Compare(a.from, b.from), cmp.Compare(a.to, b.to))
+		}) {
+			out = append(out, Entry{From: r.from, To: r.to, Amount: p.folded[r]})
+		}
+		out = append(out, p.ledger...)
 	}
 	return out
 }
