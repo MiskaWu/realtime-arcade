@@ -166,3 +166,49 @@ func (q *Queries) InsertReplay(ctx context.Context, arg InsertReplayParams) erro
 	_, err := q.db.Exec(ctx, insertReplay, arg.MatchID, arg.Log, arg.Result)
 	return err
 }
+
+const seatsByPlayers = `-- name: SeatsByPlayers :many
+SELECT mp.match_id, mp.seat, mp.player_id::uuid AS player_id, mp.score, mp.chips, mp.wagered, mp.paid_out
+FROM match_players mp
+WHERE mp.player_id = ANY($1::uuid[])
+ORDER BY mp.match_id, mp.seat
+`
+
+type SeatsByPlayersRow struct {
+	MatchID  pgtype.UUID
+	Seat     int16
+	PlayerID pgtype.UUID
+	Score    int64
+	Chips    int64
+	Wagered  int64
+	PaidOut  int64
+}
+
+// 演練對帳（tools/gameday）：這些玩家在 match_players 的每一列，依局與座位排序。只讀。
+func (q *Queries) SeatsByPlayers(ctx context.Context, playerIds []pgtype.UUID) ([]SeatsByPlayersRow, error) {
+	rows, err := q.db.Query(ctx, seatsByPlayers, playerIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SeatsByPlayersRow
+	for rows.Next() {
+		var i SeatsByPlayersRow
+		if err := rows.Scan(
+			&i.MatchID,
+			&i.Seat,
+			&i.PlayerID,
+			&i.Score,
+			&i.Chips,
+			&i.Wagered,
+			&i.PaidOut,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

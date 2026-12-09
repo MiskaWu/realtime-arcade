@@ -149,6 +149,49 @@ func (p *Postgres) GetReplay(ctx context.Context, matchID string) (Replay, error
 	return Replay{Log: row.Log, Result: row.Result}, nil
 }
 
+// SeatsByPlayers 列出這些玩家在每一局的座位，依局與座位排序（演練對帳用，只讀）。
+func (p *Postgres) SeatsByPlayers(ctx context.Context, playerIDs []string) ([]PlayerSeat, error) {
+	ids := make([]pgtype.UUID, len(playerIDs))
+	for i, s := range playerIDs {
+		var err error
+		if ids[i], err = parseUUID(s); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	rows, err := p.q.SeatsByPlayers(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("seats by players: %w", err)
+	}
+	out := make([]PlayerSeat, len(rows))
+	for i, r := range rows {
+		if out[i], err = seatFromRow(r); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// ErrNegativeSeat 是座位列讀到負數：落庫的座位、分數、籌碼、押注、派彩都不會是負數，讀到就是資料壞了。
+// 回錯誤而不是夾成 0：夾掉的話，對帳兩邊可能剛好相等，壞掉的帳就被當成對的。
+var ErrNegativeSeat = errors.New("座位列有負數")
+
+func seatFromRow(r sqlc.SeatsByPlayersRow) (PlayerSeat, error) {
+	for _, f := range []struct {
+		name string
+		v    int64
+	}{{"座位", int64(r.Seat)}, {"分數", r.Score}, {"籌碼", r.Chips}, {"押注", r.Wagered}, {"派彩", r.PaidOut}} {
+		if f.v < 0 {
+			return PlayerSeat{}, fmt.Errorf("局 %s 玩家 %s 的%s是 %d: %w", r.MatchID.String(), r.PlayerID.String(), f.name, f.v, ErrNegativeSeat)
+		}
+	}
+	return PlayerSeat{MatchID: r.MatchID.String(), MatchPlayer: MatchPlayer{
+		Seat: uint8(r.Seat), PlayerID: r.PlayerID.String(), // 座位 0–3（資料表 CHECK）
+		Score: uint64(r.Score), Chips: uint64(r.Chips), Wagered: uint64(r.Wagered), PaidOut: uint64(r.PaidOut),
+	}}, nil
+}
+
 // Ping 確認資料庫可用（/readyz）。
 func (p *Postgres) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)

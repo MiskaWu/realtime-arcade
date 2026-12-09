@@ -27,6 +27,12 @@ type MatchPlayer struct {
 	Score, Chips, Wagered, PaidOut uint64
 }
 
+// PlayerSeat 是某位玩家在某一局的座位結果（演練對帳用，tools/gameday）。
+type PlayerSeat struct {
+	MatchID string
+	MatchPlayer
+}
+
 // Match 是一局要落庫的內容。Replay 與 Result 是已編碼的 protobuf；Replay 為 nil 表示重播被背壓丟棄。
 type Match struct {
 	ID                 string

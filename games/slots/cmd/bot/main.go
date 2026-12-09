@@ -2,6 +2,7 @@
 //
 //	bot play --base https://host/slots --count 3 --name L6   # 部署後檢查（deploy/smoke/l6.sh）：3 個 bot 各轉一局
 //	bot play --rounds 50 --line-bet 10                       # 本機：一個 bot 轉 50 局
+//	bot gameday --plan plan.json --server-log server.log --out result.json   # 演練（tools/gameday）
 //
 // 每個 bot 打完印一行「一局結束」；有任何一個失敗，結束碼是 1。
 package main
@@ -24,7 +25,7 @@ import (
 )
 
 var (
-	errUsage   = errors.New("用法：bot play [旗標]")
+	errUsage   = errors.New("用法：bot play [旗標]，或 bot gameday --plan 計畫檔 --out 結果檔")
 	errNoTitle = errors.New("內建的款式資料沒有任何款式")
 )
 
@@ -37,6 +38,11 @@ func main() {
 }
 
 func run(logger *slog.Logger, args []string) error {
+	if len(args) > 0 && args[0] == "gameday" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		return drill(ctx, logger, args[1:])
+	}
 	if len(args) == 0 || args[0] != "play" {
 		return errUsage
 	}

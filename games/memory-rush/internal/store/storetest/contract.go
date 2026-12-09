@@ -19,6 +19,7 @@ type Store interface {
 	SaveMatch(ctx context.Context, rec *store.Match) error
 	DailyLeaderboard(ctx context.Context, day string, limit int) ([]store.LeaderRow, error)
 	GetReplay(ctx context.Context, matchID string) (store.Replay, error)
+	SeatsByPlayers(ctx context.Context, playerIDs []string) ([]store.PlayerSeat, error)
 }
 
 // newMatch 組一局：scores[i] 為 0 且 who[i] 為空表示 bot。
@@ -116,6 +117,52 @@ func RunContract(t *testing.T, open func(t *testing.T) Store) {
 		}
 		if err := s.SaveMatch(t.Context(), m); !errors.Is(err, store.ErrDuplicate) {
 			t.Fatalf("重複寫入應回 store.ErrDuplicate，實際 %v", err)
+		}
+	})
+
+	t.Run("依玩家列出每局的座位：只列指定的玩家，依局與座位排序", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		a, b, c := ids.UUID(), ids.UUID(), ids.UUID()
+		for _, p := range []store.Player{{ID: a, Name: "Alice"}, {ID: b, Name: "Bob"}, {ID: c, Name: "Carol"}} {
+			if err := s.CreatePlayer(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC)
+		m1 := newMatch(end, [4]string{"", a, c, b}, [4]uint64{0, 300, 400, 500}, true)
+		m2 := newMatch(end.Add(time.Minute), [4]string{b, "", "", ""}, [4]uint64{700, 0, 0, 0}, false)
+		m3 := newMatch(end.Add(2*time.Minute), [4]string{c, "", "", ""}, [4]uint64{900, 0, 0, 0}, true)
+		for _, m := range []*store.Match{m1, m2, m3} {
+			if err := s.SaveMatch(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rows, err := s.SeatsByPlayers(ctx, []string{a, b})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[store.PlayerSeat]bool{
+			{MatchID: m1.ID, MatchPlayer: m1.Players[1]}: true,
+			{MatchID: m1.ID, MatchPlayer: m1.Players[3]}: true,
+			{MatchID: m2.ID, MatchPlayer: m2.Players[0]}: true,
+		}
+		if len(rows) != len(want) {
+			t.Fatalf("應有 %d 列，實際 %d：%+v", len(want), len(rows), rows)
+		}
+		for i, r := range rows {
+			if !want[r] {
+				t.Errorf("多出或內容不符的列：%+v", r)
+			}
+			if i > 0 && (rows[i-1].MatchID > r.MatchID || rows[i-1].MatchID == r.MatchID && rows[i-1].Seat >= r.Seat) {
+				t.Errorf("沒有依局與座位排序：%+v 在 %+v 之後", r, rows[i-1])
+			}
+		}
+		if rows, err := s.SeatsByPlayers(ctx, nil); err != nil || len(rows) != 0 {
+			t.Errorf("沒有玩家時應回空：%v %+v", err, rows)
+		}
+		if _, err := s.SeatsByPlayers(ctx, []string{"not-a-uuid"}); err == nil {
+			t.Error("不合法的玩家 id 應回錯誤，不能當成查無資料")
 		}
 	})
 }

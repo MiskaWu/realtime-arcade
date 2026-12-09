@@ -1,0 +1,63 @@
+# 預設演練劇本（格式 v1，說明見 tools/gameday/README.md）。
+# 參數全部公開：結果檔記下這個檔的 sha256，同一份劇本、同一個 commit 才能比較。
+version: 1
+name: default
+seed: 20261209
+duration: 2m # 每款遊戲開新局的時間；之後等手上的局打完、帳落定才對帳
+
+# 五種族群：share 是佔比（百分比，加總 100），每款遊戲照佔比分配 bot 數（最大餘數法）。
+# network、malicious 是族群共通的行為；怎麼玩寫在各遊戲的 play 底下。
+populations:
+  casual: # 休閒：押小、押得少
+    share: 30
+  normal: # 一般
+    share: 35
+  whale: # 大戶：押最大、押得勤
+    share: 10
+  flaky: # 網路不穩：每則上行訊息延遲 80–400 毫秒，約每 20 秒自己斷線重連一次
+    share: 15
+    network:
+      send_delay_ms: [80, 400]
+      reconnect_every: 20s
+  malicious: # 惡意：照常玩，另外每 4 秒輪流送一種不合法輸入（種類列在各遊戲的 attacks）
+    share: 10
+    malicious:
+      every: 4s
+
+games:
+  memory-rush:
+    bots: 16 # 4 房 × 4 座
+    play: # bet：每發押注（1、2、5）；min_gap–max_gap：兩發之間的 tick 數（20 tick = 1 秒，下限是冷卻 4）
+      casual: { bet: 1, min_gap: 20, max_gap: 60 }
+      normal: { bet: 2, min_gap: 6, max_gap: 12 }
+      whale: { bet: 5, min_gap: 4, max_gap: 6 }
+      flaky: { bet: 2, min_gap: 6, max_gap: 12 }
+      malicious:
+        bet: 2
+        min_gap: 6
+        max_gap: 12
+        attacks: [invalid_bet, bad_angle, stale_seq, garbage]
+  baccarat:
+    bots: 20 # 同一張共用牌桌
+    play: # bet_chance：每局下注的機率（%）；bets_per_round：一局押幾注；stake_units：每注幾個押注單位（20 分）；areas：押各區的機率（%）
+      casual: { bet_chance: 50, bets_per_round: [1, 1], stake_units: [1, 5], areas: { player: 45, banker: 45, tie: 10 } }
+      normal: { bet_chance: 90, bets_per_round: [1, 3], stake_units: [5, 25], areas: { player: 40, banker: 50, tie: 10 } }
+      whale: { bet_chance: 100, bets_per_round: [2, 4], stake_units: [50, 100], areas: { player: 50, banker: 50 } }
+      flaky: { bet_chance: 90, bets_per_round: [1, 3], stake_units: [5, 25], areas: { player: 40, banker: 50, tie: 10 } }
+      malicious:
+        bet_chance: 100
+        bets_per_round: [1, 2]
+        stake_units: [1, 10]
+        areas: { player: 50, banker: 50 }
+        attacks: [bad_amount, over_limit, bad_area, wrong_round, dup_bet_id, garbage]
+  slots:
+    bots: 20 # 每個 bot 是獨立的玩家，各自開戶 5,000
+    play: # line_bets：會押的線注（款式的選項 1、2、5、10；總押注 = 線注 × 10 線，付不起就改押較小的）；gap_ms：兩局之間隔幾毫秒（下限 250，照連線的速率上限）
+      casual: { line_bets: [1, 2], gap_ms: [2000, 5000] }
+      normal: { line_bets: [1, 2, 5], gap_ms: [800, 2000] }
+      whale: { line_bets: [5, 10], gap_ms: [300, 600] }
+      flaky: { line_bets: [1, 2, 5], gap_ms: [800, 2000] }
+      malicious: # 轉得快，才會累積超過 50 局，重送已修剪的局號（trimmed_replay）才送得出去
+        line_bets: [1]
+        gap_ms: [250, 400]
+        attacks: [bad_line_bet, bad_round_id, bad_commit, conflict, replay, unseen, garbage, trimmed_replay]

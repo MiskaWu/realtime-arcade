@@ -96,6 +96,32 @@ func (m *Memory) GetReplay(_ context.Context, matchID string) (Replay, error) {
 	return r, nil
 }
 
+// SeatsByPlayers 列出這些玩家在每一局的座位，依局 id 與座位排序（與 Postgres 版的 uuid 排序一致：小寫十六進位的字串序就是位元組序）。
+// 玩家 id 不是 UUID 時回錯誤（Postgres 版會因型別轉換失敗），不當成查無資料。
+func (m *Memory) SeatsByPlayers(_ context.Context, playerIDs []string) ([]PlayerSeat, error) {
+	want := make(map[string]bool, len(playerIDs))
+	for _, id := range playerIDs {
+		if _, err := parseUUID(id); err != nil {
+			return nil, err
+		}
+		want[id] = true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []PlayerSeat
+	for i := range m.matches {
+		for _, p := range m.matches[i].Players {
+			if p.PlayerID != "" && want[p.PlayerID] {
+				out = append(out, PlayerSeat{MatchID: m.matches[i].ID, MatchPlayer: p})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b PlayerSeat) int {
+		return cmp.Or(cmp.Compare(a.MatchID, b.MatchID), cmp.Compare(a.Seat, b.Seat))
+	})
+	return out, nil
+}
+
 // Ping 永遠成功。
 func (m *Memory) Ping(context.Context) error { return nil }
 
