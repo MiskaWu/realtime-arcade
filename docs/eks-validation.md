@@ -25,7 +25,7 @@
 
 | 項目 | 狀態 | 證據 |
 |---|---|---|
-| Helm 套件（三款各一個 Deployment 與 Service、探針、停止寬限、資源上限） | 完成（PR #94） | `deploy/helm/`；`deploy/helm/test.sh` 64 項全過，CI 的 image workflow 也跑 |
+| Helm 套件（三款各一個 Deployment 與 Service、探針、停止寬限、資源上限；服務只開 ClusterIP、映像一律帶摘要） | 完成（PR #94 與資安審查的追蹤） | `deploy/helm/`；`deploy/helm/test.sh` 全過，CI 的 image workflow 也跑 |
 | 本機 kind 實跑（Kubernetes 1.37，Pod Security restricted） | 完成 | 下方「本機 kind 的數字」 |
 | 給 aws-infra 的叢集開關規格 | 完成，等擁有者轉達 | 下方「給 aws-infra 的叢集開關規格」 |
 | `eks` workflow（部署、L6、滾動更新、強制刪 Pod、每日提醒） | 下一個 PR | — |
