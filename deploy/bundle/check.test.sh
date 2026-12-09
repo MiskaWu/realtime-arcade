@@ -141,6 +141,8 @@ cases=(
   "大廳少了 data-testid=lobby|sed -i.bak 's/data-testid=\"lobby\"/data-testid=\"lobbyx\"/' site.caddy|data-testid"
   "大廳沒有純積分聲明|sed -i.bak 's/純積分，無儲值、無兌換/純積分/g' site.caddy|B13"
   "大廳頁有 Caddy 的佔位|sed -i.bak 's#<title>Realtime Arcade#<title>{path}#' site.caddy|佔位"
+  "大廳頁有讀主機檔案的 Caddy 佔位|sed -i.bak 's#<title>Realtime Arcade#<title>{file./etc/hostname}#' site.caddy|佔位"
+  "大廳頁有讀請求標頭的 Caddy 佔位|sed -i.bak 's#<title>Realtime Arcade#<title>{>X-Real-IP}#' site.caddy|佔位"
   "大廳沒列搶記憶體|sed -i.bak '/lobby-start-memory-rush/d' site.caddy|沒有連到 /memory-rush/"
   "大廳連到沒放的遊戲|sed -i.bak 's#href=\"/memory-rush/\"#href=\"/slots/\"#' site.caddy|只能連到"
   "建置中的後台沒預留路由|sed -i.bak 's/handle @building-ops {/handle @building-opsx {/' site.caddy|handle @building-ops 要回 503"

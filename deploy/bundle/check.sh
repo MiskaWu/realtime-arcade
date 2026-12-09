@@ -303,8 +303,8 @@ for c in "${caddy[@]}"; do
     grep -qxF -- "$t" <<<"$building" ||
       err "$n" "站台設定預留了 /$t/（@building-$t），卻沒列在大廳：大廳要標它建置中（兩邊都從 web-lobby/catalog.json 的 backoffice 來）"
   done
-  if bad_ph=$(grep -nE '\{[A-Za-z0-9_.$-]*\}|\{\$|\\[{}]' <<<"$lobby"); then
-    err "$n" "大廳頁有會被 Caddy 換掉的字樣（佔位、環境變數、反斜線加大括號）：$(head -n 1 <<<"$bad_ph")"
+  if bad_ph=$(grep -nE '\{[^[:space:]]|\\[{}]' <<<"$lobby"); then
+    err "$n" "大廳頁有會被 Caddy 換掉的字樣（{ 後面緊接非空白：佔位、{file.…} 讀檔、環境變數；反斜線加大括號）：$(head -n 1 <<<"$bad_ph")"
   fi
 
   while read -r up; do

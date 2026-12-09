@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015 # 「條件 && ok || no」：ok 只印一行、一定成功，不會兩個都跑
 # web-lobby/render.sh 的回歸測試：大廳列出這個環境放的每一款、沒上架的標「預覽版」、每張卡的「開始」連到該款的網址；
 # 後台（營運後台、GM 後台）列在遊戲後面、標「建置中」且不連過去；
-# 目錄寫錯、會被 Caddy 換掉的字樣（{path}、{$VAR}、\{）都擋下。用法：web-lobby/render.test.sh（只在暫存目錄裡寫檔）。
+# 目錄寫錯都擋下；目錄文字的大括號照 HTML 跳脫，樣板寫出 Caddy 會換掉的字樣（{file.…}、{path}、{$VAR}、\{）擋下。用法：web-lobby/render.test.sh（只在暫存目錄裡寫檔）。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
@@ -11,12 +11,12 @@ fail=0
 ok() { echo "通過    $1"; }
 no() { echo "未通過  $1"; fail=1; }
 
-# render <輸出檔> <上架的遊戲> <遊戲…>：用 $catalog（空的就是真的目錄）產生，結束碼原樣回傳
-catalog=''
+# render <輸出檔> <上架的遊戲> <遊戲…>：用 $catalog、$template（空的就是真的目錄與樣板）產生，結束碼原樣回傳
+catalog='' template=''
 render() {
   local to=$1
   shift
-  LOBBY_CATALOG=${catalog:-$here/catalog.json} "$here/render.sh" "$@" >"$to" 2>"$to.err"
+  LOBBY_CATALOG=${catalog:-$here/catalog.json} LOBBY_TEMPLATE=${template:-$here/lobby.html} "$here/render.sh" "$@" >"$to" 2>"$to.err"
 }
 # card <頁面> <款式 id>：印出那張卡（從 lobby-card-<id> 到 </article>）
 card() { awk -v id="$2" 'index($0, "data-testid=\"lobby-card-" id "\"") { on = 1 } on { print } on && /<\/article>/ { exit }' "$1"; }
@@ -60,7 +60,7 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
   last_card=$(grep -n 'data-testid="lobby-card-' "$tmp/next.html" | tail -n 1 | cut -d: -f1)
   [[ -n "$tools_at" && -n "$last_card" ]] && ((tools_at > last_card)) && ok "後台排在遊戲卡後面" || no "後台區（第 ${tools_at:-?} 行）要在最後一張遊戲卡（第 ${last_card:-?} 行）後面"
   # 不能被 Caddy 換掉：站台設定把整頁寫在 respond 裡，{path} 這類字樣會被換成請求的值、{$VAR} 換成環境變數、\{ 的反斜線被吃掉
-  if grep -nE '\{[A-Za-z0-9_.$-]*\}|\{\$|\\[{}]' "$tmp/next.html"; then no "產生的頁面有會被 Caddy 換掉的字樣（上面幾行）"; else ok "產生的頁面沒有 Caddy 佔位的字樣"; fi
+  if grep -nE '\{[^[:space:]]|\\[{}]' "$tmp/next.html"; then no "產生的頁面有會被 Caddy 換掉的字樣（上面幾行）"; else ok "產生的頁面沒有 Caddy 佔位的字樣"; fi
   if grep -nE '<(script|link|img|iframe|object|embed)[ >]' "$tmp/next.html"; then no "頁面載入了腳本或外部資源（上面幾行）"; else ok "頁面不用腳本、不載入外部樣式與圖片（CSP 是 default-src 'none'）"; fi
 else
   no "三款產生不出來：$(cat "$tmp/next.html.err")"
@@ -110,9 +110,6 @@ bad "款式 id 重複" "兩次" "{\"games\":[$(e memory-rush),$(e memory-rush)]}
 bad "網址不在遊戲底下" "/memory-rush/" "{\"games\":[$(e memory-rush x y ',"path":"/slots/"')]}" "" memory-rush
 bad "網址帶引號" "/memory-rush/" "{\"games\":[$(e memory-rush x y ',"path":"/memory-rush/\"x"')]}" "" memory-rush
 bad "沒有的縮圖" "art" '{"games":[{"id":"memory-rush","name":"x","kind":"y","blurb":"z","art":"nope"}]}' "" memory-rush
-bad "文字像 Caddy 的佔位" "佔位" "{\"games\":[$(e memory-rush '{path}')]}" "" memory-rush
-# shellcheck disable=SC2016 # 要的就是字面的 {$HOME}（Caddy 的環境變數寫法），不展開
-bad "文字帶環境變數" "佔位" "{\"games\":[$(e memory-rush x '{$HOME}')]}" "" memory-rush
 bad "文字有反斜線" "反斜線" "{\"games\":[$(e memory-rush x 'a\\\\{b')]}" "" memory-rush
 bad "文字有換行" "換行" "{\"games\":[$(e memory-rush x 'a\nb')]}" "" memory-rush
 # t <id> [名稱] [介紹]：一筆後台
@@ -123,7 +120,6 @@ bad "後台 id 不合法" "後台 id" "{\"games\":[$(e memory-rush)],\"backoffic
 bad "後台 id 重複" "兩次" "{\"games\":[$(e memory-rush)],\"backoffice\":[$(t ops),$(t ops)]}" "" memory-rush
 bad "後台和遊戲同名" "同名" "{\"games\":[$(e memory-rush)],\"backoffice\":[$(t memory-rush)]}" "" memory-rush
 bad "後台和第二張卡的遊戲同名" "同名" "{\"games\":[$(e memory-rush),$(e neon-quarry x y ',"game":"slots"')],\"backoffice\":[$(t slots)]}" "" memory-rush
-bad "後台文字像 Caddy 的佔位" "佔位" "{\"games\":[$(e memory-rush)],\"backoffice\":[$(t ops '{path}')]}" "" memory-rush
 
 # 5. 文字照 HTML 跳脫；同一款可以有第二張卡（老虎機第二款），沒放的遊戲的卡不出現
 catalog=$tmp/esc.json
@@ -143,6 +139,40 @@ else
   no "只放搶記憶體時產生不出來：$(cat "$tmp/solo.html.err")"
 fi
 catalog=''
+
+# 5b. 大括號：Caddy 把 respond 內文裡的 {…} 當佔位，{file./路徑} 會讀主機上的檔、{$VAR} 讀環境變數。
+#     目錄的文字一律把 { } 跳脫成 &#123; &#125;（瀏覽器照樣顯示大括號）；整頁再擋「{ 後面緊接非空白」與「\{ \}」。
+catalog=$tmp/brace.json
+# shellcheck disable=SC2016 # 要的就是字面的 {$HOME}（Caddy 的環境變數寫法），不展開
+printf '%s' "{\"games\":[$(e memory-rush '{path}' '{file./etc/hostname} 與 {$HOME}'),$(e slots '{http.request.uri}' '{>X-Real-IP}')],\"backoffice\":[$(t gm '{path}' '{file./etc/hostname}')]}" >"$catalog"
+if render "$tmp/brace.html" "" memory-rush slots; then
+  if grep -nE '\{[^[:space:]]|\\[{}]' "$tmp/brace.html"; then no "目錄文字的大括號沒跳脫（上面幾行）"; else ok "目錄文字的大括號都跳脫了，頁面沒有 Caddy 會換掉的字樣"; fi
+  grep -qF '&#123;file./etc/hostname&#125;' "$tmp/brace.html" && ok "{file.…} 照字面顯示（&#123; &#125;）" || no "{file.…} 沒照字面顯示"
+  # shellcheck disable=SC2016 # 字面的 $HOME
+  grep -qF '&#123;$HOME&#125;' "$tmp/brace.html" && ok "{\$HOME} 照字面顯示" || no "{\$HOME} 沒照字面顯示"
+else
+  no "文字帶大括號的目錄產生不出來：$(cat "$tmp/brace.html.err")"
+fi
+catalog=''
+# 樣板自己寫出佔位（例如之後改 lobby.html 時手滑）：整頁的檢查要擋下
+# bad_tpl <名稱> <要塞進 <title> 的字>
+bad_tpl() {
+  sed "s#<title>Realtime Arcade#<title>$2#" "$here/lobby.html" >"$tmp/tpl.html"
+  if template=$tmp/tpl.html render "$tmp/tpl.out" "" memory-rush; then
+    no "樣板有「$1」沒被擋下"
+  elif grep -qF '佔位' "$tmp/tpl.out.err"; then
+    ok "樣板有「$1」擋下"
+  else
+    no "樣板有「$1」的訊息要提到佔位：$(cat "$tmp/tpl.out.err")"
+  fi
+}
+bad_tpl '{file.…}（讀主機上的檔）' '{file./etc/hostname}'
+bad_tpl '{http.request.uri}' '{http.request.uri}'
+bad_tpl '{>標頭}' '{>X-Real-IP}'
+# shellcheck disable=SC2016 # 要的就是字面的 {$HOME}
+bad_tpl '{$VAR}' '{$HOME}'
+bad_tpl '{path}' '{path}'
+bad_tpl '反斜線加大括號' 'a\\{b'
 
 if ((fail)); then echo "render.test.sh：有失敗"; exit 1; fi
 echo "render.test.sh：全部通過"

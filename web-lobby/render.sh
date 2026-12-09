@@ -7,12 +7,12 @@
 # 每款至少一張。不在上架清單裡的遊戲標「預覽版」（還沒正式推出、可以先玩），正式環境（只放上架的）不會出現這個標記。
 # 部署時整頁寫進站台設定、由 Caddy 原樣送出（deploy/bundle/build.sh），所以：
 #   - 文字欄位照 HTML 跳脫；不能有換行、tab、反斜線（Caddy 會吃掉 \{ 的反斜線）
-#   - 整頁不能出現 {名稱} 這種字樣：Caddy 會當成佔位換成請求的值（{path}），{$VAR} 會換成環境變數。範本的 CSS 規則內容都含冒號，不會對上
+#   - 文字欄位的 { } 跳脫成 &#123; &#125;；整頁不能出現「{ 後面緊接非空白」：Caddy 會當成佔位（{path} 換成請求的值、{file./路徑} 讀主機上的檔、{$VAR} 讀環境變數）
 #   - 「開始」的連結和 data-testid 寫在同一行、順序固定（L6 與 site.test.sh 用 sed 讀）
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 catalog=${LOBBY_CATALOG:-$here/catalog.json}
-template=$here/lobby.html
+template=${LOBBY_TEMPLATE:-$here/lobby.html}
 die() { echo "render.sh：$*" >&2; exit 1; }
 
 (($# >= 2)) || die "用法：render.sh <上架的遊戲（以空白分隔，可以是空字串）> <遊戲…>"
@@ -28,6 +28,8 @@ esc() { # HTML 跳脫，結果放在 $escaped。取代字串要加引號：bash 
   escaped=${escaped//>/"&gt;"}
   escaped=${escaped//\"/"&quot;"}
   escaped=${escaped//\'/"&#39;"}
+  escaped=${escaped//\{/"&#123;"} # Caddy 把 {…} 當佔位：{file./路徑} 讀主機上的檔、{$VAR} 讀環境變數
+  escaped=${escaped//\}/"&#125;"}
 }
 
 [[ -f "$template" ]] || die "找不到 $template"
@@ -137,8 +139,9 @@ page=${page//__LOBBY_BAR_NOTE__/"$bar_note"}
 page=${page//__LOBBY_CARDS__/"${cards%$'\n'}"}
 page=${page//__LOBBY_TOOLS__/"$section"}
 if left=$(grep -nE '__LOBBY_[A-Z_]+__' <<<"$page"); then die "lobby.html 有 render.sh 不認得的佔位：$left"; fi
-# 會被 Caddy 換掉的字樣：{名稱}、{$VAR}、\{ \}
-if bad=$(grep -nE '\{[A-Za-z0-9_.$-]*\}|\{\$|\\[{}]' <<<"$page"); then
+# 會被 Caddy 換掉的字樣：{ 後面緊接非空白（{path}、{file./路徑}、{$VAR}、{>標頭}…）、\{ \}。
+# 目錄的文字已經跳脫成 &#123; &#125;，會對上的只剩樣板自己寫的；CSS 規則一律寫成「{ 空白」或「{」放行尾
+if bad=$(grep -nE '\{[^[:space:]]|\\[{}]' <<<"$page"); then
   die "頁面有會被 Caddy 當成佔位換掉的字樣（站台設定把整頁寫在 respond 裡）：$bad"
 fi
 printf '%s\n' "$page"

@@ -103,7 +103,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 - 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的遊戲…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
-  代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（大括號包住的佔位、環境變數、反斜線加大括號），`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
+  代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
 - 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; style-src 'unsafe-inline'`（不准腳本與外部資源）、`X-Content-Type-Options: nosniff`。
 - 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
 - 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
