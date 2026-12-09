@@ -14,7 +14,7 @@ fi
 allow=' TestName '
 mapfile -t names < <(grep -ohE '\b(Test|Fuzz|Benchmark)[A-Z][A-Za-z0-9_]*' "${docs[@]}" | sort -u)
 ((${#names[@]})) || { echo "文件裡找不到任何測試名，檢查本身可能壞了" >&2; exit 1; }
-mapfile -t tests < <(find games/*/internal games/*/cmd -name '*_test.go' | sort)
+mapfile -t tests < <(find games/*/internal games/*/cmd platform -name '*_test.go' | sort)
 ((${#tests[@]})) || { echo "找不到任何 Go 測試檔" >&2; exit 1; }
 bad=0 n=0
 for name in "${names[@]}"; do
