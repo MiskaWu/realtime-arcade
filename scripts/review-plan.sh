@@ -48,7 +48,7 @@ math='/internal/sim/|/internal/(ledger|settle|engine|paytable)/|^platform/(ledge
 # app/tokens.go）：遊戲 internal 底下檔名含 token 的 Go 檔一律派資安，不再逐檔列（#88 資安審查必須修 1）。
 # scripts/ 全部派資安：審查閘門、CI 與上架閘門、秘密與金流的檢查都在這裡，CI 跑的是 PR 自己那份；
 # 要畫出「CI 跑不到」的例外，得跟著 workflow 與測試執行器重算誰呼叫誰，#45 三輪都畫不準（D-2026-12-08-Z-04）。
-security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|^scripts/|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/internal/.*token[^/]*\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
+security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|^scripts/|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/internal/.*token[^/]*\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness|sourcelimit)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
 needs_security() { has "$security"; }
 
 docs_only=false
