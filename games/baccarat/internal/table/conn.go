@@ -94,6 +94,14 @@ func (r *rateBook) size() int {
 type closeReq struct {
 	code   pb.ErrorCode
 	status websocket.StatusCode
+	flush  bool // 關線前先把已排入的訊息送完（sendQueuedOnClose）
+}
+
+// sendQueuedOnClose 列出關線前要先送完已排入訊息的原因。關線指令和訊息走兩條 channel，寫出端兩邊都有東西時
+// select 隨機挑，所以「先排入的先送到」要靠這張表明講，不能靠誰先到。其餘的關線直接丟掉佇列：
+// 佇列滿的連線送不動、被取代的連線沒人在看、送太快或錯誤的連線不必再送。
+var sendQueuedOnClose = map[pb.ErrorCode]bool{
+	pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN: true, // 排空關機：玩家先看到最後一局的結果，才被關線（table.md §10）
 }
 
 // conn 是一條 WebSocket 連線；player、name 在 Hello 通過後固定。out 由 actor 與 reader 寫、writer 讀。
@@ -126,15 +134,15 @@ func (c *conn) offer(b []byte) bool {
 	}
 }
 
-// kick 以錯誤碼關線（丟棄佇列中尚未送出的訊息）。
+// kick 以錯誤碼關線。佇列中尚未送出的訊息照 sendQueuedOnClose 先送完或丟掉；之後 offer 不再排入。
 func (c *conn) kick(code pb.ErrorCode, status int) {
 	c.once.Do(func() {
 		c.alive.Store(false)
-		c.stop <- closeReq{code: code, status: websocket.StatusCode(status)}
+		c.stop <- closeReq{code: code, status: websocket.StatusCode(status), flush: sendQueuedOnClose[code]}
 	})
 }
 
-// writeLoop 依序寫出佇列；收到 stop 後送出 Error（若有）並關線。
+// writeLoop 依序寫出佇列；收到 stop 後（要的話先送完佇列）送出 Error（若有）並關線。
 func (c *conn) writeLoop(ctx context.Context, m *Metrics) {
 	for {
 		select {
@@ -146,6 +154,9 @@ func (c *conn) writeLoop(ctx context.Context, m *Metrics) {
 				return
 			}
 		case req := <-c.stop:
+			if req.flush {
+				c.flush(ctx)
+			}
 			reason := ""
 			if req.code != 0 {
 				c.write(ctx, encode(errorMessage(req.code)))
@@ -155,6 +166,22 @@ func (c *conn) writeLoop(ctx context.Context, m *Metrics) {
 			return
 		case <-ctx.Done():
 			_ = c.ws.CloseNow()
+			return
+		}
+	}
+}
+
+// flush 依序送完關線前已排入的訊息，整段共用一個寫出期限。kick 之後 offer 不再排入，所以佇列只會變短。
+func (c *conn) flush(ctx context.Context) {
+	fctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	for {
+		select {
+		case b := <-c.out:
+			if !c.write(fctx, b) {
+				return
+			}
+		default:
 			return
 		}
 	}

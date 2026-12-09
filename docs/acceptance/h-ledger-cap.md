@@ -21,3 +21,4 @@
 | L15 | 帳本保留的局數比牌桌的去重範圍長：牌桌忘了之後，同一個注單編號帶目前局號重用，隔 11、12 局仍回 `BET_ID_CONFLICT`、不扣款 | `TestLedgerCatchesReuseBeyondTableDedupe`（帳本只留 11 局或 5 局時會紅） |
 | L16 | 帳本收到的扣款都屬於正在收注的那一局：帶舊局號重送、新編號帶舊局號、截止之後才送的注都到不了帳本 | `TestLedgerOnlySeesOpenRound`（包一層帳本，逐筆檢查局號） |
 | L17 | 移除玩家、提早忘局、因為滿了而拒絕扣款或新帳戶的次數有指標 | `TestLedgerMetrics`、`TestEvictionOrder`、`TestNeverEvictsSeatedPlayer`、`TestBetCap`、`TestForgetsSettledOldRounds` |
+| L18 | 排空關機時，連線先依序送完已排入的訊息（最後一局的結果）才以 1001 關線；其他原因的關線照舊丟掉。CI 的 L3 不再因此不穩（lessons L-801） | `TestShutdownCloseSendsQueuedFirst`（連做 20 次）、`TestShutdownFinishesTheRound`（修好後連跑 40 次全過） |
