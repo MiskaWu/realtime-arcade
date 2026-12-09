@@ -59,7 +59,7 @@ sequenceDiagram
 1. **登入**：`POST /v1/auth/guest` 拿到訪客憑證（24 小時）。積分在第一次進桌時才發（[game-rules.md](game-rules.md) §6），只登入不進桌的不佔帳本。用戶端把憑證存在 `localStorage`（讀寫失敗就只放記憶體），剩不到 60 秒就過期的不用、重新登入。
 2. **升級**：連 `ws_url`（對服務根解析的相對參照，伺服器給 `v1/ws`；以 `/` 開頭會讓掛在前綴底下的用戶端連到網站根目錄）。伺服器檢查 `Origin`：沒設定白名單時只允許同源。
 3. **握手**：升級成功後 **3 秒內**必須送出第一則訊息，而且必須是 `Hello`。逾時以 4002 關線（不是 4001：憑證沒有問題，用戶端要保留憑證重連）；第一則不是 `Hello` 或解不開以 4003 關線；版本不符 4004；憑證驗不過 4001。憑證只經由 `Hello` 傳送，不放在網址（會進存取日誌）。
-4. **進桌**：`Hello` 通過後伺服器讓玩家入座（帳本也記為在座，table §5「全桌額度」與 game-rules §6），送出第一則 `TableSnapshot`。重連也一樣：快照是重連後唯一的對時依據（table §9）。坐不下以 4005 關線。
+4. **進桌**：`Hello` 通過後伺服器讓玩家入座（帳本也記為在座，table §5「全桌額度」與 game-rules §6），送出第一則 `TableSnapshot`。重連也一樣：快照是重連後唯一的對時依據（table §9）。坐不下以 4005 關線：牌桌坐滿、同一來源在這桌已經坐了 `SEATS_PER_SOURCE` 位（[table.md](table.md) §1「同一來源的座位上限」，入座與帳本之前就擋），或帳本沒有可以移除的玩家。
 5. **同一位玩家的新連線**：新連線通過 `Hello` 並入座後，舊連線以 4009 關線（舊分頁顯示「在別的分頁開著」，等玩家按「在這裡繼續」，不自動重連，否則兩個分頁會互踢）。
 6. **進行中**：用戶端送 `PlaceBet`、`Ping`；伺服器送廣播與給本人的回覆（§5）。
 7. **閒置**：伺服器 15 秒沒收到用戶端任何訊息就以 1001 關線（不附 `Error`）。用戶端開頭連續送 5 次 `Ping`、間隔 150 ms（取時鐘樣本），之後每 2 秒一次；自己 15 秒沒收到任何訊息就斷線重連。
@@ -155,7 +155,7 @@ sequenceDiagram
 | 4002 | — | 否 | 握手逾時：連上之後 3 秒內沒收到 `Hello`。憑證沒有問題，弱網或剛連上就切到背景都會發生 | `retry` |
 | 4003 | `ERROR_CODE_INVALID_ARGUMENT` | 否 | 第一則不是 `Hello`、解不開、text frame、未知的種類、重複的 `Hello`、`bet_id` 長度不對 | `retry` |
 | 4004 | `ERROR_CODE_UNSUPPORTED_VERSION` | 否 | `protocol_version` 不符 | `outdated` |
-| 4005 | `ERROR_CODE_TABLE_FULL` | 否 | 牌桌坐滿，或帳本沒有可以移除的玩家 | `full` |
+| 4005 | `ERROR_CODE_TABLE_FULL` | 否 | 牌桌坐滿、同一來源在這桌的座位已達 `SEATS_PER_SOURCE`，或帳本沒有可以移除的玩家 | `full` |
 | 4006 | `ERROR_CODE_RATE_LIMITED` | 否 | 上行訊息超過速率 | `retry` |
 | 4008 | `ERROR_CODE_SLOW_CONSUMER` | 否 | 送出佇列滿了 | `retry` |
 | 4009 | `ERROR_CODE_REPLACED` | 否 | 同一位玩家的新連線入座 | `replaced` |
