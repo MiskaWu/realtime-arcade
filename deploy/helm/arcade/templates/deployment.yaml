@@ -4,6 +4,7 @@
 搶記憶體用記憶體儲存（不給 MR_DATABASE_URL），MR_TRUSTED_PROXIES 預設不設。
 */ -}}
 {{- range $id := .Values.games }}
+{{- include "arcade.checkGameId" $id }}
 {{- $ctx := dict "root" $ "id" $id }}
 {{- $s := include "arcade.settings" $ctx | fromJson }}
 {{- $needed := add (int $s.preStopSleepSeconds) (int $s.shutdownTimeoutSeconds) }}
@@ -48,7 +49,7 @@ spec:
       containers:
         - name: server
           image: {{ include "arcade.image" $ | quote }}
-          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy | quote }}
           command: ["/app/{{ $id }}/server"]
           ports:
             - name: http
@@ -75,8 +76,9 @@ spec:
             - name: MR_JWT_SECRET
               valueFrom:
                 secretKeyRef:
-                  name: {{ $.Values.jwtSecret.name }}
-                  key: {{ $.Values.jwtSecret.key }}
+                  # 加引號：值只會是一個字串，不會變成 YAML 結構（結構描述另外限定名稱的格式）
+                  name: {{ $.Values.jwtSecret.name | quote }}
+                  key: {{ $.Values.jwtSecret.key | quote }}
           # Pod 開始終止和轉送規則拿掉它是同時發生的：先照常服務幾秒，等規則更新了才送 SIGTERM。
           # 映像沒有 shell，用 Kubernetes 內建的 sleep 動作，不能寫 exec sleep。
           lifecycle:

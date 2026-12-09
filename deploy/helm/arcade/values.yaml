@@ -10,11 +10,11 @@ games:
 image:
   repository: "" # 必填，例如 ECR 倉庫的網址
   tag: "" # 必填，不可覆寫的標籤（sha-<7> 或 vX.Y.Z），不收 latest
-  digest: "" # 選填 sha256:<64 位十六進位>；有就寫成 倉庫:標籤@摘要，和部署包一樣
+  digest: "" # 必填 sha256:<64 位十六進位>；寫成 倉庫:標籤@摘要，和部署包一樣，標籤被改指也拉不到別份
   pullPolicy: IfNotPresent
 
 # 登入密鑰：既有的 Secret，各款共用同一把（deploy/README.md「新遊戲的伺服器要配合什麼」）。
-# 套件不產生、也不收密鑰的值：值不進 Helm 的發布紀錄。
+# 套件不產生、也不收密鑰的值：值不進 Helm 的發布紀錄。名稱照 Kubernetes 的資源名稱格式（小寫英數、連字號、點）。
 jwtSecret:
   name: arcade-jwt
   key: jwt_secret
@@ -56,6 +56,6 @@ overrides:
         cpu: "1"
         memory: 256Mi
 
+# Service 一律 ClusterIP，類型不開放設定（templates/service.yaml 寫死）；驗證經 port-forward 進去。
 service:
-  type: ClusterIP
   port: 80

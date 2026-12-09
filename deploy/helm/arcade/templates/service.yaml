@@ -1,5 +1,9 @@
-{{- /* 每款一個 Service，只選到自己那款的 Pod。 */ -}}
+{{- /*
+每款一個 Service，只選到自己那款的 Pod。類型寫死 ClusterIP、不開放設定：LoadBalancer／NodePort 會用明文繞過 edge 的 TLS，
+來源也變成節點位址，每 IP 的登入限流失效。部署端用 --skip-schema-validation 關掉結構描述也改不到這裡。
+*/ -}}
 {{- range $id := .Values.games }}
+{{- include "arcade.checkGameId" $id }}
 {{- $ctx := dict "root" $ "id" $id }}
 ---
 apiVersion: v1
@@ -9,12 +13,12 @@ metadata:
   labels:
     {{- include "arcade.labels" $ctx | nindent 4 }}
 spec:
-  type: {{ $.Values.service.type }}
+  type: ClusterIP
   selector:
     {{- include "arcade.selectorLabels" $ctx | nindent 4 }}
   ports:
     - name: http
-      port: {{ $.Values.service.port }}
+      port: {{ int $.Values.service.port }}
       targetPort: http
       protocol: TCP
 {{- end }}

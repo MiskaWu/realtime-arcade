@@ -94,9 +94,15 @@ record "建 kind 叢集" 通過 "Kubernetes $k8s_version"
 
 "$docker" save -o "$tmp/image.tar" "$image" "$repo:$tag2" >/dev/null 2>&1 || die "映像載進叢集" "$docker save 失敗"
 kind load image-archive "$tmp/image.tar" --name "$cluster" >"$tmp/load.log" 2>&1 || { cat "$tmp/load.log"; die "映像載進叢集" "kind load 失敗"; }
-record "映像載進叢集" 通過 "$image、$repo:$tag2（同一份）"
+# 套件的映像一律是 倉庫:標籤@摘要。kind load 進來的映像，節點只用 倉庫:標籤 認得它（摘要掛在 import-<日期> 底下），
+# 用摘要參照會 ErrImageNeverPull；補一個 倉庫@摘要 的名字，等於從倉庫用摘要拉下來之後的樣子（2026-12-09 實測）。
+# 摘要要讀節點上的：podman save 轉成 docker 格式後，摘要和 podman 那邊的不同。
+digest=$("$docker" exec "$node" ctr -n k8s.io images ls "name==$image" | awk 'NR == 2 {print $3}')
+[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "映像載進叢集" "讀不到節點上的映像摘要（得到「$digest」）"
+"$docker" exec "$node" ctr -n k8s.io images tag "$image" "$repo@$digest" >/dev/null || die "映像載進叢集" "補不上 $repo@$digest 這個名字"
+record "映像載進叢集" 通過 "$image、$repo:$tag2（同一份，摘要 ${digest:7:12}…）"
 
-values=(--set image.repository="$repo" --set image.pullPolicy=Never --set "games={$games_set}")
+values=(--set image.repository="$repo" --set "image.digest=$digest" --set image.pullPolicy=Never --set "games={$games_set}")
 
 # ---- 1. 結構：對 API 伺服器嚴格比對 ----
 kc create namespace "$ns" >/dev/null || die "建命名空間" "kubectl create namespace 失敗"
@@ -177,7 +183,7 @@ if helm_run upgrade "$release" "$here/arcade" --namespace "$ns" "${values[@]}" -
     read -r n failed <<<"$(probe_stop "roll-$id")"
     img=$(kc get deploy "$release-$id" -n "$ns" -o jsonpath='{.spec.template.spec.containers[0].image}')
     detail="helm upgrade $took 秒；探測 $n 次、非 200 共 $failed 次；新映像 $img"
-    if [[ $failed == 0 && $img == *":$tag2" ]]; then record "$id：滾動更新不斷線" 通過 "$detail"; else record "$id：滾動更新不斷線" 未通過 "$detail；狀態碼 $(sort "$tmp/probe-roll-$id.log" | uniq -c | tr '\n' ' ')"; fi
+    if [[ $failed == 0 && $img == "$repo:$tag2@$digest" ]]; then record "$id：滾動更新不斷線" 通過 "$detail"; else record "$id：滾動更新不斷線" 未通過 "$detail；狀態碼 $(sort "$tmp/probe-roll-$id.log" | uniq -c | tr '\n' ' ')"; fi
   done
 else
   for id in "${games[@]}"; do probe_stop "roll-$id" >/dev/null; done

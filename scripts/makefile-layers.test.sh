@@ -68,4 +68,18 @@ run verify-l1 GAME=no-such-game && fail "GAME 指向不存在的遊戲卻回 0"
 run verify-l1 GAME=zzz-second || fail "make verify-l1 GAME=zzz-second 應該回 0：$out"
 grep -q 'zzz-second/internal/sim' "$tmp/log" && ! grep -q 'aaa-first' "$tmp/log" || fail "GAME=zzz-second 應該只跑那一款"
 
+# 弱點掃描：主模組之外，tools/go.mod 與每個 tools/*/go.mod 都要掃。模組是自動找的，不靠清單：
+# 清單寫死時 tools/k8s、tools/yq、tools/actionlint、tools/gitleaks 都漏掉過（#94 資安審查）。
+# 一個模組有漏洞時整個 make 要失敗，但其他模組照樣掃完，結果都看得到（lessons L-014）。
+mkdir -p "$tmp/tools/aaa" "$tmp/tools/zzz"
+: >"$tmp/tools/go.mod"
+: >"$tmp/tools/aaa/go.mod"
+: >"$tmp/tools/zzz/go.mod"
+run vuln || fail "沒有漏洞時 make vuln 應該回 0：$out"
+for m in tools tools/aaa tools/zzz; do
+  grep -q -- "govulncheck -C $m tool\$" "$tmp/log" || fail "make vuln 沒有掃工具模組 $m：$(cat "$tmp/log")"
+done
+FAKE_GO_FAIL='-C tools/aaa tool' run vuln && fail "工具模組 tools/aaa 有漏洞時 make vuln 卻回 0（失敗被吞掉）"
+grep -q -- '-C tools/zzz tool' "$tmp/log" || fail "tools/aaa 失敗後 tools/zzz 也要掃完，結果才看得到"
+
 echo "makefile-layers.test：通過"
