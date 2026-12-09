@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/app"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/config"
@@ -171,6 +173,28 @@ func TestGamedayCatchesTamperedServer(t *testing.T) {
 				}
 			},
 		},
+		"紀錄頁替還在用的種子期帶了正確的種子": {
+			bot:    "gd-normal-1",
+			tamper: staleEpoch(true),
+			check: func(t *testing.T, r *Result) {
+				t.Helper()
+				if r.Mismatched != 1 || r.DiffPoints != 0 || r.Unverified != 0 || len(r.Examples) != 1 || !strings.Contains(r.Examples[0].What, "揭露前外洩") {
+					t.Errorf("要只記一列揭露前外洩，每一局照樣以換種子時揭露的種子驗完：%+v", r)
+				}
+			},
+		},
+		"紀錄頁帶了還在用那一期的正確種子，之後換種子揭露錯的種子（資安第三輪的情境）": {
+			bot:    "gd-normal-1",
+			tamper: staleEpoch(false),
+			check: func(t *testing.T, r *Result) {
+				t.Helper()
+				// 外洩那一列的確切例子由上一案斷言；這一期的每一局都重算不符時，結果檔只留前幾個例子，外洩那個可能被截掉。
+				wantExample(t, r, "依揭露的種子重算不符")
+				if r.Mismatched < 2 || r.DiffPoints == 0 || r.Unverified != 0 {
+					t.Errorf("紀錄頁的種子不能蓋掉錯的揭露，這一期的每一局都要重算不符（另加一列外洩）：%+v", r)
+				}
+			},
+		},
 		"重送同一局號拿回不同的結算後餘額": {
 			bot: "gd-malicious-1",
 			tamper: func(seen map[string]int, m *pb.ServerMessage) bool {
@@ -230,4 +254,61 @@ func wantExample(t *testing.T, r *Result, what string) {
 		}
 	}
 	t.Errorf("要有一個例子提到「%s」：%+v", what, r.Examples)
+}
+
+// staleEpoch 讓伺服器在紀錄頁帶出「還在用」那一期的正確種子。真的伺服器只在種子期結束後才帶種子，所以先讓收尾換種子照常發生、
+// 丟掉它的回覆並記下揭露的種子；bot 重連時，把 Welcome 的已啟用種子期改回舊的那一期。對 bot 來說，伺服器說這一期還在用，
+// 紀錄頁卻帶了它的正確種子。keepReveal 時，之後換種子揭露的也改成這個正確的種子；否則照伺服器揭露的（那是下一期的種子，
+// 對舊的那一期是錯的），就是資安第三輪的情境：紀錄頁帶對的種子、換種子時揭露錯的。
+func staleEpoch(keepReveal bool) func(map[string]int, *pb.ServerMessage) bool {
+	var active *pb.ActiveSeed
+	var seed string
+	return func(_ map[string]int, m *pb.ServerMessage) bool {
+		if w := m.GetWelcome(); w != nil {
+			switch a := w.GetSeeds().GetActive(); {
+			case seed == "" && a != nil:
+				active = proto.Clone(a).(*pb.ActiveSeed)
+			case seed != "" && active != nil && w.GetSeeds() != nil:
+				w.GetSeeds().Active = proto.Clone(active).(*pb.ActiveSeed)
+			}
+			return true
+		}
+		sa := m.GetSeedActivated()
+		if sa.GetRevealedServerSeed() == "" {
+			return true
+		}
+		if seed == "" {
+			seed = sa.GetRevealedServerSeed()
+			return false // 丟掉回覆：bot 等到上限，重連再試
+		}
+		if keepReveal {
+			sa.RevealedServerSeed = seed
+		}
+		return true
+	}
+}
+
+// 收尾換種子的回覆遺失（連線沒斷，等到上限）：bot 重連時伺服器已換成下一期，紀錄頁帶出結束那一期的種子，
+// 照樣驗完每一局、判定通過（合法路徑：結束那一期的種子只剩紀錄頁拿得到）。
+func TestGamedayLostFinalSwapReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		swaps := 0
+		res := runL3(t, func(bot string, m *pb.ServerMessage) bool {
+			if bot != "gd-normal-1" || m.GetSeedActivated().GetRevealedServerSeed() == "" {
+				return true
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			swaps++
+			return swaps > 1
+		})
+		t.Log(res.Verdict)
+		if swaps != 2 {
+			t.Fatalf("要丟掉一則換種子的回覆、重試時再收到一則：收到 %d 則", swaps)
+		}
+		if !res.OK || res.Mismatched != 0 || res.Unverified != 0 || len(res.Errors) != 0 {
+			t.Fatalf("回覆遺失之後重連驗完，對帳應通過：%s\n%+v", res.Verdict, res)
+		}
+	})
 }

@@ -48,6 +48,9 @@ type book struct {
 	order   []string          // 局號，照結算順序
 	epochs  map[string]*epoch // 承諾 → bot 啟用的種子期
 	asks    map[string]string // 送出過的 ActivateSeed：期望的承諾 → 玩家種子（game-rules §2.3 的換種子紀錄）
+	active  string            // 伺服器最近一次說還在用的種子期（Welcome、SeedActivated）：它的伺服器種子還不能揭露
+	seeds   map[string]string // 承諾 → 拿來驗算過的伺服器種子：同一期前後揭露不同的種子要記
+	leaked  map[string]bool   // 已經記過揭露前外洩的承諾
 	t       tally
 }
 
@@ -63,7 +66,10 @@ type tally struct {
 var ErrLedger = errors.New("帳對不上")
 
 func newBook(bot string) *book {
-	return &book{bot: bot, rounds: map[string]*roundRec{}, epochs: map[string]*epoch{}, asks: map[string]string{}}
+	return &book{
+		bot: bot, rounds: map[string]*roundRec{}, epochs: map[string]*epoch{}, asks: map[string]string{},
+		seeds: map[string]string{}, leaked: map[string]bool{},
+	}
 }
 
 func absDiff(a, b int64) uint64 { return uint64(max(a-b, b-a)) }
@@ -111,6 +117,7 @@ func (b *book) asked(commit, clientSeed string) { b.asks[commit] = clientSeed }
 // 對不上的種子期不登記：之後在那一期開的每一局都會記對不上。
 func (b *book) seedState(where string, a *pb.ActiveSeed) {
 	c := a.GetCommit()
+	b.active = c
 	if c == "" {
 		if len(b.epochs) > 0 {
 			b.mismatch(where, "bot 啟用過種子期，伺服器卻說沒有已啟用的種子期", 0, 0)
@@ -245,18 +252,24 @@ func diffRound(a, b *pb.Round) string {
 // history 和伺服器的局紀錄逐筆對（由新到舊、最多 historyLimit 局）：
 // 伺服器有、bot 沒記的是 bot 少記（伺服器替玩家多結算了）；bot 最近的局伺服器沒有的是伺服器少記；同一局號出現兩次是重複結算；
 // 同一局的紀錄和當初回的結果不同是紀錄對不上。已結束的種子期，紀錄會帶那一期的伺服器種子：拿來驗算那一期
-// （收尾換種子的回覆遺失時，那一期的種子只剩這裡拿得到）。
+// （收尾換種子的回覆遺失時，那一期的種子只剩這裡拿得到）。還在用的種子期（伺服器最近一次說的 active）帶了種子是
+// 揭露前外洩（game.proto HistoryEntry：還在用是空字串；拿到的人算得出這一期之後的每一局）：記一列，種子不拿來驗算。
 func (b *book) history(entries []*pb.HistoryEntry, cat *catalog) {
 	seen := map[string]bool{}
 	revealed := map[string]string{}
 	for _, e := range entries {
 		r := e.GetRound()
 		id := r.GetRoundId()
-		if s := e.GetServerSeed(); s != "" {
-			if old, ok := revealed[r.GetCommit()]; ok && old != s {
+		if s, c := e.GetServerSeed(), r.GetCommit(); s != "" && c == b.active {
+			if !b.leaked[c] {
+				b.leaked[c] = true
+				b.mismatch("紀錄頁/"+c[:min(len(c), 12)], "紀錄頁帶了還在用的種子期的伺服器種子（揭露前外洩）", 0, 0)
+			}
+		} else if s != "" {
+			if old, ok := revealed[c]; ok && old != s {
 				b.mismatch(id, "紀錄頁同一個種子期揭露了不同的伺服器種子", 0, 0)
 			} else {
-				revealed[r.GetCommit()] = s
+				revealed[c] = s
 			}
 		}
 		if seen[id] {
@@ -290,12 +303,19 @@ func (b *book) history(entries []*pb.HistoryEntry, cat *catalog) {
 // verify 以揭露的伺服器種子驗算這個種子期的每一局（game-rules §9 第 1–4 步：承諾、停點、盤面、贏分）。
 // 不符的局算一列對不上；差額是紀錄與重算的總押注、總贏分之差（逐局核對時已經記過差額的那一欄不再算），
 // 例子的兩個值是重算的總贏分與紀錄的總贏分。重算不出來（款式或輸入不對）時重算值記 0、不加差額。
+// 同一期之前已經用另一個種子驗算過：兩次揭露至少一次是錯的，記一列（局已經驗過也不跳過這個比對）。
 func (b *book) verify(commit, serverSeed string, cat *catalog) {
+	k := commit[:min(len(commit), 12)]
 	raw, err := hex.DecodeString(serverSeed)
 	if err != nil || len(raw) != len(fair.Seed{}) {
-		b.mismatch(commit[:min(len(commit), 12)], "揭露的伺服器種子格式不對", 0, 0)
+		b.mismatch(k, "揭露的伺服器種子格式不對", 0, 0)
 		return
 	}
+	if old, ok := b.seeds[commit]; ok && old != serverSeed {
+		b.mismatch(k, "同一個種子期前後揭露了不同的伺服器種子", 0, 0)
+		return
+	}
+	b.seeds[commit] = serverSeed
 	var seed fair.Seed
 	copy(seed[:], raw)
 	for _, id := range b.order {

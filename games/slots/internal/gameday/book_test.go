@@ -414,6 +414,7 @@ func TestDiffRoundBalances(t *testing.T) {
 }
 
 // 紀錄頁帶著已結束種子期的伺服器種子：收尾換種子的回覆遺失時，靠它驗算那一期，不會整期算成沒驗到。
+// 種子期結束（bot 啟用了下一期；收尾換種子的回覆遺失、重連時伺服器已換成下一期也一樣）之後，紀錄頁帶的伺服器種子拿來驗算。
 func TestBookHistoryRevealsEndedEpochs(t *testing.T) {
 	tb := newTable(t)
 	for name, c := range map[string]struct {
@@ -429,11 +430,82 @@ func TestBookHistoryRevealsEndedEpochs(t *testing.T) {
 			for _, e := range es {
 				e.ServerSeed = hex.EncodeToString(c.seed[:])
 			}
+			tb.end(b)
 			b.history(es, tb.cat)
 			b.unverified()
 			if b.t.unverified != 0 || b.t.mismatched != c.mismatched {
 				t.Fatalf("紀錄頁揭露的種子要拿來驗算：%+v", b.t)
 			}
 		})
+	}
+}
+
+// end 是 bot 啟用了下一個種子期之後：這一期結束，伺服器種子可以揭露。
+func (tb *table) end(b *book) {
+	next := strings.Repeat("ab", 32)
+	b.asked(next, "client-seed-2")
+	b.seedState("進場時的種子期", &pb.ActiveSeed{Commit: next, ClientSeed: "client-seed-2"})
+}
+
+func withSeed(es []*pb.HistoryEntry, s fair.Seed) []*pb.HistoryEntry {
+	for _, e := range es {
+		e.ServerSeed = hex.EncodeToString(s[:])
+	}
+	return es
+}
+
+// 還在用的種子期，紀錄頁的伺服器種子是空字串（game.proto HistoryEntry）。帶了就是揭露前外洩：拿到的人算得出這一期之後的每一局。
+// 記一列外洩，而且這個種子不拿來驗算，驗算以換種子時揭露的為準：揭露錯的照樣每一局重算不符。
+func TestBookHistoryActiveSeedLeak(t *testing.T) {
+	tb := newTable(t)
+	var wrong fair.Seed
+	for i := range wrong {
+		wrong[i] = 1
+	}
+	for name, c := range map[string]struct {
+		reveal     fair.Seed
+		mismatched int
+	}{
+		"換種子時揭露對的種子": {tb.seed, 1},
+		"換種子時揭露錯的種子": {wrong, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := tb.open()
+			es := withSeed(entries(tb.play(b, 3, 1)), tb.seed)
+			b.history(es, tb.cat)
+			b.history(es, tb.cat) // 收尾重試會再讀一次紀錄頁：同一期的外洩只算一列
+			if b.t.mismatched != 1 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "揭露前外洩") {
+				t.Fatalf("紀錄頁帶了還在用的種子期的伺服器種子，要記一列外洩：%+v", b.t)
+			}
+			for _, rec := range b.rounds {
+				if rec.checked {
+					t.Fatalf("外洩的種子不能把局標成已驗算：%s", rec.id)
+				}
+			}
+			tb.end(b)
+			b.verify(tb.commit, hex.EncodeToString(c.reveal[:]), tb.cat)
+			b.unverified()
+			if b.t.unverified != 0 || b.t.mismatched != c.mismatched {
+				t.Fatalf("外洩的種子不拿來驗算：%+v", b.t)
+			}
+		})
+	}
+}
+
+// 同一個種子期前後揭露了兩個不同的伺服器種子，至少一個是錯的：記一列，不因為局已經驗過就跳過。揭露同一個種子不算；
+// 比對的基準是第一次拿來驗算的種子，之後再揭露回那一個也不算。
+func TestBookRevealConflict(t *testing.T) {
+	tb := newTable(t)
+	b := tb.open()
+	rs := tb.play(b, 3, 1)
+	tb.end(b)
+	b.history(withSeed(entries(rs), tb.seed), tb.cat)
+	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
+	clean(t, b)
+	var wrong fair.Seed
+	b.verify(tb.commit, hex.EncodeToString(wrong[:]), tb.cat)
+	b.verify(tb.commit, hex.EncodeToString(tb.seed[:]), tb.cat)
+	if b.t.mismatched != 1 || len(b.t.examples) != 1 || !strings.Contains(b.t.examples[0].What, "前後揭露了不同的伺服器種子") {
+		t.Fatalf("同一個種子期揭露了不同的種子要記一列：%+v", b.t)
 	}
 }
