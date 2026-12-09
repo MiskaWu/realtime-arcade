@@ -554,4 +554,15 @@ flowchart LR
 - 狀態：部分強制。缺口：開火一秒沒有回音（逾時）仍會抖押注鈕，一樣不是押注的問題；行為這次沒改。
 - 相關：`games/memory-rush/docs/art-direction.md` §6
 
+### L-705　腳本測試在 repo 外面叫 corepack，pnpm 一出新版 CI 就全紅
+
+- 日期：2026-12-09　發現於：CI（main 的 l0-static）
+- 症狀：沒有人改 pnpm，main 與所有 PR 的腳本測試卻一起失敗，訊息是專案鎖 12.26.0、實際跑的是當天剛出的 12.28.0。
+- 根因：corepack 從目前目錄往上找 `package.json` 的 `packageManager` 決定 pnpm 版本，找不到就抓最新版；`pnpm -C` 是 pnpm 啟動之後才換目錄，對 corepack 沒有作用。腳本測試在誘餌 repo 裡跑（L-020），往上找不到，版本等於沒鎖。
+- 為什麼沒有更早被抓到：最新版剛好等於鎖的版本時看不出來；開發用的 Mac 直接用 pnpm，不經過 corepack。
+- 修正：#74：`check-bundle-size.test.sh` 先進到前端目錄再叫 pnpm。其他腳本測試逐支讀過，都先進到 repo 或它的副本才叫工具。
+- 強制手段：`scripts/check-bundle-size.test.sh`：用假的 pnpm 從 repo 外面呼叫，往上要找到 repo 的 `package.json`；放在改之前的寫法上失敗。
+- 狀態：部分強制。缺口：只守這一支；之後新增的腳本測試在誘餌目錄直接叫 corepack，要等鎖的版本落後最新版才會紅。
+- 相關：L-020、L-024
+
 <!-- 新條目加在這裡，編號遞增，不重用 -->
