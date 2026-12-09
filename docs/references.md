@@ -38,6 +38,14 @@
 - 等鎖的公平性：官方文件只寫「沒有死結就會一直等」（13.3），沒有寫等待者的順序。持續有新的 `FOR SHARE` 時，排隊中的 `UPDATE` 可能一直拿不到鎖【推論】；規格靠 `lock_timeout` 接住，只讓界線停住。13.3.4 建議交易對同一個物件第一次就取最嚴的鎖，否則可能死結，所以規格不在持有共享鎖的交易裡更新同一列。<https://www.postgresql.org/docs/18/explicit-locking.html>
 
 
+### pgx v5.13.0 限制資料庫驗證方式（2026-12-10 查，D：讀模組原始碼與 CHANGELOG；搶記憶體連資料庫只走 SCRAM 的依據）
+
+- `require_auth`（`pgconn.Config.RequireAuth`）限制伺服器可以用哪些驗證方式，對應 libpq 的同名參數，v5.10.0 加入。值是逗號分隔的方式名稱（`password`、`md5`、`gss`、`sspi`、`scram-sha-256`、`oauth`、`none`），每項開頭加 `!` 表示禁止清單；空字串是全收。來源可以是連線字串的 `require_auth` 或環境變數 `PGREQUIREAUTH`。`pgconn/config.go`；<https://pkg.go.dev/github.com/jackc/pgx/v5/pgconn>
+- 擋在哪一步：送出啟動訊息之後的驗證迴圈裡，收到 AuthenticationCleartextPassword 或 AuthenticationMD5Password 時先檢查 `require_auth`，不符就關線、回「require_auth check failed」，密碼訊息還沒送出。收到 AuthenticationOk 而用戶端沒完成要求的驗證時也拒絕。每次連線都重新解析 `Config.RequireAuth`，所以 `ParseConfig` 之後直接改欄位也生效。`pgconn/pgconn.go` 的 `connectOne`（同處註解）。2026-12-10 用假的 PostgreSQL 實測：明文、MD5、不驗證直接放行三種都在送出任何位元組前中止（`games/memory-rush/internal/store/postgres_auth_test.go`）。
+- v5.9.0 到 v5.11.0 有繞過：冒名的伺服器跳過驗證直接回 AuthenticationOk 時照收（[GHSA-95fj-3fxw-g62g](https://github.com/jackc/pgx/security/advisories/GHSA-95fj-3fxw-g62g)，高風險），v5.12.0 修正。<https://github.com/jackc/pgx/blob/master/CHANGELOG.md> 5.12.0、5.10.0 兩節。主模組用 v5.13.0；`tools/go.mod` 的 pgx 是 v5.11.0（goose 間接帶入）。
+- 官方文件把 `sslmode=verify-full`、`channel_binding=require`、`require_auth=scram-sha-256` 並列為走不信任網路時要設的三個參數（`pgconn/doc.go` 的 Security 段）。部署包的資料庫沒有設 TLS，所以目前只用得上第三個。
+- 確認一條連線用了哪種驗證：PostgreSQL 16 起的 `SYSTEM_USER` 回「驗證方式:身分」，沒經過驗證（例如 trust）時是 NULL。<https://www.postgresql.org/docs/18/functions-info.html>；2026-12-10 對 `make db-up` 的 postgres:18.7 實測回 `scram-sha-256:` 開頭（`postgres_auth_integration_test.go`）。
+
 ### Go 1.27 中本專案直接依賴的事實（來源：<https://go.dev/doc/go1.27>）
 
 - `goroutineleak` profile 已正式可用（1.26 為實驗），端點 `/debug/pprof/goroutineleak`；`goroutineleakprofile` 實驗旗標已刪除。偵測以可達性為基礎，經由全域變數可達的阻塞可能漏報。
