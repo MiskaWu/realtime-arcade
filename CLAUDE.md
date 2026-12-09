@@ -22,7 +22,7 @@
 | `/acceptance <項目>` | 從 `docs/acceptance/` 取出條件並逐項驗證 |
 | `/review-independent [範圍]` | 交給沒看過實作過程的審查代理 |
 | `/new-game <id>` | 新增一款遊戲：骨架、規章、企劃書、設計產物、conformance |
-| `/lesson <發生了什麼>` | 把一類錯誤記進 lessons.md 並補上防線 |
+| `/lesson <發生了什麼>` | 把一類錯誤記成 `docs/lessons/<編號>.md`（一條一檔）並補上防線 |
 | `/spec-change <要改什麼>` | 改規格、協定或規則數值的標準流程 |
 | `/perf-run <情境>` | 壓測與 profile 流程 |
 | `/asset-review <檔案或目錄>` | 素材自我審查 |

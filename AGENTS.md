@@ -136,7 +136,7 @@ UI 的 PR 之前要有企劃書、Design 產物與已核准的風格，流程見
 4. 四種網路條件下的測試通過（弱網路套件由 F0 線建立；建立前列在 `scripts/conformance-pending.tsv`）。
 5. UI 變更附各視窗尺寸的截圖。
 6. 回報附上指令與輸出（憲法第 7 條）。
-7. 修 bug 時已處理 `docs/lessons.md`（憲法第 11 條）。
+7. 修 bug 時已新增或更新教訓 `docs/lessons/<編號>.md`（一條一檔，流程見 `docs/lessons.md`；憲法第 11 條）。
 8. 沒有留下 TODO 而不建追蹤項目；沒有新增未在 `docs/references.md` 登記的依賴。
 
 原則：能用機器檢查的就不靠人看。
