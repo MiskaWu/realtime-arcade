@@ -56,6 +56,12 @@ export type RejectCode =
   | 'busy';
 
 /**
+ * 換種子紀錄的狀態（game-rules §2.1）：進行中；已啟用（伺服器啟用了期望的承諾，玩家種子對不對另外核對）；
+ * 沒有啟用就結束。「已結束」不等於「啟用過」：第一次進場沒有啟用成功就停下時，伺服器從來沒有這個玩家的種子期。
+ */
+export type SeedRecordState = 'sent' | 'activated' | 'closed';
+
+/**
  * 換種子紀錄（game-rules §2.1）：最後一次送出的 ActivateSeed。存在 localStorage，重新整理後仍在；
  * §2.2 第 1.1 步與 §2.3 第 3 點的核對都以它為準。
  */
@@ -67,7 +73,7 @@ export interface SeedRecord {
   readonly version: string;
   /** 送出前的已啟用承諾；第一次進入是 null。 */
   readonly before: string | null;
-  readonly done: boolean;
+  readonly state: SeedRecordState;
 }
 
 /** 伺服器送來的訊息。 */

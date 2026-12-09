@@ -95,7 +95,7 @@ describe('進場', () => {
   test('重連後種子期變了或不見了（伺服器重啟）：停下來', () => {
     expect(
       run(ready(), { type: 'down' }, welcome({ active: { ...ACTIVE, commit: 'x' } })).s.warning,
-    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, commit: 'x' } });
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, commit: 'x' }, sent: null });
     // 同一期，序號卻比先前小：已結算的局被抹掉了。
     expect(
       run(
@@ -103,7 +103,7 @@ describe('進場', () => {
         { type: 'down' },
         welcome({ active: { ...ACTIVE, nextNonce: 2 } }),
       ).s.warning,
-    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, nextNonce: 2 } });
+    ).toEqual({ reason: 'epoch', server: { ...ACTIVE, nextNonce: 2 }, sent: null });
     expect(run(ready(), { type: 'down' }, welcome({ active: null, pending: PENDING })).s.halt).toBe(
       'reset',
     );
@@ -296,7 +296,7 @@ const REC: SeedRecord = {
   clientSeed: 'seed-1',
   version: V,
   before: null,
-  done: false,
+  state: 'sent',
 };
 /** 第一次進入、送出 ActivateSeed 之後斷線。 */
 const midway = () => run(INITIAL, welcome({ active: null, pending: PENDING }), { type: 'down' }).s;
@@ -309,12 +309,12 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-1', commit: 'p1' }]);
   });
 
-  test('啟用完成，紀錄記為已結束', () => {
+  test('啟用完成，紀錄記為已啟用', () => {
     const s = run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
       active: ACTIVE,
     }).s;
-    expect(s.record).toEqual({ ...REC, done: true });
+    expect(s.record).toEqual({ ...REC, state: 'activated' });
     expect(s.foreign).toBe(false);
   });
 
@@ -351,7 +351,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   ])('%s，已經生效且和紀錄相符：接受，可以轉', (_, after) => {
     const { s, fx } = run(after(midway()), welcome());
     expect(s).toMatchObject({ phase: 'idle', seed: ACTIVE, foreign: false });
-    expect(s.record?.done).toBe(true);
+    expect(s.record?.state).toBe('activated');
     expect(sent(fx)).toEqual([]);
   });
 
@@ -384,8 +384,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   ])('第一次進場，%s後帶回另一期：停在種子警示（種子期不一致），不送出、不能轉', (_, after) => {
     const { s, fx } = run(after(midway()), welcome({ active: elsewhere }), { type: 'spin' });
     expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
-    expect(s.warning).toEqual({ reason: 'epoch', server: elsewhere });
-    expect(s.record?.done).toBe(true);
+    expect(s.warning).toEqual({ reason: 'epoch', server: elsewhere, sent: 'seed-1' });
+    expect(s.record?.state).toBe('closed');
     expect(sent(fx)).toEqual([]);
   });
 
@@ -400,12 +400,47 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     const third = { ...ACTIVE, commit: 'p7', clientSeed: 'elsewhere' };
     const { s } = run(changing, welcome({ active: third }));
     expect(s).toMatchObject({ phase: 'idle', foreign: true, seed: third });
-    expect(s.record?.done).toBe(true);
+    expect(s.record?.state).toBe('closed');
   });
 
   test('這個瀏覽器沒有紀錄（別的裝置啟用的）：只標示，不擋', () => {
     expect(run(INITIAL, welcome())).toMatchObject({ s: { phase: 'idle', foreign: true } });
   });
+
+  // #107 程式審查：「紀錄已結束」不等於「啟用過」。第一次進場沒有啟用成功就結束的紀錄，伺服器之後說沒有種子期，
+  // 是和第一次進場一樣的狀態，不是重設：直接照第一次進場啟用，不顯示「積分已經重設」（missing 那條根本沒有重設）。
+  test.each([
+    [
+      '同版本換掉待啟用種子',
+      welcome({ active: null, pending: { commit: 'p2', version: V } }),
+      'replaced',
+    ],
+    [
+      '換新版本',
+      welcome({ active: null, pending: { commit: 'p2', version: 'h9/1' }, version: 'h9/1' }),
+      'outdated',
+    ],
+    ['沒有待啟用種子', welcome({ active: null, pending: null }), 'missing'],
+    [
+      '伺服器另開一期（C-05）',
+      welcome({ active: { ...ACTIVE, commit: 'p0', clientSeed: 'x' } }),
+      'epoch',
+    ],
+  ])(
+    '第一次進場送出後斷線、重新整理，%s而停下；再重新整理、伺服器沒有種子期：照第一次進場啟用，不是重設',
+    (_, first, why) => {
+      const stopped = run(reload(midway()), first).s;
+      expect(stopped.phase).toBe('halted');
+      expect(stopped.halt === 'seed' ? stopped.warning?.reason : stopped.halt).toBe(why);
+      const { s, fx } = runWith(
+        otherSeeds,
+        reload(stopped),
+        welcome({ active: null, pending: { commit: 'p9', version: V } }),
+      );
+      expect(s).toMatchObject({ phase: 'seeding', halt: null });
+      expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-new', commit: 'p9' }]);
+    },
+  );
 
   // D-2026-12-09-C-04：伺服器沒有種子期、這個瀏覽器卻啟用過（測試版重設了積分，C-02）。三條路收成一個出口：
   // 停下顯示重設、清掉換種子紀錄；玩家照畫面重新整理後照第一次進場啟用，不會再看到一次重設。
@@ -416,7 +451,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     }).s;
   test.each([
     ['同一頁重連', () => run(activated(), { type: 'down' }).s],
-    ['重新整理後（紀錄已結束）', () => reload(activated())],
+    ['重新整理後（紀錄是已啟用）', () => reload(activated())],
     ['換種子中斷線（送出前有一期）', () => ({ ...INITIAL, record: { ...REC, before: 'p0' } })],
   ])('%s，伺服器卻說沒有已啟用的種子期：停下顯示重設、清掉紀錄，不送出', (_, start) => {
     const { s, fx } = run(
@@ -435,13 +470,28 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
     expect(sent(again.fx)).toEqual([{ type: 'activate', clientSeed: 'seed-new', commit: 'p9' }]);
   });
 
+  test('憑證失效、換了訪客（main.ts 送的重設）也從同一個出口停下：清掉換種子紀錄', () => {
+    const s = run(activated(), { type: 'halt', reason: 'reset' }).s;
+    expect(s).toMatchObject({ phase: 'halted', halt: 'reset', record: null, seed: null });
+  });
+
+  test('第一次進場重送途中伺服器多出一期，再斷線又帶回另一期：警示帶著送出的玩家種子', () => {
+    const other = { ...ACTIVE, commit: 'p5', clientSeed: 'x' };
+    // 待啟用仍是期望的承諾：照重送，這一頁暫時記住伺服器說的那一期。
+    const resent = run(reload(midway()), welcome({ active: other, pending: PENDING }));
+    expect(resent.s).toMatchObject({ phase: 'seeding', seed: other });
+    const third = { ...ACTIVE, commit: 'p6', clientSeed: 'y' };
+    const { s } = run(resent.s, { type: 'down' }, welcome({ active: third, pending: null }));
+    expect(s.warning).toEqual({ reason: 'epoch', server: third, sent: 'seed-1' });
+  });
+
   test('版本沒變，待啟用的種子卻被換掉：停在種子警示，不再送出', () => {
     const { s, fx } = run(
       reload(midway()),
       welcome({ active: null, pending: { commit: 'p9', version: V } }),
     );
     expect(s).toMatchObject({ phase: 'halted', warning: { reason: 'replaced' } });
-    expect(s.record?.done).toBe(true);
+    expect(s.record?.state).toBe('closed');
     expect(sent(fx)).toEqual([]);
   });
 
@@ -489,9 +539,9 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
       expect(after.phase).toBe('halted');
       if (why === 'reset' || why === 'outdated') expect(after.halt).toBe(why);
       else expect(after.warning).toEqual({ reason: why });
-      // 重設清掉紀錄（C-04），其他記為已結束。
+      // 重設清掉紀錄（C-04），其他記為沒有啟用就結束。
       if (why === 'reset') expect(after.record).toBeNull();
-      else expect(after.record?.done).toBe(true);
+      else expect(after.record?.state).toBe('closed');
       expect(sent(fx)).toEqual([]);
     },
   );
@@ -525,7 +575,7 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   test('同一頁重連，種子期變了、生效版本也變了：報種子期不一致，不是遊戲更新了', () => {
     const active = { ...ACTIVE, commit: 'x' };
     const { s } = run(ready(), { type: 'down' }, welcome({ active, version: V2 }));
-    expect(s.warning).toEqual({ reason: 'epoch', server: active });
+    expect(s.warning).toEqual({ reason: 'epoch', server: active, sent: null });
   });
 
   test('種子都沒問題、只有版本和生效版本不同：照舊停下並說遊戲更新了', () => {

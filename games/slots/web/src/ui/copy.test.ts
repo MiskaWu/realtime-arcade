@@ -9,7 +9,7 @@ const REC: SeedRecord = {
   clientSeed: 'mine',
   version: 'v1',
   before: null,
-  done: true,
+  state: 'activated',
 };
 const SERVER: ActiveSeed = { commit: 'c1', clientSeed: 'srv', version: 'v1', nextNonce: 4 };
 const LINE_BET: Settled = {
@@ -86,7 +86,9 @@ describe('種子警示的對話框（game-rules §2.3 第 5 點）', () => {
   });
 
   test('種子期變了：列伺服器的承諾與玩家種子和目前餘額', () => {
-    const d = dialog(seedHalt({ reason: 'epoch', server: { ...SERVER, commit: 'c2' } }));
+    const d = dialog(
+      seedHalt({ reason: 'epoch', server: { ...SERVER, commit: 'c2' }, sent: null }),
+    );
     expect(d.seeds).toEqual([
       ['伺服器的承諾', 'c2'],
       ['伺服器用的玩家種子', 'srv'],
@@ -162,7 +164,7 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
     expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
     const d = dialog({ ...s, balance: 4900 });
     expect(d.body).toBe(
-      '這個瀏覽器送出了玩家種子，伺服器卻改用另一期的種子（列在下面），無法證明這一期的結果公平，所以先停止下注。積分以伺服器為準，目前餘額列在下面。重新整理後可以繼續下注，但這一期都無法核對玩家種子。',
+      '伺服器沒有用這個瀏覽器送出的玩家種子，另開了一期，無法證明結果公平，停止下注。積分以伺服器為準；重新整理後可繼續，但無法核對這一期。',
     );
     expect(d.seeds).toEqual([
       ['這個瀏覽器送出的玩家種子', 'seed-1'],
@@ -189,5 +191,17 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
     ).state;
     expect(mine).toMatchObject({ phase: 'idle', foreign: false });
     expect(startText(mine)).toBe('按旋轉開始');
+  });
+
+  // #107 審查：畫面照警示本身說話。第 1.1 步重送時這一頁會暫時記住伺服器說的那一期，用「這一頁有沒有種子期」
+  // 判斷是不是第一次進場，對話框會退回舊說法。
+  test('警示帶著送出的玩家種子時，這一頁有種子期也用第一次進場的說法；沒帶時用舊說法', () => {
+    const server = { ...SERVER, commit: 'c2' };
+    const first = dialog(seedHalt({ reason: 'epoch', server, sent: 'mine' }, { seed: SERVER }));
+    expect(first.body).toContain('伺服器沒有用這個瀏覽器送出的玩家種子');
+    expect(first.seeds[0]).toEqual(['這個瀏覽器送出的玩家種子', 'mine']);
+    const same = dialog(seedHalt({ reason: 'epoch', server, sent: null }, { record: REC }));
+    expect(same.body).toContain('重新連線後');
+    expect(same.seeds.map(([k]) => k)).toEqual(['伺服器的承諾', '伺服器用的玩家種子']);
   });
 });
