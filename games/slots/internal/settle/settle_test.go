@@ -1,0 +1,350 @@
+package settle
+
+import (
+	"context"
+	crand "crypto/rand"
+	"encoding/binary"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// 定理 1、2（game-rules §6）：隨機操作序列的每一步之後，加總等於累計發放、每局分錄加總為 0、玩家餘額非負且等於分錄。
+func TestLedgerConservation(t *testing.T) {
+	t.Parallel()
+	var b [8]byte
+	_, _ = crand.Read(b[:])
+	for _, seed := range []uint64{1, 2, 3, 20261209, binary.LittleEndian.Uint64(b[:])} {
+		t.Run(fmt.Sprint("seed=", seed), func(t *testing.T) {
+			t.Parallel()
+			rng := prng(seed)
+			w := newWorld(t, "v1", nil)
+			players := []string{"p1", "p2", "p3"}
+			opened := map[string]bool{}
+			next, settled := 0, 0
+			for step := range 1500 {
+				p := players[rng.intn(len(players))]
+				w.advance(time.Duration(rng.intn(20)) * time.Second)
+				before := len(w.store.Entries())
+				acc := w.enterQuietly(t, p)
+				opened[p] = true
+				if acc.Unacked != "" && rng.intn(3) > 0 { // 有時候晚一點才確認，有時候一直沒確認就繼續送
+					_, _ = w.Ack(t.Context(), p, acc.Unacked)
+				}
+				req := SpinRequest{RoundID: rid(next), Title: "test", LineBet: []int64{1, 2, 5, 10, 10, 3}[rng.intn(6)], Commit: acc.Active.Commit}
+				switch rng.intn(6) {
+				case 0: // 重送以前的局（可能是別人的局號）
+					req.RoundID = rid(rng.intn(next + 1))
+				case 1:
+					req.Commit[0]++
+				case 2:
+					_, _ = w.Activate(t.Context(), p, "c", acc.Pending.Commit)
+					req = SpinRequest{}
+				default:
+					next++
+				}
+				if req.RoundID != "" {
+					if r, err := w.Spin(t.Context(), p, req); err == nil {
+						settled++
+						if rng.intn(4) > 0 {
+							_, _ = w.Ack(t.Context(), p, r.ID)
+						}
+					}
+				}
+				checkLedger(t, w, opened, before, step)
+			}
+			if settled < 100 {
+				t.Fatalf("只結算了 %d 局，序列沒有測到東西", settled)
+			}
+		})
+	}
+}
+
+func (w *world) enterQuietly(t *testing.T, player string) Account {
+	t.Helper()
+	for {
+		st := w.state(t, player)
+		if st.Account.Active != nil {
+			return st.Account
+		}
+		if _, err := w.Activate(t.Context(), player, "client", st.Account.Pending.Commit); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func checkLedger(t *testing.T, w *world, opened map[string]bool, before, step int) {
+	t.Helper()
+	all := w.store.Entries()
+	bal := balances(all)
+	var sum int64
+	for name, v := range bal {
+		if name != platformAccount {
+			sum += v
+		}
+	}
+	if want := int64(len(opened)) * OpeningGrant; sum != want || bal[platformAccount] != -want {
+		t.Fatalf("第 %d 步：帳戶加總 %d、平台 %d，累計發放 %d", step, sum, bal[platformAccount], want)
+	}
+	for p := range opened {
+		if got := w.state(t, p).Account.Balance; got < 0 || got != bal[playerAccount(p)] {
+			t.Fatalf("第 %d 步：%s 餘額 %d，分錄算出 %d", step, p, got, bal[playerAccount(p)])
+		}
+	}
+	for _, e := range all[before:] {
+		if e.Amount <= 0 {
+			t.Fatalf("第 %d 步：分錄金額 %d 不是正數", step, e.Amount)
+		}
+	}
+}
+
+// 定理 3：同一局號不論重複、亂序、並行送幾次，都只有一筆紀錄與一組分錄，每次拿到同一個結果。
+func TestSettleOnceUnderDuplicateReorderAndRetry(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	commit := w.enter(t, "p").Active.Commit
+	const rounds, dup = 20, 16
+	first := make([]Round, rounds)
+	for n := range rounds {
+		got := make([]Round, dup)
+		errs := make([]error, dup)
+		var wg sync.WaitGroup
+		for i := range dup {
+			wg.Go(func() {
+				got[i], errs[i] = w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(n), Title: "test", LineBet: 2, Commit: commit})
+			})
+		}
+		wg.Wait()
+		for i := range dup {
+			if errs[i] != nil || !reflect.DeepEqual(got[i], got[0]) {
+				t.Fatalf("第 %d 局的第 %d 次：%+v, %v；第 0 次 %+v", n, i, got[i], errs[i], got[0])
+			}
+		}
+		first[n] = got[0]
+		w.ack(t, "p", n)
+	}
+	for i := range rounds {
+		n := i * 7 % rounds // 亂序重送很久以前的局
+		r, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(n), Title: "test", LineBet: 2, Commit: commit})
+		if err != nil || !reflect.DeepEqual(r, first[n]) {
+			t.Fatalf("重送第 %d 局：%+v, %v", n, r, err)
+		}
+	}
+	all := w.store.Entries()
+	for n, r := range first {
+		es := roundEntries(all, "p", r.ID)
+		want := 1
+		if r.TotalWin > 0 {
+			want = 2
+		}
+		if len(es) != want || r.Nonce != uint64(n) {
+			t.Fatalf("第 %d 局：%d 筆分錄（要 %d）、序號 %d", n, len(es), want, r.Nonce)
+		}
+		if r.BalanceAfter != r.BalanceBefore-r.TotalBet+r.TotalWin || r.TotalBet != 20 {
+			t.Fatalf("第 %d 局的金額不對：%+v", n, r)
+		}
+	}
+	rows, err := w.History(t.Context(), "p", MaxHistory)
+	if err != nil || len(rows) != rounds {
+		t.Fatalf("紀錄 %d 筆、%v", len(rows), err)
+	}
+}
+
+func TestRoundIDConflict(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	commit := w.enter(t, "p").Active.Commit
+	w.spin(t, "p", 1, 1)
+	before := w.state(t, "p")
+	_, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(1), Title: "test", LineBet: 2, Commit: commit})
+	if codeOf(err) != RoundIDConflict || !reflect.DeepEqual(w.state(t, "p"), before) {
+		t.Fatalf("換線注重送同一局號：%v", err)
+	}
+}
+
+func TestRoundIDIsScopedToPlayer(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	w.enter(t, "a")
+	w.enter(t, "b")
+	ra, rb := w.spin(t, "a", 1, 1), w.spin(t, "b", 1, 1)
+	if ra.Commit == rb.Commit {
+		t.Fatal("兩位玩家拿到同一局")
+	}
+	if len(roundEntries(w.store.Entries(), "a", rid(1))) == 0 || len(roundEntries(w.store.Entries(), "b", rid(1))) == 0 {
+		t.Fatal("兩位玩家要各有自己的分錄")
+	}
+	if ok, err := w.Ack(t.Context(), "c", rid(1)); ok || err == nil {
+		t.Fatalf("沒開戶的玩家 Ack = %v, %v", ok, err)
+	}
+}
+
+// 拒絕的檢查順序（game-rules §6 第 3–8 步）：條件逐項疊加，永遠是最前面的那一項決定錯誤碼；拒絕不改積分與序號。
+func TestRejectionOrder(t *testing.T) {
+	type cond struct {
+		name  string
+		code  Code
+		apply func(*world, *Account, *SpinRequest)
+	}
+	conds := []cond{ // 由前到後，和 §6 的步驟相同
+		{"維護中", TitleUnavailable, func(w *world, _ *Account, _ *SpinRequest) { w.Close() }},
+		{"承諾不同", SeedCommitMismatch, func(_ *world, _ *Account, r *SpinRequest) { r.Commit[0]++ }},
+		{"序號用完", SeedExhausted, func(_ *world, a *Account, _ *SpinRequest) { a.Active.NextNonce = 1 << 48 }},
+		{"版本切換過", VersionChanged, func(_ *world, a *Account, _ *SpinRequest) { a.Active.Version = testVersion("v2", 2) }},
+		{"有未確認的局", UnseenResults, func(_ *world, a *Account, _ *SpinRequest) { a.Unacked = rid(1) }},
+		{"積分不足", InsufficientCredits, func(_ *world, a *Account, _ *SpinRequest) { a.Balance = 9 }},
+	}
+	for mask := 1; mask < 1<<len(conds); mask++ {
+		w := newWorld(t, "v1", nil)
+		w.enter(t, "p")
+		r1 := w.spin(t, "p", 1, 1)
+		w.ack(t, "p", 1)
+		acc := w.state(t, "p").Account
+		epoch := *acc.Active
+		acc.Active = &epoch
+		req := SpinRequest{RoundID: rid(2), Title: "test", LineBet: 1, Commit: epoch.Commit}
+		want := Code(0)
+		var names []string
+		for i, c := range conds {
+			if mask>>i&1 == 1 {
+				c.apply(w, &acc, &req)
+				names = append(names, c.name)
+				if want == 0 {
+					want = c.code
+				}
+			}
+		}
+		name := strings.Join(names, "、")
+		if err := w.store.Update(t.Context(), "p", "", func(Snapshot) (Change, error) { return Change{Account: &acc}, nil }); err != nil {
+			t.Fatal(err)
+		}
+		before, entries := w.state(t, "p"), len(w.store.Entries())
+		if _, err := w.Spin(t.Context(), "p", req); codeOf(err) != want {
+			t.Fatalf("%s：%v，要 %v", name, err, want)
+		}
+		if !reflect.DeepEqual(w.state(t, "p"), before) || len(w.store.Entries()) != entries {
+			t.Fatalf("%s：被拒卻改了狀態", name)
+		}
+		// 已結算的局號在任何狀況下重送，都拿回原結果。
+		if got, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(1), Title: "test", LineBet: 1}); err != nil || !reflect.DeepEqual(got, r1) {
+			t.Fatalf("%s：重送已結算的局得到 %v", name, err)
+		}
+	}
+}
+
+func TestMalformedRequestsChangeNothing(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	acc := w.enter(t, "p")
+	good := SpinRequest{RoundID: rid(1), Title: "test", LineBet: 1, Commit: acc.Active.Commit}
+	for name, edit := range map[string]func(*SpinRequest){
+		"局號空": func(r *SpinRequest) { r.RoundID = "" }, "局號不是 UUID": func(r *SpinRequest) { r.RoundID = "x" },
+		"款式不存在": func(r *SpinRequest) { r.Title = "other" }, "線注 0": func(r *SpinRequest) { r.LineBet = 0 },
+		"線注負數": func(r *SpinRequest) { r.LineBet = -1 }, "線注不在選項": func(r *SpinRequest) { r.LineBet = 3 },
+		"線注過大": func(r *SpinRequest) { r.LineBet = 1 << 62 },
+	} {
+		req := good
+		edit(&req)
+		before, n := w.state(t, "p"), len(w.store.Entries())
+		if _, err := w.Spin(t.Context(), "p", req); codeOf(err) != InvalidRequest {
+			t.Errorf("%s：%v", name, err)
+		}
+		if !reflect.DeepEqual(w.state(t, "p"), before) || len(w.store.Entries()) != n {
+			t.Errorf("%s：改了狀態", name)
+		}
+	}
+	for _, seed := range []string{"", "空白", "a b", string(make([]byte, 65))} {
+		if _, err := w.Activate(t.Context(), "p", seed, acc.Pending.Commit); codeOf(err) != InvalidRequest {
+			t.Errorf("client_seed %q：%v", seed, err)
+		}
+	}
+	for _, n := range []int{0, -1, MaxHistory + 1} {
+		if _, err := w.History(t.Context(), "p", n); codeOf(err) != InvalidRequest {
+			t.Errorf("紀錄筆數 %d：%v", n, err)
+		}
+	}
+}
+
+// 不變量 5：未確認的局最多 1 局，拒絕時附上那一局；確認之後才能開新局。
+func TestAtMostOneUnackedRound(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	commit := w.enter(t, "p").Active.Commit
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	ok := 0
+	for n := range 20 {
+		wg.Go(func() {
+			_, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(n), Title: "test", LineBet: 1, Commit: commit})
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				ok++
+			} else if codeOf(err) != UnseenResults {
+				t.Errorf("第 %d 局：%v", n, err)
+			}
+		})
+	}
+	wg.Wait()
+	st := w.state(t, "p")
+	if ok != 1 || st.Unacked == nil || st.Account.Active.NextNonce != 1 {
+		t.Fatalf("成功 %d 局、未確認 %v", ok, st.Unacked)
+	}
+	_, err := w.Spin(t.Context(), "p", SpinRequest{RoundID: rid(99), Title: "test", LineBet: 1, Commit: commit})
+	if r, isRej := err.(*Rejection); !isRej || r.Round == nil || r.Round.ID != st.Unacked.ID { //nolint:errorlint // 就是要看附帶的局
+		t.Fatalf("拒絕要附上未確認的那一局：%v", err)
+	}
+	before, _ := w.History(t.Context(), "p", 1)
+	if done, err := w.Ack(t.Context(), "p", st.Unacked.ID); !done || err != nil {
+		t.Fatal(done, err)
+	}
+	after, _ := w.History(t.Context(), "p", 1)
+	if !reflect.DeepEqual(before[0].Round, after[0].Round) || before[0].Acked || !after[0].Acked {
+		t.Fatal("確認不得改變局紀錄，只多一筆 Ack")
+	}
+	if done, err := w.Ack(t.Context(), "p", st.Unacked.ID); done || err != nil {
+		t.Fatalf("重複確認要忽略：%v %v", done, err)
+	}
+	w.spin(t, "p", 99, 1)
+}
+
+// 同一種子期的序號從 0 起連續，含並行的 Spin 與換種子交錯。
+func TestNoncesAreContiguousPerEpoch(t *testing.T) {
+	w := newWorld(t, "v1", nil)
+	w.enter(t, "p")
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 60 {
+				st, err := w.Open(context.Background(), "p")
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if g == 0 && i%10 == 0 {
+					w.advance(time.Minute)
+					_, _ = w.Activate(context.Background(), "p", fmt.Sprint("c", i), st.Account.Pending.Commit)
+					continue
+				}
+				id := rid(g*1000 + i)
+				if _, err := w.Spin(context.Background(), "p", SpinRequest{RoundID: id, Title: "test", LineBet: 1, Commit: st.Account.Active.Commit}); err == nil {
+					_, _ = w.Ack(context.Background(), "p", id)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	rows, err := w.store.History(t.Context(), "p", 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := map[uint64]uint64{}
+	for i := range rows {
+		r := rows[len(rows)-1-i].Round // 由舊到新
+		if r.Nonce != next[r.EpochID] {
+			t.Fatalf("種子期 %d：序號 %d，要 %d", r.EpochID, r.Nonce, next[r.EpochID])
+		}
+		next[r.EpochID]++
+	}
+	if len(next) < 3 || len(rows) < 50 {
+		t.Fatalf("只有 %d 期、%d 局，沒有測到交錯", len(next), len(rows))
+	}
+}

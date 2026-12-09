@@ -1,0 +1,127 @@
+// Package settle 是老虎機的結算（docs/spec/game-rules.md §6、§8）：扣注、開獎、派彩、記錄是一個不可分割的操作，
+// 同一個（玩家、局號）最多結算一次。種子期的啟用與未確認的局也在這裡，因為它們和結算共用同一份狀態。
+// 每個操作是一個純決定：讀快照、算出 Change 與回覆；Store 負責把 Change 一次寫入。
+package settle
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ErrNoAccount 代表玩家還沒開戶（沒有先呼叫 Open）。
+var ErrNoAccount = errors.New("玩家還沒開戶")
+
+// Combo 是版本組合（game-rules §1）：承諾涵蓋它，種子期內固定。
+type Combo struct {
+	Hash  [32]byte // 版本雜湊
+	Rules uint32   // rules_version
+}
+
+// Version 是一個 RTP 版本。
+type Version struct {
+	ID    string
+	RTP   string // 既約分數，例如 24/25
+	Combo Combo
+}
+
+// Pending 是待啟用的種子：已公開承諾、還沒配上玩家種子。
+type Pending struct {
+	Seed    [32]byte
+	Commit  [32]byte
+	Version Version
+}
+
+// Epoch 是一個已啟用的種子期。
+type Epoch struct {
+	ID         uint64 // 這位玩家在這一款的第幾期，1 起
+	Seed       [32]byte
+	Commit     [32]byte
+	ClientSeed string
+	Version    Version
+	NextNonce  uint64
+}
+
+// Account 是一位玩家在這一款的狀態；唯讀的快照，改動一律產生新的一份。
+type Account struct {
+	Balance     int64
+	Active      *Epoch // nil = 還沒啟用過種子
+	Pending     Pending
+	Revealed    *[32]byte   // 上一期揭露的 server_seed（ActivateSeed 的冪等重送要帶回）
+	Unacked     string      // 未確認的局號；空字串 = 沒有
+	Activations []time.Time // 最近一分鐘的換種子時間（速率上限）
+}
+
+// Win 是一條中獎線。
+type Win struct {
+	Line       int
+	Symbol     string // 符號 id
+	Count      int
+	Multiplier int64
+	Amount     int64
+}
+
+// Round 是局紀錄（game-rules §9）。寫入後不再改變；確認另記為 Ack。
+type Round struct {
+	ID            string
+	Title         string
+	Version       Version
+	LineBet       int64
+	TotalBet      int64
+	EpochID       uint64
+	Commit        [32]byte
+	ClientSeed    string
+	Nonce         uint64
+	Stops         []int
+	Window        []string // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
+	Wins          []Win
+	TotalWin      int64
+	BalanceBefore int64
+	BalanceAfter  int64
+	At            time.Time
+}
+
+// Entry 是一筆分錄：Amount 從 From 移到 To，恆為正。
+type Entry struct {
+	From, To string
+	Amount   int64
+	Round    string // 局號；開戶發放時是空字串
+}
+
+// 帳戶名稱。平台帳戶是發放的來源，它的負餘額就是發出的總積分。
+const platformAccount = "platform"
+
+func playerAccount(player string) string { return "player/" + player }
+func houseAccount(title string) string   { return "house/" + title }
+
+// Snapshot 是一個操作讀到的狀態。
+type Snapshot struct {
+	Account *Account // nil = 還沒開戶
+	Round   *Round   // 操作指定的局號已有的紀錄
+	Unacked *Round   // 未確認的那一局
+}
+
+// Change 是一個操作的全部寫入，由 Store 一次生效。
+type Change struct {
+	Account *Account // nil = 不改
+	Round   *Round
+	Entries []Entry
+	Ack     string // 要記 Ack 的局號
+	Ended   *Epoch // 這次結束、從此揭露 server_seed 的種子期
+}
+
+// HistoryRow 是紀錄頁的一列。
+type HistoryRow struct {
+	Round Round
+	Acked bool
+	Seed  *[32]byte // 所屬種子期已揭露時的 server_seed
+}
+
+// Store 保存一款老虎機的帳戶、局紀錄與分錄。
+type Store interface {
+	// Update 讀這位玩家的快照、呼叫 fn、把回傳的 Change 一次寫入。同一位玩家的 Update 互斥；
+	// fn 回錯誤或寫入失敗時什麼都不改。roundID 空字串代表這個操作不指定局號。
+	Update(ctx context.Context, player, roundID string, fn func(Snapshot) (Change, error)) error
+	// History 由新到舊回傳最多 limit 局。
+	History(ctx context.Context, player string, limit int) ([]HistoryRow, error)
+}
