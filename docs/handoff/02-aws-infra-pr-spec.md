@@ -152,6 +152,6 @@ oidc_ref           = optional(string)
 
 完整規格在 [docs/eks-validation.md](../eks-validation.md)「給 aws-infra 的叢集開關規格」（X 線，2026-12-09，含台北區域的查證與費用）。要點：
 
-- 預設關閉的開關 `eks_validation_enabled`；開與關各是一個經協調的 PR，用完即關，開啟後 24 小時內一定要關。
-- CI 用專屬角色，信任條件綁 `eks.yml@refs/heads/main`；不沿用部署角色，因為部署角色綁的是 `image.yml`、`release.yml`。叢集內只到一個命名空間。
+- 預設關閉的開關 `eks_validation_enabled`；開與關各是一個經協調的 PR，開、測、關在同一段時間內做完，從開到關不超過 4 小時。
+- CI 用專屬角色（常駐、不計費），信任條件綁 `eks.yml@refs/heads/main`；不沿用部署角色，因為部署角色綁的是 `image.yml`、`release.yml`。叢集內只到 `arcade` 一個命名空間，這個命名空間強制 Pod Security restricted。
 - 只在 12/9 之後、正式環境已上線時才開（開的時機由擁有者決定）。
