@@ -22,6 +22,7 @@ type pageData struct {
 	Summary   string
 	RangeNote string
 	Nav       []navData
+	Notice    string
 }
 
 type navData struct {
@@ -169,6 +170,7 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 	p := pageData{
 		Base: base, Generated: v.GeneratedAt.In(taipei).Format("2006-01-02 15:04:05"), Range: rk,
 		Z: fmt.Sprint(zScore), MinN: formatInt(int64(minEffectiveSamples)),
+		Notice: PointsOnlyNotice,
 	}
 	for _, k := range Ranges {
 		p.Tabs = append(p.Tabs, tabData{Href: base + "?range=" + string(k), Label: rangeLabels[k], Current: k == rk})
