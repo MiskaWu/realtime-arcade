@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,4 +58,77 @@ func TestLoadDeployEnv(t *testing.T) {
 		len(got.TrustedProxies) != 1 || got.TrustedProxies[0].String() != "172.30.0.2" || string(got.JWTSecret) != env["MR_JWT_SECRET"] {
 		t.Fatalf("%+v", got)
 	}
+}
+
+// 統計監聽埠、營運金鑰、演練憑證與部署版本（platform/opsmetrics/SPEC.md §2、§3）。
+// 金鑰與憑證至少 32 位元組；上一把只在輪替時給，不能單獨給；統計埠只綁本機或私有網段、不與公開埠共用，一定要有營運金鑰。
+func TestLoadStatsAndDrill(t *testing.T) {
+	t.Parallel()
+	secret, ops, old, drill := strings.Repeat("s", 32), strings.Repeat("o", 32), strings.Repeat("q", 32), strings.Repeat("d", 32)
+	base := func(kv ...string) map[string]string {
+		env := map[string]string{"MR_JWT_SECRET": secret}
+		for i := 0; i+1 < len(kv); i += 2 {
+			env[kv[i]] = kv[i+1]
+		}
+		return env
+	}
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want error
+	}{
+		"都沒給：統計埠與演練登入關閉": {base(), nil},
+		"統計埠與金鑰":         {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops), nil},
+		"統計埠綁私有網段":       {base("MR_STATS_ADDR", "10.0.0.5:9100", "MR_OPS_KEY", ops), nil},
+		"統計埠與兩把金鑰":       {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops, "MR_OPS_KEY_PREVIOUS", old), nil},
+		"統計埠沒有金鑰":        {base("MR_STATS_ADDR", "127.0.0.1:9100"), ErrMissing},
+		"金鑰沒有統計埠":        {base("MR_OPS_KEY", ops), ErrMissing},
+		"營運金鑰太短":         {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", "short"), ErrInvalid},
+		"上一把營運金鑰太短":      {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops, "MR_OPS_KEY_PREVIOUS", "short"), ErrInvalid},
+		"只給上一把營運金鑰":      {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY_PREVIOUS", old), ErrMissing},
+		"統計埠綁所有介面":       {base("MR_STATS_ADDR", "0.0.0.0:9100", "MR_OPS_KEY", ops), ErrInvalid},
+		"統計埠綁公網位址":       {base("MR_STATS_ADDR", "8.8.8.8:9100", "MR_OPS_KEY", ops), ErrInvalid},
+		"統計埠省略主機":        {base("MR_STATS_ADDR", ":9100", "MR_OPS_KEY", ops), ErrInvalid},
+		"統計埠與公開埠相同":      {base("MR_ADDR", "127.0.0.1:8080", "MR_STATS_ADDR", "127.0.0.1:8080", "MR_OPS_KEY", ops), ErrInvalid},
+		"演練憑證":           {base("MR_DRILL_KEY", drill), nil},
+		"演練憑證兩把":         {base("MR_DRILL_KEY", drill, "MR_DRILL_KEY_PREVIOUS", old), nil},
+		"演練憑證太短":         {base("MR_DRILL_KEY", "short"), ErrInvalid},
+		"只給上一把演練憑證":      {base("MR_DRILL_KEY_PREVIOUS", old), ErrMissing},
+		"部署版本":           {base("MR_BUILD_VERSION", "v0.4.1-3-gabc123"), nil},
+		"部署版本有空白":        {base("MR_BUILD_VERSION", "v 1"), ErrInvalid},
+		"部署版本超過 64 字":    {base("MR_BUILD_VERSION", strings.Repeat("v", 65)), ErrInvalid},
+	} {
+		got, err := Load(func(k string) (string, bool) { v, ok := c.env[k]; return v, ok })
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s：%v，要 %v", name, err, c.want)
+			continue
+		}
+		if s := fmt.Sprint(got.Masked()...); strings.Contains(s, ops) || strings.Contains(s, old) || strings.Contains(s, drill) {
+			t.Errorf("%s：日誌洩漏金鑰或演練憑證", name)
+		}
+		if err != nil {
+			continue
+		}
+		if got.StatsAddr != c.env["MR_STATS_ADDR"] {
+			t.Errorf("%s：統計埠 %q", name, got.StatsAddr)
+		}
+		if want := keys(c.env["MR_OPS_KEY"], c.env["MR_OPS_KEY_PREVIOUS"]); fmt.Sprint(got.OpsKeys) != fmt.Sprint(want) {
+			t.Errorf("%s：營運金鑰 %q，應該是 %q", name, got.OpsKeys, want)
+		}
+		if want := keys(c.env["MR_DRILL_KEY"], c.env["MR_DRILL_KEY_PREVIOUS"]); fmt.Sprint(got.DrillKeys) != fmt.Sprint(want) {
+			t.Errorf("%s：演練憑證 %q，應該是 %q", name, got.DrillKeys, want)
+		}
+		if want := cmp.Or(c.env["MR_BUILD_VERSION"], "dev"); got.Build != want {
+			t.Errorf("%s：部署版本 %q，應該是 %q", name, got.Build, want)
+		}
+	}
+}
+
+func keys(s ...string) [][]byte {
+	var out [][]byte
+	for _, k := range s {
+		if k != "" {
+			out = append(out, []byte(k))
+		}
+	}
+	return out
 }

@@ -14,7 +14,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
 
-// containerBudget 是記憶體儲存塞滿時可以用的堆積：容器的 GOMEMLIMIT 96 MiB 的一半，另一半留給連線與執行環境。
+// containerBudget 是記憶體儲存塞滿時可以用的堆積：容器的 GOMEMLIMIT 96 MiB 的一半，另一半留給統計紀錄（13 MiB 以內，opsstats 的 TestJournalFitsItsBudget）、連線與執行環境。
 const containerBudget = 48 << 20
 
 func liveHeap() uint64 {

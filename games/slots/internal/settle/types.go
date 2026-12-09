@@ -97,7 +97,8 @@ type Round struct {
 type Entry struct {
 	From, To string
 	Amount   int64
-	Round    string // 局號；開戶發放與記憶體儲存併起來的舊局是空字串
+	Round    string    // 局號；開戶發放與記憶體儲存併起來的舊局是空字串
+	At       time.Time // 寫入的時刻（局的分錄等於局的時刻）；記憶體儲存併起來的舊局是零值
 }
 
 // 帳戶名稱。平台帳戶是發放的來源，它的負餘額就是發出的總積分。
@@ -140,4 +141,11 @@ type Store interface {
 	Update(ctx context.Context, player, roundID string, fn func(Snapshot) (Change, error)) error
 	// History 由新到舊回傳最多 limit 局。
 	History(ctx context.Context, player string, limit int) ([]HistoryRow, error)
+}
+
+// Journal 收下每一次生效寫入的局紀錄與分錄（platform/opsmetrics/SPEC.md §6、§9 第 3 項）：統計只從它算。
+// 記憶體儲存會修剪舊局、移除最久沒動的玩家，統計紀錄不跟著刪，所以兩者分開；和帳戶、局紀錄在同一個操作內寫入。
+// round 是 nil 表示這次寫入沒有新的局（例如開戶發放）。實作不得保留或修改傳進來的切片。
+type Journal interface {
+	Record(player string, round *Round, entries []Entry)
 }

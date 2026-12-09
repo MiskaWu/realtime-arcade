@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ import (
 
 // 用戶端的錯誤。
 var (
-	ErrLogin    = errors.New("訪客登入失敗")
+	ErrLogin    = errors.New("登入失敗")
 	ErrProtocol = errors.New("伺服器回的訊息不符協定")
 	ErrRejected = errors.New("伺服器拒絕")
 	ErrLedger   = errors.New("餘額和自己記的帳對不上")
@@ -47,6 +48,14 @@ type Options struct {
 	Rounds     int
 	LineBet    int64
 	ClientSeed string
+	Drill      *Drill // nil = 訪客登入（真人）
+}
+
+// Drill 是演練登入：帶演練憑證、演練編號與 bot 族群，統計才分得出這個 bot（platform/opsmetrics/SPEC.md §3）。
+type Drill struct {
+	Key    string // 演練憑證：秘密，呼叫端從環境變數讀，不放命令列
+	ID     string // 演練編號
+	Cohort string // bot 族群
 }
 
 // Result 是打完之後的狀態。
@@ -54,15 +63,16 @@ type Result struct {
 	Rounds  int
 	Balance int64 // 最後的餘額（和自己記的帳相同）
 	Won     int64 // 各局贏分的合計
+	Wagered int64 // 各局總押注的合計（驗收 F2：和統計的 wager_total 逐位對帳）
 }
 
-// Play 以新的訪客登入、啟用種子期，轉 Rounds 局。
+// Play 以新的訪客登入（或演練登入）、啟用種子期，轉 Rounds 局。
 func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 	if o.Title == "" {
 		return Result{}, fmt.Errorf("沒有指定款式: %w", ErrOption)
 	}
 	base := strings.TrimSuffix(c.Base, "/")
-	tok, err := c.login(ctx, base)
+	tok, err := c.login(ctx, base, o.Drill)
 	if err != nil {
 		return Result{}, err
 	}
@@ -103,10 +113,17 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 	return r, nil
 }
 
-func (c *Client) login(ctx context.Context, base string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/auth/guest", bytes.NewReader(nil))
+func (c *Client) login(ctx context.Context, base string, d *Drill) (string, error) {
+	url := base + "/v1/auth/guest"
+	if d != nil {
+		url = base + "/v1/auth/drill?" + neturl.Values{"drill_id": {d.ID}, "bot_cohort": {d.Cohort}}.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(nil))
 	if err != nil {
 		return "", fmt.Errorf("登入請求: %w", err)
+	}
+	if d != nil {
+		req.Header.Set("Authorization", "Bearer "+d.Key)
 	}
 	h := c.HTTP
 	if h == nil {
@@ -198,7 +215,7 @@ func (s *session) spin(ctx context.Context, o Options, commit string, betUnits i
 	if err := s.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Ack{Ack: &pb.Ack{RoundId: id}}}); err != nil {
 		return err
 	}
-	r.Rounds, r.Balance, r.Won = r.Rounds+1, rd.GetBalanceAfter(), r.Won+won
+	r.Rounds, r.Balance, r.Won, r.Wagered = r.Rounds+1, rd.GetBalanceAfter(), r.Won+won, r.Wagered+bet
 	return nil
 }
 

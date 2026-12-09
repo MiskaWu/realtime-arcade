@@ -25,6 +25,19 @@ func fakeServer(t *testing.T, balanceAfter int64, edit ...func(*pb.Round)) strin
 		}
 		_, _ = w.Write(b)
 	})
+	// 演練登入：憑證是 drill-key、演練 d1、族群 a 才給；其他一律和不存在的路徑一樣（404）。
+	mux.HandleFunc("POST /v1/auth/drill", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Header.Get("Authorization") != "Bearer drill-key" || q.Get("drill_id") != "d1" || q.Get("bot_cohort") != "a" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		b, err := proto.Marshal(&pb.GuestLoginResponse{AccessToken: "tok"})
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write(b)
+	})
 	mux.HandleFunc("GET /v1/ws", func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -118,5 +131,20 @@ func TestPlayCountsFreeSpins(t *testing.T) {
 	}
 	if _, err := (&Client{Base: fakeServer(t, 4995, free(5))}).Play(t.Context(), o); !errors.Is(err, ErrLedger) {
 		t.Fatalf("總贏分漏了免費遊戲要報對帳錯誤，得到 %v", err)
+	}
+}
+
+// 演練登入（驗收 S8）：帶演練憑證、演練編號與族群；押注合計和自己轉的局數對得上。憑證錯就是登入失敗。
+func TestPlayWithDrillLogin(t *testing.T) {
+	t.Parallel()
+	base := fakeServer(t, 4990)
+	o := Options{Title: "t", Rounds: 1, LineBet: 1, ClientSeed: "x", Drill: &Drill{Key: "drill-key", ID: "d1", Cohort: "a"}}
+	r, err := (&Client{Base: base}).Play(t.Context(), o)
+	if err != nil || r.Wagered != 10 || r.Rounds != 1 {
+		t.Fatalf("演練登入：%+v, %v", r, err)
+	}
+	o.Drill = &Drill{Key: "wrong", ID: "d1", Cohort: "a"}
+	if _, err := (&Client{Base: base}).Play(t.Context(), o); !errors.Is(err, ErrLogin) {
+		t.Fatalf("演練憑證錯要報登入失敗，得到 %v", err)
 	}
 }

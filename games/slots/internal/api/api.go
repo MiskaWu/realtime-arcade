@@ -17,6 +17,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/keyring"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -37,20 +38,22 @@ type Config struct {
 	Web         fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好
 	Clock       clock.Clock
 	Logger      *slog.Logger
-	GuestPerMin int          // 每個來源位址每分鐘的訪客登入次數
-	Proxies     []netip.Addr // 受信任的反向代理；空表示不在代理後面，來源一律是 TCP 對端
+	GuestPerMin int           // 每個來源位址每分鐘的訪客登入次數
+	Proxies     []netip.Addr  // 受信任的反向代理；空表示不在代理後面，來源一律是 TCP 對端
+	Drill       *keyring.Ring // 演練憑證；nil 或空 = 演練登入關閉
 }
 
 // Server 是 HTTP 處理器。
 type Server struct {
-	cfg      Config
-	guests   *limiter
-	draining atomic.Bool
+	cfg        Config
+	guests     *limiter
+	drillFails *limiter // 演練登入的失敗次數（每個來源位址）
+	draining   atomic.Bool
 }
 
 // New 建立處理器。
 func New(cfg Config) *Server {
-	return &Server{cfg: cfg, guests: newLimiter(cfg.GuestPerMin, time.Minute)}
+	return &Server{cfg: cfg, guests: newLimiter(cfg.GuestPerMin, time.Minute), drillFails: newLimiter(drillFailsPerMin, time.Minute)}
 }
 
 // Drain 讓 /readyz 回 503。
@@ -60,6 +63,7 @@ func (s *Server) Drain() { s.draining.Store(true) }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/guest", s.guestLogin)
+	mux.HandleFunc("POST /v1/auth/drill", s.drillLogin)
 	mux.Handle("GET /v1/ws", s.cfg.WS)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeText(w, http.StatusOK, "ok") })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {

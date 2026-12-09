@@ -8,3 +8,9 @@ import "embed"
 //
 //go:embed */*.yaml */reels/*.yaml
 var FS embed.FS
+
+// Reports 是每一款已提交的數學報告；營運統計從裡面讀每個版本的變異數（games/slots/internal/opsstats）。
+// 報告與資料一致由 games/slots/internal/mathreport 的 TestReportsUpToDate 保證。
+//
+//go:embed */math-report.md
+var Reports embed.FS

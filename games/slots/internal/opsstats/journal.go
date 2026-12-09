@@ -1,0 +1,218 @@
+// Package opsstats 是老虎機的營運統計端點（platform/opsmetrics/SPEC.md、ADR-0002）：
+// 統計紀錄（Journal）收下每一局與每一筆分錄的副本，統計查詢只從它算；Describe 與 QueryStats 掛在獨立的統計監聽埠，要營運金鑰。
+//
+// 老虎機沒有資料庫：帳戶、局紀錄、分錄都在記憶體儲存（settle.Memory），它會修剪舊局、移除最久沒動的玩家，重啟就清空。
+// 所以統計另存一份只增不改的紀錄，不跟著修剪與移除；重啟一樣清空，完整界線因此回 0（SPEC §4 過渡規則）。
+// 待遷移：MongoDB 轉接器或 platform/ledger 接上之後，查詢改對落庫資料下。
+package opsstats
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"strings"
+	"sync"
+
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/drill"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
+)
+
+// 一筆紀錄的種類：結算紀錄與分錄分開存，重複結算與帳本對帳才是兩個獨立來源（SPEC §6.2、§6.3）。
+type kind uint8
+
+const (
+	kindSettlement kind = iota + 1 // 一局（含它觸發的免費遊戲）：押注、派彩
+	kindWager                      // 分錄：玩家 → 莊家（押注類）
+	kindPayout                     // 分錄：莊家 → 玩家（結果類）
+)
+
+// rec 是統計紀錄的一筆，64 位元組。字串都換成表的索引，塞滿時才放得進預算（TestJournalFitsItsBudget）。
+// 紀錄裡沒有任何「每位玩家一份」的結構：玩家只留編號的雜湊，丟掉最舊的一塊就真的還回記憶體。
+type rec struct {
+	at      int64    // Unix 毫秒：結算紀錄是局的時刻，分錄是它自己的時刻
+	key     [16]byte // 局號（UUID 的位元組）；格式不對的分錄是零值
+	amount  int64    // 結算紀錄：總押注；分錄：金額
+	win     int64    // 結算紀錄：總贏分（含免費遊戲）；分錄不用
+	player  uint64   // 玩家編號 SHA-256 的前 8 位元組：只用來分辨玩家，紀錄裡不留編號本身
+	tag     uint32   // tags 的索引：玩家種類、演練、族群（跟著玩家，編在玩家編號裡）
+	title   uint16   // titles 的索引
+	version uint16   // versions 的索引；分錄是 0（空字串）
+	build   uint16   // builds 的索引：寫下這筆紀錄的行程的部署版本
+	kind    kind
+}
+
+// chunkSize 是每一塊的筆數：整塊配置、整塊丟，長大時不用搬動舊的紀錄。
+const chunkSize = 4096
+
+// DefaultLimit 是統計紀錄的上限筆數：48 塊、12 MiB。一局最多 3 筆（結算、押注、派彩），約可存 6.5 萬到 9.8 萬局。
+const DefaultLimit = 48 * chunkSize
+
+// Journal 是只增不改的統計紀錄。超過上限時整塊丟掉最舊的紀錄（Describe 的來源說明寫明），重啟清空。
+type Journal struct {
+	mu       sync.Mutex
+	limit    int // 上限筆數（整塊計）
+	build    uint16
+	chunks   [][]rec
+	dropped  int64 // 因為上限丟掉的筆數（Describe 寫明統計從哪裡開始）
+	tags     []drill.Tags
+	tagIndex map[drill.Tags]uint32
+	titles   strTable
+	versions strTable
+	builds   strTable
+}
+
+// strTable 把字串換成索引；只增不刪，索引一旦發出就不變。
+type strTable struct {
+	list  []string
+	index map[string]uint16
+}
+
+func (t *strTable) id(s string) uint16 {
+	if i, ok := t.index[s]; ok {
+		return i
+	}
+	if t.index == nil {
+		t.index = map[string]uint16{}
+	}
+	if len(t.list) > 0xffff {
+		return 0 // 表滿了（不會發生：款式、版本、部署版本都是部署時決定的）：歸到空字串
+	}
+	i := uint16(len(t.list))
+	t.list = append(t.list, s)
+	t.index[s] = i
+	return i
+}
+
+// NewJournal 建立空的統計紀錄；build 是這個行程的部署版本，limit 是上限筆數（0 用 DefaultLimit）。
+func NewJournal(build string, limit int) *Journal {
+	if limit <= 0 {
+		limit = DefaultLimit
+	}
+	j := &Journal{limit: max(limit, chunkSize), tagIndex: map[drill.Tags]uint32{}}
+	j.versions.id("") // 索引 0 = 空字串：分錄沒有版本
+	j.titles.id("")
+	j.build = j.builds.id(build)
+	return j
+}
+
+// Record 實作 settle.Journal：在記憶體儲存的同一個操作內呼叫，局與分錄一起生效。
+// 開戶發放（平台 → 玩家）是 SPEC §6.3 的「調整」，不進任何統計，不記。
+func (j *Journal) Record(player string, round *settle.Round, entries []settle.Entry) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if round != nil {
+		j.add(rec{
+			at: round.At.UnixMilli(), key: roundKey(round.ID), amount: round.TotalBet, win: round.TotalWin,
+			player: playerHash(player), tag: j.tag(player), title: j.titles.id(round.Title), version: j.versions.id(round.Version.ID),
+			build: j.build, kind: kindSettlement,
+		})
+	}
+	for _, e := range entries {
+		k, who, title, ok := classify(e)
+		if !ok {
+			continue
+		}
+		j.add(rec{
+			at: e.At.UnixMilli(), key: roundKey(e.Round), amount: e.Amount,
+			player: playerHash(who), tag: j.tag(who), title: j.titles.id(title), build: j.build, kind: k,
+		})
+	}
+}
+
+// classify 依付款與收款帳戶分出分錄種類（SPEC §6.3 的分錄種類表）；帳戶名稱見 settle 的 playerAccount、houseAccount。
+// 押注：玩家 → 莊家；派彩：莊家 → 玩家。老虎機沒有純退款與和局退注。其餘（開戶發放、看不懂的帳戶）不記：
+// 結算寫錯帳戶時帳本那一側就少一筆，對帳差額不為 0。
+func classify(e settle.Entry) (k kind, player, title string, ok bool) {
+	if p, found := strings.CutPrefix(e.From, "player/"); found {
+		if t, house := strings.CutPrefix(e.To, "house/"); house {
+			return kindWager, p, t, true
+		}
+	}
+	if t, found := strings.CutPrefix(e.From, "house/"); found {
+		if p, toPlayer := strings.CutPrefix(e.To, "player/"); toPlayer {
+			return kindPayout, p, t, true
+		}
+	}
+	return 0, "", "", false
+}
+
+// roundKey 把局號（小寫 UUID）換成 16 位元組；格式不對回零值，找不到任何結算紀錄，就是孤兒。
+func roundKey(id string) [16]byte {
+	var k [16]byte
+	b, err := hex.DecodeString(strings.ReplaceAll(id, "-", ""))
+	if err == nil && len(b) == len(k) {
+		copy(k[:], b)
+	}
+	return k
+}
+
+// playerHash 是玩家編號 SHA-256 的前 8 位元組。一百萬位玩家裡有兩位撞在一起的機率約 3×10⁻⁸，
+// 撞了也只讓不同玩家數少 1（結算鍵還有局號，兩位玩家的局號相同的機率可以不計）。
+func playerHash(id string) uint64 {
+	sum := sha256.Sum256([]byte(id))
+	return binary.BigEndian.Uint64(sum[:8])
+}
+
+// tag 回傳玩家種類、演練、族群這一組的索引；組合由演練憑證的持有者決定，數量有限。
+func (j *Journal) tag(player string) uint32 {
+	t := drill.Of(player)
+	i, ok := j.tagIndex[t]
+	if !ok {
+		i = uint32(len(j.tags))
+		j.tags = append(j.tags, t)
+		j.tagIndex[t] = i
+	}
+	return i
+}
+
+func (j *Journal) add(r rec) {
+	n := len(j.chunks)
+	if n == 0 || len(j.chunks[n-1]) == chunkSize {
+		j.chunks = append(j.chunks, make([]rec, 0, chunkSize))
+		n++
+		for len(j.chunks)*chunkSize > j.limit {
+			j.dropped += int64(len(j.chunks[0]))
+			j.chunks[0] = nil
+			j.chunks = j.chunks[1:]
+			n--
+		}
+	}
+	j.chunks[n-1] = append(j.chunks[n-1], r)
+}
+
+// view 是某一刻的一致快照：之後的寫入不影響它（只增不改；最後一塊只看當時的長度）。
+type view struct {
+	recs     [][]rec
+	tags     []drill.Tags
+	titles   []string
+	versions []string
+	builds   []string
+}
+
+func (j *Journal) snapshot() view {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	v := view{recs: make([][]rec, len(j.chunks)), tags: j.tags, titles: j.titles.list, versions: j.versions.list, builds: j.builds.list}
+	for i, c := range j.chunks {
+		v.recs[i] = c[:len(c):len(c)]
+	}
+	return v
+}
+
+// each 依寫入順序走過每一筆；seq 是寫入順序（同一個時刻的紀錄依它排）。
+func (v *view) each(fn func(seq int, r *rec)) {
+	seq := 0
+	for _, c := range v.recs {
+		for i := range c {
+			fn(seq, &c[i])
+			seq++
+		}
+	}
+}
+
+// Dropped 回報因為上限丟掉了幾筆（Describe 的來源說明用）。
+func (j *Journal) Dropped() int64 {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.dropped
+}
