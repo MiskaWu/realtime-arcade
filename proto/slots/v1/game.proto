@@ -1,0 +1,213 @@
+// 老虎機的 WSS 訊息。每個 WebSocket binary frame 恰為一則 ClientMessage 或 ServerMessage。
+// 語意見 games/slots/docs/spec/game-rules.md §11；用戶端訊息只表達意圖，沒有任何可宣告結果的欄位（憲法第 1 條）。
+// 承諾與版本雜湊是 64 個小寫十六進位字元；積分一律是整數。
+syntax = "proto3";
+
+package slots.v1;
+
+// ───────────────────────── client → server ─────────────────────────
+
+message ClientMessage {
+  oneof payload {
+    Hello hello = 1;
+    Spin spin = 2;
+    Ack ack = 3;
+    ActivateSeed activate_seed = 4;
+    History history = 5;
+    Ping ping = 6;
+  }
+}
+
+// 連線後必須送出的第一則訊息。不帶玩家種子（game-rules §8）。
+message Hello {
+  // 協定語意版本，目前為 1。
+  uint32 protocol_version = 1;
+  string access_token = 2;
+  string title_id = 3;
+  // 最後一個已呈現的局號；沒有就是空字串。
+  string last_presented_round_id = 4;
+}
+
+// 下注一局。同一局號重送只會拿到同一個結果。
+message Spin {
+  // 用戶端產生的 UUID。
+  string round_id = 1;
+  string title_id = 2;
+  int64 line_bet = 3;
+  // 玩家畫面上的種子期承諾。
+  string expected_commit = 4;
+}
+
+// 玩家已經看到這一局。沒有回應。
+message Ack {
+  string round_id = 1;
+}
+
+// 以玩家種子啟用待啟用的種子。
+message ActivateSeed {
+  // 1–64 個字元，[0-9A-Za-z_-]。
+  string client_seed = 1;
+  string expected_commit = 2;
+}
+
+// 讀最近幾局（1–50）。
+message History {
+  int32 limit = 1;
+}
+
+message Ping {
+  // 用戶端單調時鐘（毫秒），原樣回傳。
+  uint64 client_time_ms = 1;
+}
+
+// ───────────────────────── server → client ─────────────────────────
+
+message ServerMessage {
+  oneof payload {
+    Welcome welcome = 1;
+    SpinResult spin_result = 2;
+    SeedActivated seed_activated = 3;
+    HistoryPage history_page = 4;
+    Rejected rejected = 5;
+    VersionChanged version_changed = 6;
+    Pong pong = 7;
+  }
+}
+
+// 一個 RTP 版本。版本組合 = (hash, rules_version)。
+message Version {
+  string id = 1;
+  // 理論 RTP，既約分數，例如 "24/25"。
+  string rtp = 2;
+  string hash = 3;
+  uint32 rules_version = 4;
+}
+
+// 待啟用的種子：已公開承諾、還沒配上玩家種子。
+message PendingSeed {
+  string commit = 1;
+  Version version = 2;
+}
+
+// 已啟用的種子期。
+message ActiveSeed {
+  string commit = 1;
+  string client_seed = 2;
+  Version version = 3;
+  uint64 next_nonce = 4;
+}
+
+message SeedState {
+  // 沒有這個欄位代表還沒啟用過種子。
+  ActiveSeed active = 1;
+  PendingSeed pending = 2;
+}
+
+message Welcome {
+  int64 balance = 1;
+  repeated int64 line_bet_options = 2;
+  // 總押注 = 線注 × 這個數（固定線數）。
+  int64 bet_units = 3;
+  // 生效中的版本。
+  Version effective = 4;
+  SeedState seeds = 5;
+  // 未確認的局；沒有這個欄位代表沒有。
+  Round unacked = 6;
+}
+
+// 一條中獎線。
+message Win {
+  // 線號，1 起。
+  int32 line = 1;
+  // 符號 id，例如 "SEVEN"。
+  string symbol = 2;
+  int32 count = 3;
+  // 線注倍數。
+  int64 multiplier = 4;
+  // 贏分 = 倍數 × 線注。
+  int64 amount = 5;
+}
+
+// 一局的紀錄（game-rules §9）；驗算需要的欄位都在這裡。
+message Round {
+  string round_id = 1;
+  string title_id = 2;
+  Version version = 3;
+  int64 line_bet = 4;
+  int64 total_bet = 5;
+  string commit = 6;
+  string client_seed = 7;
+  uint64 nonce = 8;
+  // 每輪的停點。
+  repeated int32 stops = 9;
+  // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
+  repeated string window = 10;
+  repeated Win wins = 11;
+  int64 total_win = 12;
+  int64 balance_before = 13;
+  int64 balance_after = 14;
+  // 伺服器時間（Unix 毫秒）。
+  int64 time_ms = 15;
+}
+
+message SpinResult {
+  Round round = 1;
+}
+
+message SeedActivated {
+  // 上一期揭露的 server_seed（64 個十六進位字元）；沒有上一期是空字串。
+  string revealed_server_seed = 1;
+  SeedState seeds = 2;
+  Version effective = 3;
+}
+
+message HistoryPage {
+  // 由新到舊。
+  repeated HistoryEntry entries = 1;
+}
+
+message HistoryEntry {
+  Round round = 1;
+  bool acked = 2;
+  // 所屬種子期已結束時的 server_seed；還在用是空字串。
+  string server_seed = 3;
+}
+
+// 一個請求被拒。積分、已啟用的種子期與序號都不變。
+message Rejected {
+  // 對應的局號；不是 Spin 造成的是空字串。
+  string round_id = 1;
+  RejectCode code = 2;
+  // 建議等待時間（RATE_LIMITED）。
+  int64 retry_after_ms = 3;
+  // 目前餘額、種子狀態與生效版本；格式錯誤時沒有 seeds 與 effective。
+  int64 balance = 4;
+  SeedState seeds = 5;
+  Version effective = 6;
+  // UNSEEN_RESULTS 附帶的那一局。
+  Round unseen = 7;
+}
+
+// 拒絕的原因（game-rules §11.3）。
+enum RejectCode {
+  REJECT_CODE_UNSPECIFIED = 0;
+  REJECT_CODE_INVALID_REQUEST = 1;
+  REJECT_CODE_ROUND_ID_CONFLICT = 2;
+  REJECT_CODE_TITLE_UNAVAILABLE = 3;
+  REJECT_CODE_SEED_COMMIT_MISMATCH = 4;
+  REJECT_CODE_SEED_EXHAUSTED = 5;
+  REJECT_CODE_VERSION_CHANGED = 6;
+  REJECT_CODE_UNSEEN_RESULTS = 7;
+  REJECT_CODE_INSUFFICIENT_CREDITS = 8;
+  REJECT_CODE_RATE_LIMITED = 9;
+  REJECT_CODE_UNAVAILABLE = 10;
+}
+
+message VersionChanged {
+  Version effective = 1;
+  PendingSeed pending = 2;
+}
+
+message Pong {
+  uint64 client_time_ms = 1;
+}

@@ -1,0 +1,8 @@
+# 產生碼與建置輸出不格式化（docs/static-analysis.md §6：gen/ 例外）
+src/gen/
+dist/
+dist-test/
+coverage/
+playwright-report/
+test-results/
+pnpm-lock.yaml

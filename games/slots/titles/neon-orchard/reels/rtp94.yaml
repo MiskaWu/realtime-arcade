@@ -1,0 +1,7 @@
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起
+strips:
+  - "G W 7 L C P M L G C B L M G P C L 7 M G B C L M P G L C M B"
+  - "W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C"
+  - "W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C"
+  - "W 7 B L P G M C L C P G B L M C P 7 L G C P B L M C G P L C"
+  - "W C P G L M C 7 B P L G C P L C W B G C M P L B C G P L C B"

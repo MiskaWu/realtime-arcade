@@ -1,0 +1,25 @@
+# 第一款「霓虹果園」。規格與推導見 games/slots/docs/spec/titles/neon-orchard.md；改任何會影響結果的欄位都會改變版本雜湊，要重新數學複核。
+schema: slots.title/v1
+id: neon-orchard
+name: 霓虹果園
+grid: {reels: 5, rows: 3}
+symbols:
+  - {code: W, id: WILD, name: 百搭星, kind: wild}
+  - {code: "7", id: SEVEN, name: 七, kind: normal}
+  - {code: B, id: BELL, name: 鈴鐺, kind: normal}
+  - {code: M, id: MELON, name: 西瓜, kind: normal}
+  - {code: G, id: GRAPE, name: 葡萄, kind: normal}
+  - {code: P, id: PLUM, name: 李子, kind: normal}
+  - {code: L, id: LEMON, name: 檸檬, kind: normal}
+  - {code: C, id: CHERRY, name: 櫻桃, kind: normal}
+bet:
+  line_bet_options: [1, 2, 5, 10]
+mechanics:
+  - id: lines
+    params: {min_count: 3, lines_file: lines.yaml}
+paytable: paytable.yaml
+versions:
+  - {id: rtp96, reels: reels/rtp96.yaml, rtp: "24/25"}
+  - {id: rtp94, reels: reels/rtp94.yaml, rtp: "47/50"}
+  - {id: rtp92, reels: reels/rtp92.yaml, rtp: "23/25"}
+default_version: rtp96

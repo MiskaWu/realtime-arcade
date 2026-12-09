@@ -365,6 +365,22 @@ linters:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots$
               desc: "只有 slots 自己能 import 它的協定產生碼根套件（憲法第 13 條）"
         # games:end
+        slots-mech-pure:
+          # 老虎機的機制套件：純度同 sim，另允許 math/big（games/slots/docs/spec/engine.md §2）。depguard 看不到的由 TestMechanicsArePure 擋。
+          list-mode: strict
+          files:
+            - "**/games/slots/internal/mech/*.go"
+            - "**/games/slots/internal/mech/**/*.go"
+            - "!$test"
+          allow:
+            - errors
+            - fmt
+            - math/big
+            - slices
+            - strconv
+            - strings
+            - github.com/MiskaWu/realtime-arcade/games/slots/internal/mech
+            - github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
         # 以下是搶記憶體自己的設計規則（子套件層次），不通用。
         ledger-no-market:
           files:

@@ -1,0 +1,21 @@
+# slots 的 TypeScript 產生碼（由根目錄的 make proto 以 --template 執行；Go 在根目錄的 buf.gen.yaml）。
+# 版本與來源見 docs/references.md §3。
+version: v2
+clean: true
+# 受管模式要和根目錄的 buf.gen.yaml 一樣：少了它，產生檔和提交的不同（lessons L-028）。
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/MiskaWu/realtime-arcade/gen/go
+inputs:
+  - directory: proto
+    paths:
+      - proto/slots
+plugins:
+  # TypeScript：protobuf-es v2（games/slots/web/package.json 釘選 @bufbuild/protoc-gen-es）
+  - local: games/slots/web/node_modules/.bin/protoc-gen-es
+    out: games/slots/web/src/gen
+    opt:
+      - target=ts
+      - import_extension=js
