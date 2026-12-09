@@ -23,4 +23,16 @@ one_game() {
 }
 
 # 埠號 = 基準 + PORT_OFFSET（環境變數，預設 0）。並行跑多份測試時各給不同位移。
-port() { echo $(($1 + ${PORT_OFFSET:-0})); }
+# 埠號登記：本機服務與測試的基準埠一律在 1024–32767。Linux 的臨時埠範圍是 32768–60999，連出去的連線
+# 會拿它當本機來源埠；固定埠落在裡面，就會偶發撞上前一步留下的連線而 bind 失敗（lessons L-1500）。
+# 超出範圍（基準本身、或 PORT_OFFSET 推出去）直接失敗，不悄悄給一個會偶發撞埠的值。
+# 用 `$(local_addr 基準) || exit 1` 取位址，失敗時腳本才會停下來（命令替換裡的失敗不會自己傳出去）。
+port() {
+  local p=$(($1 + ${PORT_OFFSET:-0}))
+  if ((p < 1024 || p > 32767)); then
+    echo "埠 $p（基準 $1 + PORT_OFFSET ${PORT_OFFSET:-0}）不在 1024–32767：32768 以上是 Linux 的臨時埠範圍，會偶發撞埠" >&2
+    return 1
+  fi
+  echo "$p"
+}
+local_addr() { local p; p=$(port "$1") || return 1; echo "127.0.0.1:$p"; }
