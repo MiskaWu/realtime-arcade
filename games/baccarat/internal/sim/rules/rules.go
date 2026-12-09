@@ -96,3 +96,25 @@ func PayoutFor(a Area, o Outcome) (p Payout, ok bool) {
 	}
 	return payouts[a][o], true
 }
+
+// Theory 是一區的理論值（§7.3）：RTP 的既約分數，與每單位押注淨輸贏的變異數。
+// 變異數存成乘 10^12 後四捨五入的整數（sim 不用浮點）；要小數的一方自己除。
+// 營運統計的 Describe 引用它；窮舉測試核對兩者（TestRTPExhaustive）。
+type Theory struct {
+	RTPNum, RTPDen int64
+	VarianceE12    int64
+}
+
+var theories = [NumAreas + 1]Theory{
+	AreaPlayer: {19283843717413, 19524993263685, 904_691_489_387},
+	AreaBanker: {10732465128097, 10847218479825, 860_018_866_805},
+	AreaTie:    {619306544887, 723147898655, 6_974_206_091_623},
+}
+
+// TheoryOf 回傳這一區的理論值；不是合法的區時 ok 為 false。
+func TheoryOf(a Area) (t Theory, ok bool) {
+	if a < AreaPlayer || a > AreaTie {
+		return Theory{}, false
+	}
+	return theories[a], true
+}

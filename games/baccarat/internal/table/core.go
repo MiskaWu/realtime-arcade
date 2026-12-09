@@ -55,6 +55,7 @@ type coreConfig struct {
 	Out         sink
 	Logger      *slog.Logger
 	ServerBuild string
+	Stats       Stats // 營運統計的遊戲那一側；nil 表示不記
 }
 
 // betRec 是一個 bet_id 的確定結果（§5 的去重紀錄）。只留比對與回覆要的欄位，不留解碼後的整則訊息：
@@ -78,7 +79,8 @@ type accepted struct {
 	rec    *betRec
 	area   rules.Area
 	closed bool
-	ret    int64 // 結算後拿回的積分
+	kind   sim.Kind // 結算的種類（輸、和局退注、派彩）
+	ret    int64    // 結算後拿回的積分
 }
 
 // missed 是玩家離線時結算的結果，回來時放進快照。
@@ -123,6 +125,9 @@ type core struct {
 }
 
 func newCore(cfg coreConfig) *core {
+	if cfg.Stats == nil {
+		cfg.Stats = noStats{}
+	}
 	return &core{
 		cfg: cfg, phase: pb.TablePhase_TABLE_PHASE_PAUSED, paused: pb.PauseReason_PAUSE_REASON_NO_PLAYERS,
 		players: map[ledger.PlayerID]string{},
@@ -300,7 +305,7 @@ func (c *core) closeBet(ctx context.Context, b *accepted) error {
 	}); err != nil {
 		return fmt.Errorf("close bet: %w", err)
 	}
-	b.closed, b.ret = true, st.Return()
+	b.closed, b.kind, b.ret = true, st.Kind, st.Return()
 	return nil
 }
 
@@ -314,6 +319,9 @@ func (c *core) showResult(ctx context.Context, now time.Time) {
 	c.history = append(c.history, winner)
 	if len(c.history) > historyLen {
 		c.history = slices.Clone(c.history[len(c.history)-historyLen:])
+	}
+	if len(c.bets) > 0 { // 營運統計：一手的注都歸發完牌的時刻（RULES.md「營運統計」）
+		c.cfg.Stats.Settled(c.roundID, c.dealUntil, c.settledBets())
 	}
 	// 局紀錄：第一版只進日誌（種子此時公開，之後可以重算這一局）。
 	c.cfg.Logger.InfoContext(ctx, "一局結束", "round_id", c.roundID, "winner", winner.String(), "bets", len(c.bets),
@@ -381,6 +389,7 @@ func (c *core) drain(ctx context.Context, now time.Time) {
 			return
 		}
 		c.phase = pb.TablePhase_TABLE_PHASE_VOID
+		c.cfg.Stats.Voided(c.roundID, now)
 		c.cfg.Logger.InfoContext(ctx, "一局作廢", "round_id", c.roundID, "reason", "draining",
 			"seed", hex.EncodeToString(c.seed[:]), "commit", hex.EncodeToString(c.commit[:]))
 		c.cfg.Out.broadcast(&pb.ServerMessage{Payload: &pb.ServerMessage_RoundVoided{RoundVoided: &pb.RoundVoided{
@@ -540,6 +549,7 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 	}
 	if reason == 0 {
 		c.bets = append(c.bets, &accepted{player: p, rec: rec, area: area})
+		c.cfg.Stats.Accepted(c.roundID, p, betKey(id), now)
 		if c.totalsAt.IsZero() {
 			c.totalsAt = now
 			if next := c.lastTotals.Add(totalsEvery); next.After(now) {

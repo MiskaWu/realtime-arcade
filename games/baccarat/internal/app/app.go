@@ -23,6 +23,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
@@ -41,6 +42,7 @@ type App struct {
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
 	admin   *http.Server
+	stats   *http.Server // 營運統計的監聽埠；nil = 沒設定營運金鑰，不開（RULES.md「營運統計」）
 
 	stopTable context.CancelFunc
 	tableErr  chan error // 容量 1：牌桌結束的原因
@@ -63,9 +65,20 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	signer := token.New(cfg.JWTSecret)
 	led := ledger.NewMemory()
 	registerLedger(reg, led)
+	// 營運統計：帳本與牌桌各寫自己那一份到同一份統計紀錄（opsstats）。沒設定統計埠就不記，不花那 12 MiB。
+	var stats table.Stats
+	if cfg.StatsAddr != "" {
+		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.Humans{})
+		led.SetJournal(journal)
+		stats = journal
+		a.stats = &http.Server{
+			Handler:           opsstats.Handler(opsstats.NewService(journal, build, clk.Now()), opsstats.NewKeys(cfg.OpsKeys...), logger),
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+	}
 	a.table = table.New(table.Config{
 		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
-		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins,
+		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
 	})
 	a.api = api.New(api.Config{
 		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,
@@ -115,13 +128,37 @@ func (a *App) Start(ctx context.Context) {
 	go func() { a.tableErr <- a.table.Run(tctx) }()
 }
 
-// Serve 在兩個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
-func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
+// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
+func (a *App) StatsHandler() http.Handler {
+	if a.stats == nil {
+		return nil
+	}
+	return a.stats.Handler
+}
+
+// Listeners 是 Serve 要服務的埠。Stats 要和設定一致：有 MR_STATS_ADDR 才給，沒有就是 nil。
+type Listeners struct {
+	Public, Admin, Stats net.Listener
+}
+
+// ErrStatsListener 表示統計監聽埠與設定不一致（設定了卻沒給 listener，或反過來）。
+var ErrStatsListener = errors.New("統計監聽埠要和 MR_STATS_ADDR 一起給")
+
+// Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
+func (a *App) Serve(ctx context.Context, l Listeners) error {
+	if (l.Stats == nil) != (a.stats == nil) {
+		return ErrStatsListener
+	}
 	a.Start(ctx)
-	errc := make(chan error, 2)
-	go func() { errc <- serve(a.public, public) }()
-	go func() { errc <- serve(a.admin, admin) }()
-	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
+	errc := make(chan error, 3)
+	go func() { errc <- serve(a.public, l.Public) }()
+	go func() { errc <- serve(a.admin, l.Admin) }()
+	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
+	if l.Stats != nil {
+		go func() { errc <- serve(a.stats, l.Stats) }()
+		attrs = append(attrs, "stats", l.Stats.Addr().String())
+	}
+	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 
 	var runErr error
 	select {
@@ -131,7 +168,7 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin))
+	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), closeHTTP(total, a.stats))
 	if a.webRoot != nil {
 		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
 	}
@@ -163,6 +200,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 }
 
 func closeHTTP(ctx context.Context, s *http.Server) error {
+	if s == nil {
+		return nil
+	}
 	if err := s.Shutdown(ctx); err != nil {
 		return errors.Join(fmt.Errorf("http shutdown: %w", err), s.Close())
 	}

@@ -70,6 +70,21 @@
 | 路單只含已發牌的局，最近 60 局；不提供依路單的下注建議 | 路單沒有預測力 | `待建`（L1：用戶端狀態層的路單函式與測試向量） |
 | bot 只看公開資訊（與玩家相同的訊息） | 公平 | `待建`（依賴規則） |
 
+## 營運統計（arcadeops v1，[platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §9 第 5 項）
+
+| 項目 | 本遊戲的做法 | 測試 |
+|---|---|---|
+| 局與結算事件 | 一局是一張桌的一手；結算事件也是這一手，時刻是發完牌、進結算的那一刻（`deal_until`），同一手的每一注、它的派彩與帳本分錄都歸這個時刻，局數也算在這裡。作廢的局與沒人押的局不算局數 | `TestRounds`、`TestTableWritesStats` |
+| 用戶端鍵與結算鍵 | 用戶端鍵是 `bet_id`；結算鍵是（玩家, `bet_id`），帳本的交易鍵 `bet/<p>/<bet_id>` 與 `close/<p>/<bet_id>` 由它組成 | `TestDuplicates` |
+| 下注種類與 RTP 版本 | `player`、`banker`、`tie`；RTP 版本 `baccarat-r<rules_version>`（[game-rules §10](docs/spec/game-rules.md#10-版本)）。理論 R 與 σ² 取 game-rules §7.3；同一手同一區的注先加總再平方（`SETTLEMENT_SCOPE_SHARED_ROUND`） | `TestDescribe`、`TestEventWagerSquares` |
+| 帳本對帳的兩個來源 | 結算紀錄由牌桌在一手全部了結後寫（每一注的區、本金、拿回的積分、種類；作廢局只寫局號與作廢時刻，不存注）；帳本分錄由記憶體帳本在每筆交易生效的同一個操作內寫（押注、輸、和局退注、派彩、純退款分開記）。作廢局的押注與退款照 SPEC §6.3「作廢局不存注的遊戲」：帳本依局列出的押注分錄，所以 `refund_total` 標 `SOURCE_KIND_LEDGER_QUERY`。已扣款、還沒結算的注（牌桌另記一筆收下）不進任何一側。新玩家的起始積分是調整，不進任何帳本值 | `TestLedgerReconciliation`、`TestLedgerJournal`、`TestAmounts` |
+| 完整界線 | 照 SPEC §4 過渡規則一律回 0：統計紀錄在記憶體，重啟就清空，「重跑相同」做不到。待遷移：換成落庫的帳本與局紀錄後改對落庫資料查 | `TestAmounts` |
+| 上界 | 統計紀錄整塊配置、整塊丟最舊的，上限 12 MiB；丟過時 `Describe` 的來源說明寫明 | `TestJournalBounded` |
+| 玩家維度 | 現在全部是真人：訪客登入沒有 bot 身分（SPEC §3）；玩家維度經一個小介面取，之後有演練憑證時只換它 | `TestAmounts` |
+| 存取 | 統計端點只在 `MR_STATS_ADDR` 這個獨立的監聽埠，要營運金鑰（目前與上一把）；公開埠、管理埠沒有這兩個路徑 | `TestStatsConfig`、`TestHandlerNeedsTheOpsKey`、`TestStatsRoutes` |
+| 沒提供的欄位 | 工作階段、在線取樣、排程延遲、下注確認延遲、用戶端回報：`SOURCE_KIND_NOT_PROVIDED`，每一列都不帶 | `TestDescribe`、`TestNotProvidedFieldsAreAbsent` |
+| 封閉環境對帳 | 只有 bot 的牌桌，bot 端記下的押注與派彩等於統計端點不分組的值，帳本那一側也相等、重複 0 | `TestStatsMatchBots` |
+
 ## 弱網路門檻
 
 | 網路條件 | 指標 | 門檻 | 測試 |

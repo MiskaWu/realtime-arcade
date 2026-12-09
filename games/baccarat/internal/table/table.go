@@ -38,6 +38,7 @@ type Config struct {
 	Logger      *slog.Logger
 	ServerBuild string
 	Origins     []string // WebSocket 的 Origin 白名單；空 = 只允許同源
+	Stats       Stats    // 營運統計的遊戲那一側；nil 表示不記
 }
 
 // Table 是牌桌 actor：一個 goroutine（Run）獨佔全部狀態，連線的讀寫各一個 goroutine，以有界 channel 溝通（table.md §1）。
@@ -77,6 +78,7 @@ func New(cfg Config) *Table {
 	}
 	t.core = newCore(coreConfig{
 		TableID: cfg.ID, Ledger: cfg.Ledger, NewSeed: cfg.NewSeed, Out: t, Logger: cfg.Logger, ServerBuild: cfg.ServerBuild,
+		Stats: cfg.Stats,
 	})
 	return t
 }

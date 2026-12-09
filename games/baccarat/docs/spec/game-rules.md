@@ -349,6 +349,7 @@ for i = 0…5:
 |---|---|
 | `rules_version` | 本檔的牌面對映、補牌規則、押注單位與上限、派彩、亂數與發牌函式的版本。任何會改變「同種子同注單的結果或結算」的修改都要加一，並重產測試向量與黃金重播。目前為 1。 |
 | `protocol_version` | 線上訊息的語意版本，見之後的 `protocol.md`（與 `proto/baccarat/v1` 同一個 PR）。 |
+| `rtp_version` | 營運統計（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §3、§6.1）的 RTP 版本名：`baccarat-r<rules_version>`，目前 `baccarat-r1`。跟著 `rules_version` 走：派彩或補牌一改，§7.3 的 RTP 與變異數就變，統計要分開算。下注種類是三區：`player`、`banker`、`tie`（同一區每單位押注的派彩分佈相同，§7.3）。 |
 
 ## 11. 送複核的主張
 

@@ -62,6 +62,22 @@ type Total struct {
 // Totals 是依種類的合計，以 sim.Kind 為索引。
 type Totals [sim.NumKinds + 1]Total
 
+// Entry 是一筆生效的交易，給營運統計當帳本分錄（platform/opsmetrics/SPEC.md §6.3 的分錄種類表）。
+// Amount：押注是本金；輸是 0（押注從託管轉給莊家，不是玩家帳戶的入帳）；和局退注、派彩是入帳總額（含本金）；純退款是本金。
+type Entry struct {
+	Ref    Ref
+	Round  RoundID
+	Area   rules.Area
+	Kind   sim.Kind
+	Amount int64
+}
+
+// Journal 收下每一筆生效的交易；帳本在交易生效的同一個操作內呼叫，不能回呼帳本。
+// 新玩家的起始積分是調整，不經過這裡（SPEC §6.3：不進任何帳本值）。
+type Journal interface {
+	Posted(e Entry)
+}
+
 // Ledger 是牌桌要的帳本。每一個寫入都是原子的、同一個交易鍵只生效一次；可以同時從多個 goroutine 呼叫。
 // 回 nil 或上面的拒絕是確定結果；其他錯誤（例如逾時）代表結果不明，以同一個鍵重送。
 type Ledger interface {

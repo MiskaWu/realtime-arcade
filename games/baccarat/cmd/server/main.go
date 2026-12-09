@@ -45,7 +45,14 @@ func run(logger *slog.Logger) error {
 		_ = pub.Close()
 		return fmt.Errorf("listen admin: %w", err)
 	}
-	if err := a.Serve(ctx, pub, adm); err != nil {
+	l := app.Listeners{Public: pub, Admin: adm}
+	if cfg.StatsAddr != "" { // 營運統計的監聽埠：設定了營運金鑰才開（config 檢查過兩者一起給）
+		if l.Stats, err = lc.Listen(ctx, "tcp", cfg.StatsAddr); err != nil {
+			_, _ = pub.Close(), adm.Close()
+			return fmt.Errorf("listen stats: %w", err)
+		}
+	}
+	if err := a.Serve(ctx, l); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil

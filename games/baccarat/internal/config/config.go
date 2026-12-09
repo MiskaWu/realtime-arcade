@@ -23,7 +23,12 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
+	StatsAddr       string       // 營運統計的監聽埠；空 = 不開
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
 }
+
+// minKeyBytes 是營運金鑰最少的位元組數（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
+const minKeyBytes = 32
 
 // 讀設定時的錯誤。
 var (
@@ -64,6 +69,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := checkAdminAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
 	}
+	if err := c.loadStats(get); err != nil {
+		return c, err
+	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
 		// 預設密鑰寫在公開的原始碼裡：綁到對外介面時，任何人都能簽 token。
@@ -80,6 +88,38 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c.JWTSecret = []byte(secret)
 	return c, nil
+}
+
+// loadStats 讀營運統計的設定（RULES.md「營運統計」）。統計監聽埠只綁本機或私有網段，不與公開埠、管理埠共用；
+// 網路層的隔離不由本專案單獨掌控，所以金鑰一定要有。
+func (c *Config) loadStats(get func(k, def string) string) error {
+	cur, prev := get("MR_OPS_KEY", ""), get("MR_OPS_KEY_PREVIOUS", "")
+	if cur == "" && prev != "" {
+		return fmt.Errorf("給了 MR_OPS_KEY_PREVIOUS 卻沒有 MR_OPS_KEY: %w", ErrMissing)
+	}
+	for _, k := range []string{cur, prev} {
+		if k != "" {
+			if len(k) < minKeyBytes {
+				return fmt.Errorf("MR_OPS_KEY 與 MR_OPS_KEY_PREVIOUS 至少 %d 位元組: %w", minKeyBytes, ErrInvalid)
+			}
+			c.OpsKeys = append(c.OpsKeys, []byte(k))
+		}
+	}
+	c.StatsAddr = get("MR_STATS_ADDR", "")
+	switch {
+	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
+		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
+	case c.StatsAddr == "":
+		return nil
+	case len(c.OpsKeys) == 0:
+		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
+	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
+		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
+	}
+	if err := checkAdminAddr(c.StatsAddr); err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, err)
+	}
+	return nil
 }
 
 // isLoopback 回報 host:port 是否綁在本機（localhost、127.0.0.0/8、::1）。
@@ -150,6 +190,6 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
 	}
 }
