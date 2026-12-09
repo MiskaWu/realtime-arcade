@@ -1,0 +1,2 @@
+# 憲法第 12 條掃描（check-no-cashout.sh）的誤判登記：路徑<TAB>原因；該路徑整檔略過，所以只登記內容單一的小檔。
+games/baccarat/web/src/ui/notice.ts	畫面上的純積分聲明：「無儲值、無兌換」是在說沒有這些功能；這個檔只放這一句

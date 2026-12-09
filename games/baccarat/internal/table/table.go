@@ -1,0 +1,240 @@
+package table
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+)
+
+// inputQueue 是每桌玩家指令的輸入佇列（table.md §3 INPUT_QUEUE）。
+const inputQueue = 1024
+
+// 錯誤。
+var (
+	ErrClosed = errors.New("牌桌已關閉")
+	ErrFull   = errors.New("牌桌滿了")
+	errPanic  = errors.New("牌桌 panic")
+)
+
+// Config 是建立牌桌的參數。
+type Config struct {
+	ID          string
+	Ledger      ledger.Ledger
+	NewSeed     func() prf.Seed
+	Signer      *token.Signer
+	Clock       clock.Clock
+	Metrics     *Metrics
+	Logger      *slog.Logger
+	ServerBuild string
+	Origins     []string // WebSocket 的 Origin 白名單；空 = 只允許同源
+}
+
+// Table 是牌桌 actor：一個 goroutine（Run）獨佔全部狀態，連線的讀寫各一個 goroutine，以有界 channel 溝通（table.md §1）。
+type Table struct {
+	cfg     Config
+	core    *core
+	conns   map[ledger.PlayerID]*conn // 只有 Run 的 goroutine 碰
+	inputs  chan inbound
+	ctrl    chan any
+	done    chan struct{}
+	drained chan struct{}
+}
+
+type inbound struct {
+	c   *conn
+	bet *pb.PlaceBet
+}
+
+type joinReq struct {
+	c     *conn
+	reply chan error
+}
+
+type (
+	leaveReq struct{ c *conn }
+	drainReq struct{}
+)
+
+// New 建立牌桌（還沒開始跑）。
+func New(cfg Config) *Table {
+	t := &Table{
+		cfg: cfg, conns: map[ledger.PlayerID]*conn{}, inputs: make(chan inbound, inputQueue), ctrl: make(chan any),
+		done: make(chan struct{}), drained: make(chan struct{}),
+	}
+	t.core = newCore(coreConfig{
+		TableID: cfg.ID, Ledger: cfg.Ledger, NewSeed: cfg.NewSeed, Out: t, Logger: cfg.Logger, ServerBuild: cfg.ServerBuild,
+	})
+	return t
+}
+
+// Run 是 actor 迴圈；ctx 取消時關掉所有連線並回 nil。panic 回錯誤，由呼叫端結束程序（第一版的狀態都在記憶體，重啟最單純）。
+func (t *Table) Run(ctx context.Context) (err error) {
+	defer close(t.done)
+	defer func() {
+		if p := recover(); p != nil {
+			t.cfg.Logger.ErrorContext(ctx, "牌桌 panic", "panic", fmt.Sprint(p))
+			t.kickAll(pb.ErrorCode_ERROR_CODE_INTERNAL, 1011)
+			err = errPanic
+		}
+	}()
+	timer := t.cfg.Clock.NewTimer(time.Hour)
+	defer timer.Stop()
+	drained := false
+	for {
+		// 單次計時器，每次都設在時間軸上的下一個時刻；沒有就停著等事件。
+		if at, ok := t.core.nextWake(); ok {
+			timer.Reset(at.Sub(t.cfg.Clock.Now()))
+		} else {
+			timer.Stop()
+		}
+		select {
+		case <-ctx.Done():
+			t.kickAll(pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, 1001)
+			return nil
+		case in := <-t.inputs:
+			t.core.advance(ctx, t.cfg.Clock.Now()) // 處理任何事件之前，先把到期的截止推進完（table.md §1）
+			if t.conns[in.c.player] == in.c {      // 舊連線殘留的指令不處理
+				t.core.bet(ctx, t.cfg.Clock.Now(), in.c.player, in.bet)
+			}
+		case m := <-t.ctrl:
+			t.core.advance(ctx, t.cfg.Clock.Now())
+			t.control(ctx, m)
+		case <-timer.C:
+			t.core.advance(ctx, t.cfg.Clock.Now())
+		}
+		if !drained && t.core.drained() {
+			drained = true
+			close(t.drained)
+		}
+	}
+}
+
+func (t *Table) control(ctx context.Context, m any) {
+	switch req := m.(type) {
+	case joinReq:
+		req.reply <- t.join(ctx, req.c)
+	case leaveReq:
+		if t.conns[req.c.player] == req.c { // 已被新連線取代的不算離開
+			t.drop(req.c.player)
+		}
+	case drainReq:
+		t.core.drain(ctx, t.cfg.Clock.Now())
+	}
+}
+
+func (t *Table) join(ctx context.Context, c *conn) error {
+	old := t.conns[c.player]
+	if old == nil && len(t.conns) >= Seats {
+		return ErrFull
+	}
+	// 第一次見到的玩家發積分；第一版的帳本在記憶體裡，伺服器重啟後舊 token 的玩家也會重新拿到一份。
+	if err := t.cfg.Ledger.Grant(ctx, c.player); err != nil {
+		return fmt.Errorf("grant: %w", err)
+	}
+	if old != nil {
+		t.kick(old, pb.ErrorCode_ERROR_CODE_REPLACED, 4009)
+	}
+	t.conns[c.player] = c
+	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
+	t.core.join(ctx, t.cfg.Clock.Now(), c.player, c.name)
+	return nil
+}
+
+func (t *Table) drop(p ledger.PlayerID) {
+	delete(t.conns, p)
+	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
+	t.core.leave(p)
+}
+
+func (t *Table) kick(c *conn, code pb.ErrorCode, status int) {
+	t.cfg.Metrics.CloseTotal.WithLabelValues(statusLabel(status)).Inc()
+	c.kick(code, status)
+}
+
+func (t *Table) kickAll(code pb.ErrorCode, status int) {
+	for p, c := range t.conns {
+		t.kick(c, code, status)
+		delete(t.conns, p)
+	}
+}
+
+// --- sink：core 送出的訊息 ---
+
+func (t *Table) send(p ledger.PlayerID, m *pb.ServerMessage) {
+	if c := t.conns[p]; c != nil {
+		t.offer(c, encode(m))
+	}
+}
+
+// broadcast 只編碼一次，全桌共用同一份位元組。
+func (t *Table) broadcast(m *pb.ServerMessage) {
+	b := encode(m)
+	for _, c := range t.conns {
+		t.offer(c, b)
+	}
+}
+
+// offer 排入送出佇列；滿了就踢掉這條慢連線，它的注照常結算（table.md §8）。
+func (t *Table) offer(c *conn, b []byte) {
+	if !c.offer(b) {
+		t.kick(c, pb.ErrorCode_ERROR_CODE_SLOW_CONSUMER, 4008)
+		t.drop(c.player)
+	}
+}
+
+func encode(m *pb.ServerMessage) []byte {
+	b, err := proto.Marshal(m)
+	if err != nil {
+		panic(fmt.Sprintf("編碼 %T 失敗：%v", m.GetPayload(), err)) // 訊息都是自己組的，失敗就是程式錯誤
+	}
+	return b
+}
+
+// --- 給其他 goroutine 用 ---
+
+// Join 把一條已通過 Hello 的連線交給牌桌；牌桌先送快照。
+func (t *Table) Join(ctx context.Context, c *conn) error {
+	req := joinReq{c: c, reply: make(chan error, 1)}
+	select {
+	case t.ctrl <- req:
+	case <-t.done:
+		return ErrClosed
+	case <-ctx.Done():
+		return fmt.Errorf("join: %w", ctx.Err())
+	}
+	select {
+	case err := <-req.reply:
+		return err
+	case <-t.done:
+		return ErrClosed
+	}
+}
+
+// Leave 通知牌桌連線已斷。
+func (t *Table) Leave(c *conn) { t.tell(leaveReq{c: c}) }
+
+// Drain 開始排空（table.md §10）；完成時 Drained 關閉。
+func (t *Table) Drain() { t.tell(drainReq{}) }
+
+func (t *Table) tell(m any) {
+	select {
+	case t.ctrl <- m:
+	case <-t.done:
+	}
+}
+
+// Drained 在排空完成（不會再有注）後關閉。
+func (t *Table) Drained() <-chan struct{} { return t.drained }
+
+// Done 在 Run 結束後關閉。
+func (t *Table) Done() <-chan struct{} { return t.done }

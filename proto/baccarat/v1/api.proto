@@ -1,0 +1,28 @@
+// 百家樂 HTTPS API 的請求／回應型別。傳輸：POST + application/x-protobuf（除錯可用 application/json）。
+// service 定義僅作為契約文件與 lint 對象；路由以 net/http 手寫。
+syntax = "proto3";
+
+package baccarat.v1;
+
+service AuthService {
+  // POST /v1/auth/guest
+  rpc GuestLogin(GuestLoginRequest) returns (GuestLoginResponse);
+}
+
+message GuestLoginRequest {
+  // 顯示名稱；空字串則由伺服器產生。長度 1..16，伺服器會過濾。
+  string display_name = 1;
+}
+
+message GuestLoginResponse {
+  string player_id = 1;
+  string display_name = 2;
+  // guest JWT；放進 Hello.access_token。
+  string access_token = 3;
+  // 到期時間（Unix 秒）。
+  int64 expires_at = 4;
+  // 對服務根解析的參照；伺服器給 v1/ws。
+  string ws_url = 5;
+  // 目前的積分。
+  uint64 balance = 6;
+}

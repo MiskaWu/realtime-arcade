@@ -1,0 +1,95 @@
+// Package ledger 是百家樂對帳本的需求（連接埠）與第一版的記憶體實作。規格：games/baccarat/docs/spec/game-rules.md §6。
+//
+// 待遷移：platform/ledger 還不存在。換成真帳本時只換 Ledger 的實作，契約測試 ledgertest.Run 兩邊跑同一套。
+package ledger
+
+import (
+	"context"
+	"errors"
+
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
+)
+
+// NewPlayerGrant 是新玩家第一次進來時發的積分。
+const NewPlayerGrant = 10_000
+
+// 帳本的拒絕。除了 ErrInvalid 與 ErrUnknownBet，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
+var (
+	ErrInsufficient = errors.New("餘額不足")
+	ErrEscrowClosed = errors.New("這局的託管已關閉")
+	ErrKeyConflict  = errors.New("同一個交易鍵已經有內容不同的交易")
+	ErrUnknownBet   = errors.New("沒有這筆已生效的注") // 沒有記錄：注之後生效了，可以用同一個鍵再送
+	ErrInvalid      = errors.New("交易的內容不合規定") // 沒有記錄：呼叫端寫錯
+)
+
+// PlayerID 是玩家。三種識別字都不得是空字串或含「/」（交易鍵用「/」分段）。
+type PlayerID string
+
+// RoundID 是局號。
+type RoundID string
+
+// BetID 是注單編號：由用戶端產生，以玩家為命名空間。
+type BetID string
+
+// Ref 指一注；交易鍵 bet/<p>/<bet_id> 與 close/<p>/<bet_id> 由它組成。
+type Ref struct {
+	Player PlayerID
+	Bet    BetID
+}
+
+// Bet 是一筆扣款：W[p] → E[r]。區是不可改的附註。
+type Bet struct {
+	Ref   Ref
+	Round RoundID
+	Area  rules.Area
+	Stake int64
+}
+
+// Close 是一注的了結：結算（sim.Settle）或作廢退款（sim.Refund）。兩者共用同一個交易鍵，所以只會有一個生效。
+type Close struct {
+	Ref        Ref
+	Round      RoundID
+	Settlement sim.Settlement
+}
+
+// Total 是某一種交易的合計：筆數、本金、贏得的積分（不含本金，只有派彩不是 0）。
+type Total struct {
+	Count, Stake, Win int64
+}
+
+// Totals 是依種類的合計，以 sim.Kind 為索引。
+type Totals [sim.NumKinds + 1]Total
+
+// Ledger 是牌桌要的帳本。每一個寫入都是原子的、同一個交易鍵只生效一次；可以同時從多個 goroutine 呼叫。
+// 回 nil 或上面的拒絕是確定結果；其他錯誤（例如逾時）代表結果不明，以同一個鍵重送。
+type Ledger interface {
+	// Grant 發新玩家的積分（交易鍵 grant/<p>）：第一次發 NewPlayerGrant，之後不再發。
+	Grant(ctx context.Context, p PlayerID) error
+	// Balance 是玩家的餘額；沒見過的玩家是 0。
+	Balance(ctx context.Context, p PlayerID) (int64, error)
+
+	// PlaceBet 扣款。可能的拒絕：ErrInsufficient、ErrEscrowClosed、ErrKeyConflict、ErrInvalid。
+	PlaceBet(ctx context.Context, b Bet) error
+	// CloseBet 了結一注。可能的拒絕：ErrUnknownBet、ErrKeyConflict、ErrInvalid（本金或局號和那一注不符也算）。
+	CloseBet(ctx context.Context, c Close) error
+
+	// CloseEscrow 關閉一局的託管，可以重複呼叫：回來之後這局的新扣款一律 ErrEscrowClosed；已生效的注照樣可以了結。
+	CloseEscrow(ctx context.Context, r RoundID) error
+	// OpenBets 列出這局託管中（還沒了結）的注，照生效的順序。
+	OpenBets(ctx context.Context, r RoundID) ([]Bet, error)
+	// RoundBets 列出這局全部已生效的注，含已了結的，不含被拒的。
+	RoundBets(ctx context.Context, r RoundID) ([]Bet, error)
+}
+
+// Auditor 是對帳用的讀取，牌桌不需要。
+type Auditor interface {
+	// RoundTotals 是這局依種類的合計。
+	RoundTotals(ctx context.Context, r RoundID) (Totals, error)
+	// Escrow 是 E[r]。
+	Escrow(ctx context.Context, r RoundID) (int64, error)
+	// House 是 H：莊家的損益，可以為負。
+	House(ctx context.Context) (int64, error)
+	// Granted 是發過的積分總和；Σ W[p] + Σ E[r] + H 恆等於它。
+	Granted(ctx context.Context) (int64, error)
+}

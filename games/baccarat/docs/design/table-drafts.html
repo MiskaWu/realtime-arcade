@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百家樂牌桌稿</title>
+<meta name="claude:search" content="百家樂牌桌的三種可點版型：經典牌桌、左右對決、看路桌。每一版都能選籌碼、押閒莊和、確認下注、看倒數與發牌，走完一局的結算；可切手機橫向與桌機尺寸，也可放大試玩。純積分，無儲值、無兌換。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* VOICE  app mock-up：三個做好的牌桌畫面，頁面本身退到後面
+   IDEA   同一張牌桌的三種擺法，每一版都真的能玩一局
+   PICTURE 牌桌本身
+   COLOUR  頁面中性；A 綠呢與黃銅，B 藍紅各半，C 深色操作台配白色路紙
+   TYPE    全域字型規則：系統字、Inter、Noto Sans TC；數字 JetBrains Mono
+   LAYOUT  每版一段：一句說明、牌桌、兩顆按鈕；手機直放由上往下 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1317);--ink:light-dark(#14181d,#eef2f6);--sub:light-dark(#4d5763,#a9b4c0);--line:light-dark(#d5dae0,#2c353f);--act:light-dark(#1a5fc0,#7db4ff);--fill:light-dark(#eef1f4,#1a2027)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang TC",Inter,"Noto Sans TC",sans-serif;overflow-x:clip}
+button,select{font:inherit;color:inherit}
+main,header{max-width:1180px;margin-inline:auto;padding-inline:max(16px,3vw)}
+header{padding-top:28px}
+h1{margin:0;font-size:clamp(30px,4.4vw,42px);line-height:1.1;font-weight:800;letter-spacing:-.02em}
+header p{margin:10px 0 0;max-width:62ch;color:var(--sub)}
+.tools{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);margin-top:16px}
+.tools>div{max-width:1180px;margin-inline:auto;padding:8px max(16px,3vw);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:none;min-height:44px;padding:0 16px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.tools label{display:inline-flex;gap:8px;align-items:center;color:var(--sub)}
+.tools select{min-height:44px;font-size:16px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--fill);color:var(--ink)}
+section{padding-block:28px 8px}
+section h2{margin:0;font-size:24px;font-weight:800;letter-spacing:-.02em}
+.lead{margin:4px 0 14px;display:grid;gap:2px;color:var(--sub);max-width:74ch}
+.lead b{color:var(--ink)}
+.go{display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.go button{min-height:48px;padding:0 22px;border-radius:12px;border:0;background:var(--act);color:light-dark(#fff,#08121f);font-weight:700;cursor:pointer}
+.go span{color:var(--sub);font-size:14px}
+:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+footer{border-top:1px solid var(--line);margin-top:36px;padding:20px 0 48px}
+footer h2{margin:0 0 6px;font-size:24px;font-weight:800;letter-spacing:-.02em}
+footer p{margin:0 0 8px;max-width:70ch}
+
+/* ---- 畫面外框：固定邏輯尺寸，整塊縮放 ---- */
+.frame{position:relative;width:100%;aspect-ratio:844/390;border-radius:14px;overflow:hidden;background:#05080b;box-shadow:0 0 0 1px var(--line)}
+.frame.desk{aspect-ratio:1280/720}
+.frame.full{position:fixed;inset:0;z-index:100;width:auto;aspect-ratio:auto;border-radius:0}
+.frame:not(.full) .exit{display:none}
+.stage{position:absolute;left:0;top:0;width:844px;height:390px;transform-origin:0 0;overflow:hidden;font-size:16px;line-height:1.25;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"PingFang TC",Inter,"Noto Sans TC",sans-serif;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.desk>.stage{width:1280px;height:720px}
+.stage button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.stage button:disabled{cursor:default}
+.stage :focus-visible{outline:3px solid #fff;outline-offset:-3px}
+.num,.bal b,.pt,.count,.my,.tt{font-variant-numeric:tabular-nums}
+
+/* 共用零件 */
+.exit{width:44px;height:44px;border:0;border-radius:10px;background:rgba(255,255,255,.16);color:#fff;font-size:24px;line-height:1;flex:none;position:relative;z-index:12}
+.bal{display:flex;flex-direction:column;line-height:1.1;white-space:nowrap}
+.bal small{font-size:13px;opacity:.85}
+.bal b{font-size:24px;font-weight:800}
+.net{display:inline-flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.net::before{content:"";width:9px;height:9px;border-radius:50%;background:#34d399}
+.stage[data-net=weak] .net::before{background:#fbbf24}
+.stage[data-net=recon] .net::before{background:#f87171}
+.card{width:var(--cw);height:calc(var(--cw)*1.4);border-radius:calc(var(--cw)*.1);background:#fff;color:#14181d;position:relative;box-shadow:0 2px 5px rgba(0,0,0,.4);flex:none;font-family:Inter,sans-serif}
+.card.r{color:#c3142b}
+.card b{position:absolute;left:8%;top:4%;font-size:calc(var(--cw)*.42);font-weight:800;line-height:1}
+.card i{position:absolute;right:8%;bottom:4%;font-style:normal;font-size:calc(var(--cw)*.62);line-height:1}
+.card.new{animation:flip .32s cubic-bezier(.2,0,0,1)}
+.slot{width:var(--cw);height:calc(var(--cw)*1.4);border-radius:calc(var(--cw)*.1);border:2px dashed rgba(255,255,255,.3);flex:none}
+.slot.ghost{visibility:hidden}
+.B .slot.ghost{display:none}
+@keyframes flip{from{transform:translateY(-14px) rotateY(80deg);opacity:0}}
+.cards{display:flex;gap:6px}
+.A .cards[data-cards=P]{flex-direction:row-reverse}
+.chips{display:flex;gap:8px}
+.chip{width:56px;height:56px;border-radius:50%;border:5px dashed rgba(255,255,255,.85);background:var(--c);color:var(--t,#fff);font:800 15px/1 Inter,sans-serif;padding:0;box-shadow:0 2px 6px rgba(0,0,0,.45);background-clip:border-box;flex:none}
+.chip[aria-pressed=true]{box-shadow:0 0 0 3px #10151b,0 0 0 6px #fff;transform:translateY(-3px)}
+.chip:disabled{opacity:.4}
+.c20{--c:#5d6a78}.c100{--c:#b3202f}.c500{--c:#5b34a8}.c1000{--c:#e0b03c;--t:#1d1505}
+.acts{display:flex;gap:8px;align-items:center}
+.acts button{height:56px;border-radius:12px;font-weight:700;font-size:16px;padding:0 14px;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.28);color:#fff;white-space:nowrap}
+.acts button:disabled{opacity:.42}
+.acts .ok{min-width:176px;border:0;background:var(--prim);color:var(--onprim);font-size:18px;font-weight:800}
+.acts .ok:disabled{opacity:1;background:rgba(255,255,255,.13);color:#fff;font-size:16px;font-weight:600}
+.area{border:0;background:none;color:inherit;font:inherit;padding:0;text-align:center;position:relative}
+.my{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;min-height:30px;font:700 16px/1 Inter,"Noto Sans TC",sans-serif}
+.my span{display:inline-flex;align-items:center;height:30px;border-radius:15px;padding:0 12px;white-space:nowrap}
+.my .cf{background:#fff;color:#14181d}
+.my .pd{background:rgba(0,0,0,.4);border:2px dashed #fff}
+.my .wn{background:#ffe08a;color:#231a02}
+.tt{font-size:13px;white-space:nowrap}
+.toast{position:absolute;left:50%;top:3px;transform:translateX(-50%);background:#fff;color:#14181d;border-radius:12px;padding:8px 18px;font-size:16px;font-weight:600;white-space:nowrap;z-index:8;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.toast:empty{display:none}
+.over{position:absolute;inset:0;background:rgba(5,8,11,.74);display:grid;place-items:center;z-index:9}
+.over:empty{display:none}
+.held{position:absolute;left:50%;bottom:72px;transform:translateX(-50%);z-index:11;min-height:48px;padding:0 20px;border:2px solid #14181d;border-radius:24px;background:#fff;color:#14181d;font:700 16px/1.2 inherit;font-family:inherit;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.held[hidden]{display:none}
+.desk .held{bottom:110px;font-size:20px;min-height:60px;border-radius:30px}
+.over div{background:#1a2430;border:1px solid #64748b;border-radius:14px;padding:18px 26px;max-width:440px;text-align:center;font-size:16px;line-height:1.5}
+.over b{display:block;font-size:22px;margin-bottom:4px}
+.count{font-weight:800;line-height:1;white-space:nowrap}
+.phase{font-size:15px;font-weight:600;white-space:nowrap}
+.amt{font-weight:800;white-space:nowrap}
+.amt:empty{display:none}
+.amt.up{color:#ffe08a}
+.notice{font-size:12px;opacity:.85;white-space:nowrap}
+.dots{display:flex;gap:4px}
+.dots i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px/1 "Noto Sans TC",sans-serif;color:#fff;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.55)}
+.dP{background:#1d56b8}.dB{background:#b3202f}.dT{background:#1b7a4c}
+.ringwrap{position:relative;display:grid;place-items:center}
+.ringwrap svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.ringwrap circle{fill:none;stroke-width:7;stroke:rgba(255,255,255,.2)}
+.ringwrap circle+circle{stroke:#fff;stroke-dasharray:100;stroke-dashoffset:calc(100 - var(--p,1)*100);stroke-linecap:round}
+.last .ringwrap circle+circle{stroke:#ffd166}
+.last .count{color:#ffd166}
+.stage[data-phase=open].last .count{animation:beat 1s infinite}
+@keyframes beat{0%{transform:scale(1.18)}40%{transform:none}}
+.road{background:#f7f5ef;border-radius:6px;display:block}
+
+/* ==== A 經典牌桌 ==== */
+.A{--cw:60px;--prim:#e9c877;--onprim:#231a02;background:radial-gradient(120% 130% at 50% 10%,#1f7350 0,#135239 45%,#08291d 100%)}
+.A{display:grid;grid-template-rows:46px 1fr 112px 78px;padding:0 14px}
+.A .top{display:flex;align-items:center;gap:14px}
+.A .top .bal{flex-direction:row;align-items:baseline;gap:8px}
+.A .dots{margin-left:auto}
+.A .mid{display:grid;grid-template-columns:1fr 172px 1fr;align-items:center}
+.A .hand{display:flex;align-items:center;gap:12px}
+.A .hP{flex-direction:row-reverse}
+.A .hB{flex-direction:row}
+.A .who{display:grid;justify-items:center;gap:2px;font-weight:800;font-size:18px;min-height:64px;align-content:center}
+.A .pt{font-size:40px;font-weight:800;line-height:1;min-width:52px;text-align:center}
+.A .clock{display:grid;justify-items:center;gap:2px}
+.A .ringwrap{width:84px;height:84px}
+.A .count{font-size:40px}
+.A:not([data-phase=open]) .ringwrap{width:auto;height:auto}
+.stage:not([data-phase=open]) .ringwrap svg{display:none}
+.A:not([data-phase=open]) .count{font-size:34px}
+.A .amt{font-size:24px}
+.A .bets{display:grid;grid-template-columns:1fr 208px 1fr;gap:0;border:2px solid #e9c877;border-radius:22px 22px 60px 60px;overflow:hidden}
+.A .area{display:grid;align-content:center;justify-items:center;gap:5px;padding-inline:10px}
+.A .area+.area{border-left:2px solid #e9c877}
+.A .an{display:flex;align-items:baseline;gap:8px;font-size:27px;font-weight:800;line-height:1}
+.A .od{font-size:14px;font-weight:500}
+.A .aP{background:#1b4a86;border-radius:20px 0 0 58px}
+.A .aB{background:#8a2435;border-radius:0 20px 58px 0}
+.A .aT{background:#0d3d2a}
+.desk>.A .aP{border-radius:28px 0 0 94px}
+.desk>.A .aB{border-radius:0 28px 94px 0}
+.A .area:active:not(:disabled){filter:brightness(1.25)}
+.A[data-win=P] .aP,.A[data-win=B] .aB,.A[data-win=T] .aT{box-shadow:inset 0 0 0 5px #ffe08a}
+.A .bar{display:flex;align-items:center;justify-content:space-between}
+.desk>.A{--cw:104px;grid-template-rows:72px 1fr 190px 108px;padding:0 36px}
+.desk>.A .top .bal b{font-size:34px}
+.desk>.A .mid{grid-template-columns:1fr 260px 1fr}
+.desk>.A .ringwrap{width:136px;height:136px}
+.desk>.A .count{font-size:64px}
+.desk>.A:not([data-phase=open]) .ringwrap{width:auto;height:auto}
+.desk>.A:not([data-phase=open]) .count{font-size:56px}
+.desk>.A .amt{font-size:34px}
+.desk>.A .phase{font-size:20px}
+.desk>.A .pt{font-size:64px;min-width:84px}
+.desk>.A .who{font-size:26px}
+.desk>.A .bets{grid-template-columns:1fr 320px 1fr;border-radius:30px 30px 96px 96px}
+.desk>.A .an{font-size:42px}
+.desk>.A .od{font-size:18px}
+.desk>.A .tt{font-size:16px}
+.desk>.A .notice,.desk>.B .notice{font-size:15px}
+
+/* ==== B 左右對決 ==== */
+.B{--cw:74px;--prim:#ffffff;--onprim:#10151b;background:#0b0e14;display:grid;grid-template-rows:44px 1fr 74px}
+.B .top{display:flex;align-items:center;gap:12px;padding:0 14px}
+.B .dots{flex:1;justify-content:center}
+.B .duel{display:grid;grid-template-columns:1fr 176px 1fr}
+.B .half{position:relative;overflow:hidden}
+.B .half .area{position:absolute;inset:0;width:100%;height:100%}
+.B .hfP{background:linear-gradient(160deg,#1c58bd,#0c2f70)}
+.B .hfB{background:linear-gradient(200deg,#b32438,#640f1f)}
+.B .half>.in{position:absolute;inset:0;pointer-events:none;display:grid;grid-template-rows:auto 1fr auto;padding:10px 16px 12px}
+.B .hd{display:flex;align-items:center;gap:10px}
+.B .hfB .hd{flex-direction:row-reverse}
+.B .hd .an{font-size:34px;font-weight:800;line-height:1}
+.B .hd .od{font-size:15px}
+.B .hd .pt{font-size:54px;font-weight:800;line-height:1;margin-left:auto}
+.B .hfB .hd .pt{margin-left:0;margin-right:auto}
+.B .cards{align-self:center;justify-content:center;gap:8px}
+.B .ft{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+.B .hfB .ft{flex-direction:row-reverse}
+.B .core{display:grid;grid-template-rows:1fr 104px;background:#0b0e14}
+.B .clock{display:grid;place-content:center;justify-items:center;gap:3px}
+.B .ringwrap{width:104px;height:104px}
+.B .count{font-size:50px}
+.B:not([data-phase=open]) .ringwrap{width:auto;height:auto}
+.B:not([data-phase=open]) .count{font-size:40px}
+.B .amt{font-size:26px}
+.B .aT{background:#14613f;display:grid;align-content:center;justify-items:center;gap:3px}
+.B .aT .an{font-size:26px;font-weight:800;line-height:1;display:flex;gap:8px;align-items:baseline}
+.B .aT .od{font-size:14px;font-weight:500}
+.B .area:active:not(:disabled){background:rgba(255,255,255,.16)}
+.B[data-win=P] .hfB,.B[data-win=B] .hfP,.B[data-win=T] .half{filter:saturate(.25) brightness(.5)}
+.B[data-win=P] .aT,.B[data-win=B] .aT{filter:saturate(.25) brightness(.5)}
+.B[data-win=P] .hfP,.B[data-win=B] .hfB,.B[data-win=T] .aT{box-shadow:inset 0 0 0 5px #ffe08a}
+.B .bar{display:flex;align-items:center;justify-content:space-between;padding:0 14px;gap:14px}
+.B .my{justify-content:flex-start;min-height:0}
+.desk>.B{--cw:136px;grid-template-rows:64px 1fr 108px}
+.desk>.B .top{padding:0 32px}
+.desk>.B .duel{grid-template-columns:1fr 280px 1fr}
+.desk>.B .half>.in{padding:22px 34px 26px}
+.desk>.B .hd .an{font-size:56px}
+.desk>.B .hd .od{font-size:20px}
+.desk>.B .hd .pt{font-size:96px}
+.desk>.B .core{grid-template-rows:1fr 200px}
+.desk>.B .ringwrap{width:176px;height:176px}
+.desk>.B .count{font-size:84px}
+.desk>.B:not([data-phase=open]) .ringwrap{width:auto;height:auto}
+.desk>.B:not([data-phase=open]) .count{font-size:64px}
+.desk>.B .amt{font-size:40px}
+.desk>.B .phase{font-size:20px}
+.desk>.B .aT .an{font-size:42px}
+.desk>.B .aT .od,.desk>.B .tt{font-size:17px}
+.desk>.B .bar{padding:0 32px}
+.desk>.B .bal b{font-size:34px}
+
+/* ==== C 看路桌 ==== */
+.C{--cw:45px;--prim:#1f6fd1;--onprim:#ffffff;background:#0a0f14;display:grid;grid-template-columns:1fr 384px;grid-template-rows:minmax(0,1fr);gap:10px;padding:8px}
+.C .left{display:grid;grid-template-rows:1fr auto auto;gap:6px}
+.C .hands{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;background:#111821;border-radius:10px;padding:0 12px}
+.C .hand{display:flex;align-items:center;gap:8px}
+.C .hB{flex-direction:row-reverse}
+.C .who{display:grid;justify-items:center;font-size:15px;font-weight:700}
+.C .pt{font-size:30px;font-weight:800;line-height:1;min-width:34px;text-align:center}
+.C .cards{gap:3px}
+.C .cards[data-cards=B]{flex-direction:row-reverse}
+.C[data-phase=result] .phase{font-size:18px;font-weight:800;color:#ffe08a}
+.C .vs{min-width:30px;text-align:center;color:#a9b4c0}
+.C .right{display:grid;grid-template-rows:46px 34px 1fr 60px 58px;gap:6px}
+.C .top{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.C .top .bal{flex-direction:row;align-items:baseline;gap:8px;margin-right:auto}
+.C .track{position:relative;border-radius:8px;background:#1a2430;overflow:hidden;display:flex;align-items:center;justify-content:space-between;padding:0 12px}
+.C .track::before{content:"";position:absolute;inset:0;background:#1f6fd1;transform-origin:0 0;transform:scaleX(var(--p,1))}
+.C.last .track::before{background:#8f5a00}
+.C:not([data-phase=open]) .track::before{transform:scaleX(0)}
+.C .track>*{position:relative}
+.C .track .count{font-size:20px;color:#fff}
+.C .bets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.C .area{border-radius:10px;background:#1a2430;border:2px solid var(--k);display:grid;align-content:center;justify-items:center;gap:5px;padding:4px}
+.C .aP{--k:#3b82f6}.C .aB{--k:#ef5560}.C .aT{--k:#2fae74}
+.C .area:active:not(:disabled){background:#26354a}
+.C .an{font-size:28px;font-weight:800;line-height:1;display:grid;justify-items:center;gap:5px}
+.C .od{font-size:14px;font-weight:500}
+.C .my{min-height:30px}
+.C .my span{padding:0 9px;font-size:15px}
+.C[data-win=P] .aP,.C[data-win=B] .aB,.C[data-win=T] .aT{background:var(--k);box-shadow:0 0 0 3px #ffe08a}
+.C[data-win=P] .aP{background:#1d4fa8}.C[data-win=B] .aB{background:#a5242f}.C[data-win=T] .aT{background:#14613f}
+.C .chips{align-items:center;justify-content:space-between}
+.C .chips .chip{width:54px;height:54px}
+.C .acts .ok{flex:1;min-width:0}
+.C .cap{display:flex;justify-content:space-between;font-size:13px;color:#c8d2dd;margin-bottom:3px;white-space:nowrap}
+.C .cap b{font-weight:700;color:#fff}
+.C .panel{background:#111821;border-radius:10px;padding:5px 10px 8px}
+.C[data-phase=result] .track{background:#3a2f0c}
+.C .beadrow{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:center}
+.C .st{display:grid;grid-template-columns:auto 1fr auto;gap:8px 8px;align-items:center;font-size:15px}
+.C .st u{height:14px;border-radius:7px;text-decoration:none}
+.C .st b{font-size:16px;text-align:right}
+.desk>.C{--cw:78px;grid-template-columns:1fr 480px;gap:18px;padding:20px}
+.desk>.C .left{gap:14px}
+.desk>.C .hands{padding:0 26px}
+.desk>.C .pt{font-size:58px;min-width:60px}
+.desk>.C .who{font-size:22px}
+.desk>.C .hand{gap:14px}
+.desk>.C .st{font-size:20px;gap:18px 14px}
+.desk>.C .st b{font-size:24px}
+.desk>.C .st u{height:22px}
+.desk>.C .bets{grid-template-columns:1fr;gap:12px}
+.desk>.C .area{grid-template-columns:130px 1fr 130px;align-items:center;padding:0 20px}
+.desk>.C .phase,.desk>.C .track .count{font-size:22px}
+.desk>.C .cap{font-size:16px}
+.desk>.C .right{grid-template-rows:64px 46px 1fr 84px 72px;gap:14px}
+.desk>.C .bal b{font-size:34px}
+.desk>.C .an{font-size:40px}
+.desk>.C .od,.desk>.C .tt{font-size:17px}
+.desk>.C .chip{width:72px;height:72px;font-size:18px}
+.desk>.C .acts button{height:64px}
+.desk .chip{width:68px;height:68px;font-size:17px}
+.desk .acts button{height:66px;font-size:18px}
+.desk .acts .ok{min-width:240px;font-size:22px}
+.desk .my{font-size:20px;min-height:38px}
+.desk .my span{height:38px;border-radius:19px;padding:0 16px}
+.desk .dots i{width:30px;height:30px;font-size:15px}
+.desk .toast{top:12px;font-size:19px}
+.C .toast{left:225px;top:20px}
+.desk>.C .toast{left:391px;top:88px}
+.desk .net,.desk .bal small{font-size:15px}
+@media (prefers-reduced-motion:reduce){.card.new,.stage[data-phase=open].last .count{animation:none}.chip[aria-pressed=true]{transform:none}}
+@media (max-width:600px){header p{font-size:15px}.tools>div{gap:8px}}
+</style>
+</head>
+<body>
+<header>
+<h1>百家樂牌桌，三種版型</h1>
+<p><b>手機請先按各版下面的「放大玩」。</b>規則一樣，擺法不同，每一版都能玩完一局：選籌碼，點閒、莊、和，按「確認下注」，等 12 秒倒數結束就發牌結算。倒數會等你第一次點牌桌才開始。</p>
+</header>
+<div class="tools"><div>
+<div class="seg" role="group" aria-label="畫面尺寸"><button id="sz-phone" aria-pressed="true">手機橫放</button><button id="sz-desk" aria-pressed="false">桌機</button></div>
+<label for="demo"><span>看某個狀態</span>
+<select id="demo" aria-label="看某個狀態">
+<option value="play">正常玩</option><option value="last">快截止（剩 3 秒）</option><option value="win">押中了</option><option value="lose">沒押中</option><option value="tie">和局，退回本金</option><option value="late">注晚到，退回</option><option value="weak">網路不穩</option><option value="recon">重新連線中</option><option value="void">這局作廢</option><option value="pause">牌桌暫停</option>
+</select></label>
+</div></div>
+<main>
+<section id="v-A"><h2>A　經典牌桌</h2>
+<div class="lead"><span>綠呢桌面，牌在上、下注區在下，玩過百家樂的人不用學。</span><span><b>適合：</b>想讓人一眼認出是百家樂。<b>代價：</b>桌面上只有最近十幾局的小圓點；路單要另外按一下才看得到。</span></div>
+<div class="frame" data-v="A"></div>
+<div class="go"><button data-full="A">放大玩 A</button><span>手機直拿也可以，畫面會自動轉橫</span></div></section>
+<section id="v-B"><h2>B　左右對決</h2>
+<div class="lead"><span>左半邊是閒、右半邊是莊，整半邊都能點來下注，牌也發在同一邊；贏的那邊亮、輸的那邊暗。</span><span><b>適合：</b>第一次玩的人；兩手拇指各管一邊，勝負最有戲。<b>代價：</b>和只有中間一小塊；路單要另外按一下才看得到。</span></div>
+<div class="frame" data-v="B"></div>
+<div class="go"><button data-full="B">放大玩 B</button></div></section>
+<section id="v-C"><h2>C　看路桌</h2>
+<div class="lead"><span>左邊一半給路單（大路與珠盤路，最近 60 局），所有要按的都收在右邊，右手拇指就夠。</span><span><b>適合：</b>習慣看路的老玩家，也最像後台那一套深色風格。<b>代價：</b>牌、倒數和輸贏都最小，開牌最沒氣氛。</span></div>
+<div class="frame" data-v="C"></div>
+<div class="go"><button data-full="C">放大玩 C</button></div></section>
+<footer>
+<h2>要挑的只有一件：哪一版</h2>
+<p>在對話裡回 A、B 或 C 就好，也可以混搭，例如「B，但桌機要有 C 的路單」。建議 B：我們主打手機，它的下注區最大、輸贏最清楚，跟一般百家樂也最不像。</p>
+<p>牌桌底、籌碼的質感之後用圖補，這一輪先挑擺法。牌、積分與其他玩家的押注都是示範資料。純積分，無儲值、無兌換。</p>
+</footer>
+</main>
+<script>
+{
+const CH=[20,100,500,1000], LIM={P:10000,B:10000,T:2000}, NM={P:'閒',B:'莊',T:'和'}, OD={P:'1 賠 1',B:'1 賠 0.95',T:'1 賠 8'};
+const fmt=n=>n.toLocaleString('en-US'), sum=o=>o.P+o.B+o.T, zero=()=>({P:0,B:0,T:0});
+const SU=['♠','♥','♦','♣'], RK=['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
+const pip=c=>{const r=c%13+1;return r<=9?r:0}, pts=a=>a.reduce((s,c)=>s+pip(c),0)%10;
+
+/* 八副牌不放回抽 6 張，照標準補牌規則 */
+function deal(){
+  const u=[];
+  while(u.length<6){const c=Math.floor(Math.random()*416);if(!u.includes(c))u.push(c)}
+  const P=[u[0],u[2]],B=[u[1],u[3]],seq=['P','B','P','B'],cards=[u[0],u[1],u[2],u[3]];
+  let n=4;const a=pts(P),b=pts(B);
+  if(a<8&&b<8){
+    let x=-1;
+    if(a<=5){P.push(u[n]);seq.push('P');cards.push(u[n]);x=pip(u[n]);n++}
+    const d=x<0?b<=5:b<=2||(b===3&&x!==8)||(b===4&&x>=2&&x<=7)||(b===5&&x>=4&&x<=7)||(b===6&&(x===6||x===7));
+    if(d){B.push(u[n]);seq.push('B');cards.push(u[n])}
+  }
+  const pp=pts(P),bp=pts(B);
+  return{seq,cards,pp,bp,win:pp>bp?'P':bp>pp?'B':'T'};
+}
+function dealFor(w){let d;do d=deal();while(d.win!==w);return d}
+const seedHist=()=>[...'BBPBPPPPTPBBBBBTBPBPPBBPPPBTBBPPBPBBBBPTPPBPBBPPTBPBBBPPPBPB'];
+
+/* 路單：珠盤路照欄由上往下；大路同一邊往下排，換邊換欄，到底或撞到就往右拐，和局記在前一格 */
+function bead(h,cols,cell){
+  return svg(cols,cell,h.slice(-cols*6).map((r,i)=>{const x=Math.floor(i/6),y=i%6;return`<circle cx="${(x+.5)*cell}" cy="${(y+.5)*cell}" r="${cell*.43}" fill="${COL[r]}"/><text x="${(x+.5)*cell}" y="${(y+.5)*cell}" fill="#fff" font-size="${Math.max(12,cell*.56)}" font-weight="700" text-anchor="middle" dominant-baseline="central">${NM[r]}</text>`}).join(''),'珠盤路');
+}
+const COL={P:'#1d56b8',B:'#c22434',T:'#17784a'};
+function big(h,cols,cell){
+  const occ={},cs=[];let c=-1,x=0,y=0,prev='';
+  for(const r of h){
+    if(r==='T'){if(cs.length)cs[cs.length-1].t++;continue}
+    if(r!==prev){c++;while(occ[c+',0'])c++;x=c;y=0}
+    else if(y<5&&!occ[x+','+(y+1)])y++;else x++;
+    occ[x+','+y]=1;cs.push({x,y,r,t:0});prev=r;
+  }
+  const mx=Math.max(...cs.map(o=>o.x)),off=Math.max(0,mx-cols+1);
+  return svg(cols,cell,cs.filter(o=>o.x>=off).map(o=>{const X=(o.x-off+.5)*cell,Y=(o.y+.5)*cell;return`<circle cx="${X}" cy="${Y}" r="${cell*.36}" fill="none" stroke="${COL[o.r]}" stroke-width="${cell*.15}"/>`+(o.t?`<path d="M${X-cell*.34} ${Y+cell*.34}L${X+cell*.34} ${Y-cell*.34}" stroke="${COL.T}" stroke-width="3"/>`:'')}).join(''),'大路');
+}
+function svg(cols,cell,body,name){
+  const W=cols*cell,H=6*cell;let g='';
+  for(let i=1;i<cols;i++)g+=`M${i*cell} 0V${H}`;
+  for(let i=1;i<6;i++)g+=`M0 ${i*cell}H${W}`;
+  return`<svg class="road" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${name}" font-family="Noto Sans TC,PingFang TC,sans-serif"><path d="${g}" stroke="#d9d4c5" fill="none"/>${body}</svg>`;
+}
+
+/* 共用零件 */
+const exit='<button class="exit" data-act="exit" aria-label="離開放大畫面">‹</button>';
+const bal='<div class="bal"><small>積分</small><b data-h="bal"></b></div>';
+const net='<span class="net" data-h="net"></span>';
+const notice='<span class="notice">純積分，無儲值、無兌換</span>';
+const dots='<div class="dots" data-h="dots" aria-label="最近的結果"></div>';
+const ring='<div class="ringwrap"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="45"/><circle cx="50" cy="50" r="45" pathLength="100"/></svg><b class="count" data-h="count"></b></div>';
+const clock=`<div class="clock">${ring}<span class="phase" data-h="phase"></span><span class="amt" data-h="amt"></span></div>`;
+const hand=k=>`<div class="hand h${k}"><div class="who"><span>${NM[k]}</span><b class="pt" data-pt="${k}"></b></div><div class="cards" data-cards="${k}"></div></div>`;
+const area=k=>`<button class="area a${k}" data-area="${k}" aria-label="押${NM[k]}，${OD[k]}"><span class="an">${NM[k]}<span class="od">${OD[k]}</span></span><span class="my" data-my="${k}"></span><span class="tt" data-tt="${k}"></span></button>`;
+const chips=`<div class="chips" role="group" aria-label="選籌碼">${CH.map(v=>`<button class="chip c${v}" data-chip="${v}" aria-label="籌碼 ${v}">${v}</button>`).join('')}</div>`;
+const acts='<div class="acts"><button data-act="clear">清除</button><button data-act="again">押上局</button><button class="ok" data-act="ok"></button></div>';
+const tail='<div class="toast" data-h="toast" role="status"></div><div class="over" data-h="over"></div><button class="held" data-act="resume" hidden>示範畫面，已停住。點這裡繼續玩</button>';
+const half=k=>`<div class="half hf${k}"><button class="area" data-area="${k}" aria-label="押${NM[k]}，${OD[k]}"></button><div class="in"><div class="hd"><span class="an">${NM[k]}</span><span class="od">${OD[k]}</span><b class="pt" data-pt="${k}"></b></div><div class="cards" data-cards="${k}"></div><div class="ft"><span class="my" data-my="${k}"></span><span class="tt" data-tt="${k}"></span></div></div></div>`;
+const TPL={
+A:`<div class="top">${exit}${bal}${notice}${dots}${net}</div><div class="mid">${hand('P')}${clock}${hand('B')}</div><div class="bets">${area('P')}${area('T')}${area('B')}</div><div class="bar">${chips}${acts}</div>${tail}`,
+B:`<div class="top">${exit}${notice}${dots}${net}</div><div class="duel">${half('P')}<div class="core">${clock}<button class="area aT" data-area="T" aria-label="押和，1 賠 8"><span class="an">和<span class="od">1 賠 8</span></span><span class="my" data-my="T"></span><span class="tt" data-tt="T"></span></button></div>${half('B')}</div><div class="bar">${bal}${chips}${acts}</div>${tail}`,
+C:`<div class="left"><div class="hands">${hand('P')}<div class="vs">VS</div>${hand('B')}</div><div class="panel"><div class="cap"><b>大路</b><span>空心圈換邊就換一欄，綠線是和</span></div><div data-h="big"></div></div><div class="panel"><div class="cap"><b>珠盤路</b><span>純積分，無儲值、無兌換</span></div><div class="beadrow"><div data-h="bead"></div><div class="st" data-h="stat"></div></div></div></div><div class="right"><div class="top">${exit}${bal}${net}</div><div class="track"><span class="phase" data-h="phase"></span><b class="count" data-h="count"></b></div><div class="bets">${area('P')}${area('T')}${area('B')}</div>${chips}${acts}</div>${tail}`};
+
+const put=(el,html)=>{if(el&&el._v!==html){el._v=html;el.innerHTML=html}};
+let active=null;
+class Tbl{
+  constructor(frame){
+    this.frame=frame;this.v=frame.dataset.v;
+    frame.innerHTML=`<div class="stage ${this.v}">${TPL[this.v]}</div>`;
+    this.el=frame.firstElementChild;
+    this.bal=10000;this.chip=100;this.hist=seedHist();this.last=null;
+    this.round();
+    this.el.addEventListener('click',e=>this.click(e));
+    this.draw();
+  }
+  h(n){return this.el.querySelector(`[data-h="${n}"]`)}
+  round(){
+    Object.assign(this,{phase:'open',left:12,conf:zero(),pend:zero(),d:null,shown:0,net:'ok',over:'',msg:'',msgT:0,ret:null,hold:false});
+    this.tot={P:1840,B:2460,T:220};this.ppl={P:6,B:8,T:2};
+  }
+  can(){return this.phase==='open'&&this.net==='ok'&&!this.over}
+  say(m,s=2.4){this.msg=m;this.msgT=s}
+  click(e){
+    const b=e.target.closest('button');if(!b||b.disabled)return;
+    const{area:a,chip:c,act}=b.dataset;
+    if(act==='exit'){closeFull();return}
+    if(act==='resume'){document.getElementById('demo').value='play';for(const k in T)T[k].demo('play');active=this;return}
+    if(!this.hold)active=this;
+    if(c)this.chip=+c;
+    if(a&&this.can()){
+      if(this.conf[a]+this.pend[a]+this.chip>LIM[a])this.say(`${NM[a]}一局最多押 ${fmt(LIM[a])}`);
+      else if(sum(this.pend)+this.chip>this.bal)this.say('積分不夠');
+      else this.pend[a]+=this.chip;
+    }
+    if(act==='clear')this.pend=zero();
+    if(act==='again'&&this.last&&this.can()){
+      if(sum(this.last)>this.bal)this.say('積分不夠');else this.pend={...this.last};
+    }
+    if(act==='ok'&&sum(this.pend)&&this.can()){
+      for(const k in this.pend){this.conf[k]+=this.pend[k];this.tot[k]+=this.pend[k];if(this.pend[k])this.ppl[k]++}
+      this.bal-=sum(this.pend);this.say(`已押 ${fmt(sum(this.pend))}`,1.6);this.pend=zero();
+    }
+    this.draw();
+  }
+  tick(dt){
+    if(this.msgT>0&&(this.msgT-=dt)<=0)this.msg='';
+    if(this.hold){this.draw();return}
+    this.left-=dt;
+    if(this.phase==='open'){
+      if(Math.random()<dt*1.6){const k='PBPBBT'[Math.floor(Math.random()*6)];this.tot[k]+=[20,100,200,500][Math.floor(Math.random()*4)];if(Math.random()<.4)this.ppl[k]++}
+      if(this.left<=0){
+        if(sum(this.pend)){this.pend=zero();this.say('還沒確認的籌碼已收回')}
+        this.phase='closing';this.left=1;
+      }
+    }else if(this.phase==='closing'&&this.left<=0){this.phase='deal';this.d=deal();this.shown=0;this.left=.3}
+    else if(this.phase==='deal'&&this.left<=0){
+      if(this.shown<this.d.cards.length){this.shown++;this.left=this.shown>=4?1:.7;if(this.shown===this.d.cards.length)this.left=.9}
+      else this.settle();
+    }else if(this.phase==='result'&&this.left<=0){this.round()}
+    this.draw();
+  }
+  settle(){
+    const w=this.d.win,c=this.conf;
+    this.ret={P:w==='P'?2*c.P:w==='T'?c.P:0,B:w==='B'?c.B+c.B*19/20:w==='T'?c.B:0,T:w==='T'?9*c.T:0};
+    this.bal+=sum(this.ret);
+    if(sum(c))this.last={...c};
+    this.hist.push(w);this.hist=this.hist.slice(-60);
+    this.phase='result';this.left=4;
+  }
+  /* 直接看某個狀態：停在那裡，選「正常玩」才繼續 */
+  demo(s){
+    this.bal=10000;this.round();
+    if(s==='play'){this.hold=false;this.draw();return}
+    this.hold=true;
+    const bet=(k,n)=>{this.conf[k]=n;this.bal-=n};
+    if(s==='last'){this.left=2.6;bet('B',500);this.pend.T=100}
+    if(s==='win'||s==='lose'||s==='tie'){bet('B',500);this.d=dealFor({win:'B',lose:'P',tie:'T'}[s]);this.shown=this.d.cards.length;this.settle();this.left=3}
+    if(s==='late'){this.phase='closing';this.left=1;bet('B',500);this.say('莊 100 晚到，已退回，沒有扣積分',1e9)}
+    if(s==='weak'){this.left=7;bet('B',500);this.net='weak';this.say('網路不穩，先暫停下注；已押的 500 仍然有效',1e9)}
+    if(s==='recon'){this.left=7;bet('B',500);this.net='recon';this.over='<div><b>重新連線中…</b>已押的 500 仍然有效，連上就會看到結果</div>'}
+    if(s==='void'){this.phase='closing';this.over='<div><b>這局作廢</b>沒有發牌，你押的 500 已全數退回。幾秒後開新的一局</div>'}
+    if(s==='pause'){this.phase='closing';this.over='<div><b>牌桌暫停</b>維護中，暫時不開新局；你的積分不受影響</div>'}
+    this.draw();
+  }
+  draw(){
+    const E=this.el,open=this.phase==='open',res=this.phase==='result';
+    E.dataset.phase=this.phase;E.dataset.net=this.net;E.dataset.win=res?this.d.win:'';
+    const lastcall=open&&this.left<=3;
+    E.classList.toggle('last',lastcall);
+    E.style.setProperty('--p',open?Math.max(0,this.left/12).toFixed(3):0);
+    put(this.h('bal'),fmt(this.bal));
+    const sec=open?String(Math.max(0,Math.ceil(this.left))):'';
+    const wn=res?(this.d.win==='T'?'和局':NM[this.d.win]+'贏'):'';
+    const st=sum(this.conf);
+    let amt='';
+    if(res){const n=sum(this.ret)-st;amt=!st?'':n>0?`你贏 ${fmt(n)}`:n<0?`你輸 ${fmt(-n)}`:`退回本金 ${fmt(st)}`}
+    const C=this.v==='C',ph=lastcall?'快截止':open?'下注中':this.phase==='closing'?'已截止':this.phase==='deal'?'發牌中':wn;
+    put(this.h('count'),open?sec:C?'':ph);
+    put(this.h('phase'),C?(res?`${wn}，${amt||'這局沒押'}`:ph):open?ph:res&&!st?'這局沒押':'');
+    const am=this.h('amt');if(am){put(am,amt);am.classList.toggle('up',res&&sum(this.ret)>st)}
+    put(this.h('net'),this.net==='ok'?'連線良好':this.net==='weak'?'網路不穩':'重連中');
+    put(this.h('toast'),this.msg);put(this.h('over'),this.over);
+    E.querySelector('.held').hidden=!this.hold;
+    for(const k of'PBT'){
+      const c=this.conf[k],p=this.pend[k];
+      put(E.querySelector(`[data-my=${k}]`),res&&c?(this.ret[k]?`<span class="wn">拿回 ${fmt(this.ret[k])}</span>`:`<span class="pd">${fmt(c)}</span>`):(c?`<span class="cf">${fmt(c)}</span>`:'')+(p?`<span class="pd">＋${fmt(p)}</span>`:''));
+      put(E.querySelector(`[data-tt=${k}]`),`${this.ppl[k]} 人，${fmt(this.tot[k])}`);
+    }
+    for(const k of'PB'){
+      const mine=this.d?this.d.cards.map((c,i)=>({c,i})).filter(o=>this.d.seq[o.i]===k&&o.i<this.shown):[];
+      let s=mine.map(o=>`<div class="card ${o.c%52>=13&&o.c%52<39?'r':''} ${o.i===this.shown-1&&this.phase==='deal'?'new':''}"><b>${RK[o.c%13]}</b><i>${SU[Math.floor(o.c%52/13)]}︎</i></div>`).join('');
+      for(let i=mine.length;i<3;i++)s+=`<div class="slot ${i===2?'ghost':''}"></div>`;
+      put(E.querySelector(`[data-cards=${k}]`),s);
+      put(E.querySelector(`[data-pt=${k}]`),mine.length?String(pts(mine.map(o=>o.c))):'');
+    }
+    const desk=this.frame.classList.contains('desk');
+    put(this.h('dots'),this.hist.slice(desk?(this.v==='A'?-20:-24):this.v==='B'?-16:-12).map(r=>`<i class="d${r}">${NM[r]}</i>`).join(''));
+    if(C){
+      const key=this.hist.length+this.hist.join('')+desk;
+      if(this._rk!==key){
+        this._rk=key;
+        const cell=desk?33:19,N=this.hist.length,n=k=>this.hist.filter(r=>r===k).length;
+        put(this.h('big'),big(this.hist,desk?21:22,cell));put(this.h('bead'),bead(this.hist,10,cell));
+        put(this.h('stat'),['P','B','T'].map(k=>`<span>${NM[k]}</span><u style="width:${n(k)/N*160}%;max-width:100%;background:${COL[k]}"></u><b>${n(k)} 局</b>`).join(''));
+      }
+    }
+    const can=this.can(),ps=sum(this.pend);
+    E.querySelectorAll('[data-area]').forEach(b=>b.disabled=!can);
+    E.querySelectorAll('[data-chip]').forEach(b=>{b.setAttribute('aria-pressed',+b.dataset.chip===this.chip);b.disabled=!can||+b.dataset.chip>this.bal});
+    E.querySelector('[data-act=clear]').disabled=!can||!ps;
+    E.querySelector('[data-act=again]').disabled=!can||!this.last||ps>0;
+    const ok=E.querySelector('[data-act=ok]');
+    ok.disabled=!can||!ps;
+    put(ok,res?`下一局 ${Math.max(1,Math.ceil(this.left))} 秒`:!open?(this.phase==='closing'?'停止下注':'發牌中'):!can?'暫停下注':ps?`確認下注 ${fmt(ps)}`:st?`已押 ${fmt(st)}`:'點閒、莊或和');
+  }
+}
+
+/* 尺寸與放大 */
+const frames=[...document.querySelectorAll('.frame')],T={};
+const SZ={phone:[844,390],desk:[1280,720]};
+let size='phone';
+function fit(f){
+  const full=f.classList.contains('full'),w=f.clientWidth,h=f.clientHeight,st=f.firstElementChild;
+  if(!w||!h||!st)return;
+  if(full)f.classList.toggle('desk',size==='desk'||Math.min(w,h)>=560);
+  const[W,H]=SZ[f.classList.contains('desk')?'desk':'phone'];
+  if(full&&h>w){const s=Math.min(h/W,w/H);st.style.transform=`translate(${(w+H*s)/2}px,${(h-W*s)/2}px) rotate(90deg) scale(${s})`}
+  else{const s=Math.min(w/W,h/H);st.style.transform=`translate(${(w-W*s)/2}px,${(h-H*s)/2}px) scale(${s})`}
+}
+function setSize(s){
+  size=s;
+  for(const k of['phone','desk'])document.getElementById('sz-'+k).setAttribute('aria-pressed',k===s);
+  frames.forEach(f=>{f.classList.toggle('desk',s==='desk');fit(f);T[f.dataset.v]&&T[f.dataset.v].draw()});
+}
+let opener=null;
+function closeFull(){
+  const f=document.querySelector('.frame.full');if(!f)return;
+  f.classList.remove('full');f.classList.toggle('desk',size==='desk');document.body.style.overflow='';
+  fit(f);T[f.dataset.v].draw();if(opener)opener.focus();
+}
+frames.forEach(f=>{T[f.dataset.v]=new Tbl(f)});
+const ro=new ResizeObserver(es=>es.forEach(e=>fit(e.target)));
+frames.forEach(f=>{ro.observe(f);fit(f)});
+document.querySelectorAll('[data-full]').forEach(b=>b.addEventListener('click',()=>{
+  opener=b;const f=document.querySelector(`.frame[data-v=${b.dataset.full}]`);
+  f.classList.add('full');document.body.style.overflow='hidden';fit(f);T[f.dataset.v].draw();
+}));
+addEventListener('keydown',e=>{if(e.key==='Escape')closeFull()});
+document.getElementById('sz-phone').addEventListener('click',()=>setSize('phone'));
+document.getElementById('sz-desk').addEventListener('click',()=>setSize('desk'));
+document.getElementById('demo').addEventListener('change',e=>{active=null;for(const k in T)T[k].demo(e.target.value)});
+let t0=performance.now();
+setInterval(()=>{const t=performance.now(),dt=Math.min(.5,(t-t0)/1000);t0=t;if(active)active.tick(dt)},100);
+}
+</script>
+</body>
+</html>
