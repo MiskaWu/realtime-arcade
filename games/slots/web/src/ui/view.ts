@@ -3,7 +3,7 @@ import { blocked, broke, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
 import type { Round, Win } from '../shared/domain';
 import { LINES, SYMBOLS, symbolName } from '../shared/title';
-import { flaggedText, restartText, stopDialog } from './copy';
+import { flaggedText, restartText, startText, stopDialog } from './copy';
 import { Reels } from './reels';
 import { SYMBOL_DEFS, symbolSvg } from './symbols';
 
@@ -242,7 +242,7 @@ export class View {
     if (why === 'insufficient') return NOTICE.insufficient;
     if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
-    if (r === null) return '按旋轉開始';
+    if (r === null) return startText(s);
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
     return r.wins.length > 1 ? `${r.wins.length} 條線中獎` : describe(first);
