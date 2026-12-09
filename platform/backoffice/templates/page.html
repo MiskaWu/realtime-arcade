@@ -1,0 +1,119 @@
+{{define "metric"}}<details class="metric"><summary><span class="vh">{{.Label}}：</span><span class="num">{{.Value}}</span><span class="more" aria-hidden="true">來源</span></summary>
+<div class="src">
+{{- range .Sources}}
+<p class="plain">{{if .Description}}{{.Description}}{{else}}{{.Kind}}{{end}}<span class="kind">（{{.Kind}}）</span></p>
+{{- if .Report}}
+<p>出處：<code>{{.Report}}</code></p>
+{{- end}}
+{{- end}}
+{{- if .Formula}}
+<p>算法：{{.Formula}}</p>
+{{- end}}
+<p class="who">對象：{{.Who}}</p>
+<details class="tech"><summary>查詢原文</summary>
+{{- range .Sources}}
+{{- if .Query}}
+<p><code>{{.Field}}</code> 的查詢：</p>
+<pre>{{.Query}}</pre>
+{{- end}}
+{{- end}}
+<p>後台向遊戲送出的統計查詢：</p>
+<pre>{{.Query}}</pre>
+</details>
+</div></details>{{end -}}
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>營運後台｜即時街機</title>
+<link rel="stylesheet" href="{{.Base}}static/style.css">
+</head>
+<body>
+<header class="top">
+<div class="wrap">
+<p class="eyebrow">即時街機・營運後台</p>
+<h1>演練數據公開檢視</h1>
+<p class="summary">{{.Summary}}</p>
+<p class="lede">這一頁用<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
+<p class="meta">資料更新於 {{.Generated}}（台北時間）。伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。點任一個數字可以看它從哪裡來。</p>
+<nav class="seg" aria-label="時間範圍">
+{{- range .Tabs}}
+<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
+{{- end}}
+</nav>
+<nav aria-label="各款遊戲">
+<ul class="jump">
+{{- range .Nav}}
+<li><a href="#g-{{.ID}}"><span class="jump-name">{{.Name}}</span><span class="jump-line">{{.Line}}</span></a></li>
+{{- end}}
+</ul>
+</nav>
+</div>
+</header>
+<main class="wrap">
+{{- range .Games}}
+<section class="game" aria-labelledby="g-{{.ID}}">
+<div class="game-head">
+<h2 id="g-{{.ID}}">{{.Name}}</h2>
+<span class="chip tone-{{.StatusTone}}">{{.StatusText}}</span>
+</div>
+{{- if .OK}}
+<p class="meta">{{if .From}}範圍 {{.From}} 到 {{.To}}{{$.RangeNote}}。{{end}}資料完整到 {{.Complete}}，之後還可能變動的資料不顯示。</p>
+{{- if not .Drills}}
+<p class="empty">這段時間沒有公開的演練。</p>
+{{- end}}
+{{- range .Drills}}
+<article class="drill" aria-labelledby="d-{{$.Range}}-{{.ID}}">
+<div class="drill-head">
+<h3 id="d-{{$.Range}}-{{.ID}}">演練 {{.ID}}</h3>
+<span class="tag">模擬族群：演練 bot</span>
+</div>
+<div class="stats">
+{{- range .Stats}}
+<div class="stat">
+<p class="label">{{.Label}}</p>
+{{template "metric" .Metric}}
+<p class="sub">{{if .Unit}}{{.Unit}}・{{end}}模擬族群</p>
+</div>
+{{- end}}
+</div>
+{{- if .Rows}}
+<table role="table">
+<caption>實際 RTP 對理論值<span class="caption-note">RTP＝派彩 ÷ 押注。容許帶是理論值上下 {{$.Z}} 個標準差，落在帶外標「超出」。</span></caption>
+<thead><tr role="row"><th scope="col" role="columnheader">下注種類</th><th scope="col" role="columnheader">判定</th><th scope="col" role="columnheader">實際</th><th scope="col" role="columnheader">理論</th><th scope="col" role="columnheader">容許帶</th><th scope="col" role="columnheader">押注</th></tr></thead>
+<tbody>
+{{- range .Rows}}
+<tr class="rtp" role="row">
+<th scope="row" role="rowheader">{{.Combo}}<span class="sub">模擬族群</span></th>
+<td role="cell" data-label="判定" class="verdict"><span class="verdict-text tone-{{.Tone}}">{{.Verdict}}</span>{{if .Note}}<span class="note">{{.Note}}</span>{{end}}</td>
+<td role="cell" data-label="實際">{{template "metric" .Actual}}</td>
+<td role="cell" data-label="理論">{{template "metric" .Theo}}</td>
+<td role="cell" data-label="容許帶" class="band tone-band-{{.Tone}}">{{.Band}}</td>
+<td role="cell" data-label="押注">{{template "metric" .Wager}}</td>
+</tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+</article>
+{{- end}}
+{{- else}}
+<p class="reason">{{.Reason}}</p>
+<p class="detail">{{.Detail}}</p>
+{{- end}}
+</section>
+{{- end}}
+</main>
+<footer class="notes wrap">
+<p class="declare">純積分，無儲值、無兌換</p>
+<h2>怎麼讀這一頁</h2>
+<ul>
+<li>實際 RTP＝派彩 ÷ 押注，依 RTP 版本與下注種類分開算；派彩含本金。</li>
+<li>容許帶＝理論值 ± {{.Z}}·σ·√Q ÷ 押注合計（Q 是每個結算事件押注合計的平方和）。它不是實際 RTP 的信賴區間，是用來判斷實際值偏得夠不夠遠。有效樣本數不到 {{.MinN}} 標「樣本不足」，不判定。</li>
+<li>莊家淨收＝押注 − 派彩。作廢或未命中退回的注不算押注，也不算派彩。</li>
+<li>只顯示已經結算完、不會再變的時段；開放公開之前的演練、用了未經檢查的版本的演練，整次都不顯示。</li>
+</ul>
+</footer>
+</body>
+</html>

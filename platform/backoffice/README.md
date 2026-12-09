@@ -1,0 +1,71 @@
+# platform/backoffice：營運後台（公開唯讀頁）
+
+決策在 [ADR-0002](../../docs/adr/0002-ops-backoffice.md)，介面在 [platform/opsmetrics/SPEC.md](../opsmetrics/SPEC.md)，驗收條件在 [docs/acceptance/d-backoffice-v1.md](../../docs/acceptance/d-backoffice-v1.md)。
+
+## 這一版放什麼
+
+一頁、免登入、唯讀，網址 `/ops/`。只放**已開放那款遊戲的演練 bot**（SPEC §11），每款遊戲的開關預設關閉。
+
+- 每次公開的演練：押注、派彩、莊家淨收（押注 − 派彩，虛擬積分）、局數、同時在線峰值與平均。
+- 每個（RTP 版本, 下注種類）：實際 RTP、理論值、理論值 ±3σ 的容許帶與判定（在帶內、超出、樣本不足、不畫帶；SPEC §6.1.1）。
+- 每個數字可點開：遊戲 `Describe` 給的欄位來源與查詢原文，以及後台送出的 `QueryStats`（F1）。每個 bot 的數字旁標「模擬族群」（F3）。
+- 時間範圍只有三個：近 24 小時、近 7 天、開放以來（最多 366 天）；全部只到完整界線 C 為止。
+- 遊戲不是可公開的狀態時（尚未開放、介面版本不符、界線倒退、設定錯誤、暫時無法判斷、尚無已完成的資料），那款只顯示狀態與原因，沒有任何數字。
+
+畫面：[screens/](screens/)（手機 390 寬、桌機 1280 寬，資料來自 `cmd/backoffice-demo` 的替身）。
+
+## 怎麼做的
+
+| 檔案 | 做什麼 |
+|---|---|
+| `gate.go` | SPEC §11 的開放判斷：上線日自檢、開放前的演練、用過的版本、C 的順序、超過 366 天分段查 |
+| `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
+| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等 `-clear-regression` |
+| `rtp.go` | 容許帶與判定 |
+| `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流，CSP 不允許腳本與外部資源 |
+| `statsapi/` | 後台呼叫統計端點的連接埠與 HTTP 轉接器 |
+| `statsfake/` | 契約替身：各遊戲的統計端點實作之前，用它做頁面、測試與展示 |
+
+頁面由伺服器直接產生，沒有前端建置、沒有腳本（ADR-0002：不引入新的前端框架）；點開數字用 HTML 的 `<details>`。樣式只用平台設計符記，`TestStyleUsesPlatformTokens` 對照 `art/styles/platform/tokens.json`。
+ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck。
+
+本機看畫面：
+
+```bash
+go run ./platform/backoffice/cmd/backoffice-demo -listen 127.0.0.1:18090
+```
+
+然後開 `http://127.0.0.1:18090/ops/`。
+
+## 部署需要（交 B 線）
+
+- **服務**：`backoffice`，執行檔 `go build ./platform/backoffice/cmd/backoffice`，`backoffice -config /etc/backoffice/config.yaml`。
+- **埠**：容器內 `8090`（設定檔 `listen`），只接反向代理；對外路徑 `https://arcade-next.miskawu.com/ops/` 原樣轉過來（不去掉 `/ops/` 前綴）。
+- **健康檢查**：`GET /ops/healthz` 回 200 與 `ok`，不受限流。第一次刷新完成前頁面回 503，健康檢查照常 200。
+- **連到遊戲**：每款遊戲的統計監聽埠走本專案的內部網路（`stats_url`，例如 `http://memory-rush:9100`）；後台不需要對外連線、不連任何資料庫。
+- **秘密**：每款一把營運金鑰，放在 `key_env` 指名的環境變數，至少 32 位元組；開關關閉的遊戲不需要。
+- **狀態檔**：`state_file` 要放在持久的磁碟區（例如 `/var/lib/backoffice/state.json`）：界線倒退的標記要在重啟後仍在。
+- **反向代理**：前面有一層會附加 `X-Forwarded-For` 的代理時，`trusted_proxy_hops: 1`，限流才以真正的來源計算。
+- 設定範例：[config.example.yaml](config.example.yaml)。
+
+## 每款遊戲要實作的最小端點（交協調線分派）
+
+公開頁第一版只用到下面這些；完整介面見 SPEC，這裡是「讓這一頁有數字」的最小集。
+
+1. **統計監聽埠**：獨立的內部監聽位址，`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，`application/x-protobuf`，`Authorization: Bearer <營運金鑰>`（SPEC §2；比較方式與錯誤碼照 §2、§7）。
+2. **`Describe`**：`game_id`、`display_name`、`build_version`、`interface_version = 1`、`settlement_scope`；`theoretical_rtps` 列出每個（RTP 版本, 下注種類）的 `rtp`、`payout_variance_per_unit`、`math_report_path`；`metric_sources` 至少列出 `wager_total`、`payout_total`、`refund_total`、`settlements`、`event_wager_sq_sum`、`rounds`、`online_peak`、`online_sample_sum`（沒做的標 `SOURCE_KIND_NOT_PROVIDED`，頁面顯示「無資料」）。
+3. **`QueryStats`**，第一版只需要：
+   - `bucket = BUCKET_ALL`，範圍對齊分鐘、最長 366 天（後台會分段）。
+   - `filter.player_kind = PLAYER_KIND_BOT`。
+   - `group_by` 這四種：不分組、`[drill_id]`、`[drill_id, build_version]`、`[drill_id, rtp_version, bet_type]`。
+   - 經濟列：`wager_total`、`payout_total`、`settlements`、`refund_total`、`event_wager_sq_sum`（列是單一組合時）。
+   - 營運列：`rounds`、`online_peak`、`online_sample_sum`；`buckets[].online_sample_count`。
+   - `complete_until_unix_ms`：通過 SPEC §9「完整界線」四條性質測試之前回 0（後台那款就顯示「尚無已完成的資料」）。
+4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。
+5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，正式環境部署了通過測試的版本，之後由後台設定打開開關、填入允許的版本。
+
+各款要注意的地方：
+
+- 搶記憶體：五種目標各是一種下注種類（σ² 不同），未命中的純退款 `bet_type` 是空字串；帳本在 sim 內，正確性欄位第一版不用。
+- 老虎機：`SETTLEMENT_SCOPE_PER_WAGER`，σ² 是整轉（含免費遊戲）的變異數。
+- 百家樂：`SETTLEMENT_SCOPE_SHARED_ROUND`，`event_wager_sq_sum` 先把同一手的注加總再平方；莊、閒、和各是一種下注種類；作廢局的退回進 `refund_total`、`bet_type` 空字串。
