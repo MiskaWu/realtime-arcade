@@ -15,6 +15,9 @@
 #   5. 正式版前端沒有測試鉤子：各款腳本在頁面就緒後檢查，印出 testhook absent
 #   6. 純積分聲明（憲法第 12 條）：由各款的 Playwright 腳本檢查；該款在 scripts/conformance-pending.tsv
 #      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲本來就不得上架）
+# 大廳（L6_LOBBY=<網站根目錄>，例如 https://<網域>/；本機一款一個埠的冒煙沒有大廳，不給就不查）：
+#   根目錄回 200 且是大廳頁、這次測的每一款都有連到 /<遊戲>/ 的「開始」、頁面上每個「開始」都連得到（200）、
+#   L6_SKIP 的遊戲不在大廳上。「開始」的連結從頁面讀（data-testid="lobby-start-…" href="…" 同一行，web-lobby/render.sh 的寫法）。
 # 產物目錄是 L6_OUT（預設 deploy/smoke/out），每款一個子目錄；結果表印到標準輸出，並寫到 <產物目錄>/l6-report.md。
 # 全部通過才結束碼 0。從 repo 根目錄執行；需要 make、curl、go、timeout、pnpm（各款前端的 node_modules 已安裝）與 Playwright 的 chromium。
 set -uo pipefail
@@ -149,6 +152,53 @@ done
 for id in $skip; do
   [[ "$declared" == *" $id "* ]] || record "$id" 未通過 "要略過的遊戲沒有宣告 server"
 done
+
+if [[ -n "${L6_LOBBY-}" ]]; then
+  lobby=${L6_LOBBY%/}
+  lobby_re='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$'
+  page="$out/lobby.html"
+  if [[ ! "$lobby" =~ $lobby_re ]]; then
+    record "大廳" 未通過 "L6_LOBBY 要寫成 http(s)://主機[:埠]/（網站根目錄），不帶路徑、查詢字串與帳號密碼：$L6_LOBBY"
+  else
+    got=$(curl -sS -o "$page" -w '%{http_code}' --max-time 10 "$lobby/" 2>/dev/null || true)
+    if [[ "$got" != 200 ]]; then
+      record "大廳：GET /" 未通過 "預期 200，得到 ${got:-連不上}"
+    elif ! grep -q 'data-testid="lobby"' "$page"; then
+      record "大廳：GET /" 未通過 "回 200，但不是大廳頁（沒有 data-testid=lobby，存在 $page）"
+    else
+      record "大廳：GET /" 通過 "回 200"
+      hrefs=()
+      mapfile -t hrefs < <(sed -nE 's/.*data-testid="lobby-start-[a-z0-9-]+" href="([^"]*)".*/\1/p' "$page")
+      lists() { local h; for h in "${hrefs[@]}"; do [[ "$h" == "/$1/"* ]] && return 0; done; return 1; }
+      for id in $given; do
+        if lists "$id"; then
+          record "大廳：列出 $id" 通過 "有連到 /$id/ 的「開始」"
+        else
+          record "大廳：列出 $id" 未通過 "大廳沒有連到 /$id/ 的「開始」"
+        fi
+      done
+      for id in $skip; do
+        if lists "$id"; then
+          record "大廳：沒列 $id" 未通過 "這個環境沒放 $id，大廳卻列了"
+        else
+          record "大廳：沒列 $id" 通過 "這個環境沒放它"
+        fi
+      done
+      for h in "${hrefs[@]}"; do
+        if [[ "$h" != /* || "$h" == //* ]]; then
+          record "大廳：「開始」$h" 未通過 "要連到本站的 /<遊戲>/"
+          continue
+        fi
+        got=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$lobby${h//&amp;/&}" 2>/dev/null || true)
+        if [[ "$got" == 200 ]]; then
+          record "大廳：「開始」$h 連得到" 通過 "回 200"
+        else
+          record "大廳：「開始」$h 連得到" 未通過 "預期 200，得到 ${got:-連不上}"
+        fi
+      done
+    fi
+  fi
+fi
 
 {
   echo "## L6 冒煙：$*"

@@ -88,7 +88,7 @@ bad_games() { # bad_games <名稱> <訊息要含> <遊戲…>
   fi
 }
 bad_games "沒給遊戲" "用法"
-bad_games "沒有搶記憶體（根目錄轉址與資料庫都是它的）" "memory-rush" baccarat slots
+bad_games "沒有搶記憶體（資料庫是它的）" "memory-rush" baccarat slots
 bad_games "遊戲名稱不合法" "遊戲名稱" memory-rush "../x"
 bad_games "同一款給兩次" "兩次" memory-rush slots slots
 
@@ -122,13 +122,33 @@ cases=(
   "WebSocket 那段的健康檢查改看 /readyz|sed -i.bak 's#health_uri /healthz#health_uri /readyz#' site.caddy|WebSocket 那段的健康檢查"
   "其餘請求那段的健康檢查改看 /healthz|sed -i.bak 's#health_uri /readyz#health_uri /healthz#' site.caddy|其餘請求那段的健康檢查"
   "WebSocket 那段沒帶 X-Real-IP|awk '/header_up X-Real-IP/ && !d { d = 1; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|WebSocket 那段沒帶"
-  "一行寫法的 reverse_proxy 沒帶 X-Real-IP|awk '/^\thandle \/ \{/ { print \"\thandle /extra {\"; print \"\t\treverse_proxy $project-memory-rush-a:8080\"; print \"\t}\" } 1' site.caddy >x.tmp && mv x.tmp site.caddy|reverse_proxy（other）沒帶"
+  "一行寫法的 reverse_proxy 沒帶 X-Real-IP|awk '/^\thandle @lobby \{/ { print \"\thandle /extra {\"; print \"\t\treverse_proxy $project-memory-rush-a:8080\"; print \"\t}\" } 1' site.caddy >x.tmp && mv x.tmp site.caddy|reverse_proxy（other）沒帶"
   "X-Real-IP 的值不是 {client_ip}|sed -i.bak 's#header_up X-Real-IP {client_ip}#header_up X-Real-IP {http.request.header.X-Forwarded-For}#' site.caddy|恰好一行 header_up X-Real-IP {client_ip}"
   "X-Real-IP 用附加的寫法|sed -i.bak 's#header_up X-Real-IP#header_up +X-Real-IP#' site.caddy|+x-real-ip"
   "少了結尾斜線不轉址|sed -i.bak '/redir \/memory-rush /d' site.caddy|308"
   "補斜線時丟掉查詢字串|sed -i.bak 's#/memory-rush/{?query} 308#/memory-rush/ 308#' site.caddy|查詢字串"
   "前綴沒剝掉|sed -i.bak 's#handle_path /memory-rush/\*#handle /memory-rush/*#' site.caddy|handle_path"
-  "根目錄改成永久轉址|sed -i.bak 's#redir \* /memory-rush/ 302#redir * /memory-rush/ 308#' site.caddy|暫時性"
+  "根目錄又轉址到遊戲|awk '/^\thandle @lobby \{/ { print; print \"\t\tredir * /memory-rush/ 302\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|不再轉址"
+  "大廳也收 POST|sed -i.bak 's/method GET HEAD/method GET HEAD POST/' site.caddy|@lobby 要恰好是"
+  "大廳不限根目錄|sed -i.bak 's#^\([[:space:]]*\)path /\$#\1path /*#' site.caddy|@lobby 要恰好是"
+  "根目錄沒有大廳|sed -i.bak 's/handle @lobby {/handle @lobbyx {/' site.caddy|handle @lobby"
+  "大廳沒有 CSP|sed -i.bak '/Content-Security-Policy/d' site.caddy|CSP"
+  "大廳的 CSP 放行同源的腳本|sed -i.bak \"s#default-src 'none';#default-src 'self';#\" site.caddy|CSP"
+  "大廳沒標 HTML|sed -i.bak '/header Content-Type/d' site.caddy|Content-Type"
+  "大廳的結尾標記有縮排|sed -i.bak 's/^LOBBY_HTML 200\$/    LOBBY_HTML 200/' site.caddy|行首"
+  "大廳的 heredoc 沒有結尾|sed -i.bak '/^LOBBY_HTML 200\$/d' site.caddy|-unterminated-"
+  "站台設定多一段 heredoc|awk '/^\thandle @lobby \{/ { print \"\thandle /x {\"; print \"\t\trespond <<OTHER\"; print \"hi\"; print \"OTHER 200\"; print \"\t}\" } 1' site.caddy >x.tmp && mv x.tmp site.caddy|只能有一段 heredoc"
+  "大廳少了 data-testid=lobby|sed -i.bak 's/data-testid=\"lobby\"/data-testid=\"lobbyx\"/' site.caddy|data-testid"
+  "大廳沒有純積分聲明|sed -i.bak 's/純積分，無儲值、無兌換/純積分/g' site.caddy|B13"
+  "大廳頁有 Caddy 的佔位|sed -i.bak 's#<title>Realtime Arcade#<title>{path}#' site.caddy|佔位"
+  "大廳沒列搶記憶體|sed -i.bak '/lobby-start-memory-rush/d' site.caddy|沒有連到 /memory-rush/"
+  "大廳連到沒放的遊戲|sed -i.bak 's#href=\"/memory-rush/\"#href=\"/slots/\"#' site.caddy|只能連到"
+  "建置中的後台沒預留路由|sed -i.bak 's/handle @building-ops {/handle @building-opsx {/' site.caddy|handle @building-ops 要回 503"
+  "後台的預留路由回 200|sed -i.bak 's/respond \"建置中\" 503/respond \"建置中\" 200/' site.caddy|要回 503"
+  "後台預留的比對範圍不對|sed -i.bak 's#path /ops /ops/\\*#path /ops*#' site.caddy|@building-ops path /ops /ops/\\*"
+  "預留的後台沒列在大廳|sed -i.bak '/data-testid=\"lobby-building-gm\"/d' site.caddy|沒列在大廳"
+  "建置中的後台有連結|sed -i.bak 's#<h3>營運後台</h3>#<h3><a href=\"/ops/\">營運後台</a></h3>#' site.caddy|不連過去"
+  "後台和遊戲同名|sed -i.bak 's/lobby-building-ops/lobby-building-memory-rush/' site.caddy|同名"
   "改寫轉給上游的 Host|sed -i.bak 's#lb_try_duration 5s#header_up Host {upstream_hostport}#' site.caddy|Host"
   "站台上游對不上單元的別名|sed -i.bak 's/memory-rush-a:8080/memory-rash-a:8080/' site.caddy|上游"
   "內部網路沒設 Internal|sed -i.bak '/^Internal=/d' quadlet/$project.network|Internal"
@@ -150,6 +170,7 @@ multi_cases=(
   "別款的前綴沒剝掉|sed -i.bak 's#handle_path /slots/#handle /slots/#' site.caddy|handle_path /slots/"
   "別款少了結尾斜線不轉址|sed -i.bak '/redir \/baccarat /d' site.caddy|/baccarat 要用 308"
   "別款的前綴底下沒擋管理路徑|sed -i.bak 's#slots/+#nope/+#' site.caddy|/slots/metrics"
+  "大廳少列一款|sed -i.bak '/lobby-start-slots/d' site.caddy|沒有連到 /slots/"
   "站台轉到沒有單元的遊戲|rm quadlet/$project-x-slots@.container|上游"
   "兩款的位子用同一個 cookie|sed -i.bak 's#cookie slots_slot#cookie memory_rush_slot#' site.caddy|slots_slot"
 )

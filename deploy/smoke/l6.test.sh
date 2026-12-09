@@ -18,11 +18,15 @@ for g in memory-rush zz; do
   echo '// 替身' >"$tree/deploy/smoke/games/$g.mjs"
 done
 
-# curl：記下打了哪個網址；/healthz、/readyz 回 200，其餘 404；FAKE_CODES 可覆寫（「網址=碼」以空白分隔）
+# curl：記下打了哪個網址；/healthz、/readyz 回 200，其餘 404；FAKE_CODES 可覆寫（「網址=碼」以空白分隔）。
+# 打 FAKE_LOBBY_URL 時把 FAKE_LOBBY_HTML 這個檔寫到 -o 指定的檔（大廳頁），碼照上面的規則。
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url=${!#}
 echo "$url" >>"$FAKE_DIR/curl.log"
+prev='' to=''
+for a in "$@"; do [[ "$prev" == -o ]] && to=$a; prev=$a; done
+if [[ -n "${FAKE_LOBBY_URL:-}" && "$url" == "$FAKE_LOBBY_URL" && -n "$to" && "$to" != /dev/null ]]; then cp "$FAKE_LOBBY_HTML" "$to"; fi
 for kv in ${FAKE_CODES:-}; do [[ "${kv%=*}" == "$url" ]] && { printf '%s' "${kv##*=}"; exit 0; }; done
 case "$url" in */healthz | */readyz) printf 200 ;; *) printf 404 ;; esac
 EOF
@@ -160,6 +164,44 @@ expect=("memory-rush：正式版前端 | 未通過")
 FAKE_PW=hook run "前端還有測試鉤子：未通過" 1 -- memory-rush=http://a.test
 expect=("memory-rush：Playwright 手機一局 | 未通過" "memory-rush：正式版前端 | 未通過")
 FAKE_PW=fail run "Playwright 失敗：未通過" 1 -- memory-rush=http://a.test
+# 大廳（L6_LOBBY 給了才查；本機一款一個埠的冒煙沒有大廳）：根目錄 200、列出每款、「開始」都連得到、略過的不列
+lobby_page() { # lobby_page <款式 id=網址…>：寫一份大廳頁，每張卡一行「開始」
+  {
+    echo '<main data-testid="lobby">'
+    for kv in "$@"; do echo "<a class=\"btn\" data-testid=\"lobby-start-${kv%%=*}\" href=\"${kv#*=}\" aria-label=\"開始\">開始</a>"; done
+    echo '</main>'
+  } >"$work/lobby.html"
+}
+export FAKE_LOBBY_HTML="$work/lobby.html" FAKE_LOBBY_URL=https://a.test/
+both=(memory-rush=https://a.test/memory-rush/ zz=https://a.test/zz/)
+ok_codes="https://a.test/=200 https://a.test/memory-rush/=200 https://a.test/zz/=200"
+lobby_page memory-rush=/memory-rush/ zz=/zz/
+expect=("大廳：GET / | 通過" "大廳：列出 memory-rush | 通過" "大廳：列出 zz | 通過" "大廳：「開始」/zz/ 連得到 | 通過")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_LOBBY=https://a.test/ run "大廳列出每款並連得到" 0 -- "${both[@]}"
+lobby_page memory-rush=/memory-rush/
+expect=("大廳：列出 memory-rush | 通過" "大廳：列出 zz | 未通過 | 大廳沒有連到 /zz/ 的「開始」")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_LOBBY=https://a.test/ run "大廳少列一款：未通過" 1 -- "${both[@]}"
+lobby_page memory-rush=/memory-rush/ zz=/zz/ neon=/zz/?title=neon
+expect=("大廳：「開始」/zz/?title=neon 連得到 | 未通過 | 預期 200，得到 404")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_LOBBY=https://a.test/ run "大廳的連結打不開：未通過" 1 -- "${both[@]}"
+lobby_page memory-rush=/memory-rush/ zz=https://evil.test/zz/
+expect=("大廳：「開始」https://evil.test/zz/ | 未通過 | 要連到本站的 /<遊戲>/")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_LOBBY=https://a.test/ run "大廳連到站外：未通過" 1 -- "${both[@]}"
+lobby_page memory-rush=/memory-rush/ zz=/zz/
+expect=("大廳：GET / | 未通過 | 預期 200，得到 500")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES="https://a.test/=500" L6_LOBBY=https://a.test/ run "大廳打不開：未通過" 1 -- "${both[@]}"
+expect=("zz | 略過 |" "大廳：沒列 zz | 未通過 | 這個環境沒放 zz，大廳卻列了")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_SKIP=zz L6_LOBBY=https://a.test/ run "大廳列了沒放的遊戲：未通過" 1 -- memory-rush=https://a.test/memory-rush/
+lobby_page memory-rush=/memory-rush/
+expect=("zz | 略過 |" "大廳：沒列 zz | 通過")
+FAKE_SERVER_GAMES="memory-rush zz" FAKE_CODES=$ok_codes L6_SKIP=zz L6_LOBBY=https://a.test/ run "略過的遊戲不在大廳" 0 -- memory-rush=https://a.test/memory-rush/
+expect=("大廳 | 未通過 | L6_LOBBY 要寫成")
+L6_LOBBY="https://a.test/?x=1" run "大廳網址不合法：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：GET /healthz | 通過")
+run "沒給 L6_LOBBY 就不查大廳" 0 -- memory-rush=http://a.test
+if grep -q '大廳' "$work/case$n/out/l6-report.md"; then echo "FAIL 沒給 L6_LOBBY 卻查了大廳"; fail=1; else echo "ok   沒給 L6_LOBBY 時報告裡沒有大廳"; fi
+unset FAKE_LOBBY_HTML FAKE_LOBBY_URL
+
 printf 'memory-rush\tpoints-only-notice\t待補\n' >>"$tree/scripts/conformance-pending.tsv"
 expect=("memory-rush：純積分聲明 | 待補")
 run "聲明待補不算失敗" 0 -- memory-rush=http://a.test
@@ -168,4 +210,4 @@ if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 3 項網址檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 4 項額外檢查）"

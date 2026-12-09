@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0A0F14">
+<meta name="description" content="即時連線的小遊戲合集：搶記憶體、百家樂、老虎機。純積分，無儲值、無兌換。">
+<title>Realtime Arcade</title>
+<style>
+:root {
+  --bg0: #0A0F14; --bg1: #111821; --bg2: #1A2430; --border: #2A3746; --border-strong: #64748B;
+  --text1: #F1F5F9; --text2: #B6C2CF; --text3: #8695A7;
+  --primary: #3B9EFF; --fill: #1F6FD1; --fill-hover: #2575D6; --fill-pressed: #1A64C0;
+  --warning: #FBBF24; --focus: 0 0 0 2px #0A0F14, 0 0 0 4px #3B9EFF;
+  --pad-l: max(24px, env(safe-area-inset-left)); --pad-r: max(24px, env(safe-area-inset-right));
+  --card: 360px; --btn: 44px; --body: 16px; --small: 14px; --tiny: 12px; --h1: 32px; --h2: 20px;
+  /* 內容寬（三張卡加兩個間距）；頂列與頁尾的左右緣跟內容對齊（100% 是視窗寬） */
+  --main: calc(3 * var(--card) + 2 * 24px);
+  --edge-l: max(var(--pad-l), calc((100% - var(--main)) / 2));
+  --edge-r: max(var(--pad-r), calc((100% - var(--main)) / 2));
+}
+* { box-sizing: border-box; }
+html { background: var(--bg0); }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+  color: var(--text1); background: var(--bg0); font-size: var(--body); line-height: 1.6;
+  font-family: Inter, "Noto Sans TC", "PingFang TC", system-ui, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+a { color: var(--primary); }
+a:focus-visible, summary:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 6px; }
+.bar {
+  display: flex; align-items: center; gap: 12px; min-height: 60px;
+  padding: max(8px, env(safe-area-inset-top)) var(--edge-r) 8px var(--edge-l); background: var(--bg1); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 10px; font-size: var(--h2); font-weight: 800; letter-spacing: -0.02em; }
+.brand svg { width: 24px; height: 24px; flex: none; }
+.brand .short { display: none; }
+.bar-note { display: none; margin-left: auto; color: var(--text2); font-size: var(--tiny); line-height: 1.4; text-align: right; }
+main { flex: 1; width: 100%; max-width: calc(var(--main) + 48px); margin: 0 auto; padding: 20px var(--pad-r) 20px var(--pad-l); }
+h1 { margin: 0 0 4px; font-size: var(--h1); line-height: 1.2; font-weight: 800; letter-spacing: -0.02em; }
+.lead { margin: 0; color: var(--text2); }
+.note { margin: 4px 0 0; color: var(--text2); font-size: var(--small); }
+.note b { color: var(--text1); }
+/* 中文只在標點與空白處換行，詞不被拆開；整段放不下才硬斷 */
+.lead, .blurb, .tool p, .disc p { word-break: keep-all; overflow-wrap: anywhere; }
+.cards { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
+.cards > li { display: flex; flex: 1 1 240px; max-width: var(--card); }
+.card {
+  position: relative; display: flex; flex-direction: column; width: 100%; overflow: hidden;
+  background: var(--bg1); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+}
+/* 可點的卡片外框用 borderStrong（符記：border 只當裝飾分隔） */
+.card:hover { border-color: var(--text3); }
+.thumb { position: relative; aspect-ratio: 16 / 9; background: var(--bg2); }
+.thumb svg { display: block; width: 100%; height: 100%; }
+.ph {
+  position: absolute; left: 8px; bottom: 8px; padding: 0 6px; border-radius: 6px;
+  background: rgba(10,15,20,0.85); color: var(--text2); font-size: var(--tiny); line-height: 20px;
+}
+.body { display: flex; flex-direction: column; flex: 1; gap: 8px; padding: 16px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+h2 { margin: 0; font-size: var(--h2); line-height: 1.25; font-weight: 700; }
+.kind {
+  flex: none; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--text2); font-size: var(--tiny); line-height: 22px;
+}
+.blurb { flex: 1; margin: 0; color: var(--text2); font-size: var(--small); line-height: 1.5; }
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* 狀態標籤用中性色：警告黃在平台裡是「網路不穩」，意思靠標籤上的文字 */
+.tag {
+  flex: none; padding: 0 8px; border: 1px solid var(--text3); border-radius: 999px;
+  color: var(--text2); font-size: var(--tiny); font-weight: 600; line-height: 22px;
+}
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; margin-left: auto;
+  min-width: 96px; min-height: var(--btn); padding: 0 20px; border-radius: 6px;
+  background: var(--fill); color: #FFFFFF; font-weight: 700; text-decoration: none;
+}
+/* 整張卡都點得到：按鈕的點擊範圍蓋滿整張卡，外觀上的主要動作仍是右下的「開始」 */
+.btn::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.btn:hover, .card:hover .btn { background: var(--fill-hover); }
+/* 按下的權重要高過卡片的滑過（滑鼠按下時一定也在卡片上），再往下壓 1px 當回饋 */
+.btn:active, .card:active .btn { background: var(--fill-pressed); transform: translateY(1px); }
+.tools { margin-top: 24px; }
+.sec { margin: 0 0 8px; color: var(--text2); font-size: var(--small); font-weight: 700; line-height: 1.4; }
+.tool-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 24px; }
+/* 後台還不能點：虛線框、沒有按鈕；狀態是靠右的一行字，不做成像按鈕的膠囊 */
+.tool {
+  display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px;
+  background: var(--bg1); border: 1px dashed var(--border); border-radius: 12px;
+}
+.tool-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
+.tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+h3 { margin: 0; font-size: var(--body); line-height: 1.3; font-weight: 700; }
+.tool p { margin: 0; color: var(--text2); font-size: var(--small); line-height: 1.5; }
+.tool .tag { border: 0; padding: 0; color: var(--text3); }
+/* 頁尾（純積分聲明）固定在視窗底部：內容比視窗高時也一直看得到 */
+footer {
+  position: sticky; bottom: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px;
+  padding: 0 var(--edge-r) env(safe-area-inset-bottom) var(--edge-l);
+  background: var(--bg1); border-top: 1px solid var(--border); color: var(--text2); font-size: var(--small);
+}
+/* 頁尾貼著視窗底，焦點框畫在內側，才不會被切掉 */
+footer a:focus-visible, footer summary:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
+.disc { min-height: 44px; }
+summary { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary .more { color: var(--primary); text-decoration: underline; }
+.more .when-open, .disc[open] .more .when-closed { display: none; }
+.disc[open] .more .when-open { display: inline; }
+/* 完整句往上浮在頁尾上方：不推擠頁尾、不掉出視窗 */
+.disc p {
+  position: absolute; left: var(--edge-l); bottom: 100%; z-index: 1; margin: 0 0 8px;
+  width: max-content; max-width: min(40em, calc(100% - var(--edge-l) - var(--edge-r)));
+  padding: 12px 16px; background: var(--bg2); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.5); color: var(--text1);
+}
+.links a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-height: 480px) {
+  .bar { min-height: 44px; padding-top: env(safe-area-inset-top); padding-bottom: 0; }
+  .brand .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .brand .short { display: inline; }
+  /* 標題區收進讀屏後，標籤的說明改放頂列右側（讀屏照舊讀標題區那一句） */
+  .bar-note { display: block; }
+  main { padding-top: 8px; padding-bottom: 8px; }
+  .intro { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* 卡片列延伸到視窗左右緣：放不下時被切的那張貼著視窗邊，看得出還能往右捲；放得下時拉滿寬度 */
+  .cards {
+    margin: 0 calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l)); padding: 0 var(--pad-r) 4px var(--pad-l);
+    flex-wrap: nowrap; justify-content: flex-start; gap: 12px;
+    overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--pad-l) var(--pad-r);
+  }
+  .cards > li { flex: 1 0 240px; max-width: 300px; scroll-snap-align: start; }
+  .body { padding: 10px 12px 12px; gap: 6px; }
+  h2 { font-size: 18px; }
+  .tools { margin-top: 12px; }
+  .sec { margin-bottom: 8px; }
+  .tool-list { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .tool { padding: 8px 12px; }
+}
+@media (min-width: 1600px) and (min-height: 1000px) {
+  :root { --card: 480px; --btn: 52px; --body: 18px; --small: 16px; --tiny: 16px; --h1: 40px; --h2: 24px; }
+  /* 大螢幕：標題、卡片與後台整塊在主內容區上下置中（規格 §7） */
+  main { display: flex; flex-direction: column; justify-content: center; padding-top: 48px; padding-bottom: 48px; }
+  .kind, .tag { line-height: 26px; }
+  .ph { line-height: 24px; }
+  .tools { margin-top: 48px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+<symbol id="art-circuit" viewBox="0 0 160 90"><rect width="160" height="90" fill="#0E3A3B"/><path d="M14 22 H88 V70 M88 46 H140" fill="none" stroke="#B87333" stroke-width="2.5"/><rect x="26" y="40" width="20" height="20" rx="2" fill="#C97A3D"/><rect x="100" y="56" width="42" height="14" rx="2" fill="#23786E"/><rect x="100" y="68" width="42" height="2.5" fill="#FBBF24"/><circle cx="88" cy="22" r="3" fill="#B87333"/></symbol>
+<symbol id="art-cards" viewBox="0 0 160 90"><rect width="160" height="90" fill="#123628"/><ellipse cx="80" cy="96" rx="96" ry="40" fill="none" stroke="#2E6B4F" stroke-width="2"/><rect x="50" y="18" width="30" height="44" rx="3" fill="#F1F5F9" transform="rotate(-8 65 40)"/><rect x="82" y="20" width="30" height="44" rx="3" fill="#F1F5F9" transform="rotate(7 97 42)"/><path d="M64 32 l5 7 -5 7 -5 -7 z" fill="#E5484D" transform="rotate(-8 65 40)"/><circle cx="97" cy="40" r="5" fill="#1A2430" transform="rotate(7 97 42)"/><circle cx="128" cy="62" r="8" fill="#FBBF24" stroke="#0A0F14" stroke-width="2" stroke-dasharray="3 3"/></symbol>
+<symbol id="art-reels" viewBox="0 0 160 90"><rect width="160" height="90" fill="#191B33"/><rect x="22" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><rect x="63" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><rect x="104" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><path d="M14 45 H146" stroke="#22D3C5" stroke-width="2" opacity="0.7"/><circle cx="39" cy="45" r="9" fill="#F87171"/><circle cx="80" cy="45" r="9" fill="#FBBF24"/><circle cx="121" cy="45" r="9" fill="#34D399"/></symbol>
+</svg>
+<header class="bar">
+<div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2.5" fill="#3B9EFF"/><rect x="13" y="1" width="10" height="10" rx="2.5" fill="#22D3C5"/><rect x="1" y="13" width="10" height="10" rx="2.5" fill="#22D3C5"/><rect x="13" y="13" width="10" height="10" rx="2.5" fill="#7A8CA5"/></svg><span class="full">Realtime Arcade</span><span class="short" aria-hidden="true">RA</span></div>
+__LOBBY_BAR_NOTE__
+</header>
+<main data-testid="lobby">
+<div class="intro">
+<h1>挑一款開始</h1>
+<p class="lead">全部只用遊戲內積分；按「開始」直接進遊戲，不用登入。</p>
+__LOBBY_NOTE__
+</div>
+<ul class="cards">
+__LOBBY_CARDS__
+</ul>
+__LOBBY_TOOLS__
+</main>
+<footer>
+<details class="disc" data-testid="disclaimer">
+<summary><span>純積分，無儲值、無兌換</span><span class="more"><span class="when-closed">說明</span><span class="when-open">收起</span></span></summary>
+<p>這裡的遊戲只使用遊戲內積分：不能儲值、不能兌換成現金或任何有價物，也不能轉讓。</p>
+</details>
+<nav class="links" aria-label="其他連結"><a href="https://github.com/MiskaWu/realtime-arcade">原始碼</a></nav>
+</footer>
+</body>
+</html>

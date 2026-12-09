@@ -35,6 +35,8 @@ on:
       - pnpm-workspace.yaml
       - Makefile # print-games：映像與 L6 依它選遊戲
       - scripts/conformance-pending.tsv # l6.sh 讀它決定純積分聲明算待補還是要檢查
+      - web-lobby/** # 大廳頁寫在站台設定裡
+      - release/manifest.json # 大廳的「未上架」標記跟著上架清單
       - .github/workflows/image.yml
   push:
     branches: [main]
@@ -54,6 +56,8 @@ on:
       - pnpm-workspace.yaml
       - Makefile
       - scripts/conformance-pending.tsv
+      - web-lobby/**
+      - release/manifest.json
       - .github/workflows/image.yml
 
 # PR 上新的推送取消舊的；main 上不取消進行中的部署（docs/handoff/02；部署文件會在主機上繼續跑，只是沒人等結果）。
@@ -137,6 +141,8 @@ jobs:
         with: { persist-credentials: false }
       - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
         run: deploy/bundle/check.test.sh
+      - name: 大廳頁的回歸測試（列出放了的每一款、未上架標記、不會被 Caddy 換掉的內容）
+        run: web-lobby/render.test.sh
       - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、部署文件的名稱與等待、部署後檢查）
         run: deploy/ci/ci.test.sh
       - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
@@ -306,7 +312,7 @@ jobs:
         run: |
           urls=$(deploy/ci/games.sh next urls "$NEXT_DOMAIN") # 先存起來：失敗時這一步才會停
           skip=$(deploy/ci/games.sh next skipped)
-          L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" make verify-l6 URLS="$urls"
+          L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" L6_LOBBY="https://$NEXT_DOMAIN/" make verify-l6 URLS="$urls"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
         run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi

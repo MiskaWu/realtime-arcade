@@ -10,10 +10,13 @@
 # game/ 是每款遊戲各產生一份的範本（__GAME__ 換成遊戲名稱）：
 #   game/site.caddy   每款一段轉送，接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
+# backoffice/site.caddy 是每個建置中的後台一段（__TOOL__ 換成後台的 id），接進 __TOOL_BLOCKS__：預留 /<後台>/ 回 503「建置中」。
+# 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「未上架」）。
 # 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
 # 打包設 COPYFILE_DISABLE=1、不存延伸屬性：macOS 的 tar 會把延伸屬性存成 ._<檔名>，平台的 tenant-deploy 看到 quadlet/ 裡的隱藏檔就整包拒收。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
 die() { echo "build.sh：$*" >&2; exit 1; }
 
 (($# >= 5)) || die "用法：build.sh <專案> <映像> <網域> <輸出目錄> <遊戲…>"
@@ -33,14 +36,22 @@ for g in "${games[@]}"; do
   [[ "$seen" != *" $g "* ]] || die "遊戲給了兩次：$g"
   seen+="$g "
 done
-[[ "$seen" == *" memory-rush "* ]] || die "遊戲清單一定要有 memory-rush：根目錄轉到它，資料庫、遷移、備份也是它的"
+[[ "$seen" == *" memory-rush "* ]] || die "遊戲清單一定要有 memory-rush：資料庫、遷移、備份是它的"
+
+# 大廳頁：上架清單決定哪幾款標「未上架」（正式環境只放上架的，所以不會出現）
+released=$("$root/deploy/ci/games.sh" released) || die "讀不到上架清單（deploy/ci/games.sh released）"
+lobby=$("$root/web-lobby/render.sh" "$released" "${games[@]}") || die "產生不出大廳頁（web-lobby/render.sh）"
+# 站台設定把整頁放在 respond <<LOBBY_HTML … LOBBY_HTML 200 裡：頁面自己有一行以標記開頭，heredoc 就會提早結束
+! grep -qE '^[[:space:]]*LOBBY_HTML' <<<"$lobby" || die "大廳頁有一行以 LOBBY_HTML 開頭，會提早結束站台設定裡的 heredoc"
+# 後台：大廳頁上標「建置中」的每一格，站台設定各接一段 backoffice/site.caddy，預留 /<後台>/ 回 503（兩邊同一個來源）
+tools=$(sed -nE 's/.*data-testid="lobby-building-([a-z][a-z0-9-]*)".*/\1/p' <<<"$lobby")
 
 dest="$out/$project"
 # 不清除既有目錄：給一個新的輸出目錄，避免舊檔混進部署包，也不會誤刪別的東西。
 [[ ! -e "$dest" && ! -e "$out/bundle.tar.gz" ]] || die "$dest 或 $out/bundle.tar.gz 已存在，請給新的輸出目錄"
 mkdir -p "$dest" || die "建不了 $dest"
 
-blocks='' prefixes=''
+blocks='' prefixes='' tool_blocks=''
 # fill <字串> [遊戲]：換掉佔位，結果放在 $filled
 fill() {
   filled=$1
@@ -49,10 +60,12 @@ fill() {
     filled=${filled//__GAME_COOKIE__/"${2//-/_}_slot"}
   fi
   filled=${filled//__GAME_BLOCKS__/"$blocks"}
+  filled=${filled//__TOOL_BLOCKS__/"$tool_blocks"}
   filled=${filled//__GAME_PREFIXES__/"$prefixes"}
   filled=${filled//__PROJECT__/"$project"}
   filled=${filled//__IMAGE__/"$image"}
   filled=${filled//__DOMAIN__/"$domain"}
+  filled=${filled//__LOBBY_HTML__/"$lobby"} # 最後換：大廳頁的內容不再經過其他佔位的取代
 }
 n=0
 # place <範本檔> <部署包裡的路徑，可含佔位> [遊戲]
@@ -73,6 +86,8 @@ for g in "${games[@]}"; do
   blocks+="${blocks:+$'\n\n'}$filled"
   prefixes+="${prefixes:+|}$g/+"
 done
+tool_block=$(<"$here/backoffice/site.caddy") || die "讀不到 backoffice/site.caddy"
+for t in $tools; do tool_blocks+="${tool_blocks:+$'\n\n'}${tool_block//__TOOL__/"$t"}"; done
 while IFS= read -r -d '' src; do place "$src" "${src#"$here/templates/"}"; done < <(find "$here/templates" -type f ! -name '.*' -print0)
 for g in "${games[@]}"; do
   [[ -e "$here/templates/quadlet/__PROJECT__-$g@.container" || -e "$here/templates/quadlet/__PROJECT__-x-$g@.container" ]] && continue

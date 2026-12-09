@@ -3,7 +3,9 @@
 # （回報自己是哪個位子、收到的路徑、Host 與 X-Real-IP；位子 b 模擬換版時排空中的舊位子，/readyz 回 503），從主機逐條打路徑比對回應。
 # 站台設定收三款（搶記憶體、百家樂、老虎機），後兩款各一個假的上游：驗每款只到自己的伺服器、一款倒了別款照常，
 # 以及只收搶記憶體時另外兩款的網址是 404。
-# 驗的是：遊戲在 /memory-rush/ 底下、前綴剝掉才轉給伺服器；根目錄轉址、/memory-rush 補斜線並保留查詢字串、其餘 404；
+# 驗的是：遊戲在 /memory-rush/ 底下、前綴剝掉才轉給伺服器；根目錄是大廳（GET、HEAD，內容和站台設定裡的一字不差、列出放了的每一款）、
+# 還沒上線的後台（/ops/、/gm/）回 503「建置中」、
+# /memory-rush 補斜線並保留查詢字串、其餘 404；
 # 前綴底下與根目錄的 /metrics、/debug 都擋，大小寫、多的斜線、名稱後面接 ; . 空白 NUL 也擋（驗收 E3）；
 # 兩段 reverse_proxy 都覆寫用戶端帶的 X-Real-IP（驗收 E4）、Host 原樣轉給伺服器（WebSocket 同源檢查靠它）；
 # 排空中的位子仍收帶它 cookie 的 WebSocket 重連、其餘請求改到另一個位子（驗收 E5）；位子跟著 cookie 走。
@@ -133,11 +135,47 @@ for p in /memory-rush/metrics /memory-rush/metrics/x /memory-rush/debug /memory-
   /memory-rush/%6detrics /memory-rush/%2e/metrics /memory-rush/metrics%2fx /metrics /METRICS /debug/pprof/; do
   check "管理路徑對公網 404：$p（驗收 E3）" "$p" 404 ""
 done
-location "網站根目錄轉址到搶記憶體" / 302 /memory-rush/
 location "前綴少了結尾斜線就補上" /memory-rush 308 /memory-rush/
 location "補斜線時保留查詢字串" '/memory-rush?room=1&x=2' 308 '/memory-rush/?room=1&x=2'
-check "根目錄的其他路徑 404（留給大廳，不落到遊戲）" /v1/auth/guest 404 ""
+
+# 網站根目錄是大廳：整頁寫在站台設定裡（build.sh 從 web-lobby/render.sh 產生），Caddy 原樣送出。
+# 和站台設定裡那一段逐字比對：Caddy 會把 {path} 這類字樣換掉，換了就對不上。
+lobby_of() { awk '/respond <<LOBBY_HTML$/ { on = 1; next } on && /^[[:space:]]*LOBBY_HTML 200$/ { exit } on { print }' "$1"; }
+lobby_of "$tmp/edge.caddy" >"$tmp/lobby-want.html"
+[[ -s "$tmp/lobby-want.html" ]] || die "站台設定裡找不到大廳那一段（respond <<LOBBY_HTML … LOBBY_HTML 200）"
+check "網站根目錄是大廳" / 200 'data-testid="lobby"'
+if cmp -s <(printf '%s' "$(cat "$tmp/body")") <(printf '%s' "$(cat "$tmp/lobby-want.html")"); then
+  echo "通過  大廳的內容和站台設定裡的一字不差（沒有被 Caddy 當成佔位換掉）"
+else
+  echo "未通過  大廳送出的內容和站台設定裡的不同：$(diff <(cat "$tmp/body") "$tmp/lobby-want.html" | head -n 6 | tr '\n' ' ')"
+  fail=1
+fi
+header_has() { # header_has <名稱> <標頭（不分大小寫的正則）>
+  if grep -qiE "$2" "$tmp/hdr"; then echo "通過  $1"; else echo "未通過  $1：回應標頭沒有 /$2/"; fail=1; fi
+}
+header_has "大廳是 UTF-8 的 HTML" '^content-type: text/html; charset=utf-8'
+header_has "大廳的 CSP 不准載入任何外部資源與腳本" "^content-security-policy: default-src 'none'; style-src 'unsafe-inline';"
+header_has "大廳不快取，換版就看得到" '^cache-control: no-cache'
+for g in memory-rush baccarat slots; do
+  check "大廳列出 $g，「開始」連到 /$g/（遊戲網址照舊）" / 200 "data-testid=\"lobby-start-$g\" href=\"/$g/\""
+done
+check "大廳帶查詢字串也是大廳" '/?from=share' 200 'data-testid="lobby"'
+check "大廳收 HEAD" / 200 "" -I
+check "根目錄用 POST 不是大廳，也不落到遊戲" / 404 "" -X POST
+check "根目錄的其他路徑 404（不落到遊戲）" /v1/auth/guest 404 ""
 check "根目錄的前端檔名 404" /index.html 404 ""
+check "大廳沒有第二個網址" /lobby/ 404 ""
+
+# 後台（營運後台、GM 後台）還沒上線：預留 /<後台>/ 回 503「建置中」，大廳只標建置中、不連過去。接上時這裡改成驗轉送。
+for t in ops gm; do
+  check "大廳列出後台 $t、標建置中" / 200 "data-testid=\"lobby-building-$t\""
+  if grep -qE "href=\"/$t(/|\")" "$tmp/body"; then echo "未通過  大廳連到建置中的後台 /$t/"; fail=1; else echo "通過  大廳不連到建置中的後台 /$t/"; fi
+  check "後台 /$t/ 預留成建置中" "/$t/" 503 "建置中"
+  header_has "後台 /$t/ 的建置中是 UTF-8 文字" '^content-type: text/plain; charset=utf-8'
+  check "後台 /$t（少了斜線）也是建置中" "/$t" 503 "建置中"
+  check "後台 /$t/ 底下的路徑也是建置中，不落到遊戲" "/$t/v1/x" 503 "建置中"
+done
+check "只是開頭像後台的路徑照舊 404" /opsx 404 ""
 
 # 用戶端自己帶的 X-Real-IP 要被覆寫成 Caddy 看到的來源位址（驗收 E4）。WebSocket 與其餘請求是兩段 reverse_proxy，兩段都打。
 # 全域沒設 trusted_proxies（這支起的 edge 就是）時，用戶端帶的 X-Forwarded-For 也不影響 {client_ip}。
@@ -271,6 +309,12 @@ keep=$port
 start_edge "$name-edge-solo" "$tmp/edge-solo.caddy"
 for p in /baccarat/ /baccarat /slots/ /slots/v1/ws; do check "只收搶記憶體時 $p 是 404" "$p" 404 ""; done
 check "只收搶記憶體時搶記憶體照常" /memory-rush/v1/auth/guest 200 "slot="
+check "只收搶記憶體時大廳列出它" / 200 'data-testid="lobby-start-memory-rush" href="/memory-rush/"'
+if grep -qE 'lobby-card-(baccarat|slots)' "$tmp/body"; then
+  echo "未通過  只收搶記憶體時大廳卻列出沒放的遊戲"; fail=1
+else
+  echo "通過  只收搶記憶體時大廳不列沒放的遊戲"
+fi
 port=$keep
 
 # edge-caddy 平台的全域設定（deploy/README.md「平台的約定」來源 IP 那一條，驗收 E4）：aws-infra 的 install.sh 產生

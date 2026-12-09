@@ -1,6 +1,7 @@
 # edge-caddy 載入的站台設定。由 deploy/bundle/build.sh 產生：專案與網域換成實際值，每款遊戲接一段 game/site.caddy。
 # 網址：每款遊戲在 /<遊戲>/ 底下（擁有者 2026-12-08）。剝掉前綴再轉給該款伺服器，伺服器照舊只看到 /v1/…、/healthz、/readyz 與前端檔案。
-# 網站根目錄先轉址到搶記憶體，之後由大廳接手（遊戲網址不變）；根目錄其餘路徑一律 404，留給大廳。
+# 網站根目錄是大廳（web-lobby/，遊戲網址不變）；根目錄其餘路徑一律 404。
+# 後台（營運後台、GM 後台）還沒上線：每個接一段 backoffice/site.caddy，預留 /<後台>/ 回 503「建置中」。
 # 每款的上游是它的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-<遊戲>-%i）；沒在跑的位子查不到名字，
 # 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 {client_ip}：用戶端自己帶的同名標頭不會傳到伺服器，
 # 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。{client_ip} 由 edge-caddy 的全域設定決定：平台只信任 Cloudflare 的網段
@@ -23,10 +24,25 @@ __DOMAIN__ {
 
 __GAME_BLOCKS__
 
-	# 根目錄先轉到搶記憶體，用暫時性的 302：之後大廳要接手根目錄，301、308 會被瀏覽器永久記住，大廳上線後舊訪客還是被帶走。
-	# 根目錄只收 GET，不用 307 保留方法。
-	handle / {
-		redir * /memory-rush/ 302
+__TOOL_BLOCKS__
+
+	# 網站根目錄是大廳：整頁在產生部署包時寫進這裡（build.sh 呼叫 web-lobby/render.sh，列這個環境放的每一款），由 edge-caddy 原樣送出，
+	# 不多一個常駐容器、也不用改平台。只收 GET、HEAD，其餘方法落到最後的 404。頁面不用腳本、不載入外部資源，CSP 只放行內嵌的樣式；
+	# 不快取：大廳列哪幾款跟著每次部署變。結尾標記放在行首：Caddy 從每一行去掉和結尾標記一樣多的縮排，放在行首內容就一字不改。
+	# 頁面裡不能有大括號包住的佔位名稱、環境變數或反斜線加大括號（Caddy 會換掉；環境變數在載入時就對整份檔案換，註解也算，
+	# 所以這裡不寫出它們的樣子），render.sh 與 check.sh 都擋；site.test.sh 逐字比對送出的內容。
+	@lobby {
+		path /
+		method GET HEAD
+	}
+	handle @lobby {
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header X-Content-Type-Options "nosniff"
+		respond <<LOBBY_HTML
+__LOBBY_HTML__
+LOBBY_HTML 200
 	}
 
 	handle {

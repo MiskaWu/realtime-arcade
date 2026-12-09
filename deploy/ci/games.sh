@@ -3,14 +3,36 @@
 # 用法：games.sh <next|prod> list             要放的遊戲，以空白分隔
 #       games.sh <next|prod> urls <網域>      同上，寫成 L6 要的「<遊戲>=https://<網域>/<遊戲>/」
 #       games.sh <next|prod> skipped          宣告了 server、這個環境卻不放的遊戲（L6 的 L6_SKIP），沒有就印空行
+#       games.sh released                     上架清單列了的遊戲（大廳用它決定標不標「未上架」），沒有上架清單就印空行
 # 兩個環境都只從宣告了 server 的遊戲裡挑（make print-games CAPS=server，和映像同一個來源）：
 #   next  扣掉 deploy/next-skip-games.txt 裡暫時不放的
 #   prod  只要 release/manifest.json 列了的：沒上架的遊戲不會出現在正式環境
-# 清單裡一定要有 memory-rush：網站根目錄轉到它，資料庫、遷移、備份也是它的。任何一項對不上就失敗，不猜。
+# 清單裡一定要有 memory-rush：資料庫、遷移、備份是它的。任何一項對不上就失敗，不猜。
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "games.sh：$*" >&2; exit 1; }
-usage="用法：games.sh <next|prod> <list|urls <網域>|skipped>"
+usage="用法：games.sh <next|prod> <list|urls <網域>|skipped> 或 games.sh released"
+manifest=release/manifest.json
+# manifest_ids：上架清單的遊戲，一行一個（項目可以是字串或帶 id 的物件）
+manifest_ids() {
+  local ids g
+  ids=$(jq -r '.games[] | if type == "object" then .id else . end' "$root/$manifest") || die "讀不懂 $manifest"
+  while IFS= read -r g; do
+    [[ -z "$g" || "$g" =~ ^[a-z][a-z0-9-]*$ ]] || die "$manifest 的遊戲名稱只能是小寫英數與連字號：$g"
+  done <<<"$ids"
+  sed '/^$/d' <<<"$ids"
+}
+if [[ "${1-}" == released ]]; then
+  (($# == 1)) || die "$usage"
+  if [[ -f "$root/$manifest" ]]; then
+    ids=$(manifest_ids) || exit 1
+    mapfile -t rel <<<"$ids"
+    echo "${rel[*]}"
+  else
+    echo
+  fi
+  exit 0
+fi
 where=${1-} what=${2-}
 case "$where:$what:$#" in next:list:2 | prod:list:2 | next:skipped:2 | prod:skipped:2 | next:urls:3 | prod:urls:3) ;; *) die "$usage" ;; esac
 
@@ -30,15 +52,15 @@ case $where in
     for g in "${declared[@]}"; do has "$g" "${listed[@]}" || picked+=("$g"); done
     ;;
   prod)
-    file=release/manifest.json
+    file=$manifest
     [[ -f "$root/$file" ]] || die "找不到 $file（上架清單）"
-    ids=$(jq -r '.games[] | if type == "object" then .id else . end' "$root/$file") || die "讀不懂 $file"
+    ids=$(manifest_ids) || exit 1
     mapfile -t listed < <(sed '/^$/d' <<<"$ids")
     for g in "${listed[@]}"; do has "$g" "${declared[@]}" || die "$file 列了「$g」，它沒有宣告 server（宣告了的：${declared[*]}）"; done
     for g in "${declared[@]}"; do has "$g" "${listed[@]}" && picked+=("$g"); done
     ;;
 esac
-has memory-rush "${picked[@]}" || die "$where 的遊戲清單一定要有 memory-rush（根目錄轉到它，資料庫也是它的），照 $file 算出來是「${picked[*]}」"
+has memory-rush "${picked[@]}" || die "$where 的遊戲清單一定要有 memory-rush（資料庫、遷移、備份是它的），照 $file 算出來是「${picked[*]}」"
 
 out=()
 case $what in

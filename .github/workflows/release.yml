@@ -179,7 +179,7 @@ jobs:
         run: |
           urls=$(deploy/ci/games.sh prod urls "$PROD_DOMAIN") # 每款在 /<遊戲>/ 底下，同 image.yml；沒上架的略過
           skip=$(deploy/ci/games.sh prod skipped)
-          L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" make verify-l6 URLS="$urls"
+          L6_OUT="$RUNNER_TEMP/l6" L6_SKIP="$skip" L6_LOBBY="https://$PROD_DOMAIN/" make verify-l6 URLS="$urls"
       - name: L6 結果寫進摘要
         if: ${{ !cancelled() }}
         run: if [[ -f "$RUNNER_TEMP/l6/l6-report.md" ]]; then cat "$RUNNER_TEMP/l6/l6-report.md" >>"$GITHUB_STEP_SUMMARY"; fi
