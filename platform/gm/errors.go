@@ -14,7 +14,7 @@ var (
 // 指令被拒：寫進稽核紀錄、用掉了指令編號；同一個編號再送回同一個錯。對映的代碼見 codes。
 var (
 	ErrForbidden       = errors.New("這個帳號的角色不能做這個動作")
-	ErrWritesDisabled  = errors.New("這個環境關閉了寫入")
+	ErrWritesDisabled  = errors.New("這個環境關閉了寫入") // 重送懸著的意圖時也回它，但不寫紀錄：意圖留到寫入打開再完成
 	ErrSelfApproval    = errors.New("不能決定自己提出的申請")
 	ErrInsufficient    = errors.New("玩家的積分不夠扣")
 	ErrNoRequest       = errors.New("沒有這筆申請")

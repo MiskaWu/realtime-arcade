@@ -190,12 +190,20 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 		if _, err := a.Append(t.Context(), record("c2", "p")); !errors.Is(err, gm.ErrDuplicateCommand) {
 			t.Fatalf("同一個編號附加第二筆結果：%v，要 ErrDuplicateCommand", err)
 		}
+		dangling := record("c3", "p")
+		dangling.Outcome = gm.OutcomeApplying
+		if _, err := a.Append(t.Context(), dangling); err != nil {
+			t.Fatalf("附加意圖：%v", err)
+		}
+		if _, err := a.Append(t.Context(), dangling); !errors.Is(err, gm.ErrDuplicateCommand) {
+			t.Fatalf("意圖還沒有結果時再附加第二筆意圖：%v，要 ErrDuplicateCommand", err)
+		}
 		got := list(t, a, gm.Filter{Command: "c1"})
 		if len(got) != 2 || got[0].Outcome != gm.OutcomeApplying || got[1].Outcome != gm.OutcomeDone {
 			t.Fatalf("依編號列出 %+v，要先意圖、後結果兩筆", got)
 		}
-		if n := len(list(t, a, gm.Filter{})); n != 3 {
-			t.Fatalf("有 %d 筆，要 3 筆", n)
+		if n := len(list(t, a, gm.Filter{})); n != 4 {
+			t.Fatalf("有 %d 筆，要 4 筆", n)
 		}
 	})
 	t.Run("拿出來的是副本", func(t *testing.T) {

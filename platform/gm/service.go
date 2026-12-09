@@ -21,7 +21,7 @@ type Policy struct {
 	AdjustWindow    time.Duration // 累計門檻的時間範圍
 	AdjustLimit     int64         // 一筆調整的絕對值上限
 	RequestTTL      time.Duration // 申請多久沒人決定就失效
-	Writes          bool          // false 時一切寫入動作都拒絕（正式環境）
+	Writes          bool          // false 時一切寫入動作都拒絕（正式環境），帳本不會有新的寫入：連中斷時留下的意圖也不完成
 }
 
 // MaxAdjustLimit 是 AdjustLimit 能設的最大值：遠小於 int64 的範圍，加總不會溢位。
@@ -85,10 +85,11 @@ func New(p Policy, d Deps) (*Service, error) {
 // Do 執行一道寫入指令。決定先落地，副作用照決定做：
 //
 //  1. 這個編號已經有紀錄：帳號、動作或內容和第一次不同回 ErrKeyConflict。已經有結果就回第一次的結果（Replay 為 true），
-//     不再做任何事；只有意圖（記帳或寫結果時中斷）就照意圖記帳、補寫結果，不再看現在的設定（內容的規定、權限、寫入開關、
-//     額度）與申請狀態。內容和第一次相同，就是第一次驗過的內容。
+//     不再做任何事；只有意圖（記帳或寫結果時中斷）就照意圖記帳、補寫結果，不再看現在的權限、額度、內容的規定與申請狀態。
+//     內容和第一次相同，就是第一次驗過的內容。寫入開關仍然擋：關閉時回 ErrWritesDisabled、不寫結果、帳本不動，意圖留著，
+//     寫入打開後用同一個編號重送才完成（finish）。
 //  2. 新的指令內容不合規定回 ErrInvalid，不寫紀錄、不用掉編號。
-//  3. 權限表不允許回 ErrForbidden；環境關閉寫入回 ErrWritesDisabled。這兩種也寫紀錄。
+//  3. 權限表不允許回 ErrForbidden；環境關閉寫入回 ErrWritesDisabled。新的指令被拒也寫紀錄。
 //  4. 執行指令。不記帳的（成為申請、被拒、駁回）寫一筆結果；要記帳的先寫意圖，再照 1 的方式記帳、寫結果。
 //     帳本以交易鍵冪等，所以重送記帳不會生效第二次；交給帳本的內容（含時間）每次都從意圖算，和第一次一模一樣。
 //
@@ -134,9 +135,15 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	return x.finish(ctx, rec)
 }
 
-// finish 照意圖紀錄做副作用（記帳），再寫結果。只讀意圖與不會變的紀錄，不看現在的權限、寫入開關、額度與申請狀態：
+// finish 照意圖紀錄做副作用（記帳），再寫結果。只讀意圖與不會變的紀錄，不看現在的權限、額度、內容的規定與申請狀態：
 // 那些在寫意圖時已經決定了。副作用的結果不明時（例如帳本逾時）不寫結果，意圖留著，用同一個編號重送再試。
+//
+// 寫入開關例外：它是環境的總開關（正式環境一律關閉，Policy.Writes），不是決定的一部分。關閉時不做副作用、不寫結果，
+// 回 ErrWritesDisabled，意圖留著；寫入打開後重送才完成。所以寫入關閉的環境裡，帳本一定不會有新的寫入。
 func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
+	if !x.policy.Writes {
+		return Result{}, fmt.Errorf("指令 %q 的意圖留到寫入打開再完成：%w", intent.Command, ErrWritesDisabled)
+	}
 	effect, ok := effects[intent.Action]
 	if !ok {
 		return Result{}, fmt.Errorf("指令 %q 的動作 %q 沒有意圖的完成方法：%w", intent.Command, intent.Action, ErrCorrupt)

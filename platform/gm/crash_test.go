@@ -1,7 +1,10 @@
 package gm_test
 
 import (
+	"context"
 	"errors"
+	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -90,44 +93,170 @@ func TestRetryFollowsTheFirstDecision(t *testing.T) {
 	}
 }
 
-// 重送時寫入已經關閉、或帳號換了角色：已經寫了意圖的照意圖完成，不重查開關與權限；沒寫意圖的是新的決定（審查 R2）。
-func TestRetryIgnoresCurrentSwitches(t *testing.T) {
+// 重送時帳號換了角色（例如降成檢視）：已經寫了意圖的照意圖完成，不重查權限；沒寫意圖的是新的決定，照現在的權限被拒（審查 R2）。
+// 寫入開關不在此列：寫入關閉時懸著的意圖也不完成（TestWritesDisabledHoldsDanglingIntent）。
+func TestRetryIgnoresCurrentRole(t *testing.T) {
 	t.Parallel()
-	switches := map[string]func(*testing.T, *env) (*gm.Service, gm.Actor){
-		"寫入關閉": func(t *testing.T, e *env) (*gm.Service, gm.Actor) {
-			t.Helper()
+	downgraded := gm.Actor{ID: support.ID, Roles: []gm.Role{gm.RoleViewer}}
+	for _, cp := range crashPoints {
+		t.Run(cp.name, func(t *testing.T) {
+			t.Parallel()
+			e := crashEnv(t, cp.skip)
+			if _, err := e.do(t, support, adjust("c", "p1", 10)); !errors.Is(err, errDisk) {
+				t.Fatalf("寫紀錄失敗時回 %v", err)
+			}
+			r, err := e.svc.Do(t.Context(), downgraded, adjust("c", "p1", 10))
+			switch cp.skip {
+			case 0: // 沒有意圖：照現在的權限，被拒
+				if !errors.Is(err, gm.ErrForbidden) || r.Outcome != gm.OutcomeRefused {
+					t.Errorf("沒寫過意圖，重送 %+v、%v，要被拒（forbidden）", r, err)
+				}
+			default: // 有意圖：照意圖完成
+				if err != nil || r.Outcome != gm.OutcomeDone {
+					t.Errorf("寫過意圖，重送 %+v、%v，要生效", r, err)
+				}
+			}
+			consistent(t, e)
+		})
+	}
+}
+
+// flakyLedger 讓帳本回不明的錯（例如逾時）；applied 為 true 時，回錯之前帳其實已經記上。
+type flakyLedger struct {
+	gm.Ledger
+	mu            sync.Mutex
+	fail, applied bool
+}
+
+func (l *flakyLedger) set(fail, applied bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.fail, l.applied = fail, applied
+}
+
+func (l *flakyLedger) Post(ctx context.Context, tx gm.Tx) error {
+	l.mu.Lock()
+	fail, applied := l.fail, l.applied
+	l.mu.Unlock()
+	if !fail {
+		return l.Ledger.Post(ctx, tx)
+	}
+	if applied {
+		_ = l.Ledger.Post(ctx, tx)
+	}
+	return errDisk
+}
+
+// 寫入關閉時，懸著的意圖不完成（驗收 G5「寫入關閉時帳不動」）：回 ErrWritesDisabled、不寫結果、帳本不動、意圖留著，
+// 帳號換了角色也一樣；寫入打開後用同一個編號重送才完成。懸著的意圖有幾種來歷，都要成立：
+// 記完帳寫結果時中斷（帳已經記了）、帳本回不明的錯而且沒記上（審查 N4：之前寫入關閉時會把它記上）、帳本回不明的錯但其實記上了；核准也一樣。
+func TestWritesDisabledHoldsDanglingIntent(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name          string
+		auditSkip     int  // 0 以上：先成功 auditSkip 次、下一次寫紀錄失敗；-1：寫紀錄不失敗
+		ledgerFail    bool // 帳本回不明的錯
+		ledgerApplied bool // 回錯之前帳其實記上了
+		approve       bool // 懸著的是核准（否則是直接生效的調整）
+	}{
+		{"調整：記完帳、寫結果時中斷", 1, false, false, false},
+		{"調整：帳本回不明的錯、沒記上（審查 N4）", -1, true, false, false},
+		{"調整：帳本回不明的錯、其實記上了", -1, true, true, false},
+		{"核准：記完帳、寫結果時中斷", 1, false, false, true},
+		{"核准：帳本回不明的錯、沒記上", -1, true, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			flaky := &flakyAudit{}
+			e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { flaky.Audit = a; return flaky })
+			ledger := &flakyLedger{Ledger: e.ledger}
+			books := e.deps()
+			books[game] = ledger
+			on, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, Clock: e.clock})
+			if err != nil {
+				t.Fatal(err)
+			}
 			p := policy()
 			p.Writes = false
-			return e.sameAs(t, p), support
-		},
-		"換成檢視角色": func(t *testing.T, e *env) (*gm.Service, gm.Actor) {
-			t.Helper()
-			return e.svc, gm.Actor{ID: support.ID, Roles: []gm.Role{gm.RoleViewer}}
-		},
+			off, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, Clock: e.clock})
+			if err != nil {
+				t.Fatal(err)
+			}
+			who, cmd, want := support, gm.Command(adjust("c", "p1", 10)), int64(10)
+			if c.approve {
+				e.mustDo(t, operator, adjust("big", "p1", 2*threshold))
+				who, cmd, want = approver, gm.Approve{ID: "a", Request: "big"}, 2*threshold
+			}
+			if c.auditSkip >= 0 {
+				flaky.set(c.auditSkip, 1)
+			}
+			ledger.set(c.ledgerFail, c.ledgerApplied)
+			if _, err := on.Do(t.Context(), who, cmd); !errors.Is(err, errDisk) {
+				t.Fatalf("中斷時回 %v", err)
+			}
+			flaky.set(0, 0)
+			ledger.set(false, false)
+			before, n := e.balance(t, wallet("p1")), len(e.records(t))
+			for _, a := range []gm.Actor{who, {ID: who.ID, Roles: []gm.Role{gm.RoleViewer}}} {
+				if r, err := off.Do(t.Context(), a, cmd); !errors.Is(err, gm.ErrWritesDisabled) || r.Outcome != "" {
+					t.Errorf("寫入關閉時 %v 重送 %+v、%v，要回 ErrWritesDisabled、沒有結果", a.Roles, r, err)
+				}
+			}
+			if got := e.balance(t, wallet("p1")); got != before {
+				t.Errorf("寫入關閉時重送，玩家 %d → %d，帳要不動", before, got)
+			}
+			if rs := e.records(t); len(rs) != n || len(dangling(rs)) != 1 {
+				t.Errorf("寫入關閉時重送，紀錄 %d → %d 筆、沒有結果的意圖 %d 筆；要不寫紀錄、意圖留著", n, len(rs), len(dangling(rs)))
+			}
+			if r := e.mustDo(t, who, cmd); r.Outcome != gm.OutcomeDone || r.Replay {
+				t.Errorf("寫入打開後重送 %+v，要完成", r)
+			}
+			if got := e.balance(t, wallet("p1")); got != want {
+				t.Errorf("完成之後玩家 %d，要 %d", got, want)
+			}
+			consistent(t, e)
+		})
 	}
-	for name, change := range switches {
-		for _, cp := range crashPoints {
-			t.Run(name+"／"+cp.name, func(t *testing.T) {
-				t.Parallel()
-				e := crashEnv(t, cp.skip)
-				if _, err := e.do(t, support, adjust("c", "p1", 10)); !errors.Is(err, errDisk) {
-					t.Fatalf("寫紀錄失敗時回 %v", err)
-				}
-				svc, who := change(t, e)
-				r, err := svc.Do(t.Context(), who, adjust("c", "p1", 10))
-				switch cp.skip {
-				case 0: // 沒有意圖：照現在的開關與權限，被拒
-					if err == nil || r.Outcome != gm.OutcomeRefused {
-						t.Errorf("沒寫過意圖，重送 %+v、%v，要被拒", r, err)
-					}
-				default: // 有意圖：照意圖完成
-					if err != nil || r.Outcome != gm.OutcomeDone {
-						t.Errorf("寫過意圖，重送 %+v、%v，要生效", r, err)
-					}
-				}
-				consistent(t, e)
-			})
-		}
+}
+
+// postLog 記下每一筆交給帳本的交易。
+type postLog struct {
+	gm.Ledger
+	mu  sync.Mutex
+	txs []gm.Tx
+}
+
+func (l *postLog) Post(ctx context.Context, tx gm.Tx) error {
+	l.mu.Lock()
+	l.txs = append(l.txs, tx)
+	l.mu.Unlock()
+	return l.Ledger.Post(ctx, tx)
+}
+
+// 重送時交給帳本的交易和第一次一模一樣，時間也是意圖的時間，不是重送當下：帳本比對同一個交易鍵的內容時才不會當成衝突。
+func TestRetryPostsTheSameTransaction(t *testing.T) {
+	t.Parallel()
+	flaky := &flakyAudit{}
+	e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { flaky.Audit = a; return flaky })
+	log := &postLog{Ledger: e.ledger}
+	books := e.deps()
+	books[game] = log
+	svc, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, Clock: e.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flaky.set(1, 1)
+	if _, err := svc.Do(t.Context(), support, adjust("c", "p1", 10)); !errors.Is(err, errDisk) {
+		t.Fatalf("寫紀錄失敗時回 %v", err)
+	}
+	e.clock.advance(time.Minute)
+	if r, err := svc.Do(t.Context(), support, adjust("c", "p1", 10)); err != nil || r.Outcome != gm.OutcomeDone {
+		t.Fatalf("重送 %+v、%v", r, err)
+	}
+	intent := e.records(t)[0]
+	if len(log.txs) != 2 || !reflect.DeepEqual(log.txs[0], log.txs[1]) || !log.txs[0].At.Equal(intent.At) {
+		t.Errorf("交給帳本的交易 %+v，要兩次一模一樣、時間是意圖的 %s", log.txs, intent.At)
 	}
 }
 

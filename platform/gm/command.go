@@ -149,7 +149,7 @@ var appliers = map[Action]func(ctx context.Context, x *execution, r Request, int
 }
 
 // effects 是「意圖紀錄怎麼完成」的註冊表：寫意圖的動作 → 照意圖做副作用，回要寫進結果的樣子。
-// 只讀意圖與不會變的紀錄（提出申請時的內容），不看現在的權限、寫入開關、額度與申請狀態。
+// 只讀意圖與不會變的紀錄（提出申請時的內容），不看現在的權限、額度與申請狀態（寫入開關由 finish 先擋）。
 var effects = map[Action]func(ctx context.Context, x *execution, intent Record) verdict{
 	ActionAdjust: func(ctx context.Context, x *execution, intent Record) verdict {
 		return x.post(ctx, intent.EffectKey, intent.Input, intent.At)

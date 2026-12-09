@@ -12,7 +12,7 @@ import (
 // Outcome 是一道指令的結果。
 type Outcome string
 
-// 三種結果。
+// 四種結果：前三種是一道指令最後的結果，OutcomeApplying 只出現在意圖紀錄、不會回給呼叫端。
 const (
 	OutcomeDone     Outcome = "done"     // 生效了
 	OutcomePending  Outcome = "pending"  // 成為待核准的申請
