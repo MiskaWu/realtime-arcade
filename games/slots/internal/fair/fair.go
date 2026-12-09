@@ -44,7 +44,7 @@ func Commit(server Seed, versionHash [32]byte, rulesVersion uint32) [32]byte {
 // Key 是種子期的金鑰 K。
 type Key [32]byte
 
-// NewKey 由兩邊的種子算出金鑰；玩家種子的格式不合就是 ErrClientSeed。
+// NewKey 以兩邊的種子算這一期的金鑰；玩家種子的格式不合就是 ErrClientSeed。
 func NewKey(server Seed, client string) (Key, error) {
 	if len(client) < 1 || len(client) > maxClientSeed {
 		return Key{}, fmt.Errorf("長度 %d: %w", len(client), ErrClientSeed)
