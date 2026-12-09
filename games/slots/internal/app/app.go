@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -146,11 +147,19 @@ func (a *App) Handler() http.Handler { return a.public.Handler }
 // ErrStatsListener 表示統計監聽埠與營運金鑰只設了一邊（有金鑰沒給 listener，或反過來）。
 var ErrStatsListener = errors.New("統計監聽埠與營運金鑰要一起設定")
 
+// ErrStatsAddr 表示統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrStatsAddr = errors.New("統計監聽埠只能綁本機或私有網段")
+
 // Serve 服務到 ctx 取消（收到訊號），然後優雅關機。stats 是統計監聽埠；沒設定營運金鑰時傳 nil。
 // 任一個 listener 結束都開始關機：統計埠掛了就重啟整個行程，不留一個查不到統計的伺服器。
 func (a *App) Serve(ctx context.Context, ln, stats net.Listener) error {
 	if (stats == nil) != (a.stats == nil) {
 		return ErrStatsListener
+	}
+	if stats != nil {
+		if err := checkStatsAddr(stats.Addr()); err != nil {
+			return err
+		}
 	}
 	servers := []*http.Server{a.public}
 	listeners := []net.Listener{ln}
@@ -227,4 +236,18 @@ func (a *App) StatsHandler() http.Handler {
 		return nil
 	}
 	return a.stats.Handler
+}
+
+// checkStatsAddr 驗統計監聽埠實際綁到的位址：設定只收 IP 字面值或 localhost，這裡是雙保險，
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（game-rules §17）。
+func checkStatsAddr(a net.Addr) error {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrStatsAddr, a)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.StatsHostAllowed(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrStatsAddr, a)
+	}
+	return nil
 }

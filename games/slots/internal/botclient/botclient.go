@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	neturl "net/url"
 	"slices"
 	"strings"
@@ -72,6 +73,11 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("沒有指定款式: %w", ErrOption)
 	}
 	base := strings.TrimSuffix(c.Base, "/")
+	if o.Drill != nil {
+		if err := safeForSecret(base); err != nil {
+			return Result{}, err
+		}
+	}
 	tok, err := c.login(ctx, base, o.Drill)
 	if err != nil {
 		return Result{}, err
@@ -236,4 +242,24 @@ func (s *session) send(ctx context.Context, m *pb.ClientMessage) error {
 		return fmt.Errorf("送出: %w", err)
 	}
 	return nil
+}
+
+// safeForSecret：演練憑證只走 https，或送到本機（測試與本機演練），不以明文送到別台機器。
+func safeForSecret(base string) error {
+	u, err := neturl.Parse(base)
+	if err != nil {
+		return fmt.Errorf("服務根解不開: %w", ErrOption)
+	}
+	if u.Scheme == "https" || u.Scheme == "http" && loopbackHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("演練憑證只能送到 https 或本機，服務根是 %q: %w", base, ErrOption)
+}
+
+func loopbackHost(h string) bool {
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.Unmap().IsLoopback()
 }

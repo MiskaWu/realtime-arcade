@@ -147,4 +147,21 @@ func TestPlayWithDrillLogin(t *testing.T) {
 	if _, err := (&Client{Base: base}).Play(t.Context(), o); !errors.Is(err, ErrLogin) {
 		t.Fatalf("演練憑證錯要報登入失敗，得到 %v", err)
 	}
+	// 演練憑證不走明文送到別台機器：不是本機就要 https，送出任何請求之前就拒絕。
+	sent := false
+	never := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { sent = true; return nil, errors.New("不該送出") })}
+	for _, b := range []string{"http://example.com/slots", "http://10.0.0.5:8080", "ftp://example.com"} {
+		if _, err := (&Client{Base: b, HTTP: never}).Play(t.Context(), o); !errors.Is(err, ErrOption) || sent {
+			t.Fatalf("%s 帶演練憑證要在送出前拒絕，得 %v（送出了：%v）", b, err, sent)
+		}
+	}
+	for _, b := range []string{"http://127.0.0.1:1", "http://localhost:1", "http://[::1]:1", "https://example.com/slots"} {
+		if _, err := (&Client{Base: b, HTTP: never}).Play(t.Context(), o); errors.Is(err, ErrOption) {
+			t.Fatalf("%s 可以帶演練憑證，得 %v", b, err)
+		}
+	}
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

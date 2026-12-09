@@ -15,13 +15,13 @@ const drillFailsPerMin = 10
 // drillLogin 是 bot 的演練登入：POST /v1/auth/drill?drill_id=<演練>&bot_cohort=<族群>，`Authorization: Bearer <演練憑證>`。
 // 回應和訪客登入相同，玩家編號帶演練身分（drill.NewPlayer），統計才分得出 bot、演練與族群；公開的訪客登入永遠是真人。
 //
-// 憑證缺少、錯誤、或沒開演練登入，回應都和不存在的路徑一樣（404），並計入失敗上限；失敗到上限的來源連正確的憑證也先擋。
-// 憑證對了才看演練編號與族群的格式，沒有憑證的人探不出這個端點。日誌不記 Authorization。
+// 憑證缺少、錯誤、或沒開演練登入，回應都和不存在的路徑一樣（404），並計入失敗上限；失敗到上限的來源連正確的憑證也擋，
+// 回應同樣是 404（回 429 就等於說這個路徑存在）。憑證對了才看演練編號與族群的格式，沒有憑證的人探不出這個端點。
+// 日誌不記 Authorization。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
 	if s.drillFails.exhausted(ip, now) {
-		w.Header().Set("Retry-After", "60")
-		s.fail(w, r, http.StatusTooManyRequests, pb.ApiErrorCode_API_ERROR_CODE_RATE_LIMITED)
+		s.fail(w, r, http.StatusNotFound, pb.ApiErrorCode_API_ERROR_CODE_NOT_FOUND)
 		return
 	}
 	tok, ok := keyring.Bearer(r.Header.Get("Authorization"))

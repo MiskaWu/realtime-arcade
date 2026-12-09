@@ -116,10 +116,25 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if err != nil || h == "" {
 		return fmt.Errorf("MR_STATS_ADDR %q 要寫明主機: %w", c.StatsAddr, ErrInvalid)
 	}
-	if ip, perr := netip.ParseAddr(h); perr == nil && !ip.IsLoopback() && !ip.IsPrivate() {
+	if h == "localhost" {
+		return nil // 實際綁到的位址由 app.Serve 再驗一次
+	}
+	// 只收 IP 字面值：名稱與「0」這類縮寫綁到哪裡由解析與作業系統決定，這裡驗不到。
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收 IP 字面值或 localhost: %w", c.StatsAddr, ErrInvalid)
+	}
+	if !StatsHostAllowed(ip) {
 		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, ErrInvalid)
 	}
 	return nil
+}
+
+// StatsHostAllowed 是統計監聽埠可以綁的位址：本機或私有網段（IPv4 對映的位址先還原）。
+// 設定檢查與啟動後對實際位址的檢查（app.Serve）共用這一個判斷（game-rules §17）。
+func StatsHostAllowed(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 // keyPair 讀「目前」與「上一把」兩個秘密；上一把不能單獨給，兩把都至少 32 位元組。

@@ -97,6 +97,14 @@ func queryErr(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *Error 
 	return e
 }
 
+// top 是查詢範圍兩端的上限 2^53 毫秒（game-rules §17）。
+const top = int64(1) << 53
+
+// extremes 是兩端都對齊分鐘、差值超過 int64 的範圍（-9×10^18 到 9×10^18 毫秒）。
+func extremes(b pb.Bucket) func(*pb.QueryStatsRequest) {
+	return func(r *pb.QueryStatsRequest) { r.Bucket, r.FromUnixMs, r.ToUnixMs = b, -9e18, 9e18 }
+}
+
 func groupBy(d ...pb.Dimension) func(*pb.QueryStatsRequest) {
 	return func(r *pb.QueryStatsRequest) { r.GroupBy = d }
 }

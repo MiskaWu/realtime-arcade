@@ -253,4 +253,24 @@ func TestJournalDropsTheOldestChunk(t *testing.T) {
 			t.Fatalf("%s 的說明要寫明丟掉了幾筆：%s", s.GetField(), s.GetDescription())
 		}
 	}
+
+	// 丟塊不拆開同一局：一次寫入（一局與它的分錄）一定在同一塊，丟掉時一起丟，對帳不出現假差額（SPEC §6.3）。
+	// 第 0 局有贏分（3 筆），其餘沒有（每局 2 筆）：第 2,047 局的結算紀錄剛好落在第一塊的最後一格。
+	j = NewJournal("b1", chunkSize)
+	for n := range chunkSize {
+		s := spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(n), at: hms(0, 0).Add(time.Duration(n) * 100 * time.Millisecond), bet: 10}
+		if n == 0 {
+			s.win = 25
+		}
+		s.record(j)
+	}
+	if j.Dropped() == 0 {
+		t.Fatal("上限一塊、寫了兩塊多，應該丟過")
+	}
+	if d := reconcile(t, j); len(d) != 0 {
+		t.Fatalf("丟塊之後三個對帳差額要逐桶為 0（押注、派彩、退款），得 %v", d)
+	}
+	if got := only(t, query(t, j, nil)).GetSettlements(); got == 0 {
+		t.Fatal("最後一塊應該留著最近的局")
+	}
 }

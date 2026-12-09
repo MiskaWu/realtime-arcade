@@ -309,4 +309,39 @@ func TestServeRunsTheStatsListener(t *testing.T) {
 	if err := b.Serve(t.Context(), pub2, nil); !errors.Is(err, ErrStatsListener) {
 		t.Fatalf("有營運金鑰卻沒給統計 listener，要拒絕啟動，得 %v", err)
 	}
+
+	// 雙保險：設定只收 IP 字面值，但作業系統實際綁到的位址才算數；不是本機或私有網段就不啟動（game-rules §17）。
+	c, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wide := range []net.Addr{
+		&net.TCPAddr{IP: net.IPv6unspecified, Port: 9100},
+		&net.TCPAddr{IP: net.IPv4zero, Port: 9100},
+		&net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 9100},
+	} {
+		pub3, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st3, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = pub3.Close(), st3.Close() })
+		ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		err = c.Serve(ctx, pub3, addrListener{st3, wide})
+		stop()
+		if !errors.Is(err, ErrStatsAddr) {
+			t.Fatalf("統計監聽埠實際綁在 %s，要拒絕啟動，得 %v", wide, err)
+		}
+	}
 }
+
+// addrListener 回報指定的位址：模擬設定檢查放行、實際卻綁到所有介面的情況。
+type addrListener struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l addrListener) Addr() net.Addr { return l.addr }

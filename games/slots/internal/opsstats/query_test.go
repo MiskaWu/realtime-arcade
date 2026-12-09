@@ -39,6 +39,13 @@ func TestQueryRejectsBadShapes(t *testing.T) {
 		{"小時桶超過 31 天", span(pb.Bucket_BUCKET_HOUR, midnight, 31*day+time.Hour), tooLarge},
 		{"日桶超過 366 天", span(pb.Bucket_BUCKET_DAY, midnight, 367*day), tooLarge},
 		{"整段超過 366 天", span(pb.Bucket_BUCKET_ALL, midnight, 366*day+time.Minute), tooLarge},
+		// 兩端都對齊分鐘、差值超過 int64：相減之前就要擋下，否則差值變負數而通過上限（分鐘桶接著配置時 panic）。
+		{"兩端在極端值（分鐘桶）", extremes(pb.Bucket_BUCKET_MINUTE), invalid},
+		{"兩端在極端值（整段）", extremes(pb.Bucket_BUCKET_ALL), invalid},
+		{"起點是負的", func(r *pb.QueryStatsRequest) { r.FromUnixMs, r.ToUnixMs = -60_000, 60_000 }, invalid},
+		{"終點超過 2^53 毫秒", func(r *pb.QueryStatsRequest) {
+			r.FromUnixMs, r.ToUnixMs = top-top%60_000, top-top%60_000+60_000
+		}, invalid},
 		{"分桶沒指定", func(r *pb.QueryStatsRequest) { r.Bucket = pb.Bucket_BUCKET_UNSPECIFIED }, invalid},
 		{"不認得的分桶", func(r *pb.QueryStatsRequest) { r.Bucket = pb.Bucket(9) }, invalid},
 		{"不認得的維度", groupBy(pb.Dimension(8)), invalid},

@@ -190,8 +190,12 @@ func TestDrillLogin(t *testing.T) {
 			t.Fatalf("第 %d 次失敗：%d", i+1, w.Code)
 		}
 	}
-	if w := drillLogin(t, h, "203.0.113.77:1", "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") == "" {
-		t.Fatalf("失敗 10 次之後應該是 429，得 %d", w.Code)
+	// 到了上限的回應也和不存在的路徑相同（404、同一個本文、沒有 Retry-After）：回 429 就等於告訴對方這個路徑存在。
+	for _, auth := range []string{"Bearer " + drillKey, "Bearer wrong", ""} {
+		w := drillLogin(t, h, "203.0.113.77:1", auth, "drill_id=d1&bot_cohort=a")
+		if w.Code != http.StatusNotFound || w.Body.String() != first || w.Header().Get("Retry-After") != "" {
+			t.Fatalf("失敗 10 次之後（%q）應該和不存在的路徑一樣回 404，得 %d、Retry-After %q", auth, w.Code, w.Header().Get("Retry-After"))
+		}
 	}
 	if w := drillLogin(t, h, "203.0.113.78:1", "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusOK {
 		t.Fatalf("別的來源不受影響，得 %d", w.Code)

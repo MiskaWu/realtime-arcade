@@ -100,8 +100,9 @@ func NewJournal(build string, limit int) *Journal {
 func (j *Journal) Record(player string, round *settle.Round, entries []settle.Entry) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	batch := make([]rec, 0, 1+len(entries))
 	if round != nil {
-		j.add(rec{
+		batch = append(batch, rec{
 			at: round.At.UnixMilli(), key: roundKey(round.ID), amount: round.TotalBet, win: round.TotalWin,
 			player: playerHash(player), tag: j.tag(player), title: j.titles.id(round.Title), version: j.versions.id(round.Version.ID),
 			build: j.build, kind: kindSettlement,
@@ -112,11 +113,12 @@ func (j *Journal) Record(player string, round *settle.Round, entries []settle.En
 		if !ok {
 			continue
 		}
-		j.add(rec{
+		batch = append(batch, rec{
 			at: e.At.UnixMilli(), key: roundKey(e.Round), amount: e.Amount,
 			player: playerHash(who), tag: j.tag(who), title: j.titles.id(title), build: j.build, kind: k,
 		})
 	}
+	j.add(batch)
 }
 
 // classify 依付款與收款帳戶分出分錄種類（SPEC §6.3 的分錄種類表）；帳戶名稱見 settle 的 playerAccount、houseAccount。
@@ -165,19 +167,24 @@ func (j *Journal) tag(player string) uint32 {
 	return i
 }
 
-func (j *Journal) add(r rec) {
+// add 把一次寫入的紀錄放進同一塊：最後一塊剩的格數不夠就開新塊，剩下的格子留空。
+// 丟資料的單位是整塊，一次寫入（一局與它的分錄）因此一起留、一起丟，對帳不會因為丟塊而出現孤兒（SPEC §6.3）。
+func (j *Journal) add(batch []rec) {
+	if len(batch) == 0 {
+		return
+	}
 	n := len(j.chunks)
-	if n == 0 || len(j.chunks[n-1]) == chunkSize {
-		j.chunks = append(j.chunks, make([]rec, 0, chunkSize))
+	if n == 0 || len(j.chunks[n-1])+len(batch) > cap(j.chunks[n-1]) {
+		j.chunks = append(j.chunks, make([]rec, 0, max(chunkSize, len(batch))))
 		n++
-		for len(j.chunks)*chunkSize > j.limit {
+		for len(j.chunks) > 1 && len(j.chunks)*chunkSize > j.limit {
 			j.dropped += int64(len(j.chunks[0]))
 			j.chunks[0] = nil
 			j.chunks = j.chunks[1:]
 			n--
 		}
 	}
-	j.chunks[n-1] = append(j.chunks[n-1], r)
+	j.chunks[n-1] = append(j.chunks[n-1], batch...)
 }
 
 // view 是某一刻的一致快照：之後的寫入不影響它（只增不改；最後一塊只看當時的長度）。
