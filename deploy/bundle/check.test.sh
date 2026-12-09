@@ -25,40 +25,72 @@ exec "$real_tar" "\$@"
 EOF
 chmod +x "$tmp/bin/tar"
 
-if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/good" >"$tmp/build.log" 2>&1; then
+if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/good" memory-rush >"$tmp/build.log" 2>&1; then
   echo "失敗：範本產生不出部署包"; cat "$tmp/build.log"; exit 1
+fi
+# 三款都有伺服器時的部署包：百家樂、老虎機還沒宣告 server，這裡先用名字產生，兩條遊戲線一宣告就是這個樣子
+if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/multi" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
+  echo "失敗：三款的部署包產生不出來"; cat "$tmp/build.log"; exit 1
 fi
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
-if grep -rq '__PROJECT__\|__IMAGE__\|__DOMAIN__' "$tmp/good/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
 
 # 壓縮檔的版面要合平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 # 根目錄只有 quadlet/、site.caddy、backup.sh（hourly.sh 選配，這裡沒有）；單元檔都在 quadlet/、以專案名稱開頭；沒有符號連結。
+# layout <部署包> <除了資料庫、遷移、網路以外的單元檔…>
 layout() {
-  local x="$tmp/layout" got want
+  local x="$tmp/layout" got want b="$tmp/$1"
+  shift
   rm -rf "$x"; mkdir -p "$x"
-  tar -xzf "$tmp/good/bundle.tar.gz" -C "$x" || { echo "失敗：部署包解不開"; fail=1; return; }
+  tar -xzf "$b/bundle.tar.gz" -C "$x" || { echo "失敗：部署包解不開"; fail=1; return; }
   got=$(cd "$x" && find . -mindepth 1 -maxdepth 1 | sed 's#^\./##' | sort | tr '\n' ' ')
   want="backup.sh quadlet site.caddy "
   [[ "$got" == "$want" ]] || { echo "失敗：部署包根目錄要是「$want」，現在是「$got」"; fail=1; }
   got=$(cd "$x" && find quadlet -mindepth 1 2>/dev/null | sed 's#^quadlet/##' | sort | tr '\n' ' ')
-  want="$project-db.container $project-db.volume $project-memory-rush@.container $project-migrate.container $project.network "
+  want=$(printf "%s\n" "$project-db.container" "$project-db.volume" "$project-migrate.container" "$project.network" "$@" | sort | tr "\n" " ")
   [[ "$got" == "$want" ]] || { echo "失敗：quadlet/ 要是「$want」，現在是「$got」"; fail=1; }
   [[ -x "$x/backup.sh" ]] || { echo "失敗：backup.sh 要可執行（平台以 root 直接執行它）"; fail=1; }
   [[ -z "$(find "$x" -type l)" ]] || { echo "失敗：部署包裡不能有符號連結"; fail=1; }
   # macOS 的 tar 列出內容時會把 ._ 項目藏起來（併回成延伸屬性），平台主機的 GNU tar 卻會把它解成檔案、整包拒收：直接掃壓縮檔裡的名稱。
-  if gzip -dc "$tmp/good/bundle.tar.gz" | LC_ALL=C grep -aqE '(^|/)\._'; then
+  if gzip -dc "$b/bundle.tar.gz" | LC_ALL=C grep -aqE '(^|/)\._'; then
     echo "失敗：部署包夾帶 ._ 檔（macOS 打包要設 COPYFILE_DISABLE=1）"; fail=1
   fi
-  ((fail)) || echo "通過：部署包的版面合平台的 tenant-deploy（quadlet/、site.caddy、backup.sh，沒有 ._ 檔）"
+  ((fail)) || echo "通過：部署包的版面合平台的 tenant-deploy（quadlet/、site.caddy、backup.sh，沒有 ._ 檔；$# 款遊戲）"
 }
-layout
+layout good "$project-memory-rush@.container"
+layout multi "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container"
 
-if "$here/check.sh" "$tmp/good/$project" "$project" >"$tmp/good.log" 2>&1; then
-  echo "通過：範本產生的部署包"
-else
-  echo "失敗：範本產生的部署包沒通過"; cat "$tmp/good.log"; fail=1
-fi
+for b in good multi; do
+  if "$here/check.sh" "$tmp/$b/$project" "$project" >"$tmp/good.log" 2>&1; then
+    echo "通過：範本產生的部署包（$b）"
+  else
+    echo "失敗：範本產生的部署包（$b）沒通過"; cat "$tmp/good.log"; fail=1
+  fi
+done
+
+# 沒收的遊戲不能在部署包裡留下任何東西；多收兩款也不能動到搶記憶體、資料庫、遷移的單元檔（動到會多重啟一次）
+if grep -rqiE "baccarat|slots/" "$tmp/good/$project"; then echo "失敗：只收搶記憶體的部署包出現了別款"; fail=1; else echo "通過：只收搶記憶體時沒有別款的東西"; fi
+for f in "$tmp/good/$project"/quadlet/*; do
+  cmp -s "$f" "$tmp/multi/$project/quadlet/${f##*/}" || { echo "失敗：多收兩款之後 ${f##*/} 不一樣了"; fail=1; }
+done
+
+# 遊戲清單由呼叫端給（deploy/ci/games.sh）；寫錯就不產生
+bad_games() { # bad_games <名稱> <訊息要含> <遊戲…>
+  local name=$1 want=$2
+  shift 2
+  if "$here/build.sh" "$project" "$image" "$domain" "$tmp/bad" "$@" >"$tmp/bad.log" 2>&1; then
+    echo "失敗：「$name」沒被擋下"; fail=1
+  elif ! grep -q -- "$want" "$tmp/bad.log" || [[ -e "$tmp/bad" ]]; then
+    echo "失敗：「$name」的訊息要含「$want」、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+  else
+    echo "通過：擋下「$name」"
+  fi
+}
+bad_games "沒給遊戲" "用法"
+bad_games "沒有搶記憶體（根目錄轉址與資料庫都是它的）" "memory-rush" baccarat slots
+bad_games "遊戲名稱不合法" "遊戲名稱" memory-rush "../x"
+bad_games "同一款給兩次" "兩次" memory-rush slots slots
 
 # 案例：名稱｜要對產生出的目錄做的改動（在該目錄裡執行）｜擋下時輸出要包含的字
 cases=(
@@ -110,10 +142,22 @@ cases=(
   "部署包裡有符號連結|ln -s $project-db.volume quadlet/$project-db2.volume|符號連結"
 )
 
-for c in "${cases[@]}"; do
-  IFS='|' read -r name mutate want <<<"$c"
+# 三款的部署包才看得出來的案例
+multi_cases=(
+  "別款的單元檔排到搶記憶體前面|mv quadlet/$project-x-baccarat@.container quadlet/$project-baccarat@.container|排在 $project-memory-rush@.container 後面"
+  "別款少了記憶體上限|sed -i.bak '/^MemoryMax=/d' quadlet/$project-x-slots@.container|MemoryMax"
+  "別款沒帶 X-Real-IP|awk '/handle_path \/slots/ { s = 1 } s && /X-Real-IP/ { next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/slots/\\* 底下"
+  "別款的前綴沒剝掉|sed -i.bak 's#handle_path /slots/#handle /slots/#' site.caddy|handle_path /slots/"
+  "別款少了結尾斜線不轉址|sed -i.bak '/redir \/baccarat /d' site.caddy|/baccarat 要用 308"
+  "別款的前綴底下沒擋管理路徑|sed -i.bak 's#slots/+#nope/+#' site.caddy|/slots/metrics"
+  "站台轉到沒有單元的遊戲|rm quadlet/$project-x-slots@.container|上游"
+  "兩款的位子用同一個 cookie|sed -i.bak 's#cookie slots_slot#cookie memory_rush_slot#' site.caddy|slots_slot"
+)
+
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}"; do
+  IFS='|' read -r b name mutate want <<<"$c"
   dir="$tmp/case"
-  rm -rf "$dir"; cp -R "$tmp/good/$project" "$dir"
+  rm -rf "$dir"; cp -R "$tmp/$b/$project" "$dir"
   (cd "$dir" && eval "$mutate" && find . -name "*.bak" -delete) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
   if "$here/check.sh" "$dir" "$project" >"$tmp/case.log" 2>&1; then
     echo "失敗：「$name」沒被擋下"; fail=1

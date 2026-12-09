@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 站台設定的行為測試：用 image.yml 釘版的 Caddy 映像，實際載入 build.sh 產生的站台設定；上游換成兩個假的位子
 # （回報自己是哪個位子、收到的路徑、Host 與 X-Real-IP；位子 b 模擬換版時排空中的舊位子，/readyz 回 503），從主機逐條打路徑比對回應。
+# 站台設定收三款（搶記憶體、百家樂、老虎機），後兩款各一個假的上游：驗每款只到自己的伺服器、一款倒了別款照常，
+# 以及只收搶記憶體時另外兩款的網址是 404。
 # 驗的是：遊戲在 /memory-rush/ 底下、前綴剝掉才轉給伺服器；根目錄轉址、/memory-rush 補斜線並保留查詢字串、其餘 404；
 # 前綴底下與根目錄的 /metrics、/debug 都擋，大小寫、多的斜線、名稱後面接 ; . 空白 NUL 也擋（驗收 E3）；
 # 兩段 reverse_proxy 都覆寫用戶端帶的 X-Real-IP（驗收 E4）、Host 原樣轉給伺服器（WebSocket 同源檢查靠它）；
@@ -8,7 +10,7 @@
 # check.sh 只看字面，這些行為它看不出來，所以另有這支。
 # 用法：deploy/bundle/site.test.sh；DOCKER 預設 docker（本機用 podman：DOCKER=podman）。CADDY_IMAGE 沒給就讀 image.yml 的 env。
 # edge-caddy 平台的全域設定（只信任 Cloudflare 的網段、只看 CF-Connecting-IP）也實際載入，灰色雲與橘色雲各驗一次。
-# 需要 docker（或 podman）與 curl；會起六個容器與一個網路，結束時收掉。
+# 需要 docker（或 podman）與 curl；會起九個容器與一個網路，結束時收掉。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -21,18 +23,26 @@ domain=arcade-next.miskawu.com
 name=site-test-$$
 tmp=$(mktemp -d)
 cleanup() {
-  "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-orange" "$name-edge-gray" "$name-a" "$name-b" >/dev/null 2>&1
+  "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-orange" "$name-edge-gray" "$name-edge-solo" "$name-a" "$name-b" \
+    "$name-baccarat" "$name-slots" >/dev/null 2>&1
   "$docker" network rm "$name" >/dev/null 2>&1
   rm -rf "$tmp"
 }
 trap cleanup EXIT
 die() { echo "site.test.sh：$*"; exit 1; }
 
-"$here/build.sh" "$project" localhost/realtime-arcade:site-test "$domain" "$tmp/b" >"$tmp/build.log" 2>&1 ||
-  { cat "$tmp/build.log"; die "範本產生不出部署包"; }
+# site <輸出檔> <遊戲…>：產生收這幾款的站台設定。
 # 只改站台位址：改成只聽 http 的 8080（測試不簽憑證），網域照舊，所以 Host 比對不變；其餘一字不改。
-sed "s#^$domain {#http://$domain:8080 {#" "$tmp/b/$project/site.caddy" >"$tmp/edge.caddy"
-grep -q "^http://$domain:8080 {" "$tmp/edge.caddy" || die "站台設定裡找不到「$domain {」這一行"
+site() {
+  local to=$1
+  shift
+  "$here/build.sh" "$project" localhost/realtime-arcade:site-test "$domain" "$to.d" "$@" >"$tmp/build.log" 2>&1 ||
+    { cat "$tmp/build.log"; die "範本產生不出部署包（$*）"; }
+  sed "s#^$domain {#http://$domain:8080 {#" "$to.d/$project/site.caddy" >"$to"
+  grep -q "^http://$domain:8080 {" "$to" || die "站台設定裡找不到「$domain {」這一行"
+}
+site "$tmp/edge.caddy" baccarat memory-rush slots
+site "$tmp/edge-solo.caddy" memory-rush
 
 # 假的位子：每個請求都回報位子、路徑、X-Real-IP、Host。b 是排空中的舊位子：/readyz 回 503（伺服器排空時就是這樣），/healthz 照常 200。
 for slot in a b; do
@@ -44,10 +54,20 @@ for slot in a b; do
   } >"$tmp/up-$slot.caddy"
 done
 
+for g in baccarat slots; do
+  printf "%s\n" "{" "	admin off" "}" ":8080 {" \
+    "	respond \"game=$g path={http.request.uri.path} real_ip={http.request.header.X-Real-IP} host={http.request.hostport}\" 200" "}" >"$tmp/up-$g.caddy"
+done
+
 "$docker" network create "$name" >/dev/null || die "建不了網路"
 for slot in a b; do
   "$docker" run -d --name "$name-$slot" --network "$name" --network-alias "$project-memory-rush-$slot" \
     -v "$tmp/up-$slot.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的位子 $slot"
+done
+# 另外兩款只起位子 a：平常就只有一個位子在跑，另一個名字查不到
+for g in baccarat slots; do
+  "$docker" run -d --name "$name-$g" --network "$name" --network-alias "$project-$g-a" \
+    -v "$tmp/up-$g.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的 $g"
 done
 # req <路徑> [curl 參數…]：對 $port 上的 Caddy 打請求，印狀態碼；回應的標頭與內文留在 $tmp/hdr、$tmp/body
 req() {
@@ -80,7 +100,7 @@ check() {
   got=$(req "$path" "$@")
   [[ "$got" == "$want" ]] || ok=0
   [[ -z "$has" ]] || grep -qF -- "$has" "$tmp/body" || ok=0
-  [[ "$want" != 404 ]] || ! grep -q 'slot=' "$tmp/body" || ok=0
+  [[ "$want" != 404 ]] || ! grep -qE 'slot=|game=' "$tmp/body" || ok=0
   if ((ok)); then
     echo "通過  $what"
   else
@@ -205,6 +225,53 @@ else
   echo "未通過  第一次回應沒有 memory_rush_slot cookie 或讀不到位子（Set-Cookie：「$cookie」）"
   fail=1
 fi
+
+# 另外兩款：同一個區塊範本產生，所以只驗「每款只到自己的伺服器」與規矩各走一次
+for g in baccarat slots; do
+  for _ in $(seq 1 30); do [[ "$(req "/$g/readyz")" == 200 ]] && break; sleep 0.5; done # 等主動健康檢查看到它
+  check "$g：首頁到自己的伺服器、前綴已剝掉" "/$g/" 200 "game=$g path=/ "
+  check "$g：WebSocket 路徑到自己的伺服器" "/$g/v1/ws" 200 "game=$g path=/v1/ws "
+  check "$g：API 路徑到自己的伺服器" "/$g/v1/auth/guest" 200 "game=$g path=/v1/auth/guest "
+  location "$g：少了結尾斜線就補上、保留查詢字串" "/$g?x=1" 308 "/$g/?x=1"
+  for p in "/$g/metrics" "/$g/debug/pprof/" "/$g//metrics" "/$g/METRICS" "/$g/metrics;x" "/$g/x/../metrics"; do
+    check "$g：管理路徑對公網 404：$p（驗收 E3）" "$p" 404 ""
+  done
+  for p in "/$g/v1/ws" "/$g/v1/auth/guest"; do
+    req "$p" -H "X-Real-IP: 203.0.113.9" -H "X-Forwarded-For: 203.0.113.8" >/dev/null
+    real=$(sed -nE "s/.* real_ip=([^[:space:]]*).*/\1/p" "$tmp/body")
+    host=$(sed -nE "s/.* host=([^[:space:]]*).*/\1/p" "$tmp/body")
+    if [[ -n "$real" && "$real" != 203.0.113.* && "$host" == "$domain" ]]; then
+      echo "通過  $g：X-Real-IP 被覆寫、Host 原樣：$p"
+    else
+      echo "未通過  $g：$p 的伺服器看到 X-Real-IP「$real」、Host「$host」"
+      fail=1
+    fi
+  done
+  req "/$g/" >/dev/null
+  if grep -qiE "^set-cookie: ${g}_slot=" "$tmp/hdr" && ! grep -qi "memory_rush_slot=" "$tmp/hdr"; then
+    echo "通過  $g：位子的 cookie 是自己的名字"
+  else
+    echo "未通過  $g：位子的 cookie 不是 ${g}_slot（$(grep -i "^set-cookie" "$tmp/hdr" | tr -d "\r")）"
+    fail=1
+  fi
+done
+check "搶記憶體照舊到自己的伺服器" /memory-rush/v1/auth/guest 200 "slot="
+check "沒有的遊戲 404" /nope/ 404 ""
+
+# 一款倒了，別款照常（驗收 E5 以外的隔離：請求層互不影響）
+"$docker" stop -t 1 "$name-baccarat" >/dev/null || die "停不了假的 baccarat"
+for _ in $(seq 1 10); do # 打十輪，涵蓋健康檢查把它標成不可用的前後
+  [[ "$(req /memory-rush/readyz)" == 200 && "$(req /slots/readyz)" == 200 ]] || { echo "未通過  百家樂倒了之後別款不正常"; fail=1; break; }
+done
+code=$(req /baccarat/v1/ws)
+if [[ "$code" =~ ^50[234]$ ]]; then echo "通過  百家樂倒了只有它自己回 $code，搶記憶體與老虎機照常"; else echo "未通過  百家樂倒了卻回 $code"; fail=1; fi
+
+# 只收搶記憶體（百家樂、老虎機還沒宣告 server 的現在）：另外兩款的網址是 404，搶記憶體照常
+keep=$port
+start_edge "$name-edge-solo" "$tmp/edge-solo.caddy"
+for p in /baccarat/ /baccarat /slots/ /slots/v1/ws; do check "只收搶記憶體時 $p 是 404" "$p" 404 ""; done
+check "只收搶記憶體時搶記憶體照常" /memory-rush/v1/auth/guest 200 "slot="
+port=$keep
 
 # edge-caddy 平台的全域設定（deploy/README.md「平台的約定」來源 IP 那一條，驗收 E4）：aws-infra 的 install.sh 產生
 #   servers { trusted_proxies static <Cloudflare 的網段> ; client_ip_headers CF-Connecting-IP }

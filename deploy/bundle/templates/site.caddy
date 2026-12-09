@@ -1,7 +1,7 @@
-# edge-caddy 載入的站台設定。由 deploy/bundle/build.sh 產生；__PROJECT__、__DOMAIN__ 會換成實際值。
+# edge-caddy 載入的站台設定。由 deploy/bundle/build.sh 產生：專案與網域換成實際值，每款遊戲接一段 game/site.caddy。
 # 網址：每款遊戲在 /<遊戲>/ 底下（擁有者 2026-12-08）。剝掉前綴再轉給該款伺服器，伺服器照舊只看到 /v1/…、/healthz、/readyz 與前端檔案。
 # 網站根目錄先轉址到搶記憶體，之後由大廳接手（遊戲網址不變）；根目錄其餘路徑一律 404，留給大廳。
-# 上游是搶記憶體的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-memory-rush-%i）；沒在跑的位子查不到名字，
+# 每款的上游是它的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-<遊戲>-%i）；沒在跑的位子查不到名字，
 # 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 {client_ip}：用戶端自己帶的同名標頭不會傳到伺服器，
 # 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。{client_ip} 由 edge-caddy 的全域設定決定：平台只信任 Cloudflare 的網段
 # （trusted_proxies static <網段>）、讀 CF-Connecting-IP（client_ip_headers），沒開 strict。所以橘色雲時 {client_ip} 是
@@ -16,39 +16,12 @@ __DOMAIN__ {
 	# 管理路徑不對公網（驗收 E3）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
 	# 用不分大小寫的正則而不是字面路徑：名稱後面接 ; . 空白、NUL 等任何非名稱字元（/metrics;x、/metrics%00）都算，前綴後多的斜線也算；
 	# /debugger.js 這種只是開頭像的名稱不擋。代價是服務根底下 debug.*、metrics.* 的檔名也會被擋（assets/ 底下的不受影響）。
-	@internal path_regexp internal (?i)^/+(memory-rush/+)?(metrics|debug)([^a-z0-9_-]|$)
+	@internal path_regexp internal (?i)^/+(__GAME_PREFIXES__)?(metrics|debug)([^a-z0-9_-]|$)
 	handle @internal {
 		respond 404
 	}
 
-	# 少了結尾斜線就補上：前端的相對路徑以 /memory-rush/ 為基準才算得對。這個網址之後不會變，用永久的 308；
-	# {?query} 是「有查詢字串時帶 ? 接上」，/memory-rush?room=1 轉到 /memory-rush/?room=1。
-	redir /memory-rush /memory-rush/{?query} 308
-
-	handle_path /memory-rush/* {
-		# WebSocket（含斷線重連）跟著 cookie 回到配對時的那個位子。健康只看 /healthz：
-		# 換版時舊位子在排空（/readyz 已回 503）期間仍收得到重連，進行中的局能打完。
-		# cookie 名稱每款不同：之後多款同網域時，各款的位子不會互相蓋掉。
-		handle /v1/ws {
-			reverse_proxy __PROJECT__-memory-rush-a:8080 __PROJECT__-memory-rush-b:8080 {
-				lb_policy cookie memory_rush_slot
-				health_uri /healthz
-				health_interval 2s
-				header_up X-Real-IP {client_ip}
-			}
-		}
-
-		# 其餘（登入、配對、排行榜、前端）只送到就緒的位子：排空中的舊位子 /readyz 回 503，新配對都進新位子。
-		handle {
-			reverse_proxy __PROJECT__-memory-rush-a:8080 __PROJECT__-memory-rush-b:8080 {
-				lb_policy cookie memory_rush_slot
-				health_uri /readyz
-				health_interval 2s
-				lb_try_duration 5s
-				header_up X-Real-IP {client_ip}
-			}
-		}
-	}
+__GAME_BLOCKS__
 
 	# 根目錄先轉到搶記憶體，用暫時性的 302：之後大廳要接手根目錄，301、308 會被瀏覽器永久記住，大廳上線後舊訪客還是被帶走。
 	# 根目錄只收 GET，不用 307 保留方法。

@@ -290,5 +290,60 @@ else
   echo "通過    secrets：租戶網址有換行要失敗、說出原因、不印網址"
 fi
 
+# 這次部署收哪些遊戲（games.sh）：臨時 repo 加 make 替身。預備環境是宣告了 server 的扣掉暫停清單；正式環境是上架清單裡的。
+gr="$tmp/games-repo"
+mkdir -p "$gr/deploy/ci" "$gr/release" "$tmp/games-bin"
+cp "$here/games.sh" "$gr/deploy/ci/games.sh" 2>/dev/null
+cat >"$tmp/games-bin/make" <<'EOF'
+#!/usr/bin/env bash
+[[ " $* " == *" print-games "* && " $* " == *" CAPS=server "* && -z "${GAME+x}" && -z "${MAKEFLAGS+x}" ]] || { echo "make 替身：沒預期的呼叫 $*" >&2; exit 3; }
+[[ -z "${FAKE_MAKE_FAIL-}" ]] || { echo "make 替身：失敗" >&2; exit 2; }
+echo "${FAKE_SERVER_GAMES-memory-rush}"
+EOF
+chmod +x "$tmp/games-bin/make"
+# games <名稱> <預期結束碼> <輸出要等於（失敗時是要含）> -- <games.sh 參數…>；暫停清單、上架清單由呼叫前的 skip_list、manifest 寫
+games() {
+  local name=$1 want=$2 text=$3 out rc=0
+  shift 4
+  out=$(PATH="$tmp/games-bin:$PATH" "$gr/deploy/ci/games.sh" "$@" 2>&1) || rc=$?
+  if ((want == 0)) && [[ "$rc" == 0 && "$out" == "$text" ]]; then echo "通過    遊戲清單：$name"
+  elif ((want != 0)) && [[ "$rc" != 0 && "$out" == *"$text"* ]]; then echo "通過    遊戲清單：$name"
+  else echo "未通過  遊戲清單：$name（結束碼 $rc，要 $want；輸出要有「$text」）"; indent "$out"; fail=1; fi
+}
+skip_list() { printf "# 註解\n%s\n" "$*" >"$gr/deploy/next-skip-games.txt"; }
+manifest() { printf "%s" "$1" >"$gr/release/manifest.json"; }
+three="baccarat memory-rush slots"
+skip_list ""; rm -f "$gr/release/manifest.json"
+games "預備：現在只有搶記憶體" 0 "memory-rush" -- next list
+games "預備：現在沒有要略過的" 0 "" -- next skipped
+GAME=slots MAKEFLAGS=" -- GAME=slots" games "預備：外面的 GAME 不會把清單縮小" 0 "memory-rush" -- next list
+FAKE_SERVER_GAMES=$three games "預備：三款都宣告就三款" 0 "$three" -- next list
+FAKE_SERVER_GAMES=$three games "預備：每款一個網址" 0 "baccarat=https://n.example.com/baccarat/ memory-rush=https://n.example.com/memory-rush/ slots=https://n.example.com/slots/" -- next urls n.example.com
+skip_list "baccarat  # 12/9 起不來"
+FAKE_SERVER_GAMES=$three games "預備：暫停清單裡的不放" 0 "memory-rush slots" -- next list
+FAKE_SERVER_GAMES=$three games "預備：暫停的那款交給 L6 略過" 0 "baccarat" -- next skipped
+games "預備：暫停清單寫了沒宣告 server 的（打錯字）" 1 "baccarat" -- next list
+skip_list "memory-rush"
+games "預備：不能暫停搶記憶體" 1 "memory-rush" -- next list
+skip_list ""
+FAKE_MAKE_FAIL=1 games "讀不到能力宣告" 1 "能力宣告" -- next list
+FAKE_SERVER_GAMES="" games "沒有任何遊戲宣告 server" 1 "能力宣告" -- next list
+games "正式：沒有上架清單" 1 "release/manifest.json" -- prod list
+manifest "{\"version\":\"v1.0.0\",\"games\":[{\"id\":\"memory-rush\"}]}"
+FAKE_SERVER_GAMES=$three games "正式：沒上架的不放" 0 "memory-rush" -- prod list
+FAKE_SERVER_GAMES=$three games "正式：沒上架的交給 L6 略過" 0 "baccarat slots" -- prod skipped
+manifest "{\"games\":[\"memory-rush\",\"slots\"]}"
+FAKE_SERVER_GAMES=$three games "正式：清單寫成字串也收" 0 "memory-rush slots" -- prod list
+games "正式：上架了卻沒有伺服器" 1 "slots" -- prod list
+skip_list "slots"
+FAKE_SERVER_GAMES=$three games "正式：不看預備環境的暫停清單" 0 "memory-rush slots" -- prod list
+manifest "{\"games\":[\"slots\"]}"
+FAKE_SERVER_GAMES=$three games "正式：沒有搶記憶體" 1 "memory-rush" -- prod list
+manifest "{"
+games "正式：上架清單不是 JSON" 1 "release/manifest.json" -- prod list
+skip_list ""
+games "環境名稱打錯" 1 "用法" -- staging list
+games "網域不合法" 1 "網域" -- next urls "a b"
+
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"
