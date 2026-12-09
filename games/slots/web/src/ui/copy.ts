@@ -34,6 +34,10 @@ const WARNING: Readonly<Record<'replaced' | 'missing' | 'rejected' | 'epoch', st
   epoch: `重新連線後，伺服器用的種子和剛才不一樣，斷線期間的局無法核對。積分以伺服器為準，目前餘額列在下面。${RECHECK}`,
 };
 
+/** 第一次進場送出玩家種子後，伺服器帶回另一期；別的裝置可能真的玩過，不說「積分沒有變動」。重新整理後只標示（§2.2 第 1.1 步）。 */
+const EPOCH_FIRST =
+  '這個瀏覽器送出了玩家種子，伺服器卻改用另一期的種子（列在下面），無法證明這一期的結果公平，所以先停止下注。積分以伺服器為準，目前餘額列在下面。重新整理後可以繼續下注，但這一期都無法核對玩家種子。';
+
 const CLIENT_SEED = `伺服器用的種子和這個瀏覽器送出的不一樣（列在下面），無法證明結果公平，所以停止下注。${UNCHANGED}重新整理會再核對一次，還是對不上就會停在這裡。`;
 
 /** 已結算的局哪裡對不上；units 是總押注是線注的幾倍。 */
@@ -121,19 +125,24 @@ function seedDialog(s: State, w: Warning): Dialog {
       };
     case 'clientSeed':
       return { ...base, body: CLIENT_SEED, seeds: compared(s, w.server) };
-    case 'epoch':
+    case 'epoch': {
+      // 第一次進場的請求還沒有結果就帶回另一期（D-2026-12-09-C-05）：這一頁沒有種子期，對照的是這個瀏覽器送出的玩家種子。
+      const sent = s.seed === null ? s.record : null;
+      const mine: Seeds = sent === null ? [] : [['這個瀏覽器送出的玩家種子', sent.clientSeed]];
       return {
         ...base,
-        body: WARNING.epoch,
+        body: sent === null ? WARNING.epoch : EPOCH_FIRST,
         seeds:
           w.server === null
-            ? []
+            ? mine
             : [
+                ...mine,
                 ['伺服器的承諾', w.server.commit],
                 ['伺服器用的玩家種子', w.server.clientSeed],
               ],
         balance: BALANCE(s),
       };
+    }
     case 'replaced':
     case 'missing':
     case 'rejected':
