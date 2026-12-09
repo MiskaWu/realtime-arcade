@@ -151,6 +151,21 @@
 Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `commits/<tag>` 查得（2026-12-05）。`ci.yml` 一律寫 `@<SHA> # <tag>`，`check-versions` 會擋沒釘 SHA 的 `uses:`。
 | Fly.io 東京區域代碼 | `nrt` | D | <https://docs.fly.io/reference/regions>（清單中無香港；亞太另有 `sin`、`syd`） |
 
+### EKS 驗證叢集（台北 `ap-east-2`；X 線 2026-12-09 查，用在 `docs/eks-validation.md` 的叢集開關規格）
+
+| 項目 | 事實 | 查證 | 來源 |
+|---|---|---|---|
+| EKS 在台北 | 端點 `eks.ap-east-2.amazonaws.com`；`CreateCluster`、`CreateNodegroup`、`CreateAddon`、`CreateAccessEntry`、`AssociateAccessPolicy`、`DescribeCluster` 與 CloudFormation 的 `AWS::EKS::Cluster`／`Nodegroup`／`Addon`／`AccessEntry` 在台北都是可用（對照組 App Runner 回「不在台北展開」） | D（AWS 文件 MCP 的區域可用性資料） | <https://docs.aws.amazon.com/general/latest/gr/eks.html> |
+| EKS 的 Kubernetes 版本 | 標準支援：1.37、1.36、1.35；延伸支援：1.34、1.33、1.32。1.37 的標準支援到 2027-12-01，所有有 EKS 的區域都能建；延伸支援預設開啟 | D | <https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html>、<https://aws.amazon.com/about-aws/whats-new/2026/10/amazon-eks-distro-kubernetes-version-1-37/> |
+| EKS 控制平面價格 | 標準支援每叢集每小時 0.10 美元；延伸支援 0.60 美元 | D | <https://aws.amazon.com/eks/pricing/> |
+| c7g.large | 台北有 C7g（Compute Optimized）；隨需每小時 0.0819 美元 | D（機型）；價格為 aws-infra 線用 pricing API 查得，第三方 aws-pricing.com 同值，官方價目頁沒直接查到 | <https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-regions.html>、<https://aws-pricing.com/c7g.large.html> |
+| 託管節點群組的節點映像 | `AL2023_ARM_64_STANDARD`；AL2 的 EKS 映像 2025-11-26 結束支援。台北有沒有 1.37 的 arm64 映像沒查 | D | <https://aws.amazon.com/blogs/containers/amazon-eks-optimized-amazon-linux-2023-amis-now-available/> |
+| 預設附加元件 | `vpc-cni`、`coredns`、`kube-proxy`；用 API／IaC 建叢集時裝成自管版（`bootstrapSelfManagedAddons` 為 false 則不裝），官方建議用 EKS 託管附加元件 | D | <https://docs.aws.amazon.com/eks/latest/userguide/eks-networking-add-ons.html> |
+| `AmazonEKSAdminPolicy` 限定命名空間 | 涵蓋 apps、batch、Service、Secret、刪 Pod、`pods/portforward`、命名空間內的 Role／RoleBinding；命名空間只能讀，不能建 | D | <https://docs.aws.amazon.com/eks/latest/userguide/access-policy-permissions.html> |
+| 節點角色的政策 | `AmazonEKSWorkerNodePolicy`、`AmazonEC2ContainerRegistryPullOnly`；VPC CNI 沒有自己的角色時加 `AmazonEKS_CNI_Policy` | D（AWS re:Post 知識中心） | <https://repost.aws/knowledge-center/eks-worker-nodes-cluster> |
+| 擋 Pod 取節點憑證 | IMDSv2 必填、跳數上限 1：沒用主機網路的 Pod 問 IMDS 會被拒 | D | <https://docs.aws.amazon.com/whitepapers/latest/security-practices-multi-tenant-saas-applications-eks/restrict-the-use-of-host-networking-and-block-access-to-instance-metadata-service.html> |
+| 公有 IPv4 | 每個每小時 0.005 美元（含 EKS 節點） | D | <https://aws.amazon.com/blogs/aws/new-aws-public-ipv4-address-charge-public-ip-insights/> |
+
 ## 5. Claude Code（全部來自官方文件）
 
 | 主題 | 查到的事實 | 來源 |

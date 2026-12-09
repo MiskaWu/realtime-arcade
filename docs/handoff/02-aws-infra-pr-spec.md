@@ -148,11 +148,10 @@ oidc_ref           = optional(string)
 - `concurrency` 的 `cancel-in-progress: true` 會讓 `main` 上新的推送取消進行中的部署；改成只在 PR 時取消，例如 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。
 - 檔頭註解拿掉「正式環境（v* tag）」，改成「預備環境（`main`）在這個檔；正式環境由 `release.yml` 在 `prod` 環境核准後部署」；「部署 job 也要在這個檔裡，不能拆成可重用 workflow」保留。
 
-## PR 2（之後，另外協調；不在今晚）
+## PR 2：EKS 驗證叢集（另外協調）
 
-EKS 驗證叢集，做成預設關閉的開關（例如 `eks_validation_enabled = false`）：
+完整規格在 [docs/eks-validation.md](../eks-validation.md)「給 aws-infra 的叢集開關規格」（X 線，2026-12-09，含台北區域的查證與費用）。要點：
 
-- 開：建叢集、一個小型節點群組、給 `realtime-arcade` 的部署角色一個限定命名空間的存取項目。
-- 關：全部刪除。
-- 只在 12/9 之後、正式環境已上線時才開；用完即關。開與關各是一個經協調的 PR。
-- 先確認台北區域的 EKS、所需機型與附加元件是否可用【推論】。
+- 預設關閉的開關 `eks_validation_enabled`；開與關各是一個經協調的 PR，用完即關，開啟後 24 小時內一定要關。
+- CI 用專屬角色，信任條件綁 `eks.yml@refs/heads/main`；不沿用部署角色，因為部署角色綁的是 `image.yml`、`release.yml`。叢集內只到一個命名空間。
+- 只在 12/9 之後、正式環境已上線時才開（開的時機由擁有者決定）。
