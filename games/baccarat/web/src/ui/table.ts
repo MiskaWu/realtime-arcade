@@ -31,7 +31,7 @@ function half(side: Side): string {
 
 const HTML = `
   <div class="top">
-    <div class="notice"><span>${NOTICE}</span><span>測試版，更新時積分會重設</span></div>
+    <div class="notice" data-testid="points-only-notice"><span>${NOTICE}</span><span>測試版，更新時積分會重設</span></div>
     <div class="dots" data-h="dots" aria-label="最近的結果"></div>
     <span class="net" data-h="net"></span>
   </div>

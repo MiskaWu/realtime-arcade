@@ -1,0 +1,257 @@
+// Package botclient 是百家樂的無頭用戶端：訪客登入、連上牌桌、押一注、等到結算。
+// 走和瀏覽器相同的 HTTPS 與 WebSocket（protocol.md），給 L6 冒煙與本機試跑用；不做策略，押哪一區由呼叫端決定。
+package botclient
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+)
+
+const (
+	protocolVersion = 1
+	betIDLen        = 16
+	pingEvery       = 5 * time.Second // 伺服器 15 秒沒收到任何訊息就關線（table.md 的閒置期限）
+	minRemaining    = 1500            // 快照裡的下注時間剩不到這麼多毫秒就等下一局，避免晚到被退
+	maxAttempts     = 3               // 注被退回時最多再試幾局
+)
+
+var (
+	// ErrLogin 是訪客登入失敗。
+	ErrLogin = errors.New("訪客登入失敗")
+	// ErrClosed 是還沒等到結算連線就結束了。
+	ErrClosed = errors.New("連線在結算前結束")
+	// ErrRejected 是連續幾局的注都被退回。
+	ErrRejected = errors.New("注一直被退回")
+	// ErrServer 是伺服器送來錯誤訊息。
+	ErrServer = errors.New("伺服器回錯誤")
+)
+
+// Client 連到一個百家樂服務。
+type Client struct {
+	// Base 是服務根：伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/baccarat）；結尾斜線可有可無。
+	Base string
+	// HTTP 用來登入與建立 WebSocket；nil 用 http.DefaultClient。
+	HTTP *http.Client
+}
+
+// Result 是一局的結果。
+type Result struct {
+	RoundID string
+	Area    pb.Area
+	Amount  uint32
+	Winner  pb.Area
+	Voided  bool
+	Before  uint64 // 押注前的積分
+	After   uint64 // 結算後的積分
+}
+
+// PlayOne 以訪客登入，在下一個還來得及的下注時段押 amount 在 area，等到這一局的結算再關線。
+func (c *Client) PlayOne(ctx context.Context, name string, area pb.Area, amount uint32) (*Result, error) {
+	base, err := url.Parse(strings.TrimSuffix(c.Base, "/") + "/")
+	if err != nil {
+		return nil, fmt.Errorf("服務根 %q: %w", c.Base, err)
+	}
+	login, err := c.login(ctx, base, name)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := c.dial(ctx, base, login.GetWsUrl())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = ws.CloseNow() }()
+	s := &session{ws: ws, area: area, amount: amount, res: &Result{Area: area, Amount: amount, Before: login.GetBalance()}}
+	if err := s.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Hello{
+		Hello: &pb.Hello{ProtocolVersion: protocolVersion, AccessToken: login.GetAccessToken(), ClientBuild: "bot"},
+	}}); err != nil {
+		return nil, err
+	}
+	if err := s.run(ctx); err != nil {
+		return nil, err
+	}
+	_ = ws.Close(websocket.StatusNormalClosure, "")
+	return s.res, nil
+}
+
+func (c *Client) httpClient() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
+}
+
+func (c *Client) login(ctx context.Context, base *url.URL, name string) (*pb.GuestLoginResponse, error) {
+	body, err := proto.Marshal(&pb.GuestLoginRequest{DisplayName: name})
+	if err != nil {
+		return nil, fmt.Errorf("編碼登入請求: %w", err)
+	}
+	u := base.ResolveReference(&url.URL{Path: "v1/auth/guest"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("建立登入請求: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-protobuf")
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrLogin, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return nil, fmt.Errorf("%w: 讀回應: %w", ErrLogin, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: HTTP %d", ErrLogin, resp.StatusCode)
+	}
+	var out pb.GuestLoginResponse
+	if err := proto.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("%w: 解回應: %w", ErrLogin, err)
+	}
+	return &out, nil
+}
+
+func (c *Client) dial(ctx context.Context, base *url.URL, wsURL string) (*websocket.Conn, error) {
+	ref, err := url.Parse(wsURL)
+	if err != nil {
+		return nil, fmt.Errorf("ws_url %q: %w", wsURL, err)
+	}
+	u := base.ResolveReference(ref)
+	switch u.Scheme {
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	}
+	ws, _, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: c.httpClient()}) //nolint:bodyclose // 由 websocket 套件管理
+	if err != nil {
+		return nil, fmt.Errorf("連線 %s: %w", u.Redacted(), err)
+	}
+	return ws, nil
+}
+
+// session 是一條連線上的一局：押注送出後等接受，接受後等這一局的個人結算。
+type session struct {
+	ws       *websocket.Conn
+	area     pb.Area
+	amount   uint32
+	res      *Result
+	pending  []byte // 送出、還沒回覆的注
+	placed   string // 被接受的注所屬的局
+	attempts int
+}
+
+func (s *session) send(ctx context.Context, m *pb.ClientMessage) error {
+	b, err := proto.Marshal(m)
+	if err != nil {
+		return fmt.Errorf("編碼上行訊息: %w", err)
+	}
+	if err := s.ws.Write(ctx, websocket.MessageBinary, b); err != nil {
+		return fmt.Errorf("送出: %w", err)
+	}
+	return nil
+}
+
+func (s *session) run(ctx context.Context) error {
+	msgs := make(chan *pb.ServerMessage, 64)
+	readErr := make(chan error, 1)
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		for {
+			_, b, err := s.ws.Read(readCtx)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			var m pb.ServerMessage
+			if err := proto.Unmarshal(b, &m); err != nil {
+				readErr <- fmt.Errorf("解下行訊息: %w", err)
+				return
+			}
+			select {
+			case msgs <- &m:
+			case <-readCtx.Done():
+				return
+			}
+		}
+	}()
+	ping := time.NewTicker(pingEvery)
+	defer ping.Stop()
+	for {
+		select {
+		case m := <-msgs:
+			done, err := s.handle(ctx, m)
+			if err != nil || done {
+				return err
+			}
+		case err := <-readErr:
+			return fmt.Errorf("%w（關線碼 %d）: %w", ErrClosed, websocket.CloseStatus(err), err)
+		case <-ping.C:
+			if err := s.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Ping{Ping: &pb.Ping{}}}); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return fmt.Errorf("等結算: %w", ctx.Err())
+		}
+	}
+}
+
+// handle 處理一則下行訊息；回 true 表示這一局的結算已收到。
+func (s *session) handle(ctx context.Context, m *pb.ServerMessage) (bool, error) {
+	switch p := m.GetPayload().(type) {
+	case *pb.ServerMessage_TableSnapshot:
+		snap := p.TableSnapshot
+		if snap.GetPhase() == pb.TablePhase_TABLE_PHASE_OPEN && snap.GetClosesAtMs()-snap.GetServerTimeMs() > minRemaining {
+			return false, s.bet(ctx, snap.GetRoundId())
+		}
+	case *pb.ServerMessage_RoundOpened:
+		return false, s.bet(ctx, p.RoundOpened.GetRoundId())
+	case *pb.ServerMessage_BetAccepted:
+		if bytes.Equal(p.BetAccepted.GetBet().GetBetId(), s.pending) {
+			s.pending, s.placed, s.res.RoundID = nil, p.BetAccepted.GetRoundId(), p.BetAccepted.GetRoundId()
+		}
+	case *pb.ServerMessage_BetRejected:
+		if bytes.Equal(p.BetRejected.GetBetId(), s.pending) {
+			s.pending = nil
+			if s.attempts >= maxAttempts {
+				return false, fmt.Errorf("%w: 最後一次是 %s", ErrRejected, p.BetRejected.GetReason())
+			}
+		}
+	case *pb.ServerMessage_MyResult:
+		r := p.MyResult
+		if s.placed != "" && r.GetRoundId() == s.placed {
+			s.res.Winner, s.res.Voided, s.res.After = r.GetWinner(), r.GetVoided(), r.GetBalance()
+			return true, nil
+		}
+	case *pb.ServerMessage_Error:
+		return false, fmt.Errorf("%w: %s", ErrServer, p.Error.GetCode())
+	}
+	return false, nil
+}
+
+// bet 在這一局押注；已經有注在等回覆或已被接受時不重押。
+func (s *session) bet(ctx context.Context, round string) error {
+	if s.pending != nil || s.placed != "" || round == "" {
+		return nil
+	}
+	id := make([]byte, betIDLen)
+	_, _ = rand.Read(id) // crypto/rand.Read 不會失敗（Go 1.24 起）
+	s.pending = id
+	s.attempts++
+	return s.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_PlaceBet{
+		PlaceBet: &pb.PlaceBet{RoundId: round, BetId: id, Area: s.area, Amount: s.amount},
+	}})
+}
