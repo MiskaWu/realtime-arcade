@@ -1,4 +1,4 @@
 game	spec_paths	playable_commit	playable_note
 memory-rush	games/memory-rush/docs/spec/game-rules.md,games/memory-rush/docs/spec/netcode.md,games/memory-rush/docs/spec/protocol.md	2d4eac0	第一個含前端連線、渲染與 HUD 的 commit（這一批 commit 的作者時間都是 12/05 14:24，是整批提交的時間，不是各項的實際完成時間）
 baccarat	games/baccarat/RULES.md,games/baccarat/docs/spec	f4fc661	PR #77 合併：登入、共用牌桌、三區下注、發牌結算
-slots	games/slots/RULES.md,games/slots/docs/spec	-	PR #80 審查中，合併後填入該 commit
+slots	games/slots/RULES.md,games/slots/docs/spec	71d26a0	PR #80 合併：老虎機第一版，手機與桌機都能轉一局
