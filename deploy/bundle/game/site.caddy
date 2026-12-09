@@ -1,0 +1,29 @@
+	# ---- __GAME__ ----
+	# 少了結尾斜線就補上：前端的相對路徑以 /__GAME__/ 為基準才算得對。這個網址之後不會變，用永久的 308；
+	# {?query} 是「有查詢字串時帶 ? 接上」，/__GAME__?room=1 轉到 /__GAME__/?room=1。
+	redir /__GAME__ /__GAME__/{?query} 308
+
+	handle_path /__GAME__/* {
+		# WebSocket（含斷線重連）跟著 cookie 回到配對時的那個位子。健康只看 /healthz：
+		# 換版時舊位子在排空（/readyz 已回 503）期間仍收得到重連，進行中的局能打完。
+		# cookie 名稱每款不同：多款同網域，各款的位子不會互相蓋掉。
+		handle /v1/ws {
+			reverse_proxy __PROJECT__-__GAME__-a:8080 __PROJECT__-__GAME__-b:8080 {
+				lb_policy cookie __GAME_COOKIE__
+				health_uri /healthz
+				health_interval 2s
+				header_up X-Real-IP {client_ip}
+			}
+		}
+
+		# 其餘（登入、配對、排行榜、前端）只送到就緒的位子：排空中的舊位子 /readyz 回 503，新配對都進新位子。
+		handle {
+			reverse_proxy __PROJECT__-__GAME__-a:8080 __PROJECT__-__GAME__-b:8080 {
+				lb_policy cookie __GAME_COOKIE__
+				health_uri /readyz
+				health_interval 2s
+				lb_try_duration 5s
+				header_up X-Real-IP {client_ip}
+			}
+		}
+	}

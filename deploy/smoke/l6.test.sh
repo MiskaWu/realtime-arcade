@@ -112,6 +112,14 @@ FAKE_SERVER_GAMES="" run "沒有任何遊戲宣告 server：未通過" 1 -- memo
 expect=("memory-rush：GET /healthz | 通過")
 GAME=zz MAKEFLAGS=" -- GAME=zz" run "從 make 呼叫時 GAME 不會把宣告縮小" 0 -- memory-rush=http://a.test
 
+# 這個環境故意沒放的遊戲（deploy/ci/games.sh 的 skipped）：看得到「略過」，不算失敗；只認宣告了 server、又沒給網址的
+expect=("memory-rush：GET /healthz | 通過" "zz | 略過 |")
+FAKE_SERVER_GAMES="memory-rush zz" L6_SKIP=zz run "這個環境故意沒放的遊戲：略過" 0 -- memory-rush=http://a.test
+expect=("zz | 未通過 | 又要略過、又給了網址")
+FAKE_SERVER_GAMES="memory-rush zz" L6_SKIP=zz run "又要略過、又給了網址：未通過" 1 -- memory-rush=http://a.test zz=http://b.test
+expect=("nope | 未通過 | 要略過的遊戲沒有宣告 server")
+L6_SKIP=nope run "略過沒宣告 server 的遊戲：未通過" 1 -- memory-rush=http://a.test
+
 # 兩款各打自己的網址：curl、bot、Playwright 都不能跨款
 expect=("memory-rush：Playwright 手機一局 | 通過" "zz：Playwright 手機一局 | 通過")
 FAKE_SERVER_GAMES="memory-rush zz" run "兩款都通過" 0 -- memory-rush=http://a.test zz=http://b.test

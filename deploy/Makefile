@@ -1,5 +1,5 @@
 # 部署線的本機目標（驗收 E6：同一份映像可在本機一行指令啟動）。從 repo 根目錄執行：
-#   make -C deploy up               建映像並在前景跑一款（預設清單第一款，即搶記憶體；UP_GAME=<id> 換），開 http://127.0.0.1:8080
+#   make -C deploy up               建映像並在前景跑一款（預設搶記憶體；UP_GAME=<id> 換），開 http://127.0.0.1:8080
 #   make -C deploy up PODMAN=docker 沒有 podman 時用 Docker
 #   make -C deploy run IMAGE=<倉庫>:sha-<7>  不建映像，直接跑倉庫上已發佈的那一份（先登入倉庫；deploy/README.md）
 #   make -C deploy smoke-local      建映像、每款有伺服器的遊戲各起一個容器、跑 L6 冒煙（deploy/smoke/l6.sh）、停容器
@@ -16,13 +16,16 @@ REV    := $(shell git -C $(ROOT) rev-parse HEAD 2>/dev/null || echo unknown)
 caps         = $(shell env -u GAME -u MAKEFLAGS $(MAKE) -s --no-print-directory -C $(ROOT) print-games CAPS="$(1)")
 SERVER_GAMES := $(call caps,server)
 WEB_GAMES    := $(call caps,server web)
-UP_GAME      ?= $(firstword $(SERVER_GAMES))
+UP_GAME      ?= memory-rush
 # 每款一個容器：名稱 $(NAME)-<id>，對外埠照 SERVER_GAMES 的順序從 PORT 往上排（<id>:<埠>）
 SLOTS        := $(shell p=$(PORT); for g in $(SERVER_GAMES); do echo $$g:$$p; p=$$((p + 1)); done)
 slot_id      = $(firstword $(subst :, ,$(1)))
 slot_port    = $(lastword $(subst :, ,$(1)))
-# 本機容器也設資源上限，記憶體用量的問題在本機就看得到。環境變數名稱目前是搶記憶體的約定（MR_*，docs/backend.md）。
-run_flags    = --name $(NAME)-$(1) -p $(BIND):$(2):8080 --memory 256m --cpus 1 \
+# 本機容器的限制照部署包的單元（唯讀、沒有權能、同樣的記憶體上限），會讓它在主機上起不來的問題在這裡就看得到。
+# 記憶體上限用 shell 判斷：start 傳進來的遊戲名稱是迴圈變數，make 展開時還不知道是哪一款。
+# 環境變數名稱每款相同（MR_*，deploy/README.md「新遊戲的伺服器要配合什麼」）。
+run_flags    = --name $(NAME)-$(1) -p $(BIND):$(2):8080 --cpus 1 --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+	$$(if [ "$(1)" = memory-rush ]; then echo --memory 256m; else echo --memory 128m -e GOMEMLIMIT=96MiB; fi) \
 	--entrypoint /app/$(1)/server -e MR_WEB_DIR=/app/$(1)/web -e MR_JWT_SECRET="$$(openssl rand -hex 32)"
 
 .PHONY: help print image up run start wait stop smoke smoke-local

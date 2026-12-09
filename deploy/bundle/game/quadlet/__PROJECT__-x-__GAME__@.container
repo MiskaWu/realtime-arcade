@@ -1,0 +1,47 @@
+# __GAME__ 的伺服器（對外服務，不接資料庫）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
+# 由 deploy/bundle/build.sh 產生：遊戲清單裡沒有自己的單元檔的每一款各一份；__PROJECT__、__GAME__、__IMAGE__ 會換成實際值。
+# 檔名的 x-：平台照檔名順序一款一款換位子，有一款起不來就停在那裡（aws-infra 的 tenant-deploy 第 4 段）。
+# 加 x- 讓這幾款都排在搶記憶體後面，它們起不來時搶記憶體已經換好了（check.sh 擋；deploy/README.md「一款起不來」）。
+[Unit]
+Description=realtime-arcade __GAME__（__PROJECT__，位子 %i）
+
+[Container]
+Image=__IMAGE__
+ContainerName=__PROJECT__-__GAME__-%i
+Entrypoint=/app/__GAME__/server
+# 只掛 edge.network：不接資料庫，就不進資料庫所在的專案網路
+Network=edge.network
+NetworkAlias=__PROJECT__-__GAME__-%i
+# 各款伺服器讀同一組變數名稱（deploy/README.md「新遊戲的伺服器要配合什麼」）
+Environment=MR_ADDR=0.0.0.0:8080
+Environment=MR_ADMIN_ADDR=127.0.0.1:9090
+Environment=MR_WEB_DIR=/app/__GAME__/web
+Environment=MR_SHUTDOWN_TIMEOUT_MS=30000
+# 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4）；寫位址不寫名稱，理由同搶記憶體的單元
+Environment=MR_TRUSTED_PROXIES=172.30.0.2
+# 讓 Go 在碰到 MemoryMax 之前先回收
+Environment=GOMEMLIMIT=96MiB
+# 登入密鑰和搶記憶體同一把；憑證要標明是哪一款、別款的不收，由各款的伺服器做
+Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
+# 映像沒有 shell：只有「CMD <程式>」會直接執行，理由同搶記憶體的單元
+HealthCmd=CMD /app/bin/healthcheck
+HealthInterval=5s
+HealthTimeout=4s
+HealthRetries=3
+HealthStartPeriod=10s
+Notify=healthy
+# 停止等待大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS 30 秒）
+StopTimeout=45
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=ALL
+
+[Service]
+MemoryMax=128M
+CPUQuota=50%
+TimeoutStartSec=60
+TimeoutStopSec=60
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

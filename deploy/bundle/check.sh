@@ -8,11 +8,12 @@
 #   - 每個容器的 [Service] 有 MemoryMax 與 CPUQuota；映像帶標籤或摘要、不用 latest
 #   - 掛 edge.network 的只能是範本單元（a/b 位子），且有 HealthCmd、Notify=healthy、NetworkAlias，
 #     StopTimeout 大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS，預設 120 秒），systemd 的 TimeoutStopSec 又大於 StopTimeout
+#   - 別款的單元檔（<專案>-x-<遊戲>@.container）排在搶記憶體後面：平台照檔名順序換位子，有一款起不來就停在那裡
 #   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
-#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；根目錄用暫時性轉址；
+#     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；根目錄用暫時性轉址；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
 #   - 根目錄有可執行的 backup.sh（平台每天以 root 執行、不帶參數，標準輸出就是備份）
 set -uo pipefail
@@ -20,6 +21,7 @@ set -uo pipefail
 dir=$1 project=$2
 # 平台的 edge 單元把 edge-caddy 固定在這個位址（edge.network 的動態分配只用 .128/25），平台約定也只信任它
 EDGE_CADDY_IP=172.30.0.2
+FIRST_UNIT=$project-memory-rush@.container # 平台照檔名順序換位子，這一款要排第一
 [[ -d "$dir" ]] || { echo "$dir 不是目錄"; exit 2; }
 bad=0
 err() { echo "$1：$2"; bad=1; }
@@ -33,7 +35,7 @@ vals() {
   ' "$1"
 }
 
-# proxies <站台設定>：每個 reverse_proxy（區塊或一行寫法）印一行「<前綴> <段> <health_uri> <X-Real-IP 的設定>」。
+# proxies <站台設定>：每個 reverse_proxy（區塊或一行寫法）印一行「<前綴> <段> <health_uri> <X-Real-IP 的設定> <位子的 cookie>」。
 # 前綴取自外層的 handle_path（沒有就是 -）；段是 ws（handle /v1/ws）、rest（不帶比對條件的 handle）或 other。
 # X-Real-IP 的設定：區塊裡每一行動到它的 header_up（含 +、- 前綴）寫成「<小寫名稱>=<其餘參數以 _ 相連>」，多行以 , 相連，沒有就是 -；
 # 恰好一行 header_up X-Real-IP {client_ip} 時是 x-real-ip={client_ip}。
@@ -45,6 +47,7 @@ proxies() {
     $1 == "handle" && opens > closes { seg = ($2 == "/v1/ws") ? "ws" : (($2 == "{") ? "rest" : "other"); sdepth = depth + 1 }
     $1 == "reverse_proxy" { n++; rp[n] = pfx; rs[n] = seg; if (opens > closes) { rdepth = depth + 1; inrp = 1 } }
     inrp && $1 == "health_uri" { hu[n] = $2 }
+    inrp && $1 == "lb_policy" && $2 == "cookie" { ck[n] = $3 }
     inrp && $1 == "header_up" {
       name = tolower($2); bare = name; sub(/^[+-]/, "", bare)
       if (bare == "x-real-ip") {
@@ -59,7 +62,7 @@ proxies() {
     pfx != "" && depth < pdepth { pfx = "" }
     END {
       for (i = 1; i <= n; i++)
-        printf "%s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] == "" ? "-" : xr[i])
+        printf "%s %s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] == "" ? "-" : xr[i]), (ck[i] == "" ? "-" : ck[i])
     }
   ' "$1"
 }
@@ -124,7 +127,11 @@ for f in "$dir"/quadlet/*.container; do
   if grep -qx 'edge.network' < <(vals "$f" Container Network); then
     if [[ "$n" == *@.container ]]; then
       g=${n#"$project"-}
+      g=${g#x-}
       games+=("${g%@.container}")
+      if [[ "$n" != "$FIRST_UNIT" ]] && (LC_ALL=C; [[ "$n" < "$FIRST_UNIT" ]]); then
+        err "$n" "檔名要排在 $FIRST_UNIT 後面（用 $project-x-<遊戲>@.container）：平台照檔名順序換位子，前面的起不來，搶記憶體就跟著不會更新"
+      fi
     else
       err "$n" "掛 edge.network 的對外服務要用範本單元（<名稱>@.container，a/b 位子）；資料庫等內部服務不得掛"
     fi
@@ -171,7 +178,7 @@ for c in "${caddy[@]}"; do
   [[ -z "$rps_text" ]] || mapfile -t rps <<<"$rps_text"
   ((${#rps[@]})) || err "$n" "沒有 reverse_proxy"
   for r in "${rps[@]}"; do
-    read -r rp rs hu xr <<<"$r"
+    read -r rp rs hu xr ck <<<"$r"
     case "$rs" in ws) seg="WebSocket 那段" ;; rest) seg="其餘請求那段" ;; *) seg="reverse_proxy（$rs）" ;; esac
     if [[ "$xr" == - ]]; then
       err "$n" "$rp 底下 $seg沒帶 header_up X-Real-IP {client_ip}：用戶端自己帶的值會原樣轉給伺服器，伺服器又信任 edge-caddy（驗收 E4）"
@@ -183,6 +190,13 @@ for c in "${caddy[@]}"; do
     elif [[ "$rs" == rest && "$hu" != /readyz ]]; then
       err "$n" "$rp 底下 其餘請求那段的健康檢查要看 /readyz（目前 $hu）：新配對與登入只進就緒的位子（驗收 E5）"
     fi
+  done
+
+  # 位子的 cookie 每款一個名字：同網域的各款用同一個，會把對方的位子蓋掉，換版時就回不到進行中的局
+  for g in "${games[@]}"; do
+    while read -r rp rs hu xr ck; do
+      [[ "$rp" != "/$g/*" || "$ck" == "${g//-/_}_slot" ]] || err "$n" "/$g/ 底下位子的 cookie 要叫 ${g//-/_}_slot（目前 $ck）：每款一個名字，才不會互相蓋掉"
+    done <<<"$rps_text"
   done
 
   # 管理路徑在根目錄與每款的前綴底下都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
