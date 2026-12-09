@@ -293,15 +293,25 @@ func rejectionIsFinal(e *env) {
 	e.invariants("player/a", "player/b", house, issuance)
 }
 
+// limits 逐一碰上下界。每一案的對方帳戶都在界內，被拒只能是因為被測的那一邊：
+// 對方若已在界上，只檢查另一個界的轉接器也會回 ErrLimit，那一案就什麼都沒測到（#89 數學審查必須修 1）。
 func limits(e *env) {
+	upper, other := ledger.System("upper"), ledger.System("other")
 	e.ok("發到上限", e.post(move("grant/a", issuance, "player/a", ledger.MaxAmount)))
-	e.want("玩家餘額超過上限", e.post(move("grant/a2", issuance, "player/a", 1)), ledger.ErrLimit)
+	// 玩家的上界：從莊家（餘額 0，出帳後 -1）轉 1，只有 player/a 會越界。
+	e.want("玩家餘額超過上限", e.post(move("win/a", house, "player/a", 1)), ledger.ErrLimit)
+	// 系統帳戶的下界：issuance 已在 -MaxAmount，再發 1；player/b 收到 1 在界內。
 	e.want("系統帳戶低於下限", e.post(move("grant/b", issuance, "player/b", 1)), ledger.ErrLimit)
 	e.want("同樣內容重送是同一個結果", e.post(move("grant/b", issuance, "player/b", 1)), ledger.ErrLimit)
-	if got := e.balance("player/b"); got != 0 {
-		e.Fatalf("被拒的交易讓 player/b 變成 %d", got)
+	// 系統帳戶的上界：把 upper 推到 MaxAmount（other 同時到 -MaxAmount，在界上不越界），再從界內的莊家轉 1。
+	e.ok("系統帳戶推到上限", e.post(move("sys/up", other, upper, ledger.MaxAmount)))
+	e.want("系統帳戶超過上限", e.post(move("sys/up2", house, upper, 1)), ledger.ErrLimit)
+	for a, want := range map[ledger.Account]int64{"player/a": ledger.MaxAmount, "player/b": 0, house: 0, upper: ledger.MaxAmount} {
+		if got := e.balance(a); got != want {
+			e.Fatalf("被拒的交易讓 %s 變成 %d，要 %d", a, got, want)
+		}
 	}
-	e.invariants("player/a", "player/b", issuance)
+	e.invariants("player/a", "player/b", house, issuance, upper, other)
 }
 
 func appendOnly(e *env) {
