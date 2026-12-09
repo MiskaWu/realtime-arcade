@@ -178,7 +178,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 ### 和平台的約定
 
 依據是 aws-infra `main` 的 `infra/host/platform/tenant-deploy`（平台的部署腳本）與 `docs/host-platform.md`（「專案的約定」「範本單元」「Cloudflare 代理」）。
-#60 時這些只照交接 02 寫成我方假設，測試也只驗我方假設，版面整個對不上平台（`docs/lessons.md` L-301）；現在每一條都對過平台的程式與文件，能用機器擋的寫進檢查與測試。
+#60 時這些只照交接 02 寫成我方假設，測試也只驗我方假設，版面整個對不上平台（`docs/lessons/L-301.md`）；現在每一條都對過平台的程式與文件，能用機器擋的寫進檢查與測試。
 
 | 約定 | 平台的依據 | 我們這邊怎麼守 |
 |---|---|---|

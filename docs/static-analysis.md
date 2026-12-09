@@ -1,7 +1,7 @@
 # 靜態檢查
 
 L0 的完整內容。指令與 CI 對應見 [verification.md](verification.md) §L0；版本見 [references.md](references.md)。
-原則：**能用機器檢查的規則，就不要寫在文件裡要人記**。每次新增規則都說明它防的是哪一類錯誤；來自真實 bug 的規則在 [lessons.md](lessons.md) 有對應條目。
+原則：**能用機器檢查的規則，就不要寫在文件裡要人記**。每次新增規則都說明它防的是哪一類錯誤；來自真實 bug 的規則在 [lessons/](lessons/) 有對應條目（一條一檔，入口見 [lessons.md](lessons.md)）。
 
 ## 1. 執行點
 
