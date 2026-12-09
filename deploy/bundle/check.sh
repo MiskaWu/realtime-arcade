@@ -14,7 +14,8 @@
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 不用 NetworkAlias= 和 Network=…:alias= 並用（podman 會丟掉後者）；管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1
-#   - 契約：單元只收範本（build.sh 從 templates/、services/、peer/ 產生）會產生的寫法，其他一律擋（D-2026-12-10-B-01）：
+#   - 契約：單元的每一行只收範本（build.sh 從 templates/、services/、peer/ 產生）會產生的寫法，其他一律擋（D-2026-12-10-B-01）；
+#     還沒綁的是「哪個單元能寫哪些鍵與值」，終局是逐行對照範本，另開追蹤：
 #     每一行是範本的樣子（段名整行是 [段]、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的「鍵=值」）；
 #     單元檔名只收範本產生的那幾種（unit_stem），drop-in 只給範本單元、每個資料夾恰好一個 <專案>-<平台服務>.conf；
 #     每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，
@@ -30,7 +31,7 @@
 #     私有網路是固定網段 Subnet=（10.250.0.0/16 裡，等於 deploy/services.json 的 peer_subnets），這個環境要在服務的 envs 裡（不靠 build.sh，照宣告自己擋）；
 #     加入的單元都拿 MR_<服務>_PEER_NET=<網段>；網路上除了服務自己還要有它呼叫的遊戲；
 #     呼叫方的網址（MR_<服務>_<遊戲>_URL）整串是 http://<私有網路上兩個位子共用的名稱>:<埠>；
-#     私有網路上的別名不出現在任何別的網路上（查名稱會把每條網路的結果合在一起；比對時不分大小寫、不計尾端的點、%i 展開成 a、b）
+#     私有網路上的別名不出現在任何別的網路上（%i 展開成 a、b 再比）
 #   - 沒有私有網路的部署包（正式環境、呼叫的遊戲沒放）：任何單元都不帶平台服務的權杖、網址、網段與內部端點（服務清單照 deploy/services.json）
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
@@ -235,7 +236,9 @@ for f in "$dir"/quadlet/*; do
 done
 # 每一行的原文要是範本的樣子：空行、行首的 # 或 ; 註解、一行一個段名（整行等於 [Unit] 這類，不帶空白）、
 # 或「鍵=值」（行首不加空白、鍵只有英文字母、整行不含控制字元）；同一個段在一個檔裡只出現一次。只收範本的樣子，這支檢查和 quadlet、systemd 就讀出同一個東西
+# 控制字元另外照位元組數（tab 與換行以外，NUL 也算）：不同平台的 awk 對 NUL 的處理不一樣
 while IFS= read -r x; do
+  (($(LC_ALL=C tr -d '\000-\010\013-\037\177' <"$x" | wc -c) == $(wc -c <"$x"))) || err "${x#"$dir/"}" "含控制字元（tab 與換行以外，NUL 也算）：範本不用"
   while IFS=$'\t' read -r ln why; do err "${x#"$dir/"}" "第 $ln 行$why"; done < <(LC_ALL=C awk '
     /^$/ || /^[#;]/ { next }
     /^\[(Unit|Container|Service|Install|Network|Volume)\]$/ { if (seen[$0]++) print FNR "\t" $0 " 重複了：一個段在一個檔裡只寫一次"; next }
@@ -290,12 +293,12 @@ for f in "$dir"/quadlet/*; do
     done < <(lines "$x")
   done
 done
-# 網路與卷的名稱等於檔名：寫成別的名稱就是借用別人（別的專案、別的環境）的網路或資料
+# 網路與卷的名稱等於檔名（範本就是這樣）
 for f in "$dir"/quadlet/*.network "$dir"/quadlet/*.volume; do
   n=${f##*/}
   case "$n" in *.network) sec=Network k=NetworkName what=網路 ;; *) sec=Volume k=VolumeName what=資料卷 ;; esac
   nm=$(vals "$f" "$sec" "$k" | tail -n 1)
-  [[ "$nm" == "${n%.*}" ]] || err "$n" "$k=${nm:-沒設}：要等於檔名 ${n%.*}（寫成別的名稱就是借用別的專案或環境的$what）"
+  [[ "$nm" == "${n%.*}" ]] || err "$n" "$k=${nm:-沒設}：要等於檔名 ${n%.*}（範本產生的${what}名稱就是檔名）"
 done
 
 aliases=() # 對外範本單元在 edge.network 上的別名，%i 換成 a、b
@@ -304,10 +307,9 @@ declare -A unit_nets=() unit_secrets=() # 每個單元（含 drop-in）加入的
 net_aliases='' # 每個單元在每條網路上的別名：一行「<單元> <網路> <別名>」（NetworkAlias= 的網路寫成 *），別名唯一性的檢查用
 bundle_nets=" edge.network " # 單元可以加入的網路：平台的 edge 與這個部署包裡的 .network
 for f in "$dir"/quadlet/*.network; do [[ -f "$f" ]] && bundle_nets+="${f##*/} "; done
-# 行尾反斜線：systemd 會把下一行接上來，逐行的檢查就看不到接上來的那段
-while IFS= read -r f; do err "${f#"$dir/"}" "不用行尾反斜線接續：下一行會被接上來，檢查看不到"; done < <(grep -rlE '\\[[:space:]]*$' "$dir/quadlet")
-# CRLF：quadlet 會去掉行尾的 \r，這裡逐字比對時值多一個 \r，比對就看錯
-while IFS= read -r f; do err "${f#"$dir/"}" "不用 CRLF 換行（Windows 的換行）：quadlet 會去掉 \\r，這裡逐字比對就看錯"; done < <(grep -rl $'\r' "$dir/quadlet")
+# 行尾反斜線接續與 CRLF 換行：範本都不用
+while IFS= read -r f; do err "${f#"$dir/"}" "不用行尾反斜線接續（範本不用）"; done < <(grep -rlE '\\[[:space:]]*$' "$dir/quadlet")
+while IFS= read -r f; do err "${f#"$dir/"}" "不用 CRLF 換行（Windows 的換行；範本用 LF）"; done < <(grep -rl $'\r' "$dir/quadlet")
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   [[ -n "$(vals "$f" Service MemoryMax)" ]] || err "$n" "[Service] 要設 MemoryMax（每個容器有記憶體上限，驗收 E2）"
@@ -363,7 +365,7 @@ for f in "$dir"/quadlet/*.container; do
     fi
   fi
   # 寫法照上面的值格式；這裡核對指到的東西在這個部署包裡：
-  # Network= 只能是 edge 或這個部署包裡的網路（別的 .network 是別人的網路）；[Unit] 的相依只拉這個部署包裡的單元；Volume= 只掛這個部署包裡的具名卷
+  # Network= 只能是 edge 或這個部署包裡的網路；[Unit] 的相依只拉這個部署包裡的單元；Volume= 只掛這個部署包裡的具名卷
   while IFS= read -r v; do
     [[ " $bundle_nets " == *" ${v%%:*} "* ]] ||
       err "$n" "Network=$v：只能加入 edge.network 或這個部署包裡的網路（不用 host、container:、ns: 這類共用別人網路空間的寫法）"
@@ -374,7 +376,7 @@ for f in "$dir"/quadlet/*.container; do
     done < <(vals "$f" Unit "$k")
   done
   while IFS= read -r v; do
-    [[ -f "$dir/quadlet/${v%%:*}" ]] || err "$n" "Volume=$v：只掛這個部署包裡的具名卷（$project-<名稱>.volume:<容器內路徑>），不掛主機路徑或別人的卷"
+    [[ -f "$dir/quadlet/${v%%:*}" ]] || err "$n" "Volume=$v：只掛這個部署包裡的具名卷（$project-<名稱>.volume:<容器內路徑>），不掛主機路徑"
   done < <(vals "$f" Container Volume)
   if [[ -n "$(vals "$f" Container NetworkAlias)" ]] && awk '$2 != "-" { f = 1 } END { exit !f }' <<<"$nl"; then
     err "$n" "NetworkAlias= 和 Network=…:alias= 不能並用：有 NetworkAlias= 時 podman 會丟掉逐網路的別名，私有網路上的名稱就查不到（本機 podman 6.2 實測，deploy/README.md「平台服務」）"
@@ -431,7 +433,7 @@ for f in "$dir"/quadlet/*.container; do
     for a in "${al[@]}"; do aliases+=("${a//%i/a}" "${a//%i/b}"); done
     tp=$(vals "$f" Container Environment | sed -n "s/^MR_TRUSTED_PROXIES=//p" | tail -n 1)
     [[ "$tp" == "$EDGE_CADDY_IP" ]] ||
-      err "$n" "MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址 $EDGE_CADDY_IP（只收位址：名稱可被同網路的別的專案冒用，驗收 E4），目前是：${tp:-沒設}"
+      err "$n" "MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址 $EDGE_CADDY_IP（只收位址，驗收 E4），目前是：${tp:-沒設}"
 
     shutdown=120
     ms=$(vals "$f" Container Environment | sed -n 's/^MR_SHUTDOWN_TIMEOUT_MS=//p' | tail -n 1)
@@ -451,7 +453,7 @@ for f in "$dir"/quadlet/*.network; do
 done
 
 # 平台服務的私有網路（<專案>-<服務>-net.network）：加入的單元恰好是拿那把權杖的單元（呼叫方與被呼叫的遊戲）。
-# 權杖給了網路外的單元等於多一個拿得到 GM 寫入權限的服務；網路上多一個沒權杖的單元，就多一個摸得到內部端點的服務。
+# 範本只讓呼叫方與被呼叫的遊戲加入、拿權杖；兩邊不一致就是部署包寫錯了。
 for f in "$dir"/quadlet/*.network; do
   nn=${f##*/}
   [[ "$nn" != "$project.network" ]] || continue
@@ -496,7 +498,7 @@ for f in "$dir"/quadlet/*.network; do
     fi
     while IFS='=' read -r k v; do
       [[ "$k" =~ ^MR_${pcu}_[A-Z0-9_]+_URL$ ]] || continue
-      # 整串比對：拆主機名的寫法會被使用者資訊（http://<名稱>:<埠>@<別的主機>/）騙過
+      # 整串比對範本產生的樣子（http://<名稱>:<埠>，不帶路徑與使用者資訊）
       [[ "$v" =~ ^http://([a-z0-9-]+):[0-9]{1,5}$ && "$shared" == *" ${BASH_REMATCH[1]} "* ]] ||
         err "$u" "$k=$v：網址整串要是 http://<私有網路 $nn 上兩個位子共用的名稱>:<埠>（<專案>-<遊戲>-$pc），不帶路徑與使用者資訊，不用 edge 或別的網路上的名稱"
     done < <(vals "$dir/quadlet/$u" Container Environment)
@@ -507,7 +509,7 @@ for f in "$dir"/quadlet/*.network; do
     fi
   done
   # 網路上只放呼叫方與它呼叫的遊戲（deploy/services.json 的 calls），而且至少有一款被呼叫的：
-  # 它呼叫的遊戲都沒放時 build.sh 不產生這條網路，只剩呼叫方就是多給了權杖與網址；多一款沒被呼叫的就多一個摸得到內部端點的服務
+  # 它呼叫的遊戲都沒放時 build.sh 不產生這條網路（範本就是這樣）
   calls=$(svc calls "$pc" 2>&1) || { err "$nn" "$calls"; calls=''; }
   callee_in=0
   for u in "${!unit_nets[@]}"; do
@@ -554,8 +556,7 @@ for pc in $pids; do
   done
 done
 
-# 私有網路上的別名只在那條網路上：查名稱時 podman 會把容器所在每條網路的結果合在一起，別的網路上同名的就會混進來。
-# %i 展開成 a、b 再比（位子的名稱也會和 edge 上的撞）；大寫、尾端的點這類寫法上面的字元白名單已經擋掉
+# 私有網路上的別名只在那條網路上（範本就是這樣）：%i 展開成 a、b 再比；名稱的字元上面的值格式已經限定
 forms() { # forms <別名>：查名稱時它代表的名稱，以空白分隔
   if [[ "$1" == *%i* ]]; then echo "${1//%i/a} ${1//%i/b}"; else echo "$1"; fi
 }
@@ -569,7 +570,7 @@ while read -r u net x a; do
   [[ "$net" =~ ^"$project"-[a-z0-9-]+-net\.network$ ]] || continue
   while read -r u2 net2 x2 a2; do
     [[ "$net2" != "$net" && "$x2" == "$x" ]] &&
-      err "$u2" "別名 $a2 只能在私有網路 $net 上（和那裡的 $a 查名稱時是同一個）：查名稱時兩邊的位址會混在一起"
+      err "$u2" "別名 $a2 只能在私有網路 $net 上（和那裡的 $a 是同一個名稱；範本就是這樣）"
   done <<<"$norm_aliases"
 done <<<"$norm_aliases"
 
