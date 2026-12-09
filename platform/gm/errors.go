@@ -13,14 +13,15 @@ var (
 
 // 指令被拒：寫進稽核紀錄、用掉了指令編號；同一個編號再送回同一個錯。對映的代碼見 codes。
 var (
-	ErrForbidden      = errors.New("這個帳號的角色不能做這個動作")
-	ErrWritesDisabled = errors.New("這個環境關閉了寫入")
-	ErrSelfApproval   = errors.New("不能決定自己提出的申請")
-	ErrInsufficient   = errors.New("玩家的積分不夠扣")
-	ErrNoRequest      = errors.New("沒有這筆申請")
-	ErrNotPending     = errors.New("這筆申請已經決定過了")
-	ErrExpired        = errors.New("這筆申請已經過了有效期限")
-	ErrBalanceLimit   = errors.New("調整之後的餘額會超過帳本的上限")
+	ErrForbidden       = errors.New("這個帳號的角色不能做這個動作")
+	ErrWritesDisabled  = errors.New("這個環境關閉了寫入")
+	ErrSelfApproval    = errors.New("不能決定自己提出的申請")
+	ErrInsufficient    = errors.New("玩家的積分不夠扣")
+	ErrNoRequest       = errors.New("沒有這筆申請")
+	ErrNotPending      = errors.New("這筆申請已經決定過了")
+	ErrExpired         = errors.New("這筆申請已經過了有效期限")
+	ErrBalanceLimit    = errors.New("調整之後的餘額會超過帳本的上限")
+	ErrGameUnavailable = errors.New("這款遊戲已經不在設定裡")
 )
 
 // 儲存端的錯。
@@ -45,6 +46,7 @@ var codes = [...]struct {
 	{"not_pending", ErrNotPending},
 	{"expired", ErrExpired},
 	{"balance_limit", ErrBalanceLimit},
+	{"game_unavailable", ErrGameUnavailable},
 }
 
 // codeOf 是錯誤的代碼；不在對照表上的錯誤沒有代碼。

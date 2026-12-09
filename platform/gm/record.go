@@ -14,9 +14,10 @@ type Outcome string
 
 // 三種結果。
 const (
-	OutcomeDone    Outcome = "done"    // 生效了
-	OutcomePending Outcome = "pending" // 成為待核准的申請
-	OutcomeRefused Outcome = "refused" // 沒有生效，原因在 Code
+	OutcomeDone     Outcome = "done"     // 生效了
+	OutcomePending  Outcome = "pending"  // 成為待核准的申請
+	OutcomeRefused  Outcome = "refused"  // 沒有生效，原因在 Code
+	OutcomeApplying Outcome = "applying" // 決定要記帳、帳本的結果還沒寫進來：同一個指令編號的下一筆紀錄是結果
 )
 
 // Event 是一筆紀錄對它所屬的申請發生了什麼；申請的狀態只由這些事件推出來（request.go）。
@@ -24,11 +25,12 @@ type Event string
 
 // 申請的事件。
 const (
-	EventCreated  Event = "created"  // 提出
-	EventApproved Event = "approved" // 核准並套用
-	EventRejected Event = "rejected" // 駁回
-	EventFailed   Event = "failed"   // 核准了，套用時被拒（例如玩家餘額不足）
-	EventExpired  Event = "expired"  // 過了有效期限才有人來決定
+	EventCreated   Event = "created"   // 提出
+	EventApproving Event = "approving" // 核准了，正在記帳（核准的意圖紀錄）
+	EventApproved  Event = "approved"  // 核准並套用
+	EventRejected  Event = "rejected"  // 駁回
+	EventFailed    Event = "failed"    // 核准了，套用時被拒（例如玩家餘額不足）
+	EventExpired   Event = "expired"   // 過了有效期限才有人來決定
 )
 
 // Input 是指令的內容。同一個指令編號再送一次時，內容要和第一次完全相同才算重送。
@@ -40,7 +42,8 @@ type Input struct {
 	Request RequestID `json:"request,omitempty"`
 }
 
-// Record 是一筆稽核紀錄：一道指令一筆，不論生效、成為申請或被拒。前後以雜湊串起來（Chain）。
+// Record 是一筆稽核紀錄，前後以雜湊串起來（Chain）。不記帳的指令一道一筆（成為申請、被拒、駁回）；要記帳的指令兩筆：
+// 先寫意圖（Outcome 為 OutcomeApplying，帶交易鍵），記完帳再寫結果。兩筆之間中斷時，用同一個編號重送照意圖完成（Service.Do）。
 type Record struct {
 	Seq       uint64     `json:"seq"`
 	At        time.Time  `json:"at"`
@@ -53,7 +56,8 @@ type Record struct {
 	Code      Code       `json:"code,omitempty"`
 	Request   RequestID  `json:"request,omitempty"` // 提出或決定的申請
 	Event     Event      `json:"event,omitempty"`
-	EffectKey string     `json:"effect,omitempty"` // 副作用的鍵：帳本的交易鍵或遊戲控制的鍵
+	EffectKey string     `json:"effect,omitempty"`    // 副作用的鍵：帳本的交易鍵或遊戲控制的鍵
+	ExpiresAt time.Time  `json:"expires_at,omitzero"` // 提出申請的紀錄才有：申請的有效期限，提出時就定下
 	Prev      string     `json:"prev"`
 	Hash      string     `json:"hash"`
 }
@@ -112,6 +116,7 @@ func digest(r Record) string {
 	put(string(r.Request))
 	put(string(r.Event))
 	put(r.EffectKey)
+	put(strconv.FormatInt(r.ExpiresAt.UnixMicro(), 10))
 	put(r.Prev)
 	return hex.EncodeToString(h.Sum(nil))
 }

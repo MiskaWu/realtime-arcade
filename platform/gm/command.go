@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -19,17 +20,18 @@ type Command interface {
 	header() (CommandID, Action, Input)
 	// check 驗內容；不合規定回 ErrInvalid，不寫紀錄。
 	check(p Policy) error
-	// run 在權限與寫入開關都過了之後執行。
+	// run 在權限與寫入開關都過了之後做決定，不做副作用：要記帳的回 OutcomeApplying 與交易鍵（意圖），由 effects 照意圖記帳。
 	run(ctx context.Context, x *execution) verdict
 }
 
-// verdict 是一道指令執行完的樣子，寫進稽核紀錄。err 不是 nil 代表結果不明（例如帳本逾時）：不寫紀錄，呼叫端用同一個編號重送。
+// verdict 是一個決定或一個副作用的結果，寫進稽核紀錄。err 不是 nil 代表結果不明（例如帳本逾時）：不寫紀錄，呼叫端用同一個編號重送。
 type verdict struct {
 	outcome Outcome
 	code    Code
 	request RequestID
 	event   Event
 	effect  string
+	expires time.Time // 提出申請時：申請的有效期限
 	err     error
 }
 
@@ -73,13 +75,12 @@ func (c Adjust) run(ctx context.Context, x *execution) verdict {
 		return verdict{err: err}
 	}
 	if abs(c.Amount) > x.policy.AdjustThreshold-used {
-		return verdict{outcome: OutcomePending, request: RequestID(c.ID), event: EventCreated}
+		return verdict{outcome: OutcomePending, request: RequestID(c.ID), event: EventCreated, expires: x.now.Add(x.policy.RequestTTL)}
 	}
-	_, _, in := c.header()
-	return x.post(ctx, string(c.ID), in)
+	return verdict{outcome: OutcomeApplying, effect: effectKey(string(c.ID))}
 }
 
-// Approve 核准一筆別人提出的申請，並立刻套用。
+// Approve 核准一筆別人提出的申請，並立刻套用。先寫核准的意圖（申請變成套用中），再照意圖套用。
 type Approve struct {
 	ID      CommandID
 	Request RequestID
@@ -102,17 +103,16 @@ func (c Approve) run(ctx context.Context, x *execution) verdict {
 	if !ok {
 		return v
 	}
-	apply, ok := appliers[req.Action]
-	if !ok {
+	if _, ok := appliers[req.Action]; !ok {
 		return verdict{err: fmt.Errorf("申請 %q 的動作 %q 沒有套用的方法：%w", req.ID, req.Action, ErrCorrupt)}
 	}
-	if v = apply(ctx, x, req); v.err == nil {
-		v.request, v.event = req.ID, appliedEvents[v.outcome]
+	if _, ok := x.ledgers[req.Input.Game]; !ok {
+		return withRequest(refused(ErrGameUnavailable), req.ID, "")
 	}
-	return v
+	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(string(req.ID))}
 }
 
-// Reject 駁回一筆申請；備註必填。提出的人可以駁回自己的申請（等於撤回），不能核准。
+// Reject 駁回一筆申請；備註必填。和核准一樣，提出的人不能決定自己的申請（decidable）。
 type Reject struct {
 	ID      CommandID
 	Request RequestID
@@ -141,10 +141,35 @@ func (c Reject) run(ctx context.Context, x *execution) verdict {
 // appliedEvents 是套用之後申請收到的事件：套用成功是核准；套用被拒（例如玩家餘額不足）申請就結束，要重新提出。
 var appliedEvents = map[Outcome]Event{OutcomeDone: EventApproved, OutcomeRefused: EventFailed}
 
-// appliers 是「核准之後怎麼套用」的註冊表：提出申請的動作 → 套用的方法。
-var appliers = map[Action]func(ctx context.Context, x *execution, r Request) verdict{
-	ActionAdjust: func(ctx context.Context, x *execution, r Request) verdict {
-		return x.post(ctx, string(r.ID), r.Input)
+// appliers 是「核准之後怎麼套用」的註冊表：提出申請的動作 → 照核准的意圖套用的方法。
+var appliers = map[Action]func(ctx context.Context, x *execution, r Request, intent Record) verdict{
+	ActionAdjust: func(ctx context.Context, x *execution, r Request, intent Record) verdict {
+		return x.post(ctx, intent.EffectKey, r.Input, intent.At)
+	},
+}
+
+// effects 是「意圖紀錄怎麼完成」的註冊表：寫意圖的動作 → 照意圖做副作用，回要寫進結果的樣子。
+// 只讀意圖與不會變的紀錄（提出申請時的內容），不看現在的權限、寫入開關、額度與申請狀態。
+var effects = map[Action]func(ctx context.Context, x *execution, intent Record) verdict{
+	ActionAdjust: func(ctx context.Context, x *execution, intent Record) verdict {
+		return x.post(ctx, intent.EffectKey, intent.Input, intent.At)
+	},
+	ActionApprove: func(ctx context.Context, x *execution, intent Record) verdict {
+		all, _, err := x.requests(ctx)
+		if err != nil {
+			return verdict{err: err}
+		}
+		req, ok := all[intent.Request]
+		if !ok {
+			return verdict{err: fmt.Errorf("核准的意圖指向不存在的申請 %q：%w", intent.Request, ErrCorrupt)}
+		}
+		apply, ok := appliers[req.Action]
+		if !ok {
+			return verdict{err: fmt.Errorf("申請 %q 的動作 %q 沒有套用的方法：%w", req.ID, req.Action, ErrCorrupt)}
+		}
+		v := apply(ctx, x, *req, intent)
+		v.request, v.event = req.ID, appliedEvents[v.outcome]
+		return v
 	},
 }
 

@@ -140,3 +140,11 @@ func validName(s string) bool {
 	}
 	return !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
+
+// Applied 回報交易鍵有沒有生效（測試核對帳本與稽核紀錄用）。
+func (l *Ledger) Applied(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, ok := l.results[key]
+	return ok && r.err == nil
+}

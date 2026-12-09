@@ -3,6 +3,7 @@ package gm_test
 import (
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
@@ -25,57 +26,121 @@ func (s *splitmix) next() uint64 {
 
 func (s *splitmix) intn(n int) int { return int(s.next() % uint64(n)) }
 
-// 驗收 G3：隨機的一串調整、核准、駁回、重送、越權與過期之後，每一步都成立：
+// 驗收 G3：隨機的一串調整、核准、駁回、重送、越權、過期，以及「寫稽核紀錄失敗、晚幾步才重送」之後，每一步都成立：
 //   - 這款遊戲帳本裡全部帳戶合計為 0（複式記帳）；玩家帳戶不為負；
-//   - GM 調整帳戶恰好是稽核紀錄裡「生效」的調整金額合計的負數（帳本與紀錄對得上，沒有漏記也沒有記兩次）；
+//   - GM 調整帳戶恰好是稽核紀錄說生效的合計的負數：生效的結果，加上還沒有結果、帳本已經記了的意圖（中斷在記帳與寫結果之間）；
 //   - 稽核紀錄只增不改：前一步的紀錄原封不動是這一步的前綴，雜湊串得起來；
-//   - 拆單繞不過門檻：每一筆直接生效的調整，連同同一個帳號在 window 內對同一位玩家、同一款遊戲的其他直接生效調整，絕對值合計不超過門檻。
+//   - 拆單繞不過門檻：每一筆決定直接生效的調整，連同同一個帳號在 window 內對同一位玩家、同一款遊戲的其他直接生效決定，絕對值合計不超過門檻。
 //
-// 固定的種子之外另跑一個隨機種子，失敗時印出種子。
+// 最後把中斷的指令全部重送，不能留下沒有結果的意圖。固定的種子之外另跑一個隨機種子，失敗時印出種子。
 func TestInvariantsUnderRandomCommands(t *testing.T) {
 	t.Parallel()
 	var b [8]byte
 	_, _ = rand.Read(b[:])
-	seeds := []uint64{1, 2, 3, 42, 20261209, binary.LittleEndian.Uint64(b[:])}
-	for _, seed := range seeds {
+	for _, seed := range fixedSeeds {
 		t.Run(strconv.FormatUint(seed, 10), func(t *testing.T) {
 			t.Parallel()
-			runRandom(t, seed, 400)
+			if s := runRandom(t, seed, 400); s.cumulative == 0 || s.crashes == 0 {
+				t.Fatalf("種子 %d：因為累計而成為申請 %d 次、中斷 %d 次；固定種子兩種都要有，不然那條不變量等於沒測到", seed, s.cumulative, s.crashes)
+			}
 		})
 	}
+	random := binary.LittleEndian.Uint64(b[:])
+	t.Run(strconv.FormatUint(random, 10), func(t *testing.T) {
+		t.Parallel()
+		runRandom(t, random, 400) // 隨機種子只查不變量：有沒有抽到累計或中斷看運氣，不拿來判失敗
+	})
 }
+
+// fixedSeeds 是固定的種子：每一個都抽得到「因為累計而成為申請」與「寫紀錄時中斷」。
+var fixedSeeds = []uint64{1, 2, 3, 42, 20261209}
 
 var (
 	players = []gm.PlayerID{"p1", "p2", "p3"}
 	actors  = []gm.Actor{viewer, support, operator, operator2, approver, approver2, promoted, dual}
 )
 
-func runRandom(t *testing.T, seed uint64, steps int) {
+// stats 是一次隨機執行抽到了什麼。
+type stats struct {
+	cumulative int // 單筆在門檻內、因為累計而成為申請的次數
+	crashes    int // 寫稽核紀錄失敗的次數
+}
+
+// splitter 是拆單的人：同一個帳號對同一位玩家連續送小額調整，想繞過門檻。
+type splitter struct {
+	who    gm.Actor
+	player gm.PlayerID
+}
+
+// sent 是一道送出去、寫紀錄時中斷的指令：之後用同一個帳號重送。
+type sent struct {
+	who gm.Actor
+	cmd gm.Command
+}
+
+func runRandom(t *testing.T, seed uint64, steps int) stats {
 	t.Helper()
 	rng := splitmix(seed)
-	e := newEnv(t)
+	flaky := &flakyAudit{}
+	e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { flaky.Audit = a; return flaky })
 	for _, p := range players {
 		e.grant(t, p, 3*threshold)
 	}
 	issued := make([]gm.Command, 0, steps) // 送過的指令，拿來重送
-	cumulative := 0                        // 單筆在門檻內、因為累計而成為申請的次數
+	var crashed []sent                     // 中斷、還沒重送的指令
+	var split *splitter                    // 上一筆小額調整的帳號與玩家
+	var s stats
 	var prev []gm.Record
 	for step := range steps {
+		where := func(what string) string { return fmt.Sprintf("種子 %d 第 %d 步（%s）", seed, step, what) }
+		if len(crashed) > 0 && rng.intn(3) == 0 { // 晚幾步才重送中斷的指令，中間已經插了別的指令
+			i := rng.intn(len(crashed))
+			c := crashed[i]
+			crashed = append(crashed[:i], crashed[i+1:]...)
+			if _, err := e.do(t, c.who, c.cmd); errors.Is(err, errDisk) {
+				t.Fatalf("%s：重送時沒有注入故障，卻回 %v", where("重送"), err)
+			}
+			prev = checkInvariants(t, e, prev, where(fmt.Sprintf("%s 重送 %+v", c.who.ID, c.cmd)))
+		}
 		who := actors[rng.intn(len(actors))]
 		cmd := randomCommand(&rng, step, issued)
+		small, isSmall := cmd.(gm.Adjust)
+		isSmall = isSmall && max(small.Amount, -small.Amount) < threshold/2
+		if isSmall && split != nil && rng.intn(2) == 0 { // 一半的小額調整接著上一筆拆單：同一個帳號、同一位玩家
+			who, small.Player = split.who, split.player
+			cmd = small
+		}
 		issued = append(issued, cmd)
 		if rng.intn(10) == 0 {
 			e.clock.advance(ttl / 3)
 		}
-		r, err := e.do(t, who, cmd) // 被拒是常態；不變量才是重點
-		if adj, ok := cmd.(gm.Adjust); ok && err == nil && !r.Replay && r.Outcome == gm.OutcomePending && max(adj.Amount, -adj.Amount) <= threshold {
-			cumulative++
+		if rng.intn(8) == 0 { // 第 1 次或第 2 次寫紀錄失敗：寫意圖時、或記完帳寫結果時
+			flaky.set(rng.intn(2), 1)
 		}
-		prev = checkInvariants(t, e, prev, fmt.Sprintf("種子 %d 第 %d 步（%s 送 %+v）", seed, step, who.ID, cmd))
+		r, err := e.do(t, who, cmd) // 被拒是常態；不變量才是重點
+		flaky.set(0, 0)
+		if errors.Is(err, errDisk) {
+			s.crashes++
+			crashed = append(crashed, sent{who, cmd})
+		}
+		if adj, ok := cmd.(gm.Adjust); ok && err == nil && !r.Replay && r.Outcome == gm.OutcomePending && max(adj.Amount, -adj.Amount) <= threshold {
+			s.cumulative++
+		}
+		if isSmall && err == nil && !r.Replay && r.Outcome == gm.OutcomeDone { // 直接生效的小額調整才有人接著拆單
+			split = &splitter{who, small.Player}
+		}
+		prev = checkInvariants(t, e, prev, where(fmt.Sprintf("%s 送 %+v", who.ID, cmd)))
 	}
-	if cumulative == 0 {
-		t.Fatalf("種子 %d：%d 步裡沒有一筆因為累計而成為申請，拆單的不變量等於沒測到", seed, steps)
+	for _, c := range crashed {
+		if _, err := e.do(t, c.who, c.cmd); errors.Is(err, errDisk) {
+			t.Fatalf("種子 %d 最後重送 %+v：%v", seed, c.cmd, err)
+		}
 	}
+	recs := checkInvariants(t, e, prev, fmt.Sprintf("種子 %d 全部重送之後", seed))
+	if d := dangling(recs); len(d) > 0 {
+		t.Fatalf("種子 %d：全部重送之後還有 %d 筆沒有結果的意圖：%+v", seed, len(d), d)
+	}
+	return s
 }
 
 func randomCommand(rng *splitmix, step int, issued []gm.Command) gm.Command {
@@ -133,7 +198,7 @@ func checkInvariants(t *testing.T, e *env, prev []gm.Record, where string) []gm.
 			t.Fatalf("%s：%s 在 %s 內對 %s 直接生效的調整合計 %d，超過門檻 %d", where, r.Actor, window, r.Input.Player, used, threshold)
 		}
 	}
-	if got, want := e.balance(t, gm.AdjustAccount), -appliedFromAudit(t, recs); got != want {
+	if got, want := e.balance(t, gm.AdjustAccount), -effective(t, e, recs); got != want {
 		t.Fatalf("%s：GM 調整帳戶 %d，稽核紀錄說應該是 %d", where, got, want)
 	}
 	reqs, err := e.svc.Requests(t.Context(), approver)
@@ -170,10 +235,18 @@ func appliedFromAudit(t *testing.T, recs []gm.Record) int64 {
 	return total
 }
 
-// directQuota 是 r 這一筆直接生效的調整，連同同一個帳號在它之前 window 內對同一位玩家、同一款遊戲的其他直接生效調整，絕對值的合計。
-// r 不是直接生效的調整時回 0。從稽核紀錄直接算，不呼叫被測的程式。
+// directQuota 是 r 這一筆決定直接生效的調整，連同同一個帳號在它之前 window 內對同一位玩家、同一款遊戲的其他直接生效決定，絕對值的合計。
+// 「決定直接生效」是調整的意圖紀錄、而且結果不是被拒（帳本拒絕的不算）；r 不是這種紀錄時回 0。從稽核紀錄直接算，不呼叫被測的程式。
 func directQuota(recs []gm.Record, r gm.Record) int64 {
-	direct := func(s gm.Record) bool { return s.Action == gm.ActionAdjust && s.Outcome == gm.OutcomeDone }
+	refused := map[gm.CommandID]bool{}
+	for _, s := range recs {
+		if s.Action == gm.ActionAdjust && s.Outcome == gm.OutcomeRefused {
+			refused[s.Command] = true
+		}
+	}
+	direct := func(s gm.Record) bool {
+		return s.Action == gm.ActionAdjust && s.Outcome == gm.OutcomeApplying && !refused[s.Command]
+	}
 	if !direct(r) {
 		return 0
 	}
@@ -185,4 +258,42 @@ func directQuota(recs []gm.Record, r gm.Record) int64 {
 		}
 	}
 	return used
+}
+
+// dangling 是還沒有結果的意圖紀錄：中斷在寫意圖之後、寫結果之前，等同一個編號重送。
+func dangling(recs []gm.Record) []gm.Record {
+	last := map[gm.CommandID]gm.Record{}
+	for _, r := range recs {
+		last[r.Command] = r
+	}
+	var out []gm.Record
+	for _, r := range recs {
+		if r.Outcome == gm.OutcomeApplying && last[r.Command].Seq == r.Seq {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// effective 是稽核紀錄說 GM 調整帳戶應該付出的合計：生效的結果（appliedFromAudit），加上還沒有結果、帳本已經記了的意圖。
+// 後者是中斷在記帳與寫結果之間的指令：帳已經記了，重送時補寫結果。
+func effective(t *testing.T, e *env, recs []gm.Record) int64 {
+	t.Helper()
+	total := appliedFromAudit(t, recs)
+	created := map[gm.RequestID]gm.Input{}
+	for _, r := range recs {
+		if r.Event == gm.EventCreated {
+			created[r.Request] = r.Input
+		}
+	}
+	for _, r := range dangling(recs) {
+		in := r.Input // 直接生效的調整：意圖帶著內容；核准：內容是提出申請時的
+		if r.Action == gm.ActionApprove {
+			in = created[r.Request]
+		}
+		if e.ledgers[in.Game].Applied(r.EffectKey) {
+			total += in.Amount
+		}
+	}
+	return total
 }

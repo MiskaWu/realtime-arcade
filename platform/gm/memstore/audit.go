@@ -13,19 +13,24 @@ import (
 type Audit struct {
 	mu       sync.Mutex
 	records  []gm.Record
-	commands map[gm.CommandID]bool
+	commands map[gm.CommandID]phase
 }
+
+// phase 是一個指令編號已經寫了哪幾筆。
+type phase struct{ intent, result bool }
 
 var _ gm.Audit = (*Audit)(nil)
 
 // NewAudit 建一份空的稽核紀錄。
-func NewAudit() *Audit { return &Audit{commands: map[gm.CommandID]bool{}} }
+func NewAudit() *Audit { return &Audit{commands: map[gm.CommandID]phase{}} }
 
 // Append 見 gm.Audit。
 func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.commands[r.Command] {
+	seen := a.commands[r.Command]
+	intent := r.Outcome == gm.OutcomeApplying
+	if seen.result || (intent && seen.intent) {
 		return gm.Record{}, fmt.Errorf("指令 %q：%w", r.Command, gm.ErrDuplicateCommand)
 	}
 	prev := ""
@@ -36,7 +41,12 @@ func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	r.Roles = slices.Clone(r.Roles)
 	r = gm.Chain(prev, r)
 	a.records = append(a.records, r)
-	a.commands[r.Command] = true
+	if intent {
+		seen.intent = true
+	} else {
+		seen.result = true
+	}
+	a.commands[r.Command] = seen
 	return clone(r), nil
 }
 

@@ -111,7 +111,7 @@ func TestAdjustInputIsValidated(t *testing.T) {
 	e.mustDo(t, support, gm.Adjust{ID: "c3", Game: game, Player: "p1", Amount: 10, Reason: strings.Repeat("字", gm.MaxText/3)})
 }
 
-// 扣到變負被拒，寫紀錄，帳不動。
+// 扣到變負被拒：寫意圖與被拒的結果，帳不動。
 func TestAdjustCannotOverdraw(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -123,12 +123,12 @@ func TestAdjustCannotOverdraw(t *testing.T) {
 	if got := e.balance(t, wallet("p1")); got != 500 {
 		t.Errorf("玩家 %d，要 500", got)
 	}
-	if rs := e.records(t); len(rs) != 1 || rs[0].Code != "insufficient" {
+	if rs := e.records(t); len(rs) != 2 || rs[0].Outcome != gm.OutcomeApplying || rs[1].Code != "insufficient" {
 		t.Errorf("稽核紀錄 %+v", rs)
 	}
 }
 
-// 加到超過帳本上限被拒，寫紀錄，帳不動；同一個編號重送回同一個拒絕。
+// 加到超過帳本上限被拒：寫意圖與被拒的結果，帳不動；同一個編號重送回同一個拒絕。
 func TestAdjustCannotExceedLedgerLimit(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -143,8 +143,8 @@ func TestAdjustCannotExceedLedgerLimit(t *testing.T) {
 	if got := e.balance(t, wallet("p1")); got != nearCap {
 		t.Errorf("玩家 %d，要 %d", got, nearCap)
 	}
-	if rs := e.records(t); len(rs) != 1 {
-		t.Errorf("稽核紀錄 %d 筆，要 1 筆", len(rs))
+	if rs := e.records(t); len(rs) != 2 {
+		t.Errorf("稽核紀錄 %d 筆，要意圖與結果 2 筆", len(rs))
 	}
 }
 

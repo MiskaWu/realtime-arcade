@@ -10,11 +10,12 @@ type RequestState string
 
 // 申請的狀態。
 const (
-	StatePending  RequestState = "pending"  // 等人核准
-	StateApproved RequestState = "approved" // 已核准並套用
-	StateRejected RequestState = "rejected" // 已駁回
-	StateFailed   RequestState = "failed"   // 核准了但套用時被拒，要重新提出
-	StateExpired  RequestState = "expired"  // 過了有效期限沒有人決定
+	StatePending   RequestState = "pending"   // 等人核准
+	StateApproving RequestState = "approving" // 核准了、正在記帳；記帳途中中斷時停在這裡，原本的核准人用同一個編號重送就會完成
+	StateApproved  RequestState = "approved"  // 已核准並套用
+	StateRejected  RequestState = "rejected"  // 已駁回
+	StateFailed    RequestState = "failed"    // 核准了但套用時被拒，要重新提出
+	StateExpired   RequestState = "expired"   // 過了有效期限沒有人決定
 )
 
 // transitions 是申請的狀態機：目前的狀態 × 事件 → 下一個狀態。表上沒有的組合代表稽核紀錄壞了。
@@ -22,10 +23,13 @@ const (
 var transitions = map[RequestState]map[Event]RequestState{
 	"": {EventCreated: StatePending},
 	StatePending: {
+		EventApproving: StateApproving,
+		EventRejected:  StateRejected,
+		EventExpired:   StateExpired,
+	},
+	StateApproving: {
 		EventApproved: StateApproved,
-		EventRejected: StateRejected,
 		EventFailed:   StateFailed,
-		EventExpired:  StateExpired,
 	},
 }
 
@@ -44,7 +48,8 @@ type Request struct {
 }
 
 // foldRequests 依序套用稽核紀錄裡的事件，推出每一筆申請的樣子；沒有事件的紀錄略過。
-func foldRequests(rs []Record, ttl time.Duration) (map[RequestID]*Request, []RequestID, error) {
+// 有效期限讀提出時寫進紀錄的那個值，之後改設定不會讓舊申請的期限變長或變短。
+func foldRequests(rs []Record) (map[RequestID]*Request, []RequestID, error) {
 	out := map[RequestID]*Request{}
 	var order []RequestID
 	for _, r := range rs {
@@ -60,7 +65,10 @@ func foldRequests(rs []Record, ttl time.Duration) (map[RequestID]*Request, []Req
 			return nil, nil, fmt.Errorf("申請 %q 在 %q 時收到 %q（第 %d 筆）：%w", r.Request, req.State, r.Event, r.Seq, ErrCorrupt)
 		}
 		if r.Event == EventCreated {
-			*req = Request{ID: r.Request, Action: r.Action, Input: r.Input, Requester: r.Actor, CreatedAt: r.At, ExpiresAt: r.At.Add(ttl)}
+			if !r.ExpiresAt.After(r.At) {
+				return nil, nil, fmt.Errorf("申請 %q 的有效期限 %s 不在提出時間之後（第 %d 筆）：%w", r.Request, r.ExpiresAt, r.Seq, ErrCorrupt)
+			}
+			*req = Request{ID: r.Request, Action: r.Action, Input: r.Input, Requester: r.Actor, CreatedAt: r.At, ExpiresAt: r.ExpiresAt}
 			out[r.Request] = req
 			order = append(order, r.Request)
 		} else {

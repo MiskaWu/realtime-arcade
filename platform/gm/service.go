@@ -82,12 +82,17 @@ func New(p Policy, d Deps) (*Service, error) {
 	return &Service{policy: p, ledgers: ledgers, audit: d.Audit, clock: d.Clock}, nil
 }
 
-// Do 執行一道寫入指令，一道指令只寫一筆稽核紀錄：
+// Do 執行一道寫入指令。決定先落地，副作用照決定做：
 //
-//  1. 內容不合規定回 ErrInvalid，不寫紀錄、不用掉編號。
-//  2. 這個編號已經有紀錄：同一個帳號送同樣的內容，回第一次的結果（Replay 為 true），不再做任何事；否則回 ErrKeyConflict。
+//  1. 這個編號已經有紀錄：帳號、動作或內容和第一次不同回 ErrKeyConflict。已經有結果就回第一次的結果（Replay 為 true），
+//     不再做任何事；只有意圖（記帳或寫結果時中斷）就照意圖記帳、補寫結果，不再看現在的設定（內容的規定、權限、寫入開關、
+//     額度）與申請狀態。內容和第一次相同，就是第一次驗過的內容。
+//  2. 新的指令內容不合規定回 ErrInvalid，不寫紀錄、不用掉編號。
 //  3. 權限表不允許回 ErrForbidden；環境關閉寫入回 ErrWritesDisabled。這兩種也寫紀錄。
-//  4. 執行指令，寫紀錄。帳本與遊戲的副作用都以指令或申請的編號為鍵，寫紀錄前中斷的話，用同一個編號重送不會生效第二次。
+//  4. 執行指令。不記帳的（成為申請、被拒、駁回）寫一筆結果；要記帳的先寫意圖，再照 1 的方式記帳、寫結果。
+//     帳本以交易鍵冪等，所以重送記帳不會生效第二次；交給帳本的內容（含時間）每次都從意圖算，和第一次一模一樣。
+//
+// 帳號與指令編號的格式、帳號的角色組合（CheckRoles）每次都驗：角色設定衝突的帳號什麼都不能做，連完成自己的意圖也不行。
 func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	id, action, in := c.header()
 	if !ValidID(string(a.ID)) || !ValidID(string(id)) {
@@ -96,35 +101,63 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	if err := CheckRoles(a.Roles); err != nil {
 		return Result{}, fmt.Errorf("帳號 %q：%w：%w", a.ID, ErrInvalid, err)
 	}
-	if err := c.check(s.policy); err != nil {
-		return Result{}, fmt.Errorf("指令 %q：%w", id, err)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	prior, err := s.audit.List(ctx, Filter{Command: id})
 	if err != nil {
 		return Result{}, fmt.Errorf("查指令 %q 的紀錄：%w", id, err)
 	}
+	x := &execution{Service: s, actor: a, now: s.clock.Now().UTC().Truncate(time.Microsecond)}
 	if len(prior) > 0 {
-		p := prior[0]
-		if p.Actor != a.ID || p.Action != action || p.Input != in {
+		if p := prior[0]; p.Actor != a.ID || p.Action != action || p.Input != in {
 			return Result{}, fmt.Errorf("指令 %q：%w", id, ErrKeyConflict)
 		}
-		return resultOf(p, true)
+		if last := prior[len(prior)-1]; last.Outcome != OutcomeApplying {
+			return resultOf(last, true)
+		}
+		return x.finish(ctx, prior[0])
 	}
-	x := &execution{Service: s, actor: a, now: s.clock.Now().UTC().Truncate(time.Microsecond)}
+	if err = c.check(s.policy); err != nil {
+		return Result{}, fmt.Errorf("指令 %q：%w", id, err)
+	}
 	v := x.decide(ctx, action, c)
 	if v.err != nil {
 		return Result{}, fmt.Errorf("指令 %q：%w", id, v.err)
 	}
-	rec, err := s.audit.Append(ctx, Record{
-		At: x.now, Actor: a.ID, Roles: slices.Clone(a.Roles), Command: id, Action: action, Input: in,
-		Outcome: v.outcome, Code: v.code, Request: v.request, Event: v.event, EffectKey: v.effect,
-	})
+	rec, err := s.audit.Append(ctx, x.record(id, action, in, v))
 	if err != nil {
 		return Result{}, fmt.Errorf("寫指令 %q 的稽核紀錄：%w", id, err)
 	}
+	if rec.Outcome != OutcomeApplying {
+		return resultOf(rec, false)
+	}
+	return x.finish(ctx, rec)
+}
+
+// finish 照意圖紀錄做副作用（記帳），再寫結果。只讀意圖與不會變的紀錄，不看現在的權限、寫入開關、額度與申請狀態：
+// 那些在寫意圖時已經決定了。副作用的結果不明時（例如帳本逾時）不寫結果，意圖留著，用同一個編號重送再試。
+func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
+	effect, ok := effects[intent.Action]
+	if !ok {
+		return Result{}, fmt.Errorf("指令 %q 的動作 %q 沒有意圖的完成方法：%w", intent.Command, intent.Action, ErrCorrupt)
+	}
+	v := effect(ctx, x, intent)
+	if v.err != nil {
+		return Result{}, fmt.Errorf("指令 %q：%w", intent.Command, v.err)
+	}
+	rec, err := x.audit.Append(ctx, x.record(intent.Command, intent.Action, intent.Input, v))
+	if err != nil {
+		return Result{}, fmt.Errorf("寫指令 %q 的結果：%w", intent.Command, err)
+	}
 	return resultOf(rec, false)
+}
+
+// record 是這一次執行要寫的稽核紀錄。
+func (x *execution) record(id CommandID, action Action, in Input, v verdict) Record {
+	return Record{
+		At: x.now, Actor: x.actor.ID, Roles: slices.Clone(x.actor.Roles), Command: id, Action: action, Input: in,
+		Outcome: v.outcome, Code: v.code, Request: v.request, Event: v.event, EffectKey: v.effect, ExpiresAt: v.expires,
+	}
 }
 
 // resultOf 把稽核紀錄轉回結果；被拒的紀錄另外回代碼對映的錯誤。
@@ -160,7 +193,7 @@ func (s *Service) requests(ctx context.Context) (map[RequestID]*Request, []Reque
 	if err != nil {
 		return nil, nil, fmt.Errorf("讀稽核紀錄：%w", err)
 	}
-	return foldRequests(rs, s.policy.RequestTTL)
+	return foldRequests(rs)
 }
 
 // authorize 檢查讀取動作的權限。
@@ -195,18 +228,25 @@ func (x *execution) decide(ctx context.Context, action Action, c Command) verdic
 	return c.run(ctx, x)
 }
 
-// post 把一筆調整記進帳本，交易鍵是 gm/<ref>：直接生效的調整用指令編號，核准的申請用申請編號（就是提出它的指令編號）。
-func (x *execution) post(ctx context.Context, ref string, in Input) verdict {
-	key := "gm/" + ref
+// effectKey 是調整記進帳本的交易鍵 gm/<ref>：直接生效的調整用指令編號，核准的申請用申請編號（就是提出它的指令編號）。
+func effectKey(ref string) string { return "gm/" + ref }
+
+// post 照意圖把一筆調整記進帳本。時間用意圖的時間，重送時交給帳本的內容和第一次一模一樣。
+// 遊戲在寫意圖之後才從設定拿掉時，帳可能已經記了、也可能還沒，所以回結果不明（不寫結果），遊戲放回設定後重送完成。
+func (x *execution) post(ctx context.Context, key string, in Input, at time.Time) verdict {
+	ledger, ok := x.ledgers[in.Game]
+	if !ok {
+		return verdict{err: fmt.Errorf("記帳 %s 到 %q：%w", key, in.Game, ErrGameUnavailable)}
+	}
 	wallet, err := PlayerAccount(in.Player)
 	if err != nil {
 		return verdict{err: err}
 	}
-	err = x.ledgers[in.Game].Post(ctx, Tx{
+	err = ledger.Post(ctx, Tx{
 		Key:     key,
 		Entries: []Entry{{Account: wallet, Amount: in.Amount}, {Account: AdjustAccount, Amount: -in.Amount}},
 		Note:    in.Reason,
-		At:      x.now,
+		At:      at,
 	})
 	switch {
 	case err == nil:
@@ -246,18 +286,27 @@ func withRequest(v verdict, id RequestID, e Event) verdict {
 	return v
 }
 
-// usedQuota 是這個帳號在 AdjustWindow 內，對這位玩家、這款遊戲直接生效的調整（取絕對值）合計，由稽核紀錄算。
-// 被拒的、成為申請的不算（沒有生效）；核准生效的也不算（那是核准紀錄，另一個人看過）。正負不互抵：加了又扣也是兩次額度。
+// usedQuota 是這個帳號在 AdjustWindow 內，對這位玩家、這款遊戲決定直接生效的調整（取絕對值）合計，由稽核紀錄算。
+// 算的是意圖紀錄（決定記帳的那一刻）：記帳途中中斷、還沒有結果的也算進去，帳本拒絕的（餘額不夠、超過上限）扣回來。
+// 被拒的、成為申請的沒有意圖，不算；核准生效的也不算（那是核准紀錄，另一個人看過）。正負不互抵：加了又扣也是兩次額度。
 func (x *execution) usedQuota(ctx context.Context, g GameID, p PlayerID) (int64, error) {
 	rs, err := x.audit.List(ctx, Filter{Player: p})
 	if err != nil {
 		return 0, fmt.Errorf("查 %s 的調整紀錄：%w", p, err)
 	}
 	since := x.now.Add(-x.policy.AdjustWindow)
+	counted := map[CommandID]int64{}
 	var used int64
 	for _, r := range rs {
-		if r.Actor == x.actor.ID && r.Action == ActionAdjust && r.Outcome == OutcomeDone && r.Input.Game == g && r.At.After(since) {
-			used += abs(r.Input.Amount)
+		if r.Actor != x.actor.ID || r.Action != ActionAdjust || r.Input.Game != g {
+			continue
+		}
+		switch {
+		case r.Outcome == OutcomeApplying && r.At.After(since):
+			counted[r.Command] = abs(r.Input.Amount)
+			used += counted[r.Command]
+		case r.Outcome == OutcomeRefused:
+			used -= counted[r.Command]
 		}
 	}
 	return used, nil

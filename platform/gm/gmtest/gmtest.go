@@ -145,7 +145,7 @@ func record(cmd string, p gm.PlayerID) gm.Record {
 	}
 }
 
-// RunAudit 跑稽核紀錄的契約：只能附加、序號連續、雜湊串得起來、同一個指令編號只有一筆、拿出來的是副本、舊紀錄不會變。
+// RunAudit 跑稽核紀錄的契約：只能附加、序號連續、雜湊串得起來、同一個指令編號最多一筆意圖（applying）與一筆結果、拿出來的是副本、舊紀錄不會變。
 func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 	t.Helper()
 	t.Run("附加後序號連續且雜湊串得起來", func(t *testing.T) {
@@ -169,16 +169,33 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 			t.Fatal(err)
 		}
 	})
-	t.Run("同一個指令編號只能有一筆", func(t *testing.T) {
+	t.Run("同一個指令編號最多一筆意圖、一筆結果", func(t *testing.T) {
 		a := newAudit(t)
+		intent := record("c1", "p")
+		intent.Outcome = gm.OutcomeApplying
+		if _, err := a.Append(t.Context(), intent); err != nil {
+			t.Fatalf("附加意圖：%v", err)
+		}
 		if _, err := a.Append(t.Context(), record("c1", "p")); err != nil {
-			t.Fatal(err)
+			t.Fatalf("意圖之後附加結果：%v", err)
 		}
-		if _, err := a.Append(t.Context(), record("c1", "q")); !errors.Is(err, gm.ErrDuplicateCommand) {
-			t.Fatalf("同一個編號附加第二次：%v，要 ErrDuplicateCommand", err)
+		for _, again := range []gm.Record{intent, record("c1", "q")} {
+			if _, err := a.Append(t.Context(), again); !errors.Is(err, gm.ErrDuplicateCommand) {
+				t.Fatalf("同一個編號再附加 %s：%v，要 ErrDuplicateCommand", again.Outcome, err)
+			}
 		}
-		if n := len(list(t, a, gm.Filter{})); n != 1 {
-			t.Fatalf("有 %d 筆，要 1 筆", n)
+		if _, err := a.Append(t.Context(), record("c2", "p")); err != nil {
+			t.Fatalf("沒有意圖的指令直接附加結果：%v", err)
+		}
+		if _, err := a.Append(t.Context(), record("c2", "p")); !errors.Is(err, gm.ErrDuplicateCommand) {
+			t.Fatalf("同一個編號附加第二筆結果：%v，要 ErrDuplicateCommand", err)
+		}
+		got := list(t, a, gm.Filter{Command: "c1"})
+		if len(got) != 2 || got[0].Outcome != gm.OutcomeApplying || got[1].Outcome != gm.OutcomeDone {
+			t.Fatalf("依編號列出 %+v，要先意圖、後結果兩筆", got)
+		}
+		if n := len(list(t, a, gm.Filter{})); n != 3 {
+			t.Fatalf("有 %d 筆，要 3 筆", n)
 		}
 	})
 	t.Run("拿出來的是副本", func(t *testing.T) {

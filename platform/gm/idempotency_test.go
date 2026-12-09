@@ -127,24 +127,35 @@ func TestConcurrentDuplicatesApplyOnce(t *testing.T) {
 	if got := e.balance(t, wallet("p1")); got != 10 {
 		t.Errorf("玩家 %d，要 10", got)
 	}
-	if n := len(e.records(t)); n != 1 {
-		t.Errorf("稽核紀錄 %d 筆，要 1 筆", n)
+	if rs := e.records(t); len(rs) != 2 || rs[0].Outcome != gm.OutcomeApplying || rs[1].Outcome != gm.OutcomeDone {
+		t.Errorf("稽核紀錄 %+v，要意圖與結果各一筆", rs)
 	}
 }
 
-// flakyAudit 在指定的次數讓 Append 失敗，模擬記完帳、寫紀錄前中斷。
+// flakyAudit 先讓 skip 次 Append 成功，再讓 fails 次失敗，模擬寫稽核紀錄時中斷。
 type flakyAudit struct {
 	gm.Audit
 	mu    sync.Mutex
+	skip  int
 	fails int
+}
+
+func (f *flakyAudit) set(skip, fails int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.skip, f.fails = skip, fails
 }
 
 var errDisk = errors.New("磁碟滿了")
 
 func (f *flakyAudit) Append(ctx context.Context, r gm.Record) (gm.Record, error) {
 	f.mu.Lock()
-	fail := f.fails > 0
-	f.fails--
+	fail := f.skip == 0 && f.fails > 0
+	if f.skip > 0 {
+		f.skip--
+	} else if f.fails > 0 {
+		f.fails--
+	}
 	f.mu.Unlock()
 	if fail {
 		return gm.Record{}, errDisk
@@ -152,33 +163,45 @@ func (f *flakyAudit) Append(ctx context.Context, r gm.Record) (gm.Record, error)
 	return f.Audit.Append(ctx, r)
 }
 
-// 記完帳、寫紀錄前中斷：回錯誤；用同一個編號重送，帳只記一次、紀錄一筆。核准的套用也一樣。
+// 寫紀錄時中斷：回錯誤；用同一個編號重送，帳只記一次。中斷在寫意圖時什麼都沒發生，重送是新的決定；
+// 中斷在記帳之後，帳已經記了，重送補寫結果。核准的套用也一樣。完成之後再送是重送（Replay）。
 func TestRetryAfterCrashAppliesOnce(t *testing.T) {
 	t.Parallel()
-	flaky := &flakyAudit{}
-	e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { flaky.Audit = a; return flaky })
-	flaky.fails = 1
-	if _, err := e.do(t, support, adjust("c", "p1", 10)); !errors.Is(err, errDisk) {
-		t.Fatalf("寫紀錄失敗時回 %v", err)
-	}
-	if got := e.balance(t, wallet("p1")); got != 10 {
-		t.Fatalf("帳記了 %d（中斷前已經記帳）", got)
-	}
-	r := e.mustDo(t, support, adjust("c", "p1", 10))
-	if r.Outcome != gm.OutcomeDone || r.Replay {
-		t.Errorf("重送的結果 %+v", r)
-	}
-	e.mustDo(t, operator, adjust("big", "p1", 2*threshold))
-	flaky.fails = 1
-	if _, err := e.do(t, approver, gm.Approve{ID: "a", Request: "big"}); !errors.Is(err, errDisk) {
-		t.Fatalf("寫紀錄失敗時回 %v", err)
-	}
-	e.mustDo(t, approver2, gm.Approve{ID: "a2", Request: "big"}) // 別人用另一個編號核准，帳本的鍵還是 gm/big
-	if got := e.balance(t, wallet("p1")); got != 10+2*threshold {
-		t.Errorf("玩家 %d，要 %d", got, 10+2*threshold)
-	}
-	if err := gm.VerifyChain(e.records(t)); err != nil {
-		t.Fatal(err)
+	for _, cp := range crashPoints {
+		t.Run(cp.name, func(t *testing.T) {
+			t.Parallel()
+			flaky := &flakyAudit{}
+			e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { flaky.Audit = a; return flaky })
+			e.mustDo(t, operator, adjust("big", "p1", 2*threshold))
+			steps := []struct {
+				who   gm.Actor
+				cmd   gm.Command
+				after int64 // 中斷在記帳之後時，中斷當下玩家的積分
+			}{{support, adjust("c", "p1", 10), 10}, {approver, gm.Approve{ID: "a", Request: "big"}, 10 + 2*threshold}}
+			for _, s := range steps {
+				before := e.balance(t, wallet("p1"))
+				flaky.set(cp.skip, 1)
+				if _, err := e.do(t, s.who, s.cmd); !errors.Is(err, errDisk) {
+					t.Fatalf("%+v 寫紀錄失敗時回 %v", s.cmd, err)
+				}
+				want := before
+				if cp.skip > 0 {
+					want = s.after
+				}
+				if got := e.balance(t, wallet("p1")); got != want {
+					t.Fatalf("%+v 中斷之後玩家 %d，要 %d", s.cmd, got, want)
+				}
+				for i := range 2 {
+					if r := e.mustDo(t, s.who, s.cmd); r.Outcome != gm.OutcomeDone || r.Replay != (i == 1) {
+						t.Errorf("%+v 第 %d 次重送 %+v", s.cmd, i+1, r)
+					}
+				}
+			}
+			if got := e.balance(t, wallet("p1")); got != 10+2*threshold {
+				t.Errorf("玩家 %d，要 %d", got, 10+2*threshold)
+			}
+			consistent(t, e)
+		})
 	}
 }
 
@@ -187,8 +210,8 @@ type brokenLedger struct{ gm.Ledger }
 
 func (brokenLedger) Post(context.Context, gm.Tx) error { return errDisk }
 
-// 帳本回不明的錯：不寫紀錄、不用掉編號。
-func TestUnknownLedgerErrorIsNotRecorded(t *testing.T) {
+// 帳本回不明的錯：意圖留著、不寫結果。帳可能已經記了，所以編號已經用掉：換了內容是衝突，同一個內容重送照意圖記帳。
+func TestUnknownLedgerErrorLeavesTheIntent(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	books := e.deps()
@@ -200,8 +223,15 @@ func TestUnknownLedgerErrorIsNotRecorded(t *testing.T) {
 	if _, err := svc.Do(t.Context(), support, adjust("c", "p1", 10)); !errors.Is(err, errDisk) {
 		t.Fatalf("帳本出錯時回 %v", err)
 	}
-	if n := len(e.records(t)); n != 0 {
-		t.Fatalf("結果不明卻寫了 %d 筆紀錄", n)
+	if rs := e.records(t); len(dangling(rs)) != 1 || len(rs) != 1 {
+		t.Fatalf("要只留一筆沒有結果的意圖，紀錄是 %+v", rs)
 	}
-	e.mustDo(t, support, adjust("c", "p1", 10))
+	e.wantErr(t, support, adjust("c", "p1", 20), gm.ErrKeyConflict)
+	if r := e.mustDo(t, support, adjust("c", "p1", 10)); r.Outcome != gm.OutcomeDone || r.Replay {
+		t.Errorf("帳本好了之後重送 %+v", r)
+	}
+	if got := e.balance(t, wallet("p1")); got != 10 {
+		t.Errorf("玩家 %d，要 10", got)
+	}
+	consistent(t, e)
 }
