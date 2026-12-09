@@ -1,0 +1,6 @@
+{
+  "//": "使用端的編譯：遊戲直接 import src/index.ts、用自己的 tsconfig 編譯，看不到 src/buffer.d.ts 這種只給本套件的全域宣告（lessons L-1000）。",
+  "extends": "./tsconfig.json",
+  "include": [],
+  "files": ["src/index.ts"]
+}
