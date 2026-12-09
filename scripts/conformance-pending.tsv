@@ -18,9 +18,8 @@ baccarat	verify-panel	玩家端還不能驗算：伺服器每局送出承諾（s
 slots	placeholder	規章測試欄還有佔位（待建），格數以 conformance 印出的為準；含憲法第 1 條的惡意用戶端測試（L3）	C	2026-12-11	docs/decisions/2026-12-09-C-01.md
 slots	weak-network	前端有斷線重連與同一局號重送，但沒有斷線與四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、C（門檻與測試）	2026-12-11	docs/decisions/2026-12-09-C-02.md
 slots	ui-check	前端已接上設計稿甲，沒有視覺回歸、無障礙、元件不重疊的自動檢查（尺寸與重疊只在本機量過）；tools/uicheck 未交付；缺各狀態的稿	F0（tools/uicheck）、UX（各狀態的稿）、C（接上）	2026-12-11	docs/decisions/2026-12-09-C-02.md
-slots	points-only-notice	主畫面、說明與停用畫面都有聲明（data-testid=points-only-notice），還沒有 L4 檢查	C	2026-12-11	docs/decisions/2026-12-09-C-02.md
+slots	points-only-notice	主畫面、說明與停用畫面都有聲明（data-testid=points-only-notice），部署後檢查（deploy/smoke/games/slots.mjs）會看；合併前的 L4 還沒有	C	2026-12-11	docs/decisions/2026-12-09-C-02.md
 slots	stats-interface	沒有統計介面（營運後台讀取用）；介面的 PR #75 還沒合併	D（介面）、C（端點）	2026-12-11	docs/decisions/2026-12-09-C-01.md
 slots	math-review	沒有結論為通過的數學複核紀錄：FQ-002 的數字全部相符，種子期的兩項必須修未解（#29、PR #56）	C（修正）、協調線（派 math-reviewer）	2026-12-11	docs/decisions/2026-12-09-C-01.md
 slots	math-report	RTP 與數學報告的測試只在 L3 跑，只改款式資料的 PR 不觸發 L3，還做不到第 3 條的「未過不得合併」；L1 跑得到就刪這一列	C（提出）、協調線（Makefile）	2026-12-10	docs/decisions/2026-12-09-C-01.md
 slots	history	沒有紀錄頁、驗算面板與換種子介面（伺服器已存承諾、玩家種子、序號、線注）	C	2026-12-11	docs/decisions/2026-12-09-C-02.md
-slots	bot	沒有 games/slots/cmd/bot；部署後檢查要的 bot 與冒煙腳本由 B 線接	C（bot）、B（部署後檢查）	2026-12-11	docs/decisions/2026-12-09-C-02.md
