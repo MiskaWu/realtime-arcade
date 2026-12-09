@@ -109,6 +109,17 @@ function answers(s: State, req: Spin, r: Round): boolean {
 const present = (s: State, round: Round): Next =>
   to({ ...s, phase: 'landing', request: null, round, notice: '' });
 
+/**
+ * 重連或拒絕帶回的局：是手上請求的結果就先核對（answers），不符就停在種子警示；
+ * 不是（例如重新整理後拿回的局）就照常呈現，沒有請求可比。
+ */
+function presentReturned(s: State, req: State['request'], round: Round): Next {
+  if (req?.type === 'spin' && req.roundId === round.roundId && !answers(s, req, round)) {
+    return halt(s, 'seed');
+  }
+  return present(s, round);
+}
+
 export function totalBet(s: State): number {
   return s.lineBet * s.betUnits;
 }
@@ -202,7 +213,9 @@ function welcome(s: State, m: ServerMsg & { type: 'welcome' }, fresh: Fresh): Ne
     });
   }
   if (s.phase === 'landing' && s.round !== null) return to(next);
-  if (m.unacked !== null) return present({ ...next, lineBet: m.unacked.lineBet }, m.unacked);
+  if (m.unacked !== null) {
+    return presentReturned({ ...next, lineBet: m.unacked.lineBet }, s.request, m.unacked);
+  }
   if (s.request?.type === 'spin') return request(next, 'waiting', s.request); // 同一局號重送，不會重複扣分
   return to({ ...next, phase: 'idle', request: null });
 }
@@ -226,7 +239,9 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
   const idle: State = { ...s, phase: 'idle', request: null, balance: m.balance };
   switch (m.code) {
     case 'unseen':
-      return m.unseen === null ? to({ ...idle, notice: 'failed' }) : present(idle, m.unseen);
+      return m.unseen === null
+        ? to({ ...idle, notice: 'failed' })
+        : presentReturned(idle, s.request, m.unseen);
     case 'unavailable-title':
       return to({ ...idle, notice: 'unavailable' });
     case 'insufficient':

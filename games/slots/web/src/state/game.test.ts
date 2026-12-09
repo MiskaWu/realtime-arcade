@@ -169,6 +169,30 @@ describe('一局', () => {
     expect(run(s, welcome({ unacked: round(id) })).s.phase).toBe('landing');
   });
 
+  // 轉到一半斷線再重連是最常見的恢復路徑：帶回的就是手上這一局時，一樣要和送出的請求比。
+  test.each([
+    ['重連的 Welcome', (_id: string, r: Round): Event => welcome({ unacked: r })],
+    [
+      '有沒看過的局的拒絕',
+      (id: string, r: Round): Event => ({
+        type: 'rejected',
+        roundId: id,
+        code: 'unseen',
+        retryAfterMs: 0,
+        balance: 5000,
+        unseen: r,
+      }),
+    ],
+  ])('%s帶回手上這一局，但線注被改寫：停在種子警示', (_, msg) => {
+    const { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' }, { type: 'down' });
+    const first = sent(fx)[0];
+    const id = first?.type === 'spin' ? first.roundId : '';
+    expect(run(s, msg(id, round(id, { lineBet: 5, totalBet: 50 }))).s.phase).toBe('landing'); // 對照組
+    const bad = run(s, msg(id, round(id, { lineBet: 1, totalBet: 10 })));
+    expect(bad.s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(sent(bad.fx)).toEqual([]); // 不確認這一局
+  });
+
   test('拒絕：積分不足、維護中、格式錯都回待機，積分以伺服器為準', () => {
     const s = run(ready(), { type: 'spin' }).s;
     const id = s.request?.type === 'spin' ? s.request.roundId : '';
