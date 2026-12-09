@@ -19,7 +19,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mathreport"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
@@ -46,7 +46,7 @@ func serial(n int, job func(i int)) {
 
 // analyses 把每一款都分析一次（全窮舉加固定種子的蒙地卡羅）；幾個測試共用，只跑一次。
 var analyses = sync.OnceValues(func() ([]*mathreport.Report, error) {
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +86,7 @@ func shared(m *sim.Machine) mathreport.Machines {
 // reload 每次重新載入第一款的一個版本；大工作用，-race 之下快很多。
 func reload(tb testing.TB, version string) mathreport.Machines {
 	tb.Helper()
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		tb.Fatal(err)
 	}

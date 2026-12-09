@@ -19,7 +19,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/token"
@@ -47,7 +47,7 @@ type App struct {
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
 func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) {
 	a := &App{cfg: cfg, logger: logger}
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		return nil, fmt.Errorf("註冊機制: %w", err)
 	}
