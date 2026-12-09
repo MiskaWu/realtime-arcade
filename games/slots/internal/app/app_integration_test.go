@@ -5,7 +5,11 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -26,6 +30,19 @@ import (
 
 const title = "neon-orchard"
 
+// l3Secret 是整合測試的登入密鑰；三款遊戲在部署時共用同一把，所以別款簽的憑證簽章驗得過。
+const l3Secret = "l3-integration-secret-0123456789abcdef"
+
+// signAs 用 l3Secret 簽一張發行者是 iss 的憑證，模擬別款遊戲的伺服器簽的。
+func signAs(iss string) string {
+	h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	body := fmt.Sprintf(`{"sub":%q,"iss":%q,"exp":%d}`, ids.UUID(), iss, time.Now().Add(time.Hour).Unix())
+	p := h + "." + base64.RawURLEncoding.EncodeToString([]byte(body))
+	m := hmac.New(sha256.New, []byte(l3Secret))
+	m.Write([]byte(p))
+	return p + "." + base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
 type server struct {
 	app  *App
 	base string // 服務根（含前綴）
@@ -34,7 +51,7 @@ type server struct {
 // start 起完整的伺服器，掛在 /slots/ 前綴底下（和部署時剝掉前綴再轉來的反向代理相同）。
 func start(t *testing.T) *server {
 	t.Helper()
-	a, err := New(config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second}, slog.New(slog.DiscardHandler), clock.Real{})
+	a, err := New(config.Config{JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second}, slog.New(slog.DiscardHandler), clock.Real{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,12 +321,18 @@ func TestHelloIsRequiredAndVerified(t *testing.T) {
 		"沒有憑證":        {hello(1, "", title), wsconn.CloseUnauthenticated},
 		"版本不同":        {hello(2, tok, title), wsconn.CloseVersion},
 		"沒有這一款":       {hello(1, tok, "other"), wsconn.CloseTitle},
+		"搶記憶體簽的憑證":    {hello(1, signAs("memoryrush"), title), wsconn.CloseUnauthenticated},
+		"百家樂簽的憑證":     {hello(1, signAs("baccarat"), title), wsconn.CloseUnauthenticated},
 	} {
 		c := s.dial(t)
 		c.send(tc.m)
 		if got := c.closed(); got != tc.code {
 			t.Errorf("%s：關線碼 %d，要 %d", name, got, tc.code)
 		}
+	}
+	// 對照：同樣的簽法、發行者寫 slots 就進得去，上面兩格被拒才確定是因為發行者。
+	if s.enter(t, signAs("slots"), "").welcome == nil {
+		t.Fatal("對照組進不去")
 	}
 	if got := s.dial(t).closed(); got != wsconn.CloseUnauthenticated && got != -1 {
 		t.Errorf("一直不送 Hello：關線碼 %d", got)
