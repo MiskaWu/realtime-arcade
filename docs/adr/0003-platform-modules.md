@@ -23,6 +23,7 @@ ADR-0001 寫的是「只有一個用例時不抽，等第二款遊戲實作時�
 | `platform/fairness`：計數器式 PRF、承諾與揭露 | 搶記憶體 `internal/sim/prf` | 搶記憶體、老虎機、百家樂 | 5 |
 | `platform/runtime`：設定守衛、指標、管理埠、優雅關機骨架 | 搶記憶體 `internal/app` | 全部伺服器 | 6 |
 | `platform/opsmetrics`、`platform/web/ui-kit` | 新做：opsmetrics 由 D 線；ui-kit 依 UX 線的設計稿 | 全部遊戲、後台 | 各自排 |
+| `platform/sourcelimit`：每來源（IPv4 位址、IPv6 /64）的同時連線、未完成握手總數與登入速率上限，表有上界 | 新做（#114 P-01～P-03，2026-12-10 加列）；登入速率取代三款各一份的 `api` 權杖桶 | 搶記憶體、百家樂、老虎機 | 上正式前 |
 
 順序依「誰在等」：session 是三款都複製了一份的；ledger 是 GM 後台開工要對著寫的。
 來不及的模組寫進 P 線 PR 的「已知限制」，遊戲線先用介面替身，不砍項目。
