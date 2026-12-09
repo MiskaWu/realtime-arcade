@@ -9,4 +9,4 @@
 | C3 | 玩家在某一局有注、離線時那局結算，下一局的結果展示中才重連：快照的上一局結果是他那一局的結果，不是空的；之後的快照不再重複附上。開局、停桌時重連也一樣。在同一局的結果展示中就回來時，附的本局結果就是那一局，之後（下一局起）的快照也不再附 | `TestMissedResultInEveryPhase`（同一局結果展示中，以及下一局收注中、發牌中、結果展示中、停桌中，共五種）、`TestResultWhileOffline` |
 | C4 | `protocol.md` 交出：傳輸、版本規則、連線生命週期、HTTPS API、訊息一覽與上限、錯誤碼與關線碼（每一個都寫出什麼時候出現、用戶端怎麼做）；proto 檔裡每一則訊息、每一個錯誤碼都在 protocol.md 出現 | `TestProtocolDocCoversProto` |
 | C5 | 排空關機：`Shutdown` 返回時（`Serve` 在它之後才返回、程序才結束），每一條連線都已送完已排入的訊息並關線（或總期限到了）；用戶端在那一刻已經收到最後一局的結果與 1001 關線 | `TestShutdownReturnsAfterConnectionsFlushed`（L3） |
-| C6 | 修 bug 的三項都處理了 lessons，測試在修正前紅過（commit 訊息附紅的輸出） | `docs/lessons.md` L-802～L-804；commit 訊息 |
+| C6 | 修 bug 的三項都處理了 lessons，測試在修正前紅過（commit 訊息附紅的輸出） | `docs/lessons/L-802.md`～`L-804.md`；commit 訊息 |
