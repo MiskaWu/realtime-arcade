@@ -45,15 +45,15 @@ function must(root: ParentNode, sel: string): HTMLElement {
 }
 
 const SHELL = `${SYMBOL_DEFS}<main class="g">
-<header class="hd"><h1 class="sign">霓虹果園</h1><p class="pts"><span data-testid="points-only-notice">純積分遊戲：無儲值、無兌換</span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
+<header class="hd"><h1 class="sign">霓虹果園</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
 <div class="box bet"><span class="lb"></span><div class="chips" role="group" aria-label="線注"></div></div>
 <button class="spin" type="button" data-testid="spin">旋轉</button>
 </main>
-<section class="sheet" hidden role="dialog" aria-label="說明"><header><h2>說明</h2><span>純積分遊戲：無儲值、無兌換</span><button type="button">關閉</button></header><div class="cols"></div></section>
-<section class="stop" hidden role="alertdialog"><h2></h2><p></p><p class="pn">純積分遊戲：無儲值、無兌換</p><button type="button"></button></section>
+<section class="sheet" hidden role="dialog" aria-label="說明"><header><h2>說明</h2><span class="notice"></span><button type="button">關閉</button></header><div class="cols"></div></section>
+<section class="stop" hidden role="alertdialog"><h2></h2><p></p><p class="pn notice"></p><button type="button"></button></section>
 <div class="sr" aria-live="polite"></div>`;
 
 export class View {
@@ -68,11 +68,14 @@ export class View {
   private shown: Round | null = null;
   private cycle = 0;
 
+  /** notice 是純積分聲明的文字（index.html 的 #points-only），每個畫面都放。 */
   constructor(
     private readonly root: HTMLElement,
     private readonly act: Actions,
+    notice: string,
   ) {
     root.innerHTML = SHELL;
+    for (const e of root.querySelectorAll('.notice')) e.textContent = notice;
     this.main = must(root, '.g');
     this.spinButton = must(root, '.spin');
     this.sheet = must(root, '.sheet');
