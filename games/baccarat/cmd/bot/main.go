@@ -2,7 +2,7 @@
 //
 //	bot play --base https://host/baccarat --count 3 --name L6   # 3 個 bot 同時上桌，各打完一局
 //
-// 每個 bot 打完印一行「一局結束」（L6 冒煙以此計數）；任何一個失敗，結束碼就不是 0。
+// 每個 bot 打完印一行「一局結束」（L6 冒煙以此計數）；押注的那一局作廢也算失敗。任何一個失敗，結束碼就不是 0。
 package main
 
 import (
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/botclient"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 )
 
@@ -44,13 +45,14 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	base := fs.String("base", "http://127.0.0.1:8080", "服務根：伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/baccarat）")
 	count := fs.Int("count", 1, "同時上桌的 bot 數")
 	name := fs.String("name", "Bot", "顯示名稱前綴")
-	amount := fs.Uint("amount", 20, "每注積分（押注單位的倍數）")
+	amount := fs.Uint("amount", rules.Unit, "每注積分：押注單位的正整數倍，不超過閒、莊的上限")
 	limit := fs.Duration("timeout", 2*time.Minute, "每個 bot 打完一局的期限")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("play: %w", err)
 	}
-	if *count < 1 || *amount == 0 || *amount > 2000 {
-		return fmt.Errorf("play: --count 至少 1、--amount 在 1～2000: %w", errUsage)
+	maxStake := uint(min(rules.Limit(rules.AreaPlayer), rules.Limit(rules.AreaBanker)))
+	if *count < 1 || *amount == 0 || *amount%rules.Unit != 0 || *amount > maxStake {
+		return fmt.Errorf("play: --count 至少 1；--amount 要是 %d 的倍數、不超過 %d: %w", rules.Unit, maxStake, errUsage)
 	}
 	cli := &botclient.Client{Base: *base}
 	var (
@@ -75,7 +77,7 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 				return
 			}
 			logger.InfoContext(ctx, "一局結束", "bot", n, "round_id", res.RoundID, "area", res.Area, "amount", res.Amount,
-				"winner", res.Winner, "voided", res.Voided, "before", res.Before, "after", res.After)
+				"winner", res.Winner, "before", res.Before, "after", res.After)
 		})
 	}
 	wg.Wait()

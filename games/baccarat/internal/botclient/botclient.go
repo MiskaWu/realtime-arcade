@@ -37,6 +37,8 @@ var (
 	ErrRejected = errors.New("注一直被退回")
 	// ErrServer 是伺服器送來錯誤訊息。
 	ErrServer = errors.New("伺服器回錯誤")
+	// ErrVoided 是押注的那一局作廢：注已退回，但這一局沒有打完，冒煙不算通過。
+	ErrVoided = errors.New("這一局作廢")
 )
 
 // Client 連到一個百家樂服務。
@@ -53,12 +55,12 @@ type Result struct {
 	Area    pb.Area
 	Amount  uint32
 	Winner  pb.Area
-	Voided  bool
 	Before  uint64 // 押注前的積分
 	After   uint64 // 結算後的積分
 }
 
 // PlayOne 以訪客登入，在下一個還來得及的下注時段押 amount 在 area，等到這一局的結算再關線。
+// 押注的那一局作廢時回 ErrVoided：注雖然退回了，這一局沒有打完。
 func (c *Client) PlayOne(ctx context.Context, name string, area pb.Area, amount uint32) (*Result, error) {
 	base, err := url.Parse(strings.TrimSuffix(c.Base, "/") + "/")
 	if err != nil {
@@ -233,8 +235,15 @@ func (s *session) handle(ctx context.Context, m *pb.ServerMessage) (bool, error)
 	case *pb.ServerMessage_MyResult:
 		r := p.MyResult
 		if s.placed != "" && r.GetRoundId() == s.placed {
-			s.res.Winner, s.res.Voided, s.res.After = r.GetWinner(), r.GetVoided(), r.GetBalance()
+			if r.GetVoided() {
+				return false, fmt.Errorf("%w: %s", ErrVoided, s.placed)
+			}
+			s.res.Winner, s.res.After = r.GetWinner(), r.GetBalance()
 			return true, nil
+		}
+	case *pb.ServerMessage_RoundVoided:
+		if s.placed != "" && p.RoundVoided.GetRoundId() == s.placed {
+			return false, fmt.Errorf("%w: %s（%s）", ErrVoided, s.placed, p.RoundVoided.GetReason())
 		}
 	case *pb.ServerMessage_Error:
 		return false, fmt.Errorf("%w: %s", ErrServer, p.Error.GetCode())

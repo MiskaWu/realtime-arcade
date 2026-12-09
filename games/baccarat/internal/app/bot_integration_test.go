@@ -25,7 +25,7 @@ func TestBotPlaysOneRoundUnderPathPrefix(t *testing.T) {
 					t.Errorf("bot %d：%v", i+1, err)
 					return
 				}
-				if res.RoundID == "" || res.Voided || res.Winner == pb.Area_AREA_UNSPECIFIED {
+				if res.RoundID == "" || res.Winner == pb.Area_AREA_UNSPECIFIED {
 					t.Errorf("bot %d 的結果不完整：%+v", i+1, res)
 					return
 				}
