@@ -11,6 +11,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
@@ -33,7 +34,7 @@ func (s stub) ExpectedReturn([][]sim.Symbol) (*big.Rat, error)        { return n
 
 func registry(tb testing.TB, extra ...mech.Mechanic) *engine.Registry {
 	tb.Helper()
-	r, err := engine.NewRegistry(append([]mech.Mechanic{lines.New()}, extra...)...)
+	r, err := engine.NewRegistry(append(mechset.All(), extra...)...)
 	if err != nil {
 		tb.Fatalf("NewRegistry: %v", err)
 	}
@@ -84,7 +85,6 @@ func TestStructureRules(t *testing.T) {
 		scatter                 = cherry + "  - {code: S, id: STAR, name: 星, kind: scatter}\n"
 	)
 	feature := stub{id: "bonus", kind: mech.Feature}
-	second := stub{id: "ways", kind: mech.Evaluator, info: mech.Info{Units: 1}}
 	noUnits := stub{id: "nounits", kind: mech.Evaluator}
 
 	for _, tc := range []struct {
@@ -132,7 +132,7 @@ func TestStructureRules(t *testing.T) {
 		{"V7", "沒有機制", title, "mechanics:\n" + mechanics, "mechanics: []\n", nil, engine.ErrMechanic},
 		{"V7", "第一個不是判獎", title, mechanics, "  - id: bonus\n" + mechanics, []mech.Mechanic{feature}, engine.ErrMechanic},
 		{"V7", "只有追加流程", title, mechanics, "  - id: bonus\n", []mech.Mechanic{feature}, engine.ErrMechanic},
-		{"V7", "兩個判獎", title, mechanics, mechanics + "  - id: ways\n", []mech.Mechanic{second}, engine.ErrMechanic},
+		{"V7", "兩個判獎", title, mechanics, mechanics + "  - id: ways\n", nil, engine.ErrMechanic},
 		{"V7", "判獎機制沒有宣告單位數", title, mechanics, "  - id: nounits\n", []mech.Mechanic{noUnits}, engine.ErrMechanic},
 		{"V8", "線太短", line, "[0, 1, 2, 1, 0]", "[0, 1, 2, 1]", nil, engine.ErrMechanic},
 		{"V8", "線超出盤面", line, "[0, 1, 2, 1, 0]", "[0, 1, 3, 1, 0]", nil, engine.ErrMechanic},
