@@ -1,0 +1,159 @@
+// 入口：登入、連線、狀態機與畫面接在一起。
+import '../ui/styles.css';
+import { Connection } from '../net/connection';
+import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
+import { guestLogin, wsUrl } from '../net/login';
+import { INITIAL, step } from '../state/game';
+import type { Effect, Event, Fresh, State } from '../state/game';
+import { View } from '../ui/view';
+import { clearLogin, loadLogin, loadPresented, saveLogin, savePresented } from './storage';
+
+/** 頁面所在的目錄：部署在 /slots/ 底下時就是 https://<網域>/slots/。 */
+const root = document.baseURI;
+const LOGIN_RETRY_MS = 3000;
+
+const sched: Scheduler = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (h) => {
+    window.clearTimeout(h);
+  },
+};
+
+function hex(bytes: number): string {
+  const b = crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+const fresh: Fresh = {
+  clientSeed: () => hex(16),
+  // UUID v4。不用 crypto.randomUUID：它在沒有 https 的區網網址上不存在。
+  roundId: () => {
+    const h = hex(16);
+    const variant = ((parseInt(h.charAt(16), 16) & 0x3) | 0x8).toString(16);
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20)}`;
+  },
+};
+
+class App {
+  private state: State = INITIAL;
+  private token = '';
+  private timer = 0;
+  private relogin = true;
+  private readonly conn: Connection;
+  private readonly view: View;
+
+  constructor(el: HTMLElement) {
+    this.view = new View(el, {
+      spin: () => {
+        this.dispatch({ type: 'spin' });
+      },
+      bet: (lineBet) => {
+        this.dispatch({ type: 'bet', lineBet });
+      },
+      landed: () => {
+        this.dispatch({ type: 'landed' });
+      },
+      reload: () => {
+        location.reload();
+      },
+      restart: () => {
+        clearLogin();
+        location.reload();
+      },
+    });
+    const url = wsUrl(root);
+    this.conn = new Connection({
+      factory: (): SocketLike => new WebSocket(url),
+      sched,
+      hello: () => ({ type: 'hello', token: this.token, presented: loadPresented() }),
+      onMessage: (m) => {
+        this.dispatch(m);
+      },
+      onDown: () => {
+        this.dispatch({ type: 'down' });
+      },
+      onFatal: (r) => {
+        this.fatal(r);
+      },
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.nudge();
+    });
+    window.addEventListener('online', () => {
+      this.nudge();
+    });
+    this.view.render(this.state);
+  }
+
+  async start(): Promise<void> {
+    this.token = await this.login();
+    this.conn.connect();
+  }
+
+  private async login(): Promise<string> {
+    const saved = loadLogin(Date.now() / 1000);
+    if (saved !== null) return saved.token;
+    for (;;) {
+      try {
+        const l = await guestLogin(root);
+        saveLogin(l);
+        return l.token;
+      } catch {
+        await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS)); // 沒網路或登入太頻繁：畫面停在「連線中」
+      }
+    }
+  }
+
+  private nudge(): void {
+    if (this.token !== '' && this.state.phase !== 'halted') this.conn.nudge();
+  }
+
+  /** 伺服器不認得憑證（過期、換了密鑰）：重新登入一次；其他情況停下來等玩家重新整理。 */
+  private fatal(r: FatalReason): void {
+    if (r !== 'unauthenticated') {
+      this.dispatch({ type: 'halt', reason: r });
+      return;
+    }
+    clearLogin();
+    if (!this.relogin || this.state.seed !== null) {
+      this.dispatch({ type: 'halt', reason: 'reset' });
+      return;
+    }
+    this.relogin = false;
+    this.dispatch({ type: 'down' });
+    void this.start();
+  }
+
+  private dispatch(e: Event): void {
+    const before = this.state;
+    const next = step(before, e, fresh);
+    this.state = next.state;
+    if (this.state.request === null) sched.clearTimeout(this.timer);
+    for (const f of next.effects) this.run(f);
+    if (this.state.phase === 'halted' && before.phase !== 'halted') this.conn.stop();
+    if (this.state !== before) this.view.render(this.state);
+  }
+
+  private run(f: Effect): void {
+    switch (f.type) {
+      case 'send':
+        if (f.msg.type === 'ack') savePresented(f.msg.roundId);
+        this.conn.send(f.msg);
+        return;
+      case 'timeoutIn':
+        sched.clearTimeout(this.timer);
+        this.timer = sched.setTimeout(() => {
+          this.dispatch({ type: 'timeout' });
+        }, f.ms);
+        return;
+      case 'reconnect':
+        this.conn.connect();
+        return;
+    }
+  }
+}
+
+const el = document.getElementById('app');
+if (el === null) throw new Error('找不到 #app');
+void new App(el).start();
