@@ -32,6 +32,7 @@ func Run(t *testing.T, open func(t *testing.T) Target) {
 		run  func(e *env)
 	}{
 		{"發積分只發一次", grantOnce},
+		{"入座發積分也只發一次，離座不動餘額", seatOnce},
 		{"保證1 被拒的交易沒有任何效果", atomic},
 		{"保證2 同一個鍵只生效一次", idempotent},
 		{"保證3 餘額不足整筆拒絕", insufficient},
@@ -211,6 +212,29 @@ func grantOnce(e *env) {
 	if got := e.balance("沒見過"); got != 0 {
 		e.Fatalf("沒見過的玩家餘額 %d", got)
 	}
+	e.invariants([]ledger.PlayerID{"a"}, []ledger.RoundID{"r"})
+}
+
+func seatOnce(e *env) {
+	ctx := e.Context()
+	for range 3 {
+		e.ok("入座", e.Seat(ctx, "a"))
+		e.grant("a")
+		if got := e.balance("a"); got != ledger.NewPlayerGrant {
+			e.Fatalf("餘額 %d，應為 %d", got, ledger.NewPlayerGrant)
+		}
+	}
+	b := bet("a", "1", "r", rules.AreaPlayer, 100)
+	e.ok("扣款", e.PlaceBet(ctx, b))
+	e.ok("離座", e.Unseat(ctx, "a"))
+	e.ok("結算", e.CloseBet(ctx, e.settle(b, rules.BankerWins)))
+	e.ok("再入座", e.Seat(ctx, "a"))
+	if got := e.balance("a"); got != ledger.NewPlayerGrant-100 {
+		e.Fatalf("離座再入座後餘額 %d，應為 %d", got, ledger.NewPlayerGrant-100)
+	}
+	e.ok("沒見過的玩家離座", e.Unseat(ctx, "沒見過"))
+	e.want("空的玩家入座", e.Seat(ctx, ""), ledger.ErrInvalid)
+	e.want("空的玩家離座", e.Unseat(ctx, ""), ledger.ErrInvalid)
 	e.invariants([]ledger.PlayerID{"a"}, []ledger.RoundID{"r"})
 }
 

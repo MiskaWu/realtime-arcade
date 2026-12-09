@@ -279,6 +279,30 @@ func TestConnectionRules(t *testing.T) {
 	})
 }
 
+// 送出的額度跟著玩家，不跟著連線：送太快被關線之後馬上重連，額度不會重新給滿，下一則就再被關線。
+func TestReconnectKeepsRateLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		l := r.login("A")
+		spam := r.dial(l)
+		wait(spam, (*pb.ServerMessage).GetTableSnapshot)
+		go func() {
+			b, _ := proto.Marshal(&pb.ClientMessage{Payload: &pb.ClientMessage_Ping{Ping: &pb.Ping{}}})
+			for spam.ws.Write(t.Context(), websocket.MessageBinary, b) == nil { //nolint:revive // 寫到被關為止
+			}
+		}()
+		if got := spam.closed(); got != 4006 {
+			t.Fatalf("送太快應以 4006 關線：%d", got)
+		}
+		again := r.dial(l)
+		wait(again, (*pb.ServerMessage).GetTableSnapshot)
+		again.send(&pb.ClientMessage{Payload: &pb.ClientMessage_Ping{Ping: &pb.Ping{}}})
+		if got := again.closed(); got != 4006 {
+			t.Errorf("重連不該重新給滿額度，應以 4006 關線：%d", got)
+		}
+	})
+}
+
 // 關機：先讓 /readyz 失敗、打完有注的這一局，玩家看到結果之後才被關線。
 func TestShutdownFinishesTheRound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

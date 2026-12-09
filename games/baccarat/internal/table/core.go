@@ -112,10 +112,14 @@ type core struct {
 	totalsAt   time.Time // 排定的合計廣播；零值表示沒有
 	lastTotals time.Time
 
-	seen    map[ledger.PlayerID]map[string]*betRec
-	recs    int // 本局記入去重紀錄的筆數，上限 Seats × BetIDsPerRound
-	missed  map[ledger.PlayerID]missed
-	history []pb.Area
+	seen map[ledger.PlayerID]map[string]*betRec
+	// 本局去重紀錄的全桌額度（table.md §5 檢查 3）：開局就在座的玩家各保有 BET_IDS_PER_ROUND 筆，離開時只留用掉的；
+	// 之後才進來的玩家共用剩下的。reserved + late 不超過 Seats × BetIDsPerRound，所以每局記下的筆數也不超過。
+	openSeats map[ledger.PlayerID]bool // 開局就在座、之後沒離開過的玩家
+	reserved  int                      // 開局就在座的玩家佔的額度
+	late      int                      // 之後才進來的玩家本局記下的筆數
+	missed    map[ledger.PlayerID]missed
+	history   []pb.Area
 }
 
 func newCore(cfg coreConfig) *core {
@@ -167,7 +171,7 @@ func (c *core) advance(ctx context.Context, now time.Time) {
 		case pb.TablePhase_TABLE_PHASE_DEALING, pb.TablePhase_TABLE_PHASE_SETTLING:
 			c.settle(ctx, now)
 		case pb.TablePhase_TABLE_PHASE_RESULT:
-			c.openOrPause(ctx, now)
+			c.openOrPause(now)
 		}
 	}
 	if !c.totalsAt.IsZero() && !now.Before(c.totalsAt) {
@@ -177,7 +181,7 @@ func (c *core) advance(ctx context.Context, now time.Time) {
 
 // --- 狀態轉移 ---
 
-func (c *core) openOrPause(ctx context.Context, now time.Time) {
+func (c *core) openOrPause(now time.Time) {
 	if c.draining || len(c.players) == 0 {
 		c.pause()
 		return
@@ -193,23 +197,11 @@ func (c *core) openOrPause(ctx context.Context, now time.Time) {
 	c.totalsAt, c.lastTotals = time.Time{}, time.Time{}
 	c.closesAt = now.Add(BetWindow)
 	c.phase = pb.TablePhase_TABLE_PHASE_OPEN
-	c.recs = 0
+	c.reserveSeats()
 	c.forgetOld()
-	c.keepSeated(ctx)
 	c.cfg.Out.broadcast(&pb.ServerMessage{Payload: &pb.ServerMessage_RoundOpened{RoundOpened: &pb.RoundOpened{
 		RoundId: c.roundID, SeedCommit: c.commit[:], ClosesAtMs: c.closesAt.UnixMilli(),
 	}}})
-}
-
-// keepSeated 每局開局時替在座的玩家確認一次帳戶。記憶體帳本到了玩家數上界時，會移除最久沒有動作的玩家
-// （game-rules §6）；只看不押的玩家在帳本裡沒有動作，每局確認一次，他就不會排到最久沒動的那一端。
-// 萬一已被移除，這一步重新發積分，和重連一樣。發過積分的玩家再呼叫 Grant 不會再發，所以對不移除玩家的帳本沒有效果。
-func (c *core) keepSeated(ctx context.Context) {
-	for p := range c.players {
-		if err := c.cfg.Ledger.Grant(ctx, p); err != nil {
-			c.cfg.Logger.ErrorContext(ctx, "開局時確認在座玩家的帳戶失敗", "err", err)
-		}
-	}
 }
 
 // forgetOld 丟掉保留範圍以前的去重紀錄與沒人來看的結果。
@@ -409,17 +401,45 @@ func (c *core) drained() bool { return c.draining && c.phase == pb.TablePhase_TA
 
 // join 加入一位玩家（重連也是），第一則送快照；停桌中且可以開局就開新局。
 // 呼叫端要先 advance 再登記連線，否則到期的廣播會搶在快照之前。
-func (c *core) join(ctx context.Context, now time.Time, p ledger.PlayerID, name string) {
+// join 讓一位玩家坐上牌桌並送快照。入座和帳本的入座是同一件事：第一次見到的玩家在這裡發積分，
+// 坐著的期間記憶體帳本不會移除他（game-rules §6）。帳本拒絕時什麼都沒變。
+func (c *core) join(ctx context.Context, now time.Time, p ledger.PlayerID, name string) error {
+	if err := c.cfg.Ledger.Seat(ctx, p); err != nil {
+		return fmt.Errorf("入座：%w", err)
+	}
 	c.advance(ctx, now)
 	c.players[p] = name
 	c.cfg.Out.send(p, &pb.ServerMessage{Payload: &pb.ServerMessage_TableSnapshot{TableSnapshot: c.snapshot(ctx, now, p)}})
 	if c.phase == pb.TablePhase_TABLE_PHASE_PAUSED && !c.draining {
-		c.openOrPause(ctx, now)
+		c.openOrPause(now)
+	}
+	return nil
+}
+
+// leave 讓一位玩家離開牌桌；他的注照常處理。開局就在座的玩家離開時，全桌額度只留他這局用掉的（見 reserveSeats）。
+func (c *core) leave(ctx context.Context, p ledger.PlayerID) {
+	if _, ok := c.players[p]; !ok {
+		return
+	}
+	delete(c.players, p)
+	if c.openSeats[p] {
+		delete(c.openSeats, p)
+		c.reserved -= BetIDsPerRound - c.idsThisRound(p)
+	}
+	if err := c.cfg.Ledger.Unseat(ctx, p); err != nil {
+		c.cfg.Logger.ErrorContext(ctx, "離座失敗", "err", err)
 	}
 }
 
-// leave 移除一位玩家的連線；他的注照常處理。
-func (c *core) leave(p ledger.PlayerID) { delete(c.players, p) }
+// reserveSeats 在開局時替在座的玩家各保留 BET_IDS_PER_ROUND 筆全桌額度：之後別人同一局進進出出把額度用完，
+// 擋下的只有開局之後才進來的人（table.md §5 檢查 3）。
+func (c *core) reserveSeats() {
+	c.openSeats = make(map[ledger.PlayerID]bool, len(c.players))
+	for p := range c.players {
+		c.openSeats[p] = true
+	}
+	c.reserved, c.late = len(c.players)*BetIDsPerRound, 0
+}
 
 func (c *core) snapshot(ctx context.Context, now time.Time, p ledger.PlayerID) *pb.TableSnapshot {
 	s := &pb.TableSnapshot{
@@ -479,8 +499,8 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 		return
 	}
 	// 3 的全桌那一半：離開就空出座位，同一局可以換人，所以每局記下的筆數要另外設上限，
-	// 去重紀錄才會照 §5 停在 (DEDUPE_ROUNDS + 1) × TABLE_SEATS × BET_IDS_PER_ROUND 筆。
-	if c.recs >= Seats*BetIDsPerRound {
+	// 去重紀錄才會照 §5 停在 (DEDUPE_ROUNDS + 1) × TABLE_SEATS × BET_IDS_PER_ROUND 筆。開局就在座的玩家不受影響。
+	if !c.openSeats[p] && c.reserved+c.late >= Seats*BetIDsPerRound {
 		c.reject(p, cmd, pb.BetRejectReason_BET_REJECT_REASON_BUSY, false)
 		return
 	}
@@ -497,7 +517,9 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 		c.seen[p] = map[string]*betRec{}
 	}
 	c.seen[p][id] = rec
-	c.recs++
+	if !c.openSeats[p] {
+		c.late++
+	}
 	if reason == 0 {
 		c.bets = append(c.bets, &accepted{player: p, rec: rec, area: area})
 		if c.totalsAt.IsZero() {

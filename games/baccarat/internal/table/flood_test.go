@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,8 +27,9 @@ const (
 	// floodPad 是每則注塞的未知欄位（位元組）：整則訊息仍在連線的讀取上限 1,024 之內。
 	floodPad = 900
 	// floodHeapBudget 是灌完之後（GC 後）牌桌與帳本留下的堆積增量上限。
-	// 部署的容器上限 128 MB、GOMEMLIMIT 96 MiB（deploy/Makefile 的 run_flags）；留三分之一給連線、緩衝與執行期。
-	floodHeapBudget = 64 << 20
+	// 部署的容器上限 128 MB、GOMEMLIMIT 96 MiB（deploy/Makefile 的 run_flags）；一半以上留給連線、緩衝與執行期。
+	floodHeapBudget = 40 << 20
+	floodWatcher    = ledger.PlayerID("watcher")
 )
 
 // discard 是不記訊息的出口：灌量時訊息量很大，測試自己不能把它們留著。
@@ -46,8 +48,8 @@ func padded(b *pb.PlaceBet) *pb.PlaceBet {
 
 // 刻意灌：每局換 100 位新玩家坐滿，連打 250 局；最後 20 局每局三波、每波 100 位新玩家輪流進出，
 // 每人用滿 64 個注單編號（第一注押光，其餘被帳本以餘額不足退回），每則注都塞到接近讀取上限。
-// 帳本與牌桌留下的東西要有上界：灌完之後的堆積增量不超過預算，每局記下的注不超過座位數 × 每人每局的注單編號，
-// 第一波玩家的注照樣生效，積分照樣守恆。
+// 帳本與牌桌留下的東西要有上界：灌完之後的堆積增量不超過預算，每局記下的注不超過座位數 × 每人每局的注單編號。
+// 上界不能靠擋掉正常的注達成：只押一注的局每位玩家都押得進去，從頭坐到尾、每局最後才押的玩家每局都押得進去；積分照樣守恆。
 func TestFloodStaysBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("灌量要幾秒")
@@ -72,11 +74,10 @@ func TestFloodStaysBounded(t *testing.T) {
 			nplayer++
 			p := ledger.PlayerID(fmt.Sprintf("flood-%06d", nplayer))
 			players[i] = p
-			if err := led.Grant(ctx, p); err != nil {
+			c.advance(ctx, now)
+			if err := c.join(ctx, now, p, string(p)); err != nil {
 				t.Fatal(err)
 			}
-			c.advance(ctx, now)
-			c.join(ctx, now, p, string(p))
 		}
 		for _, p := range players {
 			c.bet(ctx, now, p, padded(&pb.PlaceBet{RoundId: c.roundID, BetId: newID(), Area: pb.Area_AREA_BANKER, Amount: ledger.NewPlayerGrant}))
@@ -85,7 +86,7 @@ func TestFloodStaysBounded(t *testing.T) {
 			}
 		}
 		for _, p := range players {
-			c.leave(p)
+			c.leave(ctx, p)
 		}
 		return players
 	}
@@ -93,8 +94,12 @@ func TestFloodStaysBounded(t *testing.T) {
 	everyone := make([]ledger.PlayerID, 0, (floodRounds+fullRounds*(floodWaves-1))*Seats) // 在量基準之前配置，不算進增量
 	maxRecs := 0
 	before := heapAlloc()
+	// 一位正常玩家從頭坐到尾，每局等別人灌完才押：開局就在座的人不能被灌量擋掉
+	if err := c.join(ctx, now, floodWatcher, "watcher"); err != nil {
+		t.Fatal(err)
+	}
 	for round := range floodRounds {
-		if c.phase != pb.TablePhase_TABLE_PHASE_OPEN && c.phase != pb.TablePhase_TABLE_PHASE_PAUSED {
+		if c.phase != pb.TablePhase_TABLE_PHASE_OPEN {
 			t.Fatalf("第 %d 局開始時停在 %v", round, c.phase)
 		}
 		full := round >= floodRounds-fullRounds
@@ -102,20 +107,21 @@ func TestFloodStaysBounded(t *testing.T) {
 		if full {
 			bets, waves = BetIDsPerRound, floodWaves
 		}
-		for w := range waves {
+		for range waves {
 			everyone = append(everyone, wave(bets)...)
-			// 上界不能靠擋掉正常的注達成：第一波每位玩家的第一注（押光）都要生效
-			if w == 0 && len(c.bets) != Seats {
-				t.Fatalf("第 %d 局第一波只有 %d 注生效，應為 %d", round, len(c.bets), Seats)
+			// 上界不能靠擋掉正常的注達成：只押一注的局，每位玩家的注都要生效
+			if !full && len(c.bets) != Seats {
+				t.Fatalf("第 %d 局只有 %d 注生效，應為 %d", round, len(c.bets), Seats)
 			}
 		}
 		maxRecs = max(maxRecs, c.recordedThisRound())
-		// 下一局要有人在座才會開：留一位旁觀者到結果出來
-		c.join(ctx, now, "watcher", "watcher")
+		c.bet(ctx, now, floodWatcher, &pb.PlaceBet{RoundId: c.roundID, BetId: newID(), Area: pb.Area_AREA_BANKER, Amount: 20})
+		if !slices.ContainsFunc(c.bets, func(b *accepted) bool { return b.player == floodWatcher }) {
+			t.Fatalf("第 %d 局開局就在座的玩家最後才押，注沒有生效", round)
+		}
 		now = runRound(ctx, t, c, now)
 		now = now.Add(ResultHold)
 		c.advance(ctx, now)
-		c.leave("watcher")
 	}
 	grown := heapAlloc() - before
 	t.Logf("灌 %d 局、%d 位玩家、%d 個注單編號之後，堆積增加 %.1f MiB（預算 %d MiB）；一局最多記下 %d 個注單編號",
@@ -148,7 +154,7 @@ func (c *core) recordedThisRound() int {
 func floodConserved(ctx context.Context, t *testing.T, led *ledger.Memory, players []ledger.PlayerID, round ledger.RoundID) {
 	t.Helper()
 	var sum, retired int64
-	for _, p := range append(players, "watcher") {
+	for _, p := range append(players, floodWatcher) {
 		b, err := led.Balance(ctx, p)
 		if err != nil || b < 0 {
 			t.Fatalf("%s 的餘額 %d：%v", p, b, err)

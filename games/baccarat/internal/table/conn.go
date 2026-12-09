@@ -30,6 +30,67 @@ const (
 	betIDLen      = 16
 )
 
+// rateBook 是每位玩家的送出額度（權杖桶：每秒補 ratePerSecond 則，最多存 rateBurst 則）。放在牌桌層、以玩家為鍵，
+// 同一位玩家重連拿到的是同一個桶，不會重新給滿。已經補滿的桶和沒有桶一樣，新增時順手清掉，所以表的大小只跟最近幾秒
+// 送過訊息的玩家數有關（清的門檻隨表的大小加倍，攤提下來每次新增 O(1)）。各連線的讀取 goroutine 共用，一把鎖。
+type rateBook struct {
+	mu      sync.Mutex
+	buckets map[ledger.PlayerID]*bucket
+	sweepAt int
+}
+
+type bucket struct {
+	tokens float64
+	last   time.Time
+}
+
+const minSweep = 2 * Seats
+
+func newRateBook() *rateBook {
+	return &rateBook{buckets: map[ledger.PlayerID]*bucket{}, sweepAt: minSweep}
+}
+
+// take 從 p 的桶拿一則的額度；不夠回 false。
+func (r *rateBook) take(p ledger.PlayerID, now time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.buckets[p]
+	if b == nil {
+		if len(r.buckets) >= r.sweepAt {
+			r.sweep(now)
+			r.sweepAt = max(2*len(r.buckets), minSweep)
+		}
+		b = &bucket{tokens: rateBurst, last: now}
+		r.buckets[p] = b
+	}
+	b.tokens = refill(b, now)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// sweep 刪掉已經補滿的桶。呼叫端已持有鎖。
+func (r *rateBook) sweep(now time.Time) {
+	for p, b := range r.buckets {
+		if refill(b, now) >= rateBurst {
+			delete(r.buckets, p)
+		}
+	}
+}
+
+func refill(b *bucket, now time.Time) float64 {
+	return min(rateBurst, b.tokens+now.Sub(b.last).Seconds()*ratePerSecond)
+}
+
+func (r *rateBook) size() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.buckets)
+}
+
 type closeReq struct {
 	code   pb.ErrorCode
 	status websocket.StatusCode
@@ -156,7 +217,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := t.Join(ctx, c); err != nil {
 		code, status := pb.ErrorCode_ERROR_CODE_INTERNAL, 1011
 		switch {
-		case errors.Is(err, ErrFull):
+		case errors.Is(err, ErrFull), errors.Is(err, ledger.ErrFull): // 帳本沒有可以移除的玩家，也是坐不下
 			code, status = pb.ErrorCode_ERROR_CODE_TABLE_FULL, 4005
 		case errors.Is(err, ErrClosed):
 			code, status = pb.ErrorCode_ERROR_CODE_SHUTTING_DOWN, 1001
@@ -253,7 +314,6 @@ func (t *Table) readLoop(ctx context.Context, c *conn) {
 	}()
 	idle := t.cfg.Clock.NewTimer(idleTimeout)
 	defer idle.Stop()
-	tokens, last := float64(rateBurst), t.cfg.Clock.Now()
 	for {
 		select {
 		case <-idle.C:
@@ -267,13 +327,10 @@ func (t *Table) readLoop(ctx context.Context, c *conn) {
 			}
 			idle.Reset(idleTimeout)
 			now := t.cfg.Clock.Now()
-			tokens = min(rateBurst, tokens+now.Sub(last).Seconds()*ratePerSecond)
-			last = now
-			if tokens < 1 {
+			if !t.rates.take(c.player, now) {
 				t.kick(c, pb.ErrorCode_ERROR_CODE_RATE_LIMITED, 4006)
 				return
 			}
-			tokens--
 			if !in.ok || !t.handle(c, in.m, now) {
 				t.kick(c, pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, 4003)
 				return

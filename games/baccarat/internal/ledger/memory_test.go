@@ -72,6 +72,17 @@ func (b *book) balance(p ledger.PlayerID) int64 {
 	return v
 }
 
+// gone 確認 p 已被移出帳本（餘額讀起來是 0），而且移出帳本的合計是 retired。
+func (b *book) gone(p ledger.PlayerID, retired int64) {
+	b.t.Helper()
+	if got := b.balance(p); got != 0 {
+		b.t.Fatalf("%s 應被移除（餘額 0），得到 %d", p, got)
+	}
+	if ret, err := b.Retired(b.t.Context()); err != nil || ret != retired {
+		b.t.Fatalf("移出帳本應為 %d，得到 %d（%v）", retired, ret, err)
+	}
+}
+
 func (b *book) size() (players, rounds, bets int) { return b.Size() }
 
 // conserved 斷言積分守恆：列出的玩家（含已被移除的，餘額是 0）＋莊家＋這些局的託管＋移出帳本＝發出的積分；
@@ -144,6 +155,9 @@ func TestForgetsSettledOldRounds(t *testing.T) {
 	gone, _ := b.Forgotten(ctx)
 	if gone[sim.KindBet].Count != 4 || gone[sim.KindLose].Count != 4 || gone[sim.KindLose].Stake != 400 {
 		t.Fatalf("忘掉的 4 局應各有一注押 100 輸掉，得到 %v", gone)
+	}
+	if s := b.Stats(); s != (ledger.Stats{}) {
+		t.Fatalf("照保留局數忘局不算提早，也沒有滿：%+v", s)
 	}
 	b.want("忘掉的局再扣款", b.PlaceBet(ctx, b.bet("a", "new", rounds[0], 100)), ledger.ErrEscrowClosed)
 	b.want("忘掉的局重送原本的注", b.PlaceBet(ctx, first), ledger.ErrEscrowClosed)
@@ -243,44 +257,77 @@ func TestBetCap(t *testing.T) {
 	if _, nr, nb := b.size(); nr != 1 || nb != 1 {
 		t.Fatalf("提早忘掉 r1 之後應剩 1 局、1 筆，得到 %d 局、%d 筆", nr, nb)
 	}
+	if s := b.Stats(); s.FullBets != 1 || s.EarlyForgottenRounds != 1 {
+		t.Fatalf("計數應為滿了拒絕 1 次、提早忘局 1 局，得到 %+v", s)
+	}
 	b.conserved([]ledger.PlayerID{"a"}, []ledger.RoundID{"r1", "r2"})
 }
 
-// 玩家數到了上界：新玩家進來時移除最久沒動、沒有託管中注的玩家；他的餘額記入移出帳本，加總守恆；
-// 他再進來視同新玩家，重新發積分。
-func TestEvictsLeastRecentlyActivePlayer(t *testing.T) {
+// 玩家數到了上界：新玩家進來時移除一位可以移除的玩家，餘額記入移出帳本，加總守恆；他再進來視同新玩家，重新發積分。
+// 順序：先挑餘額仍是初始值的（回來再發一份，和沒被移除一樣），同一類裡挑最久沒動的；都變過了才挑餘額變過、最久沒動的。
+func TestEvictionOrder(t *testing.T) {
 	t.Parallel()
 	b := newBook(t, ledger.Limits{KeepRounds: 10, MaxBets: 1000, MaxPlayers: 3, MaxForgotten: 100})
 	ctx := t.Context()
 	for _, p := range []ledger.PlayerID{"a", "b", "c"} {
 		b.ok("發積分", b.Grant(ctx, p))
 	}
-	b.playRound("a", "r1") // a 動過：最久沒動的是 b
-	b.balance("c")         // 讀餘額也算動過
+	b.playRound("a", "r1") // a 的餘額變了；a 也是三位裡最久沒動的
+	b.balance("b")         // 讀餘額也算動過：餘額沒變的裡面最久沒動的是 c
 	b.ok("發積分給 d", b.Grant(ctx, "d"))
-	if got := b.balance("b"); got != 0 {
-		t.Fatalf("b 應被移除（餘額 0），得到 %d", got)
+	b.gone("c", ledger.NewPlayerGrant)
+	b.ok("發積分給 e", b.Grant(ctx, "e"))
+	b.gone("b", 2*ledger.NewPlayerGrant)
+	if got := b.balance("a"); got != ledger.NewPlayerGrant-100 {
+		t.Fatalf("餘額變過的 a 比餘額沒變的先被移除：餘額 %d", got)
 	}
-	if ret, _ := b.Retired(ctx); ret != ledger.NewPlayerGrant {
-		t.Fatalf("移出帳本應為 b 的 %d，得到 %d", ledger.NewPlayerGrant, ret)
-	}
+	b.playRound("d", "r2")
+	b.ok("發積分給 f", b.Grant(ctx, "f")) // 餘額沒變的只剩 e
+	b.gone("e", 3*ledger.NewPlayerGrant)
+	b.playRound("f", "r3")
+	b.ok("發積分給 g", b.Grant(ctx, "g")) // 全都變過：最久沒動的 a
+	b.gone("a", 4*ledger.NewPlayerGrant-100)
 	if np, _, _ := b.size(); np != 3 {
 		t.Fatalf("應剩 3 位玩家，得到 %d", np)
 	}
-	everyone := []ledger.PlayerID{"a", "b", "c", "d"}
-	b.conserved(everyone, []ledger.RoundID{"r1"})
-	// b 回來：重新發一份，最久沒動的 a 被移除
-	b.ok("b 再進來", b.Grant(ctx, "b"))
-	if got := b.balance("b"); got != ledger.NewPlayerGrant {
-		t.Fatalf("b 再進來應重新拿到 %d，得到 %d", ledger.NewPlayerGrant, got)
+	b.ok("c 再進來", b.Grant(ctx, "c"))
+	if got := b.balance("c"); got != ledger.NewPlayerGrant {
+		t.Fatalf("c 再進來應重新拿到 %d，得到 %d", ledger.NewPlayerGrant, got)
 	}
-	if g, _ := b.Granted(ctx); g != 5*ledger.NewPlayerGrant {
-		t.Fatalf("發出的積分應為 5 份，得到 %d", g)
+	if g, _ := b.Granted(ctx); g != 8*ledger.NewPlayerGrant {
+		t.Fatalf("發出的積分應為 8 份，得到 %d", g)
 	}
-	if got := b.balance("a"); got != 0 {
-		t.Fatalf("a 應被移除，得到 %d", got)
+	if s := b.Stats(); s.EvictedPlayers != 5 || s.FullPlayers != 0 {
+		t.Fatalf("計數應為移除 5 位、沒有拒絕，得到 %+v", s)
 	}
-	b.conserved(everyone, []ledger.RoundID{"r1"})
+	b.conserved([]ledger.PlayerID{"a", "b", "c", "d", "e", "f", "g"}, []ledger.RoundID{"r1", "r2", "r3"})
+}
+
+// 在座的玩家不會被移除，不論多久沒動、餘額變沒變；離座之後才可以。全都在座時新玩家拿不到帳戶（ErrFull），沒有任何效果。
+func TestNeverEvictsSeatedPlayer(t *testing.T) {
+	t.Parallel()
+	b := newBook(t, ledger.Limits{KeepRounds: 10, MaxBets: 1000, MaxPlayers: 2, MaxForgotten: 100})
+	ctx := t.Context()
+	b.ok("a 入座", b.Seat(ctx, "a"))
+	b.ok("b 入座", b.Seat(ctx, "b"))
+	b.want("全都在座", b.Grant(ctx, "c"), ledger.ErrFull)
+	if g, _ := b.Granted(ctx); g != 2*ledger.NewPlayerGrant {
+		t.Fatalf("被拒的發積分有效果：發出 %d", g)
+	}
+	b.ok("b 離座", b.Unseat(ctx, "b"))
+	b.ok("發積分給 c", b.Grant(ctx, "c")) // a 最久沒動、餘額也沒變，但在座
+	if got := b.balance("b"); got != 0 {
+		t.Fatalf("離座的 b 應被移除，得到 %d", got)
+	}
+	b.ok("c 入座", b.Seat(ctx, "c"))
+	b.want("又全都在座", b.Grant(ctx, "d"), ledger.ErrFull)
+	if got := b.balance("a"); got != ledger.NewPlayerGrant {
+		t.Fatalf("在座的 a 被移除了：餘額 %d", got)
+	}
+	if s := b.Stats(); s.EvictedPlayers != 1 || s.FullPlayers != 2 {
+		t.Fatalf("計數應為移除 1 位、拒絕 2 次，得到 %+v", s)
+	}
+	b.conserved([]ledger.PlayerID{"a", "b", "c"}, nil)
 }
 
 // 有託管中注的玩家不移除；全部都有託管中的注時，新玩家回 ErrFull、沒有任何效果。

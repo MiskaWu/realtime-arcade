@@ -67,10 +67,17 @@ type Totals [sim.NumKinds + 1]Total
 type Ledger interface {
 	// Grant 發新玩家的積分（交易鍵 grant/<p>）：第一次發 NewPlayerGrant，之後不再發。可能的拒絕：ErrInvalid、ErrFull。
 	Grant(ctx context.Context, p PlayerID) error
+	// Seat 是玩家坐上牌桌：沒有帳戶就照 Grant 發積分，並標記為在座，直到 Unseat。可能的拒絕：同 Grant。
+	// 會移除帳戶的實作（第一版的記憶體替身）不移除在座的玩家；不移除帳戶的實作，Seat 就是 Grant、Unseat 不做事。
+	Seat(ctx context.Context, p PlayerID) error
+	// Unseat 是玩家離開牌桌，取消在座的標記；餘額不變。可能的拒絕：ErrInvalid。
+	Unseat(ctx context.Context, p PlayerID) error
 	// Balance 是玩家的餘額；沒見過的玩家是 0。
 	Balance(ctx context.Context, p PlayerID) (int64, error)
 
 	// PlaceBet 扣款。可能的拒絕：ErrInsufficient、ErrEscrowClosed、ErrKeyConflict、ErrInvalid、ErrFull。
+	// 前提：牌桌只送正在收注的那一局（table 的 TestLedgerOnlySeesOpenRound 釘住）。第一版的記憶體帳本只認得最近
+	// MaxForgotten 個已忘的局號，更舊的局號送進來會被當成新的一局；交易鍵的去重也只在保留的局數內成立。
 	PlaceBet(ctx context.Context, b Bet) error
 	// CloseBet 了結一注。可能的拒絕：ErrUnknownBet、ErrKeyConflict、ErrInvalid（本金或局號和那一注不符也算）。
 	CloseBet(ctx context.Context, c Close) error
@@ -93,7 +100,7 @@ type Auditor interface {
 	House(ctx context.Context) (int64, error)
 	// Granted 是發過的積分總和；Σ W[p] + Σ E[r] + H + Retired 恆等於它。
 	Granted(ctx context.Context) (int64, error)
-	// Retired 是被移出帳本的玩家帶走的餘額（記憶體帳本到了玩家數上界時移除最久沒動的玩家）；不移除玩家的帳本恆為 0。
+	// Retired 是被移出帳本的玩家帶走的餘額（記憶體帳本到了玩家數上界時移除不在座、沒有託管中注的玩家）；不移除玩家的帳本恆為 0。
 	Retired(ctx context.Context) (int64, error)
 	// Forgotten 是已經忘掉的局依種類的合計（記憶體帳本只留最近的局；忘掉的局每一注都已了結、託管為 0）。
 	// 不忘局的帳本恆為零。莊家損益與玩家合計照依種類的合計重算時，要連它一起算。

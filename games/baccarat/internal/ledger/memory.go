@@ -17,7 +17,8 @@ const (
 	// KeepRounds 是保留的局數：本局與前 11 局，比牌桌的去重範圍（本局與前 DEDUPE_ROUNDS = 10 局）多一局，
 	// 帳本在那段期間仍是最後一道去重。
 	KeepRounds = 12
-	// MaxBets 是注的紀錄（含被拒的）總數上限：保留的局數 × 每桌 100 座 × 每人每局 64 個注單編號 = 76,800，再留餘裕。
+	// MaxBets 是注的紀錄（含被拒的）總數上限：（保留的局數＋進行中的一局）× 每桌每局最多 6,400 筆（座位數 × 每人每局 64 個注單編號）
+	// = 83,200，再留餘裕（table 的 TestLedgerBetCapCoversRetention 釘住）。
 	MaxBets = 100_000
 	// MaxPlayers 是錢包數上限。
 	MaxPlayers = 20_000
@@ -31,7 +32,8 @@ type Limits struct {
 	KeepRounds int
 	// MaxBets：注的紀錄總數上限。到了上限先提早忘掉已了結完的局；還是滿的，新的扣款回 ErrFull、不留紀錄。
 	MaxBets int
-	// MaxPlayers：錢包數上限。到了上限，新玩家進來時移除最久沒動、沒有託管中注的玩家；他的餘額記入 Retired，加總照樣守恆。
+	// MaxPlayers：錢包數上限。到了上限，新玩家進來時移除一位不在座、沒有託管中注的玩家：先挑餘額仍是 NewPlayerGrant 的
+	// （他回來再發一份，和沒被移除一樣），沒有才挑餘額變過的；同一類裡挑最久沒動的。他的餘額記入 Retired，加總照樣守恆。
 	MaxPlayers int
 	// MaxForgotten：已忘掉的局號記得幾個。
 	MaxForgotten int
@@ -43,7 +45,8 @@ type Memory struct {
 	mu        sync.Mutex
 	lim       Limits
 	players   map[PlayerID]*account // 有這個鍵就是發過積分、還沒被移除
-	idle      *list.List            // 玩家依最後一次動作排序，最久沒動的在後面；值是 PlayerID
+	fresh     *list.List            // 可以移除、餘額仍是 NewPlayerGrant 的玩家，最久沒動的在後面；值是 PlayerID
+	used      *list.List            // 可以移除、餘額變過的玩家，排法同上
 	house     int64
 	granted   int64
 	retired   int64  // 被移除的玩家帶走的餘額
@@ -54,12 +57,31 @@ type Memory struct {
 	forgotLog []RoundID // 環狀，長度 MaxForgotten
 	forgotAt  int
 	bets      map[Ref]*betRecord
+	stats     Stats
+}
+
+// Stats 是記憶體帳本碰到上界的次數，給營運看帳本是不是常常滿（指標由 app 註冊）。
+type Stats struct {
+	EvictedPlayers       int64 // 到了玩家數上界時移除的玩家數
+	EarlyForgottenRounds int64 // 注的紀錄滿了、在保留的局數內提早忘掉的局數
+	FullBets             int64 // 注的紀錄滿了、提早忘局也騰不出空間而拒絕的扣款數
+	FullPlayers          int64 // 玩家數滿了、沒有可以移除的玩家而拒絕的新帳戶數
+}
+
+// Stats 見型別說明。
+func (m *Memory) Stats() Stats {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.stats
 }
 
 type account struct {
 	wallet int64
-	open   int // 託管中的注數；大於 0 時不會被移除
-	elem   *list.Element
+	open   int  // 託管中的注數；大於 0 時不會被移除
+	seated bool // 在座；在座時不會被移除
+	// elem 是它在 fresh 或 used 裡的位置（in 是哪一條）；不能移除時兩者都是 nil。
+	elem *list.Element
+	in   *list.List
 }
 
 type roundBook struct {
@@ -92,7 +114,7 @@ func NewMemory() *Memory {
 func NewMemoryWithLimits(l Limits) *Memory {
 	l.KeepRounds, l.MaxBets, l.MaxPlayers, l.MaxForgotten = max(l.KeepRounds, 1), max(l.MaxBets, 1), max(l.MaxPlayers, 1), max(l.MaxForgotten, 1)
 	return &Memory{
-		lim: l, players: map[PlayerID]*account{}, idle: list.New(),
+		lim: l, players: map[PlayerID]*account{}, fresh: list.New(), used: list.New(),
 		rounds: map[RoundID]*roundBook{}, forgotten: map[RoundID]struct{}{}, forgotLog: make([]RoundID, l.MaxForgotten),
 		bets: map[Ref]*betRecord{},
 	}
@@ -112,16 +134,55 @@ func (m *Memory) Grant(_ context.Context, p PlayerID) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_, err := m.account(p)
+	return err
+}
+
+// Seat 見 Ledger。
+func (m *Memory) Seat(_ context.Context, p PlayerID) error {
+	if !validID(string(p)) {
+		return fmt.Errorf("入座 %q：%w", p, ErrInvalid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, err := m.account(p)
+	if err != nil {
+		return err
+	}
+	a.seated = true
+	m.touch(p, a)
+	return nil
+}
+
+// Unseat 見 Ledger。
+func (m *Memory) Unseat(_ context.Context, p PlayerID) error {
+	if !validID(string(p)) {
+		return fmt.Errorf("離座 %q：%w", p, ErrInvalid)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if a, ok := m.players[p]; ok {
-		m.idle.MoveToFront(a.elem)
-		return nil
+		a.seated = false
+		m.touch(p, a)
+	}
+	return nil
+}
+
+// account 取玩家的帳戶，沒有就發積分開一個（滿了先移除一位）。呼叫端已持有鎖。
+func (m *Memory) account(p PlayerID) (*account, error) {
+	if a, ok := m.players[p]; ok {
+		m.touch(p, a)
+		return a, nil
 	}
 	if len(m.players) >= m.lim.MaxPlayers && !m.evictOne() {
-		return fmt.Errorf("發積分給 %q：%w", p, ErrFull)
+		m.stats.FullPlayers++
+		return nil, fmt.Errorf("發積分給 %q：%w", p, ErrFull)
 	}
-	m.players[p] = &account{wallet: NewPlayerGrant, elem: m.idle.PushFront(p)}
+	a := &account{wallet: NewPlayerGrant}
+	m.players[p] = a
 	m.granted += NewPlayerGrant
-	return nil
+	m.touch(p, a)
+	return a, nil
 }
 
 // Balance 見 Ledger。
@@ -132,7 +193,7 @@ func (m *Memory) Balance(_ context.Context, p PlayerID) (int64, error) {
 	if !ok {
 		return 0, nil
 	}
-	m.idle.MoveToFront(a.elem)
+	m.touch(p, a)
 	return a.wallet, nil
 }
 
@@ -152,6 +213,7 @@ func (m *Memory) PlaceBet(_ context.Context, b Bet) error {
 			return fmt.Errorf("扣款 %+v：%w", b, ErrEscrowClosed)
 		}
 		if len(m.bets) >= m.lim.MaxBets {
+			m.stats.FullBets++
 			return fmt.Errorf("扣款 %+v：%w", b, ErrFull)
 		}
 		rec = &betRecord{bet: b}
@@ -171,7 +233,7 @@ func (m *Memory) PlaceBet(_ context.Context, b Bet) error {
 			m.post(b, sim.KindBet, sim.BetEntries(b.Stake), 0)
 		}
 		if a != nil {
-			m.idle.MoveToFront(a.elem)
+			m.touch(b.Ref.Player, a)
 		}
 	}
 	switch {
@@ -207,7 +269,7 @@ func (m *Memory) CloseBet(_ context.Context, c Close) error {
 	m.rounds[rec.bet.Round].open--
 	if a := m.players[rec.bet.Ref.Player]; a != nil { // 有託管中的注就不會被移除，所以一定在
 		a.open--
-		m.idle.MoveToFront(a.elem)
+		m.touch(rec.bet.Ref.Player, a)
 	}
 	m.forget(false)
 	return nil
@@ -304,9 +366,13 @@ func (m *Memory) forget(force bool) {
 	kept := m.order[:0]
 	for i, r := range m.order {
 		b := m.rounds[r]
-		old := i < n-m.lim.KeepRounds || (force && len(m.bets) >= m.lim.MaxBets)
+		recent := i >= n-m.lim.KeepRounds
+		old := !recent || (force && len(m.bets) >= m.lim.MaxBets)
 		if old && b.closed && b.open == 0 {
 			m.drop(r, b)
+			if recent {
+				m.stats.EarlyForgottenRounds++
+			}
 			continue
 		}
 		kept = append(kept, r)
@@ -335,14 +401,33 @@ func (m *Memory) drop(r RoundID, b *roundBook) {
 	m.forgotten[r] = struct{}{}
 }
 
-// evictOne 移除最久沒動、沒有託管中注的玩家，餘額記入 retired；沒有可以移除的回 false。呼叫端已持有鎖。
+// touch 記下玩家剛動過，並把帳戶放進它現在該在的清單：在座或有託管中的注就不在任何一條（不能移除），
+// 否則照餘額放進 fresh 或 used 的最前面。帳戶的餘額、在座、託管中的注數一變，呼叫端就呼叫它。呼叫端已持有鎖。
+func (m *Memory) touch(p PlayerID, a *account) {
+	if a.elem != nil {
+		a.in.Remove(a.elem)
+		a.elem, a.in = nil, nil
+	}
+	if a.seated || a.open > 0 {
+		return
+	}
+	a.in = m.used
+	if a.wallet == NewPlayerGrant {
+		a.in = m.fresh
+	}
+	a.elem = a.in.PushFront(p)
+}
+
+// evictOne 移除一位可以移除的玩家（不在座、沒有託管中的注）：先挑餘額仍是初始值、最久沒動的，沒有才挑餘額變過的。
+// 餘額記入 retired；沒有可以移除的回 false。清單裡只有可以移除的玩家，所以是 O(1)。呼叫端已持有鎖。
 func (m *Memory) evictOne() bool {
-	for e := m.idle.Back(); e != nil; e = e.Prev() {
-		p, _ := e.Value.(PlayerID)
-		if a := m.players[p]; a.open == 0 {
-			m.retired += a.wallet
-			m.idle.Remove(e)
+	for _, l := range []*list.List{m.fresh, m.used} {
+		if e := l.Back(); e != nil {
+			p, _ := e.Value.(PlayerID)
+			m.retired += m.players[p].wallet
+			l.Remove(e)
 			delete(m.players, p)
+			m.stats.EvictedPlayers++
 			return true
 		}
 	}
