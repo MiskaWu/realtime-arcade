@@ -17,17 +17,37 @@ type Runner func(n int, job func(i int))
 // 很多 goroutine 讀同一份資料會互相拖慢，核心越多越慢；要快就每次交出新載入的一份。
 type Machines func() (*sim.Machine, error)
 
-// Stats 是走過全部停輪組合的結果。贏分的單位是線注。
+// Stats 是走過全部停輪組合的結果。贏分的單位是線注；有免費遊戲時是基本局的贏分（含 scatter），不含免費遊戲。
 type Stats struct {
-	Cycle int64           // 停輪組合數
-	Units int64           // 總押注是線注的幾倍
-	Wins  map[int64]int64 // 一局的贏分 → 組合數；含 0
-	Lines [][]int64       // [符號][連線數] → 付錢的筆數，全部線加總
+	Cycle     int64             // 停輪組合數
+	Units     int64             // 總押注是線注的幾倍
+	Wins      map[int64]int64   // 一局的贏分 → 組合數；含 0
+	Lines     [][]int64         // [符號][連線數] → 付錢的筆數，全部線加總
+	Paid      []int64           // [符號] → 贏分合計
+	Awarded   int64             // 其中由追加流程在基本局盤面上付的（scatter）
+	Triggered map[Trigger]int64 // 觸發免費遊戲的組合：基本局贏分、轉數 → 組合數
 }
+
+// Trigger 是觸發免費遊戲的一種結果。
+type Trigger struct {
+	Win   int64 // 基本局贏分（線注）
+	Spins int   // 給幾轉
+}
+
+// exhaustSource 交出窮舉一個工作要用的 Machine（只跑判獎機制）與免費遊戲（沒有時是 nil）。
+type exhaustSource func() (*sim.Machine, Feature, error)
 
 // Exhaust 走過全部停輪組合，每一個都跑真正的判獎。還要抽樣的機制不能窮舉，會得到 sim.ErrNoSource。
 func Exhaust(machines Machines, run Runner) (*Stats, error) {
-	m, err := machines()
+	return exhaust(func() (*sim.Machine, Feature, error) {
+		m, err := machines()
+		return m, nil, err
+	}, run)
+}
+
+// exhaust 同 Exhaust；有免費遊戲時，每個組合判獎後再呼叫它的 Award，記下基本局贏分與給幾轉。
+func exhaust(machines exhaustSource, run Runner) (*Stats, error) {
+	m, _, err := machines()
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +65,8 @@ func Exhaust(machines Machines, run Runner) (*Stats, error) {
 }
 
 func newStats(m *sim.Machine) *Stats {
-	s := &Stats{Units: m.Units(), Wins: make(map[int64]int64), Lines: make([][]int64, len(m.Title().Symbols))}
+	n := len(m.Title().Symbols)
+	s := &Stats{Units: m.Units(), Wins: make(map[int64]int64), Lines: make([][]int64, n), Paid: make([]int64, n), Triggered: make(map[Trigger]int64)}
 	for i := range s.Lines {
 		s.Lines[i] = make([]int64, m.Title().Reels+1)
 	}
@@ -53,8 +74,8 @@ func newStats(m *sim.Machine) *Stats {
 }
 
 // exhaustFrom 固定第 1 輪的停點，走過其他輪的全部組合；最後一輪轉得最快。
-func exhaustFrom(machines Machines, stop int) (*Stats, error) {
-	m, err := machines()
+func exhaustFrom(machines exhaustSource, stop int) (*Stats, error) {
+	m, feature, err := machines()
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +90,25 @@ func exhaustFrom(machines Machines, stop int) (*Stats, error) {
 		if err != nil {
 			return nil, fmt.Errorf("第 1 輪停在 %d: %w", stop, err)
 		}
+		spins := 0
+		if feature != nil {
+			before := len(s.Wins())
+			if spins, err = feature.Award(s); err != nil {
+				return nil, fmt.Errorf("第 1 輪停在 %d: %w", stop, err)
+			}
+			for _, w := range s.Wins()[before:] {
+				win += w.Multiplier
+				st.Awarded += w.Multiplier
+			}
+		}
 		st.Cycle++
 		st.Wins[win]++
+		if spins > 0 {
+			st.Triggered[Trigger{win, spins}]++
+		}
 		for _, w := range s.Wins() {
 			st.Lines[w.Symbol][w.Count]++
+			st.Paid[w.Symbol] += w.Multiplier
 		}
 		reel := len(strips) - 1
 		for ; reel > 0; reel-- { // 進位
@@ -90,8 +126,15 @@ func exhaustFrom(machines Machines, stop int) (*Stats, error) {
 
 func (s *Stats) add(o *Stats) {
 	s.Cycle += o.Cycle
+	s.Awarded += o.Awarded
 	for win, n := range o.Wins {
 		s.Wins[win] += n
+	}
+	for tr, n := range o.Triggered {
+		s.Triggered[tr] += n
+	}
+	for i, n := range o.Paid {
+		s.Paid[i] += n
 	}
 	for i, row := range o.Lines {
 		for j, n := range row {
@@ -141,6 +184,41 @@ func (s *Stats) Variance() *big.Rat {
 	second := new(big.Rat).SetFrac(s.SumSquares(), new(big.Int).Mul(big.NewInt(s.Cycle), big.NewInt(s.Units*s.Units)))
 	mean := s.RTP()
 	return second.Sub(second, mean.Mul(mean, mean))
+}
+
+// Shares 是每個符號對 RTP 的貢獻（每單位總押注），照符號的順序。
+func (s *Stats) Shares() []*big.Rat {
+	out := make([]*big.Rat, len(s.Paid))
+	for i, n := range s.Paid {
+		out[i] = big.NewRat(n, s.Cycle*s.Units)
+	}
+	return out
+}
+
+// Awards 是觸發的組合加總的轉數 ΣN、轉數平方 ΣN² 與基本局贏分乘轉數 Σb·N（沒觸發的組合 N = 0）。
+func (s *Stats) Awards() (n, n2, winN *big.Int) {
+	n, n2, winN = new(big.Int), new(big.Int), new(big.Int)
+	for tr, count := range s.Triggered {
+		c, spins := big.NewInt(count), big.NewInt(int64(tr.Spins))
+		n.Add(n, new(big.Int).Mul(c, spins))
+		n2.Add(n2, new(big.Int).Mul(c, new(big.Int).Mul(spins, spins)))
+		winN.Add(winN, new(big.Int).Mul(c, new(big.Int).Mul(spins, big.NewInt(tr.Win))))
+	}
+	return n, n2, winN
+}
+
+// TriggerRate 是觸發免費遊戲的機率。
+func (s *Stats) TriggerRate() *big.Rat {
+	var n int64
+	for _, count := range s.Triggered {
+		n += count
+	}
+	return big.NewRat(n, s.Cycle)
+}
+
+// Model 是只有基本局（沒有免費遊戲）時，蒙地卡羅比對用的精確值。
+func (s *Stats) Model() Model {
+	return Model{Units: s.Units, RTP: s.RTP(), Variance: s.Variance(), HitRate: s.HitRate(), TriggerRate: s.TriggerRate()}
 }
 
 // Max 是最大的贏分與它的組合數。
