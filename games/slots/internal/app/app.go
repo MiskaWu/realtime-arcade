@@ -27,8 +27,10 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
 
-// memoryLimit 是記憶體儲存的上限（局紀錄加玩家數）。一局約 1 KB，容器上限 256 MB。
-const memoryLimit = 100_000
+// memoryLimit 是記憶體儲存的上限（局紀錄加玩家數）。一局連同分錄約 1 KB（實測 10 萬局約 89 MB）；
+// 容器上限 128 MB、GOMEMLIMIT 96 MiB（deploy/README.md），還要留給連線與執行環境，
+// 所以塞滿時不超過 48 MB，由 TestMemoryStoreFitsTheContainer 釘住。
+const memoryLimit = 30_000
 
 // App 是組裝好的伺服器。
 type App struct {
