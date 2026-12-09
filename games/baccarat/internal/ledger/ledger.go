@@ -14,13 +14,14 @@ import (
 // NewPlayerGrant 是新玩家第一次進來時發的積分。
 const NewPlayerGrant = 10_000
 
-// 帳本的拒絕。除了 ErrInvalid 與 ErrUnknownBet，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
+// 帳本的拒絕。除了 ErrInvalid、ErrUnknownBet 與 ErrFull，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
 var (
 	ErrInsufficient = errors.New("餘額不足")
 	ErrEscrowClosed = errors.New("這局的託管已關閉")
 	ErrKeyConflict  = errors.New("同一個交易鍵已經有內容不同的交易")
 	ErrUnknownBet   = errors.New("沒有這筆已生效的注") // 沒有記錄：注之後生效了，可以用同一個鍵再送
 	ErrInvalid      = errors.New("交易的內容不合規定") // 沒有記錄：呼叫端寫錯
+	ErrFull         = errors.New("帳本已滿")      // 沒有記錄：記憶體帳本到了上界，稍後可以用同一個鍵再送
 )
 
 // PlayerID 是玩家。三種識別字都不得是空字串或含「/」（交易鍵用「/」分段）。
@@ -64,12 +65,12 @@ type Totals [sim.NumKinds + 1]Total
 // Ledger 是牌桌要的帳本。每一個寫入都是原子的、同一個交易鍵只生效一次；可以同時從多個 goroutine 呼叫。
 // 回 nil 或上面的拒絕是確定結果；其他錯誤（例如逾時）代表結果不明，以同一個鍵重送。
 type Ledger interface {
-	// Grant 發新玩家的積分（交易鍵 grant/<p>）：第一次發 NewPlayerGrant，之後不再發。
+	// Grant 發新玩家的積分（交易鍵 grant/<p>）：第一次發 NewPlayerGrant，之後不再發。可能的拒絕：ErrInvalid、ErrFull。
 	Grant(ctx context.Context, p PlayerID) error
 	// Balance 是玩家的餘額；沒見過的玩家是 0。
 	Balance(ctx context.Context, p PlayerID) (int64, error)
 
-	// PlaceBet 扣款。可能的拒絕：ErrInsufficient、ErrEscrowClosed、ErrKeyConflict、ErrInvalid。
+	// PlaceBet 扣款。可能的拒絕：ErrInsufficient、ErrEscrowClosed、ErrKeyConflict、ErrInvalid、ErrFull。
 	PlaceBet(ctx context.Context, b Bet) error
 	// CloseBet 了結一注。可能的拒絕：ErrUnknownBet、ErrKeyConflict、ErrInvalid（本金或局號和那一注不符也算）。
 	CloseBet(ctx context.Context, c Close) error
@@ -90,6 +91,11 @@ type Auditor interface {
 	Escrow(ctx context.Context, r RoundID) (int64, error)
 	// House 是 H：莊家的損益，可以為負。
 	House(ctx context.Context) (int64, error)
-	// Granted 是發過的積分總和；Σ W[p] + Σ E[r] + H 恆等於它。
+	// Granted 是發過的積分總和；Σ W[p] + Σ E[r] + H + Retired 恆等於它。
 	Granted(ctx context.Context) (int64, error)
+	// Retired 是被移出帳本的玩家帶走的餘額（記憶體帳本到了玩家數上界時移除最久沒動的玩家）；不移除玩家的帳本恆為 0。
+	Retired(ctx context.Context) (int64, error)
+	// Forgotten 是已經忘掉的局依種類的合計（記憶體帳本只留最近的局；忘掉的局每一注都已了結、託管為 0）。
+	// 不忘局的帳本恆為零。莊家損益與玩家合計照依種類的合計重算時，要連它一起算。
+	Forgotten(ctx context.Context) (Totals, error)
 }

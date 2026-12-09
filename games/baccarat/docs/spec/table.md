@@ -192,7 +192,7 @@ stateDiagram-v2
 |---|---|---|---|
 | 1 | `(玩家, bet_id)` 沒見過 | 見過且內容（局號、區、積分）相同：回覆這個 `bet_id` 目前的結果，帶「重送」標記，不論目前狀態與局號（見下方「冪等」）。見過但內容不同：`BET_ID_CONFLICT` | 否（第一筆不變） |
 | 2 | 局號是目前的局 | `ROUND_MISMATCH`（局號不符） | 否 |
-| 3 | 這位玩家本局已記錄的 `bet_id` 少於 `BET_IDS_PER_ROUND` 個 | `TOO_MANY_BETS` | 否 |
+| 3 | 這位玩家本局已記錄的 `bet_id` 少於 `BET_IDS_PER_ROUND` 個；本桌本局已記錄的少於 `TABLE_SEATS` × `BET_IDS_PER_ROUND` 個 | 玩家的那一半：`TOO_MANY_BETS`；全桌的那一半：`BUSY` | 否 |
 | 4 | 目前狀態是 OPEN | `LATE`（晚到）；VOID 時為 `ROUND_VOID`；PAUSED 時為 `TABLE_PAUSED` | 是 |
 | 5 | 區是閒、莊、和之一 | `BAD_AREA` | 是 |
 | 6 | 積分是押注單位 `UNIT`（[game-rules.md](game-rules.md) §4）的正整數倍 | `BAD_AMOUNT` | 是 |
@@ -204,7 +204,7 @@ stateDiagram-v2
 - **第一筆扣款還在處理中時重送**：回覆 `BetPending`（處理中，帶重送標記），不送新的扣款，截止前後都一樣。扣款有確定結果時，伺服器只送一次接受或拒絕；之後再重送，回覆記下的結果。
 - **確定結果**：記入去重紀錄的拒絕（檢查 4～7）與帳本的接受、拒絕，是這個 `bet_id` 的確定結果，之後不會改變。這些拒絕都沒有任何帳本效果，所以收到 `LATE` 等原因代表「這個 `bet_id` 沒有扣積分」。
 - **沒有被處理**：`BET_ID_CONFLICT`、`ROUND_MISMATCH`、`TOO_MANY_BETS`、`BUSY`（含 §8 輸入佇列滿時讀取端直接回的 `BUSY`）表示這則訊息沒有被處理，`bet_id` 的狀態不變。對第一次送出的 `bet_id`，這也代表沒有扣積分；但重送超過保留範圍的舊 `bet_id` 時，`ROUND_MISMATCH` 不代表原本那一注沒有扣款，要以快照或局紀錄為準。`BUSY` 之後可以用同一個或新的 `bet_id` 再送。
-- 去重紀錄保留本局與前 `DEDUPE_ROUNDS` 局，每位玩家每局最多 `BET_IDS_PER_ROUND` 筆，所以每桌最多 (`DEDUPE_ROUNDS` + 1) × `TABLE_SEATS` × `BET_IDS_PER_ROUND` 筆（目前 70,400）。帳本的交易鍵是最後一道去重。
+- 去重紀錄保留本局與前 `DEDUPE_ROUNDS` 局，每局最多 `TABLE_SEATS` × `BET_IDS_PER_ROUND` 筆（檢查 3 的全桌那一半：玩家離開就空出座位，同一局可以換人，所以這個上限要另外數，不能從座位數推出來），所以每桌最多 (`DEDUPE_ROUNDS` + 1) × `TABLE_SEATS` × `BET_IDS_PER_ROUND` 筆（目前 70,400）。每筆只記局號、`bet_id`、區、積分與確定結果，不留整則訊息：訊息可以帶未知欄位，留著的話每筆的大小由用戶端決定。帳本的交易鍵是最後一道去重（第一版的記憶體帳本保留 12 局，比去重範圍多一局；[game-rules.md](game-rules.md) §6「記憶體替身只留最近的帳」）。記憶體帳本到了上界、拒絕新的扣款時，牌桌回 `BUSY`，這則訊息沒有被處理、不記入去重紀錄。
 
 ## 6. 伺服器時鐘、倒數與介面截止
 
@@ -228,6 +228,7 @@ stateDiagram-v2
 | 每桌的輸入佇列（玩家指令） | `INPUT_QUEUE` | 讀取端立刻回覆 `BUSY`，不排隊、不阻塞；這則訊息沒有被處理（§5）。帳本回覆與控制訊號走另一條通道，不受影響（§4.1） |
 | 每桌處理中的扣款 | `MAX_PENDING_DEBITS` | 新的注回覆 `BUSY`（§5 檢查 8） |
 | 每位玩家每局的 `bet_id` | `BET_IDS_PER_ROUND` | 回覆 `TOO_MANY_BETS`（§5 檢查 3） |
+| 每桌每局的 `bet_id` | `TABLE_SEATS` × `BET_IDS_PER_ROUND` | 回覆 `BUSY`（§5 檢查 3） |
 | 每條連線的送出佇列 | 由 `platform/wsconn` 決定 | 踢掉這條慢連線；該玩家的注照常結算，重連後從快照取回 |
 | 每條連線的下注速率 | 由 `platform/wsconn` 決定 | 超過的訊息被拒並計數 |
 | 全桌押注總額的廣播 | 最多每 500 ms 一次 | 合併成一次；個別注的接受與拒絕只回給本人 |

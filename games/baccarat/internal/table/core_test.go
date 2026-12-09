@@ -593,11 +593,12 @@ func (r *rig) checkConservation(players []ledger.PlayerID) {
 	h, err1 := r.led.House(ctx)
 	e, err2 := r.led.Escrow(ctx, ledger.RoundID(r.c.roundID))
 	g, err3 := r.led.Granted(ctx)
-	if err1 != nil || err2 != nil || err3 != nil {
-		r.t.Fatal(err1, err2, err3)
+	gone, err4 := r.led.Retired(ctx)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		r.t.Fatal(err1, err2, err3, err4)
 	}
-	if sum+h+e != g {
-		r.t.Fatalf("積分不守恆：玩家 %d＋莊家 %d＋託管 %d ≠ 發出 %d", sum, h, e, g)
+	if sum+h+e+gone != g {
+		r.t.Fatalf("積分不守恆：玩家 %d＋莊家 %d＋託管 %d＋移出帳本 %d ≠ 發出 %d", sum, h, e, gone, g)
 	}
 }
 

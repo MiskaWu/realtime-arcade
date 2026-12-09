@@ -57,11 +57,19 @@ type coreConfig struct {
 	ServerBuild string
 }
 
-// betRec 是一個 bet_id 的確定結果（§5 的去重紀錄）。
+// betRec 是一個 bet_id 的確定結果（§5 的去重紀錄）。只留比對與回覆要的欄位，不留解碼後的整則訊息：
+// 訊息可能帶未知欄位，整則留著，記憶體就跟著用戶端送的長度長（lessons L-800）。
 type betRec struct {
 	seq    uint64 // 第幾局
-	bet    *pb.PlaceBet
+	round  string // 局號：記錄時一定是目前的局，和 core.roundID 共用同一份字串
+	id     string // bet_id，和去重紀錄的鍵共用同一份字串
+	area   pb.Area
+	amount uint32
 	reason pb.BetRejectReason // 0 表示已接受
+}
+
+func (r *betRec) pb() *pb.Bet {
+	return &pb.Bet{BetId: []byte(r.id), Area: r.area, Amount: r.amount, State: pb.BetState_BET_STATE_ACCEPTED}
 }
 
 // accepted 是本局已接受的一注。
@@ -105,6 +113,7 @@ type core struct {
 	lastTotals time.Time
 
 	seen    map[ledger.PlayerID]map[string]*betRec
+	recs    int // 本局記入去重紀錄的筆數，上限 Seats × BetIDsPerRound
 	missed  map[ledger.PlayerID]missed
 	history []pb.Area
 }
@@ -158,7 +167,7 @@ func (c *core) advance(ctx context.Context, now time.Time) {
 		case pb.TablePhase_TABLE_PHASE_DEALING, pb.TablePhase_TABLE_PHASE_SETTLING:
 			c.settle(ctx, now)
 		case pb.TablePhase_TABLE_PHASE_RESULT:
-			c.openOrPause(now)
+			c.openOrPause(ctx, now)
 		}
 	}
 	if !c.totalsAt.IsZero() && !now.Before(c.totalsAt) {
@@ -168,7 +177,7 @@ func (c *core) advance(ctx context.Context, now time.Time) {
 
 // --- 狀態轉移 ---
 
-func (c *core) openOrPause(now time.Time) {
+func (c *core) openOrPause(ctx context.Context, now time.Time) {
 	if c.draining || len(c.players) == 0 {
 		c.pause()
 		return
@@ -184,10 +193,23 @@ func (c *core) openOrPause(now time.Time) {
 	c.totalsAt, c.lastTotals = time.Time{}, time.Time{}
 	c.closesAt = now.Add(BetWindow)
 	c.phase = pb.TablePhase_TABLE_PHASE_OPEN
+	c.recs = 0
 	c.forgetOld()
+	c.keepSeated(ctx)
 	c.cfg.Out.broadcast(&pb.ServerMessage{Payload: &pb.ServerMessage_RoundOpened{RoundOpened: &pb.RoundOpened{
 		RoundId: c.roundID, SeedCommit: c.commit[:], ClosesAtMs: c.closesAt.UnixMilli(),
 	}}})
+}
+
+// keepSeated 每局開局時替在座的玩家確認一次帳戶。記憶體帳本到了玩家數上界時，會移除最久沒有動作的玩家
+// （game-rules §6）；只看不押的玩家在帳本裡沒有動作，每局確認一次，他就不會排到最久沒動的那一端。
+// 萬一已被移除，這一步重新發積分，和重連一樣。發過積分的玩家再呼叫 Grant 不會再發，所以對不移除玩家的帳本沒有效果。
+func (c *core) keepSeated(ctx context.Context) {
+	for p := range c.players {
+		if err := c.cfg.Ledger.Grant(ctx, p); err != nil {
+			c.cfg.Logger.ErrorContext(ctx, "開局時確認在座玩家的帳戶失敗", "err", err)
+		}
+	}
 }
 
 // forgetOld 丟掉保留範圍以前的去重紀錄與沒人來看的結果。
@@ -277,12 +299,12 @@ func (c *core) settle(ctx context.Context, now time.Time) {
 }
 
 func (c *core) closeBet(ctx context.Context, b *accepted) error {
-	st, err := sim.Settle(b.area, int64(b.rec.bet.GetAmount()), c.result.Outcome)
+	st, err := sim.Settle(b.area, int64(b.rec.amount), c.result.Outcome)
 	if err != nil {
 		return fmt.Errorf("settle: %w", err)
 	}
 	if err := c.cfg.Ledger.CloseBet(ctx, ledger.Close{
-		Ref: ledger.Ref{Player: b.player, Bet: betKey(b.rec.bet.GetBetId())}, Round: ledger.RoundID(c.roundID), Settlement: st,
+		Ref: ledger.Ref{Player: b.player, Bet: betKey(b.rec.id)}, Round: ledger.RoundID(c.roundID), Settlement: st,
 	}); err != nil {
 		return fmt.Errorf("close bet: %w", err)
 	}
@@ -328,7 +350,7 @@ func (c *core) myResult(ctx context.Context, p ledger.PlayerID) *pb.MyResult {
 	for _, b := range c.bets {
 		if b.player == p {
 			res.Returns = append(res.Returns, &pb.BetReturn{
-				BetId: b.rec.bet.GetBetId(), Area: b.rec.bet.GetArea(), Amount: b.rec.bet.GetAmount(), Returned: uint32(b.ret),
+				BetId: []byte(b.rec.id), Area: b.rec.area, Amount: b.rec.amount, Returned: uint32(b.ret),
 			})
 		}
 	}
@@ -392,7 +414,7 @@ func (c *core) join(ctx context.Context, now time.Time, p ledger.PlayerID, name 
 	c.players[p] = name
 	c.cfg.Out.send(p, &pb.ServerMessage{Payload: &pb.ServerMessage_TableSnapshot{TableSnapshot: c.snapshot(ctx, now, p)}})
 	if c.phase == pb.TablePhase_TABLE_PHASE_PAUSED && !c.draining {
-		c.openOrPause(now)
+		c.openOrPause(ctx, now)
 	}
 }
 
@@ -416,7 +438,7 @@ func (c *core) snapshot(ctx context.Context, now time.Time, p ledger.PlayerID) *
 	s.Dealt, s.Totals = c.dealt, c.totals()
 	for _, b := range c.bets {
 		if b.player == p {
-			s.MyBets = append(s.MyBets, pbBet(b.rec.bet))
+			s.MyBets = append(s.MyBets, b.rec.pb())
 		}
 	}
 	if c.phase == pb.TablePhase_TABLE_PHASE_RESULT {
@@ -441,7 +463,7 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 	c.advance(ctx, now)
 	id := string(cmd.GetBetId())
 	if rec, ok := c.seen[p][id]; ok { // 1. 去重排在局號與狀態之前
-		if rec.bet.GetRoundId() != cmd.GetRoundId() || rec.bet.GetArea() != cmd.GetArea() || rec.bet.GetAmount() != cmd.GetAmount() {
+		if rec.round != cmd.GetRoundId() || rec.area != cmd.GetArea() || rec.amount != cmd.GetAmount() {
 			c.reject(p, cmd, pb.BetRejectReason_BET_REJECT_REASON_BET_ID_CONFLICT, false)
 			return
 		}
@@ -456,6 +478,12 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 		c.reject(p, cmd, pb.BetRejectReason_BET_REJECT_REASON_TOO_MANY_BETS, false)
 		return
 	}
+	// 3 的全桌那一半：離開就空出座位，同一局可以換人，所以每局記下的筆數要另外設上限，
+	// 去重紀錄才會照 §5 停在 (DEDUPE_ROUNDS + 1) × TABLE_SEATS × BET_IDS_PER_ROUND 筆。
+	if c.recs >= Seats*BetIDsPerRound {
+		c.reject(p, cmd, pb.BetRejectReason_BET_REJECT_REASON_BUSY, false)
+		return
+	}
 	area, reason := c.check(p, cmd) // 4–7
 	if reason == 0 {
 		var final bool
@@ -464,11 +492,12 @@ func (c *core) bet(ctx context.Context, now time.Time, p ledger.PlayerID, cmd *p
 			return
 		}
 	}
-	rec := &betRec{seq: c.seq, bet: cmd, reason: reason}
+	rec := &betRec{seq: c.seq, round: c.roundID, id: id, area: cmd.GetArea(), amount: cmd.GetAmount(), reason: reason}
 	if c.seen[p] == nil {
 		c.seen[p] = map[string]*betRec{}
 	}
 	c.seen[p][id] = rec
+	c.recs++
 	if reason == 0 {
 		c.bets = append(c.bets, &accepted{player: p, rec: rec, area: area})
 		if c.totalsAt.IsZero() {
@@ -513,7 +542,7 @@ func (c *core) check(p ledger.PlayerID, cmd *pb.PlaceBet) (rules.Area, pb.BetRej
 	}
 	for _, b := range c.bets {
 		if b.player == p && b.area == area {
-			amount += int64(b.rec.bet.GetAmount())
+			amount += int64(b.rec.amount)
 		}
 	}
 	if amount > rules.Limit(area) {
@@ -530,7 +559,7 @@ var areas = map[pb.Area]rules.Area{
 // debit 向帳本扣款。final 為 false 表示沒有確定結果，這則訊息當作沒被處理。
 func (c *core) debit(ctx context.Context, p ledger.PlayerID, cmd *pb.PlaceBet, area rules.Area) (reason pb.BetRejectReason, final bool) {
 	err := c.cfg.Ledger.PlaceBet(ctx, ledger.Bet{
-		Ref: ledger.Ref{Player: p, Bet: betKey(cmd.GetBetId())}, Round: ledger.RoundID(c.roundID), Area: area, Stake: int64(cmd.GetAmount()),
+		Ref: ledger.Ref{Player: p, Bet: betKey(string(cmd.GetBetId()))}, Round: ledger.RoundID(c.roundID), Area: area, Stake: int64(cmd.GetAmount()),
 	})
 	switch {
 	case err == nil:
@@ -541,6 +570,8 @@ func (c *core) debit(ctx context.Context, p ledger.PlayerID, cmd *pb.PlaceBet, a
 		return pb.BetRejectReason_BET_REJECT_REASON_LATE, true
 	case errors.Is(err, ledger.ErrKeyConflict): // 重用了保留範圍以前的 bet_id；帳本是最後一道去重
 		return pb.BetRejectReason_BET_REJECT_REASON_BET_ID_CONFLICT, false
+	case errors.Is(err, ledger.ErrFull): // 記憶體帳本到了上界、沒有記錄：當作沒被處理，稍後可以再送
+		return pb.BetRejectReason_BET_REJECT_REASON_BUSY, false
 	default:
 		c.cfg.Logger.ErrorContext(ctx, "扣款失敗", "round_id", c.roundID, "err", err)
 		return pb.BetRejectReason_BET_REJECT_REASON_BUSY, false
@@ -549,11 +580,11 @@ func (c *core) debit(ctx context.Context, p ledger.PlayerID, cmd *pb.PlaceBet, a
 
 func (c *core) reply(ctx context.Context, p ledger.PlayerID, rec *betRec, resent bool) {
 	if rec.reason != 0 {
-		c.reject(p, rec.bet, rec.reason, resent)
+		c.cfg.Out.send(p, rejectedMsg(rec.round, []byte(rec.id), rec.reason, resent))
 		return
 	}
 	c.cfg.Out.send(p, &pb.ServerMessage{Payload: &pb.ServerMessage_BetAccepted{BetAccepted: &pb.BetAccepted{
-		RoundId: rec.bet.GetRoundId(), Bet: pbBet(rec.bet), Balance: c.balance(ctx, p), Resent: resent,
+		RoundId: rec.round, Bet: rec.pb(), Balance: c.balance(ctx, p), Resent: resent,
 	}}})
 }
 
@@ -562,17 +593,17 @@ func (c *core) reject(p ledger.PlayerID, cmd *pb.PlaceBet, reason pb.BetRejectRe
 }
 
 func rejected(cmd *pb.PlaceBet, reason pb.BetRejectReason, resent bool) *pb.ServerMessage {
+	return rejectedMsg(cmd.GetRoundId(), cmd.GetBetId(), reason, resent)
+}
+
+func rejectedMsg(round string, id []byte, reason pb.BetRejectReason, resent bool) *pb.ServerMessage {
 	return &pb.ServerMessage{Payload: &pb.ServerMessage_BetRejected{BetRejected: &pb.BetRejected{
-		RoundId: cmd.GetRoundId(), BetId: cmd.GetBetId(), Reason: reason, Resent: resent,
+		RoundId: round, BetId: id, Reason: reason, Resent: resent,
 	}}}
 }
 
-func pbBet(cmd *pb.PlaceBet) *pb.Bet {
-	return &pb.Bet{BetId: cmd.GetBetId(), Area: cmd.GetArea(), Amount: cmd.GetAmount(), State: pb.BetState_BET_STATE_ACCEPTED}
-}
-
 // betKey 是帳本用的 bet_id：16 進位，不會有帳本分段用的「/」。
-func betKey(id []byte) ledger.BetID { return ledger.BetID(hex.EncodeToString(id)) }
+func betKey(id string) ledger.BetID { return ledger.BetID(hex.EncodeToString([]byte(id))) }
 
 // --- 全桌合計 ---
 
@@ -585,7 +616,7 @@ func (c *core) flushTotals(now time.Time) {
 
 // totals 是各區的押注合計與人數；paid 是各區拿回的積分合計。沒有注的區不列。
 func (c *core) totals() []*pb.AreaTotal {
-	return c.perArea(func(b *accepted) uint64 { return uint64(b.rec.bet.GetAmount()) })
+	return c.perArea(func(b *accepted) uint64 { return uint64(b.rec.amount) })
 }
 
 func (c *core) paid() []*pb.AreaTotal {
@@ -598,7 +629,7 @@ func (c *core) perArea(amount func(*accepted) uint64) []*pb.AreaTotal {
 		t := &pb.AreaTotal{Area: area}
 		who := map[ledger.PlayerID]bool{}
 		for _, b := range c.bets {
-			if b.rec.bet.GetArea() == area {
+			if b.rec.area == area {
 				t.Amount += amount(b)
 				who[b.player] = true
 			}
