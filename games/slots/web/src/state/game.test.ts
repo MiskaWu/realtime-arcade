@@ -30,6 +30,7 @@ function round(id: string, over: Partial<Round> = {}): Round {
     roundId: id,
     lineBet: 1,
     totalBet: 10,
+    commit: 'p1',
     stops: [0, 0, 0, 0, 0],
     window: Array<string>(15).fill('CHERRY'),
     wins: [],
@@ -119,6 +120,24 @@ describe('一局', () => {
     expect(s.phase).toBe('idle');
     expect(shownBalance(s)).toBe(5150);
     expect(sent(fx)).toEqual([{ type: 'ack', roundId: id }]);
+  });
+
+  // 單局驗算只看得到伺服器回的局；線注、承諾被一致地改寫時驗算照樣對得上，所以要和送出的請求比。
+  test.each([
+    ['線注被改寫（總押注跟著改）', { lineBet: 2, totalBet: 20 }],
+    ['承諾不是這個種子期的', { commit: 'other' }],
+    ['總押注不是線注乘以單位數', { totalBet: 49 }],
+  ])('結果和請求對不上：%s，停在種子警示', (_, over: Partial<Round>) => {
+    let { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    const spin = sent(fx)[0];
+    const id = spin?.type === 'spin' ? spin.roundId : '';
+    ({ s, fx } = run(s, {
+      type: 'spinResult',
+      round: round(id, { lineBet: 5, totalBet: 50, ...over }),
+    }));
+    expect(s.phase).toBe('halted');
+    expect(s.halt).toBe('seed');
+    expect(sent(fx)).toEqual([]); // 不確認這一局
   });
 
   test('不是這一局的結果不理', () => {

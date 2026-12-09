@@ -96,6 +96,16 @@ function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): 
   );
 }
 
+/**
+ * 伺服器回的局是不是這個請求的結果：線注、承諾相同，總押注是線注乘以單位數。
+ * 單局驗算只看得到局本身，被一致地改寫時照樣對得上，所以要和送出的請求比；不符就停在種子警示、不確認。
+ */
+function answers(s: State, req: Spin, r: Round): boolean {
+  return (
+    r.lineBet === req.lineBet && r.commit === req.commit && r.totalBet === r.lineBet * s.betUnits
+  );
+}
+
 const present = (s: State, round: Round): Next =>
   to({ ...s, phase: 'landing', request: null, round, notice: '' });
 
@@ -132,9 +142,8 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
     case 'seedActivated':
       return seedActivated(s, e.active);
     case 'spinResult':
-      return s.request?.type === 'spin' && s.request.roundId === e.round.roundId
-        ? present(s, e.round)
-        : to(s);
+      if (s.request?.type !== 'spin' || s.request.roundId !== e.round.roundId) return to(s);
+      return answers(s, s.request, e.round) ? present(s, e.round) : halt(s, 'seed');
     case 'rejected':
       return rejected(s, e);
     case 'versionChanged':

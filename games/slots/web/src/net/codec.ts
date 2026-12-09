@@ -156,6 +156,7 @@ function round(r: pb.Round): Round {
     roundId: r.roundId,
     lineBet: num(r.lineBet),
     totalBet: num(r.totalBet),
+    commit: r.commit,
     stops: r.stops,
     window: r.window,
     wins: r.wins.map((w) => ({

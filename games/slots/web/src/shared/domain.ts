@@ -14,6 +14,8 @@ export interface Round {
   readonly roundId: string;
   readonly lineBet: number;
   readonly totalBet: number;
+  /** 這一局所屬種子期的承諾。 */
+  readonly commit: string;
   readonly stops: readonly number[];
   /** 盤面的符號 id：第 1 輪由上到下，再第 2 輪… */
   readonly window: readonly string[];
