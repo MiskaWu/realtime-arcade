@@ -3,6 +3,7 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,7 +88,9 @@ func TestMarketIndependence(t *testing.T) {
 						fmt.Fprintf(&hits, "%d:%d:%d:%v:%d:%v;", e.Type, e.BulletID, e.TargetID, e.Killed, e.Payout, e.Fake)
 					}
 				}
-				out = append(out, snap{ledger: s.Ledger, hits: hits.String()})
+				l := s.Ledger
+				l.Journal = slices.Clone(l.Journal) // 分錄也在比較之內：換掉行情後每一步的分錄同樣不得改變
+				out = append(out, snap{ledger: l, hits: hits.String()})
 			}
 			return out
 		}
@@ -111,8 +114,13 @@ func TestMarketIndependence(t *testing.T) {
 			}
 			s.market = c
 		})
+		// 逐欄比較：籌碼帳含分錄切片，不能直接用 ==（sim 的測試也不准用 reflect）。
+		same := func(a, b snap) bool {
+			return a.hits == b.hits && a.ledger.Seats == b.ledger.Seats && a.ledger.Escrow == b.ledger.Escrow &&
+				a.ledger.House == b.ledger.House && slices.Equal(a.ledger.Journal, b.ledger.Journal)
+		}
 		for i := range base {
-			if base[i] != constant[i] || base[i] != random[i] {
+			if !same(base[i], constant[i]) || !same(base[i], random[i]) {
 				t.Fatalf("種子 %d tick %d：換掉行情後帳本或命中結果改變", id, i+1)
 			}
 		}

@@ -10,3 +10,7 @@ import (
 func TestMemoryContract(t *testing.T) {
 	storetest.RunContract(t, func(*testing.T) storetest.Store { return store.NewMemory() })
 }
+
+func TestMemoryOpsContract(t *testing.T) {
+	storetest.RunOpsContract(t, func(*testing.T) storetest.Store { return store.NewMemory() })
+}

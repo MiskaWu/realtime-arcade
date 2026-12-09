@@ -26,6 +26,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
+	StatsAddr       string       // 統計監聽埠（platform/opsmetrics/SPEC.md §2）；空 = 不開
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsAddr 一起給
 }
 
 // 讀設定時的錯誤。
@@ -75,6 +77,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if err := checkAdminAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
+	}
+	if err := c.loadStats(get); err != nil {
+		return c, err
 	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
@@ -166,6 +171,54 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "database", db, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
 	}
+}
+
+// minKeyBytes 是營運金鑰的最短長度（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
+const minKeyBytes = 32
+
+// loadStats 讀統計監聽埠與營運金鑰。統計監聽埠只綁本機或私有網段（網路層的隔離不由本專案單獨掌控，所以金鑰一定要有），
+// 和公開埠、管理埠（/debug）分開（SPEC §2）；營運金鑰收目前與上一把（輪替）。
+func (c *Config) loadStats(get func(k, def string) string) error {
+	var err error
+	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
+		return err
+	}
+	c.StatsAddr = get("MR_STATS_ADDR", "")
+	switch {
+	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
+		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
+	case c.StatsAddr == "":
+		return nil
+	case len(c.OpsKeys) == 0:
+		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
+	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
+		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
+	}
+	if err := checkAdminAddr(c.StatsAddr); err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, err)
+	}
+	return nil
+}
+
+// keyPair 讀「目前」與「上一把」兩個秘密；上一把不能單獨給，兩把都至少 minKeyBytes 位元組。
+func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
+	cur, prev := get(name, ""), get(name+"_PREVIOUS", "")
+	if cur == "" {
+		if prev != "" {
+			return nil, fmt.Errorf("給了 %s_PREVIOUS 卻沒有 %s: %w", name, name, ErrMissing)
+		}
+		return nil, nil
+	}
+	out := [][]byte{[]byte(cur)}
+	if prev != "" {
+		out = append(out, []byte(prev))
+	}
+	for _, k := range out {
+		if len(k) < minKeyBytes {
+			return nil, fmt.Errorf("%s 至少 %d 位元組: %w", name, minKeyBytes, ErrInvalid)
+		}
+	}
+	return out, nil
 }

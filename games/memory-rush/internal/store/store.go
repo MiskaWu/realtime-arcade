@@ -4,6 +4,8 @@ package store
 import (
 	"errors"
 	"time"
+
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 )
 
 // 錯誤。
@@ -42,6 +44,7 @@ type Match struct {
 	StartedAt, EndedAt time.Time
 	Players            [4]MatchPlayer
 	Replay, Result     []byte
+	Ops                opsrec.Records // 營運統計的逐筆紀錄，和局在同一次寫入落庫
 }
 
 // LeaderRow 是排行榜一列。

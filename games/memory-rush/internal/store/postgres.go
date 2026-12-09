@@ -91,6 +91,9 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 				return fmt.Errorf("insert match player %d: %w", mp.Seat, ierr)
 			}
 		}
+		if oerr := saveOps(ctx, q, id, &rec.Ops); oerr != nil {
+			return oerr
+		}
 		if rec.Replay != nil {
 			if ierr := q.InsertReplay(ctx, sqlc.InsertReplayParams{MatchID: id, Log: rec.Replay, Result: rec.Result}); ierr != nil {
 				return fmt.Errorf("insert replay: %w", ierr)

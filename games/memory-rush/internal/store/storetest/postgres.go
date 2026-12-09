@@ -19,6 +19,13 @@ import (
 // 測試結束後整個刪掉；可平行跑、不互相污染。沒設 MR_DATABASE_URL 時測試失敗（L3 一定要有資料庫）。
 func OpenIsolated(t *testing.T) *store.Postgres {
 	t.Helper()
+	p, _ := OpenIsolatedURL(t)
+	return p
+}
+
+// OpenIsolatedURL 同 OpenIsolated，另外回傳指向這個 schema 的連線字串：給要繞過寫入路徑直接寫資料的測試用。
+func OpenIsolatedURL(t *testing.T) (*store.Postgres, string) {
+	t.Helper()
 	url := os.Getenv("MR_DATABASE_URL")
 	if url == "" {
 		t.Fatal("L3 需要 MR_DATABASE_URL（make verify-l3 會先 make db-up）")
@@ -64,12 +71,13 @@ func OpenIsolated(t *testing.T) *store.Postgres {
 	if strings.Contains(url, "?") {
 		sep = "&"
 	}
-	p, err := store.OpenPostgres(ctx, url+sep+"search_path="+schema)
+	scoped := url + sep + "search_path=" + schema
+	p, err := store.OpenPostgres(ctx, scoped)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
-	return p
+	return p, scoped
 }
 
 // migrationsDir 從目前目錄往上找第一個含 db/migrations 的目錄（遊戲目錄，例如 games/memory-rush）。

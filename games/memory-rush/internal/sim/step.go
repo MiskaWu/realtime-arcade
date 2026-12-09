@@ -6,6 +6,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/combat"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn"
 )
@@ -16,6 +17,8 @@ type StepResult struct {
 	Events  []Event
 	Rejects []Reject
 	Prices  [rules.NumKinds]uint32
+	// Postings 是籌碼帳這一步的分錄（ledger.Ledger.Journal），營運統計的帳本那一側；不影響任何結果。
+	Postings []ledger.Posting
 }
 
 // Step 把狀態從 tick t 推進到 t+1，依 netcode §2 的規範順序。inputs 會被就地排序。
@@ -26,6 +29,7 @@ func (s *State) Step(inputs []FireInput) (StepResult, error) {
 	t := s.Tick
 	s.events = s.events[:0]
 	s.rejects = s.rejects[:0]
+	s.Ledger.Journal = s.Ledger.Journal[:0]
 
 	s.applyInputs(t, inputs)
 	s.spawnTargets(t)
@@ -52,7 +56,7 @@ func (s *State) Step(inputs []FireInput) (StepResult, error) {
 	case rules.RoundTicks:
 		for i := range s.Bullets {
 			b := &s.Bullets[i]
-			s.Ledger.Refund(b.Seat, uint64(b.Bet))
+			s.Ledger.Refund(b.Seat, b.ClientSeq, uint64(b.Bet))
 			s.events = append(s.events, Event{Type: EvBulletExpired, BulletID: b.ID})
 		}
 		s.Bullets = s.Bullets[:0]
@@ -62,7 +66,7 @@ func (s *State) Step(inputs []FireInput) (StepResult, error) {
 
 	// 7.
 	s.Tick = next
-	return StepResult{Tick: next, Events: s.events, Rejects: s.rejects, Prices: s.Prices}, nil
+	return StepResult{Tick: next, Events: s.events, Rejects: s.rejects, Prices: s.Prices, Postings: s.Ledger.Journal}, nil
 }
 
 func compareInputs(a, b FireInput) int {
@@ -92,7 +96,7 @@ func (s *State) applyInputs(t uint32, inputs []FireInput) {
 			continue
 		}
 		bet := uint64(in.Bet)
-		s.Ledger.Fire(in.Seat, bet)
+		s.Ledger.Fire(in.Seat, in.ClientSeq, bet)
 		p.NextFireTick = t + rules.FireCooldown
 		b := Bullet{
 			ID: s.NextBulletID, Seat: in.Seat, Bet: uint8(in.Bet), Angle: uint16(in.Angle),
@@ -204,9 +208,9 @@ func (s *State) hit(t uint32, b *Bullet) bool {
 	var payout uint64
 	switch outcome {
 	case combat.Miss, combat.Fake:
-		s.Ledger.Miss(b.Seat, bet)
+		s.Ledger.Miss(b.Seat, b.ClientSeq, bet)
 	case combat.Kill:
-		payout = s.Ledger.Kill(b.Seat, bet, tg.Kind)
+		payout = s.Ledger.Kill(b.Seat, b.ClientSeq, bet, tg.Kind)
 	}
 	killed, fake := outcome != combat.Miss, outcome == combat.Fake
 	if killed {
@@ -227,7 +231,7 @@ func (s *State) expire(t uint32) {
 	keep := s.Bullets[:0]
 	for _, b := range s.Bullets {
 		if next-int64(b.FireTick) >= rules.BulletLifetime {
-			s.Ledger.Refund(b.Seat, uint64(b.Bet))
+			s.Ledger.Refund(b.Seat, b.ClientSeq, uint64(b.Bet))
 			s.events = append(s.events, Event{Type: EvBulletExpired, BulletID: b.ID})
 			continue
 		}
