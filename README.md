@@ -48,7 +48,7 @@
 | 項目 | 結果 | 出處 |
 |---|---|---|
 | 規格到第一個可玩版本（小時） | 搶記憶體 13.2、百家樂 34.9、老虎機 36.6 | [spec-hours.json](docs/results/spec-hours.json) |
-| 被門檻擋下的 PR（個） | 88 個 PR 中有 36 個被 CI 或審查擋下（CI 紅 24 個，其中 16 個發生時 main 本身也紅；審查不通過 15 個 PR、25 輪），另有 21 個關掉重切；CI 紅含環境造成的失敗，審查是人工貼的結論，數字只是上限 | [gate-stats.json](docs/results/gate-stats.json) |
+| 被門檻擋下的 PR（個） | 139 個 PR 中有 50 個被 CI 或審查擋下（CI 紅 38 個，其中 17 個發生時 main 本身也紅；審查不通過 15 個 PR、25 輪），另有 30 個關掉重切；CI 紅含環境造成的失敗，審查是人工貼的結論，數字只是上限 | [gate-stats.json](docs/results/gate-stats.json) |
 <!-- numbers:end -->
 
 ## 請試著弄斷它
@@ -304,14 +304,14 @@ flowchart LR
 - **第三輪還不過就交裁決**：由全新情境的裁決代理依憲法與驗收條件決定怎麼收尾，紀錄一筆一檔放 [docs/decisions/](docs/decisions/)；裁決不能放行未解的必須修。
 - **教訓一條一檔，靜態檢查優先**：每類錯誤記一筆（[docs/lessons/](docs/lessons)），先補 lint、測試或 CI 檢查把它擋住，教訓只是紀錄（[docs/lessons.md](docs/lessons.md)）。
 
-可查的統計（現查，時間是台北時間 2026-12-09 23:38；之後重跑會變）：
+可查的統計（現查，時間是台北時間 2026-12-11 02:42；之後重跑會變）：
 
 | 項目 | 數字 | 怎麼查 |
 |---|---|---|
-| PR 總數／已合併 | 88／63 | `gh pr list --state all --limit 1000 --json number -q length`；加 `--state merged` 是已合併 |
-| 審查輪數／不通過的輪數 | 44／25 | [gate-stats.json](docs/results/gate-stats.json)，由 `scripts/gate-stats.sh` 數 PR 留言的「第○輪審查」標題；人工貼的結論，只是下限 |
-| 裁決紀錄 | 24 筆 | `ls docs/decisions \| grep -c '^20'` |
-| 教訓條目 | 65 筆 | `ls docs/lessons \| wc -l` |
+| PR 總數／已合併 | 139／106 | `gh pr list --state all --limit 1000 --json number -q length`；加 `--state merged` 是已合併 |
+| 審查輪數／不通過的輪數 | 45／25 | [gate-stats.json](docs/results/gate-stats.json)，由 `scripts/gate-stats.sh` 數 PR 留言的「第○輪審查」標題；人工貼的結論，只是下限 |
+| 裁決紀錄 | 31 筆 | `ls docs/decisions \| grep -c '^20'` |
+| 教訓條目 | 81 筆 | `ls docs/lessons \| wc -l` |
 
 機制與檔案：
 
