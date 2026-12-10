@@ -147,13 +147,17 @@ elif ! grep -q 'envs' "$tmp/bad.log" || [[ -e "$tmp/prod-gm" ]]; then
 else
   echo "通過：正式環境的部署包不收 GM 後台"
 fi
-# 營運後台先只放預備環境（envs 只有 next；正式站跟著上架再加 prod）
-if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-bo" memory-rush backoffice >"$tmp/bad.log" 2>&1; then
-  echo "失敗：正式環境的部署包收了營運後台"; fail=1
-elif ! grep -q 'envs' "$tmp/bad.log" || [[ -e "$tmp/prod-bo" ]]; then
-  echo "失敗：正式環境收營運後台的訊息要提到 envs、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+# 營運後台放正式環境（envs 有 prod；資安審查 2026-12-11 的條件：限流照來源算，D 線那顆先合併）：
+# 正式包收得下它、單元只有一個、帶 edge 的固定位址（伺服器拿它認訪客來源），大廳的「開啟」連到 /backoffice/
+if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-bo" baccarat memory-rush slots backoffice >"$tmp/bo.log" 2>&1; then
+  echo "失敗：正式環境放了營運後台的部署包產生不出來"; sed "s/^/  /" "$tmp/bo.log"; fail=1
 else
-  echo "通過：正式環境的部署包還不收營運後台"
+  pb="$tmp/prod-bo/arcade"
+  pb_units=("$pb/quadlet/"*backoffice*)
+  if [[ ${#pb_units[@]} == 1 && -f "$pb/quadlet/arcade-x-backoffice@.container" ]]; then echo "通過：正式包有營運後台的單元，恰好一個"; else echo "失敗：正式包的營運後台單元應該恰好一個（arcade-x-backoffice@.container）：${pb_units[*]}"; fail=1; fi
+  if grep -qx 'Environment=MR_TRUSTED_PROXIES=172.30.0.2' "$pb/quadlet/arcade-x-backoffice@.container"; then echo "通過：正式包的營運後台帶 edge 的固定位址（限流照來源算）"; else echo "失敗：正式包的營運後台沒帶 MR_TRUSTED_PROXIES=172.30.0.2"; fail=1; fi
+  if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$pb/site.caddy"; then echo "通過：正式大廳的營運後台連到 /backoffice/"; else echo "失敗：正式大廳的營運後台沒連到 /backoffice/"; fail=1; fi
+  if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（它還不放正式環境）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
 fi
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
@@ -463,7 +467,6 @@ prod_cases=(
   "正式包在 edge 多掛預備環境的名稱|sed -i.bak 's#^Network=edge.network:alias=arcade-slots-%i\$#&,alias=arcade-next-memory-rush-%i#' quadlet/arcade-x-slots@.container|別名"
   "正式包多一個預備環境名稱的單元檔|cp quadlet/arcade-migrate.container quadlet/arcade-next-zz.container|單元檔名要照固定格式"
   "正式包放了 GM 的單元|sed 's/$project/arcade/g; s/^Environment=MR_GM_ENV=.*/Environment=MR_GM_ENV=prod/' $tmp/gm/$project/quadlet/$project-x-gm@.container >quadlet/arcade-x-gm@.container|gm 不放進 prod 環境"
-  "正式包放了營運後台的單元|sed 's/$project/arcade/g' $tmp/plat/$project/quadlet/$project-x-backoffice@.container >quadlet/arcade-x-backoffice@.container|backoffice 不放進 prod 環境"
   # 只回報在正式環境等於沒有政策（沒有 report-uri，也沒人看玩家的主控台），只准在預備環境試（#114 P-06、#146 資安審查）
   "正式包的內容安全政策只回報|sed -i.bak \"s/header Content-Security-Policy \\\"default-src 'self'/header Content-Security-Policy-Report-Only \\\"default-src 'self'/\" site.caddy|要用強制的 header Content-Security-Policy"
 )
