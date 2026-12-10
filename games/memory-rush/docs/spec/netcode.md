@@ -201,9 +201,11 @@ u32  next_target_id, u32 next_bullet_id
 | `roomId()`、`seat()` | 房間 id（用來查 `/debug/hash`）、自己的座位 |
 | `phase()`、`renderTick()` | 鏡像階段、目前的渲染時間軸（小數 tick） |
 | `displayChips()` | 顯示用籌碼（權威籌碼 − 未確認押注，§6） |
-| `predictions()` | 最近 32 發的預測結果 `{clientSeq, bet, status, bulletId, reason}`，`status` 為 `pending`／`bound`／`rejected`／`timeout`／`dropped` |
+| `predictions()` | 最近 32 發的預測結果 `{clientSeq, bet, status, bulletId, reason, pressedAt}`，`status` 為 `pending`／`bound`／`rejected`／`timeout`／`dropped`，`pressedAt` 是這一發在頁面時鐘上開出的時刻（ms） |
 | `fireUnchecked(angle, bet)` | 跳過本地預檢直接送出（只給測試觸發伺服器拒絕用） |
-| `reconnectCount()`、`connStatus()`、`dropConnection()` | 重連次數、連線狀態；主動斷線並走重連流程 |
+| `reconnectCount()`、`resumeCount()`、`connStatus()`、`dropConnection()` | 排過幾次重連（含沒接上的那幾次）、成功接回幾次（重連後收到第一份快照才算）、連線狀態；主動斷線並走重連流程 |
+| `checkpoints()` | 整局每個快照點的帳 `{points: [{tick, local, server}], gaps: [{from, to}]}`：本機在快照到達時自己算出的雜湊（整個載入的那一份是 `null`）、快照帶來的伺服器雜湊；斷線區間從斷線時鏡像的 tick 到補上的那份快照的 tick（lessons L-902） |
+| `triggerIdle()` | 扳機靜下來了：沒有按著，也沒有記住要補開的那一發 |
 | `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |

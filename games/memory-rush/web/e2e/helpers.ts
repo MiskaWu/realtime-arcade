@@ -75,6 +75,8 @@ export interface PredictionView {
   status: string;
   bulletId: number;
   reason: number;
+  /** 建立這一發時頁面的本地時間（毫秒）。 */
+  pressedAt: number;
 }
 
 /** 同一個 JS 工作內讀出的鉤子狀態：欄位之間可以互相比較。籌碼欄位都是自己座位的。 */
@@ -144,6 +146,41 @@ export async function sample(page: Page): Promise<Sample> {
   return (await sampleAround(page)).after;
 }
 
+/**
+ * 至少等 ms 毫秒再做下一個動作（lessons L-902）。spec 裡不得直接呼叫 waitForTimeout（eslint.config.js），
+ * 固定等待只能經這裡或 quietFor，寫出這段等待的用意。
+ * 機器慢只會讓它等得更久，所以只用在「下一個動作需要這段時間先過去」：本地冷卻過了才開下一發、按著不放讓防誤觸計時。
+ * 不能拿來等頁面做完什麼再斷言結果：那要用 waitForFunction／expect.poll 等那件事本身。
+ */
+export async function atLeast(page: Page, ms: number): Promise<void> {
+  await page.waitForTimeout(ms);
+}
+
+/**
+ * 「之後什麼都沒發生」的斷言（lessons L-902）：先等頁面自己回報收尾完了（settled 在頁面裡成立），
+ * 再讀 read、看 ms 毫秒內不變，回傳那個值。沒有先等收尾就開始計時的話，CI 機器忙時頁面晚了幾百毫秒才開的
+ * 那一發（例如冷卻中按的那一下補開）會被算成「放開之後又多開了」。
+ */
+export async function quietFor<T>(
+  page: Page,
+  settled: () => boolean,
+  read: () => Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  await page.waitForFunction(settled, undefined, { timeout: 10_000 }).catch((e: unknown) => {
+    throw new Error(`${message}：等不到收尾（${String(e)}）`);
+  });
+  const v = await read();
+  await page.waitForTimeout(ms);
+  const after: unknown = await read();
+  expect(after, message).toEqual(v);
+  return v;
+}
+
+/** 扳機靜下來了：沒有按著，也沒有記住要補開的那一發（quietFor 的 settled）。 */
+export const triggerIdle = (): boolean => window.__MR_TEST__?.triggerIdle() ?? false;
+
 export async function waitPhase(page: Page, phase: number, timeout = 20_000): Promise<void> {
   await page.waitForFunction((p) => (window.__MR_TEST__?.phase() ?? 0) >= p, phase, { timeout });
 }
@@ -202,4 +239,37 @@ export async function attachStates(pages: readonly Page[]): Promise<void> {
       contentType: 'application/json',
     });
   }
+}
+
+/** 會讓扳機放開的事件，用 markShotsAt 記下它發生那一刻的發數。 */
+export type ReleaseEvent = 'pointercancel' | 'portrait';
+
+/**
+ * 在頁面裡掛一次性的監聽：event 發生的那一刻記下目前開了幾發（client_seq 的最大值），用 shotsAtMark 讀回。
+ * 監聽和頁面自己的處理落在同一次事件分派裡，中間不跑任何一幀，扳機來不及多開，所以記下的就是事件當下的發數。
+ * 轉直向的媒體查詢照抄 main.ts；兩邊不一樣時監聽不會觸發，shotsAtMark 直接失敗，不會默默通過。
+ */
+export async function markShotsAt(page: Page, event: ReleaseEvent): Promise<void> {
+  await page.evaluate((e) => {
+    const root = document.documentElement;
+    delete root.dataset['e2eShotsAt'];
+    const mark = (): void => {
+      const seqs = window.__MR_TEST__?.predictions().map((p) => p.clientSeq) ?? [];
+      root.dataset['e2eShotsAt'] = String(Math.max(0, ...seqs));
+    };
+    if (e === 'pointercancel') {
+      window.addEventListener('pointercancel', mark, { capture: true, once: true });
+      return;
+    }
+    const mq = window.matchMedia('(orientation: portrait) and (max-width: 900px)');
+    mq.addEventListener('change', mark, { once: true });
+    Reflect.set(window, '__e2eMarkQuery', mq); // 留住參照：沒人參照的 MediaQueryList 可能被回收，監聽就不會觸發
+  }, event);
+}
+
+/** markShotsAt 記下的發數；事件沒有發生時失敗。 */
+export async function shotsAtMark(page: Page): Promise<number> {
+  const v = await page.evaluate(() => document.documentElement.dataset['e2eShotsAt']);
+  if (v === undefined) throw new Error('記號的事件沒有發生（轉直向的媒體查詢和 main.ts 不一樣？）');
+  return Number(v);
 }

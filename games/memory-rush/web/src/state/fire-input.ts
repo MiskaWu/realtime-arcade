@@ -52,6 +52,11 @@ export class FireInput {
     this.trigger.releaseAll();
   }
 
+  /** 見 Trigger.idle。 */
+  get idle(): boolean {
+    return this.trigger.idle;
+  }
+
   /** 見 Trigger.poll。 */
   poll(now: number, readyAt: number, attempt: () => number): number {
     return this.trigger.poll(now, readyAt, attempt);

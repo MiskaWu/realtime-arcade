@@ -1,7 +1,7 @@
 // L4：開火預測（netcode §6）——按下當下就扣顯示籌碼並出現預測子彈，伺服器確認後綁定，不去同步。
 // 籌碼一律同一瞬間取樣再比較：命中派彩隨時會到，分兩次讀就會夾到它（lessons L-040）。
 import { expect, test } from '@playwright/test';
-import { Phase, aimAt, joinGame, sample, sampleAround, waitPhase } from './helpers';
+import { Phase, aimAt, atLeast, joinGame, sample, sampleAround, waitPhase } from './helpers';
 
 test('開火：立即預測、確認後綁定、顯示籌碼與權威一致', async ({ page }) => {
   await joinGame(page, 'e2e-fire');
@@ -30,7 +30,7 @@ test('開火：立即預測、確認後綁定、顯示籌碼與權威一致', as
   // 連發 5 顆都要被接受。每發「之前」先等過本地開火間隔（225 ms）：上面那發到這裡只隔了綁定的時間，
   // 近乎零延遲時不到 225 ms，先開再等的話第一發會被本地預檢擋下、回 −RATE_LIMITED。
   for (let i = 0; i < 5; i++) {
-    await page.waitForTimeout(260);
+    await atLeast(page, 260);
     const next = await page.evaluate((a) => window.__MR_TEST__?.fire(a, 1) ?? 0, angle + i * 40);
     expect(next).toBeGreaterThan(0);
   }

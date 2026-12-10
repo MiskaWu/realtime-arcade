@@ -26,6 +26,7 @@ import {
 import { FireInput } from '../state/fire-input';
 import { HeldInputs, resultReady } from '../state/result-guard';
 import { ClockSync, RenderDelay } from '../state/clock';
+import { CheckpointLog } from '../state/checkpoints';
 import { HashHistory } from '../state/hash';
 import { Mirror } from '../state/mirror';
 import type { MirrorState } from '../state/model';
@@ -82,6 +83,8 @@ export class Game {
   readonly clockSync = new ClockSync();
   readonly delay = new RenderDelay();
   readonly hashes = new HashHistory(200);
+  /** 測試建置：整局每個快照點的帳（lessons L-902）。 */
+  readonly checkpoints = new CheckpointLog();
   /** 扳機：按下就開、按住連射、冷卻中的那一下補開（art-direction §8）。 */
   private readonly input = new FireInput();
   private readonly held = new HeldInputs();
@@ -261,6 +264,7 @@ export class Game {
     this.clockSync.reset();
     this.delay.reset();
     this.hashes.clear();
+    this.checkpoints.clear();
     this.hud.reset();
     this.view?.resetRound();
     this.seat = j.seat;
@@ -320,6 +324,7 @@ export class Game {
         return;
       case 'reconnecting':
         this.statusText = `重新連線中…（${detail}）`;
+        if (this.deps.recordHashes) this.checkpoints.drop(this.mirror.state.tick);
         return;
       case 'closed':
         this.statusText = '';
@@ -397,9 +402,19 @@ export class Game {
     }
   }
 
+  /**
+   * 測試建置：比對快照之前本機自己算出的雜湊；tick 對不上記空字串（和 Mirror.reconcile 的判定相同）。
+   * 連線或重連後整個載入的那一份沒有本機雜湊，回傳 null。
+   */
+  private localBefore(s: SnapshotMsg): string | null {
+    if (this.expectSnapshot) return null;
+    return this.mirror.state.tick === s.tick ? this.mirror.hash() : '';
+  }
+
   private onSnapshot(s: SnapshotMsg, at: number): void {
     const me = s.players.find((p) => p.seat === this.seat);
     const lastSeq = me?.lastClientSeq ?? 0;
+    const local = this.deps.recordHashes ? this.localBefore(s) : null;
     if (this.expectSnapshot) {
       // 連線或重連後的第一個快照：整個取代鏡像
       this.expectSnapshot = false;
@@ -410,7 +425,10 @@ export class Game {
       log.warn('去同步', d?.tick, d?.local, d?.remote);
       this.predictor.onSnapshot(this.seat, lastSeq, s.bullets, at, false);
     }
-    if (this.deps.recordHashes) this.hashes.record(s.tick, this.mirror.hash());
+    if (this.deps.recordHashes) {
+      this.hashes.record(s.tick, this.mirror.hash());
+      this.checkpoints.snapshot(s.tick, local, s.stateHash);
+    }
     this.onPhase();
     this.conn?.setFrameWatchdog(isPlayingPhase(this.mirror.state.phase));
   }
@@ -456,6 +474,11 @@ export class Game {
   /** 自己目前的權威籌碼。 */
   chips(): number {
     return this.mirror.state.seats[this.seat]?.chips ?? 0;
+  }
+
+  /** 扳機靜下來了：放開之後該補開的那一發已經開完或丟掉（測試鉤子用，lessons L-902）。 */
+  get triggerIdle(): boolean {
+    return this.input.idle;
   }
 
   displayChips(): number {

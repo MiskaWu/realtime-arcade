@@ -1,18 +1,38 @@
 // L4：按住連射與冷卻中補開一發（art-direction §8、netcode §6 第 1 步）。
 // 不走測試鉤子的 fire()：要驗的正是「輸入 → 開火」這一段。按住的兩段用真實的滑鼠與鍵盤輸入；
 // 冷卻中連點那段在頁面內對場地送指標事件（理由見該段）。
+// 發數與「放開就停」都看頁面自己的狀態（lessons L-902）：按住到頁面開出第幾發才放開、放開後等扳機回報靜下來再數。
+// 不用測試端的計時去猜頁面按了多久、補開什麼時候結束：CI 機器忙時頁面感受到的按住時間比測試端長，一幀也可能晚好幾百毫秒。
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { FIRE_COOLDOWN, TICK_MS } from '../src/shared/rules';
-import { Phase, joinGame, sample, waitPhase } from './helpers';
+import { FIRE_SPACING_MS } from '../src/state/fire-spacing';
+import { Phase, joinGame, quietFor, sample, triggerIdle, waitPhase } from './helpers';
 import type { PredictionView } from './helpers';
 
 /**
- * 伺服器冷卻（200 ms）。本地冷卻（predict.ts 的 FIRE_SPACING_MS）比它多 25 ms 的抖動餘裕；
- * predict.ts 會連帶載入 JSON 資料、Playwright 載不動，所以這裡用伺服器冷卻當下限、加 100 ms 當「冷卻一定過了」。
+ * 伺服器冷卻（200 ms），兩發間隔的下限：要驗的是伺服器一定收（本地間隔 FIRE_SPACING_MS 比它多 25 ms 的抖動餘裕）。
  */
 const COOLDOWN_MS = FIRE_COOLDOWN * TICK_MS;
-const AFTER_COOLDOWN_MS = COOLDOWN_MS + 100;
+
+/**
+ * 按住連射不能打太慢：相鄰兩發間隔的中位數不超過本地間隔加這麼多。頁面每幀才試一次（一幀約 17 ms），
+ * 留約 6 幀給 CI 機器忙時拉長的幀。只看中位數：偶爾一幀卡住不算，整段都慢才算。
+ */
+const SLOW_SLACK_MS = 100;
+
+/** 按住連射的間隔中位數在上限內（每段至少 4 發，所以至少 3 個間隔）。 */
+function expectNotSlow(shots: PredictionView[]): void {
+  const gaps = shots
+    .slice(1)
+    .map((p, i) => p.pressedAt - (shots[i]?.pressedAt ?? 0))
+    .sort((a, b) => a - b);
+  const median = gaps[Math.floor(gaps.length / 2)] ?? 0;
+  expect(
+    median,
+    `按住連射的間隔中位數 ${String(median)} ms（${gaps.join(', ')}）`,
+  ).toBeLessThanOrEqual(FIRE_SPACING_MS + SLOW_SLACK_MS);
+}
 
 /** 目前送出過的最大 client_seq。 */
 async function maxSeq(page: Page): Promise<number> {
@@ -29,18 +49,33 @@ async function since(page: Page, after: number): Promise<PredictionView[]> {
   );
 }
 
+/** 等到 after 之後頁面開出至少 n 發。 */
+async function waitShots(page: Page, after: number, n: number): Promise<void> {
+  await page.waitForFunction(
+    ([s, k]) => (window.__MR_TEST__?.predictions().filter((p) => p.clientSeq > s).length ?? 0) >= k,
+    [after, n] as const,
+    { timeout: 10_000 },
+  );
+}
+
 /**
- * 做一段輸入，回傳這段打出的每一發。冷卻中按的那一下會在放開後一個冷卻內補開，所以放開後先等過一個冷卻；
- * 之後再等 500 ms，這段時間不該多開（放開就停）。再等全部都有結果：一發都不能被伺服器退回（尤其不是太快，RATE_LIMITED）。
+ * 做一段輸入，回傳這段打出的每一發。放開之後等扳機自己回報靜下來（冷卻中按的那一下也補開了），
+ * 這時候的發數就是這段的全部；之後 500 ms 內不能多開（放開就停）。再等全部都有結果：
+ * 一發都不能被伺服器退回（尤其不是太快，RATE_LIMITED），相鄰兩發的間隔也不能短於伺服器冷卻。
  */
-async function segment(page: Page, act: () => Promise<void>): Promise<PredictionView[]> {
+async function segment(
+  page: Page,
+  act: (before: number) => Promise<void>,
+): Promise<PredictionView[]> {
   const before = await maxSeq(page);
-  await act();
-  await page.waitForTimeout(AFTER_COOLDOWN_MS);
-  const settledCount = (await since(page, before)).length;
-  await page.waitForTimeout(500);
-  const shots = await since(page, before);
-  expect(shots.length, '放開之後又多開了').toBe(settledCount);
+  await act(before);
+  await quietFor(
+    page,
+    triggerIdle,
+    async () => (await since(page, before)).length,
+    500,
+    '放開之後又多開了',
+  );
   await page.waitForFunction(
     (s) =>
       window.__MR_TEST__
@@ -48,13 +83,16 @@ async function segment(page: Page, act: () => Promise<void>): Promise<Prediction
         .filter((p) => p.clientSeq > s)
         .every((p) => p.status !== 'pending'),
     before,
-    { timeout: 2_000 },
+    { timeout: 10_000 },
   );
   const settled = await since(page, before);
   expect(
     settled.filter((p) => p.status !== 'bound'),
     '有一發沒被伺服器接受',
   ).toEqual([]);
+  const gaps = settled.slice(1).map((p, i) => p.pressedAt - (settled[i]?.pressedAt ?? 0));
+  for (const g of gaps)
+    expect(g, `相鄰兩發只隔 ${String(g)} ms`).toBeGreaterThanOrEqual(COOLDOWN_MS);
   return settled;
 }
 
@@ -71,24 +109,24 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
   const y = vp.height / 3;
   await page.mouse.move(x, y);
 
-  await test.step('按住滑鼠 1 秒：4～6 發', async () => {
-    const shots = await segment(page, async () => {
+  await test.step('按住滑鼠：一直連射到第 4 發才放開，放開就停', async () => {
+    const shots = await segment(page, async (before) => {
       await page.mouse.down();
-      await page.waitForTimeout(1000);
+      await waitShots(page, before, 4);
       await page.mouse.up();
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
-    expect(shots.length).toBeLessThanOrEqual(6);
+    expectNotSlow(shots);
   });
 
-  await test.step('按住空白鍵 1 秒：4～6 發', async () => {
-    const shots = await segment(page, async () => {
+  await test.step('按住空白鍵：一直連射到第 4 發才放開，放開就停', async () => {
+    const shots = await segment(page, async (before) => {
       await page.keyboard.down(' ');
-      await page.waitForTimeout(1000);
+      await waitShots(page, before, 4);
       await page.keyboard.up(' ');
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
-    expect(shots.length).toBeLessThanOrEqual(6);
+    expectNotSlow(shots);
   });
 
   await test.step('冷卻中連點三下：第一下立刻開、後兩下合成補開的一發', async () => {
@@ -144,11 +182,9 @@ test('放開的事件少了一個也會停火', async ({ page }) => {
     const before = await maxSeq(page);
     await expect.poll(() => maxSeq(page)).toBeGreaterThanOrEqual(before + 2);
   };
+  /** 扳機自己回報靜下來，之後 1 秒不再開；一直不靜（還認為按著）就是沒停火。 */
   const expectStopped = async (why: string): Promise<void> => {
-    await page.waitForTimeout(AFTER_COOLDOWN_MS);
-    const n = await maxSeq(page);
-    await page.waitForTimeout(1_000);
-    expect(await maxSeq(page), why).toBe(n);
+    await quietFor(page, triggerIdle, () => maxSeq(page), 1_000, why);
   };
 
   // 滑鼠同時按兩顆鍵：瀏覽器只在第一顆按下、最後一顆放開時送 pointerdown／pointerup，中間的變化是 pointermove

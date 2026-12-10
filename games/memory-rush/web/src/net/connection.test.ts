@@ -218,6 +218,25 @@ describe('Connection', () => {
     expect(conn.reconnectCount).toBe(2);
   });
 
+  it('一次斷線重試兩次才接上：重連次數 2，成功接回 1；第一次連上不算接回', () => {
+    const { conn, sched, sockets, last } = setup();
+    last().open();
+    last().deliver({ payload: { case: 'snapshot', value: {} } });
+    expect(conn.resumeCount).toBe(0);
+    last().serverClose(1006);
+    sched.advance(400);
+    expect(sockets).toHaveLength(2);
+    last().serverClose(1006); // 還沒接上又斷
+    sched.advance(800);
+    expect(sockets).toHaveLength(3);
+    last().open();
+    expect(conn.resumeCount).toBe(0); // 接上但快照還沒到
+    last().deliver({ payload: { case: 'snapshot', value: {} } });
+    last().deliver({ payload: { case: 'snapshot', value: {} } }); // 同一條連線後續的快照不再算
+    expect(conn.reconnectCount).toBe(2);
+    expect(conn.resumeCount).toBe(1);
+  });
+
   it('接上之後快照一直不來：看門狗照樣重連', () => {
     const { conn, sched, sockets, last } = setup();
     last().open();
