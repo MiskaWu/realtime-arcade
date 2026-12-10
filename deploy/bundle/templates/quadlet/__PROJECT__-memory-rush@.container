@@ -1,5 +1,5 @@
 # 搶記憶體的伺服器（對外服務）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
-# 由 deploy/bundle/build.sh 產生；__PROJECT__、__IMAGE__ 會換成實際值。
+# 由 deploy/bundle/build.sh 產生；__PROJECT__、__IMAGE__、__BUILD__ 會換成實際值。
 [Unit]
 Description=realtime-arcade 搶記憶體（__PROJECT__，位子 %i）
 Requires=__PROJECT__-migrate.service
@@ -20,6 +20,9 @@ Environment=MR_SHUTDOWN_TIMEOUT_MS=120000
 # 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4）。寫位址不寫名稱：平台把 edge-caddy 固定在 edge.network 的
 # 172.30.0.2（動態分配只用 .128/25），名稱則可被同網路的別的專案用網路別名冒用。
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
+# 部署版本（映像的標籤，check.sh 比對 Image）：統計的 build_version 與 Describe 回報它，營運後台的允許版本是同一個值（裁決 D-2026-12-11-D-01）。
+# 老虎機已讀；搶記憶體、百家樂還讀 vcs.revision，改讀它是遊戲線的工作
+Environment=MR_BUILD_VERSION=__BUILD__
 # 正式密鑰由 podman secret 提供，不開測試模式
 Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
 Secret=__PROJECT___database_url,type=env,target=MR_DATABASE_URL
