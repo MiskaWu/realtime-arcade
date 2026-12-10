@@ -5,7 +5,8 @@
 # schedule 這類觸發在 main 的情境執行，ref 也是 main【推論，交接 02】，信任條件分不出來；workflow_call 會讓別的分支以被呼叫檔的身分拿到權杖。
 # 所以：
 #   1. 任何 workflow 不得用 pull_request_target、workflow_run 觸發。例外只有 review.yml 的 pull_request_target（審查要在基準分支的
-#      情境跑，見檔頭），而且它只能有這一個觸發、不得換雲端身分、不得掛 environment、不得呼叫可重用 workflow（job 層的 uses:），
+#      情境跑，見檔頭），而且它只能有這一個觸發、不得換雲端身分、不得掛 environment、不得呼叫可重用 workflow（job 層的 uses:）、
+#      不得用本地 action（步驟層的 uses: ./，它的 action.yml 這支掃不到），
 #      也不得引用正式環境角色或整包秘密（check-review-check.sh 另外也限定單一觸發）。
 #   2. 能拿 OIDC 權杖的 workflow 只能由 push、pull_request 觸發。看有沒有在用，不只看權限宣告：任何一層 permissions 有
 #      id-token: write 或 write-all、檔裡有換身分或拿權杖的寫法（role-to-assume、configure-aws-credentials 與下面「自己換身分」那些），
@@ -79,6 +80,9 @@ for f in .github/workflows/*.yml .github/workflows/*.yaml; do
     fi
     if jq -e '[(.jobs // {})[] | objects | has("uses")] | any' <<<"$json" >/dev/null; then
       report "$f 用 $exempt_trigger，不得呼叫可重用 workflow（job 層的 uses:）：被呼叫端繼承這裡的權杖與秘密，這裡看不到它做什麼"
+    fi
+    if jq -e '[.. | objects | .uses? | strings | select(test("^\\s*\\.{1,2}/"))] | length > 0' <<<"$json" >/dev/null; then
+      report "$f 用 $exempt_trigger，不得用本地 action（步驟層的 uses: ./）：它的 action.yml 不在 workflows 底下，這裡掃不到它換不換身分"
     fi
     if grep -qE "$assume_re" <<<"$lower"; then
       report "$f 用 $exempt_trigger，不得換雲端身分"

@@ -159,6 +159,13 @@ expect_out 1 "權杖：被呼叫的 workflow 沒寫 permissions（繼承呼叫�
 base
 printf 'on: [pull_request_target]\njobs:\n  review:\n    env: { ALL: "${{ toJSON(secrets) }}" }\n    steps: [ { run: "true" } ]\n' >"$wf/review.yml"
 expect_out 1 "觸發：審查 workflow 拿整包秘密" "review.yml 用 pull_request_target，不得引用正式環境的角色或整包秘密" "$chk" "$d"
+# 資安快審第二輪（#124）：本地 action 的 action.yml 不在 workflows 底下，這支掃不到它裡面換不換身分
+base
+printf 'on: [pull_request_target]\njobs:\n  review:\n    permissions: { id-token: write }\n    steps:\n      - uses: ./.github/actions/review-setup\n' >"$wf/review.yml"
+expect_out 1 "觸發：審查 workflow 用本地 action" "review.yml 用 pull_request_target，不得用本地 action" "$chk" "$d"
+base
+printf 'on: [pull_request_target]\njobs:\n  review:\n    steps:\n      - { name: x, "uses": " ../x/.github/actions/a" }\n' >"$wf/review.yml"
+expect_out 1 "觸發：審查 workflow 用本地 action（行內字典、前面有空白、../）" "review.yml 用 pull_request_target，不得用本地 action" "$chk" "$d"
 
 # 規則二：能拿 OIDC 權杖的 workflow 只能由 push、pull_request 觸發
 base

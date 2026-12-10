@@ -7,8 +7,8 @@ P-19 是 #41 已知限制與交接 `docs/handoff/02-aws-infra-pr-spec.md`「real
 | # | 條件 | 檢查方式 |
 |---|---|---|
 | XS1 | 部署腳本印進執行紀錄的主機端標準輸出、錯誤輸出、aws CLI 的錯誤，與寫給部署後檢查讀的輸出檔，都不含連線字串的帳號密碼（`postgres://`、`postgresql://` 與一般 `scheme://user:pass@`）：出現在一行中間、被引號包住、在多行或 CRLF 輸出的任一行、密碼含 `@` `/` `'` `"` `<` `>` 都要遮，沒寫 scheme 的 `帳號:密碼@主機` 也遮；`password=`、`DB_PASS=` 類鍵值（值帶跳脫的引號、沒引號的值含分號、逗號或跳脫的空白都整段遮）、Authorization 與 Bearer 的值、已知的權杖樣式、私鑰區塊、ARN 的帳號編號也遮 | `deploy/ci/ci.test.sh`「遮蔽」「TenantDeploy：… 有遮蔽」 |
-| XS2 | 沒有秘密的輸出原樣保留（部署後檢查讀得到 `MemAvailable`）；遮不了（沒有 jq、規則壞掉）就不印原文，輸出檔留空、部署後檢查判未通過 | `deploy/ci/ci.test.sh`「原樣保留」「沒有 jq」「遮蔽失敗」 |
-| XS3 | 任何 workflow 出現 `pull_request_target` 或 `workflow_run` 觸發就失敗；唯一的例外是審查 workflow（`review.yml`）的 `pull_request_target`，而它只能有這一個觸發、不得換雲端身分、不得掛 `environment`、不得呼叫可重用 workflow（job 層的 `uses:`）、不得引用正式環境角色或整包秘密 | `scripts/check-workflow-triggers.sh`、`.test.sh` |
+| XS2 | 沒有秘密的輸出原樣保留（部署後檢查讀得到 `MemAvailable`）；單行 JSON 日誌只遮秘密所在的那一欄，主機名、映像摘要與後面的欄位留著；映像的「名稱:標籤@摘要」與 Go 測試輸出的 `--- PASS: Test…` 不當成秘密（只認這個形狀，`--- ` 後面的其他鍵值照樣遮）；遮不了（沒有 jq、規則壞掉）就不印原文，輸出檔留空、部署後檢查判未通過 | `deploy/ci/ci.test.sh`「原樣保留」「沒有 jq」「遮蔽失敗」 |
+| XS3 | 任何 workflow 出現 `pull_request_target` 或 `workflow_run` 觸發就失敗；唯一的例外是審查 workflow（`review.yml`）的 `pull_request_target`，而它只能有這一個觸發、不得換雲端身分、不得掛 `environment`、不得呼叫可重用 workflow（job 層的 `uses:`）、不得用本地 action（步驟層的 `uses: ./`）、不得引用正式環境角色或整包秘密 | `scripts/check-workflow-triggers.sh`、`.test.sh` |
 | XS4 | 能拿 OIDC 權杖的 workflow 只能由 `push`、`pull_request` 觸發（`schedule`、`workflow_dispatch`、`workflow_call` 這類在 main 情境或可被別處呼叫的觸發一律擋）。「能拿」看有沒有在用：宣告 `id-token: write` 或 `write-all`、有換身分或拿權杖的步驟、觸發含 `workflow_call`（沒寫 permissions 時繼承呼叫端的權杖）都算 | 同上 |
 | XS5 | 引用正式環境角色（`ARCADE_PUSH_ROLE`、`ARCADE_DEPLOY_ROLE`）、用拿得到全部秘密的寫法（`toJSON(secrets)`、`secrets[運算式]`、`secrets: inherit`），或換到不認得的角色的 job 一定要掛 `environment: prod`；workflow 層的 `env` 不得引用正式環境角色；不得在 workflow 裡自己拿權杖或換身分（CLI、`AWS_ROLE_ARN`／`AWS_WEB_IDENTITY_TOKEN_FILE`、`ACTIONS_ID_TOKEN_REQUEST_*`、`getIDToken`，寫在鍵名也算） | 同上 |
 | XS6 | 觸發與環境用 YAML 解析後的值判斷：字串、清單、字典（行內與區塊）、引號、跳脫字元、錨點都認得；有重複鍵、找不到觸發條件、解析不了都不放行 | 同上 |
