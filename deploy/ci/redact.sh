@@ -18,7 +18,8 @@
 #   分號、逗號、& 都不當結尾（資安快審 #124 第一輪：原本在這些字元停下，後半段原樣印出）。
 # 單行 JSON 日誌（#124 第二輪：原本遮過頭，主機名與後面的欄位整段被吃掉）：網址的使用者欄不跨過欄位分隔（沒跳脫的
 #   雙引號後面接 , } ]），沒引號的值（數字、null）遇到 ," 或收尾的 } 停；遮的仍是同一欄裡的秘密。
-#   映像的「名稱:標籤@sha256:…」與 Go 測試輸出的「--- PASS:」不當成帳密。
+#   映像的「名稱:標籤@sha256:…」與 Go 測試輸出的「--- PASS: Test…」不當成帳密。後者只認整段形狀（大寫 PASS、
+#   後面接 Test、Example、Benchmark、Fuzz 開頭的測試名稱）：#134 第三輪，例外原本放過「--- 」後面的任何鍵，秘密整段外洩。
 # 不涵蓋：值寫在下一行的（YAML 的 password: | 區塊寫法）、帶引號的值後面緊接的字（password="a"b 的 b）、
 #   沒引號的值裡出現 ," 之後的字、任意格式的秘密。
 # 寧可多遮：遮過頭只是紀錄少一點線索，少遮就是秘密進了公開紀錄。網址路徑裡有 @ 時，會連主機名一起遮。
@@ -44,7 +45,7 @@ gsub("(?<b>-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----)[\\s\\S]*?(?<e>----
 | gsub("\\bxox[abposr]-[A-Za-z0-9-]{10,}"; "***")
 | gsub("(?i)(?<k>\\bauthorization[\"']?[ \\t]*[:=][ \\t]*(?:(?:bearer|basic|token|digest|negotiate|ntlm|aws4-hmac-sha256)[ \\t]+)?)" + val; "\(.k)***")
 | gsub("(?i)(?<k>\\bbearer[ \\t]+)[^\\s\"']{8,}"; "\(.k)***")
-| gsub("(?i)(?<k>(?<!--- )\\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|(?<![A-Za-z0-9])pass(?![A-Za-z]))[A-Za-z0-9_.-]*[\"']?[ \\t]*[:=][ \\t]*)" + val; "\(.k)***")
+| gsub("(?i)(?<k>(?!(?<=--- )(?-i:PASS: (?:Test|Example|Benchmark|Fuzz)))\\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|(?<![A-Za-z0-9])pass(?![A-Za-z]))[A-Za-z0-9_.-]*[\"']?[ \\t]*[:=][ \\t]*)" + val; "\(.k)***")
 | . + "x"
 JQ
 # 結尾加一個 x 再去掉：命令替換會吃掉結尾換行，原樣輸出要保留它；jq 失敗時 out 是空的，什麼都不印。

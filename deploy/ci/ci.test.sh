@@ -218,6 +218,11 @@ masked "單行 JSON：最後一欄是沒引號的值" '{"a":1,"token_count":3}' 
 masked "單行 JSON：網址密碼裡跳脫的引號後面接逗號，照樣遮" '{"dsn":"postgres://app:pa\",Js3Secret@db/x","n":1}' Js3Secret -- '@db/x","n":1}'
 masked "映像的「名稱:標籤@摘要」前面沒有 / 也不遮" 'pull postgres:16@sha256:abc123 ok' -- 'pull postgres:16@sha256:abc123 ok'
 masked "Go 測試輸出的 --- PASS: 不是密碼" $'--- PASS: TestRedact (0.00s)\n    --- PASS: TestRedact/x (0.00s)' -- '--- PASS: TestRedact (0.00s)' '    --- PASS: TestRedact/x (0.00s)'
+# 資安快審第三輪（#134）：上一案的例外原本放過「--- 」後面的任何鍵，秘密整段原樣印出。例外只給 Go 測試輸出的形狀
+masked "「--- 」後面的 PASSWORD= 照樣遮" '--- PASSWORD=Lk1Secret next' Lk1Secret -- '--- PASSWORD=' next
+masked "「--- 」後面的 token: 照樣遮" '--- token: Lk2Secret next' Lk2Secret -- '--- token: ' next
+masked "行中間的「--- 」後面的 db_password= 照樣遮" '2026/12/10 --- db_password=Lk3Secret next' Lk3Secret -- '2026/12/10 --- db_password=' next
+masked "「--- PASS: 」後面不是測試名稱的照樣遮" '--- PASS: Lk4Secret next' Lk4Secret -- '--- PASS: ' next
 # 權杖與帳號編號在執行時才拼起來：寫成字面會被 repo 自己的全歷史金鑰掃描（gitleaks）與識別資訊掃描當成真的。
 acct=123456""789012
 toks="key AKIA""IOSFODNN7EXAMPLE"$'\n'"gh gh""p_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"$'\n'"pat github""_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
