@@ -55,7 +55,7 @@
 | 找場時一筆紀錄碰到範圍就讀整場，不用場的起訖裁剪、不先套維度過濾 | 裁決 M-01 第 6 點：否則場外的重複會漏掉 | `TestDuplicatesInPostgres`、`TestMemoryOpsContract`、`TestPostgresOpsContract` |
 | 局數一場在每一列各算一次，歸到結束的時刻；下注玩家數真人與補位 bot 分開 | SPEC §6.4 | `TestRoundsAndPlayers`、`TestStatsEndToEnd` |
 | 回應不帶玩家編號、場次編號 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesDoNotLeakIdentity`、`TestStatsEndToEnd` |
-| 理論 RTP 與變異數從規則數值算出，並和從規格賠率表（§5、§7）推導的值、§10 的變異數表逐位相等 | 數值只有一個來源（game-rules §10）；推導從規格讀，不從實作抄 | `TestDescribe`、`TestTheoryFromSpec` |
+| 理論 RTP 與變異數從規則數值算出，並和從規格賠率表（§5、§7）推導的值、§10 的變異數表逐位相等；§10 的名稱和 §5 完全相等，每種目標剛好對到一列 | 數值只有一個來源（game-rules §10）；推導從規格讀，不從實作抄 | `TestDescribe`、`TestTheoryFromSpec` |
 
 ## 弱網路門檻
 

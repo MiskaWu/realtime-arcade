@@ -115,6 +115,8 @@ func readSpec(t *testing.T) (kinds []specKind, fakePPM int64) {
 	if fakePPM == 0 {
 		t.Fatal("§7 讀不到假貨門檻")
 	}
+	// §10 的名稱要和 §5 完全相等：前綴比對會讓「顯示卡」同時對到別的名稱，表寫錯列也看不出來。
+	rows := make([]int, len(kinds))
 	for _, line := range sections["10."] {
 		c := cells(line)
 		if len(c) != 2 {
@@ -124,10 +126,21 @@ func readSpec(t *testing.T) (kinds []specKind, fakePPM int64) {
 		if !ok {
 			continue // 表頭與分隔線
 		}
+		matched := false
 		for i := range kinds {
-			if strings.HasPrefix(kinds[i].name, c[0]) {
+			if kinds[i].name == c[0] {
 				kinds[i].variance = v
+				rows[i]++
+				matched = true
 			}
+		}
+		if !matched {
+			t.Fatalf("§10 變異數表的 %q 對不到 §5 的任何目標", c[0])
+		}
+	}
+	for i, n := range rows {
+		if n != 1 {
+			t.Fatalf("%s 在 §10 變異數表對到 %d 列，應該剛好 1 列", kinds[i].name, n)
 		}
 	}
 	for _, line := range sections["15."] {
@@ -140,8 +153,8 @@ func readSpec(t *testing.T) (kinds []specKind, fakePPM int64) {
 		}
 	}
 	for _, k := range kinds {
-		if k.variance == nil || k.betType == "" {
-			t.Fatalf("%s：§10 的變異數或 §15 的 bet_type 沒讀到", k.name)
+		if k.betType == "" {
+			t.Fatalf("%s：§15 的 bet_type 沒讀到", k.name)
 		}
 	}
 	return kinds, fakePPM
