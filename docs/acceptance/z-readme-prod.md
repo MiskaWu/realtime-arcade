@@ -11,4 +11,5 @@
 | RP3 | 門檻進度表每一格和 `scripts/conformance-pending.tsv` 的列一一對應，沒有多也沒有少 | 用 awk 列出待補清單對照 |
 | RP4 | 已知限制寫明百家樂與老虎機的帳在正式站發布、預備環境部署、主機重開時都會清空 | `git diff` 審查 |
 | RP5 | README 不再出現「頁面還沒上線」「這是目標網址」「尚未用過」這類已過時的說法 | `grep` |
+| RP6 | C2 對各款數學複核的說法和 `scripts/conformance-pending.tsv` 的 `math-review` 列一致（列在待補清單的款不能寫成已有通過的複核） | 對照待補清單 |
 | A | 07 A 節：A1、A2 | CI |
