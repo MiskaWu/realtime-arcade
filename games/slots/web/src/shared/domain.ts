@@ -53,7 +53,10 @@ export type RejectCode =
   | 'version'
   | 'unseen'
   | 'insufficient'
-  | 'busy';
+  /** 伺服器暫時忙碌（UNAVAILABLE）。 */
+  | 'busy'
+  /** 限流（RATE_LIMITED）：照附帶的時間再試。 */
+  | 'limited';
 
 /**
  * 換種子紀錄的狀態（game-rules §2.1），也就是這次送出怎麼結束：進行中；已啟用（伺服器啟用了期望的承諾，

@@ -25,7 +25,7 @@ const BIG_WIN = 10;
  * 補看完還有待決的局要重送時，補看的局在畫面上停多久才轉下一局：玩家要看得到「斷線期間完成的局」（#85 U3、game-rules §2.4）。
  */
 const REPLAY_HOLD_MS = 1500;
-/** 送出後重送過就算「確認中」。 */
+/** 送出後重送過、或伺服器忙碌而退避過，就算「確認中」（§2.1）。 */
 const CONFIRMING_TRIES = 1;
 
 const NOTICE: Readonly<Record<State['notice'], string>> = {
@@ -251,7 +251,7 @@ export class View {
 
   private message(s: State, why: ReturnType<typeof blocked>, restart: boolean): string {
     if (restart) return restartText(s);
-    if (s.phase === 'waiting' && s.tries >= CONFIRMING_TRIES) {
+    if (s.phase === 'waiting' && (s.tries >= CONFIRMING_TRIES || s.backoffs > 0)) {
       return '正在確認這一局，不會重複扣分';
     }
     if (why === 'loading') return '準備中';

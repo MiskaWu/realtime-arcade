@@ -62,8 +62,12 @@ export interface State {
   readonly seed: ActiveSeed | null;
   /** waiting、seeding 送出、還沒有回應的請求；重送用同一份。 */
   readonly request: Spin | Activate | null;
-  /** 同一個請求已經重送幾次。 */
+  /** 同一個請求因為沒有回應已經重送幾次（確認中的重送）。 */
   readonly tries: number;
+  /** 同一個請求因為伺服器忙碌或限流已經退避幾次（退避重送，和 tries 分開算，§16）。 */
+  readonly backoffs: number;
+  /** 下一次 timeout 是退避計時到：重送一次、改啟動重送計時，不算確認中的次數。 */
+  readonly backoff: boolean;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
   /** round 是補看的局（斷線期間完成、不是這一頁剛送出的）：標示出來、不演慶祝（舊版 §2.1 補看，#85 U3）。 */
@@ -117,6 +121,8 @@ export const INITIAL: State = {
   seed: null,
   request: null,
   tries: 0,
+  backoffs: 0,
+  backoff: false,
   round: null,
   replay: false,
   held: null,
@@ -133,6 +139,8 @@ export const INITIAL: State = {
 const FIRST_TIMEOUT_MS = 3000;
 const NEXT_TIMEOUT_MS = 5000;
 const MAX_TRIES = 3;
+/** 伺服器忙碌（UNAVAILABLE）時第 1、2、3 次退避等多久；限流照附帶的時間。兩者共用次數，用完就重建連線（§16）。 */
+const BACKOFF_MS = [1000, 2000, 4000] as const;
 
 export interface Next {
   readonly state: State;
@@ -177,7 +185,7 @@ const clientSeed = (server: ActiveSeed | null): Warning => ({ reason: 'clientSee
 
 function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): Next {
   return to(
-    { ...s, phase, request: req, tries: 0 },
+    { ...s, phase, request: req, tries: 0, backoffs: 0, backoff: false },
     { type: 'send', msg: req },
     { type: 'timeoutIn', ms: FIRST_TIMEOUT_MS },
   );
@@ -495,8 +503,13 @@ function seedActivated(s: State, active: ActiveSeed | null): Next {
 
 function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
   if (s.request === null) return to(s);
-  if (m.code === 'busy') {
-    return to({ ...s, tries: s.tries + 1 }, retryTimer(Math.max(m.retryAfterMs, 1000)));
+  if (m.code === 'busy' || m.code === 'limited') {
+    const nth = BACKOFF_MS[s.backoffs];
+    if (nth === undefined) {
+      return to({ ...s, tries: 0, backoffs: 0, backoff: false }, { type: 'reconnect' });
+    }
+    const wait = m.code === 'limited' ? m.retryAfterMs : nth;
+    return to({ ...s, backoffs: s.backoffs + 1, backoff: true }, retryTimer(wait));
   }
   if (m.code === 'version') return halt(s, 'outdated');
   if (m.code === 'seed' || s.request.type === 'activate') return warn(s, { reason: 'rejected' });
@@ -531,6 +544,14 @@ const retryTimer = (ms: number): Effect => ({ type: 'timeoutIn', ms });
 
 function timeout(s: State): Next {
   if (s.request === null) return to(s);
+  // 退避計時到：重送，啟動重送計時；確認中的次數不動（退避期間它的計時暫停，§16）。
+  if (s.backoff) {
+    return to(
+      { ...s, backoff: false },
+      { type: 'send', msg: s.request },
+      retryTimer(NEXT_TIMEOUT_MS),
+    );
+  }
   if (s.tries >= MAX_TRIES) return to({ ...s, tries: 0 }, { type: 'reconnect' });
   return to(
     { ...s, tries: s.tries + 1 },

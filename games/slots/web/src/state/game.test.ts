@@ -252,7 +252,7 @@ describe('一局', () => {
     const busy = run(s, {
       type: 'rejected',
       roundId: id,
-      code: 'busy',
+      code: 'limited',
       retryAfterMs: 2500,
       balance: 0,
       unseen: null,
@@ -852,5 +852,86 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     const stopped = run(back, { type: 'halt', reason: 'replaced' });
     expect(stopped.s.phase).toBe('halted');
     expect(inflightChange(back, stopped.s)).toBeNull();
+  });
+});
+
+describe('伺服器忙碌與限流的退避（game-rules §16、舊版 §2.1；#85 G2）', () => {
+  const busy = (id: string, code: 'busy' | 'limited' = 'busy', retryAfterMs = 0): Event => ({
+    type: 'rejected',
+    roundId: id,
+    code,
+    retryAfterMs,
+    balance: 0,
+    unseen: null,
+  });
+
+  test('連續忙碌：1、2、4 秒後以同一局號重送，第 4 次才重建連線；確認中的次數不動', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    const first = sent(fx)[0];
+    for (const ms of [1000, 2000, 4000]) {
+      ({ s, fx } = run(s, busy(id)));
+      expect(fx).toEqual([{ type: 'timeoutIn', ms }]);
+      expect(s).toMatchObject({ phase: 'waiting', tries: 0 });
+      ({ s, fx } = run(s, { type: 'timeout' }));
+      expect(sent(fx)).toEqual([first]);
+      expect(fx).toContainEqual({ type: 'timeoutIn', ms: 5000 });
+    }
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('限流照附帶的時間，和忙碌共用次數', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    ({ s, fx } = run(s, busy(id, 'limited', 700)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 700 }]);
+    ({ s } = run(s, { type: 'timeout' }));
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 2000 }]);
+  });
+
+  test('限流也算進三次：用完之後再被限流就重建連線，不再等', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    for (let i = 0; i < 3; i++) ({ s } = run(s, busy(id, 'limited', 700), { type: 'timeout' }));
+    ({ fx } = run(s, busy(id, 'limited', 700)));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('退避和確認中分開計數：確認中重送過兩次，退避照樣有三次', () => {
+    let s = run(ready(), { type: 'spin' }, { type: 'timeout' }, { type: 'timeout' }).s;
+    let fx: Effect[];
+    const id = s.request?.type === 'spin' ? s.request.roundId : '';
+    expect(s.tries).toBe(2);
+    for (const ms of [1000, 2000, 4000]) {
+      ({ s, fx } = run(s, busy(id)));
+      expect(fx).toEqual([{ type: 'timeoutIn', ms }]);
+      ({ s } = run(s, { type: 'timeout' }));
+    }
+    expect(s.tries).toBe(2);
+    // 退避重送之後再沒有回應：確認中照它自己的次數走，第 3 次重送後才重建連線。
+    ({ s, fx } = run(s, { type: 'timeout' }));
+    expect(fx).toContainEqual({ type: 'timeoutIn', ms: 5000 });
+    ({ fx } = run(s, { type: 'timeout' }));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('重連的 Welcome 把兩個次數歸零', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    ({ s } = run(s, busy(id), { type: 'timeout' }, busy(id), { type: 'down' }, welcome()));
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 1000 }]);
+  });
+
+  test('換種子中也一樣退避', () => {
+    const s = run(INITIAL, welcome({ active: null, pending: PENDING })).s;
+    const { s: s2, fx } = run(s, busy(''));
+    expect(s2.phase).toBe('seeding');
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 1000 }]);
+    expect(sent(run(s2, { type: 'timeout' }).fx)).toEqual([
+      { type: 'activate', clientSeed: 'seed-1', commit: 'p1' },
+    ]);
   });
 });
