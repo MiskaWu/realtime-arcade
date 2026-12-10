@@ -9,9 +9,9 @@ import (
 	"runtime/debug"
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // ProtocolVersion 是本建置的協定語意版本（protocol.md §2）。
@@ -58,8 +58,8 @@ type Recorder struct {
 }
 
 // NewRecorder 以種子與座位資訊建立紀錄器。
-func NewRecorder(matchID string, seed prf.Seed, isBot [rules.Seats]bool, simBuild string) *Recorder {
-	commit := prf.Commit(&seed)
+func NewRecorder(matchID string, seed fairness.Seed, isBot [rules.Seats]bool, simBuild string) *Recorder {
+	commit := fairness.Commit(&seed)
 	return &Recorder{log: &pb.ReplayLog{Header: &pb.ReplayHeader{
 		MatchId: matchID, RulesVersion: rules.RulesVersion, ProtocolVersion: ProtocolVersion, SimBuild: simBuild,
 		Seed: bytes.Clone(seed[:]), SeedCommit: commit[:], RoundTicks: rules.RoundTicks, SeatIsBot: isBot[:],
@@ -103,7 +103,7 @@ func Play(log *pb.ReplayLog, onTick func(*sim.State)) (*sim.State, error) {
 	if h.GetRoundTicks() != rules.RoundTicks {
 		return nil, fmt.Errorf("round_ticks=%d: %w", h.GetRoundTicks(), ErrHeader)
 	}
-	var seed prf.Seed
+	var seed fairness.Seed
 	copy(seed[:], h.GetSeed())
 	if c := sha256.Sum256(seed[:]); !bytes.Equal(c[:], h.GetSeedCommit()) {
 		return nil, ErrCommit

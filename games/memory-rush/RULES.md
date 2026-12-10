@@ -7,7 +7,7 @@
 
 - 類型：即時多人（四人同房，伺服器權威的 tick 模擬）
 - 規格：[game-rules.md](docs/spec/game-rules.md)、[netcode.md](docs/spec/netcode.md)、[protocol.md](docs/spec/protocol.md)　企劃書：尚無（見待補清單）　設計產物：尚無（見待補清單）
-- 使用的 platform 模組：尚無（`platform/` 的模組由 P 線抽出後改用；見 ADR-0001）
+- 使用的 platform 模組：`session`、`fairness`（其餘照 ADR-0003 與 `scripts/platform-modules.tsv` 的期限改用）
 - 協定套件：`memoryrush.v1`（`proto/memoryrush/v1/`）
 
 ## 憲法條文對應
