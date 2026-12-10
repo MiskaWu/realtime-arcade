@@ -4,7 +4,7 @@
 # 協定骨架 proto/<協定套件>/v1/、.golangci.yml 的逐款規則（scripts/gen-golangci.sh）與該協定的 Go 產生碼。
 # 範本在 scripts/templates/game/。協定套件名 = id 去掉連字號（ADR-0001）。已存在的遊戲或協定目錄一律拒絕。
 # 同時在 scripts/conformance-pending.tsv 登記這款遊戲第 14 條還缺的項目（裁決 D-2026-12-08-F0-01）：規章的佔位 `待建`
-# 對應 placeholder 這一列，其餘與 memory-rush 那組對齊（含 math-report、settle-once）；有待補項目的遊戲不得上架。期限用環境變數 DUE（YYYY-MM-DD），預設七天後。
+# 對應 placeholder 這一列，其餘與 memory-rush 那組對齊（含 math-report、settle-once）；有待補項目的遊戲只能以試營運上架（憲法第 14 條）。期限用環境變數 DUE（YYYY-MM-DD），預設七天後。
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 id=${1:-} kind=${2:-}

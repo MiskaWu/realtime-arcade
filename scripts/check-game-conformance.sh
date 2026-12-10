@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 憲法第 14 條：每款遊戲必備的門檻（CI l0-static，必要檢查）。
 # 這是骨架（裁決 docs/decisions/2026-12-08-G0-01.md）：今晚查得到的項目真的會擋；查不到的項目列在
-# scripts/conformance-pending.tsv（待補清單），逐項印出 ::warning::，不擋合併，但有待補項目的遊戲不得上架。
+# scripts/conformance-pending.tsv（待補清單），逐項印出 ::warning::，不擋合併；有待補項目的遊戲只能以試營運上架（第 6 項）。
 #
 # 會擋的項目：
 #   1. 每款 games/<id>/ 都有 RULES.md。
@@ -10,8 +10,10 @@
 #   3. RULES.md 的「## 憲法條文對應」有第 1、2、3 條三列（第 3 條沒有押注的遊戲寫「不適用」並指向證明的測試）。
 #   4. 待補清單每一列六欄齊全（game、item、reason、lane、due、decision），遊戲與裁決紀錄都存在，期限是日期。
 #   5. 既有遊戲的待補清單只能變短：相對分岔點（與 origin/main 的 merge-base）新增的列，要附這個 PR 新增的裁決紀錄。
-#   6. release/manifest.json 存在時，裡面的遊戲不得有待補項目。
-#   7. 同上，也不得有 docs/fable-queue.md「待處理」表裡的降級複核項目（docs/ai-workflow.md §5）。
+#   6. release/manifest.json 存在時，裡面有待補項目的遊戲只能以試營運上架（憲法第 14 條 2026-12-10 修正案，
+#      紀錄 docs/decisions/2026-12-10-Z-01.md）：寫成 {"id": "<遊戲>", "stage": "trial"}，而且大廳產生器
+#      web-lobby/render.sh 要會標「試營運」（有 lobby-trial-）；規格階段的遊戲一律不得上架。stage 只能是 trial 或不寫。
+#   7. docs/fable-queue.md「待處理」表裡有降級複核項目的遊戲，同樣只能以試營運上架（docs/ai-workflow.md §5；D-2026-12-10-Z-03）。
 #   8. 規格階段（裁決 docs/decisions/2026-12-08-G0-02.md）：待補清單有一列 `<id>	spec-stage` 的遊戲，
 #      只要 games/<id>/ 底下只有 RULES.md 與 docs/**、而且沒有 proto/<id 去掉連字號>/，就只查 RULES.md 存在，
 #      不查第 2、3 項，並逐項警告第 14 條還缺什麼；目錄樹一出現其他檔就失敗（離開規格階段要刪掉這一列）。
@@ -24,7 +26,7 @@
 #      範本佔位行）、設計產物（docs/design/ 除 README.md 與點檔（含點目錄）外有內容非空白的檔）、數學複核紀錄
 #      （docs/math-review/ 最新一份的第一行是 `## 數學複核結論：通過`、後面沒有別的 `## ` 標題；
 #      挑檔與完整規則見 have_math_review 上面的說明）。具備了就不得留著對應的待補列（要刪）；沒具備又沒登記待補列就失敗；
-#      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲不得上架）。
+#      沒具備但登記了，只由待補清單那段警告（有待補項目的遊戲只能以試營運上架）。
 #      B1 的「早於實作」只查存在，順序由審查者看 PR（07 的檢查方式欄）；B1 的「規格」還沒檢查（追蹤在 docs/handoff.md 的 F0 表）。
 #  11. 使用 platform 模組（docs/handoff/08 第 3 節）：scripts/platform-modules.tsv 逐列寫模組、遊戲裡的自有實作路徑、
 #      擋下日。模組交付（platform/<模組>/ 有非測試的 .go）後，遊戲還留著自有實作、又沒有任何非測試檔真的 import 它：
@@ -312,7 +314,7 @@ else
   echo "本機沒有 $base，略過「待補清單只能變短」；先 git fetch origin"
 fi
 
-# 有待補項目的遊戲不得上架。
+# 上架清單（第 6、7 項）：有待補項目或 Fable 降級複核待補的遊戲只能以試營運上架；規格階段的遊戲不得上架。
 # docs/fable-queue.md「## 待處理」表的第 3 欄（遊戲），略過表頭與分隔列
 fable_pending() {
   awk -F'|' '/^## /{ on = ($0 ~ /^## 待處理/); n = 0; next } on && /^\|/ { n++; if (n > 2) { g = $4; gsub(/^[ \t]+|[ \t]+$/, "", g); print g } }' docs/fable-queue.md
@@ -320,14 +322,46 @@ fable_pending() {
 
 if [[ -f release/manifest.json ]]; then
   [[ -f "$pending" ]] || pending=/dev/null
-  while read -r g; do
-    if cut -f1 "$pending" | grep -qxF "$g"; then
-      err "release/manifest.json 列了 $g，但它還有第 14 條的待補項目（$pending），不得上架"
+  # 嚴格解析：形狀不對就失敗，不能靜靜跳過。部署端（deploy/ci/services.sh）只讀 id，這裡讀得比它多，
+  # 解析失敗若不擋，就成了「檢查看不懂、部署照樣上架」（#150 審查）。名稱規則與 services.sh 的 name_re 相同。
+  if ! manifest_rows=$(jq -r --arg re '^[a-z][a-z0-9-]*$' '
+      if (.games | type) != "array" then error("games 要是陣列") else .games[] end
+      | if type == "string" then {id: ., stage: ""}
+        elif type == "object" and (.id | type) == "string" and ((has("stage") | not) or (.stage | type) == "string") then {id, stage: (.stage // "")}
+        else error("每一項要是遊戲名稱，或 id 為字串、stage 不寫或為字串的物件：\(tojson)") end
+      | if (.id | test($re)) then . else error("遊戲名稱只能是小寫英數與連字號：\(.id | tojson)") end
+      | [.id, .stage] | @tsv' release/manifest.json); then
+    # jq 的錯誤訊息直接印到 stderr（就在下一行之前），不併進 manifest_rows：成功時若有警告，會被當成遊戲名稱。
+    err "release/manifest.json 的格式不對，不得上架（原因見上一行 jq 的訊息）"
+    manifest_rows=""
+  fi
+  while IFS=$'\t' read -r g stage; do
+    [[ -z "$g" ]] && continue
+    case "$stage" in
+    '' | trial) ;;
+    *) err "release/manifest.json 的 $g：stage 只能是 trial 或不寫（寫的是「$stage」）" ;;
+    esac
+    # 試營運（憲法第 14 條，2026-12-10 修正案）：有待補項目的遊戲只能標 trial 上架，大廳要會標「試營運」；規格階段一律不得上架。
+    # Fable 降級複核待補的遊戲視同有待補項目，同樣只能以試營運上架（擁有者 2026-12-10「照樣試營運上」，D-2026-12-10-Z-03）。
+    in_pending=0 fq=0
+    tail -n +2 "$pending" | cut -f1 | grep -qxF "$g" && in_pending=1
+    [[ -f docs/fable-queue.md ]] && fable_pending | grep -qxF "$g" && fq=1
+    if ((in_pending)) && spec_stage "$g"; then
+      err "release/manifest.json 列了 $g，但它還在規格階段（$pending 有 spec-stage），不得上架，試營運也不行"
+    elif ((in_pending || fq)); then
+      if [[ "$stage" != trial ]]; then
+        ((in_pending)) && err "release/manifest.json 列了 $g，但它還有第 14 條的待補項目（$pending）：只能以試營運上架，寫成 {\"id\": \"$g\", \"stage\": \"trial\"}"
+        ((fq)) && err "release/manifest.json 列了 $g，但 docs/fable-queue.md 還有它的降級複核待 Fable 補做：只能以試營運上架，寫成 {\"id\": \"$g\", \"stage\": \"trial\"}"
+      elif ! { [[ -f web-lobby/render.sh ]] && grep -qF 'lobby-trial-' web-lobby/render.sh; }; then
+        err "release/manifest.json 把 $g 標成試營運，但大廳產生器 web-lobby/render.sh 還不會標「試營運」（找不到 lobby-trial-），不得上架"
+      else
+        ((in_pending)) && echo "::warning::[$g] 以試營運上架：第 14 條還有待補項目（$pending）"
+        ((fq)) && echo "::warning::[$g] 以試營運上架：docs/fable-queue.md 還有它的降級複核待 Fable 補做"
+      fi
+    elif [[ "$stage" == trial ]]; then
+      echo "::warning::[$g] 標了試營運，但待補清單與 Fable 待處理都已經沒有它：拿掉 release/manifest.json 的 stage"
     fi
-    if [[ -f docs/fable-queue.md ]] && fable_pending | grep -qxF "$g"; then
-      err "release/manifest.json 列了 $g，但 docs/fable-queue.md 還有它的降級複核待 Fable 補做，不得上架"
-    fi
-  done < <(jq -r '.games[]? | if type == "object" then .id else . end' release/manifest.json)
+  done <<<"$manifest_rows"
 fi
 
 ((bad)) && exit 1

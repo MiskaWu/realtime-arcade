@@ -111,7 +111,7 @@
 
 | 情況 | 處置 |
 |---|---|
-| Fable 見底 | 核心路徑的審查與數學複核改用 Opus 5.5 `xhigh`，在 PR 標示「降級複核」，並登記到 [fable-queue.md](fable-queue.md) 待 Fable 補做；補做前該款遊戲不上架 |
+| Fable 見底 | 核心路徑的審查與數學複核改用 Opus 5.5 `xhigh`，在 PR 標示「降級複核」，並登記到 [fable-queue.md](fable-queue.md) 待 Fable 補做；補做前該款遊戲只能以試營運上架（[D-2026-12-10-Z-03](decisions/2026-12-10-Z-03.md)） |
 | Opus 見底 | 暫停核心路徑的新工作（sim、帳本、結算、同步、部署）；其餘實作改 Sonnet 5.5 `high`；審查不得低於撰寫者，所以核心路徑的 PR 排隊不合併 |
 | Sonnet 見底 | 模式化工作改由 Opus `medium`（若還有）或暫停；Haiku 只做機械工作 |
 | 整體用量到本週六成 | `xhigh` 全部降為 `high`；停掉 X、M；不開新遊戲 |

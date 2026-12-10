@@ -3,6 +3,18 @@
 # 由 make test-scripts（scripts/run-script-tests.sh）在誘餌 repo 裡執行；每支至少一組「一定過」與一組「一定不過」的資料，
 # 證明檢查真的會擋（lessons L-014）。資料在暫存目錄現做，不放進 repo。用法：check-game-conformance.test.sh
 source "$(dirname "$0")/lib/script-test.sh" || exit 1
+# 一律照 CI 的條件跑（GitHub Actions 會設 CI=true，沒有主線基準就報錯）：本機沒設時腳本只略過，
+# 夾具漏建基準的案例在本機會綠、到 CI 才紅（#150 的試營運夾具就是這樣）。
+export CI=true
+# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格、
+# 或缺主線基準就算過）。預期失敗的案例一律用它，不用只看結束碼的 expect 1。
+conf_err() {
+  local out
+  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
+  grep -qF -- "$2" <<<"$out"
+}
+# 建主線基準（在改壞夾具之前）：沒有基準時 CI=true 下一定報「找不到 origin/main」，預期失敗的案例會假綠（#150 第四輪審查）
+based() { commit_all "$1" && git -C "$1" update-ref refs/remotes/origin/main HEAD; }
 
 conformance_fixture() { # 一款合格的遊戲 demo，待補清單有一列
   local d=$1
@@ -34,24 +46,24 @@ EOF
 }
 d=$(newrepo c1) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
 expect 0 "conformance：合格的遊戲" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c2) || exit 1; conformance_fixture "$d"; rm "$d/games/demo/RULES.md"
-expect 1 "conformance：缺規章" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c3) || exit 1; conformance_fixture "$d"; sed -i.bak 's/`TestRTPExhaustive` |$/`TestRTPGone` |/' "$d/games/demo/RULES.md"
-expect 1 "conformance：規章指向不存在的測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c4) || exit 1; conformance_fixture "$d"; sed -i.bak 's/| 守恆與 RTP | .*|$/| 守恆與 RTP | 之後補 |/' "$d/games/demo/RULES.md"
-expect 1 "conformance：規章有一條沒指向測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c5) || exit 1; conformance_fixture "$d"; sed -i.bak '/^| 第 2 條/d' "$d/games/demo/RULES.md"
-expect 1 "conformance：缺第 2 條的對應" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c6) || exit 1; conformance_fixture "$d"; printf 'demo\tui-check\t\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
-expect 1 "conformance：待補清單缺原因" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c2) || exit 1; conformance_fixture "$d"; based "$d"; rm "$d/games/demo/RULES.md"
+expect 0 "conformance：缺規章" conf_err "$d" "[demo] 缺 games/demo/RULES.md"
+d=$(newrepo c3) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak 's/`TestRTPExhaustive` |$/`TestRTPGone` |/' "$d/games/demo/RULES.md"
+expect 0 "conformance：規章指向不存在的測試" conf_err "$d" "TestRTPGone"
+d=$(newrepo c4) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak 's/| 守恆與 RTP | .*|$/| 守恆與 RTP | 之後補 |/' "$d/games/demo/RULES.md"
+expect 0 "conformance：規章有一條沒指向測試" conf_err "$d" "沒有指向測試或腳本"
+d=$(newrepo c5) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak '/^| 第 2 條/d' "$d/games/demo/RULES.md"
+expect 0 "conformance：缺第 2 條的對應" conf_err "$d" "缺第 2 條"
+d=$(newrepo c6) || exit 1; conformance_fixture "$d"; based "$d"; printf 'demo\tui-check\t\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：待補清單缺原因" conf_err "$d" "六欄要齊全"
 d=$(newrepo c7) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
 printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 1 "conformance：既有遊戲的待補清單變長、沒附新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
 touch "$d/docs/decisions/2026-12-09-F0-01.md" && sed -i.bak '$d' "$d/scripts/conformance-pending.tsv" &&
   printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-09-F0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 0 "conformance：待補清單變長但附了新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c8) || exit 1; conformance_fixture "$d"; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
-expect 1 "conformance：有待補項目的遊戲進了上架清單" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c8) || exit 1; conformance_fixture "$d"; based "$d"; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
+expect 0 "conformance：有待補項目的遊戲進了上架清單" conf_err "$d" "還有第 14 條的待補項目"
 fable_queue() { # $1 目錄 $2 待處理表裡的遊戲（空 = 沒有列）
   printf '# x\n\n## 待處理\n\n| 編號 | 登記日 | 遊戲 | 事 | 降級複核 | 材料 |\n|---|---|---|---|---|---|\n' >"$1/docs/fable-queue.md"
   [[ -n $2 ]] && printf '| F-001 | 2026-12-09 | %s | 數學複核 | #9 opus xhigh 通過 | abc |\n' "$2" >>"$1/docs/fable-queue.md"
@@ -69,12 +81,6 @@ expect 0 "conformance：別款遊戲的降級複核不影響上架" env CHECK_RO
 # 規格階段（裁決 D-2026-12-08-G0-02）：只有 RULES.md 與 docs/ 的遊戲登記一列 spec-stage，只查規章存在、不得上架。
 # 規章故意不合完整規則（測試欄寫「待建」「同上」、沒有條文對應），證明放寬的只有登記過的規格階段。
 # 不用 sed -i：它留下的 .bak 會被當成程式碼。
-# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格就算過）。
-conf_err() {
-  local out
-  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
-  grep -qF -- "$2" <<<"$out"
-}
 spec_fixture() { # $1 目錄 $2 是否登記 spec-stage（1／0）
   local d=$1
   conformance_fixture "$d"
@@ -449,5 +455,73 @@ expect 0 "基準：合併結果裡分支自己新增的一列，照樣擋" conf_
 d=$(plat_repo pb1); commit_all "$d" fork
 mainline "$d" eval "printf 'session\tinternal/auth\t2026-12-11\t驗證也改用 platform/session\n' >>'$d/scripts/platform-modules.tsv'"
 expect 0 "基準：主線在分岔後加了一列平台清單、分支沒有（PR 頂端），不算刪列" plat "$d" 2026-12-01
+
+
+# 試營運（憲法第 14 條 2026-12-10 修正案，紀錄 D-2026-12-10-Z-01）：有待補項目的遊戲只能標 trial 上架，
+# 大廳產生器要會標「試營運」；規格階段一律不得上架；stage 只收 trial。
+trial_fixture() { # $1 目錄 $2 manifest 內容 $3 大廳產生器會不會標試營運（1／0）
+  conformance_fixture "$1"; mkdir -p "$1/release" "$1/web-lobby"
+  printf '%s\n' "$2" >"$1/release/manifest.json"
+  if [[ $3 == 1 ]]; then printf '#!/usr/bin/env bash\necho "<span data-testid=\\"lobby-trial-$id\\">試營運</span>"\n' >"$1/web-lobby/render.sh"
+  else printf '#!/usr/bin/env bash\necho "<span data-testid=\\"lobby-unlisted-$id\\">預覽版</span>"\n' >"$1/web-lobby/render.sh"; fi
+  commit_all "$1" && git -C "$1" update-ref refs/remotes/origin/main HEAD # 主線基準：「待補清單只減不增」要有東西比
+}
+d=$(newrepo t1) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1
+expect 0 "conformance：有待補項目的遊戲標 trial、大廳會標試營運，可以上架" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo t2) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo"}]}' 1
+expect 0 "conformance：有待補項目的遊戲沒標 trial" conf_err "$d" "只能以試營運上架"
+d=$(newrepo t3) || exit 1; trial_fixture "$d" '{"games":["demo"]}' 1
+expect 0 "conformance：有待補項目的遊戲寫成字串（沒有 stage）" conf_err "$d" "只能以試營運上架"
+d=$(newrepo t4) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 0
+expect 0 "conformance：標了 trial 但大廳產生器還不會標試營運" conf_err "$d" "還不會標「試營運」"
+d=$(newrepo t5) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"beta"}]}' 1
+expect 0 "conformance：stage 寫了 trial 以外的值" conf_err "$d" "stage 只能是 trial 或不寫"
+d=$(newrepo t6) || exit 1; spec_fixture "$d" 1; mkdir -p "$d/release" "$d/web-lobby"
+echo '{"games":[{"id":"card-game","stage":"trial"}]}' >"$d/release/manifest.json"; printf 'echo lobby-trial-x\n' >"$d/web-lobby/render.sh"
+expect 0 "conformance：規格階段的遊戲標 trial 也不得上架" conf_err "$d" "還在規格階段"
+d=$(newrepo t7) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1; fable_queue "$d" demo
+expect 0 "conformance：有待補項目、也有 Fable 降級複核待補的遊戲標 trial，可以上架" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+
+# 上架清單要嚴格解析：形狀不對就失敗，不能靜靜跳過。#150 審查：stage 是陣列或物件時 jq 的 @tsv 出錯、
+# 迴圈一圈不跑就以 0 結束，連 Fable 那關也略過，而部署端（deploy/ci/services.sh）只讀 id、照樣上架。
+d=$(newrepo t8) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":["trial"]}]}' 0
+expect 0 "conformance：stage 是陣列" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t9) || exit 1; trial_fixture "$d" '{"games":[{"id":"other","stage":{}},{"id":"demo"}]}' 1; fable_queue "$d" demo
+expect 0 "conformance：stage 是物件、排在待補遊戲前面" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t10) || exit 1; trial_fixture "$d" '{"games":[' 1
+expect 0 "conformance：上架清單不是合法 JSON" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t11) || exit 1; trial_fixture "$d" '{"games":"demo"}' 1
+expect 0 "conformance：games 不是陣列" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t12) || exit 1; trial_fixture "$d" '{"game":["demo"]}' 1
+expect 0 "conformance：games 拼錯" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t13) || exit 1; trial_fixture "$d" '{"games":[{"id":"Demo","stage":"trial"}]}' 1
+expect 0 "conformance：遊戲名稱有大寫" conf_err "$d" "遊戲名稱只能是小寫英數與連字號"
+d=$(newrepo t14) || exit 1; trial_fixture "$d" '{"games":[{"stage":"trial"}]}' 1
+expect 0 "conformance：物件缺 id" conf_err "$d" "release/manifest.json 的格式不對"
+# 待補清單清空後還標 trial：通過，但要提醒拿掉 stage（憲法：清空後才拿掉）
+conf_warn() { # conf_warn <目錄> <訊息>：檢查要通過，而且印出這則提醒
+  local out
+  out=$(env CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) || return 1
+  grep -qF -- "$2" <<<"$out"
+}
+d=$(newrepo t15) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1
+printf 'game\titem\treason\tlane\tdue\tdecision\n' >"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：待補清單已清空卻還標 trial，提醒拿掉" conf_warn "$d" "標了試營運，但待補清單與 Fable 待處理都已經沒有它"
+# Fable 降級複核待補，視同待補項目：只能以試營運上架（擁有者 2026-12-10「照樣試營運上」，D-2026-12-10-Z-03）
+conf_warn_only() { # conf_warn_only <目錄> <要有的提醒> <不該有的提醒>
+  local out
+  out=$(env CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) || return 1
+  grep -qF -- "$2" <<<"$out" && ! grep -qF -- "$3" <<<"$out"
+}
+fable_only() { # $1 目錄 $2 manifest $3 大廳會不會標試營運：待補清單已清空，只剩 Fable 降級複核待補
+  trial_fixture "$1" "$2" "$3"
+  printf 'game\titem\treason\tlane\tdue\tdecision\n' >"$1/scripts/conformance-pending.tsv"; fable_queue "$1" demo
+}
+d=$(newrepo t16) || exit 1; fable_only "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1
+expect 0 "conformance：只剩 Fable 降級複核待補、標 trial：通過並提醒，不叫人拿掉 stage" conf_warn_only "$d" "降級複核待 Fable 補做" "拿掉 release/manifest.json 的 stage"
+d=$(newrepo t17) || exit 1; fable_only "$d" '{"games":["demo"]}' 1
+expect 0 "conformance：只剩 Fable 降級複核待補、沒標 trial：擋下" conf_err "$d" "降級複核待 Fable 補做：只能以試營運上架"
+d=$(newrepo t18) || exit 1; fable_only "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 0
+expect 0 "conformance：只剩 Fable 降級複核待補、標 trial，但大廳還不會標試營運：擋下" conf_err "$d" "還不會標「試營運」"
 
 finish check-game-conformance

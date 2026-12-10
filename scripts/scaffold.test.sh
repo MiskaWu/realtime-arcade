@@ -64,7 +64,7 @@ cp games/scaffold-probe/RULES.md "$tmp/rules.bak"
 sed 's/`待建`/`scripts\/check-sim-purity.sh`/g' "$tmp/rules.bak" >games/scaffold-probe/RULES.md
 out=$(scripts/check-game-conformance.sh 2>&1) && fail "佔位都換掉了、placeholder 那一列還在，規章檢查卻沒有失敗"
 grep -q '已經沒有佔位' <<<"$out" || fail "失敗的原因不是多餘的 placeholder 列：$out"
-# 數學相關的缺項要留著：佔位都換掉、placeholder 列也刪掉之後，math-report、settle-once 兩列仍在，規章檢查通過但照樣不得上架。
+# 數學相關的缺項要留著：佔位都換掉、placeholder 列也刪掉之後，math-report、settle-once 兩列仍在，規章檢查通過，但照樣只能以試營運上架。
 awk -F'\t' '!($1 == "scaffold-probe" && $2 == "placeholder")' "$tmp/pend.bak" >"$pend"
 out=$(scripts/check-game-conformance.sh 2>&1) || fail "佔位都換掉、placeholder 列也刪了，規章檢查不該失敗：$out"
 grep -q '「math-report」' <<<"$out" && grep -q '「settle-once」' <<<"$out" || fail "math-report、settle-once 的待補警告沒有印出：$out"
