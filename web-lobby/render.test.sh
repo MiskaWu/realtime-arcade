@@ -51,7 +51,7 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
   # 後台只列這個環境真的部署了的（協調線 2026-12-09 拍板）：三款都沒有平台服務，後台區整個不出現、也沒有「建置中」
   if grep -qE 'data-testid="lobby-(tools|tool-[a-z0-9-]+)"' "$tmp/next.html"; then no "沒部署任何後台，頁面卻有後台區或後台格"; else ok "沒部署後台時不出現後台區"; fi
   if grep -qE '建置中|lobby-building-' "$tmp/next.html"; then no "頁面還有「建置中」（沒部署的後台不列）"; else ok "沒有「建置中」"; fi
-  if grep -qE 'href="/(ops|gm)(/|")' "$tmp/next.html"; then no "沒部署的後台有連結"; else ok "沒部署的後台不連過去"; fi
+  if grep -qE 'href="/(backoffice|gm)(/|")' "$tmp/next.html"; then no "沒部署的後台有連結"; else ok "沒部署的後台不連過去"; fi
   # 不能被 Caddy 換掉：站台設定把整頁寫在 respond 裡，{path} 這類字樣會被換成請求的值、{$VAR} 換成環境變數、\{ 的反斜線被吃掉
   if grep -nE '\{[^[:space:]]|\\[{}]' "$tmp/next.html"; then no "產生的頁面有會被 Caddy 換掉的字樣（上面幾行）"; else ok "產生的頁面沒有 Caddy 佔位的字樣"; fi
   if grep -nE '<(script|link|img|iframe|object|embed)[ >]' "$tmp/next.html"; then no "頁面載入了腳本或外部資源（上面幾行）"; else ok "頁面不用腳本、不載入外部樣式與圖片（CSP 是 default-src 'none'）"; fi
@@ -85,8 +85,8 @@ if render "$tmp/live.html" "" baccarat memory-rush slots gm; then
   grep -q '<h3>' <<<"$tl" && grep -q '<p>' <<<"$tl" && ok "後台 gm：有名稱與一句話介紹" || no "後台 gm：缺名稱或介紹"
   grep -q 'aria-label="開啟GM 後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏" || no "「開啟」沒帶後台名稱"
   if grep -qE '建置中|lobby-building-' "$tmp/live.html"; then no "頁面還有「建置中」"; else ok "沒有「建置中」"; fi
-  [[ -z "$(tool "$tmp/live.html" ops)" ]] && ok "沒部署的營運後台整格不列" || no "沒部署的營運後台還列著"
-  if grep -qE 'href="/ops(/|")' "$tmp/live.html"; then no "沒部署的後台 ops 有連結"; else ok "沒部署的後台不連過去"; fi
+  [[ -z "$(tool "$tmp/live.html" backoffice)" ]] && ok "沒部署的營運後台整格不列" || no "沒部署的營運後台還列著"
+  if grep -qE 'href="/backoffice(/|")' "$tmp/live.html"; then no "沒部署的後台 backoffice 有連結"; else ok "沒部署的後台不連過去"; fi
   grep -q 'lobby-card-gm' "$tmp/live.html" && no "後台被當成遊戲卡" || ok "後台不出現在遊戲卡"
   tools_at=$(grep -n 'data-testid="lobby-tools"' "$tmp/live.html" | cut -d: -f1)
   last_card=$(grep -n 'data-testid="lobby-card-' "$tmp/live.html" | tail -n 1 | cut -d: -f1)
