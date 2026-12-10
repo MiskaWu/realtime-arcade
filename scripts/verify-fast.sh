@@ -15,7 +15,14 @@ step() {
   local name=$1; shift
   local start=$SECONDS out
   if out=$("$@" 2>&1); then
-    echo "通過  $name（$((SECONDS - start)) 秒）"
+    # 略過要看得到原因（pr-check.sh 印「略過 <檢查>：<原因>」），不能和通過混在一起。
+    local skipped
+    skipped=$(grep -m1 '^略過 ' <<<"$out" || true)
+    if [[ -n $skipped ]]; then
+      echo "略過  $name：${skipped#*：}"
+    else
+      echo "通過  $name（$((SECONDS - start)) 秒）"
+    fi
   else
     echo "失敗  $name（$((SECONDS - start)) 秒）"
     echo "$out" | tail -n 40
@@ -106,6 +113,11 @@ fi
 if [[ -n "$scripts_changed" ]]; then
   step "腳本測試" "${MAKE:-make}" -s test-scripts
 fi
+
+# CI 只在 PR 跑、只需要 git 的兩項（lessons L-028）：和 verify-l0、CI 同一個 make 目標，每次都跑（各不到一秒）。
+# 在 main 上、沒有 origin/main、或分支還沒有 commit（只有提交訊息）時略過並印原因。
+step "憲法第 5 條：動到 sim 要附測試" "${MAKE:-make}" -s check-sim-tests
+step "憲法第 11、15 條：提交訊息與作者信箱" "${MAKE:-make}" -s check-commit-msgs
 
 if ((fail)); then
   echo "verify-fast：有失敗"

@@ -75,21 +75,22 @@ jobs:
       - run: make proto-check gen-check check-versions
       - run: make lint-web web-build-check
       # 以下各項各自一步，前一項紅了後面照跑：一個失敗不能遮住其他結果（lessons L-014、L-018）。
+      # 只需要 git 的 PR 專用檢查經 make 跑，本機 verify-l0 與 verify-fast 跑同一個目標（lessons L-028）；PR_BASE 給了就不略過。
       - name: 憲法第 5 條：動到 sim 要附測試
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: scripts/check-sim-tests.sh "origin/$BASE_REF"
+          PR_BASE: origin/${{ github.base_ref }}
+        run: make check-sim-tests
       - name: 憲法第 7 條：PR 附證據表
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: scripts/check-pr-evidence.sh
-      - name: 憲法第 11 條：提交訊息
+      - name: 憲法第 11、15 條：提交訊息與作者信箱
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
-          BASE_REF: ${{ github.base_ref }}
-        run: scripts/check-commit-msgs.sh "origin/$BASE_REF"
+          PR_BASE: origin/${{ github.base_ref }}
+        run: make check-commit-msgs
       - name: 腳本測試
         if: ${{ !cancelled() }}
         run: make test-scripts

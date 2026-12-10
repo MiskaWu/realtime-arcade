@@ -82,9 +82,9 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 |---|---|
 | 釘選版本與 references.md 一致 | `scripts/check-versions.sh` |
 | 正式建置無 test hook | `scripts/check-dist.sh` |
-| sim 變更必附測試（憲法第 5 條） | `scripts/check-sim-tests.sh`（比對 PR diff） |
+| sim 變更必附測試（憲法第 5 條） | `make check-sim-tests`（分支相對 `origin/main` 分岔點的變更，含未 commit；verify-l0、verify-fast 與 CI 的 PR 都跑） |
 | PR 證據欄非空（憲法第 7 條） | CI 讀 PR 本文 |
-| `fix:` commit 有 `Lesson:` 行（憲法第 11 條） | lefthook `commit-msg` + CI 檢查 PR 內所有 commit |
+| `fix:` commit 有 `Lesson:` 行（憲法第 11 條） | lefthook `commit-msg` + `make check-commit-msgs` 檢查分支上所有 commit（verify-l0、verify-fast 與 CI 的 PR 都跑） |
 | lessons 中「已強制」條目所指的規則存在 | `scripts/check-lessons.sh` |
 | README 指標表只含有結果檔的數字（憲法第 8 條） | `scripts/check-metrics-table.sh` |
 | Markdown 連結有效 | `lychee --offline`（未查證版本） |

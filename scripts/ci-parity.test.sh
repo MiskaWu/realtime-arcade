@@ -7,8 +7,10 @@ root=$(cd "$here/.." && pwd)
 
 # CI l0-static 工作的內容（到下一個工作之前）。
 l0_block() { awk '/^  l0-static:/ { on = 1; next } on && /^  [a-z0-9-]+:/ { exit } on' "$1"; }
-# 不經 make 的 run（PR 專用的腳本）：已知例外清單；新增的不在清單裡就算讀不懂，要有人決定它算不算要和 verify-l0 對齊。
-non_make_ok='scripts/check-sim-tests.sh scripts/check-pr-evidence.sh scripts/check-commit-msgs.sh'
+# 不經 make 的 run：已知例外清單，只剩要讀 PR 說明的證據表（本機沒有 PR 說明可讀）。只需要 git 的 PR 專用檢查一律經 make，
+# 本機 verify-l0 才跑得到同一個目標（lessons L-028 第三個症狀：#138 本機 L0 綠、CI 紅在動到 sim 要附測試）。
+# 新增的不在清單裡就算讀不懂，要有人決定它算不算要和 verify-l0 對齊。
+non_make_ok='scripts/check-pr-evidence.sh'
 # 每個 `run:` 行（有沒有 `- name:` 在前面都認）的內容；一行一筆。
 ci_runs() { l0_block "$1" | sed -nE 's/^ *(- )?run: *//p'; }
 # CI l0-static 裡每個 `run: make …` 的目標（去掉變數指定與只做準備的 setup-ci）。
@@ -77,7 +79,7 @@ awk '{ print } /^      - run: make lint-web web-build-check/ { print "      - na
 grep -q '^        run: make brand-new-check' "$work/m/ci-named.yml" || { echo "失敗  突變前提：有名字的步驟沒插進去"; fail=1; }
 expect_out 1 "突變：CI 新增有名字的步驟（run 前沒有 - ）而 verify-l0 沒有要擋下" "brand-new-check" covered "$work/m/ci-named.yml" "$root/Makefile"
 # 現況裡有名字的步驟（test-scripts 等）真的有被讀到。
-for t in test-scripts check-docs check-no-payment check-governance check-public check-secrets-history; do
+for t in test-scripts check-docs check-no-payment check-governance check-public check-secrets-history check-sim-tests check-commit-msgs; do
   grep -qx "$t" <(ci_targets "$root/.github/workflows/ci.yml") || { echo "失敗  ci_targets 沒讀到有名字的步驟裡的 $t"; fail=1; }
   sed "/^verify-l0:/ s/ $t / /" "$root/Makefile" >"$work/m/Makefile.no-$t"
   expect_out 1 "突變：verify-l0 拿掉 $t 要擋下" "$t" covered "$root/.github/workflows/ci.yml" "$work/m/Makefile.no-$t"
@@ -87,6 +89,30 @@ awk '{ print } /^      - run: make lint-web web-build-check/ { print "      - ru
 expect_out 1 "突變：run: | 多行區塊要擋下並點名" "讀不懂的 run" covered "$work/m/ci-multi.yml" "$root/Makefile"
 awk '{ print } /^      - run: make lint-web web-build-check/ { print "      - run: scripts/brand-new.sh" }' "$root/.github/workflows/ci.yml" >"$work/m/ci-script.yml"
 expect_out 1 "突變：新增不在例外清單的非 make run 要擋下並點名" "scripts/brand-new.sh" covered "$work/m/ci-script.yml" "$root/Makefile"
+# CI 只在 PR 跑、只需要 git 的檢查（lessons L-028 第三個症狀）：CI 經 make 呼叫（上面的迴圈已要求 verify-l0 有），
+# 收工前的 verify-fast 也跑同一個目標，兩個目標都經 pr-check.sh 解析基準（本機略過的條件與 CI 的 PR_BASE 都在那裡）。
+pr_targets='check-sim-tests check-commit-msgs'
+fast_targets() { sed -nE 's/.*"\$\{MAKE:-make\}" -s ([a-z0-9-]+).*/\1/p' "$1"; } # $1 = verify-fast.sh：經 make 跑的目標
+fast_has() { grep -qx "$2" <(fast_targets "$1"); }
+recipe() { awk -v t="$2" '$0 ~ "^" t ":" { on = 1; next } on && /^\t/ { print; next } on { exit }' "$1"; } # $1 = Makefile、$2 = 目標
+via_pr_check() { # $1 = Makefile
+  recipe "$1" check-sim-tests | grep -qx $'\tscripts/pr-check.sh scripts/check-sim-tests.sh' || { echo "check-sim-tests 沒有經 pr-check.sh 跑 check-sim-tests.sh：$(recipe "$1" check-sim-tests)"; return 1; }
+  recipe "$1" check-commit-msgs | grep -qx $'\tscripts/pr-check.sh --needs-commits scripts/check-commit-msgs.sh' || { echo "check-commit-msgs 沒有經 pr-check.sh --needs-commits 跑 check-commit-msgs.sh：$(recipe "$1" check-commit-msgs)"; return 1; }
+}
+for t in $pr_targets; do
+  expect 0 "verify-fast 也跑 $t" fast_has "$root/scripts/verify-fast.sh" "$t"
+  grep -vE -- "-s $t([^a-z0-9-]|\$)" "$root/scripts/verify-fast.sh" >"$work/m/verify-fast.no-$t"
+  expect 1 "突變：verify-fast 拿掉 $t 要擋下" fast_has "$work/m/verify-fast.no-$t" "$t"
+done
+expect 0 "現況：兩個目標都經 pr-check.sh 跑對的腳本" via_pr_check "$root/Makefile"
+sed $'s|^\tscripts/pr-check.sh scripts/check-sim-tests.sh$|\tscripts/check-sim-tests.sh origin/main|' "$root/Makefile" >"$work/m/Makefile.direct"
+cmp -s "$root/Makefile" "$work/m/Makefile.direct" && { echo "失敗  突變前提：Makefile 找不到 check-sim-tests 的配方行"; fail=1; }
+expect_out 1 "突變：check-sim-tests 不經 pr-check.sh、直接比 origin/main 要擋下" "check-sim-tests 沒有經 pr-check.sh" via_pr_check "$work/m/Makefile.direct"
+# 突變：CI 改回直接呼叫腳本（#138 時的形狀，本機 L0 跑不到），要當成讀不懂的 run 擋下並點名。
+sed 's|run: make check-sim-tests$|run: scripts/check-sim-tests.sh "origin/$BASE_REF"|' "$root/.github/workflows/ci.yml" >"$work/m/ci-direct.yml"
+grep -q 'run: scripts/check-sim-tests.sh' "$work/m/ci-direct.yml" || { echo "失敗  突變前提：ci.yml 找不到 run: make check-sim-tests"; fail=1; }
+expect_out 1 "突變：CI 改回直接呼叫 check-sim-tests.sh 要擋下並點名" "scripts/check-sim-tests.sh" covered "$work/m/ci-direct.yml" "$root/Makefile"
+
 # 突變：同一行 make 的第二個以後的目標也要檢查（拿掉 vuln）。
 sed '/^verify-l0:/ s/ vuln / /' "$root/Makefile" >"$work/m/Makefile.novuln"
 expect_out 1 "突變：同一行 make 的第二個以後的目標也要檢查" "vuln" covered "$root/.github/workflows/ci.yml" "$work/m/Makefile.novuln"
