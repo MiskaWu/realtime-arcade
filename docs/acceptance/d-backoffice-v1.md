@@ -16,7 +16,7 @@
 | BO6 | 界線倒退：照 SPEC §4「取用端遇到倒退」標記並隱藏那款、重啟後仍在、人工清除；重疊的請求不互相比較 | `TestBoundaryRegressionExample`、`TestBoundaryRegressionHidesGame` |
 | BO7 | 介面版本不符、判斷出錯、設定錯誤時那款不顯示任何數字，並寫出原因（SPEC §4 顯示狀態） | `TestGameStatusVersionMismatch`、`TestPublicJudgmentErrors` |
 | BO8 | 訪客的輸入只能挑白名單裡的時間範圍；回應一律從快取給，訪客怎麼換參數都不會多打遊戲的查詢 | `TestVisitorCannotTriggerQueries` |
-| BO9 | 唯讀與限流：只收 GET、HEAD；每個來源每分鐘有上限，超過回 429；回應帶安全標頭（不允許腳本與外部資源） | `TestServerReadOnlyAndHeaders`、`TestServerBeforeFirstRefresh`、`TestServerRateLimit` |
+| BO9 | 唯讀與限流：只收 GET、HEAD；每個來源每分鐘有上限，超過回 429；回應帶安全標頭（不允許腳本與外部資源） | `TestServerReadOnlyAndHeaders`、`TestServerBeforeFirstRefresh`、`TestServerRateLimitPerVisitorBehindEdge`、`TestServerRateLimitIgnoresForgedHeaders` |
 | BO10 | 頁面樣式只用平台設計符記（`art/styles/platform/tokens.json`），樣式表裡的值與符記檔一致 | `TestStyleUsesPlatformTokens` |
 | BO11 | 手機直拿（390×844）、手機橫放（844×390）、桌面（1280×800）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
 | BO12 | 版面 B「三款並排」（擁有者 2026-12-10 拍板）：各款並排對照，每款一欄，列是狀態、RTP 判定、演練次數，以及這段時間各次演練加總的押注、派彩、莊家淨收、局數（相加）與同時在線峰值（取最高），加總數字一樣可點開來源；手機直拿改成一款一行，加總放到每款帳目開頭 | `TestLayoutComparesGamesSideBySide` |
@@ -26,4 +26,5 @@
 | BO16 | 示範模式（協調線 2026-12-10：營運後台上正式站，接真數字前先用示範資料）：資料來自契約替身時，頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」，分頁標題加「（示範資料）」，開頭那句不再說「只放演練 bot 玩出來的數字」；頁首大標以「示範：」開頭，每款帳目標題旁與頁尾聲明各標一次，不寫「每 30 秒更新」；資料來自真的統計端點時頁面不變。判斷跟著資料來源走，不靠進入點另外打開 | `TestDemoDataLabeled`、`TestLiveDataHasNoDemoLabel` |
 | BO17 | 「樣本不足」那一列的說明和頁尾的定義用同一個門檻數字 | `TestInsufficientNoteMatchesDefinition` |
 | BO18 | 部署進入點 `cmd/server`（協調線 2026-12-10）：監聽位址讀 `MR_ADDR`；根路徑 `/readyz`、`/healthz` 回 200；edge 剝掉 `/backoffice` 前綴後的請求與沒剝的請求都拿得到頁面與樣式表，頁面裡的連結帶 `/backoffice/`；示範資料三款都在、至少兩款公開中、有一列超出 | `TestEdgeHealthAtRoot`、`TestEdgeServesPageWithAndWithoutPrefix`、`TestListenAddr`、`TestSetupPublishesDemoNumbers`、`TestSetupIndependentCalls` |
+| BO19 | 限流按訪客分開算（資安審查 2026-12-10）：只有連線來自受信任的代理（`MR_TRUSTED_PROXIES`、設定檔 `trusted_proxies`，單一的本機或私有位址）時才採用它覆寫的 `X-Real-IP`；edge 後面的不同訪客各自一桶；直連的來源偽造 `X-Real-IP`、`X-Forwarded-For` 換不了桶；`X-Real-IP` 缺少、重複或不是位址時退回連線位址；設定檔不認得的欄位拒收 | `TestServerRateLimitPerVisitorBehindEdge`、`TestServerRateLimitIgnoresForgedHeaders`、`TestServerRateLimitBadRealIPFallsBackToPeer`、`TestParseTrustedProxies`、`TestConfigTrustedProxies`、`TestTrustedProxies` |
 | A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |
