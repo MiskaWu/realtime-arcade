@@ -23,6 +23,8 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 # 正式密鑰由 podman secret 提供，不開測試模式
 Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
 Secret=__PROJECT___database_url,type=env,target=MR_DATABASE_URL
+# 拿資料庫連線字串的容器都只接受 SCRAM 驗證（check.sh 擋沒設或放寬的）。伺服器另外寫死在程式裡，這行是部署包的一致規則
+Environment=PGREQUIREAUTH=scram-sha-256
 # 映像沒有 shell：健康檢查要直接執行。podman 的 --health-cmd 只有「CMD <程式>」是直接執行，
 # 一個元素的 JSON 陣列會被當成交給 /bin/sh -c（主機模擬器實測，docs/references.md「podman」）。/readyz 在排空時回 503
 HealthCmd=CMD /app/bin/healthcheck

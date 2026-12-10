@@ -14,6 +14,7 @@
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
 #   - 不用 NetworkAlias= 和 Network=…:alias= 並用（範本只用後者）；管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1
+#   - 拿資料庫連線字串（Secret=<專案>_database_url）的容器都設 PGREQUIREAUTH=scram-sha-256：資料庫的名稱被冒用時要不到密碼（#114 P-26 的緩解）
 #   - 契約：單元的每一行只收範本（build.sh 從 templates/、game/、services/ 產生）會產生的寫法，其他一律擋（D-2026-12-10-B-01）；
 #     還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照下面那條綁），終局是逐行對照範本，另開追蹤：
 #     每一行是範本的樣子（段名整行是 [段]、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的「鍵=值」）；
@@ -434,6 +435,13 @@ for f in "$dir"/quadlet/*.container; do
     [[ "$k" =~ ^MR_[A-Z0-9_]+_ADDR$ && "$k" != MR_ADMIN_ADDR ]] || continue
     err "$n" "$k=$v：不開內部端點（範本只有 MR_ADDR 與 MR_ADMIN_ADDR）"
   done <<<"$envs"
+  # 拿資料庫連線字串的容器只接受 SCRAM 驗證：冒名的資料庫要求明文或 MD5 密碼、或不驗證直接放行，連線都在送出密碼之前中止。
+  # 照秘密判斷、不照容器種類：伺服器另外寫死在程式裡，遷移工具（goose）只靠這個環境變數，之後新加的容器也照這條
+  if vals "$f" Container Secret | grep -qi "^${P}_database_url,"; then # 不分大小寫，同平台服務權杖那條
+    rq=$(sed -n 's/^PGREQUIREAUTH=//p' <<<"$envs" | tail -n 1)
+    [[ "$rq" == scram-sha-256 ]] ||
+      err "$n" "拿資料庫連線字串（${P}_database_url）的容器要設 Environment=PGREQUIREAUTH=scram-sha-256（只接受 SCRAM 驗證，冒名的資料庫要不到密碼），目前是：${rq:-沒設}"
+  fi
 
   img=$(vals "$f" Container Image | tail -n 1)
   last=${img##*/}
