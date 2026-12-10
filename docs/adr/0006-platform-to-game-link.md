@@ -157,7 +157,7 @@ GM 那列的回覆，擁有者收到的是協調線的摘要說明；時程以�
 - **ADR-0003**：模組清單加 `platform/svclink`（使用者：GM、營運後台、三款遊戲）；`platform/opsmetrics` 從只有規格變成也有程式（決策 3 的外殼與範圍）；`platform/sourcelimit` 的使用者加上內部監聽（決策 8）。
 - **ADR-0005** 決策 3（意圖紀錄）：寫入遊戲時帶預期的（位子、開機編號），延後重送帶第一次的那一組；遊戲對不上就在套用前拒絕，意圖標成結果不明交給人（決策 7）。
 - **ADR-0005** 決策 4（連接埠接到遊戲）：百家樂的轉接器經 `platform/svclink` 呼叫，寫入不跨位子重送（決策 7）；遊戲的端點掛在獨立的 GM 監聽，不掛管理埠（管理埠有 `/metrics`、`/debug`，又只綁 127.0.0.1），並加上決策 6 的上限。
-- 還沒改的：`platform/backoffice/README.md`（還沒進 main）的 `stats_url` 範例改成 `https` 加固定身分，並寫明遊戲給的文字一律跳脫、限長度（SPEC §10 D 列）；`proto/arcadeops/v1/stats.proto` 開頭的監聽說明隨 `platform/svclink` 那顆改。
+- 還沒改的：`platform/backoffice/README.md`（還沒進 main）的 `stats_url` 範例改成 `https` 加固定身分，並寫明遊戲給的文字一律跳脫、限長度（SPEC §10 D 列）；`proto/arcadeops/v1/stats.proto` 開頭的監聽說明與 `common.proto` 裡 `ERROR_CODE_FORBIDDEN` 的註解（統計端點範圍外也用它），隨 `platform/svclink` 那顆改。
 - **裁決 D-2026-12-10-B-01**：丙不變（#137 的 GM 照舊不呼叫遊戲）。它回看重點 3 的終局在這裡定為前提，並補上範本選法表與「整棵重新產生」的檢查定義（決策 4）；分類表照用於這份設計的審查。`origin/b/gm` 的私有網路實作不重用；它的伺服器要求（失敗即關閉、不跟轉址、不吃代理、`Idempotency-Key`、排空時立刻關監聽）照搬進 `platform/svclink`。
 - **`deploy/README.md`「平台服務」**的「不呼叫遊戲」與 `check.sh` 的擋法：實作時，解讀單元檔的規則換成選法表與整棵比對；`check.sh` 對產出做的斷言（決策 4 第四點）保留成產出端的測試，不隨解讀規則一起拆。
 

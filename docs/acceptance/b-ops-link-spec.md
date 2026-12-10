@@ -10,6 +10,6 @@
 | OS3 | SPEC §4、§11：上線日自檢改依 `drill_id` 分組，狀態表與 L3 跟著改；真人的統計彙總的邊界改成 `internal` 身分；公開頁判斷與顯示用的每一個查詢都合 `backoffice` 範圍，並加一條直接拿白名單呼叫範圍檢查的 L3 | 讀 §4、§11；審查逐一對照 §11 的查詢形狀與 §2 的範圍 |
 | OS4 | SPEC §1、§3、§10：模組程式的現況、F3 的內部途徑、B 列（綁法、部署包、`svclink`）、D 列（經 `svclink` 呼叫、跳脫遊戲給的文字）、E 列（對帳查詢要合範圍）照 ADR-0006 改 | 讀 §1、§3、§10 |
 | OS5 | ADR-0006 決策 3 照審查補強（403、排除條件、外殼）；ADR-0002 決策 2、§8、後續待決（演練對帳的呼叫端、ADR-0006 屬於 D 線的待決）；ADR-0003 模組表（加 `svclink`，`opsmetrics` 有程式，`sourcelimit` 的使用者）；ADR-0005 決策 3（寫入帶位子與開機編號，結果不明的意圖怎麼對帳）、決策 4（獨立的 GM 監聽與遊戲端上限），照 ADR-0006 改，狀態欄註明改動日期與出處 | 讀各 ADR |
-| OS6 | 舊說法不留：全 repo 的 Markdown（交接包原文除外）沒有「只綁本專案的內部容器網路」「在本專案的內部網路上用營運金鑰直接呼叫」這類把網路位置當防線的句子；架構圖的 GM 那條不再寫私有網路。`proto/arcadeops/v1/stats.proto` 開頭的同類註解要重新產生產生碼，由 `platform/svclink` 那顆 PR 改 | PR 證據欄的 `grep` 指令與輸出 |
+| OS6 | 舊說法不留：全 repo 的 Markdown（交接包原文除外）沒有「只綁本專案的內部容器網路」「在本專案的內部網路上用營運金鑰直接呼叫」這類把網路位置當防線的句子；架構圖的 GM 那條不再寫私有網路。`proto/arcadeops/v1/stats.proto` 開頭的同類註解與 `common.proto` 裡 `ERROR_CODE_FORBIDDEN` 的註解要重新產生產生碼，由 `platform/svclink` 那顆 PR 改 | PR 證據欄的 `grep` 指令與輸出 |
 | OS7 | 不改線格式與規則：`proto/`、產生碼、`games/`、`deploy/` 沒有變動，所以 `rules_version` 與 `buf breaking` 不受影響 | `git diff --stat origin/main` |
 | OS8 | 動到 `platform/` 的規格與存取控制：交付前由全新情境的 `code-reviewer` 與 `security-reviewer` 各審一輪，擋交付的修完 | PR 說明的「審查」段 |

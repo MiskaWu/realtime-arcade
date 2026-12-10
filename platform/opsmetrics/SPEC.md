@@ -31,7 +31,7 @@
 
 不做：寫入或修改任何遊戲狀態；玩家層級的明細查詢；跨遊戲的不同玩家數（各遊戲的玩家編號不互通）；即時推播；GM 操作的標記（來源是 GM 後台的稽核紀錄，由 M 線另定介面，見 §6.6）。
 
-`platform/opsmetrics` 的 Go 程式（§2 的資料範圍包裝、HTTP 外殼、收集端、直方圖、限流、契約測試）照 ADR-0003 逐項放進來，第一項是資料範圍包裝（[ADR-0006](../../docs/adr/0006-platform-to-game-link.md) 決策 3）；某一項就緒之前，遊戲先自己實作那一部分（完整界線照 §4 的過渡規則），或用介面替身。統計監聽的連線（雙向憑證、每個監聽的身分與範圍）由 `platform/svclink` 提供（ADR-0006 決策 8）。
+`platform/opsmetrics` 的 Go 程式（§2 的 HTTP 外殼與資料範圍、收集端、直方圖、限流、契約測試）照 ADR-0003 逐項放進來，第一項是 HTTP 外殼與資料範圍（[ADR-0006](../../docs/adr/0006-platform-to-game-link.md) 決策 3）；某一項就緒之前，遊戲先自己實作那一部分（完整界線照 §4 的過渡規則），或用介面替身。統計監聽的連線（雙向憑證、每個監聽的身分與範圍）由 `platform/svclink` 提供（ADR-0006 決策 8）。
 
 ## 2. 端點、傳輸與存取控制
 
@@ -51,15 +51,15 @@
   - 身分在握手時驗：取已驗證憑證鏈的葉憑證 SAN 完全比對，不退回 CN；統計監聽只收 `backoffice.<專案>.internal`。沒有用戶端憑證、別的 CA 簽的、同一個 CA 簽的別的身分、用途（EKU）不對的，都在握手就失敗，拿不到任何 HTTP 回應。
   - 共用程式在 `platform/svclink`，各遊戲不自己組 TLS 設定；每來源的連線數與未完成握手的上限、只收 `edge` 網段的來源，也在那裡（ADR-0006 決策 8）。
 - **第二道：營運金鑰**。每個請求都要帶：`Authorization: Bearer <金鑰>`。它對同網段的其他容器是第二道；對同主機其他專案在部署時能做的事，不算獨立的一道（ADR-0006「類 B 的影響範圍」）。
-  - 金鑰是部署時注入的秘密（不進 repo、不寫進日誌），至少 32 位元組的隨機值；每款遊戲各一把。
+  - 金鑰是部署時注入的秘密（不進 repo、不寫進日誌），至少 32 位元組的隨機值；每款遊戲各一把，`internal` 監聽另用一把（下面「`internal` 範圍」）。
   - 輪替：遊戲同時接受「目前」與「上一把」兩把金鑰，後台換成新金鑰後，下一次部署再拿掉舊的。演練憑證照同樣的方式輪替。
   - 驗證在解析本文、佔用「同時處理的查詢」名額之前做；比較前先把兩邊做成固定長度的 HMAC，再以固定時間比較。
   - 錯了回 401 `ERROR_CODE_UNAUTHENTICATED`，不透露是缺少還是不符。
-- **統計端點的 HTTP 外殼由 `platform/opsmetrics` 提供**：營運金鑰、內容格式、本文上限、資料範圍、同時查詢的名額與 §7 的錯誤都在那裡做一次；遊戲只提供 `Describe` 與 `Query` 的實作。外殼把本文解析一次，檢查過的同一個請求訊息與範圍條件交給遊戲，不再有第二次解析。順序是：驗金鑰（401）、讀本文（413）、解開本文（400）、範圍（403）、佔名額（503）、交給遊戲。
+- **統計端點的 HTTP 外殼由 `platform/opsmetrics` 提供**：營運金鑰、內容格式、本文上限、資料範圍、同時查詢的名額與 §7 的錯誤都在那裡做一次；遊戲只提供 `Describe` 與 `Query` 的實作。外殼把本文解析一次，檢查過的同一個請求訊息與範圍條件交給遊戲，不再有第二次解析。順序是：驗金鑰（401）、讀本文（413）、解開本文（400）、範圍（403）、佔名額（503）、交給遊戲；§3 的格式與 §4「不認得的值」（400）由遊戲在佔到名額之後檢查。所以 `backoffice` 範圍下，`player_kind` 不是 `PLAYER_KIND_BOT` 的（含不認得的數字）一律 403；JSON 裡不認得的列舉名稱字串在解開本文時就失敗，回 400。
 - **資料範圍綁在監聽上**（ADR-0006 決策 3）：外殼經 `platform/svclink` 掛到監聽上，註冊監聽時一定要帶一個範圍（型別強制）。沒寫（零值）就是最窄：兩個統計端點一律 404，跟沒掛一樣；哪一款漏接，得到的是最窄，不是全量。
   - **`backoffice` 範圍**（統計監聽）由外殼用兩步強制，第一步不合就回 403 `ERROR_CODE_FORBIDDEN`，不佔名額、不查資料庫：
     1. 請求形狀：`filter.player_kind` 必須是 `PLAYER_KIND_BOT`；`filter.drill_id` 有值時不得是空字串，沒有值時 `group_by` 必須含 `DIMENSION_DRILL_ID`。
-    2. 排除條件：外殼把「只要 `drill_id` 不為空的資料」交給遊戲的查詢（Go 的型別參數，不經協定）。遊戲在累加與計算列數上限之前就排除 `drill_id` 為空的紀錄，所以回應、列數上限與錯誤碼都只跟演練的資料有關，補位 bot 的多寡不會從「列數過多」透露出去。
+    2. 排除條件：外殼把「只要 `drill_id` 不為空的資料」交給遊戲的查詢（Go 的型別參數，不經協定）。遊戲在累加與計算列數上限之前就排除 `drill_id` 為空的紀錄，所以回應、列數上限與錯誤碼都只跟演練的資料有關，補位 bot 的多寡不會從「列數過多」透露出去。排除只作用在帶玩家維度的紀錄：§6.4「這個時刻有取樣」的標記不屬於任何玩家，`buckets` 與 `online_sample_count` 照常計算，平均在線的分母不受影響。
   - 回應再逐列核對一次：`group_by` 含 `DIMENSION_DRILL_ID` 時，丟掉 `drill_id` 為空字串的列（兩組列都是）。這是第二次核對，不是獨立的一道：沒分組的維度在回應裡一律是零值，分不出「真的空」與「沒分組」；遊戲沒照第 2 步排除時，列數上限仍會隨補位 bot 的列數變。
   - 回應時間仍可能隨範圍外的資料量略有不同【推論】，不當成保護的一部分。
   - `Describe` 不受請求形狀限制，回應照 §9 是全部內容；其中 `theoretical_rtps` 含只有真人押過的組合，§11 把它算成真人資訊，公開頁只顯示演練用過的。要不要在外殼限縮，列在 ADR-0006 的後續待決。
@@ -68,8 +68,8 @@
 - L3 斷言：
   - 公開埠打 `/arcadeops/v1/describe`、`/arcadeops/v1/stats` 得 404；統計監聽埠不收用戶端回報。
   - 沒有用戶端憑證、別的 CA 簽的同名憑證、同一個 CA 的別的身分（例如 `gm.<專案>.internal`）、用戶端與伺服器憑證的用途互換、CN 對但 SAN 不對、過期的憑證、拿 CA 憑證當葉憑證，都拿不到任何回應；憑證對但沒有金鑰得 401。`backoffice` 身分連 `internal` 監聽，在握手就失敗。
-  - 用含真人、補位 bot、兩次演練的資料，`backoffice` 身分送下面幾種 `QueryStats`，全部回 403、不查資料庫：不帶任何過濾；`player_kind = HUMAN`；`player_kind = BOT`、不分組；`player_kind = BOT`、`filter.drill_id` 有值且為空字串（含同時依 `drill_id` 分組）；`player_kind = BOT`、`group_by = [DIMENSION_BOT_COHORT]`；不過濾 `player_kind`、`group_by = [DIMENSION_PLAYER_KIND, DIMENSION_DRILL_ID]`（真人列的 `drill_id` 也是空的，回應過濾剛好會濾掉，所以這一例證明擋的是請求形狀）。整張表用 protobuf 與 JSON 各送一次；JSON 另含明寫的 `"drillId": ""`、`playerKind` 寫成數字與寫成字串兩種，以及不認得的 `player_kind` 值。
-  - `player_kind = BOT`、`group_by` 含 `DIMENSION_DRILL_ID` 時，回應裡沒有 `drill_id` 為空的列；而且逐列等於 `internal` 範圍同一個查詢去掉 `drill_id` 為空的列之後的結果。
+  - 用含真人、補位 bot、兩次演練的資料，`backoffice` 身分送下面幾種 `QueryStats`，全部回 403、不查資料庫：不帶任何過濾；`player_kind = HUMAN`；`player_kind = BOT`、不分組；`player_kind = BOT`、`filter.drill_id` 有值且為空字串（含同時依 `drill_id` 分組）；`player_kind = BOT`、`group_by = [DIMENSION_BOT_COHORT]`；不過濾 `player_kind`、`group_by = [DIMENSION_PLAYER_KIND, DIMENSION_DRILL_ID]`（真人列的 `drill_id` 也是空的，回應過濾剛好會濾掉，所以這一例證明擋的是請求形狀）。整張表用 protobuf 與 JSON 各送一次；JSON 另含明寫的 `"drillId": ""`、`playerKind` 寫成數字與寫成字串兩種，以及不認得的 `player_kind` 數字。另外，JSON 裡不認得的 `playerKind` 名稱字串回 400（解開本文時就失敗）。
+  - `player_kind = BOT`、`group_by` 含 `DIMENSION_DRILL_ID` 時，回應裡沒有 `drill_id` 為空的列；而且逐列等於 `internal` 範圍同一個查詢去掉 `drill_id` 為空的列之後的結果，`buckets`（含 `online_sample_count`）與 `internal` 範圍的完全相同。資料要含只有補位 bot 在線、沒有演練 bot 在線的取樣時刻。
   - 補位 bot 的列超過列數上限、演練的列沒超過時，`backoffice` 範圍用 `player_kind = BOT`、依 `drill_id` 加其他維度分組的分鐘桶查詢成功、只回演練的列；`internal` 範圍用同一個查詢回 `ERROR_CODE_TOO_MANY_ROWS`。
   - `backoffice` 範圍的每一種形狀，回應都不帶不屬於玩家的欄位（例如排程延遲）。
   - `Describe` 也經外殼：沒有金鑰得 401，零值範圍得 404。
@@ -174,7 +174,7 @@
 
 只算已落庫的資料。答案只由落庫資料決定，同一個查詢在任何一個執行個體、任何時候重跑都一樣（`complete_until` 之前的部分）。
 
-**不認得的值**：`group_by` 帶 `DIMENSION_UNSPECIFIED`、不認得的 `Dimension` 或重複的維度，`filter.player_kind` 是不認得的值，或 `bucket` 是 `BUCKET_UNSPECIFIED` 或不認得的值時，回 400 `ERROR_CODE_INVALID_ARGUMENT`，`message` 寫出是哪個欄位。後台遇到這個錯誤，就把那款遊戲標成「介面版本不符」，不顯示部分結果。
+**不認得的值**：`group_by` 帶 `DIMENSION_UNSPECIFIED`、不認得的 `Dimension` 或重複的維度，`filter.player_kind` 是不認得的值，或 `bucket` 是 `BUCKET_UNSPECIFIED` 或不認得的值時，回 400 `ERROR_CODE_INVALID_ARGUMENT`，`message` 寫出是哪個欄位。後台遇到這個 400，就把那款遊戲標成「介面版本不符」，不顯示部分結果。`backoffice` 範圍下，`player_kind` 不是 `PLAYER_KIND_BOT` 的先被範圍檢查擋下，回 403（§2），後台標「查詢超出範圍」。
 
 **過濾**：`filter` 指定了 `rtp_version` 或 `bet_type` 時，`operations_rows` 是空的（那一組沒有這兩個維度，回整體數字會被誤讀成過濾後的數字）。
 
@@ -472,7 +472,7 @@
 | 線 | 事項 |
 |---|---|
 | P | `platform/session`：連線憑證帶受眾（`aud` = 遊戲）與 `player_kind`、`drill_id`、`bot_cohort`；bot 身分只憑演練憑證簽發，訪客登入永遠是真人。`platform/ledger`：分錄記結算鍵、種類（照 §6.3 的分錄種類表）、三個玩家維度與寫入行程的版本，並能依結算鍵查詢、依局列出這局全部的押注分錄（§6.3 作廢局不存注的遊戲要用）；結果類分錄對結算鍵唯一，押注生命週期、依結算鍵冪等、封存與下線後的收尾見 [ADR-0004](../../docs/adr/0004-bet-lifecycle-and-completeness.md)（草稿，P 線起草）。`platform/web/net`：依 §5 送回報（相對路徑、15 秒一份、結束時才計重連、計數截到上限、佇列與回應處理、離開頁面補送），並查證能帶 `Authorization` 的送出方式後登記 `docs/references.md` |
-| B | 每款遊戲的統計監聽綁在 `edge` 上自己的位址、與 `/debug` 分開（§2）；`platform/svclink` 與憑證產生腳本（[ADR-0006](../../docs/adr/0006-platform-to-game-link.md) 決策 8、10）；部署包照 ADR-0006 決策 4、5：預備環境的範本帶統計監聽與它的 `svc_` 秘密（以檔案掛載），正式環境在主機平台修好、資安審查通過之前不帶；平常的範本沒有 `internal` 監聽；營運金鑰（每款一把）與演練憑證當秘密注入；站台設定只把 `/arcadeops/v1/client-reports` 轉到各遊戲的公開埠；每款遊戲建置時注入 `build_version`；L6 斷言從對外網路連不到統計監聽埠 |
+| B | 每款遊戲的統計監聽綁在 `edge` 上自己的位址、與 `/debug` 分開（§2）；`platform/svclink` 與憑證產生腳本（[ADR-0006](../../docs/adr/0006-platform-to-game-link.md) 決策 8、10）；部署包照 ADR-0006 決策 4、5：預備環境的範本帶統計監聽與它的 `svc_` 秘密（以檔案掛載），正式環境在主機平台修好、資安審查通過之前不帶；平常的範本沒有 `internal` 監聽；營運金鑰（每款一把）與演練憑證當秘密注入；`internal` 監聽的那把營運金鑰只出現在帶 `internal` 監聽的那次部署的範本裡；站台設定只把 `/arcadeops/v1/client-reports` 轉到各遊戲的公開埠；每款遊戲建置時注入 `build_version`；L6 斷言從對外網路連不到統計監聽埠 |
 | F0 | `tools/netsim` 的判定定義回填 §6.5；conformance 檢查「統計介面」時看 `Describe` 的 `metric_sources` 是否涵蓋全部欄位 |
 | C | 照 §9；數學報告給整轉（含免費遊戲）的 σ²，並用蒙地卡羅量出 §6.1.1 樣本門檻的涵蓋率 |
 | H | 照 §9；結算鍵是（玩家, `bet_id`）；Q 每手先加總再平方，同一手的注歸發完牌的時刻；作廢退回進 `refund_total`、晚到的注不進任何金額；帳本分錄分得出 §6.3 分錄種類表的每一種，帳本那一側的三個值可以提供；作廢局的局紀錄不存注，照 §6.3「作廢局不存注的遊戲」對帳，`refund_total` 的 `metric_sources` 列 `SOURCE_KIND_LEDGER_QUERY` |
