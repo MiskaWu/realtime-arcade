@@ -23,15 +23,26 @@ const (
 // uniqueViolation 是 PostgreSQL 的 SQLSTATE 23505（主鍵或唯一鍵衝突）。
 const uniqueViolation = "23505"
 
+// requireAuth 是連資料庫時唯一接受的驗證方式（pgconn 的 require_auth，對應 libpq 的同名參數；docs/references.md）。
+// 伺服器要求明文密碼或 MD5、或不要求驗證就放行時，pgx 在送出任何密碼之前就中止連線：共用主機上冒名登記
+// 同名網路別名的資料庫拿不到密碼，也收不到查詢。寫死在程式裡，連線字串與 PGREQUIREAUTH 都放寬不了。
+// 正式、CI 與本機的 PostgreSQL 映像設了密碼時，TCP 連線預設就是 SCRAM（L3 的 TestOpenPostgresUsesSCRAM 確認）。
+const requireAuth = "scram-sha-256"
+
 // Postgres 是 PostgreSQL 版的儲存。
 type Postgres struct {
 	pool *pgxpool.Pool
 	q    *sqlc.Queries
 }
 
-// OpenPostgres 建立連線池並確認連得上。
+// OpenPostgres 建立連線池並確認連得上。只接受 SCRAM 驗證（requireAuth）。
 func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
-	pool, err := pgxpool.New(ctx, url)
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse postgres url: %w", err)
+	}
+	cfg.ConnConfig.RequireAuth = requireAuth
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres pool: %w", err)
 	}
