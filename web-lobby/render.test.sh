@@ -57,6 +57,13 @@ css_rules() {
 media() { awk -v m="$2" 'index($0, m) == 1 { on = 1 } on { print } on && /^\}$/ { exit }' "$1"; }
 
 # 1. 預備環境：三款都放、都還沒上架
+# 玩家端驗算還在待補清單（百家樂 verify-panel、老虎機 history）時，大廳的任何一句介紹都不宣稱玩家可以自己驗算
+# （百家樂規章狀態行「補齊前不對玩家宣稱可驗算」；協調線 2026-12-11）。兩列都刪掉之後這條自動不查
+if grep -qE $'^(baccarat\tverify-panel|slots\thistory)\t' "$here/../scripts/conformance-pending.tsv"; then
+  claims=$(jq -r '.. | strings' "$here/catalog.json" | grep -nE '驗算|重算|驗證|公平|挑選結果|不能挑') || true
+  if [[ -n "$claims" ]]; then no "大廳目錄宣稱玩家可以驗算（驗算面板還在待補清單）：$claims"; else ok "大廳目錄沒有驗算、重算、公平這類宣稱（驗算面板還在待補清單）"; fi
+fi
+
 if render "$tmp/next.html" "" baccarat memory-rush slots; then
   grep -q 'data-testid="lobby"' "$tmp/next.html" && ok "頁面有 data-testid=lobby" || no "頁面沒有 data-testid=lobby"
   grep -q '<html lang="zh-Hant">' "$tmp/next.html" && ok "頁面語言是 zh-Hant" || no "頁面沒有 lang=zh-Hant"
