@@ -64,6 +64,11 @@ for f in games/memory-rush/internal/room/token.go games/memory-rush/internal/roo
   m=$(plan '' "$f")
   expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5"
 done
+# 平台裡經手憑證、帳本與連線的模組都加資安；sourcelimit 是 #114 P-01～P-03 的防灌上限（P-22：派審路徑漏了經手連線的檔）
+for f in platform/sourcelimit/conns.go platform/sourcelimit/README.md platform/session/session.go platform/ledger/memory.go; do
+  m=$(plan '' "$f")
+  expect 0 "第一輪：$f 加資安審查" bash -c "$fns; has_row '$m' security-reviewer claude-opus-5-5"
+done
 # 對照：token 只出現在目錄名、或不是 Go 檔，不靠這條通則（各自由別的規則決定）
 for f in games/demo/internal/tokenizer/lex.go games/demo/internal/bot/token.md; do
   m=$(plan '' "$f")
