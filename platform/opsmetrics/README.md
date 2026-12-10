@@ -18,7 +18,7 @@
 | 名稱 | 做什麼 |
 |---|---|
 | `Backend` | 遊戲實作：`Describe()` 與 `Query(ctx, req, Exclusion)`。`req` 已經解開、範圍檢查過，遊戲照 §3、§4 驗欄位（400），照 `Exclusion` 在累加與計算列數上限之前排除 |
-| `NewShell(Backend, *Keys, *slog.Logger) *Shell`、`(*Shell).Routes() []svclink.Route` | 每個執行個體建一個外殼；兩條讀取路由交給 `svclink.NewServer`。同時查詢的名額在外殼上：統計監聽與 `internal` 監聽掛同一個外殼的路由，合計 2 個（SPEC §4） |
+| `NewShell(Backend, *slog.Logger) *Shell`、`(*Shell).Routes(*Keys) []svclink.Route` | 每個執行個體建一個外殼；每個監聽呼叫一次 `Routes`，帶那個監聽的營運金鑰，兩條讀取路由交給 `svclink.NewServer`。同時查詢的名額在外殼上：統計監聽與 `internal` 監聽掛同一個外殼，合計 2 個（SPEC §4）；金鑰各是各的（SPEC §2：`internal` 監聽另用一把），一邊的金鑰在另一邊得 401 |
 | `NewKeys(keys...) (*Keys, error)`、`(*Keys).Match`、`Empty` | 營運金鑰（目前與上一把）。空的略過，短於 `MinKeyBytes`（32）回 `ErrKeyTooShort` |
 | `Exclusion.EmptyDrill()` | 要不要排除 `drill_id` 為空的紀錄（補位 bot 與真人）。只作用在帶玩家維度的紀錄，§6.4 的取樣時刻不受影響 |
 | `CheckScope(scope, req) error` | 範圍檢查本身（`errors.Is(err, ErrOutOfScope)`），營運後台的白名單測試直接呼叫（SPEC §11） |
@@ -32,7 +32,7 @@
 srv, err := svclink.NewServer(svclink.ServerConfig{
 	Bundle: bundle, Addr: addr, Edge: edge, Caller: "backoffice.<專案>.internal",
 	Scope: svclink.ScopeBackoffice(), Slot: slot, PerSource: 4, Now: time.Now,
-}, shell.Routes()...) // shell := opsmetrics.NewShell(stats, keys, logger)，keys 來自 opsmetrics.NewKeys(cur, prev)，錯誤在讀設定時就擋下
+}, shell.Routes(keys)...) // shell := opsmetrics.NewShell(stats, logger)；keys 來自 opsmetrics.NewKeys(cur, prev)，錯誤在讀設定時就擋下；internal 監聽另給 internal 專用的金鑰
 ```
 
 遊戲原本的 `internal/opsstats/http.go` 與 `keys.go` 在接上之後刪掉；期限在 `scripts/platform-modules.tsv`。

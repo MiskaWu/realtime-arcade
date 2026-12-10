@@ -40,7 +40,7 @@
 
 ## 使用者
 
-- 三款遊戲的統計監聽：`opsmetrics.NewShell(...).Routes()` 掛在 `ScopeBackoffice()`，只收 `backoffice.<專案>.internal`（各遊戲線接上）。
+- 三款遊戲的統計監聽：`opsmetrics.NewShell(...).Routes(營運金鑰)` 掛在 `ScopeBackoffice()`，只收 `backoffice.<專案>.internal`（各遊戲線接上）。
 - 百家樂的 GM 監聽：控制範圍，只收 `gm.<專案>.internal`，只在預備環境（決策 6）。
 - 營運後台與 GM 的呼叫端。
 

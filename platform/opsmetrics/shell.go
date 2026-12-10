@@ -58,45 +58,61 @@ type Error struct {
 	RetryAfterMS uint32
 }
 
-func (e *Error) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
+func (e *Error) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message)
+}
 
 // Shell 是一個執行個體的統計外殼。同時查詢的名額（每個執行個體 2 個，SPEC §4）在這裡：遊戲建一個，
 // 統計監聽與 internal 監聽都掛它的 Routes，兩邊共用名額。
 type Shell struct{ h *shell }
 
 // NewShell 建立外殼。logger 是 nil 時不記日誌。日誌不記 Authorization 標頭與金鑰。
-func NewShell(b Backend, keys *Keys, logger *slog.Logger) *Shell {
-	return &Shell{h: newShell(b, keys, logger)}
+func NewShell(b Backend, logger *slog.Logger) *Shell {
+	return &Shell{h: newShell(b, logger)}
 }
 
-// Routes 是統計監聽的兩條路由，交給 svclink.NewServer。外殼收下監聽的範圍：
-// backoffice 照 SPEC §2 強制；internal 不限；零值與控制範圍兩個端點都 404。
-func (s *Shell) Routes() []svclink.Route {
-	return []svclink.Route{svclink.Read(DescribePath, s.h), svclink.Read(StatsPath, s.h)}
+// Routes 是一個監聽的兩條路由，交給 svclink.NewServer。營運金鑰跟著監聽給（SPEC §2）：統計監聽給營運後台那組，
+// internal 監聽給 internal 專用的那組，一邊的金鑰在另一邊得 401。keys 是 nil 或空的時候每個請求都是 401。
+// 外殼收下監聽的範圍：backoffice 照 SPEC §2 強制；internal 不限；零值與控制範圍兩個端點都 404。
+func (s *Shell) Routes(keys *Keys) []svclink.Route {
+	h := keyed{s.h, keys}
+	return []svclink.Route{svclink.Read(DescribePath, h), svclink.Read(StatsPath, h)}
 }
 
-func newShell(b Backend, keys *Keys, logger *slog.Logger) *shell {
+func newShell(b Backend, logger *slog.Logger) *shell {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &shell{b: b, keys: keys, logger: logger, slots: make(chan struct{}, maxConcurrent)}
+	return &shell{b: b, logger: logger, slots: make(chan struct{}, maxConcurrent)}
 }
 
 type shell struct {
 	b      Backend
-	keys   *Keys
 	logger *slog.Logger
 	slots  chan struct{}
 }
 
-func (h *shell) ServeScoped(w http.ResponseWriter, r *http.Request, scope svclink.Scope) {
+// keyed 是掛在一個監聽上的外殼：名額共用，金鑰是這個監聽的。
+type keyed struct {
+	h    *shell
+	keys *Keys
+}
+
+func (k keyed) ServeScoped(w http.ResponseWriter, r *http.Request, scope svclink.Scope) {
+	k.h.serve(w, r, scope, k.keys)
+}
+
+func (h *shell) serve(w http.ResponseWriter, r *http.Request, scope svclink.Scope, keys *Keys) {
 	if scope != svclink.ScopeBackoffice() && scope != svclink.ScopeInternal() {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	format := typeProto
-	if tok, ok := bearer(r.Header.Get("Authorization")); !ok || !h.keys.Match(tok) {
+	if tok, ok := bearer(r.Header.Get("Authorization")); !ok || !keys.Match(tok) {
 		h.fail(w, format, &Error{Status: http.StatusUnauthorized, Code: pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED, Message: "需要營運金鑰"})
 		return
 	}
@@ -159,7 +175,7 @@ func (h *shell) ServeScoped(w http.ResponseWriter, r *http.Request, scope svclin
 		h.logger.ErrorContext(r.Context(), "統計查詢沒有回應也沒有錯誤")
 		h.fail(w, format, unavailable())
 		return
-	case errors.As(err, &e) && e.Status >= 400 && e.Status <= 599:
+	case errors.As(err, &e) && e != nil && e.Status >= 400 && e.Status <= 599:
 		h.fail(w, format, e)
 		return
 	case err != nil:

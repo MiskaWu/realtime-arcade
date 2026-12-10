@@ -90,6 +90,7 @@ func TestLoadBundle(t *testing.T) {
 		}(), gameID, RoleServer},
 		// 恰好一張 CA，任何區塊都不帶標頭（D-2026-12-10-P-01：不做新舊並信的過渡）。
 		{"兩張 CA", join(key, cert, ca.pem(), old.pem()), gameID, RoleServer},
+		{"兩張 CA，簽它的那張在後面", join(key, cert, old.pem(), ca.pem()), gameID, RoleServer},
 		{"兩張 CA，另一張帶截止標頭", join(key, cert, ca.pem(), withHeader(t, old.pem(), "Svclink-Previous-Until", t0.Add(time.Hour).Format(time.RFC3339))), gameID, RoleServer},
 		{"CA 三張", join(key, cert, ca.pem(), old.pem(), stranger.pem()), gameID, RoleServer},
 		{"CA 帶標頭", join(key, cert, withHeader(t, ca.pem(), "X", "y")), gameID, RoleServer},

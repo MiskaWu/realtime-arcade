@@ -80,11 +80,12 @@ func mustKeys(keys ...[]byte) *Keys {
 	return k
 }
 
-func newTestShell(b Backend, logs *bytes.Buffer) *shell {
+// newTestShell 是掛著目前與上一把營運金鑰的一個監聽的處理程式。
+func newTestShell(b Backend, logs *bytes.Buffer) svclink.Handler {
 	if logs == nil {
 		logs = &bytes.Buffer{}
 	}
-	return newShell(b, mustKeys([]byte(currentKey), []byte(previousKey)), slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	return keyed{newShell(b, slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))), mustKeys([]byte(currentKey), []byte(previousKey))}
 }
 
 // nilBackend 的查詢回 (nil, nil)：遊戲寫錯時外殼也要回 §7 的錯誤本文，不斷線。
@@ -96,7 +97,7 @@ func (nilBackend) Query(context.Context, *pb.QueryStatsRequest, Exclusion) (*pb.
 	return nil, nil //nolint:nilnil // 刻意模擬寫錯的遊戲
 }
 
-func send(h *shell, scope svclink.Scope, method, path, ctype, authz string, body io.Reader) *httptest.ResponseRecorder {
+func send(h svclink.Handler, scope svclink.Scope, method, path, ctype, authz string, body io.Reader) *httptest.ResponseRecorder {
 	r := httptest.NewRequestWithContext(context.Background(), method, path, body)
 	if ctype != "" {
 		r.Header.Set("Content-Type", ctype)
@@ -109,7 +110,7 @@ func send(h *shell, scope svclink.Scope, method, path, ctype, authz string, body
 	return w
 }
 
-func post(h *shell, scope svclink.Scope, path, ctype, authz string, body []byte) *httptest.ResponseRecorder {
+func post(h svclink.Handler, scope svclink.Scope, path, ctype, authz string, body []byte) *httptest.ResponseRecorder {
 	return send(h, scope, http.MethodPost, path, ctype, authz, bytes.NewReader(body))
 }
 
@@ -391,7 +392,8 @@ func TestShellOrder(t *testing.T) {
 	}
 }
 
-// 驗收 SL11：同時查詢的名額是每個執行個體 2 個（SPEC §4）：同一個 Shell 掛在 backoffice 與 internal 兩個監聽上，兩邊共用。
+// 驗收 SL11：同時查詢的名額是每個執行個體 2 個（SPEC §4）：同一個 Shell 掛在 backoffice 與 internal 兩個監聽上，兩邊共用；
+// 營運金鑰是每個監聽各一組（SPEC §2：internal 監聽另用一把），營運後台的金鑰打 internal 監聽得 401。
 func TestShellSlotsSharedAcrossListeners(t *testing.T) {
 	t.Parallel()
 	const (
@@ -401,12 +403,13 @@ func TestShellSlotsSharedAcrossListeners(t *testing.T) {
 	)
 	ca := svclinktest.NewCA(t)
 	b := &fakeBackend{entered: make(chan struct{}), gate: make(chan struct{})}
-	sh := NewShell(b, mustKeys([]byte(currentKey)), slog.New(slog.DiscardHandler))
-	listen := func(caller svclink.Identity, scope svclink.Scope) *svclink.Client {
+	internalKey := strings.Repeat("i", 32)
+	sh := NewShell(b, slog.New(slog.DiscardHandler))
+	listen := func(caller svclink.Identity, scope svclink.Scope, keys *Keys) *svclink.Client {
 		s, err := svclink.NewServer(svclink.ServerConfig{
 			Bundle: ca.Bundle(t, game, svclink.RoleServer), Addr: netip.MustParseAddrPort("127.0.0.1:0"), Edge: netip.MustParsePrefix("127.0.0.0/24"),
 			Caller: caller, Scope: scope, Slot: "a", PerSource: 4, Now: svclinktest.Now,
-		}, sh.Routes()...)
+		}, sh.Routes(keys)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -429,14 +432,20 @@ func TestShellSlotsSharedAcrossListeners(t *testing.T) {
 		}
 		return c
 	}
-	bo, in := listen(backoffice, svclink.ScopeBackoffice()), listen(internal, svclink.ScopeInternal())
-	req := svclink.Request{Method: http.MethodPost, Path: StatsPath, Header: http.Header{"Authorization": {auth}, "Content-Type": {typeProto}}, Body: mustProto(t, botQuery())}
+	bo := listen(backoffice, svclink.ScopeBackoffice(), mustKeys([]byte(currentKey)))
+	in := listen(internal, svclink.ScopeInternal(), mustKeys([]byte(internalKey)))
+	query := func(key string) svclink.Request {
+		return svclink.Request{Method: http.MethodPost, Path: StatsPath, Header: http.Header{"Authorization": {"Bearer " + key}, "Content-Type": {typeProto}}, Body: mustProto(t, botQuery())}
+	}
+	if res, err := in.Do(context.Background(), query(currentKey)); err != nil || res.Status != http.StatusUnauthorized {
+		t.Fatalf("營運後台的金鑰打 internal 監聽要 401：%v %v", res, err)
+	}
 	var wg sync.WaitGroup
 	for range maxConcurrent {
-		wg.Go(func() { _, _ = bo.Do(context.Background(), req) })
+		wg.Go(func() { _, _ = bo.Do(context.Background(), query(currentKey)) })
 		<-b.entered
 	}
-	res, err := in.Do(context.Background(), req)
+	res, err := in.Do(context.Background(), query(internalKey))
 	close(b.gate)
 	wg.Wait()
 	if err != nil || res.Status != http.StatusServiceUnavailable {
@@ -448,10 +457,11 @@ func TestShellSlotsSharedAcrossListeners(t *testing.T) {
 func TestShellBackendMisbehaves(t *testing.T) {
 	t.Parallel()
 	for name, b := range map[string]Backend{
-		"回應是 nil":   nilBackend{},
-		"狀態碼是 0":    &fakeBackend{err: &Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
-		"狀態碼是 200":  &fakeBackend{err: &Error{Status: http.StatusOK, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
-		"狀態碼是 1000": &fakeBackend{err: &Error{Status: 1000, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
+		"回應是 nil":      nilBackend{},
+		"狀態碼是 0":       &fakeBackend{err: &Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
+		"狀態碼是 200":     &fakeBackend{err: &Error{Status: http.StatusOK, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
+		"狀態碼是 1000":    &fakeBackend{err: &Error{Status: 1000, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "x"}},
+		"錯誤是空的 *Error": &fakeBackend{err: (*Error)(nil)},
 	} {
 		for _, scope := range []svclink.Scope{svclink.ScopeBackoffice(), svclink.ScopeInternal()} {
 			w := post(newTestShell(b, nil), scope, StatsPath, typeProto, auth, mustProto(t, botQuery()))
@@ -635,7 +645,7 @@ func TestRoutesOverListener(t *testing.T) {
 	s, err := svclink.NewServer(svclink.ServerConfig{
 		Bundle: ca.Bundle(t, game, svclink.RoleServer), Addr: netip.MustParseAddrPort("127.0.0.1:0"), Edge: netip.MustParsePrefix("127.0.0.0/24"),
 		Caller: backoffice, Scope: svclink.ScopeBackoffice(), Slot: "a", PerSource: 4, Now: svclinktest.Now,
-	}, NewShell(b, mustKeys([]byte(currentKey)), slog.New(slog.DiscardHandler)).Routes()...)
+	}, NewShell(b, slog.New(slog.DiscardHandler)).Routes(mustKeys([]byte(currentKey)))...)
 	if err != nil {
 		t.Fatal(err)
 	}

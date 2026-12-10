@@ -57,7 +57,8 @@ check() { # check <名稱> <EKU 的文字>
   keys=$(grep -c -- '-----BEGIN PRIVATE KEY-----' "$f")
   certs=$(grep -c -- '-----BEGIN CERTIFICATE-----' "$f")
   sans=$(grep -o 'DNS:[^,]*\|IP Address:[^,]*\|URI:[^,]*\|email:[^,]*' <<<"$leaf" | tr '\n' ' ')
-  if [[ $perm == "-rw-------" && $keys == 1 && $certs == 2 && $sans == "DNS:$id " && $leaf == *"$2"* &&
+  eku=$(awk '/Extended Key Usage/{getline; sub(/^ +/, ""); print}' <<<"$leaf")
+  if [[ $perm == "-rw-------" && $keys == 1 && $certs == 2 && $sans == "DNS:$id " && $eku == "$2" &&
     $leaf == *"CA:FALSE"* && $ca == *"CA:TRUE"* && $ca == *"pathlen:0"* && $ca == *"Certificate Sign"* ]] &&
     nth "$f" 1 | openssl x509 -noout -checkend $((89 * 86400)) >/dev/null &&
     ! nth "$f" 1 | openssl x509 -noout -checkend $((91 * 86400)) >/dev/null &&
@@ -133,11 +134,16 @@ fi
 exec "$real_openssl" "\$@"
 EOF
 chmod +x "$work/bin-sign/openssl"
-expect_out 1 "簽到一半失敗" "替身 openssl：簽章失敗" env PATH="$work/bin-sign:$PATH" TMPDIR="$tmp" "$s" --out "$work/sign-out" arcade-next baccarat gm backoffice
-[[ -z $(ls -A "$work/sign-out") ]] || {
-  echo "失敗  簽到一半失敗時一份都不該寫出去：$(ls -A "$work/sign-out")"
+n=$((n + 1))
+sign=$(env PATH="$work/bin-sign:$PATH" TMPDIR="$tmp" "$s" --out "$work/sign-out" arcade-next baccarat gm backoffice 2>&1)
+code=$?
+if ((code != 0)) && [[ $sign == *"替身 openssl：簽章失敗"* && $sign == *"失敗；什麼都還沒寫出去"* && -z $(ls -A "$work/sign-out") ]]; then
+  echo "通過  簽到一半失敗"
+else
+  echo "失敗  簽到一半失敗：要停下、印出 openssl 的錯誤、一份都不寫（結束碼 $code，寫出 $(ls -A "$work/sign-out")）"
+  sed 's/^/      /' <<<"$sign" | tail -n 15
   fail=1
-}
+fi
 
 # 寫進 Parameter Store 寫到一半失敗：說清楚哪些已經寫了、要整組重跑。
 mkdir -p "$work/bin-flaky" || exit 1
@@ -150,6 +156,18 @@ EOF
 chmod +x "$work/bin-flaky/aws"
 expect_out 1 "寫到一半失敗" "整組重跑" env PATH="$work/bin-flaky:$PATH" TMPDIR="$tmp" AWS_COUNT="$work/aws-count" "$s" arcade-next baccarat gm backoffice
 expect_out 1 "寫到一半失敗時列出已寫的" "/arcade-next/svc_baccarat" env PATH="$work/bin-flaky:$PATH" TMPDIR="$tmp" AWS_COUNT="$work/aws-count2" "$s" arcade-next baccarat gm backoffice
+# 乾跑寫到一半失敗也一樣說明。
+real_install=$(command -v install)
+mkdir -p "$work/bin-install" "$work/inst-out" || exit 1
+cat >"$work/bin-install/install" <<EOF
+#!/usr/bin/env bash
+n=\$(( \$(cat "$work/install-count" 2>/dev/null || echo 0) + 1 ))
+echo "\$n" >"$work/install-count"
+((n < 2)) || { echo "替身 install：磁碟滿了" >&2; exit 1; }
+exec "$real_install" "\$@"
+EOF
+chmod +x "$work/bin-install/install"
+expect_out 1 "乾跑寫到一半失敗" "已經寫了：$work/inst-out/svc_baccarat.pem" env PATH="$work/bin-install:$PATH" TMPDIR="$tmp" "$s" --out "$work/inst-out" arcade-next baccarat gm backoffice
 
 # 系統的 openssl 設定不影響產出：OPENSSL_CONF 指到一份會讓 openssl 失敗的設定也照常產出。
 mkdir -p "$work/conf-out" || exit 1

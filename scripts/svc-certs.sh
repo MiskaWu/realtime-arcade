@@ -129,13 +129,14 @@ written=''
 for n in "${names[@]}"; do
   id="$n.$project.internal" f=$work/out/svc_$n.pem
   if [[ -n $out ]]; then
-    install -m 0600 "$f" "$out/svc_$n.pem"
-    echo "已寫 $out/svc_$n.pem（$id，$(role "$n")）"
-  elif aws ssm put-parameter --name "/$project/svc_$n" --type SecureString --overwrite --value "file://$f" >/dev/null; then
-    written+="/$project/svc_$n "
-    echo "已寫 /$project/svc_$n（$id，$(role "$n")）"
+    dest=$out/svc_$n.pem
+    install -m 0600 "$f" "$dest" || dest=''
   else
-    die "寫 /$project/svc_$n 失敗。已經寫了：${written:-（沒有）}；這一組新舊 CA 混在一起，請整組重跑（同樣的名稱）。"
+    dest=/$project/svc_$n
+    aws ssm put-parameter --name "$dest" --type SecureString --overwrite --value "file://$f" >/dev/null || dest=''
   fi
+  [[ -n $dest ]] || die "寫 svc_$n 失敗。已經寫了：${written:-（沒有）}；這一組新舊 CA 混在一起，請整組重跑（同樣的名稱）。"
+  written+="$dest "
+  echo "已寫 $dest（$id，$(role "$n")）"
 done
 echo "CA 私鑰已刪；這一組到 $(openssl x509 -in "$c/ca.pem" -noout -enddate | cut -d= -f2) 到期，之前要整組重跑並重新部署。"
