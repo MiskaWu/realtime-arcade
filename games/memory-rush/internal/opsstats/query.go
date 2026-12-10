@@ -1,5 +1,5 @@
 // Package opsstats 是搶記憶體的營運統計端點（platform/opsmetrics/SPEC.md；裁決 docs/decisions/2026-12-10-M-01.md）：
-// 統計監聽埠上的 Describe 與 QueryStats，數字一律從落庫的逐筆紀錄（opsrec）算。
+// 統計監聽上 Describe 與 QueryStats 背後的 opsmetrics.Backend，數字一律從落庫的逐筆紀錄（opsrec）算；傳輸、金鑰、範圍檢查與同時查詢的名額在 platform/opsmetrics 的外殼。
 // 查詢驗證、分桶、過濾與排序和 games/slots/internal/opsstats 同一份（遊戲之間不得互相 import），
 // 待遷移：platform/opsmetrics 提供共用的查詢核心後兩款都改用它（SPEC §1 允許的過渡）。
 package opsstats
@@ -11,6 +11,7 @@ import (
 	"regexp"
 
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // GameID 是搶記憶體在營運統計裡的遊戲代號（等於 games/<id>）。
@@ -48,18 +49,8 @@ var (
 	versionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 
-// Error 是統計端點的錯誤：HTTP 狀態碼與 arcadeops.v1.Error（SPEC §7）。Message 只給人看，不含玩家資訊與內部細節。
-type Error struct {
-	Status       int
-	Code         pb.ErrorCode
-	Message      string
-	RetryAfterMS uint32
-}
-
-func (e *Error) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
-
-func invalid(format string, args ...any) *Error {
-	return &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf(format, args...)}
+func invalid(format string, args ...any) *opsmetrics.Error {
+	return &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf(format, args...)}
 }
 
 // dims 是一列的維度值；不在 group_by 裡的維度是零值（全部加總）。
@@ -91,12 +82,14 @@ type plan struct {
 	single bool
 	// noOps：filter 指定了 RTP 版本或下注種類，operations_rows 是空的（SPEC §4「過濾」）。
 	noOps bool
+	// emptyDrill：backoffice 範圍，在累加與列數上限之前排除 drill_id 為空的紀錄（補位 bot 與真人；SPEC §2）。
+	emptyDrill bool
 }
 
 // validate 依 SPEC §4、§7 檢查請求；不認得的值一律拒絕，不回部分結果。
-func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
+func validate(req *pb.QueryStatsRequest) (*plan, *opsmetrics.Error) {
 	if req.GetInterfaceVersion() != InterfaceVersion {
-		return nil, &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, Message: fmt.Sprintf("interface_version 只支援 %d", InterfaceVersion)}
+		return nil, &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, Message: fmt.Sprintf("interface_version 只支援 %d", InterfaceVersion)}
 	}
 	p := &plan{from: req.GetFromUnixMs(), to: req.GetToUnixMs(), bucket: req.GetBucket(), group: map[pb.Dimension]bool{}, filter: req.GetFilter()}
 	limit, ok := maxRange[p.bucket]
@@ -113,7 +106,7 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 		return nil, invalid("範圍兩端要對齊分桶的邊界（台北時間）")
 	}
 	if p.to-p.from > limit {
-		return nil, &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE, Message: "範圍超過這種分桶的上限"}
+		return nil, &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE, Message: "範圍超過這種分桶的上限"}
 	}
 	for _, d := range req.GetGroupBy() {
 		if d <= pb.Dimension_DIMENSION_UNSPECIFIED || d > pb.Dimension_DIMENSION_BET_TYPE {
@@ -136,7 +129,7 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 	return p, nil
 }
 
-func checkFilter(f *pb.DimensionFilter) *Error {
+func checkFilter(f *pb.DimensionFilter) *opsmetrics.Error {
 	switch f.GetPlayerKind() {
 	case pb.PlayerKind_PLAYER_KIND_UNSPECIFIED, pb.PlayerKind_PLAYER_KIND_HUMAN, pb.PlayerKind_PLAYER_KIND_BOT:
 	default:
@@ -214,6 +207,9 @@ func (p *plan) match(d dims, ops bool) bool {
 	f := p.filter
 	eq := func(want *string, got string) bool { return want == nil || *want == got }
 	if k := f.GetPlayerKind(); k != pb.PlayerKind_PLAYER_KIND_UNSPECIFIED && k != d.kind {
+		return false
+	}
+	if p.emptyDrill && d.drill == "" {
 		return false
 	}
 	if !eq(f.GameId, d.game) || !eq(f.DrillId, d.drill) || !eq(f.BotCohort, d.cohort) || !eq(f.BuildVersion, d.build) {

@@ -18,20 +18,14 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botclient"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store/storetest"
 	ops "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 var l3OpsKey = strings.Repeat("o", 32) // 明顯是假的值，秘密掃描不會當成金鑰
-
-func statsConfig() config.Config {
-	cfg := testConfig()
-	cfg.StatsAddr, cfg.OpsKeys = "127.0.0.1:9191", [][]byte{[]byte(l3OpsKey)}
-	return cfg
-}
 
 func postStats(t *testing.T, h http.Handler, path, key string, req proto.Message) *httptest.ResponseRecorder {
 	t.Helper()
@@ -51,18 +45,16 @@ func postStats(t *testing.T, h http.Handler, path, key string, req proto.Message
 
 // 驗收 m-arcadeops-stats T1、T10：進程內打完一場（真人 1、補位 bot 3），帶營運金鑰查統計：真人列與 bot 列分開，
 // 金額等於這一場落庫的座位總帳，重複結算 0、三個對帳差額 0；同一份紀錄寫進 PostgreSQL 再查，回應逐位元相同。
-// 統計端點只在統計監聽埠：公開埠是 404，沒有金鑰是 401。
+// 統計端點只在統計監聽（svclink；TestStatsLink 驗金鑰、範圍與身分）：公開埠是 404。
+// synctest 裡不能開真的監聽，這裡直接呼叫監聽背後的查詢（internal 範圍，不排除）。
 func TestStatsEndToEnd(t *testing.T) {
 	rec := &recordingStore{Memory: store.NewMemory()}
 	var req *ops.QueryStatsRequest
 	var fromMemory []byte
 	synctest.Test(t, func(t *testing.T) {
-		a, err := New(t.Context(), statsConfig(), discardLogger(), clockReal(), "l3", WithStore(rec))
+		a, err := New(t.Context(), testConfig(), discardLogger(), clockReal(), "l3", WithStore(rec))
 		if err != nil {
 			t.Fatal(err)
-		}
-		if a.StatsHandler() == nil {
-			t.Fatal("給了統計監聽埠與營運金鑰，統計端點應該開")
 		}
 		h := startHarness(t, a)
 		s := h.solo("stats")
@@ -79,17 +71,16 @@ func TestStatsEndToEnd(t *testing.T) {
 			InterfaceVersion: opsstats.InterfaceVersion, FromUnixMs: from, ToUnixMs: m.EndedAt.Truncate(time.Minute).Add(time.Minute).UnixMilli(),
 			Bucket: ops.Bucket_BUCKET_ALL, GroupBy: []ops.Dimension{ops.Dimension_DIMENSION_PLAYER_KIND},
 		}
-		if w := postStats(t, a.Handler(), opsstats.StatsPath, l3OpsKey, req); w.Code != http.StatusNotFound {
+		if w := postStats(t, a.Handler(), opsmetrics.StatsPath, l3OpsKey, req); w.Code != http.StatusNotFound {
 			t.Errorf("公開埠的統計端點應是 404，得 %d", w.Code)
 		}
-		if w := postStats(t, a.StatsHandler(), opsstats.StatsPath, "", req); w.Code != http.StatusUnauthorized {
-			t.Errorf("沒有營運金鑰應是 401，得 %d", w.Code)
+		res, err := opsstats.NewService(rec, "l3", time.Now()).Query(t.Context(), req, opsmetrics.Exclusion{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		w := postStats(t, a.StatsHandler(), opsstats.StatsPath, l3OpsKey, req)
-		if w.Code != http.StatusOK {
-			t.Fatalf("查詢得 %d：%s", w.Code, w.Body.String())
+		if fromMemory, err = proto.Marshal(res); err != nil {
+			t.Fatal(err)
 		}
-		fromMemory = w.Body.Bytes()
 	})
 
 	var res ops.QueryStatsResponse
@@ -149,7 +140,7 @@ func TestStatsEndToEnd(t *testing.T) {
 	if err := pg.SaveMatch(t.Context(), m); err != nil {
 		t.Fatalf("營運紀錄寫入 PostgreSQL 失敗：%v", err)
 	}
-	fromPG, err := opsstats.NewService(pg, "l3", time.Now()).Query(t.Context(), req)
+	fromPG, err := opsstats.NewService(pg, "l3", time.Now()).Query(t.Context(), req, opsmetrics.Exclusion{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,20 +152,20 @@ func TestStatsEndToEnd(t *testing.T) {
 	}
 }
 
-// 驗收 T2：都沒給時不開統計端點、啟動照常；只給一邊的 listener 時 Serve 拒絕。
+// 驗收 T2：沒有 MR_STATS_PORT 時不開統計監聽、啟動照常。
 func TestStatsListenerIsOptional(t *testing.T) {
 	a, err := New(t.Context(), testConfig(), discardLogger(), clockReal(), "l3")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if a.StatsHandler() != nil {
-		t.Error("沒給營運金鑰時統計端點不開")
+	if a.StatsBackend() != nil {
+		t.Error("沒給 MR_STATS_PORT 時統計監聽不開")
 	}
 }
 
-// 驗收 T2 的雙保險：設定只收 IP 字面值，但作業系統實際綁到的位址才算數。管理埠或統計埠實際綁在所有介面或公網位址時
-// Serve 不啟動（platform/opsmetrics/SPEC.md §2；docs/backend.md §3）。
+// 驗收 T2 的雙保險：設定只收 IP 字面值，但作業系統實際綁到的位址才算數。管理埠實際綁在所有介面或公網位址時
+// Serve 不啟動（docs/backend.md §3）。統計監聽改由 svclink 綁在 edge 網段裡自己的位址、只收那個網段的來源（ADR-0006）。
 func TestServeChecksBoundAddresses(t *testing.T) {
 	var lc net.ListenConfig
 	listen := func() net.Listener {
@@ -189,29 +180,21 @@ func TestServeChecksBoundAddresses(t *testing.T) {
 		&net.TCPAddr{IP: net.IPv6unspecified, Port: 9100},
 		&net.TCPAddr{IP: net.IPv4zero, Port: 9100},
 		&net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 9100},
-		&net.UnixAddr{Name: "stats.sock", Net: "unix"},
+		&net.UnixAddr{Name: "admin.sock", Net: "unix"},
 	}
-	for _, port := range []string{"管理埠", "統計埠"} {
-		for _, addr := range wide {
-			t.Run(port+" "+addr.String(), func(t *testing.T) {
-				a, err := New(t.Context(), statsConfig(), discardLogger(), clockReal(), "l3")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer a.Close()
-				admin, stats := listen(), listen()
-				if port == "管理埠" {
-					admin = addrListener{admin, addr}
-				} else {
-					stats = addrListener{stats, addr}
-				}
-				ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
-				defer stop()
-				if err := a.Serve(ctx, listen(), admin, stats); !errors.Is(err, ErrBindAddr) {
-					t.Fatalf("%s實際綁在 %s，要拒絕啟動，得 %v", port, addr, err)
-				}
-			})
-		}
+	for _, addr := range wide {
+		t.Run(addr.String(), func(t *testing.T) {
+			a, err := New(t.Context(), testConfig(), discardLogger(), clockReal(), "l3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+			defer stop()
+			if err := a.Serve(ctx, listen(), addrListener{listen(), addr}); !errors.Is(err, ErrBindAddr) {
+				t.Fatalf("管理埠實際綁在 %s，要拒絕啟動，得 %v", addr, err)
+			}
+		})
 	}
 }
 
