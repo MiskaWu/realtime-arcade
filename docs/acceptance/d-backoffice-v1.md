@@ -18,5 +18,9 @@
 | BO8 | 訪客的輸入只能挑白名單裡的時間範圍；回應一律從快取給，訪客怎麼換參數都不會多打遊戲的查詢 | `TestVisitorCannotTriggerQueries` |
 | BO9 | 唯讀與限流：只收 GET、HEAD；每個來源每分鐘有上限，超過回 429；回應帶安全標頭（不允許腳本與外部資源） | `TestServerReadOnlyAndHeaders`、`TestServerBeforeFirstRefresh`、`TestServerRateLimit` |
 | BO10 | 頁面樣式只用平台設計符記（`art/styles/platform/tokens.json`），樣式表裡的值與符記檔一致 | `TestStyleUsesPlatformTokens` |
-| BO11 | 手機（390 寬）與桌機（1280 寬）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
+| BO11 | 手機直拿（390×844）、手機橫放（844×390）、桌面（1280×800）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
+| BO12 | 版面 B「三款並排」（擁有者 2026-12-10 拍板）：各款並排對照，每款一欄，列是狀態、RTP 判定、演練次數，以及這段時間各次演練加總的押注、派彩、莊家淨收、局數（相加）與同時在線峰值（取最高），加總數字一樣可點開來源；手機直拿改成一款一行，加總放到每款帳目開頭 | `TestLayoutComparesGamesSideBySide` |
+| BO13 | 頁首大標：有超出時點名是哪幾款並連到第一列超出的；有暫停時寫誰暫停、其餘沒有超出；都在帶內時寫沒有超出；頁面上每個「#」連結都有對應的位置 | `TestLayoutAlertHeadline` |
+| BO14 | 每列 RTP 有一條長條（實際值、理論值、容許帶），讀屏念得出數字；CSP 只准外部樣式表，頁面不寫內嵌樣式 | `TestLayoutNoInlineStyleAndBars` |
+| BO15 | 頁首插圖與空狀態插圖留好位置（讀屏略過），平台美術線的素材到了直接換上 | `TestLayoutIllustrationSlots` |
 | A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |
