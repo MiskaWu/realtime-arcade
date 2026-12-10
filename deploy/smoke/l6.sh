@@ -22,6 +22,8 @@
 # 大廳（L6_LOBBY=<網站根目錄>，例如 https://<網域>/；本機一款一個埠的冒煙沒有大廳，不給就不查）：
 #   根目錄回 200 且是大廳頁、這次測的每一款都有連到 /<遊戲>/ 的「開始」、頁面上每個「開始」都連得到（200）、
 #   L6_SKIP 的遊戲不在大廳上。「開始」的連結從頁面讀（data-testid="lobby-start-…" href="…" 同一行，web-lobby/render.sh 的寫法）。
+#   後台（平台服務，大廳只列這個環境部署了的）：每一格的「開啟」（data-testid="lobby-open-…"）要連到本站的 /<後台>/，
+#   那一頁與 /<後台>/healthz 都回 200。平台服務沒有 bot 與 Playwright，冒煙只到這裡。
 # 產物目錄是 L6_OUT（預設 deploy/smoke/out），每款一個子目錄；結果表印到標準輸出，並寫到 <產物目錄>/l6-report.md。
 # 全部通過才結束碼 0。從 repo 根目錄執行；需要 make、curl、go、timeout、pnpm（各款前端的 node_modules 已安裝）與 Playwright 的 chromium。
 set -uo pipefail
@@ -245,6 +247,27 @@ if [[ -n "${L6_LOBBY-}" ]]; then
           record "大廳：「開始」$h 連得到" 通過 "回 200"
         else
           record "大廳：「開始」$h 連得到" 未通過 "預期 200，得到 ${got:-連不上}"
+        fi
+      done
+      # 後台（平台服務）：大廳只列這個環境部署了的（web-lobby/render.sh），每一格的「開啟」頁面與它底下的 /healthz 都要 200
+      tools=()
+      mapfile -t tools < <(sed -nE 's/.*data-testid="lobby-open-[a-z0-9-]+" href="([^"]*)".*/\1/p' "$page")
+      for h in "${tools[@]}"; do
+        if [[ ! "$h" =~ ^/[a-z0-9-]+/$ ]]; then
+          record "大廳：「開啟」$h" 未通過 "要連到本站的 /<後台>/"
+          continue
+        fi
+        got=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$lobby$h" 2>/dev/null || true)
+        if [[ "$got" == 200 ]]; then
+          record "大廳：「開啟」$h 連得到" 通過 "回 200"
+        else
+          record "大廳：「開啟」$h 連得到" 未通過 "預期 200，得到 ${got:-連不上}"
+        fi
+        got=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "${lobby}${h}healthz" 2>/dev/null || true)
+        if [[ "$got" == 200 ]]; then
+          record "大廳：「開啟」$h 的 healthz" 通過 "回 200"
+        else
+          record "大廳：「開啟」$h 的 healthz" 未通過 "預期 200，得到 ${got:-連不上}"
         fi
       done
     fi

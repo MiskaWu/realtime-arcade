@@ -495,7 +495,10 @@ done
 #     只有 plat_env_stage 明列的那一個能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
 #   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 只收 plat_env 列的鍵、
 #     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
-declare -A plat_env=([gm]="MR_ADDR MR_ADMIN_ADDR MR_WEB_DIR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_GM_ENV")
+declare -A plat_env=(
+  [gm]="MR_ADDR MR_ADMIN_ADDR MR_WEB_DIR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_GM_ENV"
+  [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
+)
 declare -A plat_env_stage=([gm]=MR_GM_ENV)
 declare -A plat_stage=([next]=staging [prod]=prod)
 plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"

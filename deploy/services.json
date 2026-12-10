@@ -5,6 +5,12 @@
       "kind": "platform",
       "caps": [],
       "envs": ["next"]
+    },
+    {
+      "id": "backoffice",
+      "kind": "platform",
+      "caps": ["server"],
+      "envs": ["next"]
     }
   ]
 }
