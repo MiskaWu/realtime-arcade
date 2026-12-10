@@ -14,9 +14,9 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 const alice, bob ledger.PlayerID = "alice", "bob"
@@ -30,7 +30,7 @@ type rig struct {
 	on    map[ledger.PlayerID]bool
 	inbox map[ledger.PlayerID][]*pb.ServerMessage
 	sent  []*pb.ServerMessage // 全部訊息，依送出順序
-	seeds []prf.Seed          // 依序發給每一局的種子
+	seeds []fairness.Seed     // 依序發給每一局的種子
 	nbet  int
 }
 
@@ -42,8 +42,8 @@ func newRig(t *testing.T) *rig {
 	}
 	r.c = newCore(coreConfig{
 		TableID: "t1", Ledger: r.led, Out: r, Logger: slog.New(slog.DiscardHandler),
-		NewSeed: func() prf.Seed {
-			s := prf.Seed(sha256.Sum256(fmt.Appendf(nil, "%s-%d", t.Name(), len(r.seeds))))
+		NewSeed: func() fairness.Seed {
+			s := fairness.Seed(sha256.Sum256(fmt.Appendf(nil, "%s-%d", t.Name(), len(r.seeds))))
 			r.seeds = append(r.seeds, s)
 			return s
 		},
@@ -210,7 +210,7 @@ func TestCardsGoToTheRightSide(t *testing.T) {
 	t.Parallel()
 	seen := map[int]bool{}
 	for i := range 200 {
-		seed := prf.Seed(sha256.Sum256(fmt.Appendf(nil, "side-%d", i)))
+		seed := fairness.Seed(sha256.Sum256(fmt.Appendf(nil, "side-%d", i)))
 		cards := sim.Deal(&seed)
 		res := sim.Resolve(cards)
 		seen[int(res.Used)] = true
@@ -578,7 +578,7 @@ func TestDrain(t *testing.T) {
 // 亂下注、重送、進出：任何時候積分守恆、餘額不為負；每局結束託管歸零、每注恰好了結一次。
 func TestLedgerInvariants(t *testing.T) {
 	t.Parallel()
-	seeds := []prf.Seed{{1}, {2}, {3}, {}}
+	seeds := []fairness.Seed{{1}, {2}, {3}, {}}
 	if _, err := rand.Read(seeds[3][:]); err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +588,7 @@ func TestLedgerInvariants(t *testing.T) {
 			t.Logf("種子 %x", seed)
 			r := newRig(t)
 			var n uint64
-			pick := func(k uint64) uint64 { n++; return prf.Uniform(prf.PRF(&seed, 9, n), k) }
+			pick := func(k uint64) uint64 { n++; return fairness.Uniform(fairness.PRF(&seed, 9, n), k) }
 			players := []ledger.PlayerID{"a", "b", "c", "d"}
 			for _, p := range players {
 				r.join(p)

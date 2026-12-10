@@ -8,9 +8,9 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // fixture 是一局：固定種子、承諾、照規則算出的勝方。期望值一律從 sim 推（規格的函式），不從 book 推。
@@ -22,7 +22,7 @@ type fixture struct {
 }
 
 func newFixture(round string, b byte) fixture {
-	var s prf.Seed
+	var s fairness.Seed
 	for i := range s {
 		s[i] = b + byte(i)
 	}

@@ -13,8 +13,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 const (
@@ -59,7 +59,7 @@ func TestFloodStaysBounded(t *testing.T) {
 	var nseed uint64
 	c := newCore(coreConfig{
 		TableID: "t1", Ledger: led, Out: discard{}, Logger: slog.New(slog.DiscardHandler),
-		NewSeed: func() prf.Seed { nseed++; return prf.Seed{byte(nseed), byte(nseed >> 8), 7} },
+		NewSeed: func() fairness.Seed { nseed++; return fairness.Seed{byte(nseed), byte(nseed >> 8), 7} },
 	})
 	now := time.Unix(1_800_000_000, 0)
 	var nbet, nplayer uint64

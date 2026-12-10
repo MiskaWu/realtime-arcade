@@ -25,8 +25,8 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
@@ -87,7 +87,7 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 		}
 	}
 	a.table = table.New(table.Config{
-		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
+		ID: tableID(), Ledger: led, NewSeed: func() fairness.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
 		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
 	})
 	a.api = api.New(api.Config{

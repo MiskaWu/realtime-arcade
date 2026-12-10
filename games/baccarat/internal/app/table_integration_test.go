@@ -25,9 +25,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
@@ -251,7 +251,7 @@ func TestPlayOneRoundUnderPathPrefix(t *testing.T) {
 		if sum := sha256.Sum256(mine.GetSeed()); !bytes.Equal(sum[:], opened.GetSeedCommit()) {
 			t.Fatal("公開的種子和承諾對不上")
 		}
-		seed := prf.Seed(mine.GetSeed())
+		seed := fairness.Seed(mine.GetSeed())
 		res := sim.Resolve(sim.Deal(&seed))
 		st, err := sim.Settle(rules.AreaBanker, 100, res.Outcome)
 		if err != nil {

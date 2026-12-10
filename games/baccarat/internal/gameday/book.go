@@ -8,9 +8,9 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // book 是一個 bot 自己記的總帳：開戶積分、每一注的扣款、依公開種子自己算出的結算。
@@ -182,11 +182,11 @@ func (b *book) roundResult(r *pb.RoundResult) {
 }
 
 func (b *book) verifySeed(round string, seed []byte, winner pb.Area) (rules.Outcome, bool) {
-	if len(seed) != len(prf.Seed{}) {
-		b.seedProblem(round, "種子長度不對", int64(len(prf.Seed{})), int64(len(seed)))
+	if len(seed) != len(fairness.Seed{}) {
+		b.seedProblem(round, "種子長度不對", int64(len(fairness.Seed{})), int64(len(seed)))
 		return 0, false
 	}
-	var s prf.Seed
+	var s fairness.Seed
 	copy(s[:], seed)
 	if c, ok := b.commits[round]; !ok { // 規格 §5.4 第 1 步：沒有下注前收到的承諾，種子就驗不了
 		b.seedProblem(round, "沒收到這一局的開局承諾（開局與快照都沒帶），揭露的種子沒有東西可比", 0, 0)

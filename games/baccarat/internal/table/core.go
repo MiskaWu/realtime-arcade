@@ -16,9 +16,9 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // ProtocolVersion 是協定的語意版本。
@@ -51,7 +51,7 @@ type sink interface {
 type coreConfig struct {
 	TableID     string
 	Ledger      ledger.Ledger
-	NewSeed     func() prf.Seed // 每局呼叫一次，crypto/rand
+	NewSeed     func() fairness.Seed // 每局呼叫一次，crypto/rand
 	Out         sink
 	Logger      *slog.Logger
 	ServerBuild string
@@ -100,7 +100,7 @@ type core struct {
 	// 目前的局。
 	seq         uint64
 	roundID     string
-	seed        *prf.Seed // 每局一個新的陣列：訊息直接引用它，重用會讓上一局的訊息帶出下一局的種子
+	seed        *fairness.Seed // 每局一個新的陣列：訊息直接引用它，重用會讓上一局的訊息帶出下一局的種子
 	commit      *[32]byte
 	result      sim.Result
 	dealt       *pb.Dealt
@@ -195,7 +195,7 @@ func (c *core) openOrPause(now time.Time) {
 	c.seq++
 	c.roundID = fmt.Sprintf("%s-%d", c.cfg.TableID, c.seq)
 	seed := c.cfg.NewSeed()
-	commit := prf.Commit(&seed)
+	commit := fairness.Commit(&seed)
 	c.seed, c.commit = &seed, &commit
 	c.result, c.dealt, c.bets = sim.Result{}, nil, nil
 	c.retryWait = closeRetryFirst

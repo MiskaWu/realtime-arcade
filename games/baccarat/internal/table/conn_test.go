@@ -17,7 +17,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 關機的關線（SHUTTING_DOWN）先送完已經排入的訊息：最後一局的結果還在送出佇列裡時就收到關線指令，玩家照樣先收到結果、
@@ -74,7 +74,7 @@ func TestSlowConsumerLeavesTable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		led := ledger.NewMemoryWithLimits(ledger.Limits{KeepRounds: 12, MaxBets: 1000, MaxPlayers: 2, MaxForgotten: 10})
 		tb := New(Config{
-			ID: "t1", Ledger: led, NewSeed: func() prf.Seed { return prf.Seed{} }, Clock: clock.Real{},
+			ID: "t1", Ledger: led, NewSeed: func() fairness.Seed { return fairness.Seed{} }, Clock: clock.Real{},
 			Metrics: NewMetrics(prometheus.NewRegistry()), Logger: slog.New(slog.DiscardHandler),
 		})
 		ctx, cancel := context.WithCancel(t.Context())
