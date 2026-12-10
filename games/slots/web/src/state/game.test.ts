@@ -4,8 +4,10 @@ import {
   INITIAL,
   REPLAY_HOLD_MS,
   blocked,
+  canReseed,
   holdAfterLanding,
   inflightChange,
+  knownSeeds,
   resume,
   shownBalance,
   step,
@@ -31,6 +33,7 @@ function welcome(over: Partial<ServerMsg & { type: 'welcome' }> = {}): Event {
     betUnits: 10,
     rtp: '24/25',
     version: V,
+    versionId: 'rtp96',
     active: ACTIVE,
     pending: { commit: 'p2', version: V },
     unacked: null,
@@ -41,6 +44,10 @@ function welcome(over: Partial<ServerMsg & { type: 'welcome' }> = {}): Event {
 function round(id: string, over: Partial<Round> = {}): Round {
   return {
     roundId: id,
+    titleId: 'neon-orchard',
+    versionId: 'rtp96',
+    versionHash: 'h',
+    rulesVersion: 1,
     lineBet: 1,
     totalBet: 10,
     commit: 'p1',
@@ -52,6 +59,7 @@ function round(id: string, over: Partial<Round> = {}): Round {
     totalWin: 0,
     balanceBefore: 5000,
     balanceAfter: 4990,
+    timeMs: 0,
     ...over,
   };
 }
@@ -77,6 +85,8 @@ const spinId = (fx: Effect[]): string => {
 
 const sent = (fx: Effect[]) => fx.flatMap((f) => (f.type === 'send' ? [f.msg] : []));
 const ready = () => run(INITIAL, welcome()).s;
+/** 在這個瀏覽器啟用的一期（ready() 沒有換種子紀錄，算別處啟用的）。 */
+const own = (): State => ({ ...ready(), foreign: false });
 
 describe('進場', () => {
   test('第一次進來：看到承諾之後才產生玩家種子並啟用，啟用前不能轉', () => {
@@ -84,7 +94,7 @@ describe('進場', () => {
     expect(s.phase).toBe('seeding');
     expect(blocked(s)).toBe('loading');
     expect(sent(fx)).toEqual([{ type: 'activate', clientSeed: 'seed-1', commit: 'p1' }]);
-    const done = run(s, { type: 'seedActivated', active: ACTIVE }).s;
+    const done = run(s, { type: 'seedActivated', pending: null, revealed: '', active: ACTIVE }).s;
     expect(done.phase).toBe('idle');
     expect(done.seed).toEqual(ACTIVE);
     expect(blocked(done)).toBeNull();
@@ -94,7 +104,12 @@ describe('進場', () => {
     const { s } = run(
       INITIAL,
       welcome({ active: null, pending: PENDING }),
-      { type: 'seedActivated', active: { ...ACTIVE, clientSeed: 'other' } },
+      {
+        type: 'seedActivated',
+        pending: null,
+        revealed: '',
+        active: { ...ACTIVE, clientSeed: 'other' },
+      },
       { type: 'spin' },
     );
     expect(s.phase).toBe('halted');
@@ -304,6 +319,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   test('啟用完成，紀錄記為已啟用', () => {
     const s = run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
+      pending: null,
+      revealed: '',
       active: ACTIVE,
     }).s;
     expect(s.record).toEqual({ ...REC, state: 'activated' });
@@ -316,6 +333,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   ])('SeedActivated 帶回的%s和送出的不同：停在種子警示', (_, active) => {
     const s = run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
+      pending: null,
+      revealed: '',
       active,
     }).s;
     expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
@@ -482,6 +501,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   const activated = () =>
     run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
+      pending: null,
+      revealed: '',
       active: ACTIVE,
     }).s;
   // 上次暫停的局的提示：說「餘額已照這個結果記帳」，重設之後不成立。
@@ -615,6 +636,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
         reload(
           run(INITIAL, welcome({ active: null, pending: PENDING }), {
             type: 'seedActivated',
+            pending: null,
+            revealed: '',
             active: ACTIVE,
           }).s,
         ),
@@ -642,6 +665,8 @@ describe('換種子紀錄與重連（game-rules §2.1、§2.2 第 1 步、§2.3 
   test('紀錄是已啟用時重新整理，同一期的玩家種子卻變了：停在種子警示', () => {
     const done = run(INITIAL, welcome({ active: null, pending: PENDING }), {
       type: 'seedActivated',
+      pending: null,
+      revealed: '',
       active: ACTIVE,
     }).s;
     expect(run(reload(done), welcome()).s.phase).toBe('idle'); // 對照組
@@ -1014,5 +1039,186 @@ describe('連線狀態與能不能按旋轉（game-rules §12.1 條件 2；#85 U
     expect(s.loginError).toBe('network');
     expect(run(s, { type: 'loginError', reason: '' }).s.loginError).toBe('');
     expect(run(s, welcome()).s.loginError).toBe('');
+  });
+});
+
+describe('玩家換種子（game-rules §2.1「要求換種子」、§2.3 第 1、2 點、D-2026-12-11-C-01）', () => {
+  /** 依序產生指定的玩家種子。 */
+  const seeds = (...list: string[]) => {
+    let i = 0;
+    return { roundId: () => `r${++n}`, clientSeed: () => list[i++] ?? 'seed-x' };
+  };
+  const activate = (clientSeed: string, commit: string) => ({
+    type: 'activate',
+    clientSeed,
+    commit,
+  });
+  const NEXT: ActiveSeed = { commit: 'p2', clientSeed: 'seed-new', version: V, nextNonce: 0 };
+  const REVEALED = 'ab'.repeat(32);
+
+  test('待機時換種子：以新的玩家種子啟用記住的待啟用種子，送出的同一步寫好紀錄', () => {
+    const s0 = ready();
+    expect(canReseed(s0)).toBe(true);
+    const { s, fx } = runWith(otherSeeds, s0, { type: 'reseed' });
+    expect(s.phase).toBe('seeding');
+    expect(blocked(s)).toBe('loading');
+    expect(sent(fx)).toEqual([activate('seed-new', 'p2')]);
+    expect(s.record).toEqual({
+      commit: 'p2',
+      clientSeed: 'seed-new',
+      version: V,
+      before: 'p1',
+      state: 'sent',
+    } satisfies SeedRecord);
+  });
+
+  test('啟用完成：換成新的一期與下一個待啟用的種子，記下揭露的舊伺服器種子', () => {
+    const { s } = runWith(
+      otherSeeds,
+      own(),
+      { type: 'reseed' },
+      {
+        type: 'seedActivated',
+        active: NEXT,
+        pending: { commit: 'p3', version: V },
+        revealed: REVEALED,
+      },
+    );
+    expect(s.phase).toBe('idle');
+    expect(s.seed).toEqual(NEXT);
+    expect(s.pending).toEqual({ commit: 'p3', version: V });
+    // 上一期的玩家種子一起記下：驗算第 6 步拿它比紀錄頁上那一期的局（§9）
+    expect(s.revealed).toEqual({ commit: 'p1', serverSeed: REVEALED, clientSeed: 'seed-1' });
+    expect(s.record?.state).toBe('activated');
+    expect(s.foreign).toBe(false);
+    expect(blocked(s)).toBeNull();
+  });
+
+  test('驗算時用得到的玩家種子：這一期、上一期與換種子紀錄', () => {
+    const s: State = {
+      ...own(),
+      revealed: { commit: 'p0', serverSeed: REVEALED, clientSeed: 'seed-0' },
+      record: { commit: 'p2', clientSeed: 'seed-2', version: V, before: 'p1', state: 'sent' },
+    };
+    expect(knownSeeds(s)).toEqual([
+      { commit: 'p1', clientSeed: 'seed-1' },
+      { commit: 'p0', clientSeed: 'seed-0' },
+      { commit: 'p2', clientSeed: 'seed-2' },
+    ]);
+    expect(knownSeeds(INITIAL)).toEqual([]);
+  });
+
+  test('別處啟用的一期不算：玩家種子是伺服器說的，拿它比等於沒比', () => {
+    expect(knownSeeds({ ...ready(), foreign: true })).toEqual([]);
+    const { s } = runWith(
+      otherSeeds,
+      { ...ready(), foreign: true },
+      { type: 'reseed' },
+      { type: 'seedActivated', active: NEXT, pending: null, revealed: REVEALED },
+    );
+    expect(s.revealed).toEqual({ commit: 'p1', serverSeed: REVEALED, clientSeed: '' });
+    expect(knownSeeds(s).map((k) => k.commit)).toEqual([NEXT.commit, NEXT.commit]);
+  });
+
+  test('連續換兩次送不同的玩家種子；同一次的重送送同一個', () => {
+    const f = seeds('s-a', 's-b');
+    let { s, fx } = runWith(f, ready(), { type: 'reseed' }, { type: 'timeout' });
+    expect(sent(fx)).toEqual([activate('s-a', 'p2'), activate('s-a', 'p2')]);
+    ({ s, fx } = runWith(
+      f,
+      s,
+      {
+        type: 'seedActivated',
+        active: { ...NEXT, clientSeed: 's-a' },
+        pending: { commit: 'p3', version: V },
+        revealed: REVEALED,
+      },
+      { type: 'reseed' },
+    ));
+    expect(sent(fx)).toEqual([activate('s-b', 'p3')]);
+    expect(s.record?.before).toBe('p2');
+  });
+
+  test('只有待機、連線正常、有一期也有待啟用的種子時才能換；不能換時按了沒有作用', () => {
+    const cases: [string, State][] = [
+      ['還沒進場', INITIAL],
+      ['轉動中', run(ready(), { type: 'spin' }).s],
+      ['斷線', run(ready(), { type: 'down' }).s],
+      ['沒有待啟用的種子', run(INITIAL, welcome({ pending: null })).s],
+      ['停下來', run(ready(), { type: 'versionChanged' }).s],
+      ['換種子中', runWith(otherSeeds, ready(), { type: 'reseed' }).s],
+    ];
+    for (const [name, s] of cases) {
+      expect(canReseed(s), name).toBe(false);
+      const next = run(s, { type: 'reseed' });
+      expect(next.fx, name).toEqual([]);
+      expect(next.s, name).toBe(s);
+    }
+  });
+
+  test('待啟用種子的版本和生效版本不同：不送出、不寫紀錄，停在種子警示（§2.3 第 2.1 點）', () => {
+    const s0 = run(INITIAL, welcome({ pending: { commit: 'p2', version: 'h2/1' } })).s;
+    expect(s0.phase).toBe('idle');
+    const { s, fx } = run(s0, { type: 'reseed' });
+    expect(sent(fx)).toEqual([]);
+    expect(s.halt).toBe('seed');
+    expect(s.warning).toEqual({ reason: 'pendingVersion' });
+    expect(s.record).toBe(s0.record);
+  });
+
+  test('伺服器啟用的玩家種子不是送出的：停在種子警示', () => {
+    const { s } = runWith(
+      otherSeeds,
+      ready(),
+      { type: 'reseed' },
+      {
+        type: 'seedActivated',
+        active: { ...NEXT, clientSeed: 'other' },
+        pending: null,
+        revealed: REVEALED,
+      },
+    );
+    expect(s.halt).toBe('seed');
+    expect(s.warning).toEqual({ reason: 'clientSeed', server: { ...NEXT, clientSeed: 'other' } });
+  });
+
+  test('換種子途中斷線，重連時已經生效：記為已啟用，回待機', () => {
+    const { s } = runWith(
+      otherSeeds,
+      ready(),
+      { type: 'reseed' },
+      { type: 'down' },
+      welcome({ active: NEXT, pending: { commit: 'p3', version: V } }),
+    );
+    expect(s.phase).toBe('idle');
+    expect(s.seed).toEqual(NEXT);
+    expect(s.pending).toEqual({ commit: 'p3', version: V });
+    expect(s.record?.state).toBe('activated');
+    expect(s.foreign).toBe(false);
+  });
+
+  test('換種子途中斷線，重連時還沒生效：重送同一個玩家種子', () => {
+    const { s, fx } = runWith(
+      seeds('s-a', 's-b'),
+      ready(),
+      { type: 'reseed' },
+      { type: 'down' },
+      welcome({ pending: { commit: 'p2', version: V } }),
+    );
+    expect(s.phase).toBe('seeding');
+    expect(sent(fx)).toEqual([activate('s-a', 'p2'), activate('s-a', 'p2')]);
+  });
+
+  test('紀錄頁的回應不經過局的狀態機', () => {
+    const s0 = ready();
+    expect(run(s0, { type: 'historyPage', entries: [] }).s).toBe(s0);
+  });
+
+  test('Welcome 記下生效版本與待啟用的種子', () => {
+    const s = ready();
+    expect(s.version).toBe(V);
+    expect(s.versionId).toBe('rtp96');
+    expect(s.pending).toEqual({ commit: 'p2', version: V });
+    expect(s.revealed).toBeNull();
   });
 });

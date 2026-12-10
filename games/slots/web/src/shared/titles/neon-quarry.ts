@@ -2,6 +2,14 @@
 import type { TitleView } from '../domain';
 
 const MIDDLE = 'W R B E A K D D D J Q B A K R E J W Q B A K J R E B A K Q J';
+/** 三個版本只差第 1 輪（neon-quarry §5.2）。 */
+const REST = [
+  MIDDLE,
+  MIDDLE,
+  'W R B E A K D D D J W B A Q K R E J B A K W J R E B A Q K J',
+  'R B E K A D D D Q J K B A R Q E J K B A Q J K R E B A K Q J',
+];
+const RTP96 = ['K E R Q B D D D A J K Q K E J B K A Q R K J Q E K B A K Q J', ...REST];
 
 export const NEON_QUARRY: TitleView = {
   id: 'neon-quarry',
@@ -19,13 +27,20 @@ export const NEON_QUARRY: TitleView = {
     { id: 'QUEEN', code: 'Q', name: 'Q', kind: 'normal', pays: [3, 8, 25] },
     { id: 'JACK', code: 'J', name: 'J', kind: 'normal', pays: [2, 6, 20] },
   ],
-  evaluation: { kind: 'ways' },
-  strips: [
-    'K E R Q B D D D A J K Q K E J B K A Q R K J Q E K B A K Q J',
-    MIDDLE,
-    MIDDLE,
-    'W R B E A K D D D J W B A Q K R E J B A K W J R E B A Q K J',
-    'R B E K A D D D Q J K B A R Q E J K B A Q J K R E B A K Q J',
+  evaluation: { kind: 'ways', minCount: 3, units: 25 },
+  strips: RTP96,
+  versions: [
+    { id: 'rtp96', rtp: '300001/312500', strips: RTP96 },
+    {
+      id: 'rtp94',
+      rtp: '587513/625000',
+      strips: ['K E R Q B D D D A J K Q K E J B J A Q R K J Q E K B J K Q J', ...REST],
+    },
+    {
+      id: 'rtp92',
+      rtp: '57499/62500',
+      strips: ['K Q R Q B D D D A Q K Q K E J B J A Q R K J Q B K B J K Q J', ...REST],
+    },
   ],
   rules:
     '243 路：從最左邊起，連續 3 輪以上都有同一個符號就中獎，不看在哪一列。礦燈只出現在中間三輪，可以代替任何符號。每一輪有幾個，路數就乘幾：例如前三輪各有 1、2、1 個鑽石，是 2 路，贏 2 倍的賠付。鑽石在每一輪都是三格一面牆，五輪都停在牆上是 243 路。',

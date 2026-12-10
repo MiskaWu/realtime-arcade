@@ -155,6 +155,7 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
       betUnits: 10,
       rtp: '24/25',
       version: 'v1',
+      versionId: 'rtp96',
       active,
       pending,
       unacked: null,
@@ -195,6 +196,8 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
       enter(INITIAL, null, { commit: 'p1', version: 'v1' }),
       {
         type: 'seedActivated',
+        pending: null,
+        revealed: '',
         active: { commit: 'p1', clientSeed: 'seed-1', version: 'v1', nextNonce: 0 },
       },
       fresh,
@@ -219,6 +222,10 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
 describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', () => {
   const r = (totalWin: number): Round => ({
     roundId: 'r1',
+    titleId: 'neon-orchard',
+    versionId: 'rtp96',
+    versionHash: 'h',
+    rulesVersion: 1,
     lineBet: 5,
     totalBet: 50,
     commit: 'c1',
@@ -230,6 +237,7 @@ describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', (
     totalWin,
     balanceBefore: 1000,
     balanceAfter: 1000 - 50 + totalWin,
+    timeMs: 0,
   });
 
   test.each([
@@ -282,5 +290,19 @@ describe('確認中的說明', () => {
   });
   test('不是等待結果：沒有確認中的說明', () => {
     expect(confirmingText({ ...INITIAL, phase: 'idle', tries: 3, backoffs: 1 })).toBe('');
+  });
+});
+
+describe('換種子時待啟用種子的版本不對（game-rules §2.3 第 2.1 點）', () => {
+  test('說沒有換成、積分沒有變動，列出目前的承諾與玩家種子', () => {
+    const d = dialog(seedHalt({ reason: 'pendingVersion' }, { seed: SERVER }));
+    expect(d.title).toBe('種子核對失敗');
+    expect(d.body).toContain('沒有換種子');
+    expect(d.body).toContain('積分沒有變動');
+    expect(d.seeds).toEqual([
+      ['目前的承諾', 'c1'],
+      ['目前的玩家種子', 'srv'],
+    ]);
+    expect(d.balance).toBe('');
   });
 });

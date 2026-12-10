@@ -71,6 +71,8 @@ function payload(m: ClientMsg, titleId: string): NonNullable<Payload> {
         case: 'activateSeed',
         value: { clientSeed: m.clientSeed, expectedCommit: m.commit },
       };
+    case 'history':
+      return { case: 'history', value: { limit: m.limit } };
     case 'ping':
       return { case: 'ping', value: {} };
   }
@@ -94,12 +96,18 @@ export function decode(b: Uint8Array, t: Title): ServerMsg | null {
         betUnits: num(p.value.betUnits),
         rtp: p.value.effective?.rtp ?? '',
         version: version(p.value.effective),
+        versionId: p.value.effective?.id ?? '',
         active: active(p.value.seeds),
         pending: pending(p.value.seeds),
         unacked: p.value.unacked === undefined ? null : round(p.value.unacked, t),
       };
     case 'seedActivated':
-      return { type: 'seedActivated', active: active(p.value.seeds) };
+      return {
+        type: 'seedActivated',
+        active: active(p.value.seeds),
+        pending: pending(p.value.seeds),
+        revealed: p.value.revealedServerSeed,
+      };
     case 'spinResult':
       if (p.value.round === undefined) throw new CodecError('SpinResult 沒有局');
       return { type: 'spinResult', round: round(p.value.round, t) };
@@ -117,6 +125,13 @@ export function decode(b: Uint8Array, t: Title): ServerMsg | null {
     case 'pong':
       return { type: 'pong' };
     case 'historyPage':
+      return {
+        type: 'historyPage',
+        entries: p.value.entries.map((e) => {
+          if (e.round === undefined) throw new CodecError('HistoryEntry 沒有局');
+          return { round: round(e.round, t), acked: e.acked, serverSeed: e.serverSeed };
+        }),
+      };
     case undefined:
       return null;
   }
@@ -161,6 +176,10 @@ function round(r: pb.Round, t: Title): Round {
   }
   return {
     roundId: r.roundId,
+    titleId: r.titleId,
+    versionId: r.version?.id ?? '',
+    versionHash: r.version?.hash ?? '',
+    rulesVersion: r.version?.rulesVersion ?? 0,
     lineBet: num(r.lineBet),
     totalBet: num(r.totalBet),
     commit: r.commit,
@@ -172,10 +191,12 @@ function round(r: pb.Round, t: Title): Round {
       line: w.line,
       symbol: w.symbol,
       count: w.count,
+      multiplier: num(w.multiplier),
       amount: num(w.amount),
     })),
     totalWin: num(r.totalWin),
     balanceBefore: num(r.balanceBefore),
     balanceAfter: num(r.balanceAfter),
+    timeMs: num(r.timeMs),
   };
 }

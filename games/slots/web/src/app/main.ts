@@ -5,8 +5,10 @@ import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
 import { LoginFailed, guestLogin, wsUrl } from '../net/login';
 import { pickTitle } from '../shared/title';
 import { INITIAL, inflightChange, resume, step } from '../state/game';
+import type { HistoryEntry } from '../shared/domain';
 import type { Effect, Event, Fresh, State } from '../state/game';
 import { View } from '../ui/view';
+import type { HistoryData } from '../ui/history';
 import {
   clearLogin,
   loadFlagged,
@@ -26,6 +28,9 @@ const root = document.baseURI;
 /** 這一頁玩的款式：網址的 ?title=<id>。 */
 const title = pickTitle(location.search);
 const LOGIN_RETRY_MS = 3000;
+/** 紀錄頁一次讀幾局（game-rules §16 的上限）；送出後等多久還沒有回應就顯示讀不到。 */
+const HISTORY_LIMIT = 50;
+const HISTORY_WAIT_MS = 8000;
 
 /** 純積分聲明的文字只寫在 index.html；拿不到就不啟動，不讓畫面少了聲明。 */
 function pointsOnlyNotice(): string {
@@ -63,6 +68,7 @@ class App {
   private token = '';
   private timer = 0;
   private relogin = true;
+  private histTimer = 0;
   private readonly conn: Connection;
   private readonly view: View;
 
@@ -90,6 +96,12 @@ class App {
         reconnect: () => {
           this.nudge();
         },
+        history: () => {
+          this.loadHistory();
+        },
+        reseed: () => {
+          this.dispatch({ type: 'reseed' });
+        },
       },
       pointsOnlyNotice(),
     );
@@ -100,7 +112,9 @@ class App {
       sched,
       hello: () => ({ type: 'hello', token: this.token, presented: this.state.presented }),
       onMessage: (m) => {
-        this.dispatch(m);
+        // 紀錄頁的回應不經過局的狀態機（game-rules §2.1 事件清單）。
+        if (m.type === 'historyPage') this.historyPage(m.entries);
+        else this.dispatch(m);
       },
       onDown: () => {
         this.dispatch({ type: 'down' });
@@ -155,6 +169,29 @@ class App {
         await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS));
       }
     }
+  }
+
+  /** 讀紀錄頁：沒連上就直接說讀不到，玩家連上後按重新載入。 */
+  private loadHistory(): void {
+    sched.clearTimeout(this.histTimer);
+    if (this.state.link !== 'ok') {
+      this.showHistory({ status: 'error', entries: [], limit: HISTORY_LIMIT });
+      return;
+    }
+    this.showHistory({ status: 'loading', entries: [], limit: HISTORY_LIMIT });
+    this.conn.send({ type: 'history', limit: HISTORY_LIMIT });
+    this.histTimer = sched.setTimeout(() => {
+      this.showHistory({ status: 'error', entries: [], limit: HISTORY_LIMIT });
+    }, HISTORY_WAIT_MS);
+  }
+
+  private historyPage(entries: readonly HistoryEntry[]): void {
+    sched.clearTimeout(this.histTimer);
+    this.showHistory({ status: 'ready', entries, limit: HISTORY_LIMIT });
+  }
+
+  private showHistory(d: HistoryData): void {
+    this.view.renderHistory(d);
   }
 
   /** 切回這一頁、網路恢復、按重新連線：沒接上就馬上試一次。離線時先回到重連中，畫面才不會停在「已離線」。 */
