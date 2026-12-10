@@ -4,11 +4,12 @@ import { TICK_MS } from '../shared/rules';
 import {
   HALO_FRAMES,
   HALO_FRAME_MS,
+  HIT_FLASH_MS,
   HIT_FLASH_TICKS,
+  HitFlash,
   JACKPOT_MS,
   SHAKE_PX,
   ScreenFlash,
-  canFlash,
   flashAlpha,
   floatAlpha,
   haloFrame,
@@ -19,17 +20,17 @@ import {
   shakeOffset,
 } from './feel';
 
-/** 用 scene 的規則模擬：每一次命中，距離上次閃白夠久才開始新的一次閃白。 */
-function flashStarts(hitTicks: readonly number[]): number[] {
-  const starts: number[] = [];
-  let last = Number.NEGATIVE_INFINITY;
-  for (const t of hitTicks) {
-    if (canFlash(t - last)) {
-      starts.push(t);
-      last = t;
-    }
-  }
-  return starts;
+/** 照 scene 的用法：每一次命中在畫面上第一次畫出來的時刻（ms）叫一次 hit()，回傳真的開始閃白的時刻。 */
+function flashStarts(seenMs: readonly number[]): number[] {
+  const f = new HitFlash();
+  return seenMs.filter((t) => f.hit(t));
+}
+
+/** 任何 1 秒內最多幾次（以每次開始為起點往後數 1 秒）。 */
+function maxPerSecond(starts: readonly number[]): number {
+  let max = 0;
+  for (const s of starts) max = Math.max(max, starts.filter((t) => t >= s && t < s + 1000).length);
+  return max;
 }
 
 describe('大獎全畫面閃光（§8 < 3 Hz；WCAG 2.3.1 一秒內最多 3 次）', () => {
@@ -70,32 +71,78 @@ describe('大獎全畫面閃光（§8 < 3 Hz；WCAG 2.3.1 一秒內最多 3 次�
 });
 
 describe('命中閃白（§6 120 ms；§8 < 3 Hz）', () => {
-  it('閃白長 120 ms，第一幀全白，結束時歸零', () => {
-    expect(HIT_FLASH_TICKS * TICK_MS).toBe(120);
+  it('閃白長 120 ms（以畫面時間計），第一幀全白，結束時歸零', () => {
+    expect(HIT_FLASH_MS).toBe(120);
+    expect(HIT_FLASH_TICKS * TICK_MS).toBe(HIT_FLASH_MS);
     expect(flashAlpha(0)).toBe(1);
-    expect(flashAlpha(0.3)).toBe(1);
-    expect(flashAlpha(1)).toBeGreaterThan(0);
-    expect(flashAlpha(1)).toBeLessThan(1);
-    expect(flashAlpha(HIT_FLASH_TICKS)).toBe(0);
-    expect(flashAlpha(-0.1)).toBe(0);
+    expect(flashAlpha(15)).toBe(1);
+    expect(flashAlpha(50)).toBeGreaterThan(0);
+    expect(flashAlpha(50)).toBeLessThan(1);
+    expect(flashAlpha(HIT_FLASH_MS)).toBe(0);
+    expect(flashAlpha(-5)).toBe(0);
   });
 
-  it('每個 tick 都被打中（四人連射同一隻），閃白頻率仍低於 3 Hz', () => {
-    const hits = Array.from({ length: 400 }, (_, i) => i);
-    const starts = flashStarts(hits);
-    const seconds = (hits.length * TICK_MS) / 1000;
-    expect(starts.length / seconds).toBeLessThan(3);
+  it('每 50 ms 被打中一次（四人連射同一隻），閃白頻率仍低於 3 Hz', () => {
+    const seen = Array.from({ length: 400 }, (_, i) => i * TICK_MS);
+    const starts = flashStarts(seen);
+    expect(starts.length / ((seen.length * TICK_MS) / 1000)).toBeLessThan(3);
     for (let i = 1; i < starts.length; i++) {
-      const gapMs = ((starts[i] ?? 0) - (starts[i - 1] ?? 0)) * TICK_MS;
-      expect(1000 / gapMs).toBeLessThan(3);
+      expect(1000 / ((starts[i] ?? 0) - (starts[i - 1] ?? 0))).toBeLessThan(3);
     }
   });
 
   it('單發連射（233 ms 一發）時，每隔一發閃一次以內', () => {
-    const hits = Array.from({ length: 20 }, (_, i) => (i * 233) / TICK_MS);
-    const starts = flashStarts(hits);
+    const seen = Array.from({ length: 20 }, (_, i) => i * 233);
+    const starts = flashStarts(seen);
     expect(starts.length).toBeGreaterThanOrEqual(10);
-    expect(starts.length).toBeLessThan(hits.length);
+    expect(starts.length).toBeLessThan(seen.length);
+  });
+
+  it('間隔用畫面上畫出來的時間算：網路卡住後補畫的命中和下一發只差 100 ms，不閃第二次', () => {
+    // 遊戲時間相隔 7 tick（350 ms）的兩次命中：第一次被卡在網路上，300 ms 才畫出來；第二次 400 ms 準時畫出來。
+    // 照遊戲時間算會兩次都閃，眼睛看到的是 100 ms 內閃兩次。
+    expect(flashStarts([300, 400])).toEqual([300]);
+    expect(flashStarts([300, 650])).toEqual([300, 650]);
+  });
+
+  it('性質：任意畫出時刻的命中，相鄰兩次閃白至少隔 350 ms、1 秒內最多 3 次，夠久的命中一定閃', () => {
+    const seeds = [1, 2, 3, 42, 1234, Math.floor(Math.random() * 2 ** 31)];
+    for (const seed of seeds) {
+      let x = seed;
+      const next = (n: number): number => {
+        x = (Math.imul(x, 1103515245) + 12345) >>> 0;
+        return x % n;
+      };
+      const seen: number[] = [];
+      let t = next(500);
+      for (let i = 0; i < 300; i++) {
+        seen.push(t);
+        t += next(5) === 0 ? 0 : next(400);
+      }
+      const starts = flashStarts(seen);
+      const ctx = `seed=${String(seed)}`;
+      for (let i = 1; i < starts.length; i++) {
+        expect((starts[i] ?? 0) - (starts[i - 1] ?? 0), ctx).toBeGreaterThanOrEqual(350);
+      }
+      expect(maxPerSecond(starts), ctx).toBeLessThanOrEqual(3);
+      let last = Number.NEGATIVE_INFINITY;
+      for (const s of seen) {
+        if (s - last >= 350) {
+          expect(starts, ctx).toContain(s);
+          last = s;
+        }
+      }
+    }
+  });
+
+  it('reset 之後下一次命中馬上閃，沒閃過時疊圖是透明的', () => {
+    const f = new HitFlash();
+    expect(f.alpha(1000)).toBe(0);
+    expect(f.hit(1000)).toBe(true);
+    expect(f.alpha(1000)).toBe(1);
+    expect(f.hit(1100)).toBe(false);
+    f.reset();
+    expect(f.hit(1100)).toBe(true);
   });
 
   it('縮放 0.92 → 1', () => {

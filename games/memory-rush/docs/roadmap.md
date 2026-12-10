@@ -79,7 +79,7 @@
 - 快照最佳化：平時只送雜湊（[protocol.md](spec/protocol.md) §7）。
 - 多實例：房間黏著路由、配對服務化。
 - bot 接手斷線座位、觀戰。
-- D6 延後的 AI 素材：2026-12-05 無人值守開發的對話沒有載入 easel 生圖工具，畫面維持程式繪製的占位；在有 easel 的 Claude Code 終端機照 [art-direction.md](art-direction.md) §9–§11 生成並 `/asset-review`。
+- D6 剩下的 AI 素材：第一批（目標五種、砲台、砲管與火光、碎屑、火花、金幣、背景、Boss 警告條、標題底板）2026-12-10 換上；HUD 底板、押注鈕、新聞跑馬燈底條、結算獎牌、圖示（[art-direction.md](art-direction.md) §9 的 A14–A16、A18、A20）還沒做，在有 easel 的 Claude Code 終端機照 §9–§11 生成並 `/asset-review`。
 - 用戶端錯誤回報端點 `POST /v1/client-errors`（[frontend.md](../../../docs/frontend.md) §9：v1 只在本地計數）。
 - 前端 FPS 量測：Playwright + CDP 量 150 物件場景 60 秒的 FPS p5、長任務數、JS heap 成長（README 指標表「前端 FPS」列）。無頭瀏覽器的 FPS 不代表中階手機，要有實機或固定的模擬條件才有意義。
 - 壓測結果的自動基準比較（同一台固定機器上跑，才有可比性）。

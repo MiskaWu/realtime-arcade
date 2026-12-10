@@ -37,8 +37,7 @@ import { Effects } from './effects';
 import {
   BOSS_DAMAGED_HITS,
   JACKPOT_MULTIPLIER,
-  canFlash,
-  flashAlpha,
+  HitFlash,
   haloFrame,
   hitScale,
   jackpotFlashAlpha,
@@ -111,8 +110,8 @@ interface TargetRec {
   readonly fanB: Sprite;
   /** 上一次看到的命中 tick，用來數新命中。 */
   lastHitTick: number;
-  /** 目前這次閃白的開始 tick（§8：兩次閃白至少相隔 FLASH_MIN_GAP_TICKS）。 */
-  flashTick: number;
+  /** 命中閃白（§8：同一目標兩次閃白至少相隔 350 ms，以畫面時間計）。 */
+  readonly flash: HitFlash;
   hits: number;
 }
 
@@ -424,14 +423,14 @@ export class GameView {
       if (t.hitTick !== r.lastHitTick && sinceHit >= 0) {
         r.lastHitTick = t.hitTick;
         r.hits++;
-        if (canFlash(t.hitTick - r.flashTick)) r.flashTick = t.hitTick;
+        r.flash.hit(now);
         if (t.kind === Kind.GPUBoss && r.hits === BOSS_DAMAGED_HITS) {
           r.body.texture = this.tex.bossDamaged;
         }
       }
       const hitNow = hitScale(sinceHit) < 1;
       r.root.scale.set(hitScale(sinceHit));
-      r.white.alpha = flashAlpha(rt - r.flashTick);
+      r.white.alpha = r.flash.alpha(now);
       switch (t.kind) {
         case Kind.MemoryCard:
           r.root.rotation = Math.sin(now / 300 + t.id) * 0.08;
@@ -485,7 +484,7 @@ export class GameView {
     if (white !== undefined) r.white.texture = white;
     r.white.alpha = 0;
     r.lastHitTick = -1;
-    r.flashTick = Number.NEGATIVE_INFINITY;
+    r.flash.reset();
     r.hits = 0;
     const refurb = kind === Kind.Refurb;
     r.halo.visible = refurb;
@@ -535,7 +534,7 @@ export class GameView {
       fanA,
       fanB,
       lastHitTick: -1,
-      flashTick: Number.NEGATIVE_INFINITY,
+      flash: new HitFlash(),
       hits: 0,
     };
   }
@@ -926,9 +925,8 @@ export class GameView {
   private galleryHits(now: number): void {
     this.galleryNow = now;
     for (const r of this.targetList) {
-      const since = now / TICK_MS - r.flashTick;
-      r.white.alpha = flashAlpha(since);
-      r.root.scale.set(hitScale(since));
+      r.white.alpha = r.flash.alpha(now);
+      r.root.scale.set(hitScale(r.flash.sinceMs(now) / TICK_MS));
     }
   }
 
@@ -943,7 +941,8 @@ export class GameView {
     const m = MUZZLE_PX[this.seat] ?? [x, y];
     switch (what) {
       case 'hit':
-        r.flashTick = this.galleryNow / TICK_MS;
+        r.flash.reset();
+        r.flash.hit(this.galleryNow);
         this.effects.hit(x, y);
         return;
       case 'kill':

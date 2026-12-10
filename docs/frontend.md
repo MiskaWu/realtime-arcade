@@ -98,13 +98,13 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 |---|---|
 | 合批 | 所有目標、子彈、砲台在同一張圖集；同一容器內不交錯 blend mode；加法混色特效集中在獨立的特效層 |
 | 圖集 | `@assetpack/core` 打包；提供 `@1x`、`@0.5x`（低階手機）；單張 ≤ 2048² |
-| Graphics | 只用於占位與靜態裝飾；素材完成後目標一律改精靈 |
+| Graphics | 只用於 art-direction §12 指定程式繪製的項目（子彈、圓環、灰煙、「?」角標，畫一次後轉成貼圖）與行情走線；目標、砲台、碎屑、火花、金幣一律用圖集的精靈 |
 | 文字 | 分數、倒數、行情、浮動派彩一律 `BitmapText`；`Text` 只用在不常變的標題 |
 | 濾鏡 | 不在每個實體上掛濾鏡；全畫面最多一個（Boss 登場時的色差），且可在設定中關閉 |
 | 遮罩 | 只用矩形 scissor |
 | 互動 | 場景容器 `interactiveChildren = false`；射擊輸入由舞台單一 pointer 監聽處理 |
 | Ticker | 只有一個 `app.ticker` 回呼驅動全部；用 `deltaMS` 不用 `deltaTime` |
-| 粒子 | 擊殺碎片與金幣用 `ParticleContainer`（官方標示實驗性，包一層介面以便替換）。占位階段由 `view/effects.ts` 包好介面、內部先用一般 `Sprite` 池；換成 `ParticleContainer` 只動這個檔 |
+| 粒子 | 擊殺碎片與金幣用 `ParticleContainer`（官方標示實驗性，包一層介面以便替換）。`view/effects.ts` 包好介面、內部目前用一般 `Sprite` 池；換成 `ParticleContainer` 只動這個檔 |
 | 圖層 | 背景（靜態，`cacheAsTexture`）→ 目標 → 子彈 → 特效（add）→ HUD |
 
 ## 8. 資源載入
@@ -133,7 +133,7 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 依 [netcode.md](../games/memory-rush/docs/spec/netcode.md) §12 實作 `window.__MR_TEST__`，只在 `VITE_TEST_HOOK=1` 建置時存在：
 
 - 實作放在 `app/test-hook.ts`，以 `if (import.meta.env.VITE_TEST_HOOK === '1')` 動態 import，正式建置會被 tree-shake。`VITE_TEST_HOOK` 的型別宣告在 `src/vite-env.d.ts`。
-- 測試建置另有 `?gallery=1`：靜態排出全部占位素材（固定位置、無亂數），供 L4 截圖比對。
+- 測試建置另有 `?gallery=1`：靜態排出全部素材（圖集的目標、砲台與特效影格，加上程式繪製的項目；固定位置、無亂數），供 L4 截圖比對。
 - 【強制：L0】`dist/` 中搜尋 `__MR_TEST__` 必須為 0 筆。
 - 讀取型成員回傳深拷貝的純 JSON，Playwright 不會意外改到狀態。
 
@@ -146,4 +146,4 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 | 端到端（四瀏覽器同房、去同步 = 0、驗牌通過） | Playwright | L4 |
 | 效能（FPS、長任務、記憶體） | Playwright + CDP `Performance.getMetrics` | L5 |
 
-`view/` 不寫單元測試；以 L4 截圖比對（僅占位幾何，容許差 1%）與 FPS 指標把關。
+`view/` 不寫單元測試；以 L4 截圖比對（`?gallery=1` 的素材畫面，容許差 1%）、`view/feel.ts` 的時間曲線單元測試與 FPS 指標把關。

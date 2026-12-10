@@ -213,7 +213,7 @@ u32  next_target_id, u32 next_bullet_id
 | `useLowRes()` | 換成 `@0.5x` 圖集（和低階裝置判定後一樣） |
 
 伺服器在測試模式（`MR_TEST_MODE=1`）另提供 `GET /debug/hash?room=<room_id>&tick=<t>`：回 16 位十六進位字串，保留最近 200 tick，沒有就 404。
-`?gallery=1` 也只在測試建置存在：靜態排出所有占位素材，供截圖比對。
+`?gallery=1` 也只在測試建置存在：靜態排出所有素材，供截圖比對。
 
 正式建置不得包含此鉤子：L0 以「在 `dist/` 搜尋 `__MR_TEST__` 必須為零筆」把關。
 
