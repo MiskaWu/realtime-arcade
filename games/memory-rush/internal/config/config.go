@@ -75,8 +75,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
 	}
-	if err := checkAdminAddr(c.AdminAddr); err != nil {
-		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
+	if err := checkInternalAddr(c.AdminAddr); err != nil {
+		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段，主機只收 IP 字面值或 localhost: %w", c.AdminAddr, err)
 	}
 	if err := c.loadStats(get); err != nil {
 		return c, err
@@ -112,17 +112,28 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkAdminAddr：管理埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
-// 主機名在啟動時無法判斷位址範圍（例如部署平台的內網名稱），照用。
-func checkAdminAddr(addr string) error {
+// checkInternalAddr：管理埠與統計埠只能綁本機或私有網段，不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
+// 主機只收 IP 字面值或 localhost：主機名與「0」「0x0」這類縮寫綁到哪裡由解析器與作業系統決定
+// （系統解析器會把 0:port 綁到所有介面），啟動時驗不到。實際綁到的位址由 app.Serve 再驗一次。
+func checkInternalAddr(addr string) error {
 	h, _, err := net.SplitHostPort(addr)
 	if err != nil || h == "" {
 		return ErrInvalid
 	}
-	if ip, perr := netip.ParseAddr(h); perr == nil && !ip.IsLoopback() && !ip.IsPrivate() {
+	if h == "localhost" {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(h); err != nil || !InternalHost(ip) {
 		return ErrInvalid
 	}
 	return nil
+}
+
+// InternalHost 是管理埠、統計埠與受信任代理可以用的位址：本機或私有網段（IPv4 對映的位址先還原）。
+// 設定檢查與啟動後對實際位址的檢查（app.Serve）共用這一個判斷。
+func InternalHost(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 // parseProxies 解析受信任的反向代理：只收單一位址，而且要是本機或私有網段（跟 MR_ADMIN_ADDR 同一個判斷）。
@@ -135,7 +146,7 @@ func parseProxies(items []string) ([]netip.Addr, error) {
 		if err != nil || a.Zone() != "" {
 			return nil, fmt.Errorf("%q 不是單一位址: %w", item, ErrInvalid)
 		}
-		if a = a.Unmap(); !a.IsLoopback() && !a.IsPrivate() {
+		if a = a.Unmap(); !InternalHost(a) {
 			return nil, fmt.Errorf("%q 不是本機或私有網段的位址: %w", item, ErrInvalid)
 		}
 		out = append(out, a)
@@ -196,8 +207,8 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
 		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
 	}
-	if err := checkAdminAddr(c.StatsAddr); err != nil {
-		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, err)
+	if err := checkInternalAddr(c.StatsAddr); err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段，主機只收 IP 字面值或 localhost: %w", c.StatsAddr, err)
 	}
 	return nil
 }

@@ -47,13 +47,15 @@
 |---|---|---|
 | 統計端點只在統計監聽埠，要營運金鑰（目前與上一把）；沒有金鑰與金鑰錯的回應相同；公開埠上是 404 | SPEC §2：後台以外的人連端點在不在都看不出來 | `TestStatsEndpointNeedsTheOpsKey`、`TestStatsEndToEnd` |
 | 統計監聽埠與營運金鑰一起給才開；只綁本機或私有網段，不與公開埠、管理埠共用；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計埠對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsListenerIsOptional` |
+| 統計埠與管理埠的主機只收 IP 字面值或 localhost；開埠之後再驗實際綁到的位址，不是本機或私有網段就不啟動 | 主機名與 `0:port` 這類縮寫綁到哪裡由解析器與作業系統決定，設定檢查驗不到（SPEC §2） | `TestStatsListener`、`TestBindAddressGuards`、`TestServeChecksBoundAddresses` |
 | 本文、並行、範圍與列數的上限照 SPEC §4 | 後台查詢不拖垮遊戲 | `TestStatsEndpointTransport`、`TestStatsEndpointLimitsConcurrentQueries`、`TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
+| 查詢範圍兩端限在 0 到 2^53 毫秒，先限值域再相減與分桶 | 相減溢位會繞過範圍上限、讓分鐘桶配置失敗（game-rules §15） | `TestQueryRejectsBadShapes` |
 | 結算與退款紀錄由房間從事件組出，分錄由 sim 的籌碼帳寫下，兩側和局紀錄同一個交易落庫；加總等於座位總帳 | SPEC §6.3：兩條程式路徑才算對帳；狀態雜湊與黃金重播不變 | `TestOutcomeCarriesOpsRecords`、`TestEveryMoveIsJournaled`、`TestJournalAgreesWithSeatTotals`、`TestMarketIndependence` |
 | 金額、重複結算與帳本對帳照 SPEC §6.1–§6.3；歸屬與重複在整場上算完才套範圍與過濾 | 後台靠這些數字發現重複派彩與漏寫分錄（憲法第 3 條） | `TestQueryAmounts`、`TestDuplicateSettlements`、`TestLedgerReconciliation`、`TestOrphansUseTheirOwnTime`、`TestDuplicatesInPostgres` |
 | 找場時一筆紀錄碰到範圍就讀整場，不用場的起訖裁剪、不先套維度過濾 | 裁決 M-01 第 6 點：否則場外的重複會漏掉 | `TestDuplicatesInPostgres`、`TestMemoryOpsContract`、`TestPostgresOpsContract` |
 | 局數一場在每一列各算一次，歸到結束的時刻；下注玩家數真人與補位 bot 分開 | SPEC §6.4 | `TestRoundsAndPlayers`、`TestStatsEndToEnd` |
 | 回應不帶玩家編號、場次編號 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesDoNotLeakIdentity`、`TestStatsEndToEnd` |
-| 理論 RTP 與變異數從規則數值算出 | 數值只有一個來源（game-rules §10） | `TestDescribe` |
+| 理論 RTP 與變異數從規則數值算出，並和從規格賠率表（§5、§7）推導的值、§10 的變異數表逐位相等 | 數值只有一個來源（game-rules §10）；推導從規格讀，不從實作抄 | `TestDescribe`、`TestTheoryFromSpec` |
 
 ## 弱網路門檻
 

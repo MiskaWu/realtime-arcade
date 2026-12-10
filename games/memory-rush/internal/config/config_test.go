@@ -83,7 +83,13 @@ func TestBindAddressGuards(t *testing.T) {
 		{"管理埠公網位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "8.8.8.8:9090"}, ErrInvalid},
 		{"管理埠私有位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "10.0.0.5:9090"}, nil},
 		{"管理埠 IPv6 私有位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "[fdaa::3]:9090"}, nil},
-		{"管理埠主機名（部署平台的內網名稱）", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "fly-local-6pn:9090"}, nil},
+		{"管理埠 localhost", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "localhost:9090"}, nil},
+		{"管理埠 IPv4 對映的本機", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "[::ffff:127.0.0.1]:9090"}, nil},
+		// 主機只收 IP 字面值（同統計埠）：名稱與縮寫綁到哪裡，啟動時驗不到。
+		{"管理埠主機名", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "fly-local-6pn:9090"}, ErrInvalid},
+		{"管理埠縮寫 0", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "0:9090"}, ErrInvalid},
+		{"管理埠縮寫 0x0", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "0x0:9090"}, ErrInvalid},
+		{"管理埠 IPv4 對映的全部介面", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "[::ffff:0.0.0.0]:9090"}, ErrInvalid},
 		{"管理埠格式錯誤", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "9090"}, ErrInvalid},
 	}
 	for _, tt := range tests {
@@ -163,7 +169,16 @@ func TestStatsListener(t *testing.T) {
 		{"都沒給就不開", base(), "", 0, nil},
 		{"本機加金鑰", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY", key), "127.0.0.1:9091", 1, nil},
 		{"私有網段加兩把金鑰", base("MR_STATS_ADDR", "10.0.0.5:9091", "MR_OPS_KEY", key, "MR_OPS_KEY_PREVIOUS", prev), "10.0.0.5:9091", 2, nil},
-		{"內網主機名照用", base("MR_STATS_ADDR", "memoryrush:9091", "MR_OPS_KEY", key), "memoryrush:9091", 1, nil},
+		{"localhost", base("MR_STATS_ADDR", "localhost:9091", "MR_OPS_KEY", key), "localhost:9091", 1, nil},
+		{"IPv4 對映的本機", base("MR_STATS_ADDR", "[::ffff:127.0.0.1]:9091", "MR_OPS_KEY", key), "[::ffff:127.0.0.1]:9091", 1, nil},
+		// 主機只收 IP 字面值：名稱與「0」這類縮寫綁到哪裡由解析器與作業系統決定（系統解析器會把 0:port 綁到所有介面）。
+		{"主機名", base("MR_STATS_ADDR", "memoryrush:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"公網網域", base("MR_STATS_ADDR", "example.com:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"縮寫 0", base("MR_STATS_ADDR", "0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"縮寫 0.0", base("MR_STATS_ADDR", "0.0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"縮寫 0x0", base("MR_STATS_ADDR", "0x0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"縮寫 00", base("MR_STATS_ADDR", "00:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"IPv4 對映的公網位址", base("MR_STATS_ADDR", "[::ffff:8.8.8.8]:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
 		{"有埠沒金鑰", base("MR_STATS_ADDR", "127.0.0.1:9091"), "", 0, ErrMissing},
 		{"有金鑰沒埠", base("MR_OPS_KEY", key), "", 0, ErrMissing},
 		{"只給上一把", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY_PREVIOUS", prev), "", 0, ErrMissing},

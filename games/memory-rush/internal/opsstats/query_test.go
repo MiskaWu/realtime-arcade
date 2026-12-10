@@ -20,6 +20,9 @@ func TestQueryRejectsBadShapes(t *testing.T) {
 	span := func(b pb.Bucket, from time.Time, d time.Duration) func(*pb.QueryStatsRequest) {
 		return func(r *pb.QueryStatsRequest) { r.Bucket, r.FromUnixMs, r.ToUnixMs = b, ms(from), ms(from.Add(d)) }
 	}
+	edges := func(b pb.Bucket, from, to int64) func(*pb.QueryStatsRequest) {
+		return func(r *pb.QueryStatsRequest) { r.Bucket, r.FromUnixMs, r.ToUnixMs = b, from, to }
+	}
 	const invalid, tooLarge = pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE
 	cases := []struct {
 		name string
@@ -51,6 +54,11 @@ func TestQueryRejectsBadShapes(t *testing.T) {
 		{"bet_type 有斜線", filter(&pb.DimensionFilter{BetType: proto.String("memory/card")}), invalid},
 		{"bet_type 超過 64 字", filter(&pb.DimensionFilter{BetType: proto.String(strings.Repeat("x", 65))}), invalid},
 		{"介面版本不支援", func(r *pb.QueryStatsRequest) { r.InterfaceVersion = 2 }, pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION},
+		// 兩端都對齊分鐘、相減會溢位成負數：沒有限值域時整段桶會通過上限檢查掃全表，分鐘桶會在配置桶時 panic。
+		{"兩端相減溢位（整段）", edges(pb.Bucket_BUCKET_ALL, -9223372036854720000, 9223372036854720000), invalid},
+		{"兩端相減溢位（分鐘桶）", edges(pb.Bucket_BUCKET_MINUTE, -9223372036854720000, 9223372036854720000), invalid},
+		{"起點是負數", edges(pb.Bucket_BUCKET_MINUTE, -60_000, 0), invalid},
+		{"終點超過 2^53 毫秒", edges(pb.Bucket_BUCKET_MINUTE, 9007199254740000, 9007199254800000), invalid},
 	}
 	j := store.NewMemory()
 	for _, c := range cases {
