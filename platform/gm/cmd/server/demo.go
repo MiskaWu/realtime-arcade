@@ -82,7 +82,7 @@ func seedDemo(ctx context.Context) (*demoView, error) {
 		AdjustWindow:    24 * time.Hour,
 		AdjustLimit:     100_000,
 		RequestTTL:      24 * time.Hour,
-		Writes:          true, // 只寫進這份記憶體替身；頁面上沒有任何寫入的路徑
+		Writes:          true, // 只寫進這份記憶體替身；頁面上沒有任何寫入的路徑。例外登記在 platform/gm/writes_guard_test.go
 	}, gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{demoGame: ledger}, Audit: audit, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("示範服務: %w", err)

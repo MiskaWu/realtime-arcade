@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -41,11 +42,12 @@ type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now() } //nolint:forbidigo // 唯一的真實時鐘
 
-// service 是依環境組好的跑法：app 為 nil 是正式環境的唯讀示範頁。
+// service 是依環境組好的跑法：app 為 nil 是正式環境的唯讀示範頁，draining 是它的排空旗標（只有正式環境有）。
 type service struct {
-	cfg     app.Config
-	handler http.Handler
-	app     *app.App
+	cfg      app.Config
+	handler  http.Handler
+	app      *app.App
+	draining *atomic.Bool
 }
 
 func run(logger *slog.Logger, lookup func(string) (string, bool)) error {
@@ -55,13 +57,13 @@ func run(logger *slog.Logger, lookup func(string) (string, bool)) error {
 	if err != nil {
 		return err
 	}
-	if s.app == nil {
-		return servePage(ctx, logger, s.cfg.Addr, s.handler)
-	}
 	var lc net.ListenConfig
 	pub, err := lc.Listen(ctx, "tcp", s.cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("監聽 %s：%w", s.cfg.Addr, err)
+	}
+	if s.app == nil {
+		return servePage(ctx, logger, pub, s.handler, s.draining, drainDelay)
 	}
 	adm, err := lc.Listen(ctx, "tcp", s.cfg.AdminAddr)
 	if err != nil {
@@ -87,21 +89,29 @@ func newService(ctx context.Context, logger *slog.Logger, lookup func(string) (s
 	if err != nil {
 		return service{}, fmt.Errorf("頁面：%w", err)
 	}
-	page := newHandler(p)
 	if cfg.Env == api.EnvProd {
-		return service{cfg: cfg, handler: page}, nil
+		draining := new(atomic.Bool)
+		return service{cfg: cfg, handler: newHandler(p, draining.Load), draining: draining}, nil
 	}
-	a, err := app.New(cfg, logger, realClock{}, page)
+	// 頁面的 /gm/readyz 跟著服務的排空狀態走：a 在開始服務之前就指定好了，請求進來時一定不是 nil。
+	var a *app.App
+	a, err = app.New(cfg, logger, realClock{}, newHandler(p, func() bool { return a.Draining() }))
 	if err != nil {
 		return service{}, fmt.Errorf("組 GM 服務：%w", err)
 	}
 	return service{cfg: cfg, handler: a.Handler(), app: a}, nil
 }
 
-// servePage 是正式環境的跑法：只有唯讀示範頁。關機期限 10 秒（部署單元的 StopTimeout 照這個值比，check.sh 擋）。
-func servePage(ctx context.Context, logger *slog.Logger, listen string, h http.Handler) error {
+// drainDelay 是收到停止訊號後、/readyz 回 503 到關監聽之間等的時間：一個健康檢查週期（部署單元的 HealthInterval 5 秒），
+// 讓前面的轉送有機會發現這個位子要停了。加上關機的 10 秒共 15 秒：部署單元的 MR_SHUTDOWN_TIMEOUT_MS 照這個總數寫，
+// 部署檢查（deploy/bundle/check.sh）拿它比單元的停止等待（StopTimeout）。改這裡的秒數要一起改單元與 deploy/bundle/check.test.sh。
+// 正式環境這條路的秒數寫死在這裡，不讀 MR_SHUTDOWN_TIMEOUT_MS（設定照樣讀、照樣驗）；那個變數是 GM 服務的停止寬限。
+const drainDelay = 5 * time.Second
+
+// servePage 是正式環境的跑法：在 ln 上只提供唯讀示範頁 h，直到 ctx 結束。關機照遊戲伺服器的約定（docs/backend.md §8）：
+// 先讓 draining 為真（/readyz 回 503），等 delay 讓前面的轉送發現，再關監聽、等進行中的請求做完（最多 10 秒）。
+func servePage(ctx context.Context, logger *slog.Logger, ln net.Listener, h http.Handler, draining *atomic.Bool, delay time.Duration) error {
 	hs := &http.Server{
-		Addr:              listen,
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -110,12 +120,21 @@ func servePage(ctx context.Context, logger *slog.Logger, listen string, h http.H
 		MaxHeaderBytes:    16 << 10,
 	}
 	errc := make(chan error, 1)
-	go func() { errc <- hs.ListenAndServe() }()
-	logger.InfoContext(ctx, "GM 後台啟動（唯讀示範頁）", "listen", listen)
+	go func() { errc <- hs.Serve(ln) }()
+	logger.InfoContext(ctx, "GM 後台啟動（唯讀示範頁）", "listen", ln.Addr().String())
 	select {
 	case err := <-errc:
-		return fmt.Errorf("監聽 %s: %w", listen, err)
+		return fmt.Errorf("監聽 %s: %w", ln.Addr(), err)
 	case <-ctx.Done():
+	}
+	draining.Store(true)
+	logger.InfoContext(ctx, "開始排空", "delay", delay.String())
+	wait := time.NewTimer(delay)
+	select {
+	case <-wait.C:
+	case err := <-errc: // 排空期間監聽自己掛了，就不用再等
+		wait.Stop()
+		return fmt.Errorf("排空時監聽結束: %w", err)
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
