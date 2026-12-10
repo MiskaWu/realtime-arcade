@@ -111,7 +111,7 @@ UI 的 PR 之前要有企劃書、Design 產物與已核准的風格，流程見
 - TypeScript：不用 `enum`、不用 `any`、不用非空斷言；proto 型別不得離開 `games/memory-rush/web/src/net`；`games/memory-rush/web/src/state` 不得碰 DOM、PixiJS 或時間來源。
 - 測試檔與被測檔放一起；表格驅動；性質測試用固定種子清單加隨機種子（失敗時印出種子）。
 - 提交訊息用 Conventional Commits（`feat:`、`fix:`、`test:`、`docs:`、`perf:`、`refactor:`、`chore:`）。`fix:` 必須帶 `Lesson:` 行。
-- commit 的作者與提交者信箱一律用 GitHub 的 noreply（`git -c user.name=<帳號> -c user.email=<id>+<帳號>@users.noreply.github.com commit …`），不改 git config；`scripts/check-commit-msgs.sh` 在 CI 擋其他信箱（憲法第 15 條）。
+- commit 的作者與提交者信箱一律用 GitHub 的 noreply（`git -c user.name=<帳號> -c user.email=<id>+<帳號>@users.noreply.github.com commit …`），不改 git config；`make check-commit-msgs` 擋其他信箱（憲法第 15 條；verify-l0、verify-fast 與 CI 的 PR 都跑）。
 
 ## 容易踩的地方
 

@@ -250,6 +250,14 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 	scripts/check-metrics-table.sh
 	scripts/check-doc-tests.sh
 
+# CI 只在 PR 跑、只需要 git 的兩項（lessons L-028）：本機 verify-l0 與 verify-fast 跑同一個目標。基準由 pr-check.sh 決定：
+# CI 傳 PR_BASE=origin/<基準分支>；本機是 HEAD 與 origin/main 的分岔點，在 main 上或沒有 origin/main 時略過並印原因。
+check-sim-tests: ## 憲法第 5 條：分支動到 sim 要附同一款遊戲的測試（含未 commit 的變更；基準見上方註解）
+	scripts/pr-check.sh scripts/check-sim-tests.sh
+
+check-commit-msgs: ## 憲法第 11、15 條：分支上每顆 commit 的訊息格式、Lesson 行與 noreply 信箱（分支還沒有 commit 時略過）
+	scripts/pr-check.sh --needs-commits scripts/check-commit-msgs.sh
+
 check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式
 	scripts/check-game-conformance.sh
 	scripts/check-game-caps.sh
@@ -275,7 +283,7 @@ web-build-check-%:
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: fmt-check lint-go lint-games lint-sim staticcheck vuln lint-web lint-py lint-ci proto-check gen-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
+verify-l0: check-sim-tests check-commit-msgs fmt-check lint-go lint-games lint-sim staticcheck vuln lint-web lint-py lint-ci proto-check gen-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
 
 # 每層只走訪宣告了對應能力的遊戲（GAMES_<能力>）；一個指令一行，失敗由 make 停下並回非 0。
 verify-l1: test-py $(addprefix l1-sim-,$(GAMES_sim)) $(addprefix l1-botai-,$(GAMES_botai)) $(addprefix l1-web-,$(GAMES_web)) $(addprefix l1-tool-,$(TOOLS_web)) ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試 + tools/* 的單元測試

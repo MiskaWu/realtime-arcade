@@ -41,6 +41,19 @@ chmod +x "$d/scripts/mutant.sh"
 grep -q 'games/\[^/\]+/internal/sim/.\*_test' "$d/scripts/mutant.sh" || { echo "失敗  突變前提：沒有改到比對那一行"; fail=1; }
 expect 0 "突變：任何一款的測試都算數的舊寫法，會放行 A 改 sim、B 改測試（證明斷言咬得到）" run_check "$d" scripts/mutant.sh
 
+# 本機的 make verify-l0 與 verify-fast 也跑這支（lessons L-028），多半在 commit 之前：未 commit 與未追蹤的變更也算。
+# CI 的工作樹是乾淨的，結果與只看 commit 相同。
+d=$(mkrepo t6); touch_file "$d" games/a/internal/sim/x.go
+expect_out 1 "未 commit 的 sim 變更沒附測試：要失敗" "a：動到 sim 原始碼但沒有動到任何測試" run_check "$d"
+d=$(mkrepo t7); printf 'package sim\n' >"$d/games/a/internal/sim/new.go"
+expect_out 1 "未追蹤的新 sim 檔沒附測試：要失敗並點名那個檔" "games/a/internal/sim/new.go" run_check "$d"
+d=$(mkrepo t8); touch_file "$d" games/a/internal/sim/x.go; commit_all "$d" "a sim"; touch_file "$d" games/a/internal/sim/x_test.go
+expect 0 "sim 已 commit、測試還沒 commit：通過（全部 commit 之後就是 PR 的樣子）" run_check "$d"
+# 基準是分岔點：基準分支在分岔之後才動的 sim 不算這個分支的（拿基準的頂端直接比，會把它當成分支「改回去」）。
+d=$(mkrepo t9); git -C "$d" checkout -q base && touch_file "$d" games/b/internal/sim/x.go && commit_all "$d" "base b sim" && git -C "$d" checkout -q work
+touch_file "$d" games/a/internal/sim/x_test.go; commit_all "$d" "a test"
+expect_out 0 "基準在分岔之後動了 b 的 sim：不算這個分支的" "未動到 sim 原始碼" run_check "$d"
+
 # sim 純度：走訪每一款，不只預設遊戲（DEFAULT_GAME = memory-rush）。
 mkpurity() { # $1 名稱：memory-rush 乾淨、zed（非預設）可放違規
   local d
