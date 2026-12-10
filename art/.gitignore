@@ -2,5 +2,6 @@
 .log/
 .thumbs/
 .lock/
-# easel 的工作目錄（每個素材一個資料夾，放原圖與紀錄）：只在擁有者本機，進版控的是 art/memory-rush/source/ 的切片
+# easel 的工作目錄（每個素材一個資料夾，放原圖與紀錄）：只在擁有者本機，進版控的是 art/memory-rush/source/、art/platform/source/ 的切片
 /mr-*/
+/plat-*/

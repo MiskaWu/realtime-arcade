@@ -1,57 +1,76 @@
 # 大廳（web-lobby）
 
-網站根目錄的大廳頁：列出這個環境放的每一款，每款有名稱、一句話介紹與「開始」（連到 `/<遊戲>/`）；沒上架的標「預覽版」（還沒正式推出、可以先玩）。
+網站根目錄的大廳頁，排法是遊戲選單（擁有者 2026-12-10 選 B）：清單列出這個環境放的每一款，選中那款的大展示是會動的主視覺、名稱、一句話介紹，「開始」在大展示右下角（連到 `/<遊戲>/`）；沒上架的標「預覽版」（還沒正式推出、可以先玩）。
 遊戲後面列後台（營運後台、GM 後台）：只列這個環境部署了的（平台服務，`deploy/services.json`），是「開啟」連到 `/<後台>/`；沒部署的不列，一格都沒有時整個後台區不出現。
 部署時整頁寫進站台設定，由 edge-caddy 直接回（不多一個容器），怎麼接、標頭與限制見 [deploy/README.md](../deploy/README.md)「大廳」。
-驗收條件：[docs/acceptance/b-lobby.md](../docs/acceptance/b-lobby.md)。
+驗收條件：[docs/acceptance/b-lobby.md](../docs/acceptance/b-lobby.md)。圖的規格：[art-direction.md](../platform/web/ui-kit/design/art-direction.md) §2、§9、§10。
 
 ## 檔案
 
 | 檔案 | 內容 |
 |---|---|
-| `catalog.json` | 目錄：`games` 一張遊戲卡一筆、`backoffice` 一格後台一筆，大廳照這裡的順序排 |
-| `lobby.html` | 整頁的範本：樣式、縮圖（內嵌 SVG）、頂列與頁尾；`__LOBBY_CARDS__`、`__LOBBY_NOTE__`、`__LOBBY_BAR_NOTE__`、`__LOBBY_TOOLS__` 由 `render.sh` 換掉（留下沒換的就失敗） |
+| `catalog.json` | 目錄：`games` 一款一筆、`backoffice` 一格後台一筆，大廳照這裡的順序排 |
+| `img/` | 主視覺與道具小圖（WebP），由 `art/tools/platformart.py build` 產生，不手改；`render.sh` 只內嵌放了的那幾款用到的 |
+| `lobby.html` | 整頁的範本：樣式、動態、頂列與頁尾；`__LOBBY_STYLE__`、`__LOBBY_ITEMS__`、`__LOBBY_NOTE__`、`__LOBBY_BAR_NOTE__`、`__LOBBY_TOOLS__` 由 `render.sh` 換掉（留下沒換的就失敗） |
 | `render.sh` | `render.sh <上架的遊戲> <服務…>` 印出整頁（服務是遊戲或後台的 id）；`deploy/bundle/build.sh` 呼叫它 |
-| `render.test.sh` | `render.sh` 的回歸測試（CI 在 `image.yml` 的 bundle job 跑） |
+| `render.test.sh` | `render.sh` 的回歸測試，也檢查樣板 CSS 的幾條不變量（CI 在 `image.yml` 的 bundle job 跑） |
 
-本機看頁面：`web-lobby/render.sh "" baccarat memory-rush slots > /tmp/lobby.html`，用瀏覽器開那個檔。
+本機看頁面：`web-lobby/render.sh "" baccarat memory-rush slots ops gm > /tmp/lobby.html`，用瀏覽器開那個檔；網址後面加 `#baccarat` 看從遊戲回來的樣子。
 
-## 加一張遊戲卡
+## 加一款
 
-在 `catalog.json` 的 `games` 加一筆：
+先照 [art/requests/platform/](../art/requests/platform/) 的格式生寬、直兩張主視覺，從那款的素材挑兩張道具小圖，加進 `art/tools/platformart.py` 跑 `build` 與 `check`；再在 `catalog.json` 的 `games` 加一筆：
 
 | 欄位 | 必填 | 說明 |
 |---|---|---|
-| `id` | 是 | 這張卡的名字（小寫英數與連字號），用在 `data-testid="lobby-card-<id>"`、`lobby-start-<id>`，不能重複 |
-| `game` | 否 | 這張卡屬於哪個伺服器（`games/<遊戲>`），沒寫就是 `id`。只有這個環境放了這款，卡才出現；「預覽版」也看它在不在 `release/manifest.json` |
+| `id` | 是 | 這一筆的名字（小寫英數與連字號），也是大展示的錨點 `id`；用在 `data-testid="lobby-card-<id>"`、`lobby-pick-<id>`、`lobby-start-<id>`，不能重複、不能和頁面上別的 id 同名 |
+| `game` | 否 | 屬於哪個伺服器（`games/<遊戲>`），沒寫就是 `id`。只有這個環境放了這款才列；「預覽版」也看它在不在 `release/manifest.json` |
 | `path` | 否 | 「開始」連到哪裡，要在 `/<game>/` 底下；沒寫就是 `/<game>/` |
 | `name`、`kind`、`blurb` | 是 | 名稱、類型標籤、一句話介紹 |
-| `art` | 是 | 占位縮圖：`lobby.html` 裡 `id="art-<art>"` 的那張（目前有 `circuit`、`cards`、`reels`） |
+| `accent` | 是 | 主題色 `#RRGGBB`：選中時的框線、光暈與類型標籤（art-direction.md §1、§3） |
+| `wide`、`tall` | 是 | 寬（3:2）、直（2:3）主視覺，`img/` 底下的 `.webp` 檔名 |
+| `props` | 否 | 最多兩張道具小圖的檔名陣列：第一張在右上出框、第二張在左緣出框 |
 
-老虎機第二款（霓虹礦坑）的前端合併後加一筆 `"id": "neon-quarry", "game": "slots", "path": "/slots/<那一款的網址>"`。
-同一款可以有好幾張卡；反過來，這個環境放了的每一款至少要有一張，少了就產生不出部署包。
+老虎機第二款（霓虹礦坑）的前端合併後加一筆 `"id": "neon-quarry", "game": "slots", "path": "/slots/<那一款的網址>"`，連同它自己的主視覺。
+同一款可以有好幾筆；反過來，這個環境放了的每一款至少要有一筆，少了就產生不出部署包。
+圖每張 ≤ 40,000 B、放了的那幾款合計 ≤ 200,000 B（同一張只算一次），超過就產生不出來。
 
 ## 後台
 
 `backoffice` 每筆一格：`id`（就是網址前綴 `/<id>/`，不能和任何遊戲同名）、`name`、`kind`、`blurb`。只列這個環境部署了的（協調線 2026-12-09 拍板）。
 
-這個環境部署了的（`deploy/services.json` 的 `envs` 有這個環境、而且有 `server`，`build.sh` 把它的 id 傳進來）：那一格是實線框，靠右一顆「開啟」連到 `/<id>/`，整格都點得到；站台設定照遊戲轉送。
+這個環境部署了的（`deploy/services.json` 的 `envs` 有這個環境、而且有 `server`，`build.sh` 把它的 id 傳進來）：那一格靠右一顆「開啟」連到 `/<id>/`，整格都點得到；站台設定照遊戲轉送。
 沒部署的不列，網址是一般的 404；`deploy/bundle/check.sh` 核對大廳的每一格都是這次放了的。
 新的後台要上線：在 `deploy/services.json` 宣告它（[deploy/README.md](../deploy/README.md)「平台服務」），這裡不用改。
 
 ## 文字的限制
 
 文字欄位不能有換行、tab、反斜線（`render.sh` 會擋）；大括號會跳脫成 `&#123;` `&#125;`，照字面顯示。範本自己不能寫「`{` 後面緊接非空白」（Caddy 會當佔位：`{path}` 換成請求的值、`{file./路徑}` 讀主機上的檔、`{$VAR}` 讀環境變數），CSS 規則寫成「`{` 加空白」或把 `{` 放行尾；連 CSS 註解都會送出去：
-正式環境的頁面不能出現「預覽版」這三個字（`render.test.sh` 會抓），註解裡別寫。
+正式環境的頁面不能出現「預覽版」這三個字（`render.test.sh` 會抓），註解裡別寫。範本也不能寫 `url(…)`：圖一律走目錄的 `wide`、`tall`、`props`（CSP 只放行內嵌的 `data:` 圖）。
 
-## 設計
+## 怎麼運作
 
-照平台風格（`art/styles/platform/tokens.json`，擁有者 2026-12-08 核准）與大廳狀態稿（`platform/web/ui-kit/design/screens-and-states.md` §7、`screens/lobby-normal-*.png`）的「一般」狀態：
-桌機一排三張卡、置中，頂列與頁尾的左右緣跟內容對齊；手機橫向（高 ≤ 480）頂列縮成「RA」、右側放「預覽版」的短說明，標題收進讀屏、卡片橫向捲動並延伸到視窗邊緣；
-大螢幕（寬 ≥ 1600 且高 ≥ 1000）字級與按鈕放大、整塊上下置中。
-「開始」是每張卡右下的主要按鈕，整張卡都點得到，按下有按下色；卡片外框用可點元件的 borderStrong；觸控目標至少 44；「預覽版」是中性色外框的標籤，意思靠文字；後台的「開啟」和「開始」同一種按鈕。
-頁尾是 `inline` 聲明，固定在視窗底部（內容比視窗高時也看得到）：「說明」展開的完整句浮在頁尾上方，不推擠頁尾、不掉出視窗；焦點框畫在內側。
+- 選取不用腳本：清單每一格是一個看不見的選項（radio）、它的標籤（縮圖與名稱），同一格裡放那款的大展示。CSS 決定顯示哪一款：點了的 → 網址 `#<id>` 那款（從遊戲按「‹ 大廳」回來，`:target`）→ 第一款。
+  選項沒有預先勾選，因為伺服器不知道網址的 `#`。鍵盤 Tab 進清單、方向鍵換款，再 Tab 到「開始」。
+- 每款的圖是 `<head>` 裡的 CSS 變數（`--img-<檔名>`，同一張只內嵌一次），`.g-<id>` 把 `--wide`、`--tall`、`--p1`、`--p2`、`--accent` 指過去；組圖的 `--art` 要宣告在帶 `g-<id>` 的那一層（art-direction.md §9）。
+- 開頁進場：轉盤（`.reel`）在第一款大展示的圖框裡，疊在圖上、名稱與「開始」底下，所以轉動中看到的名稱就是點下去會進的那款；平常看不見、不擋點擊，動畫只在播的時候讓它露出：每款主視覺由上往下轉過、停回第一款；第一款的道具等轉盤停了才出來；清單一格一格滑入。網址帶 `#` 或「減少動態」時直接是終態；點過任何一款後轉盤就拿掉（大展示切走再切回時動畫會重播）。
+- 焦點框一律用 `outline`，選中的光暈與「開始」的呼吸光用 `box-shadow`：兩個分開，動畫或更優先的選取規則才蓋不掉焦點框（`render.test.sh` 擋）。
+- 整個大展示都點得到：「開始」的 `::after` 蓋滿大展示，所以「開始」本身不能加 transform、filter、position（會把蓋板縮成按鈕大小；`render.test.sh` 擋），按下只換顏色。
 
-這一版先求有：沒有登入、連線膠囊、線上人數、載入與錯誤狀態（頁面是靜態的，沒有要取的資料）；縮圖是程式畫的占位，素材進來再換。
+## 版面
+
+照平台風格（`art/styles/platform/tokens.json`，擁有者 2026-12-08 核准）與 art-direction.md：
+
+- 手機直拿：大展示在上（直圖），下面是三格清單、說明，再來是後台；頁尾固定在視窗底部。大展示的高度留 300px 給頂列、標題、清單第一排與頁尾（iPhone 的 Safari 帶工具列時視窗約 390×664，清單仍在第一屏）。
+- 平板直拿（寬 ≥ 600）：同上，但大展示改用寬圖。
+- 電腦（寬 ≥ 900、高 > 480）：左邊清單與說明，右邊大展示；大螢幕（寬 ≥ 1600 且高 ≥ 1000）字級與按鈕放大。
+- 手機橫拿（高 ≤ 480）：左邊窄清單、右邊大展示填滿頂列以下；頂列縮成「RA」、右側放「預覽版」與純積分的短說明，標題收進讀屏；頁尾跟著頁面捲。
+- 視窗高 ≤ 600 時不分版面，頁尾都跟著頁面捲：固定在底部會蓋住大展示右下的「開始」（手機橫拿、電腦版視窗高 481–512 各出現過）。
+- 電腦版視窗寬 900–1199 時「開始」移到名稱與介紹下一列的右邊，名稱才不會被擠成兩行。
+
+頁尾是 `inline` 聲明：「說明」展開的完整句浮在頁尾上方，不推擠頁尾、不掉出視窗；焦點框畫在內側。
+「預覽版」是中性色外框的標籤，意思靠文字；後台的「開啟」是外框按鈕，比大展示的「開始」弱一階；「剛剛玩的」是淺底深字的貼紙，和藍色的按鈕、連結分得開。
+
+這一版先求有：沒有登入、連線膠囊、線上人數、載入與錯誤狀態（頁面是靜態的，沒有要取的資料）。
 
 目錄用 JSON 不用 YAML：部署 job 只有 `jq`（和 `release/manifest.json` 同一套讀法），讀 YAML 要多裝 Go 與 yq。

@@ -107,16 +107,18 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 ### 大廳
 
-網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工）：列出這個環境放的每一款，每款有名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列這個環境部署了的後台（營運後台、GM 後台），每格一顆「開啟」；沒部署的不列。
+網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工），排法是遊戲選單（擁有者 2026-12-10 選 B）：清單列出這個環境放的每一款，選中那款的大展示有主視覺、名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列這個環境部署了的後台（營運後台、GM 後台），每格一顆「開啟」；沒部署的不列。
 沒列在 `release/manifest.json` 的標「預覽版」（說明寫「還沒正式推出，可以先玩」，用字是擁有者 2026-12-09 定的）：預備環境看得出哪些還沒正式推出；正式環境只放上架的，不會出現這個標記。
 
 - 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的服務…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
-  代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
-- 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; style-src 'unsafe-inline'`（不准腳本與外部資源）、`X-Content-Type-Options: nosniff`。
+  代價是整頁只能是一個檔：不用腳本；各款的主視覺與道具小圖是 `web-lobby/img/` 的 WebP，由 `render.sh` 內嵌成 `data:` 網址（每張 ≤ 40,000 B、合計 ≤ 200,000 B，三款都放時整頁約 250 KB，頁面不快取所以每次進大廳都整頁下載）；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
+- 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`（不准腳本、不准任何網址的資源；圖只收頁面裡內嵌的）、`X-Content-Type-Options: nosniff`。
+  圖為什麼是 `img-src data:` 而不是另外送圖檔再放行 `'self'`（2026-12-10，平台美術線）：edge-caddy 讀不到部署包以外的檔，另外送圖要改平台；`data:` 只放行頁面自己帶的圖，不會向任何網址發請求，比放行同源（會連帶放行各款遊戲底下的檔）範圍小。
+  `script-src` 沒有放行（落到 `default-src 'none'`）。`check.sh` 釘住整條 CSP、擋頁面裡內嵌 WebP 以外的 `url(`；`site.test.sh` 從 Caddy 實際送出的標頭逐條拆開驗。
 - 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
-- 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
-- 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
+- 加一款：`web-lobby/catalog.json` 的 `games` 加一筆，連同寬、直兩張主視覺（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有那一筆，產生部署包就失敗。
+- 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲清單後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
   那一格是「開啟」連到 `/<後台>/`，站台設定照遊戲接一段 `game/site.caddy`（剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`）。沒部署的不列、網址落到最後的 404；一格都沒有時整個後台區不出現。
   `check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/ops/`、`/gm/` 是 404，另外起一份放了 GM 後台的站台設定驗轉送與連結。
 - L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。

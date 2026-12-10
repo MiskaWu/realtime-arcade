@@ -25,7 +25,8 @@ __DOMAIN__ {
 __GAME_BLOCKS__
 
 	# 網站根目錄是大廳：整頁在產生部署包時寫進這裡（build.sh 呼叫 web-lobby/render.sh，列這個環境放的每一款），由 edge-caddy 原樣送出，
-	# 不多一個常駐容器、也不用改平台。只收 GET、HEAD，其餘方法落到最後的 404。頁面不用腳本、不載入外部資源，CSP 只放行內嵌的樣式；
+	# 不多一個常駐容器、也不用改平台。只收 GET、HEAD，其餘方法落到最後的 404。頁面不用腳本、不載入任何網址的資源：
+	# CSP 只放行內嵌的樣式與 data: 的圖（主視覺與道具小圖由 render.sh 內嵌成 WebP；edge-caddy 讀不到部署包以外的檔，送不了另外的圖檔）；
 	# 不快取：大廳列哪幾款跟著每次部署變。結尾標記放在行首：Caddy 從每一行去掉和結尾標記一樣多的縮排，放在行首內容就一字不改。
 	# 頁面裡不能有大括號包住的佔位名稱、環境變數或反斜線加大括號（Caddy 會換掉；環境變數在載入時就對整份檔案換，註解也算，
 	# 所以這裡不寫出它們的樣子），render.sh 與 check.sh 都擋；site.test.sh 逐字比對送出的內容。
@@ -36,7 +37,7 @@ __GAME_BLOCKS__
 	handle @lobby {
 		header Content-Type "text/html; charset=utf-8"
 		header Cache-Control "no-cache"
-		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header Content-Security-Policy "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 		header X-Content-Type-Options "nosniff"
 		respond <<LOBBY_HTML
 __LOBBY_HTML__
