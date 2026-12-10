@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# 產生大廳頁：web-lobby/render.sh <上架的遊戲> <服務…>
+# 產生大廳頁：web-lobby/render.sh <上架的遊戲> <試營運的遊戲> <服務…>
 #   <上架的遊戲>  release/manifest.json 列了的遊戲，以空白分隔，可以是空字串（deploy/ci/services.sh released）
+#   <試營運的遊戲> 上架清單裡標 stage: trial 的遊戲，同上（deploy/ci/services.sh trial）；一定也在上架的遊戲裡。
+#                 三段都要給：少給這一段時，服務會被當成試營運的遊戲而擋下，不會默默少標
 #   <服務…>       這個環境放哪些服務（deploy/ci/services.sh <環境> list）：遊戲列進選單，平台服務（後台）那一格變成連結
 # 印出整頁 HTML。大廳是遊戲選單（lobby-link.md「大廳端」、art-direction.md §9）：清單每一格是一個選項（radio）加標籤，
 # 同一格裡放那款的大展示（主視覺、名稱、介紹、「開始」）；選哪款、預設哪款、從遊戲回來亮哪款全由樣板的 CSS 決定，不用腳本。
 # lobby.html 的佔位：__LOBBY_STYLE__ 換成內嵌的圖與每款的 CSS 變數、__LOBBY_ITEMS__ 換成清單（第一款的圖框裡帶進場的轉盤，兩款以上才有）、
 # __LOBBY_NOTE__ 與 __LOBBY_BAR_NOTE__ 換成「預覽版」的說明（標題區與頂列各一）、__LOBBY_TOOLS__ 換成後台區。
 # 清單照 catalog.json 的 games（LOBBY_CATALOG 可換成別的檔，測試用）的順序：只列這個環境放了的遊戲；同一款可以有好幾筆（老虎機的各款式），
-# 每款至少一筆。不在上架清單裡的遊戲標「預覽版」（還沒正式推出、可以先玩），正式環境（只放上架的）不會出現這個標記。
+# 每款至少一筆。不在上架清單裡的遊戲標「預覽版」（還沒正式推出、可以先玩），正式環境（只放上架的）不會出現這個標記；
+# 以試營運上架的遊戲標「試營運」（data-testid="lobby-trial-<款式 id>"，修憲 2026-12-10：第 14 條待補清單上的遊戲只能以試營運上架，
+# scripts/check-game-conformance.sh 認這個前綴），試營運也是上架，所以同一款不會兩個都標。
 # 圖（主視覺、道具小圖）是 web-lobby/img/（LOBBY_IMAGES 可換，測試用）底下的 WebP，內嵌成 data: 網址放在 <head> 的 <style> 裡：
 # 每張 ≤ 40,000 B、內嵌的合計 ≤ 200,000 B（只算放了的那幾款，同一張只算一次；art-direction.md §9）。站台的 CSP 只多放行 img-src data:。
 # 部署時整頁寫進站台設定、由 Caddy 原樣送出（deploy/bundle/build.sh），所以：
@@ -22,14 +26,18 @@ imgdir=${LOBBY_IMAGES:-$here/img}
 max_img=40000 max_img_total=200000
 die() { echo "render.sh：$*" >&2; exit 1; }
 
-(($# >= 2)) || die "用法：render.sh <上架的遊戲（以空白分隔，可以是空字串）> <服務…>"
+(($# >= 3)) || die "用法：render.sh <上架的遊戲（以空白分隔，可以是空字串）> <試營運的遊戲（同上）> <服務…>"
 read -r -a released <<<"$1"
-shift
+read -r -a trial <<<"$2"
+shift 2
 games=("$@")
 name_re='^[a-z][a-z0-9-]*$'
 file_re='^[a-z0-9][a-z0-9-]*\.webp$'
-for g in "${games[@]}" "${released[@]}"; do [[ "$g" =~ $name_re ]] || die "遊戲名稱只能是小寫英數與連字號：$g"; done
+for g in "${games[@]}" "${released[@]}" "${trial[@]}"; do [[ "$g" =~ $name_re ]] || die "遊戲名稱只能是小寫英數與連字號：$g"; done
 has() { local x=$1 y; shift; for y in "$@"; do [[ "$x" == "$y" ]] && return 0; done; return 1; }
+for g in "${trial[@]}"; do
+  has "$g" "${released[@]}" || die "試營運的 $g 不在上架清單裡（試營運也是上架：release/manifest.json 寫 {\"id\": \"$g\", \"stage\": \"trial\"}）"
+done
 esc() { # HTML 跳脫，結果放在 $escaped。取代字串要加引號：bash 5.2 起沒加引號的 & 代表比對到的那段
   escaped=${1//&/"&amp;"}
   escaped=${escaped//</"&lt;"}
@@ -80,7 +88,7 @@ rows=$(jq -r '
   | @tsv
 ' "$catalog" 2>&1) || die "讀不懂 $catalog：$rows"
 
-items='' vars='' reel='' first='' n=0 ids=' ' covered=' ' catgames=' ' unlisted=0
+items='' vars='' reel='' first='' n=0 ids=' ' covered=' ' catgames=' ' unlisted=0 trialing=0
 while IFS=$'\t' read -r id game path name kind blurb accent wide tall props; do
   [[ "$id" =~ $name_re ]] || die "$catalog：款式 id 只能是小寫英數與連字號：$id"
   [[ "$game" =~ $name_re ]] || die "$catalog：$id 的遊戲名稱只能是小寫英數與連字號：$game"
@@ -99,6 +107,9 @@ while IFS=$'\t' read -r id game path name kind blurb accent wide tall props; do
   if ! has "$game" "${released[@]}"; then
     tag="<span class=\"tag\" data-testid=\"lobby-unlisted-$id\">預覽版</span>"
     unlisted=1
+  elif has "$game" "${trial[@]}"; then
+    tag="<span class=\"tag\" data-testid=\"lobby-trial-$id\">試營運</span>"
+    trialing=$((trialing + 1))
   fi
   esc "$name"; nm=$escaped
   esc "$kind"; k=$escaped
@@ -167,9 +178,12 @@ while IFS=$'\t' read -r id name kind blurb; do
   esc "$name"; nm=$escaped
   esc "$kind"; k=$escaped
   esc "$blurb"; b=$escaped
+  # 讀屏唸「開啟營運後台」；名稱是英文開頭時中間空一格（「開啟 GM 後台」）
+  sp=''
+  [[ "$nm" == [A-Za-z0-9]* ]] && sp=' '
   tools+="<li class=\"tool\" data-testid=\"lobby-tool-$id\">
 <div class=\"tool-text\"><div class=\"tool-head\"><h3>$nm</h3><span class=\"kind\">$k</span></div><p>$b</p></div>
-<a class=\"btn\" data-testid=\"lobby-open-$id\" href=\"/$id/\" aria-label=\"開啟$nm\">開啟</a>
+<a class=\"btn\" data-testid=\"lobby-open-$id\" href=\"/$id/\" aria-label=\"開啟$sp$nm\">開啟</a>
 </li>
 "
 done <<<"$tool_rows"
@@ -193,9 +207,23 @@ if ((n >= 2)); then
 fi
 note='' bar_note=''
 if ((unlisted)); then
-  note='<p class="note" data-testid="lobby-unlisted-note">標<b>預覽版</b>的還沒正式推出，可以先玩。</p>'
-  # 手機橫向時標題區只留給讀屏，說明改在頂列右側看得到；讀屏已經讀過上面那句，這份不重複
-  bar_note='<span class="bar-note" data-testid="lobby-unlisted-bar-note" aria-hidden="true">預覽版：還沒正式推出，可以先玩</span>'
+  # 強調用「」不用粗體：讀屏聽不出粗體（試營運標籤 ux 審查）
+  note='<p class="note" data-testid="lobby-unlisted-note">標「預覽版」的還沒正式推出，可以先玩。</p>'
+  # 手機橫向時標題區只留給讀屏，說明改在頂列右側看得到；讀屏已經讀過上面那句，這份不重複。
+  # <wbr> 是換行提示：頂列只在標點後換行（樣式 keep-all），三句並排時不會剩孤字
+  bar_note='<span class="bar-note" data-testid="lobby-unlisted-bar-note" aria-hidden="true">預覽版：<wbr>還沒正式推出，<wbr>可以先玩</span>'
+fi
+if ((trialing)); then
+  # 試營運：已經上架、玩家可以玩，但第 14 條的門檻還沒補齊。對玩家講影響（已開放、正式營運前可能調整），
+  # 不講營運方內部的檢查（試營運標籤 ux 審查）；每一款都試營運時「標試營運的」分不出誰，改成全站一句
+  [[ -z "$note" ]] || note+=$'\n'
+  [[ -z "$bar_note" ]] || bar_note+=$'\n'
+  if ((trialing == n)); then
+    note+='<p class="note" data-testid="lobby-trial-note">每一款都在試營運：已開放遊玩，正式營運前可能還會調整。</p>'
+  else
+    note+='<p class="note" data-testid="lobby-trial-note">標「試營運」的已開放遊玩，正式營運前可能還會調整。</p>'
+  fi
+  bar_note+='<span class="bar-note" data-testid="lobby-trial-bar-note" aria-hidden="true">試營運：<wbr>已開放，<wbr>正式營運前可能調整</span>'
 fi
 page=$(<"$template")
 # 圖與每款的變數放在 <head> 的一段 <style>：清單與大展示的 HTML 不帶幾萬字的 base64，site.test.sh、L6 讀的那幾行照舊

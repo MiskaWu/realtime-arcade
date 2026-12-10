@@ -473,6 +473,24 @@ games "上架的：上架清單不是 JSON" 1 "release/manifest.json" -- release
 manifest '{"games":["../x"]}'
 games "上架的：名稱不合法" 1 "名稱" -- released
 games "上架的：多給參數" 1 "用法" -- released next
+# 試營運（修憲 2026-12-10：第 14 條待補清單上的遊戲只能以試營運上架，上架清單寫 {"id": …, "stage": "trial"}）：
+# 大廳在這幾款標「試營運」；試營運也是上架，正式環境照樣放
+rm -f "$gr/release/manifest.json"
+FAKE_MAKE_FAIL=1 games "試營運：沒有上架清單就是空的" 0 "" -- trial
+manifest '{"version":"v1.0.0","games":[{"id":"memory-rush","stage":"trial"},"slots",{"id":"baccarat"}]}'
+FAKE_MAKE_FAIL=1 games "試營運：只列 stage 是 trial 的" 0 "memory-rush" -- trial
+FAKE_MAKE_FAIL=1 games "試營運：也算上架" 0 "memory-rush slots baccarat" -- released
+FAKE_SERVER_GAMES=$three games "試營運：正式環境照樣放" 0 "$three" -- prod list
+manifest '{"games":[{"id":"memory-rush","stage":"trial"},{"id":"slots","stage":"trial"}]}'
+FAKE_MAKE_FAIL=1 games "試營運：好幾款照上架清單的順序" 0 "memory-rush slots" -- trial
+manifest '{"games":[{"id":"memory-rush","stage":"beta"}]}'
+games "試營運：stage 只認 trial" 1 "stage" -- trial
+games "試營運：stage 寫錯時上架的也讀不出來" 1 "stage" -- released
+FAKE_SERVER_GAMES=$three games "試營運：stage 寫錯時正式環境不部署" 1 "stage" -- prod list
+manifest '{"games":[{"id":"memory-rush","stage":null}]}'
+games "試營運：stage 寫成 null 也擋（要嘛不寫、要嘛 trial）" 1 "stage" -- trial
+manifest '{"games":[{"id":"memory-rush","stage":"trial"}]}'
+games "試營運：多給參數" 1 "用法" -- trial next
 rm -f "$gr/release/manifest.json"
 games "環境名稱打錯" 1 "用法" -- staging list
 games "網域不合法" 1 "網域" -- next urls "a b"

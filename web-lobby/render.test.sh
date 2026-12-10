@@ -13,14 +13,14 @@ fail=0
 ok() { echo "通過    $1"; }
 no() { echo "未通過  $1"; fail=1; }
 
-# render <輸出檔> <上架的遊戲> <遊戲…>：用 $catalog、$template（空的就是真的目錄與樣板）產生，結束碼原樣回傳。
-# 真的目錄用真的圖（web-lobby/img/），測試用的目錄用 $tmp/img 的測試圖
-catalog='' template=''
+# render <輸出檔> <上架的遊戲> <遊戲…>：用 $catalog、$template（空的就是真的目錄與樣板）與 $trial（試營運的遊戲，空的就是沒有）產生，
+# 結束碼原樣回傳。真的目錄用真的圖（web-lobby/img/），測試用的目錄用 $tmp/img 的測試圖
+catalog='' template='' trial=''
 render() {
-  local to=$1 imgs=$here/img
-  shift
+  local to=$1 rel=$2 imgs=$here/img
+  shift 2
   [[ -z "$catalog" ]] || imgs=$tmp/img
-  LOBBY_CATALOG=${catalog:-$here/catalog.json} LOBBY_TEMPLATE=${template:-$here/lobby.html} LOBBY_IMAGES=$imgs "$here/render.sh" "$@" >"$to" 2>"$to.err"
+  LOBBY_CATALOG=${catalog:-$here/catalog.json} LOBBY_TEMPLATE=${template:-$here/lobby.html} LOBBY_IMAGES=$imgs "$here/render.sh" "$rel" "$trial" "$@" >"$to" 2>"$to.err"
 }
 # 測試用的圖：w.webp、t.webp 是真的主視覺，p.webp、q.webp 是真的道具小圖；fake.webp 不是 WebP；
 # mid<N>.webp 剛好是每張的上限 40,000 B（湊合計上限用，檔名不同才各算一次）、big.webp 多 1 B
@@ -98,7 +98,7 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
   grep -q 'data-testid="lobby-unlisted-bar-note"' "$tmp/next.html" && ok "頂列也有預覽版的說明（手機橫向標題區收起時看得到）" || no "頂列沒有預覽版的說明"
   # 說明講的是「還沒正式推出、可以先玩」（擁有者 2026-12-09 定的用字），不是環境的名字
   for t in note bar-note; do
-    s=$(grep -oE "data-testid=\"lobby-unlisted-$t\"[^<]*(<b>[^<]*</b>[^<]*)?" "$tmp/next.html")
+    s=$(sed 's/<wbr>//g' "$tmp/next.html" | grep -oE "data-testid=\"lobby-unlisted-$t\"[^<]*")
     grep -q '預覽版' <<<"$s" && grep -q '還沒正式推出' <<<"$s" && grep -q '可以先玩' <<<"$s" &&
       ok "$t 說明預覽版是還沒正式推出、可以先玩" || no "$t 的說明要講預覽版是還沒正式推出、可以先玩（目前「$s」）"
   done
@@ -131,6 +131,28 @@ cb='(^|[; ])(transform|translate|scale|rotate|filter|backdrop-filter|perspective
 bad_btn=$(awk -F '\t' -v cb="$cb" '{ n = split($1, s, ","); for (i = 1; i <= n; i++) if (s[i] ~ /\.btn(:[a-z-]+)*[ ]*$/ && $2 ~ cb) { print $1; break } }' "$tmp/rules.tsv")
 [[ -z "$bad_btn" ]] && ok "「開始」與「開啟」本身沒有會改變定位容器的屬性（整格都點得到）" || no "「開始」或「開啟」的規則有 transform／filter／position 這類屬性：$bad_btn"
 grep -qE '^\.btn::after	.*position: absolute; inset: 0;' "$tmp/rules.tsv" && ok "「開始」的點擊範圍（::after）蓋滿整格" || no "「開始」沒有蓋滿整格的 ::after"
+# 頁尾固定在底部時，鍵盤焦點捲進畫面要扣掉頁尾的高度，不然「開啟」會停在頁尾後面（ux 審查第二輪：1280×720 的 GM 後台整顆被蓋住）；
+# 視窗矮、頁尾跟著頁面捲時不用扣
+grep -qE '^html	.*scroll-padding-bottom: calc\([1-9][0-9]px' "$tmp/rules.tsv" && ok "頁尾固定時，捲動留白扣掉頁尾高度（焦點不會停在頁尾後面）" || no "html 沒有 scroll-padding-bottom：焦點會被固定的頁尾蓋住"
+media "$tpl" '@media (max-height: 600px) {' | grep -qF 'scroll-padding-bottom: 0' && ok "頁尾跟著頁面捲時不扣留白" || no "視窗矮（頁尾不固定）時還在扣捲動留白"
+# 手機橫拿的版面要夠寬才用：電腦放大 400% 時視窗等於 320×256，套到橫拿會擠成名稱一字一行、「開始」掉出大展示（WCAG 1.4.10，ux 審查第二輪）
+land=$(grep -cE '^ *@media \(max-height: 480px\)' "$tpl")
+land_ok=$(grep -cE '^ *@media \(max-height: 480px\) and \(min-width: 560px\) \{$' "$tpl")
+((land > 0 && land == land_ok)) && ok "橫拿版面都要求寬 ≥ 560（$land 處）" || no "橫拿版面有 $land 處，只有 $land_ok 處要求寬 ≥ 560"
+# 電腦版視窗矮（高 481–600）：大展示頂端在 88px，最矮 420 會被截掉 3–27px（LB7，ux 審查第二輪在 900×481、1024×500 量到），改成跟著視窗高度縮
+media "$tpl" '@media (min-width: 900px) and (min-height: 481px) and (max-height: 600px) {' | grep -qF -- '--stage-h: min(420px, calc(100svh - 100px));' && ok "電腦版視窗矮時大展示跟著視窗縮（不被截掉）" || no "電腦版視窗高 481–600 時大展示最矮 420，會被截掉"
+# 電腦版 900–1199 寬時「開始」自成一列、文字區比較高：左邊道具放在上緣，才不壓到標籤與名稱（改之前高 601–721 都壓到）；視窗再矮時沒位置，藏起來（同手機橫拿）
+media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) {' | grep -qF '.p2 { top: 10%; }' && ok "電腦版中寬時左邊道具放在上緣" || no "電腦版 900–1199 寬時左邊道具會壓到名稱"
+media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) and (max-height: 600px) {' | grep -qF '.p2 { display: none; }' && ok "電腦版中寬又矮時不放左邊道具" || no "電腦版 900–1199 寬、高 ≤ 600 時左邊道具會壓到名稱"
+# 「剛剛玩的」在手機上只貼在清單格（試營運標籤 ux 審查）：手機的大展示窄，類型、試營運、剛剛玩的三個標籤會折成兩行，
+# 直拿時往上撞到道具（S1）、橫拿 568 寬也折；清單格在大展示正下方或旁邊。手機橫拿的清單窄，貼紙原本在格子右上蓋住名稱
+# （B1，568×320 只剩「搶記」），改貼在縮圖上
+media "$tpl" '@media (max-width: 599px), (max-height: 480px) {' | grep -qF '.show:target .just { display: none; }' && ok "手機上大展示不放「剛剛玩的」（標籤列不折行）" || no "手機上大展示的標籤列會折成兩行"
+media "$tpl" '@media (max-height: 480px) and (min-width: 560px) {' | grep -qF '.tile .just { left: 6px; top: 50%; margin-top: -11px; }' && ok "手機橫拿時清單格的「剛剛玩的」貼在縮圖上（不蓋名稱）" || no "手機橫拿時清單格的「剛剛玩的」不在縮圖上，會蓋住名稱"
+grep -qE '^\.bar-note, \.bar-disc	.*word-break: keep-all;.*text-wrap: balance;' "$tmp/rules.tsv" && ok "頂列句子只在換行提示處換行、兩行長度平均" || no "頂列句子會在字中間換行、剩孤字"
+grep -qE '^\.bar-note	.*text-align: right' "$tmp/rules.tsv" && no "頂列說明右對齊，和靠左的純積分並排時左右參差" || ok "頂列說明都靠左"
+# 清單選中時的三角形是裝飾，讀屏不唸（給空的替代文字；不支援的瀏覽器留前一條宣告）
+grep -qE '^\.tile::before	.*content: "▶"; content: "▶" / "";' "$tmp/rules.tsv" && ok "清單的三角形給空的替代文字（讀屏不唸）" || no "清單的三角形會被讀屏唸出來"
 n_anim=0
 while read -r k; do
   n_anim=$((n_anim + 1))
@@ -171,6 +193,63 @@ else
   no "上架一款時產生不出來：$(cat "$tmp/mixed.html.err")"
 fi
 
+# 2b. 試營運（修憲 2026-12-10：第 14 條待補清單上的遊戲只能以試營運上架，上架清單寫 stage: trial；services.sh trial）：
+#     那款的大展示（lobby-card）在類型旁標「試營運」，data-testid 是 lobby-trial-<款式 id>（符合性檢查認這個前綴）；
+#     試營運也是上架，所以不再標預覽版，同一張不會兩個都標；有試營運的才有說明（標題區與頂列各一）
+if trial="memory-rush" render "$tmp/trial.html" "memory-rush slots" baccarat memory-rush slots; then
+  c=$(card "$tmp/trial.html" memory-rush)
+  grep -qF '<span class="tag" data-testid="lobby-trial-memory-rush">試營運</span>' <<<"$c" && ok "試營運的那款標「試營運」" || no "試營運的 memory-rush 沒標「試營運」（data-testid=lobby-trial-memory-rush）"
+  grep -q '預覽版' <<<"$c" && no "試營運的那款也標了預覽版" || ok "試營運的那款不標預覽版"
+  c=$(card "$tmp/trial.html" slots)
+  grep -qE '試營運|預覽版' <<<"$c" && no "正式上架（不是試營運）的 slots 標了「$(grep -oE '試營運|預覽版' <<<"$c" | head -n 1)」" || ok "正式上架的不標試營運也不標預覽版"
+  c=$(card "$tmp/trial.html" baccarat)
+  grep -q 'lobby-unlisted-baccarat' <<<"$c" && ! grep -q '試營運' <<<"$c" && ok "沒上架的照樣標預覽版、不標試營運" || no "沒上架的 baccarat 要只標預覽版"
+  both=''
+  for g in baccarat memory-rush slots; do c=$(card "$tmp/trial.html" "$g"); grep -q 'lobby-trial-' <<<"$c" && grep -q 'lobby-unlisted-' <<<"$c" && both+="$g "; done
+  [[ -z "$both" ]] && ok "沒有一張同時標預覽版與試營運" || no "同時標預覽版與試營運：$both"
+  # 說明對玩家講影響（已開放、正式營運前可能調整），不講營運方內部的「檢查」（試營運標籤 ux 審查 S3）
+  for t in note bar-note; do
+    s=$(sed 's/<wbr>//g' "$tmp/trial.html" | grep -oE "data-testid=\"lobby-trial-$t\"[^<]*")
+    if grep -q '試營運' <<<"$s" && grep -q '已開放' <<<"$s" && grep -qE '可能(還會)?調整' <<<"$s" && ! grep -q '檢查' <<<"$s"; then ok "有試營運的 $t 說明（已開放、正式營運前可能調整）"
+    else no "試營運的 $t 說明要對玩家講已開放、正式營運前可能調整，不講內部的檢查（目前「$s」）"; fi
+  done
+  grep -qF '標「試營運」的' "$tmp/trial.html" && ok "混著別款時，說明講「標「試營運」的」" || no "混著別款時，試營運的說明要講標「試營運」的那幾款"
+  # 強調用「」不用粗體：讀屏聽不出粗體，和上一句「開始」的標法一致（試營運標籤 ux 審查 P1）
+  grep -qE 'class="note"[^>]*>[^<]*<b>' "$tmp/trial.html" && no "說明句還用粗體強調" || ok "說明句用「」強調，不用粗體"
+  # 頂列的句子只在標點後換行（keep-all 加 <wbr>）：手機橫拿三句並排時才不會剩孤字、把「兌換」拆開（試營運標籤 ux 審查 S2）
+  bars=$(grep -oE 'class="bar-(note|disc)"[^>]*>[^<]*(<wbr>[^<]*)*' "$tmp/trial.html")
+  nb=$(grep -c . <<<"$bars"); nw=$(grep -c '：<wbr>\|，<wbr>' <<<"$bars")
+  ((nb == 3 && nw == 3)) && ok "頂列三句都在標點後放了換行提示" || no "頂列有 $nb 句，只有 $nw 句在標點後放了 <wbr>：$bars"
+  grep -q 'data-testid="lobby-unlisted-note"' "$tmp/trial.html" && ok "同一頁還有預覽版時，預覽版的說明照樣在" || no "有預覽版的 baccarat，預覽版的說明卻不見了"
+else
+  no "有試營運時產生不出來：$(cat "$tmp/trial.html.err")"
+fi
+if render "$tmp/notrial.html" "memory-rush slots" baccarat memory-rush slots; then
+  grep -q 'lobby-trial-' "$tmp/notrial.html" && no "沒有試營運的遊戲，頁面卻有試營運的標籤或說明" || ok "沒有試營運時不出現試營運的標籤與說明"
+else
+  no "沒有試營運時產生不出來：$(cat "$tmp/notrial.html.err")"
+fi
+# 正式環境（只放上架的）三款都是試營運：三款都標、沒有預覽版
+if trial="baccarat memory-rush slots" render "$tmp/trial-prod.html" "baccarat memory-rush slots" baccarat memory-rush slots; then
+  n_trial=$(grep -oE 'data-testid="lobby-trial-(baccarat|memory-rush|slots)"' "$tmp/trial-prod.html" | sort -u | wc -l)
+  ((n_trial == 3)) && ok "正式環境三款都試營運：三款都標" || no "正式環境三款都試營運，只標了 $((n_trial)) 款"
+  grep -q '預覽版' "$tmp/trial-prod.html" && no "正式環境三款都上架，卻出現預覽版" || ok "正式環境三款都試營運時沒有預覽版"
+  # 每一款都試營運時，「標試營運的……」分不出誰，改成一句全站的說明（試營運標籤 ux 審查 P3）
+  grep -qF '每一款都在試營運' "$tmp/trial-prod.html" && ! grep -qF '標「試營運」的' "$tmp/trial-prod.html" && ok "每一款都試營運時，說明改成全站一句" || no "每一款都試營運時，說明還在講「標「試營運」的」"
+else
+  no "三款都試營運時產生不出來：$(cat "$tmp/trial-prod.html.err")"
+fi
+# 試營運的遊戲一定在上架清單裡（試營運是上架的一種）；名稱照樣驗；舊的兩段參數寫法（少了試營運那一段）不能默默產生
+if trial="slots" render "$tmp/x.html" "memory-rush" memory-rush slots; then no "試營運的 slots 不在上架清單，卻產生了"
+elif grep -qF '上架清單' "$tmp/x.html.err"; then ok "擋下「試營運的遊戲不在上架清單」"
+else no "「試營運的遊戲不在上架清單」的訊息要含「上架清單」：$(cat "$tmp/x.html.err")"; fi
+if trial="../x" render "$tmp/x.html" "memory-rush" memory-rush; then no "試營運的名稱不合法卻產生了"
+elif grep -qF '遊戲名稱' "$tmp/x.html.err"; then ok "擋下「試營運的名稱不合法」"
+else no "「試營運的名稱不合法」的訊息要含「遊戲名稱」：$(cat "$tmp/x.html.err")"; fi
+if "$here/render.sh" "memory-rush" memory-rush >"$tmp/x.html" 2>"$tmp/x.html.err"; then no "少給試營運那一段參數（舊寫法）卻產生了"
+elif grep -qF '用法' "$tmp/x.html.err"; then ok "擋下少給試營運那一段參數的舊寫法"
+else no "少給試營運那一段參數的訊息要含「用法」：$(cat "$tmp/x.html.err")"; fi
+
 # 3. 正式環境：只放上架的，不出現預覽版與別款；只有一款時沒有進場的轉盤
 if render "$tmp/prod.html" "memory-rush" memory-rush; then
   if grep -qE '預覽版|lobby-card-(baccarat|slots)' "$tmp/prod.html"; then no "正式環境出現預覽版或沒放的遊戲"; else ok "正式環境只有上架的、沒有預覽版"; fi
@@ -189,7 +268,7 @@ if render "$tmp/live.html" "" baccarat memory-rush slots gm; then
   tl=$(tool "$tmp/live.html" gm)
   [[ "$(open_href "$tmp/live.html" gm)" == /gm/ ]] && ok "部署了的後台 gm：「開啟」連到 /gm/" || no "部署了的後台 gm：「開啟」連到「$(open_href "$tmp/live.html" gm)」"
   grep -q '<h3>' <<<"$tl" && grep -q '<p>' <<<"$tl" && ok "後台 gm：有名稱與一句話介紹" || no "後台 gm：缺名稱或介紹"
-  grep -q 'aria-label="開啟GM 後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏" || no "「開啟」沒帶後台名稱"
+  grep -q 'aria-label="開啟 GM 後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏（英文開頭的名稱前面空一格）" || no "「開啟」沒帶後台名稱，或英文開頭的名稱前面沒空格"
   if grep -qE '建置中|lobby-building-' "$tmp/live.html"; then no "頁面還有「建置中」"; else ok "沒有「建置中」"; fi
   [[ -z "$(tool "$tmp/live.html" ops)" ]] && ok "沒部署的營運後台整格不列" || no "沒部署的營運後台還列著"
   if grep -qE 'href="/ops(/|")' "$tmp/live.html"; then no "沒部署的後台 ops 有連結"; else ok "沒部署的後台不連過去"; fi

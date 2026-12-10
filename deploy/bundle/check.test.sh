@@ -133,6 +133,19 @@ elif grep -rqE 'gm_token|MR_GM' "$tmp/prod/arcade"; then
 else
   echo "通過：正式環境的部署包沒有 GM 的權杖"
 fi
+# 試營運（修憲 2026-12-10）：上架清單標 stage: trial 的，build.sh 經 services.sh trial 交給大廳，正式站那幾款標「試營運」、不標預覽版
+printf '%s' '{"games":[{"id":"baccarat","stage":"trial"},{"id":"memory-rush","stage":"trial"},"slots"]}' >"$tmp/manifest-trial.json"
+if ! RELEASE_MANIFEST=$tmp/manifest-trial.json "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-trial" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
+  echo "失敗：上架清單有試營運時，正式環境的部署包產生不出來"; cat "$tmp/build.log"; fail=1
+else
+  s=$tmp/prod-trial/arcade/site.caddy
+  got=$(grep -oE 'data-testid="lobby-trial-[a-z0-9-]+"' "$s" | grep -vE 'lobby-trial-(bar-)?note"' | sort -u | tr '\n' ' ')
+  if [[ "$got" == 'data-testid="lobby-trial-baccarat" data-testid="lobby-trial-memory-rush" ' ]] && ! grep -q '預覽版' "$s"; then
+    echo "通過：上架清單標試營運的兩款，正式站大廳標「試營運」，正式上架的那款與預覽版都沒有"
+  else
+    echo "失敗：正式站大廳的試營運標籤要恰好是百家樂與搶記憶體、沒有預覽版（目前「$got」）"; fail=1
+  fi
+fi
 # check.sh 自己擋：任何部署包、任何單元都不能帶平台服務的權杖、網址、網段或內部端點（服務清單照 deploy/services.json）
 # leak_case <名稱> <部署包> <專案> <單元檔> <要加的行>
 leak_case() {
