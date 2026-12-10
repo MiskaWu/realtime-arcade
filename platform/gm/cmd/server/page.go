@@ -1,0 +1,196 @@
+package main
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"html/template"
+	"strconv"
+	"strings"
+
+	"github.com/MiskaWu/realtime-arcade/platform/gm"
+)
+
+//go:embed templates/page.html
+var pageHTML string
+
+//go:embed static/style.css
+var styleCSS []byte
+
+// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。
+type page struct{ html []byte }
+
+// label 是一個動作在頁面上的名稱與說明（說明照 platform/gm/README.md 的權限表）。允許與拒絕一律由 gm.Allowed 決定，這裡不抄。
+type label struct{ name, desc string }
+
+var actionLabels = map[gm.Action]label{
+	gm.ActionViewGames:    {"看遊戲狀態", "看各款遊戲的維護狀態與 RTP 版本"},
+	gm.ActionViewPlayer:   {"玩家查詢", "某款遊戲的帳本與局紀錄"},
+	gm.ActionViewRequests: {"看申請", "看待核准與已決定的申請"},
+	gm.ActionViewAudit:    {"看稽核紀錄", "所有帳號的所有動作，含被拒的嘗試"},
+	gm.ActionAdjust:       {"積分調整", "門檻以內直接生效，超過門檻成為申請"},
+	gm.ActionMaintenance:  {"維護開關", "單款遊戲停收新局、排空進行中的局"},
+	gm.ActionRTPSwitch:    {"RTP 版本切換", "提出切換的申請，要另一個人核准"},
+	gm.ActionApprove:      {"核准申請", "核准別人的申請，不能核准自己的"},
+	gm.ActionReject:       {"駁回申請", "駁回別人的申請"},
+}
+
+var roleLabels = map[gm.Role]string{
+	gm.RoleViewer:   "檢視",
+	gm.RoleSupport:  "客服",
+	gm.RoleOperator: "營運",
+	gm.RoleApprover: "核准",
+}
+
+var outcomeLabels = map[gm.Outcome]string{
+	gm.OutcomeDone:     "生效",
+	gm.OutcomePending:  "成為申請",
+	gm.OutcomeRefused:  "被拒",
+	gm.OutcomeApplying: "記帳中",
+}
+
+// eventLabels 是決定申請的紀錄要顯示的結果：駁回「生效」讀起來像調整生效了，所以照申請的事件寫。
+var eventLabels = map[gm.Event]string{
+	gm.EventApproving: "核准，記帳中",
+	gm.EventApproved:  "核准，已記帳",
+	gm.EventRejected:  "已駁回",
+	gm.EventFailed:    "核准了但記帳被拒",
+	gm.EventExpired:   "申請已過期",
+}
+
+var codeLabels = map[gm.Code]string{
+	"forbidden":     "沒有權限",
+	"insufficient":  "玩家積分不夠扣",
+	"self_approval": "不能核准自己的申請",
+}
+
+type cellView struct {
+	Key     string // 角色/動作，測試用來對格子
+	Allowed bool
+}
+
+type actionRow struct {
+	Name, Desc, Code string
+	Write            bool
+	Cells            []cellView
+}
+
+type recordRow struct {
+	Seq, At, Actor, Roles, Action, Target, Amount, Note, Outcome, OutcomeClass, Hash string
+}
+
+type pageData struct {
+	Base       string
+	Roles      []string
+	Actions    []actionRow
+	Records    []recordRow
+	ChainOK    bool
+	ChainError string
+}
+
+var tmpl = template.Must(template.New("page").Parse(pageHTML))
+
+// renderPage 把示範資料畫成頁面。權限表逐格問 gm.Allowed；鏈由 gm.VerifyChain 驗，驗不過時頁面照實寫失敗。
+func renderPage(v *demoView) (*page, error) {
+	d := pageData{Base: base}
+	for _, r := range gm.Roles() {
+		d.Roles = append(d.Roles, roleLabels[r])
+	}
+	for _, a := range gm.Actions() {
+		row := actionRow{Name: actionLabels[a].name, Desc: actionLabels[a].desc, Code: string(a), Write: gm.IsWrite(a)}
+		for _, r := range gm.Roles() {
+			row.Cells = append(row.Cells, cellView{Key: string(r) + "/" + string(a), Allowed: gm.Allowed([]gm.Role{r}, a)})
+		}
+		d.Actions = append(d.Actions, row)
+	}
+	if err := gm.VerifyChain(v.records); err != nil {
+		d.ChainError = err.Error()
+	} else {
+		d.ChainOK = true
+	}
+	seqs := map[gm.CommandID][]uint64{} // 同一道指令的紀錄：要記帳的有意圖與結果兩筆
+	for _, r := range v.records {
+		seqs[r.Command] = append(seqs[r.Command], r.Seq)
+	}
+	for _, r := range v.records {
+		row := recordRowOf(r, v.names)
+		row.Outcome += pairNote(r, seqs[r.Command])
+		d.Records = append(d.Records, row)
+	}
+	var b bytes.Buffer
+	if err := tmpl.Execute(&b, d); err != nil {
+		return nil, fmt.Errorf("產生頁面: %w", err)
+	}
+	return &page{html: b.Bytes()}, nil
+}
+
+func recordRowOf(r gm.Record, names map[gm.OperatorID]string) recordRow {
+	roles := make([]string, 0, len(r.Roles))
+	for _, role := range r.Roles {
+		roles = append(roles, roleLabels[role])
+	}
+	row := recordRow{
+		Seq:          strconv.FormatUint(r.Seq, 10),
+		At:           r.At.In(taipei).Format("01/02 15:04"),
+		Actor:        names[r.Actor],
+		Roles:        strings.Join(roles, "、"),
+		Action:       actionLabels[r.Action].name,
+		Note:         r.Input.Reason,
+		Outcome:      outcomeLabels[r.Outcome],
+		OutcomeClass: string(r.Outcome),
+		Hash:         r.Hash[:12],
+	}
+	if row.Actor == "" {
+		row.Actor = string(r.Actor)
+	}
+	switch {
+	case r.Input.Player != "":
+		row.Target = string(r.Input.Player)
+	case r.Input.Request != "":
+		row.Target = "申請 " + string(r.Input.Request)
+	}
+	if r.Input.Amount != 0 {
+		row.Amount = signed(r.Input.Amount)
+	}
+	if s, ok := eventLabels[r.Event]; ok {
+		row.Outcome = s
+	}
+	if r.Outcome == gm.OutcomeRefused {
+		row.Outcome += "：" + codeLabel(r.Code)
+	}
+	return row
+}
+
+// pairNote 把同一道指令的意圖與結果互相標出來：只看一筆時，「記帳中」與結果的金額、原因相同，讀起來像記了兩次。
+func pairNote(r gm.Record, seqs []uint64) string {
+	if r.Outcome == gm.OutcomeApplying {
+		if len(seqs) < 2 {
+			return "，還沒有結果"
+		}
+		return fmt.Sprintf("，結果在第 %d 筆", seqs[1])
+	}
+	if len(seqs) == 2 && seqs[0] != r.Seq {
+		return fmt.Sprintf("（接續第 %d 筆）", seqs[0])
+	}
+	return ""
+}
+
+func codeLabel(c gm.Code) string {
+	if s, ok := codeLabels[c]; ok {
+		return s
+	}
+	return string(c)
+}
+
+// signed 把積分寫成帶正負號、每三位一個逗號的字。
+func signed(n int64) string {
+	sign := "+"
+	if n < 0 {
+		sign, n = "−", -n
+	}
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return sign + s
+}
