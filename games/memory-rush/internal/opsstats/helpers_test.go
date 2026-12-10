@@ -10,6 +10,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 var (
@@ -124,19 +125,19 @@ func filter(f *pb.DimensionFilter) func(*pb.QueryStatsRequest) {
 
 func query(t *testing.T, s Reader, mod func(*pb.QueryStatsRequest)) *pb.QueryStatsResponse {
 	t.Helper()
-	res, err := NewService(s, "b1", noon).Query(t.Context(), request(mod))
+	res, err := NewService(s, "b1", noon).Query(t.Context(), request(mod), opsmetrics.Exclusion{})
 	if err != nil {
 		t.Fatalf("查詢失敗：%v", err)
 	}
 	return res
 }
 
-func queryErr(t *testing.T, s Reader, mod func(*pb.QueryStatsRequest)) *Error {
+func queryErr(t *testing.T, s Reader, mod func(*pb.QueryStatsRequest)) *opsmetrics.Error {
 	t.Helper()
-	_, err := NewService(s, "b1", noon).Query(t.Context(), request(mod))
-	var e *Error
+	_, err := NewService(s, "b1", noon).Query(t.Context(), request(mod), opsmetrics.Exclusion{})
+	var e *opsmetrics.Error
 	if !errors.As(err, &e) {
-		t.Fatalf("應回 *Error，得 %v", err)
+		t.Fatalf("應回 *opsmetrics.Error，得 %v", err)
 	}
 	return e
 }

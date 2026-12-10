@@ -147,8 +147,9 @@ func TestTrustedProxies(t *testing.T) {
 	}
 }
 
-// 統計監聽埠與營運金鑰（platform/opsmetrics/SPEC.md §2；驗收 m-arcadeops-stats T2）：兩個一起給才開，
-// 只綁本機或私有網段、不和公開埠與管理埠共用，金鑰至少 32 位元組，上一把不能單獨給。
+// 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006；驗收 m-arcadeops-stats T2、m-ops-svclink）：沒有 MR_STATS_PORT 就不開；
+// 有的話營運金鑰、edge 網段（/24 或更窄的 IPv4）、專案、位子都要給，埠不和公開埠、管理埠相同，
+// 金鑰至少 32 位元組，上一把不能單獨給；憑據固定讀 /run/secrets/svc。
 func TestStatsListener(t *testing.T) {
 	key := strings.Repeat("k", 33) // 33 位元組；明顯是假的值，秘密掃描不會當成金鑰
 	prev := strings.Repeat("p", 32)
@@ -159,36 +160,47 @@ func TestStatsListener(t *testing.T) {
 		}
 		return m
 	}
+	// full 是預備站給的一整組；kv 蓋掉其中幾個（值給空字串等於沒給）。
+	full := func(kv ...string) map[string]string {
+		m := base("MR_STATS_PORT", "9100", "MR_OPS_KEY", key, "MR_EDGE_NET", "172.30.0.0/24", "MR_PROJECT", "arcade-next", "MR_SLOT", "a")
+		for i := 0; i+1 < len(kv); i += 2 {
+			if kv[i+1] == "" {
+				delete(m, kv[i])
+				continue
+			}
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
 	tests := []struct {
 		name  string
 		env   map[string]string
-		addr  string
+		port  uint16
 		nkeys int
 		err   error
 	}{
-		{"都沒給就不開", base(), "", 0, nil},
-		{"本機加金鑰", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY", key), "127.0.0.1:9091", 1, nil},
-		{"私有網段加兩把金鑰", base("MR_STATS_ADDR", "10.0.0.5:9091", "MR_OPS_KEY", key, "MR_OPS_KEY_PREVIOUS", prev), "10.0.0.5:9091", 2, nil},
-		{"localhost", base("MR_STATS_ADDR", "localhost:9091", "MR_OPS_KEY", key), "localhost:9091", 1, nil},
-		{"IPv4 對映的本機", base("MR_STATS_ADDR", "[::ffff:127.0.0.1]:9091", "MR_OPS_KEY", key), "[::ffff:127.0.0.1]:9091", 1, nil},
-		// 主機只收 IP 字面值：名稱與「0」這類縮寫綁到哪裡由解析器與作業系統決定（系統解析器會把 0:port 綁到所有介面）。
-		{"主機名", base("MR_STATS_ADDR", "memoryrush:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"公網網域", base("MR_STATS_ADDR", "example.com:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"縮寫 0", base("MR_STATS_ADDR", "0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"縮寫 0.0", base("MR_STATS_ADDR", "0.0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"縮寫 0x0", base("MR_STATS_ADDR", "0x0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"縮寫 00", base("MR_STATS_ADDR", "00:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"IPv4 對映的公網位址", base("MR_STATS_ADDR", "[::ffff:8.8.8.8]:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"有埠沒金鑰", base("MR_STATS_ADDR", "127.0.0.1:9091"), "", 0, ErrMissing},
-		{"有金鑰沒埠", base("MR_OPS_KEY", key), "", 0, ErrMissing},
-		{"只給上一把", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY_PREVIOUS", prev), "", 0, ErrMissing},
-		{"金鑰太短", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY", "short"), "", 0, ErrInvalid},
-		{"上一把太短", base("MR_STATS_ADDR", "127.0.0.1:9091", "MR_OPS_KEY", key, "MR_OPS_KEY_PREVIOUS", "short"), "", 0, ErrInvalid},
-		{"綁全部介面", base("MR_STATS_ADDR", ":9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"綁 0.0.0.0", base("MR_STATS_ADDR", "0.0.0.0:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"綁公網位址", base("MR_STATS_ADDR", "8.8.8.8:9091", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"和公開埠相同", base("MR_STATS_ADDR", "127.0.0.1:8080", "MR_OPS_KEY", key), "", 0, ErrInvalid},
-		{"和管理埠相同", base("MR_STATS_ADDR", "127.0.0.1:9090", "MR_OPS_KEY", key), "", 0, ErrInvalid},
+		{"都沒給就不開", base(), 0, 0, nil},
+		{"預備站的一整組", full(), 9100, 1, nil},
+		{"兩把金鑰", full("MR_OPS_KEY_PREVIOUS", prev), 9100, 2, nil},
+		{"位子 b、更窄的網段", full("MR_SLOT", "b", "MR_EDGE_NET", "10.1.2.0/28"), 9100, 1, nil},
+		{"有金鑰沒埠", base("MR_OPS_KEY", key), 0, 0, ErrMissing},
+		{"有埠沒金鑰", full("MR_OPS_KEY", ""), 0, 0, ErrMissing},
+		{"只給上一把", full("MR_OPS_KEY", "", "MR_OPS_KEY_PREVIOUS", prev), 0, 0, ErrMissing},
+		{"金鑰太短", full("MR_OPS_KEY", "short"), 0, 0, ErrInvalid},
+		{"上一把太短", full("MR_OPS_KEY_PREVIOUS", "short"), 0, 0, ErrInvalid},
+		{"埠不是數字", full("MR_STATS_PORT", "stats"), 0, 0, ErrInvalid},
+		{"埠是 0", full("MR_STATS_PORT", "0"), 0, 0, ErrInvalid},
+		{"埠超過 65535", full("MR_STATS_PORT", "65536"), 0, 0, ErrInvalid},
+		{"和公開埠相同", full("MR_STATS_PORT", "8080"), 0, 0, ErrInvalid},
+		{"和管理埠相同", full("MR_STATS_PORT", "9090"), 0, 0, ErrInvalid},
+		{"沒有 edge 網段", full("MR_EDGE_NET", ""), 0, 0, ErrInvalid},
+		{"edge 網段太寬", full("MR_EDGE_NET", "172.30.0.0/16"), 0, 0, ErrInvalid},
+		{"edge 網段是 IPv6", full("MR_EDGE_NET", "fd00::/120"), 0, 0, ErrInvalid},
+		{"edge 網段沒對齊", full("MR_EDGE_NET", "172.30.0.5/24"), 0, 0, ErrInvalid},
+		{"edge 是單一位址", full("MR_EDGE_NET", "172.30.0.5"), 0, 0, ErrInvalid},
+		{"沒有專案", full("MR_PROJECT", ""), 0, 0, ErrMissing},
+		{"沒有位子", full("MR_SLOT", ""), 0, 0, ErrInvalid},
+		{"位子不認得", full("MR_SLOT", "c"), 0, 0, ErrInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -199,13 +211,45 @@ func TestStatsListener(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if c.StatsAddr != tt.addr || len(c.OpsKeys) != tt.nkeys {
-				t.Errorf("StatsAddr = %q、金鑰 %d 把，要 %q、%d 把", c.StatsAddr, len(c.OpsKeys), tt.addr, tt.nkeys)
+			if c.StatsPort != tt.port || len(c.OpsKeys) != tt.nkeys {
+				t.Errorf("StatsPort = %d、金鑰 %d 把，要 %d、%d 把", c.StatsPort, len(c.OpsKeys), tt.port, tt.nkeys)
+			}
+			if tt.port != 0 && (c.SvcBundle != SvcBundleFile || c.Project != tt.env["MR_PROJECT"] || c.Slot != tt.env["MR_SLOT"] || c.EdgeNet.String() != tt.env["MR_EDGE_NET"]) {
+				t.Errorf("憑據 %q、專案 %q、位子 %q、edge %s 沒照設定", c.SvcBundle, c.Project, c.Slot, c.EdgeNet)
 			}
 			for _, kv := range c.Masked() {
 				if s, ok := kv.(string); ok && (s == key || s == prev) {
 					t.Error("Masked 不得印出營運金鑰")
 				}
+			}
+		})
+	}
+}
+
+// 部署版本（驗收 m-ops-svclink S5）：MR_BUILD_VERSION 是映像標籤（預備站是 sha- 加 7 位十六進位），統計的 build_version 維度、
+// Describe、Welcome.server_build 與重播檔都用它；格式 [A-Za-z0-9._-]{1,64}，不合就不啟動；沒給時是空的（進入點退回 git 版本）。
+func TestBuildVersion(t *testing.T) {
+	tests := []struct {
+		name, value, want string
+		err               error
+	}{
+		{"沒給", "", "", nil},
+		{"預備站的映像標籤", "sha-1a2b3c4", "sha-1a2b3c4", nil},
+		{"正式版的標籤", "v1.0.1", "v1.0.1", nil},
+		{"64 字元", strings.Repeat("a", 64), strings.Repeat("a", 64), nil},
+		{"65 字元", strings.Repeat("a", 65), "", ErrInvalid},
+		{"有空白", "sha 1a2b3c4", "", ErrInvalid},
+		{"有斜線", "release/1", "", ErrInvalid},
+		{"非 ASCII", "版本1", "", ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(lookup(map[string]string{"MR_TEST_MODE": "1", "MR_BUILD_VERSION": tt.value}))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err == nil && c.BuildVersion != tt.want {
+				t.Errorf("BuildVersion = %q，要 %q", c.BuildVersion, tt.want)
 			}
 		})
 	}
