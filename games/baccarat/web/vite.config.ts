@@ -29,5 +29,7 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    // 樣式檔在測試裡預設讀成空字串；回大廳的測試要讀 style.css 的原文（觸控目標的尺寸）。
+    css: { include: [/src\/ui\/style\.css/] },
   },
 });

@@ -1,15 +1,37 @@
-/* 牌桌樣式（設計稿 B「左右對決」）。手機邏輯尺寸 844×390，常縮到 0.8 倍：
-   最小字 16px、觸控目標 56px，縮放後仍有 12px 與 44px。 */
+/* 牌桌樣式（設計稿 B「左右對決」，美術方向「深夜絨布」：games/baccarat/docs/art-direction.md）。
+   手機邏輯尺寸 844×390，常縮到 0.8 倍：最小字 16px、觸控目標 56px，縮放後仍有 12px 與 44px。
+   色值與時長以 art/styles/baccarat/tokens.json 為準，這裡只是照抄成變數。 */
 :root {
-  --bg: #0b0e14;
-  --ink: #ffffff;
+  --bg: #0a0f14;
+  --panel: #111821;
+  --line: #2a3746;
+  --ink: #f1f5f9;
   --dark: #10151b;
-  --gold: #ffe08a;
-  --warn: #ffd166;
+  --gold: #f2cd6b;
+  --hurry: #fb923c;
+  --focus: #3b9eff;
+  --brass: #c9a35a;
+  --brass-dim: rgb(201 163 90 / 45%);
   --player: #1d56b8;
   --banker: #b3202f;
   --tie: #1b7a4c;
-  --sans: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif;
+  --card: #faf7f0;
+  --card-ink: #14181d;
+  --card-red: #c3142b;
+  --primary: #fff;
+  --primary-ink: #10151b;
+  --primary-hover: #e6ebf1;
+  --primary-press: #d3dbe4;
+  --fast: 120ms;
+  --mid: 200ms;
+  --slow: 320ms;
+  --deal: 420ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* 只用系統字型，不從外部網站載字（上正式前的內容安全政策不放行外部字型）。 */
+  --sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang TC', 'Noto Sans TC', 'Segoe UI', Roboto, sans-serif;
+  /* 平台這一層的字（回大廳的膠囊與對話框），三款一樣。 */
+  --platform: Inter, 'Noto Sans TC', 'PingFang TC', system-ui, sans-serif;
 }
 * {
   box-sizing: border-box;
@@ -30,6 +52,7 @@ body {
 }
 .stage {
   --cw: 72px;
+  --chip: 56px;
   position: absolute;
   left: 0;
   top: 0;
@@ -38,8 +61,8 @@ body {
   transform-origin: 0 0;
   overflow: hidden;
   display: grid;
-  grid-template-rows: 44px 1fr 34px 70px;
-  background: var(--bg);
+  grid-template-rows: var(--top-h, 44px) 1fr 34px 70px;
+  background: radial-gradient(ellipse 80% 70% at 50% 45%, #121b26 0%, var(--bg) 75%);
   color: var(--ink);
   font: 16px/1.25 var(--sans);
   font-variant-numeric: tabular-nums;
@@ -56,9 +79,9 @@ body {
 .stage button:disabled {
   cursor: default;
 }
-/* 焦點框：黃框外再包一圈深色，白底與彩底上都看得到。 */
+/* 焦點框：平台藍（和回大廳的膠囊同一個），外面再包一圈深色，白底與彩底上都看得到；和贏的金框、選中籌碼的白圈分得開。 */
 .stage :focus-visible {
-  outline: 3px solid var(--warn);
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
   box-shadow: 0 0 0 3px var(--dark);
 }
@@ -70,12 +93,15 @@ body {
   display: none !important;
 }
 
-/* 上列 */
+/* 上列：霧面深色底條。 */
 .top {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 0 14px;
+  /* 左上角讓給回大廳的膠囊：--lobby-w 由程式依膠囊的實際位置換算成舞台座標。 */
+  padding: 0 14px 0 max(14px, var(--lobby-w, 0px));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
 }
 .notice {
   display: grid;
@@ -97,16 +123,17 @@ body {
   place-items: center;
   font: 700 16px/1 var(--sans);
   flex: none;
+  background-image: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 22%), transparent 60%);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%);
 }
 .dP {
-  background: var(--player);
+  background-color: var(--player);
 }
 .dB {
-  background: var(--banker);
+  background-color: var(--banker);
 }
 .dT {
-  background: var(--tie);
+  background-color: var(--tie);
 }
 .net {
   display: inline-flex;
@@ -129,39 +156,70 @@ body {
   background: #f87171;
 }
 
-/* 左右兩半 */
+/* 左右兩半：絨布、黃銅鑲邊、上方一圈暖色聚光。 */
 .duel {
   display: grid;
   grid-template-columns: 1fr 188px 1fr;
+  /* 押注區之間至少 8 px（平台的間距門檻）。 */
+  gap: 8px;
+  padding: 6px 8px;
   min-height: 0;
 }
 .half {
   position: relative;
   overflow: hidden;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 2px var(--brass-dim),
+    inset 0 0 0 3px rgb(0 0 0 / 40%);
 }
 .hfP {
-  background: linear-gradient(160deg, #1c58bd, #0c2f70);
+  background: #1b3a7a url('../assets/felt-player.webp') center / cover;
 }
 .hfB {
-  background: linear-gradient(200deg, #b32438, #640f1f);
+  background: #7a1626 url('../assets/felt-banker.webp') center / cover;
 }
-/* 壓暗只換底色，不動文字，對比才夠。 */
-.hfP[data-mood='dim'] {
-  background: #16202f;
+/* 聚光與壓暗是同一層，畫在文字底下：壓暗只換底色，不動文字，對比才夠。 */
+.half::before,
+.aT::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 70% 60% at 50% 0%, rgb(255 214 150 / 16%), transparent 72%);
+  pointer-events: none;
+  transition: background-color var(--mid);
 }
-.hfB[data-mood='dim'] {
-  background: #2a1a1e;
+.half[data-mood='dim']::before,
+.aT[data-mood='dim']::before {
+  background: rgb(6 9 13 / 62%);
 }
 .half[data-mood='dim'] .card {
   opacity: 0.6;
 }
+/* 贏的那一區：金框加內光，亮兩下後停在亮的狀態。 */
 .half[data-mood='win']::after,
 .aT[data-mood='win']::after {
   content: '';
   position: absolute;
   inset: 0;
-  box-shadow: inset 0 0 0 5px var(--gold);
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 4px var(--gold),
+    inset 0 0 30px rgb(242 205 107 / 45%);
   pointer-events: none;
+  animation: shine 0.9s var(--ease) 2;
+}
+@keyframes shine {
+  0% {
+    opacity: 0.25;
+  }
+  45% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.6;
+  }
 }
 .area {
   position: relative;
@@ -188,7 +246,8 @@ body {
   inset: 0;
   pointer-events: none;
   display: grid;
-  grid-template-rows: 52px 1fr 40px;
+  /* 籤那一列跟著籤長高：三張籤會折成兩列，空牌位跟著縮小（有牌的時候最多一張籤）。 */
+  grid-template-rows: 52px minmax(0, 1fr) auto;
   padding: 8px 16px 10px;
 }
 .hd {
@@ -234,6 +293,7 @@ body {
   gap: 8px;
   align-items: center;
   justify-content: center;
+  min-height: 0;
 }
 .card {
   position: relative;
@@ -241,13 +301,15 @@ body {
   width: var(--cw);
   height: calc(var(--cw) * 1.4);
   border-radius: calc(var(--cw) * 0.1);
-  background: #fff;
-  color: #14181d;
-  box-shadow: 0 2px 5px rgb(0 0 0 / 40%);
-  font-family: Inter, var(--sans);
+  background: linear-gradient(160deg, #fffdf8, var(--card) 60%, #efe9dc);
+  color: var(--card-ink);
+  box-shadow:
+    0 3px 8px rgb(0 0 0 / 45%),
+    inset 0 0 0 1px rgb(0 0 0 / 8%);
+  font-family: var(--sans);
 }
 .card.r {
-  color: #c3142b;
+  color: var(--card-red);
 }
 .card b {
   position: absolute;
@@ -265,32 +327,85 @@ body {
   font-size: calc(var(--cw) * 0.62);
   line-height: 1;
 }
-.card.new {
-  animation: flip 0.32s cubic-bezier(0.2, 0, 0, 1);
+/* 翻牌：從牌背翻到牌面。前半段蓋著牌背（翻到 90 度時換面），牌背的圖上下左右對稱，翻過來也一樣。 */
+.card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: url('../assets/card-back.webp') center / 100% 100%;
+  opacity: 0;
+  pointer-events: none;
 }
-@keyframes flip {
-  from {
-    transform: translateY(-14px) rotateY(80deg);
+.card.new {
+  animation: deal var(--deal);
+}
+.card.new::after {
+  animation: back var(--deal) linear;
+}
+@keyframes deal {
+  0% {
+    transform: perspective(600px) translateY(-16px) rotateY(180deg);
+    animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+  50% {
+    transform: perspective(600px) translateY(-6px) rotateY(90deg);
+    animation-timing-function: cubic-bezier(0, 0, 0.2, 1);
+  }
+  100% {
+    transform: perspective(600px) rotateY(0);
+  }
+}
+.pt.late {
+  animation: late var(--deal) linear;
+}
+@keyframes late {
+  0%,
+  49.9% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes back {
+  0%,
+  49.9% {
+    opacity: 1;
+  }
+  50%,
+  100% {
     opacity: 0;
   }
 }
 .slot {
   flex: none;
-  width: var(--cw);
-  height: calc(var(--cw) * 1.4);
+  height: min(calc(var(--cw) * 1.4), 100%);
+  aspect-ratio: 5 / 7;
   border-radius: calc(var(--cw) * 0.1);
-  background: rgb(255 255 255 / 10%);
+  background: rgb(0 0 0 / 18%);
+  box-shadow: inset 0 0 0 2px rgb(201 163 90 / 35%);
+}
+/* 發牌中還沒翻開的位置：蓋著的牌。 */
+.stage[data-phase='dealing'] .slot {
+  background: url('../assets/card-back.webp') center / 100% 100%;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 45%);
 }
 
-/* 自己押的籤：虛線只給還沒確認的。 */
+/* 自己押的籤：虛線只給還沒確認的。出現或換內容時彈一下。 */
 .my {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  align-content: flex-end;
   justify-content: center;
 }
-.my:empty {
+.half .my {
+  min-height: 40px;
+}
+.aT .my:empty {
   display: none;
 }
 .my span {
@@ -304,10 +419,16 @@ body {
   font-weight: 700;
   line-height: 1.1;
   white-space: nowrap;
+  animation: pop var(--mid) var(--ease);
+}
+@keyframes pop {
+  from {
+    transform: scale(0.82);
+  }
 }
 .my .placed {
-  background: #fff;
-  color: #14181d;
+  background: var(--card);
+  color: var(--card-ink);
 }
 .my .draft {
   background: rgb(0 0 0 / 45%);
@@ -316,19 +437,27 @@ body {
 .my .sending {
   background: rgb(0 0 0 / 45%);
 }
+/* 拿回：贏的那一區用金色；和局時押閒或莊退回本金，不是贏，用白框。 */
 .my .won {
+  background: rgb(0 0 0 / 45%);
+  border-color: var(--ink);
+}
+[data-mood='win'] .my .won {
   background: var(--gold);
+  border-color: transparent;
   color: #231a02;
+  box-shadow: 0 0 14px rgb(242 205 107 / 55%);
 }
 .my .lost {
   background: rgb(0 0 0 / 45%);
   border-color: rgb(255 255 255 / 35%);
 }
 
-/* 中欄 */
+/* 中欄：黃銅倒數環。 */
 .core {
   display: grid;
   grid-template-rows: 1fr 100px;
+  gap: 6px;
   min-height: 0;
 }
 .clock {
@@ -349,6 +478,7 @@ body {
   width: 100%;
   height: 100%;
   transform: rotate(-90deg);
+  overflow: visible;
 }
 .counting .ringwrap {
   width: 98px;
@@ -360,10 +490,10 @@ body {
 .ringwrap circle {
   fill: none;
   stroke-width: 7;
-  stroke: rgb(255 255 255 / 20%);
+  stroke: rgb(241 245 249 / 16%);
 }
 .ringwrap circle + circle {
-  stroke: #fff;
+  stroke: var(--ink);
   stroke-dasharray: 100;
   stroke-dashoffset: calc(100 - var(--p, 1) * 100);
   stroke-linecap: round;
@@ -378,11 +508,12 @@ body {
   font-size: 48px;
 }
 .last .count {
-  color: var(--warn);
+  color: var(--hurry);
   animation: beat 1s infinite;
 }
 .last .ringwrap circle + circle {
-  stroke: var(--warn);
+  stroke: var(--hurry);
+  filter: drop-shadow(0 0 4px rgb(251 146 60 / 70%));
 }
 @keyframes beat {
   0% {
@@ -406,18 +537,38 @@ body {
   font-weight: 800;
   white-space: nowrap;
 }
+/* 派彩：金色字放大後落定。 */
 .amt.up {
   color: var(--gold);
+  animation: payout 600ms var(--ease);
+}
+@keyframes payout {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  55% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
 }
 .aT {
-  background: #14613f;
+  min-width: 0;
+  border-radius: 12px;
+  background: #0f5a3a url('../assets/felt-tie.webp') center / cover;
+  box-shadow:
+    inset 0 0 0 2px var(--brass-dim),
+    inset 0 0 0 3px rgb(0 0 0 / 40%);
   display: grid;
   align-content: center;
   justify-items: center;
   gap: 3px;
 }
-.aT[data-mood='dim'] {
-  background: #18251f;
+.aT > * {
+  position: relative;
+}
+.aT[aria-disabled='false']:active {
+  filter: brightness(1.18);
 }
 .aT .an {
   display: flex;
@@ -433,12 +584,21 @@ body {
 }
 .aT .my {
   gap: 4px;
+  padding: 0 8px;
+}
+.aT[data-tags='3'] .tt {
+  display: none;
 }
 .aT .my span {
   min-height: 30px;
   border-radius: 15px;
   padding: 0 6px;
   font-size: 16px;
+  /* 和區只有 188 px 寬：大額的籤折行，不把和區撐寬、壓到閒莊。 */
+  white-space: normal;
+  /* 中文字之間不折，只在空白與括號前折：「拿回 18,000」／「（含本金）」。 */
+  word-break: keep-all;
+  text-align: center;
 }
 
 /* 提示的專用位置：不蓋聲明、路單與牌。 */
@@ -447,8 +607,8 @@ body {
   place-items: center;
 }
 .toast {
-  background: #fff;
-  color: #14181d;
+  background: var(--card);
+  color: var(--card-ink);
   border-radius: 8px;
   padding: 3px 16px;
   font-size: 17px;
@@ -459,13 +619,15 @@ body {
   display: none;
 }
 
-/* 下列 */
+/* 下列：霧面深色底條。 */
 .bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 0 14px 8px;
+  background: linear-gradient(var(--bg), var(--panel) 30%);
+  border-top: 1px solid var(--line);
 }
 .bal {
   /* 固定寬度：位數變了，籌碼才不會跟著左右移動。 */
@@ -482,19 +644,39 @@ body {
   font-size: 24px;
   font-weight: 800;
 }
+/* 積分增加時閃一下金色。 */
+.bal.gain b {
+  animation: gain 800ms var(--ease);
+}
+@keyframes gain {
+  0%,
+  40% {
+    color: var(--gold);
+    text-shadow: 0 0 12px rgb(242 205 107 / 70%);
+  }
+}
 .chips {
   display: flex;
-  gap: 8px;
+  gap: 12px;
+}
+/* 籌碼的焦點框畫在選中白圈（3–6px）的外面，兩個同時出現也分得開。 */
+.stage .chip:focus-visible {
+  outline-offset: 7px;
+}
+/* 籌碼：圖是俯視的實體籌碼，數字由程式排在中間的空白處。 */
+.chip,
+.fly {
+  width: var(--chip);
+  height: var(--chip);
+  border-radius: 50%;
+  background: var(--c) var(--img) center / 100% 100% no-repeat;
 }
 .chip {
-  width: 56px;
-  height: 56px;
   flex: none;
   padding: 0;
-  border-radius: 50%;
-  border: 5px dashed rgb(255 255 255 / 85%);
-  background: var(--c);
+  border: 0;
   color: var(--t, #fff);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 75%);
   font-size: 16px;
   font-weight: 800;
   line-height: 1;
@@ -502,38 +684,57 @@ body {
 .chip[aria-pressed='true'] {
   box-shadow:
     0 0 0 3px var(--dark),
-    0 0 0 6px #fff;
+    0 0 0 6px var(--ink);
 }
 .chip:disabled {
   opacity: 0.4;
 }
 .c20 {
   --c: #5d6a78;
+  --img: url('../assets/chip-20.webp');
 }
 .c100 {
   --c: #b3202f;
+  --img: url('../assets/chip-100.webp');
 }
 .c500 {
   --c: #5b34a8;
+  --img: url('../assets/chip-500.webp');
 }
 .c1000 {
   --c: #e0b03c;
+  --img: url('../assets/chip-1000.webp');
   --t: #1d1505;
+}
+/* 四位數最寬：字距收一點，才不會壓到兩側的白嵌片。 */
+.c1000.chip {
+  letter-spacing: -0.06em;
+  text-shadow: 0 1px 1px rgb(255 255 255 / 45%);
+}
+/* 押注時從籌碼列飛到押注區的那一枚（只是動畫，不是狀態）。 */
+.fly {
+  position: absolute;
+  z-index: 5;
+  margin: calc(var(--chip) / -2) 0 0 calc(var(--chip) / -2);
+  pointer-events: none;
+  filter: drop-shadow(0 4px 6px rgb(0 0 0 / 50%));
 }
 .acts {
   display: flex;
-  gap: 8px;
+  /* 平板上整塊縮到 0.8 倍，10 px 才剩 8 px（平台的間距門檻）。 */
+  gap: 10px;
 }
 .acts button {
   height: 56px;
   padding: 0 14px;
   border-radius: 12px;
-  border: 1px solid rgb(255 255 255 / 45%);
-  background: rgb(0 0 0 / 28%);
+  border: 1px solid rgb(255 255 255 / 50%);
+  background: rgb(17 24 33 / 90%);
   color: #fff;
   font-size: 17px;
   font-weight: 700;
   white-space: nowrap;
+  transition: background-color var(--fast);
 }
 .acts button:disabled {
   opacity: 0.45;
@@ -541,14 +742,38 @@ body {
 .acts .ok {
   min-width: 190px;
   border: 0;
-  background: #fff;
-  color: var(--dark);
+  background: var(--primary);
+  color: var(--primary-ink);
   font-size: 19px;
   font-weight: 800;
 }
+/* 最後 3 秒還有沒確認的注：主按鈕外亮一圈橘色，拇指旁邊也看得到快截止了。 */
+.last .acts .ok:enabled {
+  box-shadow:
+    0 0 0 3px var(--dark),
+    0 0 0 6px var(--hurry);
+  animation: hurry 1s var(--ease) infinite;
+}
+@keyframes hurry {
+  50% {
+    box-shadow:
+      0 0 0 3px var(--dark),
+      0 0 0 6px rgb(251 146 60 / 30%);
+  }
+}
+@media (hover: hover) {
+  .acts .ok:enabled:hover {
+    background: var(--primary-hover);
+  }
+}
+.acts .ok:enabled:active {
+  background: var(--primary-press);
+}
 .acts .ok:disabled {
   opacity: 1;
-  background: rgb(255 255 255 / 13%);
+  background: rgb(255 255 255 / 8%);
+  border: 1px solid rgb(255 255 255 / 14%);
+  box-shadow: none;
   color: #fff;
   font-size: 17px;
   font-weight: 600;
@@ -566,7 +791,7 @@ body {
 .over > div {
   max-width: 460px;
   padding: 20px 28px;
-  border: 1px solid #64748b;
+  border: 1px solid var(--brass);
   border-radius: 14px;
   background: #1a2430;
   text-align: center;
@@ -589,21 +814,123 @@ body {
   padding: 0 28px;
   border: 0;
   border-radius: 12px;
-  background: #fff;
-  color: var(--dark);
+  background: var(--primary);
+  color: var(--primary-ink);
   font-size: 19px;
   font-weight: 800;
+}
+
+/* 回大廳（三款共用的規格）：平台的外觀與數字，不跟牌桌的美術走。放在不縮放的那一層，觸控目標是真的 44px。 */
+.hud {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.lobby-link {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  top: max(8px, env(safe-area-inset-top));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 1px solid #64748b;
+  border-radius: 999px;
+  background: rgb(17 24 33 / 88%);
+  color: #f1f5f9;
+  font: 700 14px/1 var(--platform);
+  text-decoration: none;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color var(--fast),
+    background-color var(--fast),
+    transform var(--fast);
+}
+.lobby-link svg {
+  flex: none;
+}
+@media (hover: hover) {
+  .lobby-link:hover {
+    border-color: #8695a7;
+  }
+}
+.lobby-link:active {
+  background: #1a2430;
+  transform: translateY(1px);
+}
+.lobby-link:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0a0f14,
+    0 0 0 4px #3b9eff;
+}
+/* 先問一次：右邊「回大廳」是主要動作，左邊「留在這局」比它弱；點背景等於留下。 */
+.leave {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(5 8 11 / 78%);
+  pointer-events: auto;
+}
+.leave > div {
+  width: min(440px, 100%);
+  padding: 20px 22px;
+  border: 1px solid #64748b;
+  border-radius: 16px;
+  background: #111821;
+  color: #f1f5f9;
+  font: 500 17px/1.5 var(--platform);
+}
+.leave p {
+  margin: 0 0 18px;
+}
+.leave-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.leave button {
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 12px;
+  font: 700 16px/1 var(--platform);
+  cursor: pointer;
+}
+.leave .stay {
+  border: 1px solid #64748b;
+  background: transparent;
+  color: #f1f5f9;
+}
+.leave .go {
+  border: 0;
+  background: #3b9eff;
+  color: #0a0f14;
+}
+.leave button:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0a0f14,
+    0 0 0 4px #3b9eff;
 }
 
 /* ───── 桌機 1280×720 ───── */
 .desk > .stage {
   --cw: 132px;
+  --chip: 68px;
   width: 1280px;
   height: 720px;
-  grid-template-rows: 64px 1fr 50px 100px;
+  grid-template-rows: var(--top-h, 64px) 1fr 50px 100px;
 }
 .desk .top {
-  padding: 0 32px;
+  padding: 0 32px 0 max(32px, var(--lobby-w, 0px));
   gap: 24px;
 }
 .desk .notice,
@@ -619,9 +946,15 @@ body {
 }
 .desk .duel {
   grid-template-columns: 1fr 280px 1fr;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.desk .half,
+.desk .aT {
+  border-radius: 16px;
 }
 .desk .in {
-  grid-template-rows: 100px 1fr 60px;
+  grid-template-rows: 100px minmax(0, 1fr) auto;
   padding: 20px 34px 22px;
 }
 .desk .hd .an {
@@ -644,6 +977,7 @@ body {
 }
 .desk .core {
   grid-template-rows: 1fr 190px;
+  gap: 10px;
 }
 .desk .counting .ringwrap,
 .desk > .counting .ringwrap {
@@ -688,8 +1022,6 @@ body {
   font-size: 36px;
 }
 .desk .chip {
-  width: 68px;
-  height: 68px;
   font-size: 18px;
 }
 .desk .acts button {
@@ -700,9 +1032,21 @@ body {
   min-width: 250px;
   font-size: 23px;
 }
+/* 減少動態：所有動效關掉，狀態照樣看得出來（贏的金框、選中籌碼的白圈都留著，只是不動）。 */
 @media (prefers-reduced-motion: reduce) {
   .card.new,
-  .last .count {
+  .card.new::after,
+  .pt.late,
+  .last .count,
+  .last .acts .ok:enabled,
+  .my span,
+  .amt.up,
+  .bal.gain b,
+  .half[data-mood='win']::after,
+  .aT[data-mood='win']::after {
     animation: none;
+  }
+  .lobby-link {
+    transition: none;
   }
 }

@@ -1,0 +1,16 @@
+[project]
+name = "art-tools"
+version = "0.1.0"
+description = "素材後製：裁切、縮放、衍生影格（受擊白、光暈、換色）、打包圖集、§11 自動檢查"
+requires-python = ">=3.13"
+dependencies = ["pillow==12.0.0", "numpy==2.3.5"]
+
+[dependency-groups]
+dev = ["ruff==0.17.6"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
