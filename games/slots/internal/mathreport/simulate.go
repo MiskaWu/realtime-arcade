@@ -10,11 +10,24 @@ import (
 )
 
 const (
-	// Spins 是蒙地卡羅每個種子的局數（neon-orchard §10）。
-	Spins = 1_000_000
+	// MinSpins 是蒙地卡羅每個種子最少的局數（neon-orchard §10）。
+	MinSpins = 1_000_000
+	// MaxSpins 是每個種子最多的局數：變異數再大也不超過，免得資料寫錯就跑不完。
+	MaxSpins = 100_000_000
 
 	batch = 50_000
 )
+
+// SpinsFor 是每個種子的局數（engine.md §7）：讓 RTP 的容許半寬（5 個標準差）不超過 2 個百分點的最小 10 的次方，
+// 介於 MinSpins 與 MaxSpins。半寬 = 5 × √(變異數 / n) ≤ 2/100，也就是 n ≥ 62,500 × 變異數（變異數的單位是總押注²）。
+func SpinsFor(variance *big.Rat) int64 {
+	need := new(big.Rat).Mul(variance, big.NewRat(62_500, 1))
+	n := int64(MinSpins)
+	for n < MaxSpins && big.NewRat(n, 1).Cmp(need) < 0 {
+		n *= 10
+	}
+	return n
+}
 
 // fixedSeeds 是報告用的種子清單。改了報告就會變。
 func fixedSeeds() []string { return []string{"mathreport-1", "mathreport-2"} }

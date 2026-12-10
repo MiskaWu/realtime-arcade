@@ -26,18 +26,18 @@ type Report struct {
 type Version struct {
 	*engine.Version
 	Analytic *big.Rat     // 解析式的理論 RTP
-	Combos   []mech.Combo // 單一條線的賠付組合表
+	Combos   []mech.Combo // 單一條線的賠付組合表；判獎機制沒有提供時（例如路數）是空的
 	Stats    *Stats       // 全窮舉
 	Samples  []Sample     // 固定種子的蒙地卡羅
 }
 
-// comboTable 是判獎機制可以另外提供的賠付組合表。
+// comboTable 是判獎機制可以另外提供的賠付組合表（固定線有、路數沒有）。
 type comboTable interface {
 	Combos(strips [][]sim.Symbol) []mech.Combo
 }
 
 // Analyze 算出一款每個版本的數學，並以窮舉核對解析式；兩者不一致就是 ErrCrossCheck。
-// 目前只支援單一判獎機制：有追加流程的款式無法全窮舉，等第二款再加。
+// 目前只支援單一判獎機制：有追加流程的款式無法全窮舉（engine.md §10 第 3 項）。
 // load 每次交出一份新載入的同一款（理由見 Machines）。
 func Analyze(load func() (*engine.Title, error), run Runner) (*Report, error) {
 	t, err := load()
@@ -47,10 +47,7 @@ func Analyze(load func() (*engine.Title, error), run Runner) (*Report, error) {
 	if len(t.Mechanics) != 1 {
 		return nil, fmt.Errorf("%s 有 %d 個機制，只支援一個判獎機制: %w", t.Model.ID, len(t.Mechanics), ErrUnsupported)
 	}
-	table, ok := t.Mechanics[0].(comboTable)
-	if !ok {
-		return nil, fmt.Errorf("%s 的判獎機制沒有賠付組合表: %w", t.Model.ID, ErrUnsupported)
-	}
+	table, _ := t.Mechanics[0].(comboTable)
 	r := &Report{Title: t, Versions: make([]Version, len(t.Versions))}
 	for i, v := range t.Versions {
 		machines := func() (*sim.Machine, error) {
@@ -75,7 +72,10 @@ func analyze(v *engine.Version, m mech.Compiled, table comboTable, machines Mach
 	if err != nil {
 		return Version{}, fmt.Errorf("理論期望值: %w", err)
 	}
-	out := Version{Version: v, Analytic: analytic, Combos: table.Combos(strips)}
+	out := Version{Version: v, Analytic: analytic}
+	if table != nil {
+		out.Combos = table.Combos(strips)
+	}
 	if out.Stats, err = Exhaust(machines, run); err != nil {
 		return Version{}, err
 	}
@@ -83,7 +83,7 @@ func analyze(v *engine.Version, m mech.Compiled, table comboTable, machines Mach
 		return Version{}, err
 	}
 	for _, seed := range fixedSeeds() {
-		s, err := Simulate(machines, seed, Spins, run)
+		s, err := Simulate(machines, seed, SpinsFor(out.Stats.Variance()), run)
 		if err != nil {
 			return Version{}, err
 		}
@@ -92,10 +92,23 @@ func analyze(v *engine.Version, m mech.Compiled, table comboTable, machines Mach
 	return out, nil
 }
 
-// crossCheck：窮舉的 RTP 等於解析式；每種連線在窮舉裡付錢的筆數等於單線的組合數 × 線數。
+// crossCheck：窮舉的 RTP 等於解析式；每筆中獎的倍數加總等於贏分總和；有賠付組合表時，
+// 每種連線在窮舉裡付錢的筆數等於單線的組合數 × 線數。
 func (v *Version) crossCheck() error {
 	if got := v.Stats.RTP(); got.Cmp(v.Analytic) != 0 {
 		return fmt.Errorf("RTP：窮舉 %s、解析式 %s: %w", got.RatString(), v.Analytic.RatString(), ErrCrossCheck)
+	}
+	paid := new(big.Int)
+	for _, row := range v.Stats.Pays {
+		for _, x := range row {
+			paid.Add(paid, big.NewInt(x))
+		}
+	}
+	if paid.Cmp(v.Stats.Sum()) != 0 {
+		return fmt.Errorf("每筆中獎的倍數加總 %s、贏分總和 %s: %w", paid, v.Stats.Sum(), ErrCrossCheck)
+	}
+	if len(v.Combos) == 0 {
+		return nil
 	}
 	var want, got int64
 	for _, c := range v.Combos {
@@ -116,14 +129,14 @@ func (v *Version) crossCheck() error {
 	return nil
 }
 
-// Shares 是每個符號對 RTP 的貢獻，照符號的順序；由窮舉裡付錢的線歸類。
+// Shares 是每個符號對 RTP 的貢獻，照符號的順序；窮舉裡每筆中獎的倍數歸給它的符號。
+// 用倍數而不是「筆數 × 賠付表」：路數的一筆是賠付 × 路數。
 func (v *Version) Shares() []*big.Rat {
-	t := v.Machine.Title()
-	out := make([]*big.Rat, len(t.Symbols))
+	out := make([]*big.Rat, len(v.Stats.Pays))
 	for s := range out {
 		sum := new(big.Int)
-		for count, n := range v.Stats.Lines[s] {
-			sum.Add(sum, new(big.Int).Mul(big.NewInt(n), big.NewInt(t.Pays[s][count])))
+		for _, x := range v.Stats.Pays[s] {
+			sum.Add(sum, big.NewInt(x))
 		}
 		out[s] = new(big.Rat).SetFrac(sum, big.NewInt(v.Stats.Cycle*v.Stats.Units))
 	}
