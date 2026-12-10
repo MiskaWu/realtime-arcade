@@ -182,7 +182,7 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 
 - 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM；`build.sh` 擋，`check.sh` 也擋。
 - `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只放行明列的 `MR_GM_ENV`，只寫在 GM 自己的單元、值照專案填 `staging`／`prod`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
-  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Exec=`、`Requires=`、`After=`、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
+  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Exec=`、`Requires=`、`After=`、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）而且值不帶網址、進入點是 `/app/<服務>/server`；
   `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
   對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（範本只用逐網路的別名）。
 - `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`game/`、`services/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照上一段綁），終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
@@ -192,6 +192,7 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
   名稱只收固定字元，容器名稱與別名照單元檔名決定（正式環境的部署包也就拿不到預備環境的名稱）；資料庫以外的容器都有 `ReadOnly=true`、`NoNewPrivileges=true`、`DropCapability=ALL`。
   格式表是 `check.sh` 的 `val_re`；要用新的寫法就加在那裡，PR 說明為什麼安全。另外核對指到的東西在這個部署包裡：`Network=` 只能是 edge 或部署包裡的網路，`Volume=` 只掛部署包裡的具名卷，
   `Requires=`、`After=` 只拉部署包裡的單元，`NetworkName=`、`VolumeName=` 等於檔名。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
+  映像：資料庫照範本寫的版本，其他每個容器（含平台服務）都是這次建置的映像；`build.sh` 把它收到、填進範本的那一個傳給 `check.sh`（第三個參數）。
 - `check.sh` 的範圍：防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台，見 #114 P-26。
 
 已知限制：
@@ -204,7 +205,7 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 
 ```bash
 deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄> <服務…>   # 產生、檢查、打包成 bundle.tar.gz
-deploy/bundle/check.sh <部署包目錄> <專案>                                          # 只檢查
+deploy/bundle/check.sh <部署包目錄> <專案> <映像>                                   # 只檢查（映像同 build.sh 收到的那一個）
 deploy/bundle/check.test.sh                                                          # 檢查腳本的回歸測試
 DOCKER=podman deploy/bundle/site.test.sh                                             # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
@@ -225,7 +226,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；`quadlet/` 裡不放資料夾，只收範本會產生的寫法（契約、範圍與平台服務的權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest（資料庫照範本的版本，其他容器都是這次建置的映像）、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；`quadlet/` 裡不放資料夾，只收範本會產生的寫法（契約、範圍與平台服務的權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 

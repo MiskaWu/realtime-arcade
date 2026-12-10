@@ -114,7 +114,7 @@ for s in "${platform[@]}"; do
   while IFS= read -r -d '' src; do place "$src" "${src#"$here/services/$s/"}"; done < <(find "$here/services/$s" -type f ! -name '.*' -print0)
 done
 
-"$here/check.sh" "$dest" "$project" || die "部署包沒通過檢查，不打包"
+"$here/check.sh" "$dest" "$project" "$image" || die "部署包沒通過檢查，不打包"
 # 只收平台認得的幾項，依字面列出：輸出目錄裡多出來的東西不會被帶進去。
 entries=()
 for e in quadlet site.caddy backup.sh hourly.sh; do [[ -e "$dest/$e" ]] && entries+=("$e"); done

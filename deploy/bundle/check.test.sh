@@ -71,10 +71,27 @@ layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$p
 layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container"
 
 for b in good multi gm gmsolo; do
-  if "$here/check.sh" "$tmp/$b/$project" "$project" >"$tmp/good.log" 2>&1; then
+  if "$here/check.sh" "$tmp/$b/$project" "$project" "$image" >"$tmp/good.log" 2>&1; then
     echo "通過：範本產生的部署包（$b）"
   else
     echo "失敗：範本產生的部署包（$b）沒通過"; cat "$tmp/good.log"; fail=1
+  fi
+done
+# check.sh 要知道這次建置的映像（build.sh 把它收到的傳進來）：少了這個參數、參數本身不合格都不檢查
+if "$here/check.sh" "$tmp/good/$project" "$project" >"$tmp/usage.log" 2>&1; then
+  echo "失敗：check.sh 少了映像參數還通過"; fail=1
+elif grep -q '用法' "$tmp/usage.log"; then
+  echo "通過：check.sh 少了映像參數時印用法"
+else
+  echo "失敗：check.sh 少了映像參數，訊息沒有用法："; sed 's/^/  /' "$tmp/usage.log"; fail=1
+fi
+for bad in "${image%:*}:latest" "${image%:*}" "Registry.example.com/arcade-next:1"; do
+  if "$here/check.sh" "$tmp/good/$project" "$project" "$bad" >"$tmp/usage.log" 2>&1; then
+    echo "失敗：check.sh 收了不合格的映像參數 $bad"; fail=1
+  elif grep -qF "映像參數" "$tmp/usage.log"; then
+    echo "通過：check.sh 不收不合格的映像參數 $bad"
+  else
+    echo "失敗：check.sh 擋了映像參數 $bad，但訊息沒提到映像參數："; sed 's/^/  /' "$tmp/usage.log"; fail=1
   fi
 done
 
@@ -139,7 +156,7 @@ leak_case() {
   local d=$tmp/leak
   rm -rf "$d"; cp -R "$2" "$d"
   printf '[Container]\n%s\n' "$5" >>"$d/quadlet/$4"
-  if "$here/check.sh" "$d" "$3" >"$tmp/leak.log" 2>&1; then
+  if "$here/check.sh" "$d" "$3" "$image" >"$tmp/leak.log" 2>&1; then
     echo "失敗：「$1」沒被擋下"; fail=1
   elif grep -q '不給平台服務 gm' "$tmp/leak.log"; then
     echo "通過：擋下「$1」"
@@ -187,6 +204,13 @@ cases=(
   "對外發布埠|printf 'PublishPort=8080:8080\n' >>quadlet/$project-db.container|PublishPort"
   "映像用 latest|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres:latest#' quadlet/$project-db.container|latest"
   "映像沒有標籤|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres#' quadlet/$project-db.container|標籤"
+  # 映像：資料庫照範本寫的版本，其他每個容器都是這次建置的映像（build.sh 傳給 check.sh 的那一個）
+  "搶記憶體換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' quadlet/$project-memory-rush@.container|Image=registry.example.com/other:1"
+  "搶記憶體的映像只換標籤|sed -i.bak 's#^Image=.*#Image=${image%:*}:other#' quadlet/$project-memory-rush@.container|Image=${image%:*}:other"
+  "搶記憶體的映像接了摘要|sed -i.bak 's#^Image=.*#&@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef#' quadlet/$project-memory-rush@.container|Image=$image@sha256:"
+  "遷移換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' quadlet/$project-migrate.container|Image=registry.example.com/other:1"
+  "資料庫換了版本|sed -i.bak 's#^Image=.*#Image=docker.io/library/postgres:18.6#' quadlet/$project-db.container|Image=docker.io/library/postgres:18.6"
+  "專案映像的單元都換成別的映像|sed -i.bak 's#^Image=registry.*#Image=registry.example.com/other:1#' quadlet/*.container|$project-migrate.container：Image=registry.example.com/other:1"
   "quadlet/ 裡的檔名不是專案名稱開頭|mv quadlet/$project-db.volume quadlet/other-db.volume|開頭"
   "對外服務不是範本單元|mv quadlet/$project-memory-rush@.container quadlet/$project-memory-rush.container|範本"
   "對外服務沒有健康檢查|sed -i.bak '/^HealthCmd=/d' quadlet/$project-memory-rush@.container|HealthCmd"
@@ -252,6 +276,8 @@ cases=(
 multi_cases=(
   "別款的單元檔排到搶記憶體前面|mv quadlet/$project-x-baccarat@.container quadlet/$project-baccarat@.container|排在 $project-memory-rush@.container 後面"
   "別款少了記憶體上限|sed -i.bak '/^MemoryMax=/d' quadlet/$project-x-slots@.container|MemoryMax"
+  "別款換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' quadlet/$project-x-slots@.container|$project-x-slots@.container：Image=registry.example.com/other:1"
+  "三款的單元都換成別的映像|sed -i.bak 's#^Image=registry.*#Image=registry.example.com/other:1#' quadlet/*.container|$project-x-baccarat@.container：Image=registry.example.com/other:1"
   "別款沒帶 X-Real-IP|awk '/handle_path \/slots/ { s = 1 } s && /X-Real-IP/ { next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/slots/\\* 底下"
   "別款的前綴沒剝掉|sed -i.bak 's#handle_path /slots/#handle /slots/#' site.caddy|handle_path /slots/"
   "別款少了結尾斜線不轉址|sed -i.bak '/redir \/baccarat /d' site.caddy|/baccarat 要用 308"
@@ -360,6 +386,7 @@ gm_cases=(
   "GM 拉資料庫|add_to Unit $u_gm 'Requires=$project-db.service'|平台服務的單元不收 Requires="
   "GM 排在資料庫後面|add_to Unit $u_gm 'After=$project-db.service'|平台服務的單元不收 After="
   "GM 換了進入點|sed -i.bak 's#^Entrypoint=.*#Entrypoint=/app/memory-rush/server#' $u_gm|Entrypoint=/app/memory-rush/server"
+  "GM 和其他單元都換成別的映像|sed -i.bak 's#^Image=registry.*#Image=registry.example.com/other:1#' quadlet/*.container|$project-x-gm@.container：Image=registry.example.com/other:1"
   # 平台服務的單元：環境變數只收範本的那幾個鍵（plat_env），映像和搶記憶體的一樣，不收 Exec=
   "GM 拿了不帶協定的遊戲位址|add_to Container $u_gm 'Environment=MR_BACCARAT_URL=$project-baccarat-a:8080'|只收範本的環境變數"
   "GM 拿了遊戲的主機名|add_to Container $u_gm 'Environment=MR_BACCARAT_HOST=$project-baccarat-a'|只收範本的環境變數"
@@ -383,7 +410,7 @@ for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|
   dir="$tmp/case"
   rm -rf "$dir"; cp -R "$tmp/$b/$p" "$dir"
   (cd "$dir" && eval "$mutate" && find . -name "*.bak" -delete) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
-  if "$here/check.sh" "$dir" "$p" >"$tmp/case.log" 2>&1; then
+  if "$here/check.sh" "$dir" "$p" "$image" >"$tmp/case.log" 2>&1; then
     echo "失敗：「$name」沒被擋下"; fail=1
   elif ! grep -q -- "$want" "$tmp/case.log"; then
     echo "失敗：「$name」被擋下了，但訊息沒提到「$want」："; sed 's/^/  /' "$tmp/case.log"; fail=1

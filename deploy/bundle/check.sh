@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# 部署包檢查（驗收 E2 的「每個容器有記憶體與 CPU 上限」與交接 02 的平台約定）：deploy/bundle/check.sh <部署包目錄> <專案>
+# 部署包檢查（驗收 E2 的「每個容器有記憶體與 CPU 上限」與交接 02 的平台約定）：deploy/bundle/check.sh <部署包目錄> <專案> <映像>
 # 逐條檢查、全部列出才結束；任何一條不合就結束碼 1。build.sh 產生後會先跑這支，不合就不打包。
 #   - 版面照平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 #     根目錄只有 quadlet/、site.caddy、backup.sh、hourly.sh；quadlet/ 一定要有，裡面每個檔名以「<專案>-」或「<專案>.」開頭；
 #     哪裡都不能有隱藏檔（macOS 打包夾帶的 ._<檔名>）與符號連結
 #   - 不寫 PublishPort；不開測試模式
 #   - 每個容器的 [Service] 有 MemoryMax 與 CPUQuota；映像帶標籤或摘要、不用 latest
+#   - 映像：資料庫照範本寫的版本（templates/quadlet/__PROJECT__-db.container），其他每個容器都是這次建置的映像
+#     （第三個參數，build.sh 把它收到、填進範本的那一個傳進來）
 #   - quadlet/ 裡沒有資料夾：範本不產生 drop-in（<單元檔>.d/ 這類），一律不收；單元的設定只看單元檔本身
 #   - 掛 edge.network 的只能是範本單元（a/b 位子），且有 HealthCmd、Notify=healthy、別名寫在 Network=edge.network:alias=<名稱> 上，
 #     StopTimeout 大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS，預設 120 秒），systemd 的 TimeoutStopSec 又大於 StopTimeout
@@ -29,7 +31,7 @@
 #     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（只放行 plat_env_stage 明列的，
 #     只寫在那個服務自己的單元、值照專案的環境），也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
 #     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
-#     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
+#     Environment 只收範本的鍵（plat_env）、值不含 ://，Entrypoint 是 /app/<服務>/server（映像照上面「映像」那條）
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -39,8 +41,8 @@
 #   - 後台只列這個環境部署了的：大廳的每一格（lobby-tool-<id>）都是這次放了的服務
 #   - 根目錄有可執行的 backup.sh（平台每天以 root 執行、不帶參數，標準輸出就是備份）
 set -uo pipefail
-(($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
-dir=$1 project=$2
+(($# == 3)) || { echo "用法：check.sh <部署包目錄> <專案> <映像>（映像是這次建置的，build.sh 把它收到的傳進來）"; exit 2; }
+dir=$1 project=$2 image=$3
 # 平台的 edge 單元把 edge-caddy 固定在這個位址（edge.network 的動態分配只用 .128/25），平台約定也只信任它
 EDGE_CADDY_IP=172.30.0.2
 FIRST_UNIT=$project-memory-rush@.container # 平台照檔名順序換位子，這一款要排第一
@@ -106,6 +108,18 @@ declare -A val_re=(
   [volume:Volume:VolumeName]="^$P(-[a-z0-9]+)*$"
 )
 multi_keys=" Environment Network Secret " # 可以寫好幾行的鍵（清單，podman 累加）；其他鍵只能出現一次
+# 這次建置的映像（build.sh 收到、填進範本的那一個）：格式同單元的 Image=，要帶標籤或摘要、不用 latest。
+# 資料庫的映像照範本寫的版本（templates/quadlet/__PROJECT__-db.container），從範本讀，不另抄一份
+image_last=${image##*/}
+if [[ ! "$image" =~ ${val_re[container:Container:Image]} ]] ||
+  [[ "$image_last" != *:* && "$image" != *@sha256:* ]] ||
+  [[ "$image_last" == *:latest || "$image_last" == *:latest@* ]]; then
+  echo "映像參數不合格（格式同單元的 Image=，要帶標籤或摘要、不用 latest）：$image"
+  exit 2
+fi
+db_tpl=$root/deploy/bundle/templates/quadlet/__PROJECT__-db.container
+db_image=$(vals "$db_tpl" Container Image | tail -n 1)
+[[ -n "$db_image" ]] || { echo "讀不到資料庫範本的 Image：$db_tpl"; exit 2; }
 # 值不合格式時的說明（沒列的用通用的那句）。理由一律寫「範本就是這樣」，不寫別的寫法會造成什麼
 declare -A val_hint=(
   [Secret]="一行一個秘密，整串是 ${P}_<名稱>,type=env,target=<變數>；平台建的 podman secret 叫 ${P}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$P/<名稱>）"
@@ -357,6 +371,11 @@ for f in "$dir"/quadlet/*.container; do
   elif [[ "$last" == *:latest || "$last" == *:latest@* ]]; then
     err "$n" "映像不用 latest（標籤不可覆寫）：$img"
   fi
+  if [[ "$n" == "$project-db.container" ]]; then
+    [[ -z "$img" || "$img" == "$db_image" ]] || err "$n" "Image=$img：資料庫的映像照範本（$db_image）"
+  else
+    [[ -z "$img" || "$img" == "$image" ]] || err "$n" "Image=$img：要是這次建置的映像（$image，範本就是這樣）"
+  fi
 
   hc=$(vals "$f" Container HealthCmd | tail -n 1)
   # podman 5.7 的 --health-cmd：只有「CMD <程式> [參數…]」會直接執行；一個元素的 JSON 陣列、不帶 CMD 的字串都交給 /bin/sh -c，
@@ -407,7 +426,7 @@ done
 #   - 任何單元：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數；
 #     只有 plat_env_stage 明列的那一個能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
 #   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 只收 plat_env 列的鍵、
-#     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
+#     值不含 ://；Entrypoint 是 /app/<服務>/server（映像和每個單元一樣，是這次建置的映像）。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
 declare -A plat_env=([gm]="MR_ADDR MR_ADMIN_ADDR MR_WEB_DIR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_GM_ENV")
 declare -A plat_env_stage=([gm]=MR_GM_ENV)
 declare -A plat_stage=([next]=staging [prod]=prod)
@@ -459,9 +478,6 @@ for pc in $pids; do
     [[ " ${plat_env[$pc]-} " == *" $k "* ]] || err "$own" "Environment=$k=$v：平台服務的單元只收範本的環境變數（${plat_env[$pc]:-沒有}）"
     [[ "$v" != *://* ]] || err "$own" "Environment=$k=$v：平台服務的單元不帶網址（範本沒有）"
   done < <(vals "$f" Container Environment)
-  img=$(vals "$f" Container Image | tail -n 1) ref=''
-  [[ -f "$dir/quadlet/$FIRST_UNIT" ]] && ref=$(vals "$dir/quadlet/$FIRST_UNIT" Container Image | tail -n 1)
-  [[ -n "$ref" && "$img" == "$ref" ]] || err "$own" "Image=$img：平台服務的單元用專案的映像（和 $FIRST_UNIT 的 Image 一樣，範本就是這樣）"
   ep=$(vals "$f" Container Entrypoint | tail -n 1)
   [[ "$ep" == "/app/$pc/server" ]] || err "$own" "Entrypoint=$ep：平台服務的單元要是 /app/$pc/server（範本就是這樣）"
 done
