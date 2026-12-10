@@ -34,7 +34,7 @@ step() {
 base=$(scripts/verify-base.sh)
 changed=$({ git diff --name-only "$base" -- 2>/dev/null; git ls-files --others --exclude-standard; } | sort -u)
 go_changed=$(grep -E '\.go$' <<<"$changed" | grep -vE '^(gen|games/[^/]+/internal/gen)/' || true)
-sim_changed=$(grep -E '^games/[^/]+/(internal/sim|shared)/' <<<"$changed" || true)
+sim_changed=$(grep -E '^(games/[^/]+/(internal/sim|shared)|platform/fairness)/' <<<"$changed" || true) # platform/fairness 被各款 sim import，純度同 sim
 ci_changed=$(grep -E '^\.github/workflows/' <<<"$changed" || true)
 scripts_changed=$(grep -E '^(scripts/|Makefile$)' <<<"$changed" || true)
 

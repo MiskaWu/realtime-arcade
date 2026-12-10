@@ -91,5 +91,13 @@ d=$(mkpurity p2b); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/intern
 expect_out 1 "sim 純度：外層 GAME=memory-rush 時，非預設遊戲（zed）的違規仍要被抓到" "games/zed/internal/sim/bad.go" purity_outer "$d"
 d=$(mkpurity p3); printf 'package sim\n\nvar V float64\n' >"$d/games/zed/internal/sim/bad.go"
 expect 0 "sim 純度：GAME=memory-rush 只看那一款，不受 zed 影響" env GAME=memory-rush bash -c "cd '$d' && scripts/check-sim-purity.sh"
+# platform/fairness 被每一款的 sim import，純度和 sim 一樣（docs/handoff.md P 線）：不論 GAME 都走訪，測試檔不查。
+d=$(mkpurity p4); mkdir -p "$d/platform/fairness"
+printf 'package fairness\n\nfunc F() int { return 1 }\n' >"$d/platform/fairness/ok.go"
+printf 'package fairness\n\nvar V float64\n' >"$d/platform/fairness/ok_test.go"
+expect 0 "sim 純度：platform/fairness 乾淨（測試檔裡的 float64 不算），通過" purity "$d"
+printf 'package fairness\n\nfunc G() { go G() }\n' >"$d/platform/fairness/bad.go"
+expect_out 1 "sim 純度：platform/fairness 放 go 敘述，要失敗並點名該檔" "platform/fairness/bad.go" purity "$d"
+expect_out 1 "sim 純度：GAME=memory-rush 時 platform/fairness 的違規仍要被抓到" "platform/fairness/bad.go" env GAME=memory-rush bash -c "cd '$d' && scripts/check-sim-purity.sh"
 
 finish check-sim-tests.test

@@ -439,6 +439,40 @@ linters:
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games
               desc: "平台不得依賴遊戲（憲法第 13 條）"
+        fairness-pure:
+          # platform/fairness 被每一款的 sim import（隨機只來自它），純度和 sim 一樣：只用雜湊與整數運算（docs/acceptance/p-fairness.md FA6）。
+          list-mode: strict
+          files:
+            - "**/platform/fairness/*.go"
+            - "**/platform/fairness/**/*.go"
+            - "!$test"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - github.com/MiskaWu/realtime-arcade/platform/fairness$
+            - github.com/MiskaWu/realtime-arcade/platform/fairness/
+        fairness-pure-test:
+          # 測試檔多允許：testing、讀向量（os、path/filepath、encoding/json、encoding/hex、strconv）、從定義另算（math、math/big）、隨機種子（crypto/rand）。
+          list-mode: strict
+          files:
+            - "**/platform/fairness/*_test.go"
+            - "**/platform/fairness/**/*_test.go"
+          allow:
+            - crypto/sha256
+            - encoding/binary
+            - math/bits
+            - testing
+            - os
+            - path/filepath
+            - encoding/json
+            - encoding/hex
+            - strconv
+            - math
+            - math/big
+            - crypto/rand
+            - github.com/MiskaWu/realtime-arcade/platform/fairness$
+            - github.com/MiskaWu/realtime-arcade/platform/fairness/
         global:
           files:
             - $all
