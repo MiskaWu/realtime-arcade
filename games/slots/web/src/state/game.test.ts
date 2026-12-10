@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
-import { INITIAL, blocked, shownBalance, step } from './game';
-import type { Effect, Event, State } from './game';
+import { INITIAL, blocked, inflightChange, resume, shownBalance, step } from './game';
+import type { Effect, Event, Inflight, State } from './game';
 
 const V = 'h/1';
 const PENDING = { commit: 'p1', version: V };
@@ -183,7 +183,7 @@ describe('一局', () => {
   test('斷線重連：伺服器沒有這一局就以同一局號重送；有就呈現', () => {
     const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
     const first = sent(fx)[0];
-    expect(s.online).toBe(false);
+    expect(s.link).toBe('reconnecting');
     const again = run(s, welcome());
     expect(again.s.phase).toBe('waiting');
     expect(sent(again.fx)).toEqual([first]);
@@ -252,30 +252,13 @@ describe('一局', () => {
     const busy = run(s, {
       type: 'rejected',
       roundId: id,
-      code: 'busy',
+      code: 'limited',
       retryAfterMs: 2500,
       balance: 0,
       unseen: null,
     });
     expect(busy.s.phase).toBe('waiting');
     expect(busy.fx).toEqual([{ type: 'timeoutIn', ms: 2500 }]);
-  });
-
-  test('還有沒看過的局：先呈現那一局，這次按下不算', () => {
-    const s = run(ready(), { type: 'spin' }).s;
-    const id = s.request?.type === 'spin' ? s.request.roundId : '';
-    const old = round('old');
-    const next = run(s, {
-      type: 'rejected',
-      roundId: id,
-      code: 'unseen',
-      retryAfterMs: 0,
-      balance: 4990,
-      unseen: old,
-    }).s;
-    expect(next.phase).toBe('landing');
-    expect(next.round).toBe(old);
-    expect(next.request).toBeNull();
   });
 
   test('餘額不夠總押注不能轉；調低線注就可以', () => {
@@ -698,5 +681,299 @@ describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () 
     expect(back.flagged).toMatchObject({ reason: 'settled', why: 'clientSeed' });
     expect(back.phase).toBe('idle');
     expect(run(back, { type: 'spin' }).s.flagged).toBeNull();
+  });
+});
+
+describe('重新整理時記得待決的局（game-rules §2.1 sessionStorage、§2.2 第 2、3 步、§2.4）', () => {
+  /** 送出一局後重新整理：記憶體只剩 localStorage 的兩樣與 sessionStorage 的待決局。 */
+  function sentThenReload(over: Partial<State> = {}): { s: State; p: Inflight; id: string } {
+    const before = run(ready(), { type: 'bet', lineBet: 5 });
+    const { s: sent1 } = run(before.s, { type: 'spin' });
+    const p = inflightChange(before.s, sent1);
+    if (p === undefined || p === null) throw new Error('送出時沒有存待決的局');
+    const req = p.request;
+    return { s: resume({ ...reload(sent1), ...over }, p), p, id: req.roundId };
+  }
+
+  test('送出時存下待決的局：請求本身、送出時的種子期與總押注倍數', () => {
+    const before = run(ready(), { type: 'bet', lineBet: 5 }).s;
+    const after = run(before, { type: 'spin' }).s;
+    const p = inflightChange(before, after);
+    expect(p).toEqual({ request: after.request, seed: ACTIVE, betUnits: 10 });
+  });
+
+  test('伺服器沒有這一局：以同一局號、同一線注重送，不產生新的局號', () => {
+    const { s, id } = sentThenReload();
+    expect(s.phase).toBe('loading');
+    expect(shownBalance(s)).toBe(0); // 還沒收到 Welcome：不顯示負的餘額
+    const { s: back, fx } = run(s, welcome());
+    expect(back.phase).toBe('waiting');
+    expect(sent(fx)).toEqual([{ type: 'spin', roundId: id, lineBet: 5, commit: 'p1' }]);
+    expect(shownBalance(back)).toBe(4950);
+  });
+
+  test('伺服器已結算這一局：照送出時的種子期核對後呈現，序號不和 Welcome 更新後的比', () => {
+    const { s, id } = sentThenReload();
+    const r = round(id, { lineBet: 5, totalBet: 50 });
+    const back = run(s, welcome({ unacked: r, active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', warning: null, round: r });
+  });
+
+  test('伺服器帶回的這一局被改寫（線注不同）：重新整理後一樣停在種子警示，不確認', () => {
+    const { s, id } = sentThenReload();
+    const bad = run(
+      s,
+      welcome({ unacked: round(id, { lineBet: 1, totalBet: 10 }), active: SETTLED }),
+    );
+    expect(bad.s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(bad.s.warning).toMatchObject({ reason: 'settled', why: 'lineBet' });
+    expect(sent(bad.fx)).toEqual([]);
+  });
+
+  test('伺服器說沒有種子期（測試版重設）：停在重設，不重送', () => {
+    const { s } = sentThenReload();
+    const { s: back, fx } = run(s, welcome({ active: null, pending: PENDING }));
+    expect(back.halt).toBe('reset');
+    expect(sent(fx)).toEqual([]);
+  });
+
+  test('什麼時候存、什麼時候清：重送與呈現中保留；停輪、被拒、停下就清掉', () => {
+    const idle = ready();
+    const waiting = run(idle, { type: 'spin' }).s;
+    const id = waiting.request?.type === 'spin' ? waiting.request.roundId : '';
+    expect(inflightChange(idle, waiting)).not.toBeNull();
+    // 重送同一個請求：不重存（送出時的種子期不被重連後的 Welcome 蓋掉）。
+    const resent = run(waiting, { type: 'timeout' }).s;
+    expect(inflightChange(waiting, resent)).toBeUndefined();
+    const reconnected = run(waiting, { type: 'down' }, welcome()).s;
+    expect(inflightChange(waiting, reconnected)).toBeUndefined();
+    // 有結果、還在停輪：保留，重新整理後 Welcome 帶回的局還能核對。
+    const landing = run(waiting, { type: 'spinResult', round: round(id) }).s;
+    expect(landing.phase).toBe('landing');
+    expect(inflightChange(waiting, landing)).toBeUndefined();
+    expect(inflightChange(landing, run(landing, { type: 'landed' }).s)).toBeNull();
+    const rejected = run(waiting, {
+      type: 'rejected',
+      roundId: id,
+      code: 'insufficient',
+      retryAfterMs: 0,
+      balance: 3,
+      unseen: null,
+    }).s;
+    expect(inflightChange(waiting, rejected)).toBeNull();
+    // 停下的路徑清掉：重新整理後不會一再重送同一個被拒的請求（D-2026-12-09-C-03 決定 2）。
+    expect(inflightChange(waiting, run(waiting, { type: 'versionChanged' }).s)).toBeNull();
+    // 沒有請求、也不在呈現：不動。
+    expect(inflightChange(idle, run(idle, { type: 'bet', lineBet: 5 }).s)).toBeUndefined();
+  });
+});
+
+describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', () => {
+  const unseen = (id: string, u: Round, balance = 4990): Event => ({
+    type: 'rejected',
+    roundId: id,
+    code: 'unseen',
+    retryAfterMs: 0,
+    balance,
+    unseen: u,
+  });
+
+  test('旋轉被「還有沒看過的局」擋下：先補看那一局、標成補看，演出結束才確認它並以同一局號重送', () => {
+    const { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    const id = spinId(fx);
+    const other = round('other', { nonce: 0 });
+    const back = run(s, unseen(id, other));
+    expect(back.s).toMatchObject({ phase: 'landing', round: other, replay: true, request: null });
+    expect(sent(back.fx)).toEqual([]); // 演出結束前不確認、不重送
+    const done = run(back.s, { type: 'landed' });
+    expect(sent(done.fx)).toEqual([
+      { type: 'ack', roundId: 'other' },
+      { type: 'spin', roundId: id, lineBet: 5, commit: 'p1' },
+    ]);
+    expect(done.s).toMatchObject({ phase: 'waiting', presented: 'other', balance: 4990 });
+    // 重送的這一局排在補看的那一局之後：序號推到它之後，誠實的結果不誤報。
+    const r = round(id, { lineBet: 5, totalBet: 50, nonce: 1 });
+    expect(run(done.s, { type: 'spinResult', round: r }).s).toMatchObject({
+      phase: 'landing',
+      replay: false,
+      warning: null,
+    });
+  });
+
+  test('附帶的局就是最後一個已呈現的局（確認沒送到）：不重播，只送確認再重送', () => {
+    const first = run(ready(), { type: 'spin' });
+    const shown = round(spinId(first.fx));
+    const s0 = run(first.s, { type: 'spinResult', round: shown }, { type: 'landed' }).s;
+    expect(s0.presented).toBe(shown.roundId);
+    const { s, fx } = run(s0, { type: 'spin' });
+    const id = spinId(fx);
+    const back = run(s, unseen(id, shown));
+    expect(back.s).toMatchObject({ phase: 'waiting', replay: false });
+    expect(sent(back.fx)).toEqual([
+      { type: 'ack', roundId: shown.roundId },
+      { type: 'spin', roundId: id, lineBet: 1, commit: 'p1' },
+    ]);
+  });
+
+  test('重連的 Welcome 帶回別的局、手上還有待決的局：補看，演出結束後以同一局號重送', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
+    const id = spinId(fx);
+    const other = round('other');
+    const back = run(s, welcome({ unacked: other, active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: true, round: other });
+    const done = run(back, { type: 'landed' });
+    expect(sent(done.fx)).toEqual([
+      { type: 'ack', roundId: 'other' },
+      { type: 'spin', roundId: id, lineBet: 1, commit: 'p1' },
+    ]);
+  });
+
+  test('重新整理後沒有待決的局、Welcome 帶回未確認的局：補看，演出結束回待機，不送任何旋轉', () => {
+    const back = run(INITIAL, welcome({ unacked: round('old'), active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: true });
+    const done = run(back, { type: 'landed' });
+    expect(done.s).toMatchObject({ phase: 'idle', replay: true, presented: 'old' });
+    expect(sent(done.fx)).toEqual([{ type: 'ack', roundId: 'old' }]);
+    // 下一局照常演出，不再是補看。
+    const next = run(done.s, { type: 'spin' });
+    const r = round(spinId(next.fx), { nonce: 1 });
+    expect(run(next.s, { type: 'spinResult', round: r }).s.replay).toBe(false);
+  });
+
+  test('帶回的就是手上這一局：照常呈現，不是補看', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
+    const back = run(s, welcome({ unacked: round(spinId(fx)), active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: false });
+  });
+
+  test('補看途中停下：待決的局一起放棄，不重送', () => {
+    const { s, fx } = run(ready(), { type: 'spin' });
+    const back = run(s, unseen(spinId(fx), round('other'))).s;
+    const stopped = run(back, { type: 'halt', reason: 'replaced' });
+    expect(stopped.s.phase).toBe('halted');
+    expect(inflightChange(back, stopped.s)).toBeNull();
+  });
+});
+
+describe('伺服器忙碌與限流的退避（game-rules §16、舊版 §2.1；#85 G2）', () => {
+  const busy = (id: string, code: 'busy' | 'limited' = 'busy', retryAfterMs = 0): Event => ({
+    type: 'rejected',
+    roundId: id,
+    code,
+    retryAfterMs,
+    balance: 0,
+    unseen: null,
+  });
+
+  test('連續忙碌：1、2、4 秒後以同一局號重送，第 4 次才重建連線；確認中的次數不動', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    const first = sent(fx)[0];
+    for (const ms of [1000, 2000, 4000]) {
+      ({ s, fx } = run(s, busy(id)));
+      expect(fx).toEqual([{ type: 'timeoutIn', ms }]);
+      expect(s).toMatchObject({ phase: 'waiting', tries: 0 });
+      ({ s, fx } = run(s, { type: 'timeout' }));
+      expect(sent(fx)).toEqual([first]);
+      expect(fx).toContainEqual({ type: 'timeoutIn', ms: 5000 });
+    }
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('限流照附帶的時間，和忙碌共用次數', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    ({ s, fx } = run(s, busy(id, 'limited', 700)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 700 }]);
+    ({ s } = run(s, { type: 'timeout' }));
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 2000 }]);
+  });
+
+  test('限流也算進三次：用完之後再被限流就重建連線，不再等', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    for (let i = 0; i < 3; i++) ({ s } = run(s, busy(id, 'limited', 700), { type: 'timeout' }));
+    ({ fx } = run(s, busy(id, 'limited', 700)));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('退避和確認中分開計數：確認中重送過兩次，退避照樣有三次', () => {
+    let s = run(ready(), { type: 'spin' }, { type: 'timeout' }, { type: 'timeout' }).s;
+    let fx: Effect[];
+    const id = s.request?.type === 'spin' ? s.request.roundId : '';
+    expect(s.tries).toBe(2);
+    for (const ms of [1000, 2000, 4000]) {
+      ({ s, fx } = run(s, busy(id)));
+      expect(fx).toEqual([{ type: 'timeoutIn', ms }]);
+      ({ s } = run(s, { type: 'timeout' }));
+    }
+    expect(s.tries).toBe(2);
+    // 退避重送之後再沒有回應：確認中照它自己的次數走，第 3 次重送後才重建連線。
+    ({ s, fx } = run(s, { type: 'timeout' }));
+    expect(fx).toContainEqual({ type: 'timeoutIn', ms: 5000 });
+    ({ fx } = run(s, { type: 'timeout' }));
+    expect(fx).toEqual([{ type: 'reconnect' }]);
+  });
+
+  test('重連的 Welcome 把兩個次數歸零', () => {
+    let { s, fx } = run(ready(), { type: 'spin' });
+    const id = spinId(fx);
+    ({ s } = run(s, busy(id), { type: 'timeout' }, busy(id), { type: 'down' }, welcome()));
+    ({ fx } = run(s, busy(id)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 1000 }]);
+  });
+
+  test('換種子中也一樣退避', () => {
+    const s = run(INITIAL, welcome({ active: null, pending: PENDING })).s;
+    const { s: s2, fx } = run(s, busy(''));
+    expect(s2.phase).toBe('seeding');
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 1000 }]);
+    expect(sent(run(s2, { type: 'timeout' }).fx)).toEqual([
+      { type: 'activate', clientSeed: 'seed-1', commit: 'p1' },
+    ]);
+  });
+});
+
+describe('連線狀態與能不能按旋轉（game-rules §12.1 條件 2；#85 U2）', () => {
+  const link = (status: 'ok' | 'unstable' | 'offline'): Event => ({ type: 'link', status });
+
+  test('Welcome 是正常；斷線是重連中；連著但太久沒收到是不穩；自動重連用完是離線', () => {
+    expect(INITIAL.link).toBe('reconnecting');
+    const s = ready();
+    expect(s.link).toBe('ok');
+    expect(run(s, { type: 'down' }).s.link).toBe('reconnecting');
+    expect(run(s, link('unstable')).s.link).toBe('unstable');
+    expect(run(s, link('unstable'), link('ok')).s.link).toBe('ok');
+    expect(run(s, { type: 'down' }, link('offline')).s.link).toBe('offline');
+    expect(run(s, { type: 'down' }, link('offline'), welcome()).s.link).toBe('ok');
+  });
+
+  test('重連中收到「正常」不算數：要等 Welcome 才回正常', () => {
+    expect(run(ready(), { type: 'down' }, link('ok')).s.link).toBe('reconnecting');
+  });
+
+  test.each([
+    ['不穩', [link('unstable')], 'unstable'],
+    ['重連中', [{ type: 'down' }], 'reconnecting'],
+    ['離線', [{ type: 'down' }, link('offline')], 'offline'],
+  ] as const)('%s：旋轉鍵停用，按了也不送', (_, events, why) => {
+    const s = run(ready(), ...events).s;
+    expect(blocked(s)).toBe(why);
+    expect(run(s, { type: 'spin' }).fx).toEqual([]);
+  });
+
+  test('轉動中變成不穩：這一局照常完成，不中斷', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, link('unstable'));
+    expect(s.phase).toBe('waiting');
+    expect(run(s, { type: 'spinResult', round: round(spinId(fx)) }).s.phase).toBe('landing');
+  });
+
+  test('登入失敗記下原因，連上之後清掉', () => {
+    const s = run(INITIAL, { type: 'loginError', reason: 'network' }).s;
+    expect(s.loginError).toBe('network');
+    expect(run(s, { type: 'loginError', reason: '' }).s.loginError).toBe('');
+    expect(run(s, welcome()).s.loginError).toBe('');
   });
 });

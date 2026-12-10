@@ -91,3 +91,10 @@ test('局號已經用過和格式錯分開：前者不能說那一局沒有成�
 test('不認得的訊息略過', () => {
   expect(decode(new Uint8Array(), T)).toBeNull();
 });
+
+test('伺服器忙碌和限流分開：兩者的退避間隔不同（game-rules §16，#85 G2）', () => {
+  const reject = (code: RejectCode) =>
+    decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }), T);
+  expect(reject(RejectCode.UNAVAILABLE)).toMatchObject({ code: 'busy' });
+  expect(reject(RejectCode.RATE_LIMITED)).toMatchObject({ code: 'limited' });
+});

@@ -1,6 +1,13 @@
 // 一局的狀態機（docs/spec/game-rules.md §2；第一版做哪些列見 §2.4）：事件進來，算出新狀態與要做的事。
 // 純函式：局號、玩家種子由呼叫端帶進來；送訊息、計時，以及把換種子紀錄與上次暫停的局存進 localStorage 由呼叫端做。
-import type { ActiveSeed, ClientMsg, Round, SeedRecord, ServerMsg } from '../shared/domain';
+import type {
+  ActiveSeed,
+  ClientMsg,
+  LoginError,
+  Round,
+  SeedRecord,
+  ServerMsg,
+} from '../shared/domain';
 
 export type Phase =
   | 'loading' // 還沒收到 Welcome
@@ -12,6 +19,12 @@ export type Phase =
 
 /** seed 一定帶著 State.warning，說明是哪一種種子警示。 */
 export type HaltReason = 'replaced' | 'outdated' | 'seed' | 'reset';
+
+/**
+ * 連線狀態（game-rules §12.1 條件 2）：正常、不穩、重連中、離線。Welcome 才回正常；斷線是重連中；
+ * 不穩與離線由連線模組判定（net/connection.ts，第一版的門檻見 §2.4）。只有正常可以按旋轉。
+ */
+export type Link = 'ok' | 'unstable' | 'reconnecting' | 'offline';
 
 /** 一局的結果哪裡和送出的請求對不上。 */
 export type Mismatch = 'lineBet' | 'commit' | 'totalBet' | 'clientSeed' | 'nonce';
@@ -51,7 +64,8 @@ type Welcome = ServerMsg & { type: 'welcome' };
 
 export interface State {
   readonly phase: Phase;
-  readonly online: boolean;
+  readonly link: Link;
+  readonly loginError: LoginError;
   /** 伺服器最後告知的餘額；呈現途中的局不算在內。 */
   readonly balance: number;
   readonly lineBets: readonly number[];
@@ -62,10 +76,20 @@ export interface State {
   readonly seed: ActiveSeed | null;
   /** waiting、seeding 送出、還沒有回應的請求；重送用同一份。 */
   readonly request: Spin | Activate | null;
-  /** 同一個請求已經重送幾次。 */
+  /** 同一個請求因為沒有回應已經重送幾次（確認中的重送）。 */
   readonly tries: number;
+  /** 同一個請求因為伺服器忙碌或限流已經退避幾次（退避重送，和 tries 分開算，§16）。 */
+  readonly backoffs: number;
+  /** 下一次 timeout 是退避計時到：重送一次、改啟動重送計時，不算確認中的次數。 */
+  readonly backoff: boolean;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
+  /** round 是補看的局（斷線期間完成、不是這一頁剛送出的）：標示出來、不演慶祝（舊版 §2.1 補看，#85 U3）。 */
+  readonly replay: boolean;
+  /** 補看期間保留的待決的局：演出結束後以同一局號重送（舊版 §2.1「補看｜演出結束」）。 */
+  readonly held: Spin | null;
+  /** 最後一個已呈現的局號（§2.1）；呼叫端存進 sessionStorage、放進 Hello。 */
+  readonly presented: string;
   readonly notice: '' | 'unavailable' | 'failed' | 'conflict' | 'insufficient';
   readonly halt: HaltReason | null;
   /** 換種子紀錄（§2.1）；呼叫端在它改變時存進 localStorage，而且在送出這一步的訊息之前。 */
@@ -81,6 +105,9 @@ export interface State {
 export type Event =
   | ServerMsg
   | { readonly type: 'down' }
+  /** 連線模組判定的不穩、離線，以及不穩之後恢復。 */
+  | { readonly type: 'link'; readonly status: Exclude<Link, 'reconnecting'> }
+  | { readonly type: 'loginError'; readonly reason: LoginError }
   | { readonly type: 'spin' }
   | { readonly type: 'bet'; readonly lineBet: number }
   | { readonly type: 'landed' }
@@ -102,7 +129,8 @@ export interface Fresh {
 
 export const INITIAL: State = {
   phase: 'loading',
-  online: false,
+  link: 'reconnecting',
+  loginError: '',
   balance: 0,
   lineBets: [],
   lineBet: 0,
@@ -111,7 +139,12 @@ export const INITIAL: State = {
   seed: null,
   request: null,
   tries: 0,
+  backoffs: 0,
+  backoff: false,
   round: null,
+  replay: false,
+  held: null,
+  presented: '',
   notice: '',
   halt: null,
   record: null,
@@ -124,6 +157,8 @@ export const INITIAL: State = {
 const FIRST_TIMEOUT_MS = 3000;
 const NEXT_TIMEOUT_MS = 5000;
 const MAX_TRIES = 3;
+/** 伺服器忙碌（UNAVAILABLE）時第 1、2、3 次退避等多久；限流照附帶的時間。兩者共用次數，用完就重建連線（§16）。 */
+const BACKOFF_MS = [1000, 2000, 4000] as const;
 
 export interface Next {
   readonly state: State;
@@ -168,7 +203,7 @@ const clientSeed = (server: ActiveSeed | null): Warning => ({ reason: 'clientSee
 
 function request(s: State, phase: 'waiting' | 'seeding', req: Spin | Activate): Next {
   return to(
-    { ...s, phase, request: req, tries: 0 },
+    { ...s, phase, request: req, tries: 0, backoffs: 0, backoff: false },
     { type: 'send', msg: req },
     { type: 'timeoutIn', ms: FIRST_TIMEOUT_MS },
   );
@@ -205,13 +240,17 @@ const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
     },
   );
 
-/** 呈現一局；同一期的局把下一個序號推到它之後。 */
-const present = (s: State, round: Round): Next =>
+/**
+ * 呈現一局；同一期的局把下一個序號推到它之後。replay 是補看（斷線期間完成的局），held 是補看完要重送的待決的局。
+ */
+const present = (s: State, round: Round, replay = false, held: Spin | null = null): Next =>
   to({
     ...s,
     phase: 'landing',
     request: null,
     round,
+    replay,
+    held,
     notice: '',
     seed:
       s.seed !== null && s.seed.commit === round.commit
@@ -221,15 +260,14 @@ const present = (s: State, round: Round): Next =>
 
 /**
  * 重連或拒絕帶回的局：是手上請求的結果就先核對（mismatch，用 prev 的種子期），不符就停在種子警示；
- * 不是（例如重新整理後拿回的局）就照常呈現，沒有請求可比。
+ * 不是（在別的分頁或裝置完成、或重新整理前沒送出的請求可比）就補看：標示出來、沒有請求可比，
+ * 手上的待決的局保留，演出結束後重送（舊版 §2.2 第 2.3 步）。
  */
 function presentReturned(next: State, prev: State, round: Round): Next {
-  const req = prev.request;
-  if (req?.type === 'spin' && req.roundId === round.roundId) {
-    const why = mismatch(prev, req, round);
-    if (why !== null) return settledMismatch(next, req, round, why);
-  }
-  return present(next, round);
+  const req = prev.request?.type === 'spin' ? prev.request : null;
+  if (req?.roundId !== round.roundId) return present(next, round, true, req);
+  const why = mismatch(prev, req, round);
+  return why === null ? present(next, round) : settledMismatch(next, req, round, why);
 }
 
 const activate = (r: SeedRecord): Activate => ({
@@ -252,19 +290,72 @@ export function broke(s: State): boolean {
 }
 
 /** 能不能按旋轉（game-rules §12.1）：null 是可以，否則是第一個不成立的條件。 */
-export function blocked(s: State): 'busy' | 'loading' | 'offline' | 'insufficient' | null {
+export function blocked(
+  s: State,
+): 'busy' | 'loading' | Exclude<Link, 'ok'> | 'insufficient' | null {
   if (s.phase === 'loading' || s.phase === 'seeding') return 'loading';
   if (s.phase !== 'idle') return 'busy';
-  if (!s.online) return 'offline';
+  if (s.link !== 'ok') return s.link;
   if (s.balance < totalBet(s)) return 'insufficient';
   return null;
 }
 
-/** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。 */
+/** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。重新整理後還沒收到 Welcome 時不扣（餘額還不知道）。 */
 export function shownBalance(s: State): number {
   if (s.phase === 'landing' && s.round !== null) return s.round.balanceBefore - s.round.totalBet;
-  if (s.request?.type === 'spin') return s.balance - s.request.lineBet * s.betUnits;
+  if (s.phase === 'waiting' && s.request?.type === 'spin') {
+    return s.balance - s.request.lineBet * s.betUnits;
+  }
   return s.balance;
+}
+
+/**
+ * 待決的局（§2.1 的 sessionStorage，第一版的做法見 §2.4）：送出的請求，連同送出時的種子期與總押注倍數。
+ * 重新整理後拿這兩個核對 Welcome 帶回的局（mismatch 用的就是它們），和同一頁重連時一樣。
+ */
+export interface Inflight {
+  readonly request: Spin;
+  readonly seed: ActiveSeed;
+  readonly betUnits: number;
+}
+
+/**
+ * 狀態從 before 變成 after 時，待決的局要怎麼改：送出新的請求就存，停輪、被拒、停下就清（null），其他不動（undefined）。
+ * 同一個請求的重送不重存：送出時的種子期不被重連後的 Welcome 蓋掉。有結果、還在停輪時保留：
+ * 重新整理後 Welcome 帶回的局還能核對。停下的路徑也清掉，重新整理後不會一再重送同一個被拒的請求（D-2026-12-09-C-03 決定 2）。
+ * 呼叫端在送出這一步的訊息之前寫進 sessionStorage。
+ */
+export function inflightChange(before: State, after: State): Inflight | null | undefined {
+  const req = after.request;
+  if (req?.type === 'spin') {
+    if (req === before.request || before.seed === null) return undefined;
+    return { request: req, seed: before.seed, betUnits: before.betUnits };
+  }
+  const had = before.request?.type === 'spin' || before.phase === 'landing';
+  return had && after.phase !== 'landing' ? null : undefined;
+}
+
+/**
+ * 重新整理後接回待決的局（§2.2 第 2、3 步）：收到 Welcome 之前先放回請求與送出時的種子期，
+ * Welcome 就照同一頁重連的路徑處理：伺服器帶回這一局就核對後呈現，沒有就以同一局號重送。
+ * 種子期因此也接著這一頁之前的：伺服器的種子期變了或不見了，和同一頁重連一樣停下（§2.4）。
+ */
+export function resume(s: State, p: Inflight): State {
+  return {
+    ...s,
+    request: p.request,
+    tries: 0,
+    seed: p.seed,
+    betUnits: p.betUnits,
+    lineBet: p.request.lineBet,
+  };
+}
+
+/** 連線模組報的狀態怎麼改目前的：不穩只從正常進入；恢復只從不穩回正常（重連中要等 Welcome）；離線一律接受。 */
+function nextLink(now: Link, got: Exclude<Link, 'reconnecting'>): Link {
+  if (got === 'offline') return 'offline';
+  if (got === 'unstable') return now === 'ok' ? 'unstable' : now;
+  return now === 'unstable' ? 'ok' : now;
 }
 
 export function step(s: State, e: Event, fresh: Fresh): Next {
@@ -286,7 +377,15 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
     case 'pong':
       return to(s);
     case 'down':
-      return to({ ...s, online: false, phase: s.phase === 'seeding' ? 'loading' : s.phase });
+      return to({
+        ...s,
+        link: 'reconnecting',
+        phase: s.phase === 'seeding' ? 'loading' : s.phase,
+      });
+    case 'link':
+      return to({ ...s, link: nextLink(s.link, e.status) });
+    case 'loginError':
+      return to({ ...s, loginError: e.reason });
     case 'spin':
       if (blocked(s) !== null || s.seed === null) return to(s);
       return request({ ...s, notice: '', flagged: null }, 'waiting', {
@@ -299,12 +398,21 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return s.phase === 'idle' && s.lineBets.includes(e.lineBet)
         ? to({ ...s, lineBet: e.lineBet, notice: '' })
         : to(s);
-    case 'landed':
+    case 'landed': {
       if (s.phase !== 'landing' || s.round === null) return to(s);
-      return to(
-        { ...s, phase: 'idle', balance: s.round.balanceAfter },
-        { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } },
-      );
+      const ack: Effect = { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } };
+      const shown: State = {
+        ...s,
+        phase: 'idle',
+        balance: s.round.balanceAfter,
+        presented: s.round.roundId,
+        held: null,
+      };
+      if (s.held === null) return to(shown, ack);
+      // 補看完還有待決的局：先確認補看的那一局，再以同一局號重送（舊版 §2.1「補看｜演出結束」）。
+      const again = request(shown, 'waiting', s.held);
+      return to(again.state, ack, ...again.effects);
+    }
     case 'timeout':
       return timeout(s);
     case 'halt':
@@ -316,7 +424,8 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   const base: State = {
     ...s,
-    online: true,
+    link: 'ok',
+    loginError: '',
     balance: m.balance,
     lineBets: m.lineBets,
     lineBet: m.lineBets.includes(s.lineBet) ? s.lineBet : (m.lineBets[0] ?? 0),
@@ -430,18 +539,31 @@ function seedActivated(s: State, active: ActiveSeed | null): Next {
 
 function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
   if (s.request === null) return to(s);
-  if (m.code === 'busy') {
-    return to({ ...s, tries: s.tries + 1 }, retryTimer(Math.max(m.retryAfterMs, 1000)));
+  if (m.code === 'busy' || m.code === 'limited') {
+    const nth = BACKOFF_MS[s.backoffs];
+    if (nth === undefined) {
+      return to({ ...s, tries: 0, backoffs: 0, backoff: false }, { type: 'reconnect' });
+    }
+    const wait = m.code === 'limited' ? m.retryAfterMs : nth;
+    return to({ ...s, backoffs: s.backoffs + 1, backoff: true }, retryTimer(wait));
   }
   if (m.code === 'version') return halt(s, 'outdated');
   if (m.code === 'seed' || s.request.type === 'activate') return warn(s, { reason: 'rejected' });
   if (m.roundId !== s.request.roundId) return to(s);
   const idle: State = { ...s, phase: 'idle', request: null, balance: m.balance };
   switch (m.code) {
-    case 'unseen':
-      return m.unseen === null
-        ? to({ ...idle, notice: 'failed' })
-        : presentReturned(idle, s, m.unseen);
+    case 'unseen': {
+      const u = m.unseen;
+      if (u === null) return to({ ...idle, notice: 'failed' });
+      // 已經呈現過、只是確認沒送到：不重播，補送確認再重送同一個請求（舊版 §2.1）。
+      if (u.roundId !== s.presented) return presentReturned(idle, s, u);
+      const again = request({ ...s, balance: m.balance }, 'waiting', s.request);
+      return to(
+        again.state,
+        { type: 'send', msg: { type: 'ack', roundId: u.roundId } },
+        ...again.effects,
+      );
+    }
     case 'unavailable-title':
       return to({ ...idle, notice: 'unavailable' });
     case 'insufficient':
@@ -458,6 +580,14 @@ const retryTimer = (ms: number): Effect => ({ type: 'timeoutIn', ms });
 
 function timeout(s: State): Next {
   if (s.request === null) return to(s);
+  // 退避計時到：重送，啟動重送計時；確認中的次數不動（退避期間它的計時暫停，§16）。
+  if (s.backoff) {
+    return to(
+      { ...s, backoff: false },
+      { type: 'send', msg: s.request },
+      retryTimer(NEXT_TIMEOUT_MS),
+    );
+  }
   if (s.tries >= MAX_TRIES) return to({ ...s, tries: 0 }, { type: 'reconnect' });
   return to(
     { ...s, tries: s.tries + 1 },

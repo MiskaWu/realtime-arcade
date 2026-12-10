@@ -1,7 +1,7 @@
 // 停下來的對話框與訊息列的文字（game-rules §2.3 第 5 點、§12）。純函式：畫面層只把它放進 DOM。
 // 用詞照下注區：玩家看到的是「總押注」，不是線注；沒有結算的一律說「積分沒有變動」。
-import type { ActiveSeed } from '../shared/domain';
-import type { HaltReason, Mismatch, Settled, State, Warning } from '../state/game';
+import type { ActiveSeed, LoginError, Round } from '../shared/domain';
+import type { HaltReason, Link, Mismatch, Settled, State, Warning } from '../state/game';
 
 export interface Dialog {
   readonly title: string;
@@ -156,3 +156,38 @@ export function stopDialog(s: State): Dialog | null {
   const [title, body, button] = HALT[s.halt];
   return { title, body, button, seeds: [], balance: '' };
 }
+
+/**
+ * 補看的局（斷線期間完成、不是這一頁剛送出的）在訊息列的文字：先說是補看，玩家才不會以為剛剛才贏（#85 U3）。
+ * 用詞照贏分欄：贏分不到總押注叫回收。
+ */
+export function replayText(r: Round): string {
+  const head = '斷線期間完成的局';
+  if (r.totalWin === 0) return `${head}：沒有中獎`;
+  return `${head}：${r.totalWin >= r.totalBet ? '贏' : '回收'} ${fmt(r.totalWin)}`;
+}
+
+/** 連線膠囊的文字（§12.1 條件 2 的四級）；還沒進場時的重連中說「連線中」。 */
+export function linkText(s: State): string {
+  const text: Record<Link, string> = {
+    ok: '連線正常',
+    unstable: '連線不穩',
+    reconnecting: s.phase === 'loading' ? '連線中' : '重新連線中',
+    offline: '已離線',
+  };
+  return text[s.link];
+}
+
+/** 旋轉鍵旁：連線不是正常時不能按的原因（§12.1 條件 2）。離線時旋轉鍵換成「重新連線」。 */
+export const LINK_BLOCKED: Readonly<Record<Exclude<Link, 'ok'>, string>> = {
+  unstable: '連線不穩，暫停下注',
+  reconnecting: '重新連線中',
+  offline: '已離線，按「重新連線」再試',
+};
+
+/** 訪客登入失敗時訊息列說原因；登入會自己重試，玩家不用做什麼（#85 U2）。 */
+export const LOGIN_FAILED: Readonly<Record<Exclude<LoginError, ''>, string>> = {
+  network: '沒有網路，連上之後會自動登入',
+  limited: '登入太頻繁，稍後會自動再試',
+  server: '伺服器暫時無法登入，稍後會自動再試',
+};
