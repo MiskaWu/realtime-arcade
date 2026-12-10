@@ -19,7 +19,7 @@ flowchart LR
             MR["搶記憶體<br/>a / b 兩個位子換版"]
             BA["百家樂<br/>a / b 兩個位子換版"]
             SL["老虎機<br/>a / b 兩個位子換版"]
-            OPS["營運後台 /ops/<br/>只讀統計（進行中）"]
+            OPS["營運後台 /backoffice/<br/>只讀統計（進行中）"]
             GM["GM 後台 /gm/<br/>經帳本調整積分（進行中）"]
             PG[("PostgreSQL<br/>只在專案內部網路")]
         end
@@ -62,7 +62,7 @@ flowchart LR
 | 每款在 /遊戲名/ 底下 | 剝掉前綴再轉給伺服器，根目錄暫時轉址，`/metrics` 與 `/debug` 一律擋 | [deploy/README.md](../deploy/README.md)「多款遊戲的網址怎麼分」 |
 | a / b 兩個位子換版 | 新位子就緒了才停舊位子；排空中的位子仍收得到帶它 cookie 的重連 | [deploy/README.md](../deploy/README.md)、[deploy/helm/README.md](../deploy/helm/README.md)「換版」 |
 | 三款遊戲各一個伺服器 | 同一份映像，每款一個執行檔，前端由該款伺服器提供；收哪些遊戲讀 `game.mk` 的能力宣告 | [deploy/README.md](../deploy/README.md)「映像」、`games/<遊戲>/game.mk` |
-| 營運後台 /ops/ | 只經各款的統計介面取資料，不連任何遊戲的資料庫；介面是 `arcadeops.v1`；頁面進行中 | [ADR-0002](adr/0002-ops-backoffice.md)、[platform/opsmetrics/SPEC.md](../platform/opsmetrics/SPEC.md) |
+| 營運後台 /backoffice/ | 只經各款的統計介面取資料，不連任何遊戲的資料庫；介面是 `arcadeops.v1`；頁面進行中 | [ADR-0002](adr/0002-ops-backoffice.md)、[platform/opsmetrics/SPEC.md](../platform/opsmetrics/SPEC.md) |
 | GM 後台 /gm/ | 經 `platform/ledger` 記複式帳、稽核紀錄以雜湊串起、超過門檻要第二人核准；正式環境一律拒絕寫入；目前只接百家樂；頁面進行中 | [ADR-0005](adr/0005-gm-backoffice.md)、[platform/gm/README.md](../platform/gm/README.md) |
 | PostgreSQL | 只在專案內部網路，目前只有搶記憶體用；百家樂與老虎機的帳在記憶體，部署會清空 | [deploy/README.md](../deploy/README.md)「新遊戲的伺服器要配合什麼」 |
 | Parameter Store 與 podman secret | 平台每次部署把 `/專案/名稱` 同步成 podman secret，值不進 repo | [deploy/README.md](../deploy/README.md)「podman secret」那段 |

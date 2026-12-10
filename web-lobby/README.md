@@ -15,7 +15,7 @@
 | `render.sh` | `render.sh <上架的遊戲> <試營運的遊戲> <服務…>` 印出整頁（前兩段以空白分隔、可以是空字串；服務是遊戲或後台的 id）；`deploy/bundle/build.sh` 呼叫它 |
 | `render.test.sh` | `render.sh` 的回歸測試，也檢查樣板 CSS 的幾條不變量（CI 在 `image.yml` 的 bundle job 跑） |
 
-本機看頁面：`web-lobby/render.sh "" "" baccarat memory-rush slots ops gm > /tmp/lobby.html`（正式站的樣子：`render.sh "baccarat memory-rush slots" "baccarat memory-rush slots" baccarat memory-rush slots`），用瀏覽器開那個檔；網址後面加 `#baccarat` 看從遊戲回來的樣子。
+本機看頁面：`web-lobby/render.sh "" "" baccarat memory-rush slots backoffice gm > /tmp/lobby.html`（正式站的樣子：`render.sh "baccarat memory-rush slots" "baccarat memory-rush slots" baccarat memory-rush slots`），用瀏覽器開那個檔；網址後面加 `#baccarat` 看從遊戲回來的樣子。
 
 ## 加一款
 
