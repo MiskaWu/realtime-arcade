@@ -6,7 +6,7 @@
 ## 基本資料
 
 - 類型：即時多人（四人同房，伺服器權威的 tick 模擬）
-- 規格：[game-rules.md](docs/spec/game-rules.md)、[netcode.md](docs/spec/netcode.md)、[protocol.md](docs/spec/protocol.md)　企劃書：尚無（見待補清單）　設計產物：尚無（見待補清單）
+- 規格：[game-rules.md](docs/spec/game-rules.md)、[netcode.md](docs/spec/netcode.md)、[protocol.md](docs/spec/protocol.md)　企劃書：[design-brief.md](docs/design-brief.md)　設計產物：[design/](docs/design/README.md)
 - 使用的 platform 模組：尚無（`platform/` 的模組由 P 線抽出後改用；見 ADR-0001）
 - 協定套件：`memoryrush.v1`（`proto/memoryrush/v1/`）
 
