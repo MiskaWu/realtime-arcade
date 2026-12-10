@@ -1,0 +1,26 @@
+# 第二款「霓虹礦坑」，純路數（D-2026-12-09-S2-01 的退路）。規格與推導見 games/slots/docs/spec/titles/neon-quarry.md；改任何會影響結果的欄位都會改變版本雜湊，要重新數學複核。
+schema: slots.title/v1
+id: neon-quarry
+name: 霓虹礦坑
+grid: {reels: 5, rows: 3}
+symbols:
+  - {code: W, id: WILD, name: 礦燈, kind: wild}
+  - {code: D, id: DIAMOND, name: 鑽石, kind: normal}
+  - {code: R, id: RUBY, name: 紅寶石, kind: normal}
+  - {code: E, id: EMERALD, name: 祖母綠, kind: normal}
+  - {code: B, id: SAPPHIRE, name: 藍寶石, kind: normal}
+  - {code: A, id: ACE, name: A, kind: normal}
+  - {code: K, id: KING, name: K, kind: normal}
+  - {code: Q, id: QUEEN, name: Q, kind: normal}
+  - {code: J, id: JACK, name: J, kind: normal}
+bet:
+  line_bet_options: [1, 2, 5, 10]
+mechanics:
+  - id: ways
+    params: {min_count: 3, units: 25}
+paytable: paytable.yaml
+versions:
+  - {id: rtp96, reels: reels/rtp96.yaml, rtp: "300001/312500"}
+  - {id: rtp94, reels: reels/rtp94.yaml, rtp: "587513/625000"}
+  - {id: rtp92, reels: reels/rtp92.yaml, rtp: "57499/62500"}
+default_version: rtp96

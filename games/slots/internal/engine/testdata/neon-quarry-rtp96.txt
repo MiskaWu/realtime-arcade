@@ -1,0 +1,43 @@
+slots.title/v1
+id=neon-quarry
+grid=5x3
+symbol=W,WILD,wild
+symbol=D,DIAMOND,normal
+symbol=R,RUBY,normal
+symbol=E,EMERALD,normal
+symbol=B,SAPPHIRE,normal
+symbol=A,ACE,normal
+symbol=K,KING,normal
+symbol=Q,QUEEN,normal
+symbol=J,JACK,normal
+mechanic=ways;min_count=3;units=25
+pay=DIAMOND,3,20
+pay=DIAMOND,4,75
+pay=DIAMOND,5,300
+pay=RUBY,3,15
+pay=RUBY,4,45
+pay=RUBY,5,150
+pay=EMERALD,3,10
+pay=EMERALD,4,30
+pay=EMERALD,5,90
+pay=SAPPHIRE,3,8
+pay=SAPPHIRE,4,20
+pay=SAPPHIRE,5,60
+pay=ACE,3,4
+pay=ACE,4,10
+pay=ACE,5,40
+pay=KING,3,4
+pay=KING,4,9
+pay=KING,5,30
+pay=QUEEN,3,3
+pay=QUEEN,4,8
+pay=QUEEN,5,25
+pay=JACK,3,2
+pay=JACK,4,6
+pay=JACK,5,20
+version=rtp96;rtp=300001/312500
+strip=1,K E R Q B D D D A J K Q K E J B K A Q R K J Q E K B A K Q J
+strip=2,W R B E A K D D D J Q B A K R E J W Q B A K J R E B A K Q J
+strip=3,W R B E A K D D D J Q B A K R E J W Q B A K J R E B A K Q J
+strip=4,W R B E A K D D D J W B A Q K R E J B A K W J R E B A Q K J
+strip=5,R B E K A D D D Q J K B A R Q E J K B A Q J K R E B A K Q J

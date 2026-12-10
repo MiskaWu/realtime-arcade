@@ -1,0 +1,7 @@
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起。三個版本只差第 1 輪
+strips:
+  - "K E R Q B D D D A J K Q K E J B J A Q R K J Q E K B J K Q J"
+  - "W R B E A K D D D J Q B A K R E J W Q B A K J R E B A K Q J"
+  - "W R B E A K D D D J Q B A K R E J W Q B A K J R E B A K Q J"
+  - "W R B E A K D D D J W B A Q K R E J B A K W J R E B A Q K J"
+  - "R B E K A D D D Q J K B A R Q E J K B A Q J K R E B A K Q J"
