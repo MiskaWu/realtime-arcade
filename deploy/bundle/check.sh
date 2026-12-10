@@ -13,9 +13,9 @@
 #   - 對外服務的 MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址（只收位址，驗收 E4）
 #   - 本專案映像（Entrypoint 在 /app/ 底下）沒有 shell：HealthCmd 要寫成「CMD /app/…」（podman 唯一直接執行的寫法）
 #   - 專案自己的網路 Internal=true（資料庫只在內部網路）
-#   - 不用 NetworkAlias= 和 Network=…:alias= 並用（podman 會丟掉後者）；管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1
+#   - 不用 NetworkAlias= 和 Network=…:alias= 並用（範本只用後者）；管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1
 #   - 契約：單元的每一行只收範本（build.sh 從 templates/、game/、services/ 產生）會產生的寫法，其他一律擋（D-2026-12-10-B-01）；
-#     還沒綁的是「哪個單元能寫哪些鍵與值」，終局是逐行對照範本，另開追蹤：
+#     還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照下面那條綁），終局是逐行對照範本，另開追蹤：
 #     每一行是範本的樣子（段名整行是 [段]、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的「鍵=值」）；
 #     單元檔名只收範本產生的那幾種（unit_stem）；
 #     每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，
@@ -25,8 +25,11 @@
 #     另外核對指到的東西在這個部署包裡：Network= 只能是 edge.network 或部署包裡的網路，Volume= 只掛部署包裡的具名卷，Requires=、After= 只拉部署包裡的單元，
 #     NetworkName=、VolumeName= 等於檔名。鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續、不用 CRLF
 #   - 範圍：這支檢查防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台（#114 P-26）
-#   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙）：任何單元都不帶平台服務的權杖、網址與網段（Secret <專案>_<服務>_token、MR_<服務>_…，
-#     服務清單照 deploy/services.json），也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）
+#   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙；服務清單照 deploy/services.json）：任何單元都不拿平台服務的權杖
+#     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（只放行 plat_env 明列的，
+#     只寫在那個服務自己的單元、值照專案的環境），也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
+#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Requires=、After=、
+#     Environment 的值不含 ://、Entrypoint 是 /app/<服務>/server
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -253,10 +256,10 @@ for f in "$dir"/quadlet/*; do
       if [[ " $multi_keys " != *" $k "* ]]; then
         c=${seen[$sec:$k]:-0}
         seen[$sec:$k]=$((c + 1))
-        ((c == 0)) || err "$xn" "$k= 只能有一個：quadlet、systemd 只取其中一行，檢查讀到的可能和實際的不同"
+        ((c == 0)) || err "$xn" "$k= 只能有一個：範本只寫一行"
       elif [[ "$k" == Environment ]]; then
         ek=${v%%=*}
-        [[ "$envkeys" != *" $ek "* ]] || err "$xn" "Environment=$ek 只能設一次：兩行時 systemd 只用後面那行，檢查讀到的可能和實際的不同"
+        [[ "$envkeys" != *" $ek "* ]] || err "$xn" "Environment=$ek 只能設一次：範本只寫一行"
         envkeys+="$ek "
       fi
     fi
@@ -333,7 +336,7 @@ for f in "$dir"/quadlet/*.container; do
     [[ -f "$dir/quadlet/${v%%:*}" ]] || err "$n" "Volume=$v：只掛這個部署包裡的具名卷（$project-<名稱>.volume:<容器內路徑>），不掛主機路徑"
   done < <(vals "$f" Container Volume)
   if [[ -n "$(vals "$f" Container NetworkAlias)" ]] && awk '$2 != "-" { f = 1 } END { exit !f }' <<<"$nl"; then
-    err "$n" "NetworkAlias= 和 Network=…:alias= 不能並用：有 NetworkAlias= 時 podman 會丟掉逐網路的別名（本機 podman 6.2 實測，deploy/README.md「平台服務」）"
+    err "$n" "NetworkAlias= 和 Network=…:alias= 不能並用：範本只用 Network=…:alias="
   fi
   envs=$(vals "$f" Container Environment)
   adm=$(sed -n 's/^MR_ADMIN_ADDR=//p' <<<"$envs" | tail -n 1)
@@ -377,7 +380,7 @@ for f in "$dir"/quadlet/*.container; do
     [[ "$(vals "$f" Container Notify | tail -n 1)" == healthy ]] || err "$n" "對外服務要設 Notify=healthy（健康了才算啟動完成，平台才停舊位子）"
     mapfile -t al < <(awk '$1 == "edge.network" && $2 != "-" { print $2 }' <<<"$nl" | tr ',' '\n')
     ((${#al[@]})) ||
-      err "$n" "對外服務的別名要寫在 Network=edge.network:alias=<名稱> 上（edge-caddy 用它找上游；不用 NetworkAlias=：它套在每一條網路上，有它時 podman 又會丟掉逐網路的別名）"
+      err "$n" "對外服務的別名要寫在 Network=edge.network:alias=<名稱> 上（範本就是這樣；edge-caddy 用它找上游）"
     for a in "${al[@]}"; do aliases+=("${a//%i/a}" "${a//%i/b}"); done
     tp=$(vals "$f" Container Environment | sed -n "s/^MR_TRUSTED_PROXIES=//p" | tail -n 1)
     [[ "$tp" == "$EDGE_CADDY_IP" ]] ||
@@ -400,29 +403,62 @@ for f in "$dir"/quadlet/*.network; do
   [[ "$(vals "$f" Network Internal | tail -n 1)" == true ]] || err "${f##*/}" "專案自己的網路要 Internal=true（資料庫只在內部網路）"
 done
 
-# 平台服務的權杖、網址與網段：任何單元都不帶（平台服務不呼叫遊戲，D-2026-12-10-B-01 丙）。服務清單照 deploy/services.json
+# 平台服務（D-2026-12-10-B-01 丙：平台服務不呼叫遊戲）。服務清單照 deploy/services.json，規則照下面兩張表：
+#   - 任何單元：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數；
+#     只有 plat_env 明列的變數能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
+#   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 的值不含 ://；
+#     Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這兩張表，PR 說明為什麼安全
+declare -A plat_env=([gm]=MR_GM_ENV)
+declare -A plat_stage=([next]=staging [prod]=prod)
+plat_unit_none="Container:Secret Container:Volume Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
   pids=''
 fi
+env_now=$(svc env-of "$project" 2>&1) || env_now=''
+stage=''
+[[ -n "$env_now" ]] && stage=${plat_stage[$env_now]-}
 for pc in $pids; do
   tok="${project}_${pc//-/_}_token"
   pcu=${pc^^}
   pcu=${pcu//-/_}
+  own="$project-x-$pc@.container"
   for f in "$dir"/quadlet/*.container; do
     n=${f##*/}
     while IFS= read -r v; do
       read -r -a items <<<"$v" # 照空白拆開，同一行裡的每一個都算
       for s in "${items[@]}"; do
-        t=''
+        t='' sn=${s%%,*}
         [[ ",$s," =~ ,target=([^,]*), ]] && t=${BASH_REMATCH[1]}
-        [[ "${s%%,*}" != "$tok" && ! "$t" =~ ^MR_${pcu}_ ]] || err "$n" "Secret=$s：不給平台服務 $pc 的權杖（範本不產生）"
+        [[ "${sn,,}" != "${tok,,}" && ! "${t^^}" =~ ^MR_${pcu}_ ]] || err "$n" "Secret=$s：不給平台服務 $pc 的權杖（範本不產生）"
       done
     done < <(vals "$f" Container Secret)
     while IFS='=' read -r k v; do
-      [[ ! "$k" =~ ^MR_${pcu}_([A-Z0-9_]+_URL|PEER_NET|ADDR|TOKEN)$ ]] || err "$n" "$k=$v：不給平台服務 $pc 的網址、網段、內部端點與權杖（範本不產生）"
+      [[ "${k^^}" =~ ^MR_${pcu}_ ]] || continue
+      if [[ "$n" == "$own" && " ${plat_env[$pc]-} " == *" $k "* ]]; then
+        [[ -n "$stage" && "$v" == "$stage" ]] ||
+          err "$n" "$k=$v：要照專案的環境填（$project 是 ${env_now:-不認得的環境}，範本填 ${stage:-（沒有）}）"
+      else
+        err "$n" "$k=$v：不給平台服務 $pc 的變數（範本只有 ${plat_env[$pc]:-（沒有）}，只寫在 $own）"
+      fi
     done < <(vals "$f" Container Environment)
   done
+  f="$dir/quadlet/$own"
+  [[ -f "$f" ]] || continue
+  envs=$(svc envs "$pc" 2>&1) || envs=''
+  [[ -n "$env_now" && " $envs " == *" $env_now "* ]] ||
+    err "$own" "$pc 不放進 ${env_now:-$project 這個} 環境（deploy/services.json 的 envs 是「$envs」）"
+  while IFS= read -r v; do
+    [[ "${v%%:*}" == edge.network ]] || err "$own" "Network=$v：平台服務的單元只加入 edge.network（範本就是這樣）"
+  done < <(vals "$f" Container Network)
+  for sk in $plat_unit_none; do
+    [[ -z "$(vals "$f" "${sk%%:*}" "${sk#*:}")" ]] || err "$own" "平台服務的單元不收 ${sk#*:}=（範本沒有）"
+  done
+  while IFS='=' read -r k v; do
+    [[ "$v" != *://* ]] || err "$own" "Environment=$k=$v：平台服務的單元不帶網址（範本沒有）"
+  done < <(vals "$f" Container Environment)
+  ep=$(vals "$f" Container Entrypoint | tail -n 1)
+  [[ "$ep" == "/app/$pc/server" ]] || err "$own" "Entrypoint=$ep：平台服務的單元要是 /app/$pc/server（範本就是這樣）"
 done
 
 caddy=()
