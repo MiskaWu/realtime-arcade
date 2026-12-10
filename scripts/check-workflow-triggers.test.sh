@@ -131,6 +131,34 @@ expect_out 1 "觸發：審查 workflow 掛 environment" "review.yml 用 pull_req
 base
 printf 'on: [pull_request_target]\njobs:\n  review:\n    permissions: { id-token: write }\n    steps:\n      - uses: aws-actions/configure-aws-credentials@x\n        with: { role-to-assume: "${{ secrets.ARCADE_NEXT_PUSH_ROLE }}" }\n' >"$wf/review.yml"
 expect_out 1 "觸發：審查 workflow 換雲端身分" "review.yml 用 pull_request_target，不得換雲端身分" "$chk" "$d"
+# 資安快審第一輪（#124）：例外只看審查 workflow 自己的步驟，可重用 workflow 與多出來的觸發都繞得過
+base
+printf 'on: [pull_request_target, schedule]\npermissions: { id-token: write }\njobs:\n  r: { runs-on: x, steps: [ { run: "true" } ] }\n' >"$wf/review.yml"
+expect_out 1 "觸發：審查 workflow 只能有這一個觸發（不靠 check-review-check.sh）" "review.yml 用 pull_request_target，不得有別的觸發（多了 schedule）" "$chk" "$d"
+base
+w review.yml <<'EOF'
+on: pull_request_target
+permissions: { id-token: write, contents: read }
+jobs:
+  r:
+    uses: ./.github/workflows/rel.yml
+    secrets: inherit
+EOF
+w rel.yml <<'EOF'
+on: [push, workflow_call]
+jobs:
+  d:
+    runs-on: ubuntu-latest
+    environment: prod
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with: { role-to-assume: "${{ secrets.ARCADE_DEPLOY_ROLE }}", aws-region: x }
+EOF
+expect_out 1 "觸發：審查 workflow 呼叫可重用 workflow" "review.yml 用 pull_request_target，不得呼叫可重用 workflow" "$chk" "$d"
+expect_out 1 "權杖：被呼叫的 workflow 沒寫 permissions（繼承呼叫端的權杖）" "rel.yml 能拿 OIDC 權杖，觸發只能是 push、pull_request（多了 workflow_call）" "$chk" "$d"
+base
+printf 'on: [pull_request_target]\njobs:\n  review:\n    env: { ALL: "${{ toJSON(secrets) }}" }\n    steps: [ { run: "true" } ]\n' >"$wf/review.yml"
+expect_out 1 "觸發：審查 workflow 拿整包秘密" "review.yml 用 pull_request_target，不得引用正式環境的角色或整包秘密" "$chk" "$d"
 
 # 規則二：能拿 OIDC 權杖的 workflow 只能由 push、pull_request 觸發
 base
@@ -151,6 +179,16 @@ expect_out 1 "權杖：write-all 也算" "ci.yml 能拿 OIDC 權杖" "$chk" "$d"
 base
 printf 'on: [push, schedule]\njobs:\n  a:\n    permissions: { "id-tok\\x65n": write }\n    steps: [ { run: "true" } ]\n' >"$wf/ci.yml"
 expect_out 1 "權杖：權限名稱用跳脫字元" "ci.yml 能拿 OIDC 權杖" "$chk" "$d"
+# 看有沒有在用，不只看權限宣告（資安快審第一輪）
+base
+printf 'on: workflow_call\njobs:\n  d:\n    runs-on: x\n    steps:\n      - uses: aws-actions/configure-aws-credentials@v4\n        with: { role-to-assume: "${{ secrets.ARCADE_NEXT_PUSH_ROLE }}" }\n' >"$wf/img.yml"
+expect_out 1 "權杖：只有 workflow_call、沒寫 permissions、換預備身分" "img.yml 能拿 OIDC 權杖，觸發只能是 push、pull_request（多了 workflow_call）" "$chk" "$d"
+base
+printf 'on: workflow_call\njobs:\n  d: { runs-on: x, steps: [ { run: "true" } ] }\n' >"$wf/lib.yml"
+expect_out 1 "權杖：可被呼叫的 workflow 一律當成拿得到權杖" "lib.yml 能拿 OIDC 權杖" "$chk" "$d"
+base
+printf 'on: [push, schedule]\njobs:\n  a:\n    steps:\n      - uses: aws-actions/configure-aws-credentials@x\n        with: { role-to-assume: "${{ secrets.ARCADE_NEXT_PUSH_ROLE }}" }\n' >"$wf/image.yml"
+expect_out 1 "權杖：沒寫 id-token，但有換身分的步驟" "image.yml 能拿 OIDC 權杖，觸發只能是 push、pull_request（多了 schedule）" "$chk" "$d"
 
 # 規則三：正式環境的身分一定要經 prod 環境（擁有者核准）
 base
@@ -170,7 +208,26 @@ printf 'on: [push]\nenv:\n  ROLE: ${{ secrets.ARCADE_DEPLOY_ROLE }}\njobs:\n  a:
 expect_out 1 "身分：workflow 層的 env 引用正式環境角色" "release.yml 的 workflow 層 env 引用了正式環境的角色" "$chk" "$d"
 base
 printf 'on: [push]\njobs:\n  a:\n    permissions: { id-token: write }\n    steps:\n      - run: aws sts assume-role-with-web-identity --role-arn "$R" --web-identity-token "$T"\n' >"$wf/image.yml"
-expect_out 1 "身分：在 workflow 裡直接用 CLI 換身分" "image.yml 的 job a 直接用 CLI 換身分" "$chk" "$d"
+expect_out 1 "身分：在 workflow 裡直接用 CLI 換身分" "image.yml 的 job a 自己拿權杖或換身分" "$chk" "$d"
+# 資安快審第一輪的建議：拿得到全部秘密的寫法當成正式身分；自己拿 OIDC 權杖、用 SDK 的環境變數換身分也擋
+base
+printf 'on: [push]\njobs:\n  d:\n    env: { ALL: "${{ toJSON( secrets ) }}" }\n    steps: [ { run: "true" } ]\n' >"$wf/x.yml"
+expect_out 1 "身分：toJSON(secrets) 拿全部秘密" "x.yml 的 job d 用了正式環境的身分" "$chk" "$d"
+base
+printf 'on: [push]\njobs:\n  d:\n    steps:\n      - uses: aws-actions/configure-aws-credentials@x\n        with: { role-to-assume: "${{ secrets[format(%s, %s)] }}" }\n' "'ARCADE_{0}'" "'DEPLOY_ROLE'" >"$wf/x.yml"
+expect_out 1 "身分：secrets[運算式] 動態取秘密" "x.yml 的 job d 用了正式環境的身分" "$chk" "$d"
+base
+printf 'on: [push]\njobs:\n  d:\n    uses: example/wf/.github/workflows/deploy.yml@0123456789abcdef0123456789abcdef01234567\n    secrets: inherit\n' >"$wf/x.yml"
+expect_out 1 "身分：把全部秘密交給可重用 workflow（secrets: inherit）" "x.yml 的 job d 用了正式環境的身分" "$chk" "$d"
+base
+printf 'on: [push]\njobs:\n  d:\n    permissions: { id-token: write }\n    steps:\n      - run: |\n          curl -sH "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" > /tmp/t\n' >"$wf/x.yml"
+expect_out 1 "身分：自己向 OIDC 權杖網址要權杖" "x.yml 的 job d 自己拿權杖或換身分" "$chk" "$d"
+base
+printf 'on: [push]\njobs:\n  d:\n    env: { AWS_WEB_IDENTITY_TOKEN_FILE: /tmp/t, AWS_ROLE_ARN: x }\n    steps: [ { run: aws sts get-caller-identity } ]\n' >"$wf/x.yml"
+expect_out 1 "身分：用 SDK 的環境變數換身分（寫在鍵名）" "x.yml 的 job d 自己拿權杖或換身分" "$chk" "$d"
+base
+printf 'on: [push]\njobs:\n  d:\n    permissions: { id-token: write }\n    steps:\n      - uses: aws-actions/configure-aws-credentials@x\n        with: { role-to-assume: "${{ secrets[%s] }}" }\n' "'ARCADE_NEXT_PUSH_ROLE'" >"$wf/image.yml"
+expect 1 "身分：secrets['名稱'] 寫法的預備角色，role-to-assume 比對不到就當正式（不掛 prod 擋下）" "$chk" "$d"
 
 # 判斷不了的檔不放行
 base
