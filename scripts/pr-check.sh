@@ -2,6 +2,8 @@
 # CI 只在 PR 跑、只需要 git 的檢查（ci.yml l0-static 的 check-sim-tests、check-commit-msgs），本機 make verify-l0 與
 # verify-fast 也經這裡跑同一支（lessons L-028）。用法：pr-check.sh [--needs-commits] <檢查腳本>，檢查腳本收一個參數 <基準>。
 # 基準：PR_BASE 有值就照用、不略過（CI 傳 origin/<基準分支>）；沒有就是 HEAD 與 origin/main 的分岔點。
+# CI=true 而 PR_BASE 是空的就失敗：ci.yml 的步驟漏了 env 時，不能落到本機的略過規則安靜放行
+# （Makefile 的 proto-check 同一種寫法；ci.yml 漏了 PR_BASE 由 ci-parity.test.sh 在靜態檢查先擋）。
 # 本機略過的情況印一行「略過 <檢查>：<原因>」、結束碼 0，不安靜略過：沒有 origin/main、目前在 main 上、
 # 帶 --needs-commits 而分支上還沒有自己的 commit（提交訊息檢查沒有東西可查；動到 sim 的檢查照樣看工作樹）。
 set -uo pipefail
@@ -13,6 +15,10 @@ fi
 check=${1:?用法：pr-check.sh [--needs-commits] <檢查腳本>}
 name=$(basename "$check" .sh)
 if [[ -n ${PR_BASE:-} ]]; then exec "$check" "$PR_BASE"; fi
+if [[ ${CI:-} == true ]]; then
+  echo "$name：CI 裡沒有 PR_BASE，無從決定基準（ci.yml 跑這一步要傳 PR_BASE: origin/\${{ github.base_ref }}；本機帶了 CI=true 就一起給 PR_BASE=origin/main）" >&2
+  exit 1
+fi
 
 skip() {
   echo "略過 $name：$1"

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # pr-check.sh 的回歸測試（lessons L-028）：CI 只在 PR 跑、只需要 git 的檢查，本機 make verify-l0 與 verify-fast 照跑。
 # 釘住：本機的基準是 HEAD 與 origin/main 的分岔點；在 main 上、沒有 origin/main、分支上還沒有自己的 commit
-# （只有帶 --needs-commits 的提交訊息檢查）時略過，印一行原因、結束碼 0，不安靜略過；PR_BASE 有值（CI）時照用、不略過。
+# （只有帶 --needs-commits 的提交訊息檢查）時略過，印一行原因、結束碼 0，不安靜略過；PR_BASE 有值（CI）時照用、不略過；CI=true 而 PR_BASE 是空的就失敗，不略過。
+# 外層的 CI 與 PR_BASE 不能滲進來（GitHub Actions 會設 CI=true）：本機的情況一律清掉，CI 的情況自己帶。
 # 封閉：暫存 repo 放一份腳本，不碰工作中的 repo。
 source "$(dirname "$0")/lib/script-test.sh" || exit 1
 
@@ -18,7 +19,7 @@ mkrepo() { # $1 名稱：main 上有遊戲 a 的 sim 檔與測試檔，origin/ma
 }
 edit() { printf '// change\n' >>"$1/games/a/internal/sim/$2"; }
 note() { echo "$2" >>"$1/note.md"; }
-run() { (cd "$1" && shift && scripts/pr-check.sh "$@"); }
+run() { (cd "$1" && shift && env -u CI -u PR_BASE scripts/pr-check.sh "$@"); }
 sims=scripts/check-sim-tests.sh
 msgs=(--needs-commits scripts/check-commit-msgs.sh)
 
@@ -52,12 +53,21 @@ d=$(mkrepo m3); note "$d" x; commit_all "$d" "docs: 補說明"; note "$d" y; com
 expect_out 0 "分支上的提交訊息都合格：通過並只數分支自己的 commit" "2 個 commit 通過" run "$d" "${msgs[@]}"
 
 # PR_BASE 有值（CI 傳 origin/<基準分支>）：照用，不略過
-ci() { (cd "$1" && shift && env PR_BASE="$1" scripts/pr-check.sh "${@:2}"); }
+ci() { (cd "$1" && shift && env CI=true PR_BASE="$1" scripts/pr-check.sh "${@:2}"); }
 d=$(mkrepo c1); git -C "$d" checkout -q main
 expect_out 1 "PR_BASE 有值時不因在 main 上略過：範圍裡沒有 commit 照樣擋下（CI 的基準保護）" "找不到要檢查的 commit" ci "$d" origin/main "${msgs[@]}"
 d=$(mkrepo c2); edit "$d" x.go; commit_all "$d" "feat(a): 改 sim"; git -C "$d" update-ref -d refs/remotes/origin/main
 expect_out 1 "PR_BASE 指定的基準照用：沒有 origin/main 也不略過" "a：動到 sim 原始碼" ci "$d" main "$sims"
 d=$(mkrepo c3)
 expect_out 1 "PR_BASE 讀不到：擋下，不略過" "" ci "$d" origin/nope "$sims"
+
+# CI=true 而 PR_BASE 是空的（ci.yml 的步驟漏了 env）：失敗並說明，在 main 上或沒有 origin/main 也不略過
+ci_nobase() { (cd "$1" && shift && env -u PR_BASE CI=true scripts/pr-check.sh "$@"); }
+d=$(mkrepo n1); edit "$d" x.go; edit "$d" x_test.go; commit_all "$d" "feat(a): 改 sim 並附測試"
+expect_out 1 "CI=true 沒有 PR_BASE：一般分支也失敗並說明" "CI 裡沒有 PR_BASE" ci_nobase "$d" "$sims"
+d=$(mkrepo n2); git -C "$d" checkout -q main
+expect_out 1 "CI=true 沒有 PR_BASE：在 main 上也不略過" "CI 裡沒有 PR_BASE" ci_nobase "$d" "$sims"
+d=$(mkrepo n3); git -C "$d" update-ref -d refs/remotes/origin/main
+expect_out 1 "CI=true 沒有 PR_BASE：沒有 origin/main 也不略過" "CI 裡沒有 PR_BASE" ci_nobase "$d" "${msgs[@]}"
 
 finish pr-check.test

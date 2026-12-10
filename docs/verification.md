@@ -63,7 +63,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 無金流（憲法第 12 條） | 依賴與鎖檔不含已知的金流、內購、廣告 SDK（`check-no-payment.sh`） | `make check-no-payment` |
 | 文件與程式一致 | lessons「已強制」的強制手段存在；教訓檔 `docs/lessons/<編號>.md` 的檔名與標題的編號相符、一檔只有一條、入口頁 `docs/lessons.md` 程式碼區塊以外不得有條目標題（`check-lessons.sh`）；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
 | repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在誘餌 repo 裡跑（工作目錄與 `GIT_DIR` 都是誘餌），跑完誘餌的分支、HEAD、reflog、設定檔與工作樹都不變；一支失敗不中斷，全部跑完才判定（`run-script-tests.sh`）。執行器自己的測試 `run-script-tests.test.sh` 先在執行器外直接跑一次，執行器把失敗吞掉時才看得到；兩支都跑完才判定 | `make test-scripts` |
-| 動到 sim 要附測試（憲法第 5 條） | 分支相對 HEAD 與 `origin/main` 分岔點的變更（含未 commit 與未追蹤的檔）動到某款遊戲的 sim 原始碼時，同一款的測試或 testdata 也有變更；在 main 上或沒有 `origin/main` 時略過並印原因。CI 只在 PR 跑同一個目標，基準是 `origin/<基準分支>`（`PR_BASE`，不略過） | `make check-sim-tests` |
+| 動到 sim 要附測試（憲法第 5 條） | 分支相對 HEAD 與 `origin/main` 分岔點的變更（本機含未 commit 與未追蹤的檔）動到某款遊戲的 sim 原始碼時，同一款的測試或 testdata 也有變更；在 main 上或沒有 `origin/main` 時略過並印原因。CI 只在 PR 跑同一個目標，基準是 `origin/<基準分支>`（`PR_BASE`，不略過，只看 commit）；`CI=true` 而沒有 `PR_BASE` 時失敗 | `make check-sim-tests` |
 | 提交訊息與作者信箱（憲法第 11、15 條） | 分支上每顆非合併 commit 符合 Conventional Commits、`fix` 帶 `Lesson:` 行且編號有教訓檔、作者與提交者是 GitHub noreply；基準同上，分支還沒有 commit 時略過並印原因 | `make check-commit-msgs` |
 | 正式建置無 test hook | `dist/` 內 `__MR_TEST__` 0 筆 | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |
