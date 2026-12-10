@@ -70,6 +70,7 @@ Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local`
 | Playwright 手機一局 | 手機橫向尺寸的單頁照真人操作，最後按「我要驗牌」要全部吻合；錄整局影片與四張截圖 |
 | 正式版前端 | 首頁就緒後頁面上沒有測試鉤子（`window.__MR_TEST__`） |
 | 純積分聲明 | 頁面上要有 `data-testid="points-only-notice"`；該款在 `scripts/conformance-pending.tsv` 還有 `points-only-notice` 時記「待補」 |
+| 內容安全政策 | 只在走 edge（給了 `L6_LOBBY`）時查：頁面恰好帶一個 `Content-Security-Policy` 或 `-Report-Only`，有 `default-src 'self'`、`object-src`／`base-uri`／`frame-ancestors` 是 `'none'`、沒放行 `'unsafe-…`；Playwright 那局收到的違規（`deploy/smoke/csp.mjs`，強制與只回報都算）是 0 則 |
 
 bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間（交接 05 的 B 段只要求每款各一局）。
 
@@ -91,6 +92,11 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - Host 原樣轉給伺服器：reverse_proxy 預設就不改，伺服器的 WebSocket 同源檢查靠它；不加改寫 Host 的 `header_up`。
 - 位子的 cookie 每款一個名稱（`memory_rush_slot`），多款同網域時不會互相蓋掉。
 - 用戶端（前端、Go 與 Python bot）的請求與配對回的 `v1/ws` 都是相對參照，對服務根解析（protocol.md §4）。
+- 內容安全政策（#114 P-06）：每款那段的第一層帶一行，這個前綴底下的每個回應都有（大廳另有自己的）。只放行自己網域；例外只有老虎機的網站小圖示（`img-src data:`）和明寫的 `wss://<網域>`，
+  例外與理由的唯一出處是 `check.sh` 的例外表 `csp_allow`，表外的指令與來源 `check.sh` 都擋（eval、內嵌腳本與樣式、外部字型網站都不放行）。
+  現在是只回報（`Content-Security-Policy-Report-Only`）：預備環境的 L6 收瀏覽器回報的違規，0 則就改成強制（名稱去掉 `-Report-Only`，政策不變，`check.sh` 兩種都收）。
+  搶記憶體的 PixiJS 預設用 eval 產生著色器的同步程式，強制時遊戲起不來，所以前端改載入官方的 `pixi.js/unsafe-eval`。
+  `site.test.sh` 驗每個回應恰好帶一個、值和站台設定裡的相同；不同遊戲的政策要分開時，先把例外表改成每款一欄。
 
 `check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是大廳、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
 `site.test.sh` 實際跑 Caddy 驗行為（含一個 `/readyz` 回 503 的排空位子，以及 edge-caddy 全域 `trusted_proxies` 的三種設法）。
@@ -346,6 +352,8 @@ make -C deploy run IMAGE=<登錄位址>/<倉庫>:sha-<7>
 - 多款遊戲的部署包在同一個主機模擬器部署過（2026-12-09；百家樂、老虎機用搶記憶體的執行檔頂替）：只有搶記憶體 → 三款 → 百家樂故意起不來 → 用略過清單退掉 → 修好再上，
   結果如「一款起不來」那一節。兩款真正的伺服器還沒有，要等遊戲線合併後的第一次部署。
 - 本機一行啟動用記憶體儲存：重啟後排行榜與重播都會清空。要接資料庫用部署包。
+- 遊戲的內容安全政策目前只回報、不擋（#114 P-06）：預備環境的 L6 確認 0 則違規後才改成強制。只回報期間擋點擊劫持靠伺服器的 `X-Frame-Options: DENY`；
+  政策只在經過 edge 時才有，本機一行啟動與 `smoke-local` 直連伺服器沒有。L6 只看得到它那一局走過的畫面，沒走到的畫面要等強制後由玩家的瀏覽器擋下。
 - 換版期間，排空中的舊位子上的玩家若重新整理頁面（不是單純斷線重連），頁面請求會把 cookie 改指到新位子，
   之後的重連就回不到舊位子上的房間。單純斷線重連沿用原本的 cookie，回得去。
 - 部署包在 aws-infra 的主機模擬器（`tests/host-sim/run.sh`，aws-infra `main` 的 f8c9980：Ubuntu 26.04、podman 5.7.0、同一份平台腳本與 edge-caddy 映像）實際部署過（2026-12-08，映像是這個分支的 00e1183）：

@@ -15,6 +15,10 @@
 #   5. 正式版前端沒有測試鉤子：各款腳本在頁面就緒後檢查，印出 testhook absent
 #   6. 純積分聲明（憲法第 12 條）：由各款的 Playwright 腳本檢查；該款在 scripts/conformance-pending.tsv
 #      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲本來就不得上架）
+#   7. 內容安全政策（#114 P-06，只在走 edge、給了 L6_LOBBY 時查：政策由 edge 的站台設定加，本機一款一個埠直連伺服器時沒有）：
+#      頁面恰好帶一個 Content-Security-Policy 或 -Report-Only，有 default-src 'self'、object-src 'none'、base-uri 'none'、
+#      frame-ancestors 'none'，沒放行 'unsafe-…；Playwright 那局收到的違規（deploy/smoke/csp.mjs，強制與只回報都算）是 0 則。
+#      只回報的階段靠這一項確認改成強制不會擋到遊戲。
 # 大廳（L6_LOBBY=<網站根目錄>，例如 https://<網域>/；本機一款一個埠的冒煙沒有大廳，不給就不查）：
 #   根目錄回 200 且是大廳頁、這次測的每一款都有連到 /<遊戲>/ 的「開始」、頁面上每個「開始」都連得到（200）、
 #   L6_SKIP 的遊戲不在大廳上。「開始」的連結從頁面讀（data-testid="lobby-start-…" href="…" 同一行，web-lobby/render.sh 的寫法）。
@@ -43,6 +47,48 @@ expect_status() { # 遊戲 網址 路徑 預期碼
     record "$1：GET $3" 通過 "回 $got"
   else
     record "$1：GET $3" 未通過 "預期 $4，得到 ${got:-連不上}"
+  fi
+}
+
+csp_header() { # 遊戲 頁面網址 產物目錄：頁面恰好帶一個內容安全政策、必要的指令都在、沒放行 'unsafe-…
+  local hdr="$3/page-headers.txt" got policy d miss='' mode=強制 lines=()
+  got=$(curl -sS -o /dev/null -D "$hdr" -w '%{http_code}' --max-time 10 "$2" 2>/dev/null || true)
+  if [[ "$got" != 200 ]]; then
+    record "$1：內容安全政策" 未通過 "頁面預期 200，得到 ${got:-連不上}"
+    return
+  fi
+  mapfile -t lines < <(grep -iE '^content-security-policy(-report-only)?:' "$hdr" | tr -d '\r')
+  if ((${#lines[@]} == 0)); then
+    record "$1：內容安全政策" 未通過 "頁面沒有內容安全政策標頭（edge 的站台設定每款那段要帶，deploy/bundle/game/site.caddy）"
+    return
+  elif ((${#lines[@]} > 1)); then
+    record "$1：內容安全政策" 未通過 "有 ${#lines[@]} 個內容安全政策標頭，要恰好一個（$hdr）"
+    return
+  fi
+  [[ "${lines[0],,}" != content-security-policy-report-only:* ]] || mode=只回報
+  policy=${lines[0]#*:}
+  for d in "default-src 'self'" "object-src 'none'" "base-uri 'none'" "frame-ancestors 'none'"; do
+    [[ "$policy" == *"$d"* ]] || miss+="${miss:+、}$d"
+  done
+  if [[ -n "$miss" ]]; then
+    record "$1：內容安全政策" 未通過 "少了 $miss（$hdr）"
+  elif [[ "$policy" == *"'unsafe-"* ]]; then
+    record "$1：內容安全政策" 未通過 "放行了 'unsafe-…（eval、內嵌腳本或樣式；$hdr）"
+  else
+    record "$1：內容安全政策" 通過 "$mode（${lines[0]%%:*}）"
+  fi
+}
+
+csp_violations() { # 遊戲 Playwright 的紀錄：那局收到的違規是 0 則（各款腳本以 deploy/smoke/csp.mjs 印「csp violations <則數>」）
+  local total first
+  total=$(sed -nE 's/^csp violations ([0-9]+)$/\1/p' "$2" 2>/dev/null | tail -n 1)
+  if [[ -z "$total" ]]; then
+    record "$1：內容安全政策的違規" 未通過 "沒有拿到 Playwright 那局的違規統計（見 $2）"
+  elif ((total == 0)); then
+    record "$1：內容安全政策的違規" 通過 "Playwright 那局沒有違規（強制與只回報都算）"
+  else
+    first=$(grep -m 1 '^csp violation ' "$2")
+    record "$1：內容安全政策的違規" 未通過 "$total 則，第一則：${first#csp violation }（全部在 $2）"
   fi
 }
 
@@ -92,6 +138,11 @@ smoke_game() { # 遊戲 網址
     fi
   else
     record "$id：Playwright 手機一局" 未通過 "沒有 $script"
+  fi
+  # 內容安全政策只在走 edge 時查（本機一款一個埠直連伺服器，政策由 edge 加，這裡沒有）
+  if [[ -n "${L6_LOBBY-}" ]]; then
+    csp_header "$id" "$url/" "$game_out"
+    csp_violations "$id" "$game_out/playwright.log"
   fi
 
   if [[ -n "$bot_pid" ]]; then

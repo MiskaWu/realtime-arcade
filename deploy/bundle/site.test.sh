@@ -297,6 +297,34 @@ done
 check "搶記憶體照舊到自己的伺服器" /memory-rush/v1/auth/guest 200 "slot="
 check "沒有的遊戲 404" /nope/ 404 ""
 
+# 內容安全政策（#114 P-06）：每款 /<遊戲>/ 底下的每個回應（頁面、前端檔、API、WebSocket）都恰好帶一個，值就是站台設定裡那段寫的
+# （網域換好）；大廳照舊只帶自己的那一個。政策本身合不合例外表由 check.sh 管，這裡驗 Caddy 真的送出去、沒有漏或重複。
+csp_want=$(sed -nE "s/^[[:space:]]*header Content-Security-Policy(-Report-Only)? \"(default-src 'self'[^\"]*)\"$/\2/p" "$tmp/edge.caddy" | sort -u)
+if [[ -z "$csp_want" ]] || (($(wc -l <<<"$csp_want") != 1)); then
+  echo "未通過  站台設定裡每款的內容安全政策要有、而且各款相同（目前「$csp_want」）"; fail=1
+fi
+csp_on() { # csp_on <名稱> <路徑>：回應恰好帶一個內容安全政策標頭，值等於站台設定裡寫的
+  local got
+  req "$2" >/dev/null
+  csp_n=$(grep -ciE '^content-security-policy(-report-only)?:' "$tmp/hdr")
+  got=$(sed -nE 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy(-[Rr]eport-[Oo]nly)?: (.*)\r?$/\2/p' "$tmp/hdr" | tr -d '\r')
+  if [[ "$csp_n" == 1 && -n "$csp_want" && "$got" == "$csp_want" ]]; then
+    echo "通過  $1：帶內容安全政策"
+  else
+    echo "未通過  $1：$2 的內容安全政策標頭有 $csp_n 個、值「$got」（要恰好一個「$csp_want」）"; fail=1
+  fi
+}
+for g in memory-rush baccarat slots; do
+  for p in "/$g/" "/$g/assets/index.js" "/$g/v1/auth/guest" "/$g/v1/ws"; do csp_on "$g 的 $p" "$p"; done
+done
+[[ "$csp_want" == *"wss://$domain"* ]] || { echo "未通過  內容安全政策的 connect-src 要明寫 wss://$domain（目前「$csp_want」）"; fail=1; }
+req / >/dev/null
+if [[ $(grep -ciE '^content-security-policy(-report-only)?:' "$tmp/hdr") == 1 ]] && ! grep -qiF "default-src 'self'" "$tmp/hdr"; then
+  echo "通過  大廳只帶自己的內容安全政策，沒有疊上遊戲的"
+else
+  echo "未通過  大廳的內容安全政策標頭不是恰好一個、或疊上了遊戲的：$(grep -iE '^content-security-policy' "$tmp/hdr" | tr -d '\r' | tr '\n' ' ')"; fail=1
+fi
+
 # 一款倒了，別款照常（驗收 E5 以外的隔離：請求層互不影響）
 "$docker" stop -t 1 "$name-baccarat" >/dev/null || die "停不了假的 baccarat"
 for _ in $(seq 1 10); do # 打十輪，涵蓋健康檢查把它標成不可用的前後
@@ -325,6 +353,7 @@ start_edge "$name-edge-gm" "$tmp/edge-gm.caddy"
 for _ in $(seq 1 30); do [[ "$(req /gm/readyz)" == 200 ]] && break; sleep 0.5; done # 等主動健康檢查看到它
 check "GM 後台：首頁到自己的伺服器、前綴已剝掉" /gm/ 200 "game=gm path=/ "
 check "GM 後台：API 路徑到自己的伺服器" /gm/api/v1/players 200 "game=gm path=/api/v1/players "
+csp_on "GM 後台的首頁（和遊戲同一個區塊範本）" /gm/
 location "GM 後台：少了結尾斜線就補上" /gm 308 /gm/
 for p in /gm/metrics /gm/debug/pprof/ /gm//metrics /gm/METRICS /gm/internal/../metrics /gm/internal/gm/v1/adjust; do
   check "GM 後台：管理路徑對公網 404：$p" "$p" 404 ""

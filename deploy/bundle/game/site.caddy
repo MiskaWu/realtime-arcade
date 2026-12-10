@@ -4,6 +4,13 @@
 	redir /__GAME__ /__GAME__/{?query} 308
 
 	handle_path /__GAME__/* {
+		# 內容安全政策（#114 P-06）：放在 handle_path 的第一層，這個前綴底下的每個回應都帶（頁面、前端檔、API、WebSocket）。
+		# 只載入自己網域的東西；例外只有兩項：老虎機的網站小圖示是 data: 圖片（img-src），WebSocket 明寫 wss://<網域>
+		# （'self' 涵蓋同網域的 wss 是 CSP 3 才有的規則，明寫給還沒跟上的瀏覽器）。不放行 eval 與內嵌腳本、樣式，不放行外部字型網站。
+		# 現在是只回報（Report-Only）：預備環境的 L6 收瀏覽器回報的違規（deploy/smoke/csp.mjs），一輪確認 0 則後改成強制
+		# （名稱去掉 -Report-Only，政策不變）。要加例外先改 check.sh 的例外表（csp_allow）並寫理由；check.sh 不收例外表以外的指令與來源。
+		header Content-Security-Policy-Report-Only "default-src 'self'; img-src 'self' data:; connect-src 'self' wss://__DOMAIN__; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+
 		# WebSocket（含斷線重連）跟著 cookie 回到配對時的那個位子。健康只看 /healthz：
 		# 換版時舊位子在排空（/readyz 已回 503）期間仍收得到重連，進行中的局能打完。
 		# cookie 名稱每款不同：多款同網域，各款的位子不會互相蓋掉。

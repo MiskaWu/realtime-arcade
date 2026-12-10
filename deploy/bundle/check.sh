@@ -38,6 +38,8 @@
 #     沒有會被 Caddy 換掉的字樣；根目錄不再轉址。heredoc 的內容（HTML 的大括號、#）先拿掉，其餘的站台設定照舊解析
 #   - 後台只列這個環境部署了的：大廳的每一格（lobby-tool-<id>）都是這次放了的服務
 #   - 根目錄有可執行的 backup.sh（平台每天以 root 執行、不帶參數，標準輸出就是備份）
+#   - 內容安全政策（#114 P-06）：每個 /<服務>/ 的 handle_path 第一層恰好一行 header Content-Security-Policy[-Report-Only] "<政策>"，
+#     政策只用例外表 csp_allow 列的指令與來源，csp_required 的指令都在、每個指令只寫一次
 set -uo pipefail
 (($# == 2)) || { echo "用法：check.sh <部署包目錄> <專案>"; exit 2; }
 dir=$1 project=$2
@@ -187,6 +189,68 @@ proxies() {
         printf "%s %s %s %s %s\n", (rp[i] == "" ? "-" : rp[i]), (rs[i] == "" ? "-" : rs[i]), (hu[i] == "" ? "-" : hu[i]), (xr[i] == "" ? "-" : xr[i]), (ck[i] == "" ? "-" : ck[i])
     }
   ' "$1"
+}
+
+# 內容安全政策的例外表（#114 P-06）：每個 /<服務>/ 的政策只能用這裡列的指令，每個指令只能放行同一列列的來源
+# （__DOMAIN__ 換成站台網域）。要加例外就在這裡加一列或一個來源，理由寫在同一列：誰需要、為什麼安全。
+# 不在表裡的指令（script-src、style-src、font-src、worker-src…）一律擋：沒寫就退回 default-src 'self'，已經夠用。
+csp_allow=(
+  "default-src|'self'|只載入自己網域的腳本、樣式、圖片、字型；沒寫的指令都退回它"
+  "img-src|'self' data:|老虎機的網站小圖示是 <link rel=icon href=\"data:,\">（不讓瀏覽器去要根目錄的 /favicon.ico）；data: 圖片不會執行程式"
+  "connect-src|'self' wss://__DOMAIN__|API 與 WebSocket 都打自己網域；'self' 涵蓋同網域的 wss 是 CSP 3 才有的規則，明寫給還沒跟上的瀏覽器"
+  "object-src|'none'|不用外掛"
+  "base-uri|'none'|頁面不用 <base>；擋掉被插入的 <base> 改寫相對路徑"
+  "frame-ancestors|'none'|不讓別的網站嵌入（點擊劫持）；伺服器另外送 X-Frame-Options: DENY"
+  "form-action|'none'|遊戲沒有送出表單；擋掉被插入的表單把資料送到別處"
+)
+csp_required=(default-src object-src base-uri frame-ancestors form-action) # 沒寫就不受限的指令（不退回 default-src）
+
+# csp_lines <站台設定>：每個 handle_path 底下動到內容安全政策的 header 行，印「<前綴>\t<top|nested>\t<整行>」。
+# top 是直接在 handle_path 的第一層（蓋到這個前綴底下的每個回應），nested 是在裡面的 handle 之類。名稱前的 + - > ? 也算動到。
+csp_lines() {
+  awk '
+    { sub(/#.*/, ""); line = $0; opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line) }
+    $1 == "handle_path" && opens > closes { pfx = $2; pdepth = depth + 1 }
+    pfx != "" && tolower($1) == "header" && tolower($2) ~ /^[-+>?]?content-security-policy(-report-only)?$/ {
+      print pfx "\t" (depth == pdepth ? "top" : "nested") "\t" $0
+    }
+    { depth += opens - closes }
+    pfx != "" && depth < pdepth { pfx = "" }
+  ' "$1"
+}
+
+# csp_policy <服務> <政策>：照例外表檢查；每個指令只寫一次（瀏覽器只認第一個）、必要的指令都在
+csp_policy() {
+  local g=$1 d name s row allowed seen=" "
+  local -a dirs srcs
+  IFS=';' read -r -a dirs <<<"$2"
+  for d in "${dirs[@]}"; do
+    read -r -a srcs <<<"$d"
+    ((${#srcs[@]})) || continue
+    name=${srcs[0]}
+    if [[ "$seen" == *" $name "* ]]; then
+      err "$n" "/$g/ 的內容安全政策 $name 重複：瀏覽器只認第一個，後面寫的不會生效"
+      continue
+    fi
+    seen+="$name "
+    allowed=''
+    for row in "${csp_allow[@]}"; do
+      [[ "${row%%|*}" == "$name" ]] || continue
+      allowed=${row#*|}
+      allowed=${allowed%%|*}
+    done
+    if [[ -z "$allowed" ]]; then
+      err "$n" "/$g/ 的內容安全政策有例外表沒有的指令 $name：要加例外先在 check.sh 的 csp_allow 加一列並寫理由"
+      continue
+    fi
+    allowed=${allowed//__DOMAIN__/$site_host}
+    for s in "${srcs[@]:1}"; do
+      [[ " $allowed " == *" $s "* ]] || err "$n" "/$g/ 的內容安全政策 $name 不能放行 $s（例外表只放行 $allowed）"
+    done
+  done
+  for d in "${csp_required[@]}"; do
+    [[ "$seen" == *" $d "* ]] || err "$n" "/$g/ 的內容安全政策少了 $d（沒寫就不受限，不會退回 default-src）"
+  done
 }
 
 shopt -s nullglob
@@ -520,6 +584,30 @@ for c in "${caddy[@]}"; do
     while read -r rp rs hu xr ck; do
       [[ "$rp" != "/$g/*" || "$ck" == "${g//-/_}_slot" ]] || err "$n" "/$g/ 底下位子的 cookie 要叫 ${g//-/_}_slot（目前 $ck）：每款一個名字，才不會互相蓋掉"
     done <<<"$rps_text"
+  done
+
+  # 內容安全政策（#114 P-06）：每個 /<服務>/ 的 handle_path 第一層恰好一行 header Content-Security-Policy[-Report-Only] "<政策>"，
+  # 政策只用例外表（csp_allow）列的指令與來源、必要的指令都在（大廳那段 handle @lobby 另有自己的規則，不在這裡）
+  site_host=$(awk 'NF { print $1; exit }' <<<"$body")
+  csp_text=$(csp_lines <(printf '%s\n' "$stripped"))
+  for g in "${games[@]}"; do
+    mine=()
+    while IFS= read -r l; do [[ "${l%%$'\t'*}" == "/$g/*" ]] && mine+=("$l"); done <<<"$csp_text"
+    if ((${#mine[@]} == 0)); then
+      err "$n" "/$g/ 底下要帶內容安全政策：handle_path /$g/* 的第一層要有一行 header Content-Security-Policy-Report-Only（或強制的 Content-Security-Policy）\"<政策>\"（#114 P-06）"
+      continue
+    elif ((${#mine[@]} > 1)); then
+      err "$n" "/$g/ 底下的內容安全政策要恰好一行（目前 ${#mine[@]} 行）：多一行就是兩份政策，瀏覽器兩份都套"
+      continue
+    fi
+    IFS=$'\t' read -r _ where line <<<"${mine[0]}"
+    if [[ "$where" != top ]]; then
+      err "$n" "/$g/ 的內容安全政策要直接放在 handle_path /$g/* 底下（第一層）：放在裡面的 handle 只蓋到部分回應"
+    elif [[ "$line" =~ ^[[:space:]]*header[[:space:]]+Content-Security-Policy(-Report-Only)?[[:space:]]+\"([^\"]+)\"[[:space:]]*$ ]]; then
+      csp_policy "$g" "${BASH_REMATCH[2]}"
+    else
+      err "$n" "/$g/ 的內容安全政策要寫成 header Content-Security-Policy[-Report-Only] \"<政策>\"（一行、引號包住，不加 + - > ? 這類附加、刪除、延後或預設的寫法）"
+    fi
   done
 
   # 管理路徑在根目錄與每款的前綴底下都擋（驗收 E3）：@internal 的正則不分大小寫，拿一組一定要擋、一定不能擋的路徑實際比對
