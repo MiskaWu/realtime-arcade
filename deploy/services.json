@@ -4,13 +4,13 @@
       "id": "gm",
       "kind": "platform",
       "caps": ["server"],
-      "envs": ["next"]
+      "envs": ["next", "prod"]
     },
     {
       "id": "backoffice",
       "kind": "platform",
       "caps": ["server"],
-      "envs": ["next"]
+      "envs": ["next", "prod"]
     }
   ]
 }

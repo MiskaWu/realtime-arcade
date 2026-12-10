@@ -183,19 +183,20 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `caps` | 和遊戲同一組能力：`server`（有 `platform/<id>/cmd/server/main.go`）、`web`（有 `platform/<id>/web/package.json`，要先有 `server`）。兩個方向都核對目錄樹：有伺服器卻沒宣告也擋 |
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
 
-GM 後台是 `caps: ["server"]`、`envs: ["next"]`：伺服器是 GM 線的唯讀版加免登入展示身分（`platform/gm/cmd/server`，和營運後台同一個形狀：讀 `MR_ADDR`、根路徑 `/readyz`、`/healthz`、補回 edge 剝掉的前綴），網址 `/gm/`，預備環境放。
-營運後台是 `caps: ["server"]`、`envs: ["next"]`：預備環境放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`；正式站跟著上架再加 `prod`。
+GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：伺服器是 GM 線給訪客看的唯讀示範頁（`platform/gm/cmd/server`：權限表與示範稽核紀錄，只收讀取、沒有登入與寫入路徑；和營運後台同一個形狀：讀 `MR_ADDR`、根路徑 `/readyz`、`/healthz`、補回 edge 剝掉的前綴），網址 `/gm/`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。
+營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：預備與正式環境都放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`。
+上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。正式站要等下一次上架（上架清單升版）才部署。
 
-每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：和別款遊戲一樣的兩個位子、健康檢查、停止等待與 128 MB；
-沒有 JWT 也不接資料庫；`MR_GM_ENV` 照專案填 `staging`（預備）或 `prod`。
+每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷；
+環境變數只放伺服器讀的 `MR_ADDR`、照程式實際寫的 `MR_SHUTDOWN_TIMEOUT_MS`（10 秒）與對外服務都要的 `MR_TRUSTED_PROXIES`、`GOMEMLIMIT`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
 營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷（示範版的狀態在容器的暫存資料夾，重啟就重來）；
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
 這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。
 
-- 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM；`build.sh` 擋，`check.sh` 也擋。
-- `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只放行明列的 `MR_GM_ENV`，只寫在 GM 自己的單元、值照專案填 `staging`／`prod`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
+- 正式環境：GM 放同一個唯讀示範頁。ADR-0005 決策 5「正式環境的 GM 一律不能寫入」靠的是伺服器只收讀取、沒有寫入路徑；之後加寫入的 PR 要讓伺服器在正式環境拒絕寫入，環境名在那時候加回單元與 `check.sh` 的名單。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
+- `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（自己的單元也不寫），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
   平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Exec=`、`Requires=`、`After=`、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
   `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
   對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（範本只用逐網路的別名）。
@@ -224,7 +225,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 ```
 
 `templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
-`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__`、`__STAGE__`（`staging` 或 `prod`）換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
+`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
 平台服務放 `services/<id>/` 自己的檔案（「平台服務」一節）。
 打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
 
@@ -232,8 +233,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|
 | `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
-| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 45 秒；128 MB、半顆 CPU |
-| `quadlet/<專案>-x-backoffice@.container` | 營運後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，預備與正式環境；唯讀示範頁）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-backoffice@.container` | 營運後台（平台服務，預備與正式環境）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |

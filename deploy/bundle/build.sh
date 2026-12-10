@@ -7,7 +7,7 @@
 #            平台服務（deploy/services.json，例如 GM 後台）只收 envs 列了這個環境的
 # templates/ 的目錄結構就是部署包的版面（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 #   quadlet/<專案>-*.container|.volume、quadlet/<專案>.network、site.caddy、backup.sh。
-# 每個檔的路徑與內容把 __PROJECT__、__IMAGE__、__DOMAIN__、__STAGE__ 換成實際值，寫到 <輸出目錄>/<專案>/，
+# 每個檔的路徑與內容把 __PROJECT__、__IMAGE__、__DOMAIN__ 換成實際值，寫到 <輸出目錄>/<專案>/，
 # game/ 是每個對外服務各產生一份的範本（__GAME__ 換成服務名稱）：
 #   game/site.caddy   每個服務一段轉送（遊戲與平台服務都掛在 /<id>/ 底下），接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     遊戲伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
@@ -31,7 +31,6 @@ last=${image##*/}
 [[ "$last" == *:* || "$image" == *@sha256:* ]] || die "映像要帶標籤或摘要：$image"
 [[ "$last" != *:latest && "$last" != *:latest@* ]] || die "不收 latest（標籤不可覆寫）：$image"
 env=$(svc env-of "$project") || die "不知道專案 $project 是哪個環境（平台服務只收 envs 列了的環境）"
-case $env in next) stage=staging ;; prod) stage=prod ;; esac
 
 seen=" " services=() games=() platform=()
 for s in "$@"; do
@@ -79,7 +78,6 @@ fill() {
   filled=${filled//__PROJECT__/"$project"}
   filled=${filled//__IMAGE__/"$image"}
   filled=${filled//__DOMAIN__/"$domain"}
-  filled=${filled//__STAGE__/"$stage"}
   filled=${filled//__LOBBY_HTML__/"$lobby"} # 最後換：大廳頁的內容不再經過其他佔位的取代
 }
 n=0
