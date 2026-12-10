@@ -6,9 +6,10 @@
 # - 公開 repo 的 pull_request_target 自 2026-12-02 起預設被擋，要擁有者在 Actions 事件政策明確允許才會跑。
 # - 用訂閱憑證 CLAUDE_CODE_OAUTH_TOKEN（docs/handoff/11），不設 API 金鑰；只在 PR 開啟與更新時跑，不排程、不在留言觸發。
 # - 審查者的工具不含 Edit、Write；Bash 只放行 gh pr view/diff/checks 與 git diff/log/show。
-# - 依變更路徑組合審查者與模型（scripts/review-plan.sh）；每份結論貼成 PR 留言並存成產物；
-#   全部「通過」且「必須修」為 0，review-passed 才成功。review-passed 是 main 規則集的必要檢查。
-# 改這個檔後跑 `make lint-ci`；這個檔的變更一律加資安審查（scripts/review-plan.sh）。
+# - 每張 PR 一份審查、一輪：依變更路徑決定這份審查的重點與模型（scripts/review-plan.sh，matrix 永遠只有一列）；
+#   結論貼成 PR 留言並存成產物。必須修只限三類（不能玩、積分或機率、資安），每條都要標類別（must_fix_kinds）；
+#   「通過」且「必須修」為 0，review-passed 才成功（scripts/review-gate.sh）。review-passed 是 main 規則集的必要檢查。
+# 改這個檔後跑 `make lint-ci`；這個檔的變更由那份審查帶資安重點（scripts/review-plan.sh）。
 name: review
 
 on:
@@ -99,7 +100,7 @@ jobs:
             --add-dir pr-head
             --allowedTools "Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
             --disallowedTools "Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task,Skill"
-            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["通過","不通過"]},"must_fix":{"type":"integer","minimum":0},"body":{"type":"string"}},"required":["verdict","must_fix","body"],"additionalProperties":false}'
+            --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["通過","不通過"]},"must_fix":{"type":"integer","minimum":0},"must_fix_kinds":{"type":"array","items":{"type":"string","enum":["不能玩","積分或機率","資安"]}},"body":{"type":"string"}},"required":["verdict","must_fix","must_fix_kinds","body"],"additionalProperties":false}'
       - name: 存結論
         if: always()
         env:

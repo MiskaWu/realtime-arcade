@@ -52,18 +52,19 @@
 | UX：`ui-kit` 元件實作 | Sonnet 5.5 | medium | 依稿實作 |
 | ART：提示詞、自檢、素材審查 | Opus 5.5 | medium | 要看圖比對風格；圖本身由擁有者本機的 Codex 產生，走另一份額度 |
 | `asset-reviewer` | Sonnet 5.5 | medium | 清單式檢查 |
-| `design-reviewer` | Opus 5.5 | high | 逐畫面比對設計稿，要看圖 |
+| `design-reviewer` | Opus 5.5 | high | 不再每張 PR 派；擁有者要逐畫面比對設計稿時才用，要看圖 |
 
 ### 審查、驗證、裁決
 
 | 工作 | 模型 | 等級 | 理由 |
 |---|---|---|---|
-| PR 獨立審查：sim、帳本、結算、協定、platform、同步 | Fable 5.2 | high | 核心路徑；與撰寫者（Opus）不同模型 |
-| PR 獨立審查：其餘程式 | Opus 5.5 | high | 不低於撰寫者 |
-| PR 獨立審查：純文件、素材清單 | Sonnet 5.5 | high | 風險低 |
-| `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 判斷模式與耦合 |
-| `math-reviewer` | Fable 5.2 | high | 推導錯誤最難發現 |
-| `security-reviewer` | Opus 5.5 | high | token、權限、workflow |
+| PR 獨立審查（每張一份）：帶數學重點，或核心路徑（sim、帳本、結算、協定、platform、同步） | Fable 5.2 | high | 錯了最貴；與撰寫者（Opus）不同模型 |
+| PR 獨立審查：其餘程式，或帶資安重點 | Opus 5.5 | high | 不低於撰寫者 |
+| PR 獨立審查：只改文件、沒有資安重點 | Sonnet 5.5 | high | 風險低；憲法第 6 條仍要一份 |
+| 第二輪複查（只在第一輪有必須修時） | 同第一輪 | high | 只看那幾條修好了沒有 |
+| `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 不再每張 PR 派；擁有者要求架構檢查時用 |
+| `math-reviewer` | Fable 5.2 | high | 上架前的數學複核紀錄；每張 PR 的數學重點併進那一份審查 |
+| `security-reviewer` | Opus 5.5 | high | 專門的資安檢查；每張 PR 的資安重點併進那一份審查 |
 | 紅隊 | Opus 5.5 | xhigh | 要有創意地找破口。不用 Fable：它的安全防護可能拒絕攻擊性的測試請求【推論】 |
 | `test-verifier` | Haiku 5.5 | low | 只執行腳本並原樣轉貼 |
 | 裁決代理（`judge`）：一般 | Opus 5.5 | high | 要快、要一致 |
@@ -78,12 +79,11 @@
 
 | 代理 | 模型／等級 | 工具 | 何時用 |
 |---|---|---|---|
-| `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 程式 PR；`/review-independent` |
-| `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 程式 PR；設計評分表 |
-| `general-reviewer`（綜合審查） | 同 `code-reviewer` 的覆寫規則 | 同上 | 只改文件或治理檢查的 PR、第二輪起的差異複審。沒有自己的定義檔：`scripts/review-prompt.sh` 把 `code-reviewer` 與 `architecture-reviewer` 兩份清單接在一起 |
-| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 動到 `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件，或 `scripts/` 時 |
-| `math-reviewer` | fable／high | Read, Grep, Glob, Bash | 動到 sim、帳本、結算或規則規格時 |
-| `design-reviewer` | opus／high | Read, Glob, Bash | 動到畫面、HUD、樣式或美術時 |
+| `code-reviewer` | opus／high（核心路徑由呼叫方覆寫為 fable，純文件覆寫為 sonnet） | Read, Grep, Glob, Bash | 每張 PR 那一份審查的基本清單（`scripts/review-prompt.sh` 組進提示）；`/review-independent` |
+| `architecture-reviewer` | opus／high | Read, Grep, Glob, Bash | 不再每張 PR 派；擁有者要求架構檢查時 |
+| `security-reviewer` | opus／high | Read, Grep, Glob, Bash | 清單併進帶 `-security` 重點的那一份審查（`.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件、`scripts/`）；專門的資安檢查 |
+| `math-reviewer` | fable／high | Read, Grep, Glob, Bash | 清單併進帶 `-math` 重點的那一份審查（sim、帳本、結算、規則規格）；上架前的數學複核紀錄 |
+| `design-reviewer` | opus／high | Read, Glob, Bash | 不再每張 PR 派；擁有者要比對設計稿時 |
 | `judge` | opus／high（見上表覆寫條件） | Read, Grep, Glob | 原本要等擁有者決定的事（docs/handoff/12），紀錄寫進 `docs/decisions/` |
 | `test-verifier` | haiku／low | Read, Grep, Glob, Bash | `/verify-pyramid`；收工前 |
 | `perf-analyst` | opus／high | Read, Grep, Glob, Bash | `/perf-run`；L5 結果解讀 |
@@ -93,19 +93,24 @@
 
 ## 4. 審查組合
 
-`scripts/review-plan.sh` 依變更檔決定一個 PR 要哪些審查者、各用什麼模型，審查 workflow 與本機退路共用同一份判斷。依風險派、只審重要的；必須修的四種、第二輪起只派一份差異複審、第三輪還不過交裁決，都照 [docs/handoff/04](handoff/04-lanes.md)「審查流程」。第一輪：
+每張 PR 一份審查、一輪，只擋三類會害到玩家的錯（擁有者 2026-12-11，[D-2026-12-11-Z-01](decisions/2026-12-11-Z-01.md)；細節照 [docs/handoff/04](handoff/04-lanes.md)「審查流程」）。`scripts/review-plan.sh` 依變更檔決定這一份的角色與模型，審查 workflow 與本機退路共用同一份判斷，輸出永遠只有一列：
 
-| 變更範圍 | 審查者 |
-|---|---|
-| 程式 PR | `code-reviewer`（核心路徑 Fable、其他程式 Opus）、`architecture-reviewer`（Opus） |
-| 只改文件，或只改治理與檢查（`scripts/`、`Makefile`、`*.mk`、`.claude/`） | 一份 `general-reviewer`（核心路徑 Fable、其他程式 Opus、純文件 Sonnet） |
-| `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件（交接 02、03、憲法），以及 `scripts/` | 加 `security-reviewer`（`scripts/` 全部加） |
-| sim、帳本、結算、規則規格 | 加 `math-reviewer` |
-| 前端 view／ui、美術、樣式 | 加 `design-reviewer` |
+| 變更範圍 | 角色（一份） | 模型 |
+|---|---|---|
+| 一般程式、畫面、`Makefile` 與能力宣告 | `reviewer` | Opus 5.5（核心路徑 Fable 5.2） |
+| 只改文件 | `reviewer` | Sonnet 5.5 |
+| `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件（交接 02、03、憲法）、`scripts/` | `reviewer-security` | Opus 5.5（核心路徑 Fable 5.2） |
+| sim、帳本、結算、規則規格、賠付表與輪帶、公平性 | `reviewer-math`（同時碰到資安路徑是 `reviewer-security-math`） | Fable 5.2 |
 
-第二輪起（`review-plan.sh <清單> <輪次> <上一輪有必須修的審查者，逗號分隔，沒有寫 ->`，清單是上一輪之後的差異）只派一份：差異有數學推導的路徑用 `math-reviewer`，否則用 `general-reviewer`，都要看整個差異；差異碰到資安路徑、或上一輪資安有必須修時另加 `security-reviewer`。審查 workflow 不帶輪次，每次更新都照第一輪派。
+`scripts/review-prompt.sh` 把程式清單（`code-reviewer`）接上重點的清單（`security-reviewer`、`math-reviewer`），組成一份提示；清單只是要看的地方，什麼算必須修以範本 [`.github/review/prompt.md`](../.github/review/prompt.md) 的三類為準。不派畫面與架構審查，畫面由擁有者自己看。
 
-每位審查者輸出「必須修／建議／疑問」三級；全部的「必須修」為 0 才可合併（`scripts/review-gate.sh`）。審查者只拿 PR 編號與固定範本 [`.github/review/prompt.md`](../.github/review/prompt.md)，自己讀差異、規格與 CI 結果，拿不到實作過程的對話（憲法第 10 條）。跳過風格，格式交給 linter。
+必須修只限不能玩、積分或機率會錯、資安三類，每條都要標類別：審查 workflow 的結構化輸出 `must_fix_kinds` 只收這三類，`scripts/review-gate.sh` 核對條數與類別，「必須修」為 0 才可合併。其他意見是建議，協調線開 issue，不擋合併。
+
+第二輪只在第一輪有必須修時才有：`review-plan.sh <第一輪之後的差異> 2 <第一輪的角色>` 派同一個角色，提示用 `review-prompt.sh recheck`，只複查那幾條的修法。沒有第三輪：還不過交協調線決定，最後一顆頭仍要有獨立審查的「通過」（04 第 6 點，憲法第 6、10 條）。審查 workflow 不帶輪次，每次更新都照第一輪派一份。
+
+審查者只拿 PR 編號與固定範本，自己讀差異、規格與 CI 結果，拿不到實作過程的對話（憲法第 10 條）。跳過風格，格式交給 linter。
+
+協調線定期回看：每週數一次每張 PR 派了幾份、幾輪、擋下幾件三類錯；份數或輪數又長回來，就查原因、改派法（擁有者 2026-12-11：「你也可能每隔一段時間就看是不是有這個狀況發生，然後想辦法去改善它」）。
 
 ## 5. 用量見底時的退路
 
