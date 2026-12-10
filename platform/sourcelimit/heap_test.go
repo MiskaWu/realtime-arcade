@@ -39,38 +39,43 @@ func heapAlloc() int64 {
 	return int64(s.HeapAlloc)
 }
 
+// 最壞的情況：每個來源各在自己的區塊、都不送 Hello，被擠掉的連線也一直不釋放（處理者卡住）。
+// 表的筆數停在連線總數的上界 Pending + MaxSources × PerSource，其餘拒絕。
 func TestConnsTableStaysBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("要灌十萬個來源")
 	}
-	const maxSources = 10_000
-	c := newConns(t, sourcelimit.ConnConfig{PerSource: 4, Pending: flood, MaxSources: maxSources, BlockPending: 4, BlockSources: 1})
-	held := make([]*sourcelimit.Ticket, 0, flood)
+	cfg := sourcelimit.ConnConfig{PerSource: 4, Pending: 5_000, MaxSources: 5_000, BlockPending: 4, BlockSources: 1}
+	limit := cfg.Pending + cfg.MaxSources*cfg.PerSource
+	c := newConns(t, cfg)
+	held := make([]*sourcelimit.Ticket, 0, limit)
 	before := heapAlloc()
 	for i := range flood {
 		tk, err := c.Acquire(distinctBlock(i))
 		switch {
 		case err == nil:
 			held = append(held, tk)
-		case !errors.Is(err, sourcelimit.ErrSources):
+		case !errors.Is(err, sourcelimit.ErrConns):
 			t.Fatalf("第 %d 個來源：%v", i, err)
 		}
 	}
 	grown := heapAlloc() - before
 	s := c.Stats()
-	t.Logf("灌 %d 個來源（各在不同的 /48）：表裡 %d 個來源、%d 個區塊、拒絕 %d 個，堆積增加 %.2f MiB（含放行的票）", flood, s.Sources, s.Blocks, s.RejectedSources, float64(grown)/(1<<20))
-	if s.Sources != maxSources || s.Blocks != maxSources || len(held) != maxSources || s.RejectedSources != flood-maxSources {
-		t.Fatalf("Stats() = %+v、放行 %d 個，應為表滿 %d 個、其餘拒絕", s, len(held), maxSources)
+	t.Logf("灌 %d 個來源（各在不同的 /48、都不送 Hello、被擠掉的不釋放）：%d 條連線、%d 個區塊、拒絕 %d 個，堆積增加 %.2f MiB（含放行的票）",
+		flood, s.Conns, s.Blocks, s.RejectedConns, float64(grown)/(1<<20))
+	if s.Conns != limit || s.Blocks != limit || len(held) != limit || s.Pending != cfg.Pending ||
+		s.RejectedConns != uint64(flood-limit) || s.EvictedPending != uint64(limit-cfg.Pending) {
+		t.Fatalf("Stats() = %+v、放行 %d 個，應為連線總數停在 %d、其餘拒絕", s, len(held), limit)
 	}
-	const budget = 6 << 20 // 最壞情況：每個來源各占一個區塊；一筆約 430 B（票、全站與區塊兩個佇列節點、區塊、兩張表的項目），實測 4.1 MiB
+	const budget = 12 << 20 // 一筆約 360 B（票、區塊佇列節點、區塊、兩張表的項目），2.5 萬筆實測 8.5 MiB
 	if grown > budget {
 		t.Fatalf("堆積增加 %.2f MiB，超過 %d MiB", float64(grown)/(1<<20), budget>>20)
 	}
 	for _, tk := range held {
 		tk.Release()
 	}
-	if s := c.Stats(); s.Sources != 0 || s.Blocks != 0 || s.Conns != 0 || s.Pending != 0 {
-		t.Fatalf("全部釋放之後還有 %+v", s)
+	if s := c.Stats(); s.Sources != 0 || s.Blocks != 0 || s.Conns != 0 || s.Pending != 0 || c.SourceEntries() != 0 {
+		t.Fatalf("全部釋放之後還有 %+v、連線表 %d 筆", s, c.SourceEntries())
 	}
 	runtime.KeepAlive(c)
 }

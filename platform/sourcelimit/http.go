@@ -9,13 +9,10 @@ import (
 	"sync"
 )
 
-// errEvicted 是被擠掉之後才要接管連線時，Hijack 回的錯誤。
-var errEvicted = errors.New("這條連線還沒完成握手就被擠掉了")
-
-// Middleware 在升級成 WebSocket 之前就擋：同一個來源或同一個區塊超量回 429，全站的來源數滿了回 503，都不呼叫 next。
+// Middleware 在升級成 WebSocket 之前就擋：同一個來源或同一個區塊超量回 429，全站的來源數或連線總數滿了回 503，都不呼叫 next。
 // 放行時把票放進請求的 context（FromContext 取得），next 回來時（含 panic）釋放。
-// 這條連線還沒完成握手就被擠掉時，Middleware 把 WebSocket 函式庫接管走的連線關掉，處理者讀 Hello 會馬上失敗；
-// 還沒接管的話，之後接管會失敗。
+// 這條連線還沒完成握手就被擠掉、或握手完成時被拒（Established 回錯誤）時，Middleware 把 WebSocket 函式庫接管走的連線關掉，
+// 處理者的讀寫會馬上失敗，處理者沒看 Established 的回傳值也一樣；還沒接管的話，之後接管會失敗。
 // source 決定請求的來源位址，用遊戲自己的 clientIP（只在對端是受信任的代理時讀 X-Real-IP）。
 // next 必須等連線結束才回來（三款的 WebSocket 處理者都是在同一個 goroutine 讀到連線結束）。
 func (c *Conns) Middleware(source func(*http.Request) netip.Addr, next http.Handler) http.Handler {
@@ -35,7 +32,7 @@ func (c *Conns) Middleware(source func(*http.Request) netip.Addr, next http.Hand
 	})
 }
 
-// evictable 包住 ResponseWriter，記下接管走的連線，被擠掉時關掉它。
+// evictable 包住 ResponseWriter，記下接管走的連線，被擠掉或握手完成時被拒時關掉它。
 // WebSocket 函式庫（coder/websocket）找 http.Hijacker 時會先問外層、再 Unwrap，所以一定經過這裡的 Hijack。
 type evictable struct {
 	http.ResponseWriter
@@ -55,7 +52,7 @@ func (w *evictable) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	defer w.mu.Unlock()
 	if w.evicted {
 		_ = conn.Close()
-		return nil, nil, errEvicted
+		return nil, nil, ErrEvicted
 	}
 	w.conn = conn
 	return conn, rw, nil

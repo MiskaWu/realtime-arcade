@@ -46,7 +46,7 @@ func newHolding() *holding {
 func (h *holding) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tk := sourcelimit.FromContext(r.Context())
 	if r.URL.Query().Has("hello") {
-		tk.Established()
+		_ = tk.Established() // 測試的設定不會被拒
 	}
 	h.got <- tk
 	<-h.release
@@ -68,7 +68,7 @@ func TestMiddleware(t *testing.T) {
 	if tk := <-h.got; tk == nil {
 		t.Fatal("處理者在 context 裡取不到票")
 	}
-	stats(t, c, sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, Pending: 1})
+	stats(t, c, sourcelimit.ConnStats{Blocks: 1, Conns: 1, Pending: 1}) // 還沒完成握手：不算進來源數
 	r := request("[::ffff:192.0.2.1]:1001")
 	r.URL.RawQuery = "hello"
 	go serve(r)
@@ -89,6 +89,7 @@ func TestMiddlewareRejects(t *testing.T) {
 		name      string
 		cfg       sourcelimit.ConnConfig
 		hold      []string // 先占著的連線
+		hello     bool     // 先占著的連線有沒有完成握手
 		try       string
 		want      int
 		wantStats sourcelimit.ConnStats
@@ -97,22 +98,34 @@ func TestMiddlewareRejects(t *testing.T) {
 			"同一來源超量回 429",
 			flat(1, 10, 10),
 			[]string{"[2001:db8::1]:1"},
+			false,
 			"[2001:db8::2]:2", http.StatusTooManyRequests,
-			sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, Pending: 1, RejectedPerSource: 1},
+			sourcelimit.ConnStats{Blocks: 1, Conns: 1, Pending: 1, RejectedPerSource: 1},
 		},
 		{
 			"同一區塊的來源數滿了回 429",
 			sourcelimit.ConnConfig{PerSource: 10, Pending: 10, MaxSources: 10, BlockPending: 10, BlockSources: 1},
 			[]string{"[2001:db8::1]:1"},
+			true,
 			"[2001:db8:0:1::1]:2", http.StatusTooManyRequests,
-			sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, Pending: 1, RejectedBlockSources: 1},
+			sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, RejectedBlockSources: 1},
 		},
 		{
 			"全站的來源數滿了回 503",
 			flat(10, 10, 1),
 			[]string{"192.0.2.1:1"},
+			true,
 			"198.51.100.1:2", http.StatusServiceUnavailable,
-			sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, Pending: 1, RejectedSources: 1},
+			sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, RejectedSources: 1},
+		},
+		{
+			// 處理者沒有接管連線、也沒看到被擠掉（例如卡在別的地方）：被擠掉的那條一直占著，到了連線總數的上界就拒絕。
+			"連線總數滿了回 503",
+			flat(1, 1, 1),
+			[]string{"192.0.2.1:1", "[2001:db8::1]:2"},
+			false,
+			"198.51.100.1:3", http.StatusServiceUnavailable,
+			sourcelimit.ConnStats{Blocks: 2, Conns: 2, Pending: 1, RejectedConns: 1, EvictedPending: 1},
 		},
 	}
 	for _, tc := range cases {
@@ -123,11 +136,19 @@ func TestMiddlewareRejects(t *testing.T) {
 			srv := c.Middleware(peer, h)
 			done := make(chan struct{})
 			for _, remote := range tc.hold {
+				r := request(remote)
+				if tc.hello {
+					r.URL.RawQuery = "hello"
+				}
 				go func() {
-					srv.ServeHTTP(httptest.NewRecorder(), request(remote))
+					srv.ServeHTTP(httptest.NewRecorder(), r)
 					done <- struct{}{}
 				}()
-				<-h.got
+				select {
+				case <-h.got:
+				case <-done: // 處理者沒被呼叫就結束：先占著的這條被拒了
+					t.Fatalf("先占著的 %s 被拒", remote)
+				}
 			}
 			called := false
 			w := httptest.NewRecorder()
@@ -192,8 +213,8 @@ func TestMiddlewareClosesEvicted(t *testing.T) {
 		}
 		hijacked <- conn
 		_, _ = conn.Read(make([]byte, 1)) // 等 Hello
-		if sourcelimit.FromContext(r.Context()).Established() {
-			t.Error("被擠掉的連線不能完成握手")
+		if err := sourcelimit.FromContext(r.Context()).Established(); !errors.Is(err, sourcelimit.ErrEvicted) {
+			t.Errorf("被擠掉的連線完成握手應回 ErrEvicted，得到 %v", err)
 		}
 	}))
 	server, client := net.Pipe()
@@ -206,7 +227,7 @@ func TestMiddlewareClosesEvicted(t *testing.T) {
 	tk := acquire(t, c, v6a) // 擠掉上面那條
 	closedSoon(t, client)
 	<-done
-	established(t, tk, true)
+	established(t, tk, nil)
 	stats(t, c, sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, EvictedPending: 1})
 }
 
@@ -233,14 +254,47 @@ func TestMiddlewareEvictedBeforeHijack(t *testing.T) {
 	close(evicted)
 	closedSoon(t, client)
 	<-done
-	stats(t, c, sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, Pending: 1, EvictedPending: 1})
+	stats(t, c, sourcelimit.ConnStats{Blocks: 1, Conns: 1, Pending: 1, EvictedPending: 1})
+}
+
+// 握手完成時來源數已滿：這條被拒，中介層把接管走的連線關掉。處理者沒看回傳值也一樣（審查建議：Go 不會提醒呼叫端沒看）。
+func TestMiddlewareClosesRejected(t *testing.T) {
+	t.Parallel()
+	c := newConns(t, flat(10, 10, 1))
+	hijacked, proceed, got := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	srv := c.Middleware(peer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Errorf("接管失敗：%v", err)
+			return
+		}
+		close(hijacked)
+		<-proceed
+		got <- sourcelimit.FromContext(r.Context()).Established() // 只記下來，不照回傳值關線
+		_, _ = conn.Read(make([]byte, 1))                         // 中介層關掉之後才會回來
+	}))
+	server, client := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		srv.ServeHTTP(&hijackable{httptest.NewRecorder(), server}, request("192.0.2.1:1"))
+		close(done)
+	}()
+	<-hijacked
+	joined(t, c, v6a) // 別的來源先完成握手，全站的來源數滿了
+	close(proceed)
+	closedSoon(t, client)
+	<-done
+	if err := <-got; !errors.Is(err, sourcelimit.ErrSources) {
+		t.Fatalf("握手完成時來源數已滿應回 ErrSources，得到 %v", err)
+	}
+	stats(t, c, sourcelimit.ConnStats{Sources: 1, Blocks: 1, Conns: 1, RejectedSources: 1})
 }
 
 // 和三款遊戲同一個 WebSocket 函式庫走真的連線：沒送 Hello 的最舊連線被關掉，送了 Hello 的照常完成握手。
 func TestMiddlewareWebSocket(t *testing.T) {
 	t.Parallel()
 	c := newConns(t, flat(10, 1, 10))
-	results := make(chan bool, 2)
+	results := make(chan error, 2)
 	srv := httptest.NewServer(c.Middleware(peer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -250,7 +304,7 @@ func TestMiddlewareWebSocket(t *testing.T) {
 		defer func() { _ = ws.CloseNow() }()
 		ctx := context.WithoutCancel(r.Context()) // 三款都這樣延長連線的 context
 		if _, _, err := ws.Read(ctx); err != nil {
-			results <- false
+			results <- err
 			return
 		}
 		results <- sourcelimit.FromContext(ctx).Established()
@@ -259,13 +313,13 @@ func TestMiddlewareWebSocket(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
-	result := func() bool { // 改壞時不要卡到整包測試逾時
+	result := func() error { // 改壞時不要卡到整包測試逾時
 		select {
 		case got := <-results:
 			return got
 		case <-ctx.Done():
 			t.Fatal("等不到處理者的結果：被擠掉的連線沒有關掉？")
-			return false
+			return nil
 		}
 	}
 	idle, _, err := websocket.Dial(ctx, url, nil) //nolint:bodyclose // 函式庫說明：升級成功時不必關 body
@@ -278,7 +332,7 @@ func TestMiddlewareWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = hello.CloseNow() }()
-	if result() {
+	if result() == nil {
 		t.Fatal("沒送 Hello 的那條應被關掉，處理者卻讀到訊息")
 	}
 	if _, _, err := idle.Read(ctx); err == nil {
@@ -287,7 +341,7 @@ func TestMiddlewareWebSocket(t *testing.T) {
 	if err := hello.Write(ctx, websocket.MessageBinary, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if !result() {
-		t.Fatal("送了 Hello 的那條應完成握手")
+	if err := result(); err != nil {
+		t.Fatalf("送了 Hello 的那條應完成握手：%v", err)
 	}
 }

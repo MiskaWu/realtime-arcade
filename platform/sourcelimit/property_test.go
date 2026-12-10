@@ -63,6 +63,7 @@ const (
 	mPending ticketState = iota
 	mEstablished
 	mEvicted
+	mRejected
 	mReleased
 )
 
@@ -70,56 +71,95 @@ type modelTicket struct {
 	tk       *sourcelimit.Ticket
 	key, blk netip.Prefix
 	state    ticketState
+	err      error // 握手完成時被拒的原因
 }
 
-// model 是最直接的參考實作：每個來源一個計數、每個區塊一個來源數、未完成握手照取得的先後排成一列。
+// model 是最直接的參考實作：每個來源的連線數與完成握手的連線數、每個區塊的連線數與完成握手的來源數，
+// 未完成握手照取得的先後排成一列。
 type model struct {
-	cfg     sourcelimit.ConnConfig
-	count   map[netip.Prefix]int
-	sources map[netip.Prefix]int
-	queue   []*modelTicket
-	st      sourcelimit.ConnStats
+	cfg      sourcelimit.ConnConfig
+	count    map[netip.Prefix]int // 來源 → 連線數（含未完成握手、被擠掉或被拒還沒釋放的）
+	est      map[netip.Prefix]int // 來源 → 完成握手的連線數
+	conns    map[netip.Prefix]int // 區塊 → 連線數
+	sources  map[netip.Prefix]int // 區塊 → 完成握手的來源數
+	nSources int
+	queue    []*modelTicket
+	st       sourcelimit.ConnStats
+}
+
+func newModel(cfg sourcelimit.ConnConfig) *model {
+	return &model{
+		cfg: cfg, count: map[netip.Prefix]int{}, est: map[netip.Prefix]int{},
+		conns: map[netip.Prefix]int{}, sources: map[netip.Prefix]int{},
+	}
+}
+
+// full 是這個來源還沒算進來源數、而它的區塊或全站的來源數已滿時的拒絕原因。
+func (m *model) full(key, blk netip.Prefix) error {
+	switch {
+	case m.est[key] > 0:
+		return nil
+	case m.sources[blk] >= m.cfg.BlockSources:
+		m.st.RejectedBlockSources++
+		return sourcelimit.ErrBlockSources
+	case m.nSources >= m.cfg.MaxSources:
+		m.st.RejectedSources++
+		return sourcelimit.ErrSources
+	}
+	return nil
 }
 
 func (m *model) acquire(key netip.Prefix) (*modelTicket, error) {
 	blk := block(key)
-	n := m.count[key]
-	switch {
-	case n >= m.cfg.PerSource:
+	if m.count[key] >= m.cfg.PerSource {
 		m.st.RejectedPerSource++
 		return nil, sourcelimit.ErrPerSource
-	case n == 0 && m.sources[blk] >= m.cfg.BlockSources:
-		m.st.RejectedBlockSources++
-		return nil, sourcelimit.ErrBlockSources
-	case n == 0 && len(m.count) >= m.cfg.MaxSources:
-		m.st.RejectedSources++
-		return nil, sourcelimit.ErrSources
 	}
-	var inBlock []*modelTicket
+	if err := m.full(key, blk); err != nil {
+		return nil, err
+	}
+	if m.st.Conns >= m.cfg.Pending+m.cfg.MaxSources*m.cfg.PerSource {
+		m.st.RejectedConns++
+		return nil, sourcelimit.ErrConns
+	}
+	perBlock := map[netip.Prefix]int{}
 	for _, q := range m.queue {
-		if q.blk == blk {
-			inBlock = append(inBlock, q)
-		}
+		perBlock[q.blk]++
 	}
 	switch {
-	case len(inBlock) >= m.cfg.BlockPending:
+	case perBlock[blk] >= m.cfg.BlockPending:
 		m.st.EvictedBlockPending++
-		m.unqueue(inBlock[0])
-		inBlock[0].state = mEvicted
+		for _, q := range m.queue {
+			if q.blk == blk {
+				m.evict(q)
+				break
+			}
+		}
 	case len(m.queue) >= m.cfg.Pending:
+		// 未完成握手最多的區塊裡最舊的那條；一樣多時取最舊的：照先後走，第一條落在最多的區塊的就是它
+		most := 0
+		for _, n := range perBlock {
+			most = max(most, n)
+		}
 		m.st.EvictedPending++
-		victim := m.queue[0]
-		m.unqueue(victim)
-		victim.state = mEvicted
-	}
-	if n == 0 {
-		m.sources[blk]++
+		for _, q := range m.queue {
+			if perBlock[q.blk] == most {
+				m.evict(q)
+				break
+			}
+		}
 	}
 	m.count[key]++
+	m.conns[blk]++
 	m.st.Conns++
 	t := &modelTicket{key: key, blk: blk}
 	m.queue = append(m.queue, t)
 	return t, nil
+}
+
+func (m *model) evict(t *modelTicket) {
+	m.unqueue(t)
+	t.state = mEvicted
 }
 
 func (m *model) unqueue(t *modelTicket) {
@@ -133,44 +173,64 @@ func (m *model) unqueue(t *modelTicket) {
 
 func (m *model) stats() sourcelimit.ConnStats {
 	s := m.st
-	s.Sources, s.Blocks, s.Pending = len(m.count), len(m.sources), len(m.queue)
+	s.Sources, s.Blocks, s.Pending = m.nSources, len(m.conns), len(m.queue)
 	return s
 }
 
-func (m *model) establish(t *modelTicket) bool {
+func (m *model) establish(t *modelTicket) error {
 	switch t.state {
 	case mPending:
 		m.unqueue(t)
+		if err := m.full(t.key, t.blk); err != nil {
+			t.state, t.err = mRejected, err
+			return err
+		}
+		if m.est[t.key]++; m.est[t.key] == 1 {
+			m.sources[t.blk]++
+			m.nSources++
+		}
 		t.state = mEstablished
-		return true
+		return nil
 	case mEstablished:
-		return true
-	case mEvicted, mReleased:
+		return nil
+	case mEvicted:
+		return sourcelimit.ErrEvicted
+	case mRejected:
+		return t.err
+	case mReleased:
 	}
-	return false
+	return sourcelimit.ErrReleased
 }
 
 func (m *model) release(t *modelTicket) {
 	switch t.state {
 	case mPending:
 		m.unqueue(t)
-	case mEstablished, mEvicted:
+	case mEstablished:
+		if m.est[t.key]--; m.est[t.key] == 0 {
+			delete(m.est, t.key)
+			m.nSources--
+			if m.sources[t.blk]--; m.sources[t.blk] == 0 {
+				delete(m.sources, t.blk)
+			}
+		}
+	case mEvicted, mRejected:
 	case mReleased:
 		return
 	}
 	t.state = mReleased
 	m.st.Conns--
-	if m.count[t.key]--; m.count[t.key] > 0 {
-		return
+	if m.count[t.key]--; m.count[t.key] == 0 {
+		delete(m.count, t.key)
 	}
-	delete(m.count, t.key)
-	if m.sources[t.blk]--; m.sources[t.blk] == 0 {
-		delete(m.sources, t.blk)
+	if m.conns[t.blk]--; m.conns[t.blk] == 0 {
+		delete(m.conns, t.blk)
 	}
 }
 
 // 隨機的取得、握手完成、釋放（含重複呼叫、對已擠掉或已釋放的票呼叫），每一步之後和參考實作比對結果與計數；
-// 握手完成的回傳值也要相同，所以擠掉的是不是最舊的那條也會比對到。
+// 握手完成的回傳值也要相同，所以擠掉的是哪一條、握手完成時有沒有被拒也會比對到。被擠掉或被拒的票不會自動釋放，
+// 連線總數的上限也會碰到。
 func TestConnsModel(t *testing.T) {
 	t.Parallel()
 	for _, seed := range seeds(16) {
@@ -181,7 +241,7 @@ func TestConnsModel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("種子 %d：%v", seed, err)
 		}
-		m := &model{cfg: cfg, count: map[netip.Prefix]int{}, sources: map[netip.Prefix]int{}}
+		m := newModel(cfg)
 		var held []*modelTicket
 		for step := range 3_000 {
 			what := ""
@@ -201,7 +261,7 @@ func TestConnsModel(t *testing.T) {
 			case op < 7:
 				h := held[r.IntN(len(held))]
 				what = fmt.Sprintf("握手完成 %s（%d）", h.key, h.state)
-				if want, got := m.establish(h), h.tk.Established(); got != want {
+				if want, got := m.establish(h), h.tk.Established(); (want == nil) != (got == nil) || !errors.Is(got, want) {
 					t.Fatalf("種子 %d 第 %d 步 %s：Established() = %v，應為 %v；設定 %+v", seed, step, what, got, want, cfg)
 				}
 			default:
@@ -216,6 +276,9 @@ func TestConnsModel(t *testing.T) {
 			}
 			if got, want := c.Stats(), m.stats(); got != want {
 				t.Fatalf("種子 %d 第 %d 步 %s 之後：Stats() = %+v，應為 %+v；設定 %+v", seed, step, what, got, want, cfg)
+			}
+			if got, want := c.SourceEntries(), len(m.count); got != want {
+				t.Fatalf("種子 %d 第 %d 步 %s 之後：連線表 %d 筆，應為 %d 筆（只放有連線的來源）", seed, step, what, got, want)
 			}
 		}
 		for _, h := range held {
@@ -275,7 +338,7 @@ func TestConnsConcurrent(t *testing.T) {
 					}
 					i := r.IntN(len(held))
 					if r.IntN(2) == 0 {
-						held[i].tk.Established()
+						_ = held[i].tk.Established() // 被擠掉或被拒時這裡不關，留到釋放：連線總數的上限也會碰到
 						continue
 					}
 					counter(held[i].key).Add(-1)
@@ -297,7 +360,8 @@ func TestConnsConcurrent(t *testing.T) {
 					return
 				default:
 				}
-				if s := c.Stats(); s.Sources > cfg.MaxSources || s.Blocks > s.Sources || s.Pending > cfg.Pending || s.Conns > cfg.MaxSources*cfg.PerSource {
+				if s := c.Stats(); s.Sources > cfg.MaxSources || s.Blocks > s.Conns || s.Pending > cfg.Pending ||
+					s.Conns > cfg.Pending+cfg.MaxSources*cfg.PerSource {
 					report("計數超過上限：%+v", s)
 				}
 			}
@@ -324,7 +388,7 @@ func TestTicketRace(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 500 {
 		tk := acquire(t, c, v4a)
-		wg.Go(func() { tk.Established() })
+		wg.Go(func() { _ = tk.Established() })
 		wg.Go(tk.Release)
 		wg.Go(tk.Release)
 	}
