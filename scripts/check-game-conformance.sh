@@ -330,8 +330,9 @@ if [[ -f release/manifest.json ]]; then
         elif type == "object" and (.id | type) == "string" and ((has("stage") | not) or (.stage | type) == "string") then {id, stage: (.stage // "")}
         else error("每一項要是遊戲名稱，或 id 為字串、stage 不寫或為字串的物件：\(tojson)") end
       | if (.id | test($re)) then . else error("遊戲名稱只能是小寫英數與連字號：\(.id | tojson)") end
-      | [.id, .stage] | @tsv' release/manifest.json 2>&1); then
-    err "release/manifest.json 的格式不對，不得上架：$manifest_rows"
+      | [.id, .stage] | @tsv' release/manifest.json); then
+    # jq 的錯誤訊息直接印到 stderr（就在下一行之前），不併進 manifest_rows：成功時若有警告，會被當成遊戲名稱。
+    err "release/manifest.json 的格式不對，不得上架（原因見上一行 jq 的訊息）"
     manifest_rows=""
   fi
   while IFS=$'\t' read -r g stage; do
