@@ -269,7 +269,7 @@ score_i   = chips_i（期末，含局終退還） + 庫存估值_i
 | 記憶體 | 3.8784 |
 | SSD | 8.6784 |
 | 翻新貨 | 27.8784 |
-| 顯示卡 | 95.0784 |
+| 顯示卡 Boss | 95.0784 |
 
 （`Var = M² × p_派彩 − 0.96²`；統計測試的容許誤差由此推導，不用拍腦袋的固定百分比。）
 
@@ -311,3 +311,23 @@ score_i   = chips_i（期末，含局終退還） + 庫存估值_i
 ## 14. 明確不做（v1）
 
 提前賣出庫存、多段式命中框（長條目標目前用單一圓）、bot 接手斷線座位、玩家 nonce 混入種子、觀戰、房間聊天、音效以外的社交功能、任何形式的儲值或兌換。
+
+## 15. 營運統計（arcadeops v1）
+
+介面見 [platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md)，做法的裁決是 [D-2026-12-10-M-01](../../../../docs/decisions/2026-12-10-M-01.md)。
+
+| SPEC 的詞 | 搶記憶體 |
+|---|---|
+| 局 | 一場（90 秒），歸到場結束的時刻 |
+| 結算事件 | 一發命中（擊殺、未擊殺、假貨）；`SETTLEMENT_SCOPE_PER_WAGER` |
+| 結算鍵 | （玩家, （場次, `client_seq`））；一位玩家一場只坐一個座位，`client_seq` 在座位內嚴格遞增 |
+| 純退款 | 子彈逾時或局終仍在飛（§7），押注全額退回；`bet_type` 是空字串 |
+| `bet_type` | 目標種類：`memory-card`、`memory-module`、`ssd`、`refurb`、`gpu-boss`（每種的派彩分佈不同，§6.1 不能合併） |
+| `rtp_version` | 等於 `rules_version`（§13），目前 `"1"` |
+| `build_version` | 伺服器的 git 版本（和 Welcome 的 `server_build` 相同） |
+| `player_kind`、`bot_cohort` | 真人是有帳號的座位；補位 bot 是 `BOT`、族群 `fill`。演練 bot 還沒有，演練憑證帶出種類之前會算成真人 |
+| 帳本那一側 | §10 的籌碼帳（sim）在押注、派彩、輸、純退款時各記一筆分錄；結算與退款紀錄由房間從事件另組，兩條程式路徑 |
+
+查詢範圍兩端要在 0 到 2^53 毫秒之間（前端的 number 也能精確表示），否則 `ERROR_CODE_INVALID_ARGUMENT`：先限值域，之後的相減、時區位移與分桶才不會溢位。`Describe` 的理論 RTP 與變異數由 §5、§7 的賠率表推導（RTP = M·p、Var = M²·p − RTP²），和 §10 的表逐位相等。
+
+限制：兩側和局紀錄同一個交易寫入，整場沒落庫時兩側一起少（看 `mr_persist_failed_total`）；派彩金額兩側都來自同一次擊殺結算，倍率由 L1 的 RTP 測試守。工作階段、在線、新玩家、延遲與用戶端回報這一版不提供（`SOURCE_KIND_NOT_PROVIDED`）。

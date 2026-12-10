@@ -11,3 +11,7 @@ import (
 func TestPostgresContract(t *testing.T) {
 	storetest.RunContract(t, func(t *testing.T) storetest.Store { return storetest.OpenIsolated(t) })
 }
+
+func TestPostgresOpsContract(t *testing.T) {
+	storetest.RunOpsContract(t, func(t *testing.T) storetest.Store { return storetest.OpenIsolated(t) })
+}

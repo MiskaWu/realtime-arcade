@@ -45,7 +45,14 @@ func run(logger *slog.Logger) error {
 		_ = pub.Close()
 		return fmt.Errorf("listen admin: %w", err)
 	}
-	if err := a.Serve(ctx, pub, adm); err != nil {
+	var stats net.Listener
+	if cfg.StatsAddr != "" {
+		if stats, err = lc.Listen(ctx, "tcp", cfg.StatsAddr); err != nil {
+			_, _ = pub.Close(), adm.Close()
+			return fmt.Errorf("listen stats: %w", err)
+		}
+	}
+	if err := a.Serve(ctx, pub, adm, stats); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil

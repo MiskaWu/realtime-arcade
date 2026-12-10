@@ -16,8 +16,8 @@ const ppmSpace = 1_000_000
 // payoutMultiplier 走真正的帳本：押 1 擊殺種類 k 的派彩。
 func payoutMultiplier(k rules.Kind) uint64 {
 	l := ledger.New()
-	l.Fire(0, 1)
-	return l.Kill(0, 1, k)
+	l.Fire(0, 1, 1)
+	return l.Kill(0, 1, 1, k)
 }
 
 // game-rules §10 定理 3：每一次命中的期望派彩恰為 0.96 × bet。

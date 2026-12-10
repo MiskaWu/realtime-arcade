@@ -21,7 +21,7 @@ func emptyState(seed prf.Seed) *State {
 
 // place 放一顆子彈，照帳本先扣押注（命中結算會從 escrow 扣回）。
 func (s *State) place(b Bullet) {
-	s.Ledger.Fire(b.Seat, uint64(b.Bet))
+	s.Ledger.Fire(b.Seat, b.ClientSeq, uint64(b.Bet))
 	s.Bullets = append(s.Bullets, b)
 }
 

@@ -3,6 +3,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -39,6 +40,7 @@ func (m *Memory) SaveMatch(_ context.Context, rec *Match) error {
 	}
 	cp := *rec
 	cp.Replay, cp.Result = nil, nil
+	cp.Ops = cloneRecords(&rec.Ops)
 	m.matches = append(m.matches, cp)
 	if rec.Replay != nil {
 		m.replays[rec.ID] = Replay{Log: slices.Clone(rec.Replay), Result: slices.Clone(rec.Result)}
@@ -127,3 +129,27 @@ func (m *Memory) Ping(context.Context) error { return nil }
 
 // Close 不做事。
 func (m *Memory) Close() {}
+
+// EachOpsMatch 實作 OpsReader（依場次編號排序）。
+func (m *Memory) EachOpsMatch(_ context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []OpsMatch
+	for i := range m.matches {
+		rec := &m.matches[i]
+		om := OpsMatch{ID: rec.ID, RulesVersion: rec.RulesVersion, EndedAtMS: rec.EndedAt.UnixMilli(), Records: cloneRecords(&rec.Ops)}
+		for s := range rec.Players {
+			om.PlayerIDs[s] = rec.Players[s].PlayerID
+		}
+		if om.touches(fromMS, toMS) {
+			out = append(out, om)
+		}
+	}
+	slices.SortFunc(out, func(a, b OpsMatch) int { return cmp.Compare(a.ID, b.ID) })
+	for i := range out {
+		if err := fn(&out[i]); err != nil {
+			return fmt.Errorf("ops match %s: %w", out[i].ID, err)
+		}
+	}
+	return nil
+}

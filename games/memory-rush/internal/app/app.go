@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"sync"
 	"time"
@@ -24,7 +25,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/keyring"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
@@ -42,6 +45,7 @@ const persistDrain = 10 * time.Second
 type Store interface {
 	api.Store
 	store.Saver
+	store.OpsReader
 	Close()
 }
 
@@ -59,6 +63,7 @@ type App struct {
 	webRoot  *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public   *http.Server
 	admin    *http.Server
+	stats    *http.Server // 統計監聽埠；nil = 沒設定營運金鑰，不開
 
 	killRooms             context.CancelFunc // 強制結束所有房間（只在關機逾時或排空完成後）
 	matchDone, writerDone chan struct{}
@@ -131,6 +136,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: a.adminHandler(), ReadHeaderTimeout: 5 * time.Second}
+	// 統計監聽埠（platform/opsmetrics/SPEC.md §2；裁決 D-2026-12-10-M-01 第 5 點）：設定兩個一起給才開，都沒給就不開、啟動照常。
+	if len(cfg.OpsKeys) > 0 {
+		svc := opsstats.NewService(a.store, build, clk.Now())
+		a.stats = &http.Server{
+			Handler: opsstats.Handler(svc, keyring.New(cfg.OpsKeys...), logger), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second,
+		}
+	} else {
+		logger.WarnContext(ctx, "沒有設定 MR_STATS_ADDR 與 MR_OPS_KEY，統計端點不開")
+	}
 	return a, nil
 }
 
@@ -151,6 +166,34 @@ func (a *App) Handler() http.Handler { return a.public.Handler }
 // AdminHandler 是管理埠的路由（/metrics、/debug/pprof）。
 func (a *App) AdminHandler() http.Handler { return a.admin.Handler }
 
+// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
+func (a *App) StatsHandler() http.Handler {
+	if a.stats == nil {
+		return nil
+	}
+	return a.stats.Handler
+}
+
+// ErrStatsListener 表示統計監聽埠與營運金鑰只有一邊（有金鑰沒給 listener，或反過來）。
+var ErrStatsListener = errors.New("統計監聽埠與營運金鑰要一起設定")
+
+// ErrBindAddr 表示管理埠或統計埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrBindAddr = errors.New("管理埠與統計埠只能綁本機或私有網段")
+
+// checkBound 驗管理埠與統計埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是雙保險：
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（docs/backend.md §3）。
+func checkBound(a net.Addr) error {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrBindAddr, a)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.InternalHost(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrBindAddr, a)
+	}
+	return nil
+}
+
 // Start 啟動背景工作（配對、落庫）。之後必須呼叫 Shutdown。
 func (a *App) Start(ctx context.Context) {
 	// 房間的生命週期只在強制關機時結束；收到訊號只是開始排空。
@@ -167,13 +210,30 @@ func (a *App) Start(ctx context.Context) {
 	}()
 }
 
-// Serve 在兩個 listener 上服務，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
-func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
+// Serve 在各 listener 上服務，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。stats 是統計監聽埠，沒設定營運金鑰時傳 nil。
+// 任一個 listener 結束都開始關機：統計埠掛了就重啟整個行程，不留一個查不到統計的伺服器。
+func (a *App) Serve(ctx context.Context, public, admin, stats net.Listener) error {
+	if (stats == nil) != (a.stats == nil) {
+		return ErrStatsListener
+	}
+	for _, ln := range []net.Listener{admin, stats} {
+		if ln == nil {
+			continue
+		}
+		if err := checkBound(ln.Addr()); err != nil {
+			return err
+		}
+	}
 	a.Start(ctx)
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	go func() { errc <- serve(a.public, public) }()
 	go func() { errc <- serve(a.admin, admin) }()
-	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
+	attrs := append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())
+	if stats != nil {
+		go func() { errc <- serve(a.stats, stats) }()
+		attrs = append(attrs, "stats", stats.Addr().String())
+	}
+	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 
 	var serveErr error
 	select {
@@ -187,6 +247,9 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	err := a.Shutdown(total)
 	// 4. 關 HTTP 與連線池；期限到了就強制關。
 	err = errors.Join(serveErr, err, closeHTTP(total, a.public), closeHTTP(total, a.admin))
+	if a.stats != nil {
+		err = errors.Join(err, closeHTTP(total, a.stats))
+	}
 	a.Close()
 	a.logger.InfoContext(ctx, "關機完成")
 	return err
@@ -291,7 +354,7 @@ func (p persister) SaveNow(ctx context.Context, o *room.Outcome) error {
 func (p persister) record(ctx context.Context, o *room.Outcome) *store.Match {
 	rec := &store.Match{
 		ID: o.MatchID, RulesVersion: rules.RulesVersion, Seed: o.Seed, Commit: o.Commit, FinalHash: o.FinalHash,
-		StartedAt: o.StartedAt, EndedAt: o.EndedAt,
+		StartedAt: o.StartedAt, EndedAt: o.EndedAt, Ops: o.Ops,
 	}
 	for i, r := range o.Results {
 		rec.Players[i] = store.MatchPlayer{

@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 )
 
@@ -20,6 +22,7 @@ type Store interface {
 	DailyLeaderboard(ctx context.Context, day string, limit int) ([]store.LeaderRow, error)
 	GetReplay(ctx context.Context, matchID string) (store.Replay, error)
 	SeatsByPlayers(ctx context.Context, playerIDs []string) ([]store.PlayerSeat, error)
+	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*store.OpsMatch) error) error
 }
 
 // newMatch 組一局：scores[i] 為 0 且 who[i] 為空表示 bot。
@@ -165,4 +168,106 @@ func RunContract(t *testing.T, open func(t *testing.T) Store) {
 			t.Error("不合法的玩家 id 應回錯誤，不能當成查無資料")
 		}
 	})
+}
+
+// opsMatch 組一場帶營運紀錄的局：座位 1 是真人，其餘是 bot；三種紀錄各有幾筆，時刻落在開局到結束之間。
+func opsMatch(end time.Time, human string) *store.Match {
+	m := newMatch(end, [4]string{"", human, "", ""}, [4]uint64{0, 100, 0, 0}, false)
+	start := m.StartedAt.UnixMilli()
+	m.Ops = opsrec.Records{
+		Settlements: []opsrec.Settlement{
+			{Seat: 1, ClientSeq: 1, AtMS: start + 1000, Bet: 3, Payout: 30, Target: "ssd", Build: "b1"},
+			{Seat: 0, ClientSeq: 4, AtMS: start + 1050, Bet: 2, Payout: 0, Target: "memory-card", Build: "b1"},
+		},
+		Refunds: []opsrec.Refund{{Seat: 1, ClientSeq: 2, AtMS: start + 90_000, Amount: 5, Build: "b1"}},
+		Ledger: []opsrec.LedgerEntry{
+			{Seat: 1, ClientSeq: 1, AtMS: start + 500, Kind: opsrec.EntryWager, Amount: 3, Build: "b1"},
+			{Seat: 1, ClientSeq: 2, AtMS: start + 600, Kind: opsrec.EntryWager, Amount: 5, Build: "b1"},
+			{Seat: 0, ClientSeq: 4, AtMS: start + 700, Kind: opsrec.EntryWager, Amount: 2, Build: "b1"},
+			{Seat: 1, ClientSeq: 1, AtMS: start + 1000, Kind: opsrec.EntryPayout, Amount: 30, Build: "b1"},
+			{Seat: 0, ClientSeq: 4, AtMS: start + 1050, Kind: opsrec.EntryLose, Amount: 2, Build: "b1"},
+			{Seat: 1, ClientSeq: 2, AtMS: start + 90_000, Kind: opsrec.EntryRefund, Amount: 5, Build: "b1"},
+		},
+	}
+	return m
+}
+
+// RunOpsContract 是營運紀錄的契約：跟著局在同一次寫入落庫，依範圍讀回整場（store.OpsReader）。
+func RunOpsContract(t *testing.T, open func(t *testing.T) Store) {
+	t.Helper()
+	t.Run("營運紀錄跟著局寫入，讀回整場；只讀碰到範圍的場", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		human := ids.UUID()
+		if err := s.CreatePlayer(ctx, store.Player{ID: human, Name: "Alice"}); err != nil {
+			t.Fatal(err)
+		}
+		end := time.Date(2026, 12, 10, 4, 1, 30, 0, time.UTC)
+		m1 := opsMatch(end, human)
+		m2 := opsMatch(end.Add(10*time.Minute), human)
+		for _, m := range []*store.Match{m1, m2} {
+			if err := s.SaveMatch(ctx, m); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// 範圍只蓋到 m1 的第一筆分錄那一刻：m1 整場（包括範圍外的紀錄）都要讀回來，m2 不碰到範圍。
+		first := m1.Ops.Ledger[0].AtMS
+		got, err := collectOps(ctx, s, first, first+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != m1.ID {
+			t.Fatalf("應只讀回 m1，實際 %d 場：%+v", len(got), got)
+		}
+		g := got[0]
+		if g.RulesVersion != 1 || g.EndedAtMS != end.UnixMilli() || g.PlayerIDs != [4]string{"", human, "", ""} {
+			t.Errorf("場的欄位不符：%+v", g)
+		}
+		if !equalOps(g.Records, m1.Ops) {
+			t.Errorf("營運紀錄讀回來不一樣：\n得 %+v\n應 %+v", g.Records, m1.Ops)
+		}
+		// 結束時刻落在範圍內也算碰到。
+		got, err = collectOps(ctx, s, end.Add(10*time.Minute).UnixMilli(), end.Add(11*time.Minute).UnixMilli())
+		if err != nil || len(got) != 1 || got[0].ID != m2.ID {
+			t.Errorf("結束時刻在範圍內的場應讀回：%v %+v", err, got)
+		}
+		got, err = collectOps(ctx, s, end.Add(time.Hour).UnixMilli(), end.Add(2*time.Hour).UnixMilli())
+		if err != nil || len(got) != 0 {
+			t.Errorf("範圍內沒有紀錄時應回空：%v %+v", err, got)
+		}
+		// 一場裡只要有一筆紀錄落在範圍內（即使在場的起訖之外，例如繞過寫入路徑寫入的重複），整場都要讀回（裁決 M-01 第 6 點 (a)）。
+		m3 := opsMatch(end.Add(time.Hour), human)
+		late := end.Add(3 * time.Hour).UnixMilli()
+		m3.Ops.Settlements = append(m3.Ops.Settlements, opsrec.Settlement{Seat: 2, ClientSeq: 9, AtMS: late, Bet: 1, Target: "ssd", Build: "b2"})
+		if err = s.SaveMatch(ctx, m3); err != nil {
+			t.Fatal(err)
+		}
+		got, err = collectOps(ctx, s, late, late+60_000)
+		if err != nil || len(got) != 1 || got[0].ID != m3.ID || len(got[0].Settlements) != 3 {
+			t.Errorf("只有場外那一筆落在範圍內時，整場也要讀回：%v %+v", err, got)
+		}
+	})
+}
+
+// errUnsorted：EachOpsMatch 交出的場沒有依場次編號排序。
+var errUnsorted = errors.New("沒有依場次編號排序")
+
+// equalOps 比較兩份營運紀錄（順序照寫入）；nil 與空切片視為相同。
+func equalOps(a, b opsrec.Records) bool {
+	return slices.Equal(a.Settlements, b.Settlements) && slices.Equal(a.Refunds, b.Refunds) && slices.Equal(a.Ledger, b.Ledger)
+}
+
+// collectOps 把 EachOpsMatch 交出的每一場收成切片（複製一份：交出的場只在呼叫期間有效），並檢查依場次編號排序。
+func collectOps(ctx context.Context, s Store, fromMS, toMS int64) ([]store.OpsMatch, error) {
+	var out []store.OpsMatch
+	err := s.EachOpsMatch(ctx, fromMS, toMS, func(m *store.OpsMatch) error {
+		cp := *m
+		cp.Settlements, cp.Refunds, cp.Ledger = slices.Clone(m.Settlements), slices.Clone(m.Refunds), slices.Clone(m.Ledger)
+		if n := len(out); n > 0 && out[n-1].ID >= cp.ID {
+			return errUnsorted
+		}
+		out = append(out, cp)
+		return nil
+	})
+	return out, err //nolint:wrapcheck // 測試工具
 }
