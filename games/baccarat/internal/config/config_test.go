@@ -204,3 +204,40 @@ func TestConnLimits(t *testing.T) {
 		}
 	}
 }
+
+// 同一來源在同一桌最多幾席（table.md §1、§3 SEATS_PER_SOURCE）：預設 2；演練與本機多 bot 都從同一個位址連，要能調高。
+// 上界是全桌的座位數，由 app 檢查（座位數定義在牌桌，設定不重複寫一份）。
+func TestSeatsPerSource(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want int
+		err  error
+	}{
+		{"預設", map[string]string{"MR_TEST_MODE": "1"}, 2, nil},
+		{"調低到 1", map[string]string{"MR_TEST_MODE": "1", "MR_SEATS_PER_SOURCE": "1"}, 1, nil},
+		{"調高", map[string]string{"MR_TEST_MODE": "1", "MR_SEATS_PER_SOURCE": "100"}, 100, nil},
+		{"零不合法", map[string]string{"MR_TEST_MODE": "1", "MR_SEATS_PER_SOURCE": "0"}, 0, ErrInvalid},
+		{"負數不合法", map[string]string{"MR_TEST_MODE": "1", "MR_SEATS_PER_SOURCE": "-1"}, 0, ErrInvalid},
+		{"非數字", map[string]string{"MR_TEST_MODE": "1", "MR_SEATS_PER_SOURCE": "2.5"}, 0, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(lookup(tt.env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err == nil && c.SeatsPerSource != tt.want {
+				t.Errorf("SeatsPerSource = %d，要 %d", c.SeatsPerSource, tt.want)
+			}
+		})
+	}
+	c, err := Load(lookup(map[string]string{"MR_TEST_MODE": "1"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Masked()
+	if i := slices.Index(m, any("seats_per_source")); i < 0 || i+1 >= len(m) || m[i+1] != any(2) {
+		t.Errorf("設定摘要要寫出 seats_per_source = 2：%v", m)
+	}
+}

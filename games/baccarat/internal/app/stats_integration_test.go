@@ -23,6 +23,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	ops "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 )
@@ -31,7 +32,7 @@ var opsKey = strings.Repeat("o", 32)
 
 func statsConfig() config.Config {
 	return config.Config{
-		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
+		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second, Conn: looseConn, SeatsPerSource: table.Seats,
 		StatsAddr: "127.0.0.1:1", OpsKeys: [][]byte{[]byte(opsKey)},
 	}
 }
@@ -106,7 +107,7 @@ func TestStatsRoutes(t *testing.T) {
 		t.Fatalf("關機：%v", err)
 	}
 
-	b, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second, Conn: looseConn},
+	b, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second, Conn: looseConn, SeatsPerSource: table.Seats},
 		slog.New(slog.DiscardHandler), clock.Real{}, "l3")
 	if err != nil {
 		t.Fatal(err)

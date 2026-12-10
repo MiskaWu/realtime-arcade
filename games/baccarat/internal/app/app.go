@@ -75,6 +75,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	if err != nil {
 		return nil, fmt.Errorf("建立登入憑證的簽發器: %w", err)
 	}
+	// 同一來源的座位上限的上界是全桌座位數（table.md §3）；座位數定義在牌桌，設定只檢查正整數
+	if cfg.SeatsPerSource > table.Seats {
+		return nil, fmt.Errorf("MR_SEATS_PER_SOURCE 不得大於全桌座位數 %d: %w", table.Seats, config.ErrInvalid)
+	}
 	// 每來源上限（protocol.md §5.3，#114 P-01）：連線在升級之前就擋，登入限流以同一種來源為鍵（IPv6 一個 /64）、表有上界
 	conns, err := sourcelimit.NewConns(sourcelimit.ConnConfig(cfg.Conn))
 	if err != nil {
@@ -109,6 +113,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	a.table = table.New(table.Config{
 		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
 		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
+		SeatsPerSource: cfg.SeatsPerSource,
 	})
 	a.api = api.New(api.Config{
 		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,

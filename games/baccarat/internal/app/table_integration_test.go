@@ -28,6 +28,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
@@ -55,6 +56,7 @@ var looseConn = config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSourc
 func rigConfig() config.Config {
 	return config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
+		SeatsPerSource: table.Seats, // 同上：同一來源的座位上限放寬到整桌（座位上限的測試另外收緊，見 TestSeatsPerSourceWithLiveConnections）
 	}
 }
 
@@ -511,6 +513,14 @@ func (r *rig) dialFrom(l *pb.GuestLoginResponse, realIP string) *client {
 	return c
 }
 
+// viaEdge 讓所有請求都像是經 edge 轉來（對端是受信任的代理，X-Real-IP 才算數）。
+func viaEdge(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.RemoteAddr = edge + ":40000"
+		h.ServeHTTP(w, req)
+	})
+}
+
 // drain 讀到連線結束，回收到幾則下行訊息與關線碼。
 func (c *client) drain() (int, websocket.StatusCode) {
 	n := 0
@@ -529,12 +539,7 @@ func TestSourceLimitWithLiveConnections(t *testing.T) {
 		cfg := rigConfig()
 		cfg.Conn = config.ConnLimits{PerSource: 2, Pending: 8, MaxSources: 8, BlockPending: 2, BlockSources: 8}
 		cfg.TrustedProxies = []netip.Addr{netip.MustParseAddr(edge)}
-		r := newRigWith(t, cfg, func(h http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				req.RemoteAddr = edge + ":40000" // 所有請求都經 edge 轉來
-				h.ServeHTTP(w, req)
-			})
-		})
+		r := newRigWith(t, cfg, viaEdge)
 
 		// 同一來源：兩條完成握手、入座；第三條在升級之前就被拒，別的來源照常入座
 		seated := make([]*client, 0, 3)
@@ -583,3 +588,65 @@ func TestSourceLimitWithLiveConnections(t *testing.T) {
 
 // closeHelloTimeoutCode 是握手逾時的關線碼（protocol.md §6.2）：被擠掉的連線不該等到它。
 const closeHelloTimeoutCode websocket.StatusCode = 4002
+
+// refusedFull 讀到連線結束：沒收到快照（沒入座），關線碼是 4005（坐不下，protocol.md §6.2）。
+func refusedFull(t *testing.T, c *client, who string) {
+	t.Helper()
+	for m := range c.msgs {
+		if m.GetTableSnapshot() != nil {
+			t.Fatalf("%s 收到快照：不該入座", who)
+		}
+	}
+	if c.close != 4005 {
+		t.Fatalf("%s 的關線碼 %d，要 4005", who, c.close)
+	}
+}
+
+// 同一來源的座位上限（table.md §1，#114 P-01）：經受信任的代理帶 X-Real-IP，用真連線量。同一來源坐滿 2 位之後第 3 位以 4005
+// 關線、不入座，別的來源照常入座下注；IPv6 同一個 /64 算同一個來源；有人離座就坐得進來；同一位玩家從坐滿的來源換連線照常取代；
+// 換到已經坐了 2 位其他玩家的來源時新連線被擋，舊連線照常在座、照常下注。
+func TestSeatsPerSourceWithLiveConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := rigConfig()
+		cfg.SeatsPerSource, cfg.GuestPerMin = 2, 100
+		cfg.TrustedProxies = []netip.Addr{netip.MustParseAddr(edge)}
+		r := newRigWith(t, cfg, viaEdge)
+		const home = "198.51.100.7"
+		seat := func(l *pb.GuestLoginResponse, ip string) *client {
+			t.Helper()
+			c := r.dialFrom(l, ip)
+			wait(c, (*pb.ServerMessage).GetTableSnapshot)
+			return c
+		}
+
+		// 時間往前走時，沒送心跳的連線過 15 秒會以閒置關線（1001）；所以要驗的都在開局之前做完，最後才讓乙等下一局、下注
+		a1l, a2l, a3l, bl := r.login("甲一"), r.login("甲二"), r.login("甲三"), r.login("乙")
+		a1, a2 := seat(a1l, home), seat(a2l, home)
+		refusedFull(t, r.dialFrom(a3l, home), "同一來源的第 3 位")
+		b := seat(bl, "203.0.113.9")
+
+		// 同一位玩家從坐滿的來源換連線：照常取代，舊連線以 4009 關
+		seat(a2l, home)
+		if _, code := a2.drain(); code != 4009 {
+			t.Fatalf("被取代的舊連線關線碼 %d，要 4009", code)
+		}
+
+		// IPv6：同一個 /64 的不同位址是同一個來源，不同的 /64 各自算
+		seat(r.login("六一"), "2001:db8:1:2::1")
+		seat(r.login("六二"), "2001:db8:1:2::2")
+		refusedFull(t, r.dialFrom(r.login("六三"), "2001:db8:1:2:ffff::3"), "同一個 /64 的第 3 位")
+		seat(r.login("六四"), "2001:db8:1:3::1")
+
+		// 甲一離座，甲三就坐得進來
+		_ = a1.ws.Close(websocket.StatusNormalClosure, "")
+		a1.drain()
+		synctest.Wait()
+		seat(a3l, home)
+
+		// 乙換到已經坐了 2 位其他玩家（甲二、甲三）的來源：新連線被擋，舊連線照常在座、下得了注
+		refusedFull(t, r.dialFrom(bl, home), "乙換來源的新連線")
+		opened := wait(b, (*pb.ServerMessage).GetRoundOpened)
+		b.bet(opened.GetRoundId(), pb.Area_AREA_BANKER, 100)
+		wait(b, (*pb.ServerMessage).GetBetAccepted)
+	})
+}

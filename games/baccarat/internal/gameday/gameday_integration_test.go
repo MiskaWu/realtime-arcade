@@ -17,6 +17,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/app"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 )
 
 // logBuf 是伺服器的 JSON 日誌：伺服器邊寫、對帳邊讀，所以要鎖。
@@ -68,7 +69,8 @@ func TestGamedayReconcilesAgainstServer(t *testing.T) {
 		a, err := app.New(t.Context(), config.Config{
 			JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second,
 			// bot 都從同一個位址連：每來源的連線上限放寬到不會擋（protocol.md §5.3）
-			Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14},
+			Conn:           config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14},
+			SeatsPerSource: table.Seats, // 同一來源的座位上限也放寬到整桌（table.md §1）
 		}, slog.New(slog.NewJSONHandler(logs, nil)), clock.Real{}, "l3")
 		if err != nil {
 			t.Fatal(err)

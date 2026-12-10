@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -22,9 +23,10 @@ const inputQueue = 1024
 
 // 錯誤。
 var (
-	ErrClosed = errors.New("牌桌已關閉")
-	ErrFull   = errors.New("牌桌滿了")
-	errPanic  = errors.New("牌桌 panic")
+	ErrClosed     = errors.New("牌桌已關閉")
+	ErrFull       = errors.New("牌桌滿了")
+	ErrSourceFull = errors.New("同一來源在這桌的座位滿了") // table.md §1「同一來源的座位上限」；用戶端看到的和桌滿一樣（4005）
+	errPanic      = errors.New("牌桌 panic")
 )
 
 // Config 是建立牌桌的參數。
@@ -39,6 +41,9 @@ type Config struct {
 	ServerBuild string
 	Origins     []string // WebSocket 的 Origin 白名單；空 = 只允許同源
 	Stats       Stats    // 營運統計的遊戲那一側；nil 表示不記
+	// SeatsPerSource 是同一來源在這桌最多幾位玩家（table.md §1、§3 SEATS_PER_SOURCE）。來源是平台每來源上限給的鍵；
+	// 沒經過它的連線（沒有票，來源是零值）不在這條規則的範圍內，正式環境的 /v1/ws 一定經過它。
+	SeatsPerSource int
 }
 
 // Table 是牌桌 actor：一個 goroutine（Run）獨佔全部狀態，連線的讀寫各一個 goroutine，以有界 channel 溝通（table.md §1）。
@@ -146,6 +151,12 @@ func (t *Table) join(ctx context.Context, c *conn) error {
 	if old == nil && len(t.conns) >= Seats {
 		return ErrFull
 	}
+	// 同一來源的座位上限（table.md §1）：在帳本與牌桌之前擋。以玩家計：數這桌在座、來源相同的其他玩家，
+	// 同一位玩家換連線不算多一位；換到滿額來源的新連線照樣被擋，舊連線不動。
+	if c.source.IsValid() && t.seatedFrom(c.source, c.player) >= t.cfg.SeatsPerSource {
+		t.cfg.Metrics.SourceFull.Inc()
+		return ErrSourceFull
+	}
 	t.conns[c.player] = c // 快照送到新連線
 	if err := t.core.join(ctx, t.cfg.Clock.Now(), c.player, c.name); err != nil {
 		if old != nil {
@@ -160,6 +171,17 @@ func (t *Table) join(ctx context.Context, c *conn) error {
 	}
 	t.cfg.Metrics.Players.Set(float64(len(t.conns)))
 	return nil
+}
+
+// seatedFrom 數這桌在座、來源是 src 的玩家，不算 except（最多 Seats 位，逐一數即可）。
+func (t *Table) seatedFrom(src netip.Prefix, except ledger.PlayerID) int {
+	n := 0
+	for p, c := range t.conns {
+		if p != except && c.source == src {
+			n++
+		}
+	}
+	return n
 }
 
 func (t *Table) drop(ctx context.Context, p ledger.PlayerID) {

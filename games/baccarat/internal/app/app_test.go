@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"testing"
@@ -9,7 +10,10 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
@@ -114,5 +118,22 @@ func TestSourceLimitMetrics(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Errorf("指標有 %d 個，要 %d 個：%v", len(got), len(want), got)
+	}
+}
+
+// 同一來源的座位上限不得超過全桌的座位數（table.md §3 SEATS_PER_SOURCE：1 到 TABLE_SEATS），否則啟動失敗。
+func TestSeatsPerSourceUpTo(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		seats int
+		err   error
+	}{{table.Seats, nil}, {table.Seats + 1, config.ErrInvalid}} {
+		cfg := config.Config{
+			JWTSecret: []byte("unit-test-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second, SeatsPerSource: tt.seats,
+			Conn: config.ConnLimits{PerSource: 4, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8},
+		}
+		if _, err := New(t.Context(), cfg, slog.New(slog.DiscardHandler), clock.Real{}, "unit"); !errors.Is(err, tt.err) {
+			t.Errorf("SeatsPerSource %d：%v，要 %v", tt.seats, err, tt.err)
+		}
 	}
 }

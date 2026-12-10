@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -143,6 +144,7 @@ type conn struct {
 	ws     *websocket.Conn
 	player ledger.PlayerID
 	name   string
+	source netip.Prefix // 平台每來源上限給的來源（table.md §1）；零值表示沒經過它
 	out    chan []byte
 	stop   chan closeReason // 容量 1
 	once   sync.Once
@@ -278,6 +280,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := newConn(ws, ledger.PlayerID(claims.Sub), claims.Name)
+	c.source = sourcelimit.FromContext(ctx).Source() // 同一來源的座位上限用同一個鍵（table.md §1）
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
@@ -286,7 +289,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := t.Join(ctx, c); err != nil {
 		why := closeInternal
 		switch {
-		case errors.Is(err, ErrFull), errors.Is(err, ledger.ErrFull): // 帳本沒有可以移除的玩家，也是坐不下
+		case errors.Is(err, ErrFull), errors.Is(err, ErrSourceFull), errors.Is(err, ledger.ErrFull): // 同一來源滿額、帳本沒有可以移除的玩家，也是坐不下
 			why = closeFull
 		case errors.Is(err, ErrClosed):
 			why = closeShutdown

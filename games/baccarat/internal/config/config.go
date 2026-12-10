@@ -21,6 +21,7 @@ type Config struct {
 	TestMode        bool       // 公開埠綁本機時允許預設密鑰
 	GuestPerMin     int        // 每個來源每分鐘的訪客登入上限（來源：IPv4 單一位址、IPv6 一個 /64）
 	Conn            ConnLimits // 每來源的連線上限（protocol.md §5.3）
+	SeatsPerSource  int        // 同一來源在同一桌最多幾位玩家（table.md §1、§3 SEATS_PER_SOURCE）；上界（全桌座位數）由 app 檢查
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
@@ -71,6 +72,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
 		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
+	}
+	// 正式環境不給、用預設 2；演練與本機多 bot 都從同一個位址連，用它調高（同 MR_GUEST_PER_MIN）
+	if c.SeatsPerSource, err = strconv.Atoi(get("MR_SEATS_PER_SOURCE", "2")); err != nil || c.SeatsPerSource < 1 {
+		return c, fmt.Errorf("MR_SEATS_PER_SOURCE 要是正整數: %w", ErrInvalid)
 	}
 	if c.Conn, err = loadConn(get); err != nil {
 		return c, err
@@ -241,6 +246,7 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
+		"seats_per_source", c.SeatsPerSource,
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
