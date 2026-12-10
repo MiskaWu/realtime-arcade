@@ -209,6 +209,8 @@ u32  next_target_id, u32 next_bullet_id
 | `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |
+| `demoFx(what, kind)` | `?gallery=1` 上播一次打擊回饋：`what` 是 `hit`／`kill`／`fake`／`jackpot`，`kind` 是目標種類 1..5（素材對照頁逐格截圖用） |
+| `useLowRes()` | 換成 `@0.5x` 圖集（和低階裝置判定後一樣） |
 
 伺服器在測試模式（`MR_TEST_MODE=1`）另提供 `GET /debug/hash?room=<room_id>&tick=<t>`：回 16 位十六進位字串，保留最近 200 tick，沒有就 404。
 `?gallery=1` 也只在測試建置存在：靜態排出所有占位素材，供截圖比對。
