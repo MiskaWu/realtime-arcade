@@ -5,7 +5,8 @@ import type { Round, TitleView, Win } from '../shared/domain';
 import { symbolName } from '../shared/title';
 import { flaggedText, restartText, startText, stopDialog } from './copy';
 import { Reels } from './reels';
-import { symbolDefs, symbolSvg } from './symbols';
+import { LOBBY_LINK } from './lobby';
+import { symbolImg } from './symbols';
 
 export interface Actions {
   spin(): void;
@@ -39,8 +40,8 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-const shell = (t: TitleView): string => `${symbolDefs(t.id)}<main class="g">
-<header class="hd"><h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
+const shell = (t: TitleView): string => `<main class="g">
+<header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
@@ -297,7 +298,7 @@ export class View {
     const rows = this.t.symbols
       .map(
         (x) =>
-          `<tr><td>${symbolSvg(x.id)}${x.name}</td>${x.pays.map((v) => `<td>${v === 0 ? '—' : fmt(v * lb)}</td>`).join('')}</tr>`,
+          `<tr><td>${symbolImg(this.t.id, x.id)}${x.name}</td>${x.pays.map((v) => `<td>${v === 0 ? '—' : fmt(v * lb)}</td>`).join('')}</tr>`,
       )
       .join('');
     const ev = this.t.evaluation;

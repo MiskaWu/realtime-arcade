@@ -1,5 +1,8 @@
 /* 設計稿甲「霓虹夜街」（docs/design/drafts/main-screen.html）。
-   尺寸用 u：橫向以 844×390 為準、直向以 390×700 為準等比例放大；字至少 12px、可點的至少 44px、間隔至少 8px。 */
+   尺寸用 u：橫向以 844×390 為準、直向以 390×700 為準等比例放大；字至少 12px、可點的至少 44px、間隔至少 8px。
+   美術是「霓虹燈管」（games/slots/docs/art-direction.md）。 */
+@import './themes/neon-orchard.css';
+@import './themes/neon-quarry.css';
 :root {
   color-scheme: dark;
   --bg: #0a0f14;
@@ -10,42 +13,8 @@
   --ok: #34d399;
   --warn: #fbbf24;
   --blue: #1f6fd1;
-  --cyan: #6ff5ea;
-  --hi: #ffffffd0;
-  --stem: #5ee08f;
-  --leaf: #0f3a22;
-  --leafl: #5ee08f;
-  --WILD1: #22d3c5;
-  --WILD2: #129b91;
-  --WILDl: #d8fffb;
-  --SEVEN1: #ef3e4a;
-  --SEVEN2: #a3162a;
-  --SEVENl: #ffd9d9;
-  --BELL1: #a8700a;
-  --BELL2: #744c05;
-  --BELLl: #ffd166;
-  --MELON1: #157a41;
-  --MELON2: #d2324e;
-  --MELONl: #6bf29a;
-  --GRAPE1: #4b39b4;
-  --GRAPE2: #33257f;
-  --GRAPEl: #b9a5ff;
-  --PLUM1: #97297a;
-  --PLUM2: #6a1955;
-  --PLUMl: #ff8fdb;
-  --LEMON1: #c4a616;
-  --LEMON2: #8f770b;
-  --LEMONl: #fff08a;
-  --CHERRY1: #b01f3f;
-  --CHERRY2: #7a1029;
-  --CHERRYl: #ff8ba0;
-  /* 主題：每一款可以在 themes/<id>.css 換掉（#app[data-title=…]） */
-  --glow1: #0e3a44;
-  --glow2: #10305f;
-  --sign: #ffe3f3;
-  --signglow: #ff5fb8;
-  --frame: var(--cyan);
-  --frameglow: #22d3c5;
+  --veil: rgb(10 15 20 / 55%);
+  /* 每款的顏色、背景與符號光暈在 themes/<款式 id>.css（#app[data-title=…]），見 art-direction §2 */
 }
 * {
   box-sizing: border-box;
@@ -91,9 +60,9 @@ p {
   user-select: none;
   -webkit-user-select: none;
   background:
-    radial-gradient(60cqw 40cqw at 30% 20%, var(--glow1) 0, transparent 70%),
-    radial-gradient(50cqw 40cqw at 92% 100%, var(--glow2) 0, transparent 70%),
-    repeating-linear-gradient(0deg, #0000 0 25px, #ffffff08 25px 26px), var(--bg);
+    linear-gradient(var(--veil), var(--veil)),
+    var(--bg-img) center / cover no-repeat,
+    var(--wall);
 }
 .g,
 .sheet,
@@ -106,10 +75,11 @@ p {
   inset: 0;
   font-size: var(--t);
   line-height: 1.25;
-  padding: max(calc(8 * var(--u)), env(safe-area-inset-top))
+  /* 上、左的下限是回大廳膠囊的規格（距上 8px、距左 12px）：u 小於 1 的小螢幕也不貼邊 */
+  padding: max(calc(8 * var(--u)), 8px, env(safe-area-inset-top))
     max(calc(16 * var(--u)), env(safe-area-inset-right))
     max(calc(8 * var(--u)), env(safe-area-inset-bottom))
-    max(calc(16 * var(--u)), env(safe-area-inset-left));
+    max(calc(16 * var(--u)), 12px, env(safe-area-inset-left));
 }
 .g {
   display: grid;
@@ -134,10 +104,10 @@ p {
   font-size: calc(24 * var(--u));
   font-weight: 800;
   letter-spacing: 0.04em;
-  color: var(--sign);
+  color: color-mix(in srgb, var(--frame-outer) 14%, #fff);
   text-shadow:
-    0 0 calc(5 * var(--u)) var(--signglow),
-    0 0 calc(16 * var(--u)) var(--signglow);
+    0 0 calc(5 * var(--u)) var(--frame-outer),
+    0 0 calc(16 * var(--u)) var(--frame-outer);
 }
 .pts {
   flex: 1;
@@ -172,6 +142,47 @@ p {
   font-weight: 600;
 }
 
+/* 回大廳（規格 platform/web/ui-kit/design/lobby-link.md）：平台的外觀與字型，三款一樣；放在上列招牌左邊 */
+.lobby-link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border: 1px solid #64748b;
+  border-radius: 999px;
+  background: rgb(17 24 33 / 88%);
+  color: #f1f5f9;
+  font:
+    700 14px/1 Inter,
+    'Noto Sans TC',
+    'PingFang TC',
+    system-ui,
+    sans-serif;
+  text-decoration: none;
+  white-space: nowrap;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    border-color 0.12s,
+    background-color 0.12s;
+}
+.lobby-link:hover {
+  border-color: #8695a7;
+}
+.lobby-link:active {
+  background: #1a2430;
+  transform: translateY(1px);
+}
+.lobby-link:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0a0f14,
+    0 0 0 4px #3b9eff;
+}
+
 /* 轉輪 */
 .mach {
   grid-area: mach;
@@ -181,18 +192,44 @@ p {
   height: 100%;
   min-height: 0;
   max-height: 66cqw;
-  border: calc(3 * var(--u)) solid var(--frame);
+  --tube: var(--frame-outer);
+  border: calc(3 * var(--u)) solid var(--tube);
   border-radius: calc(16 * var(--u));
   background: #070b10;
   box-shadow:
-    0 0 calc(16 * var(--u)) color-mix(in srgb, var(--frameglow) 67%, transparent),
-    inset 0 0 calc(14 * var(--u)) color-mix(in srgb, var(--frameglow) 40%, transparent);
+    0 0 calc(4 * var(--u)) var(--tube),
+    0 0 calc(18 * var(--u)) color-mix(in srgb, var(--tube) 60%, transparent);
 }
-.won .mach {
-  border-color: #ffe08a;
+/* 內圈燈管；轉輪從 9u 開始，不會被蓋到 */
+.mach::before {
+  --tube: var(--frame-inner);
+  content: '';
+  position: absolute;
+  inset: calc(3 * var(--u));
+  border: calc(2 * var(--u)) solid var(--tube);
+  border-radius: calc(11 * var(--u));
   box-shadow:
-    0 0 calc(24 * var(--u)) var(--warn),
-    inset 0 0 calc(14 * var(--u)) #fbbf2466;
+    0 0 calc(6 * var(--u)) color-mix(in srgb, var(--tube) 70%, transparent),
+    inset 0 0 calc(8 * var(--u)) color-mix(in srgb, var(--tube) 45%, transparent);
+  pointer-events: none;
+}
+/* 大獎：兩圈都換中獎色，一明一暗。普通中獎框不換色，金色留給中獎的格子、連線與贏分（規則書 §1） */
+.big .mach,
+.big .mach::before {
+  --tube: var(--win);
+}
+.big .mach,
+.big .mach::before {
+  animation: tube 1.5s ease-in-out;
+}
+@keyframes tube {
+  25%,
+  75% {
+    filter: brightness(1.5);
+  }
+  50% {
+    filter: brightness(0.85);
+  }
 }
 .reels {
   position: absolute;
@@ -228,13 +265,22 @@ p {
   border-bottom: 1px solid #ffffff10;
   transition: opacity 0.15s;
 }
-.c svg {
+/* 符號圖只有燈管本體，光暈依主題的 --glow 畫（art-direction §5、§11） */
+.c .sym {
   position: absolute;
   inset: 8%;
   display: block;
   width: 84%;
   height: 84%;
-  overflow: visible;
+  object-fit: contain;
+  filter: drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(9 * var(--u)) color-mix(in srgb, var(--glow) 55%, transparent));
+}
+/* 百搭多一層光：果園的星內部偏暗，靠光暈和七一樣跳 */
+.c .sym[data-s='WILD'] {
+  filter: drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(9 * var(--u)) color-mix(in srgb, var(--glow) 55%, transparent))
+    drop-shadow(0 0 calc(16 * var(--u)) color-mix(in srgb, var(--glow) 45%, transparent));
 }
 .lit .c {
   opacity: 0.32;
@@ -242,8 +288,19 @@ p {
 .lit .c.on {
   opacity: 1;
 }
-.lit .c.on svg {
+.lit .c.on .sym {
   transform: scale(1.08);
+}
+.lit .c.on::after {
+  content: '';
+  position: absolute;
+  inset: 5%;
+  border: calc(2 * var(--u)) solid var(--win);
+  border-radius: calc(10 * var(--u));
+  box-shadow:
+    0 0 calc(8 * var(--u)) color-mix(in srgb, var(--win) 70%, transparent),
+    inset 0 0 calc(6 * var(--u)) color-mix(in srgb, var(--win) 40%, transparent);
+  pointer-events: none;
 }
 .ln {
   position: absolute;
@@ -255,7 +312,7 @@ p {
 }
 .ln polyline {
   fill: none;
-  stroke: #fff3b0;
+  stroke: color-mix(in srgb, var(--win) 45%, #fff);
   stroke-width: calc(6 * var(--u));
   stroke-linejoin: round;
   stroke-linecap: round;
@@ -263,36 +320,9 @@ p {
   opacity: 0.9;
 }
 .ln polyline.k {
-  stroke: var(--warn);
+  stroke: var(--win);
   stroke-width: calc(12 * var(--u));
   opacity: 0.7;
-}
-.m {
-  fill: var(--a);
-  stroke: var(--l);
-  stroke-width: 4.5;
-  stroke-linejoin: round;
-}
-.d {
-  fill: var(--b);
-}
-.h {
-  fill: var(--hi);
-}
-.st {
-  fill: none;
-  stroke: var(--stem);
-  stroke-width: 5;
-  stroke-linecap: round;
-}
-.lf {
-  fill: var(--leaf);
-  stroke: var(--leafl);
-  stroke-width: 4.5;
-  stroke-linejoin: round;
-}
-.sd {
-  fill: var(--l);
 }
 
 /* 數字與控制 */
@@ -325,7 +355,7 @@ p {
   transform-origin: 0 50%;
 }
 .won .win .num {
-  color: var(--warn);
+  color: var(--win);
 }
 .big .win .num {
   animation: pop 0.55s 3;
@@ -377,10 +407,12 @@ p {
   height: calc(116 * var(--u));
   padding: 0;
   border-radius: 50%;
-  background: linear-gradient(#2575d6, #1a64c0);
+  background: linear-gradient(color-mix(in srgb, var(--spin) 82%, #fff), var(--spin));
   box-shadow:
-    inset 0 calc(2 * var(--u)) 0 #7db8ff,
-    0 0 calc(18 * var(--u)) #1f6fd199;
+    inset 0 calc(2 * var(--u)) 0 var(--spin-rim),
+    0 0 0 calc(2 * var(--u)) color-mix(in srgb, var(--spin-rim) 70%, transparent),
+    0 0 calc(18 * var(--u)) color-mix(in srgb, var(--spin-rim) 45%, transparent);
+  color: var(--spin-ink);
   font-size: calc(25 * var(--u));
   font-weight: 800;
   letter-spacing: 0.04em;
@@ -424,7 +456,7 @@ p {
   font-size: max(14px, calc(15 * var(--u)));
   font-weight: 700;
 }
-.sheet table svg {
+.sheet table .sym {
   width: calc(24 * var(--u));
   height: calc(24 * var(--u));
   margin-right: calc(8 * var(--u));
@@ -541,7 +573,7 @@ p {
   .sheet,
   .stop {
     --u: min(100cqw / 390, 100cqh / 640);
-    padding-inline: max(calc(12 * var(--u)), env(safe-area-inset-left));
+    padding-inline: max(calc(12 * var(--u)), 12px, env(safe-area-inset-left));
     padding-bottom: max(calc(14 * var(--u)), env(safe-area-inset-bottom));
   }
   .g {
@@ -554,7 +586,7 @@ p {
   }
   .hd {
     flex-wrap: wrap;
-    gap: calc(4 * var(--u)) calc(12 * var(--u));
+    gap: calc(8 * var(--u)) calc(12 * var(--u));
   }
   .sign {
     flex: 1;
@@ -599,8 +631,11 @@ p {
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* 偽元素也要列：大獎的內圈燈管畫在 .mach::before，只寫 * 管不到它 */
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
   }

@@ -1,7 +1,7 @@
 // 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏與結果無關（game-rules §12.2）。
 import { stripIds } from '../shared/title';
 import type { Round, TitleView, Win } from '../shared/domain';
-import { hasSymbol, symbolSvg } from './symbols';
+import { hasSymbol, symbolImg } from './symbols';
 
 const MIN_SPIN_MS = 1000;
 const STAGGER_MS = 150;
@@ -9,6 +9,8 @@ const SETTLE_MS = 300;
 const RAMP_MS = 140;
 const CELLS_PER_MS = 0.027;
 const FADE_MS = 300;
+/** 中獎連線由第一輪畫到最後一輪（art-direction §6）。 */
+const LINE_MS = 600;
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n;
 
@@ -56,7 +58,7 @@ export class Reels {
         const c = document.createElement('div');
         c.className = 'c';
         c.style.height = `${100 / (ids.length + extra)}%`;
-        c.innerHTML = symbolSvg(id);
+        c.innerHTML = symbolImg(t.id, id);
         return c;
       });
       strip.append(...cells);
@@ -121,6 +123,15 @@ export class Reels {
           return `<polyline class="k" points="${pts}"/><polyline points="${pts}"/>`;
         })
         .join('');
+      if (!this.still()) {
+        this.overlay.animate(
+          { clipPath: ['inset(0 100% 0 0)', 'inset(0 0 0 0)'] },
+          {
+            duration: LINE_MS,
+            easing: 'cubic-bezier(0.2, 0, 0, 1)',
+          },
+        );
+      }
       return;
     }
     const kind = new Map(this.t.symbols.map((s) => [s.id, s.kind]));
@@ -204,7 +215,7 @@ export class Reels {
     for (let row = 0; row < this.t.rows; row++) {
       const id = round.window[reel * this.t.rows + row] ?? '';
       const c = r.cells[top + row];
-      if (c !== undefined && hasSymbol(this.t.id, id)) c.innerHTML = symbolSvg(id);
+      if (c !== undefined && hasSymbol(this.t.id, id)) c.innerHTML = symbolImg(this.t.id, id);
     }
   }
 }
