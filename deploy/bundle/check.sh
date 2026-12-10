@@ -26,8 +26,8 @@
 #     NetworkName=、VolumeName= 等於檔名。鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續、不用 CRLF
 #   - 範圍：這支檢查防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台（#114 P-26）
 #   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙；服務清單照 deploy/services.json）：任何單元都不拿平台服務的權杖
-#     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（只放行 plat_env_stage 明列的，
-#     只寫在那個服務自己的單元、值照專案的環境），也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
+#     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（自己的單元也不寫），
+#     也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
 #     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
 #     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
@@ -491,24 +491,19 @@ for f in "$dir"/quadlet/*.network; do
 done
 
 # 平台服務（D-2026-12-10-B-01 丙：平台服務不呼叫遊戲）。服務清單照 deploy/services.json，規則照下面兩張表：
-#   - 任何單元：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數；
-#     只有 plat_env_stage 明列的那一個能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
+#   - 任何單元（含那個服務自己的）：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數
 #   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 只收 plat_env 列的鍵、
 #     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
 declare -A plat_env=(
-  [gm]="MR_ADDR MR_ADMIN_ADDR MR_WEB_DIR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_GM_ENV"
+  [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
   [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
 )
-declare -A plat_env_stage=([gm]=MR_GM_ENV)
-declare -A plat_stage=([next]=staging [prod]=prod)
 plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
   pids=''
 fi
 env_now=$(svc env-of "$project" 2>&1) || env_now=''
-stage=''
-[[ -n "$env_now" ]] && stage=${plat_stage[$env_now]-}
 for pc in $pids; do
   tok="${project}_${pc//-/_}_token"
   pcu=${pc^^}
@@ -526,12 +521,7 @@ for pc in $pids; do
     done < <(vals "$f" Container Secret)
     while IFS='=' read -r k v; do
       [[ "${k^^}" =~ ^MR_${pcu}_ ]] || continue
-      if [[ "$n" == "$own" && "$k" == "${plat_env_stage[$pc]-}" ]]; then
-        [[ -n "$stage" && "$v" == "$stage" ]] ||
-          err "$n" "$k=$v：要照專案的環境填（$project 是 ${env_now:-不認得的環境}，範本填 ${stage:-（沒有）}）"
-      else
-        err "$n" "$k=$v：不給平台服務 $pc 的變數（範本只有 ${plat_env_stage[$pc]:-（沒有）}，只寫在 $own）"
-      fi
+      err "$n" "$k=$v：不給平台服務 $pc 的變數（範本不寫 MR_${pcu}_…，自己的單元也不寫）"
     done < <(vals "$f" Container Environment)
   done
   f="$dir/quadlet/$own"
