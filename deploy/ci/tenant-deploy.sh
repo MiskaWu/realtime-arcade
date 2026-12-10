@@ -7,6 +7,8 @@
 # 等待上限 DEPLOY_WAIT_SECONDS（預設 1020 秒）：要比文件的主機端逾時長（aws-infra infra/ci-deploy.tf 的 timeoutSeconds = 900），
 # 主機端逾時後狀態才變成 TimedOut；一樣長的話，接近逾時的部署會被誤報成「仍未結束」。多出的兩分鐘給狀態更新與輪詢間隔。
 # 狀態不是 Success 時也印主機端的錯誤輸出：平台的 tenant-deploy 把失敗原因寫到 stderr。
+# 主機端的輸出與 aws CLI 的錯誤都先經 redact.sh 遮蔽才印、才寫檔（#114 P-15）：公開 repo 的執行紀錄是公開的，
+# 失敗單元的日誌可能帶連線字串或密碼。遮蔽失敗就不印原文。
 set -uo pipefail
 
 die() { echo "tenant-deploy.sh：$*" >&2; exit 1; }
@@ -16,14 +18,17 @@ project=$1 host=$2 out=$3
 [[ -n "$host" ]] || die "沒有主機 ID（repo secret DEPLOY_HOST_ID）"
 wait_max=${DEPLOY_WAIT_SECONDS:-1020}
 interval=${DEPLOY_POLL_SECONDS:-10}
+here=$(cd "$(dirname "$0")" && pwd) || die "找不到腳本所在目錄"
 err=$(mktemp) || die "建不了暫存檔"
-trap 'rm -f "$err"' EXIT
+raw=$(mktemp) || { rm -f "$err"; die "建不了暫存檔"; }
+trap 'rm -f "$err" "$raw"' EXIT
+redact() { "$here/redact.sh"; }
 doc=TenantDeploy-$project
 
 cmd=$(aws ssm send-command --document-name "$doc" --instance-ids "$host" \
   --comment "realtime-arcade $project" \
-  --query Command.CommandId --output text 2>"$err") || { cat "$err" >&2; die "送出 $doc 失敗"; }
-[[ "$cmd" =~ ^[0-9a-f-]{36}$ ]] || die "送出 $doc 沒拿到指令 ID：$cmd"
+  --query Command.CommandId --output text 2>"$err") || { redact <"$err" >&2; die "送出 $doc 失敗"; }
+[[ "$cmd" =~ ^[0-9a-f-]{36}$ ]] || die "送出 $doc 沒拿到指令 ID：$(redact <<<"$cmd")"
 echo "已送出 $doc（指令 $cmd），最多等 $wait_max 秒"
 
 # 剛送出時主機端還沒登記這筆執行，查詢會回 InvocationDoesNotExist：當成還在等。其他錯誤（例如權限）立刻停。
@@ -39,7 +44,7 @@ while :; do
   elif grep -q InvocationDoesNotExist "$err"; then
     status=尚未登記
   else
-    cat "$err" >&2
+    redact <"$err" >&2
     die "查不到 $doc 的狀態"
   fi
   ((waited >= wait_max)) && break
@@ -47,20 +52,27 @@ while :; do
   waited=$((waited + (interval > 0 ? interval : 1))) # 間隔 0（測試用）也一定會走到上限
 done
 
+# 寫進輸出檔的也是遮蔽後的內容：部署後檢查只讀 MemAvailable 那行，遮蔽不會動到它；遮蔽失敗時檔案是空的，部署後檢查判未通過。
 if aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
-  --query StandardOutputContent --output text >"$out" 2>"$err"; then
+  --query StandardOutputContent --output text >"$raw" 2>"$err"; then
   echo "── 主機端輸出 ──"
+  redact <"$raw" >"$out" || : >"$out"
   cat "$out"
 else
-  cat "$err" >&2
+  redact <"$err" >&2
   : >"$out"
   echo "讀不到主機端的輸出" >&2
 fi
 
 if [[ "$status" != Success ]]; then
   echo "── 主機端錯誤輸出 ──"
-  aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
-    --query StandardErrorContent --output text 2>"$err" || { cat "$err" >&2; echo "讀不到主機端的錯誤輸出" >&2; }
+  if aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
+    --query StandardErrorContent --output text >"$raw" 2>"$err"; then
+    redact <"$raw"
+  else
+    redact <"$err" >&2
+    echo "讀不到主機端的錯誤輸出" >&2
+  fi
 fi
 
 case $status in

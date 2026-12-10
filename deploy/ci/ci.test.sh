@@ -14,15 +14,15 @@ state=$FAKE_DIR/polls
 case "$*" in
   *send-command*)
     printf '%s\n' "$@" >"$FAKE_DIR/send-args" # 一行一個參數，測試拿來查文件名與有沒有帶參數
-    [[ "${FAKE_SEND:-ok}" == ok ]] || { echo "An error occurred (AccessDeniedException)" >&2; exit 254; }
-    echo "0b5c4d2e-1111-2222-3333-444455556666" ;;
+    [[ "${FAKE_SEND:-ok}" == ok ]] || { echo "An error occurred (AccessDeniedException)${FAKE_DENIED_EXTRA-}" >&2; exit 254; }
+    echo "${FAKE_CMD_ID-0b5c4d2e-1111-2222-3333-444455556666}" ;;
   *"--query Status"*)
     n=$(cat "$state" 2>/dev/null || echo 0); echo $((n + 1)) >"$state"
     read -r -a seq <<<"$FAKE_STATUSES"
     s=${seq[$n]:-${seq[-1]}}
     case $s in
       NotYet) echo "An error occurred (InvocationDoesNotExist) when calling the GetCommandInvocation operation" >&2; exit 254 ;;
-      Denied) echo "An error occurred (AccessDeniedException) when calling the GetCommandInvocation operation" >&2; exit 254 ;;
+      Denied) echo "An error occurred (AccessDeniedException) when calling the GetCommandInvocation operation${FAKE_DENIED_EXTRA-}" >&2; exit 254 ;;
       *) echo "$s" ;;
     esac ;;
   *StandardOutputContent*) printf '%s\n' "${FAKE_OUTPUT-}" ;;
@@ -161,6 +161,103 @@ FAKE_SEND=denied FAKE_STATUSES="Success" \
   expect "TenantDeploy：送出失敗" 1 "送出 TenantDeploy-arcade-next 失敗" -- "$td" arcade-next i-0abc "$o"
 FAKE_STATUSES="Success" expect "TenantDeploy：專案名稱不合法" 1 "專案名稱" -- "$td" 'Arcade;rm' i-0abc "$o"
 FAKE_STATUSES="Success" expect "TenantDeploy：沒有主機 ID" 1 "DEPLOY_HOST_ID" -- "$td" arcade-next "" "$o"
+
+# 主機端與雲端指令的輸出進公開的執行紀錄之前先遮蔽（#114 P-15、#63）：連線字串的帳密、key=value 的密碼、已知的秘密樣式。
+# 每案同時斷言「秘密不見」與「前後文還在」：遮蔽器若把整段吞掉，只查秘密不見的測試也會過。
+rd="$here/redact.sh"
+# 用法：masked <說明> <輸入> <不能出現的字…> -- <必須留下的字…>
+masked() {
+  local name=$1 input=$2 got rc s bad=
+  shift 2
+  got=$(printf '%s' "$input" | "$rd" 2>&1)
+  rc=$?
+  ((rc == 0)) || bad="結束碼 $rc"
+  while (($#)) && [[ $1 != -- ]]; do [[ -z $bad && "$got" == *"$1"* ]] && bad="還看得到「$1」"; shift; done
+  (($#)) && shift
+  for s in "$@"; do [[ -z $bad && "$got" != *"$s"* ]] && bad="少了「$s」（遮過頭）"; done
+  if [[ -n $bad ]]; then echo "未通過  遮蔽：$name：$bad"; indent "$got"; fail=1; else echo "通過    遮蔽：$name"; fi
+}
+masked "postgres:// 在一行中間" 'error: dial postgres://app:Pw1Secret@example.com:5432/arcade?sslmode=disable: connection refused' \
+  Pw1Secret app:Pw1 -- 'error: dial postgres://' '@example.com:5432/arcade?sslmode=disable: connection refused'
+masked "postgresql:// 用雙引號包住" 'DATABASE_URL="postgresql://app:Pw2Secret@db/arcade"' Pw2Secret -- 'DATABASE_URL="postgresql://' '@db/arcade"'
+masked "單引號包住" "conn='postgres://app:Pw3Secret@db/arcade' failed" Pw3Secret -- "@db/arcade' failed"
+masked "多行、CRLF，秘密在第三行" $'line1\r\nline2\r\n  postgres://app:Pw4Secret@db/arcade\r\nMemAvailable:   512000 kB\r\n' \
+  Pw4Secret -- line1 line2 '@db/arcade' 'MemAvailable:   512000 kB'
+masked "同一行兩個、一般 scheme://user:pass@" 'a=postgres://u1:Pw5Secret@h1/d b=redis://:Pw6Secret@h2:6379/0 c=amqp://mq:Pw7Secret@h3' \
+  Pw5Secret Pw6Secret Pw7Secret u1: -- '@h1/d b=redis://' '@h2:6379/0 c=amqp://' '@h3'
+masked "密碼裡有 @ 與 /（沒照規定編碼）" 'postgres://app:p@ss/Pw8Secret@db:5432/arcade next' Pw8Secret p@ss -- '@db:5432/arcade next'
+masked "權杖放在網址的使用者欄" 'fatal: https://x-access-token:Tok9Secret@example.com/o/r.git' Tok9Secret -- '@example.com/o/r.git'
+masked "key=value 形式的連線字串" 'host=db user=app password=Pw10Secret dbname=arcade' Pw10Secret -- 'host=db user=app' 'dbname=arcade'
+masked "key=value 的值用引號、含空白" "password='Pw11 Secret' sslmode=require" Pw11 -- 'sslmode=require'
+masked "環境變數與 JSON 裡的密碼" $'PGPASSWORD=Pw12Secret\nMR_JWT_SECRET=Jw13Secret\n{"password": "Pw14Secret", "user": "app"}' \
+  Pw12Secret Jw13Secret Pw14Secret -- PGPASSWORD MR_JWT_SECRET '"user": "app"'
+# 資安快審第一輪（#124）：網址使用者欄與 key=value 的值，原本遇到引號、角括號、跳脫字元、分號、逗號就停，後半段原樣印出
+masked "網址的密碼含單引號與括號" "dial postgres://app:Ab'c9(x)!Qs1Secret@example.com:5432/app" Qs1Secret "Ab'c9" -- 'dial postgres://' '@example.com:5432/app'
+masked "網址的密碼含雙引號" 'postgres://app:pa"Qs2Secret@db/x' Qs2Secret -- 'postgres://' '@db/x'
+masked "網址的密碼含角括號" 'postgres://app:p>Qs3Secret@db/x' Qs3Secret -- 'postgres://' '@db/x'
+masked "JSON 的值裡有跳脫的雙引號" '{"password":"ab\"cdQs4Secret","user":"app"}' Qs4Secret -- '{"password":' '"user":"app"}'
+masked "單引號的值裡有跳脫的單引號" "password='it\\'sQs5Secret' host=x" Qs5Secret -- 'host=x'
+masked "沒引號的值，分號後面還有" 'password=abc;Qs6Secret host=x' Qs6Secret -- 'host=x'
+masked "沒引號的值，逗號後面還有" 'password=abc,Qs7Secret host=x' Qs7Secret -- 'host=x'
+masked "沒引號的值用反斜線跳脫空白" 'PGPASSWORD=Qs8\ Secret\ Tail next' Qs8 Tail -- 'PGPASSWORD=' next
+masked "Authorization 的值，分號後面還有" 'Authorization: Bearer abc;Qs9Secret next' Qs9Secret -- 'Authorization: Bearer' next
+masked "Authorization 的值是全英文字、後面還有字" 'Authorization: abcQsSecret next' QsSecret -- 'Authorization: ' next
+masked "Bearer 後面的憑證，分號後面還有" 'got bearer abcdefgh;Qs10Secret next' Qs10Secret -- 'got bearer' next
+masked "鍵名是 PASS（DB_PASS）" 'DB_PASS=Qs11Secret next' Qs11Secret -- 'DB_PASS=' next
+masked "沒有 scheme 的 帳號:密碼@主機" 'dsn app:Qs12Secret@db:5432/arcade next' Qs12Secret -- 'dsn ' '@db:5432/arcade next'
+masked "只是含 pass 字樣的鍵、映像的摘要不遮" 'bypass=true passport=x pull docker.io/library/postgres:16@sha256:abc123 ok' \
+  -- 'bypass=true passport=x' 'docker.io/library/postgres:16@sha256:abc123 ok'
+# 權杖與帳號編號在執行時才拼起來：寫成字面會被 repo 自己的全歷史金鑰掃描（gitleaks）與識別資訊掃描當成真的。
+acct=123456""789012
+toks="key AKIA""IOSFODNN7EXAMPLE"$'\n'"gh gh""p_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"$'\n'"pat github""_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
+toks+=$'\n'"ant sk-""ant-api03-AbCdEf0123456789_-xyz"$'\n'"jwt e""yJhbGciOiJIUzI1NiJ9.e""yJzdWIiOiJ4In0.c2lnbmF0dXJlLXNlY3JldA"$'\n'"Authorization: Bearer abcdef0123456789.tokenSecret"
+masked "已知的權杖樣式" "$toks" \
+  IOSFODNN7EXAMPLE aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789 abcdefghijklmnopqrstuvwxyz AbCdEf0123456789 eyJzdWIiOiJ4In0 c2lnbmF0dXJlLXNlY3JldA tokenSecret \
+  -- 'key ' 'gh ' 'pat ' 'ant ' 'jwt ' 'Authorization: Bearer'
+masked "私鑰區塊整段" "before"$'\n'"-----BEGIN OPENSSH PRIVATE"" KEY-----"$'\nb3BlbnNzaC1rZXktdjEAAAAKeySecret\nAAAAMoreKeySecret\n'"-----END OPENSSH PRIVATE"" KEY-----"$'\nafter' \
+  KeySecret MoreKeySecret -- before after 'PRIVATE KEY'
+masked "私鑰區塊被截斷、沒有結尾：遮到最後" "x"$'\n'"-----BEGIN RSA PRIVATE"" KEY-----"$'\nMIIEcutKeySecret\nMIIEmoreCutSecret' \
+  cutKeySecret moreCutSecret null -- 'PRIVATE KEY'
+masked "ARN 裡的帳號編號" "User: arn:aws:sts::$acct:assumed-role/github-deploy-arcade/x is not authorized" "$acct" -- 'arn:aws:sts::' ':assumed-role/github-deploy-arcade/x is not authorized'
+plain=$'pulled\nMemAvailable:   512000 kB\ntenant-deploy: quadlet/ 裡不能有隱藏檔\n密碼驗證失敗 for user "app"\n'
+got=$(printf '%s' "$plain" | "$rd"; echo x)
+if [[ "${got%x}" != "$plain" ]]; then echo "未通過  遮蔽：沒有秘密的輸出要原樣保留（含結尾換行）"; indent "$got"; fail=1; else echo "通過    遮蔽：沒有秘密的輸出原樣保留"; fi
+got=$(printf '' | "$rd"); rc=$?
+if ((rc != 0)) || [[ -n "$got" ]]; then echo "未通過  遮蔽：空輸入要回空、結束碼 0（$rc）"; fail=1; else echo "通過    遮蔽：空輸入"; fi
+# 遮不了就不印：PATH 上沒有 jq 時，標準輸出什麼都沒有、結束碼非 0（不能退回原文）
+mkdir -p "$tmp/nojq" && ln -sf "$(command -v bash)" "$tmp/nojq/bash"
+got=$(printf 'postgres://app:PwNoJq@db/x' | PATH="$tmp/nojq" "$rd" 2>/dev/null); rc=$?
+if ((rc == 0)) || [[ -n "$got" ]]; then echo "未通過  遮蔽：沒有 jq 時要失敗且不印原文（結束碼 $rc）"; indent "$got"; fail=1; else echo "通過    遮蔽：沒有 jq 時失敗、不印原文"; fi
+rm -f "$tmp/polls"
+mkdir -p "$tmp/badjq" && printf '#!/bin/sh\necho "jq: 壞了" >&2\nexit 3\n' >"$tmp/badjq/jq" && chmod +x "$tmp/badjq/jq"
+got=$(FAKE_OUTPUT=$'postgres://app:PwNoJq2@db/x\nMemAvailable:   512000 kB' FAKE_STATUSES=Success PATH="$tmp/badjq:$PATH" "$td" arcade-next i-0abc "$o" 2>&1)
+if [[ "$got" == *PwNoJq2* || -s "$o" ]]; then echo "未通過  TenantDeploy：遮蔽失敗時不能印原文、輸出檔要是空的"; indent "$got"; fail=1
+else echo "通過    TenantDeploy：遮蔽失敗時不印原文、輸出檔是空的（部署後檢查會判未通過）"; fi
+
+# tenant-deploy.sh 每一條會印出外部內容的路徑都要經過遮蔽：主機端標準輸出（也寫進給部署後檢查讀的檔）、主機端錯誤輸出、雲端指令的錯誤。
+leaked() { # 用法：leaked <說明> <秘密> <輸出要含的字> <輸出>
+  if [[ "$4" == *"$2"* ]]; then echo "未通過  TenantDeploy：$1 印出了秘密"; indent "$4"; fail=1
+  elif [[ "$4" != *"$3"* ]]; then echo "未通過  TenantDeploy：$1 少了「$3」"; indent "$4"; fail=1
+  else echo "通過    TenantDeploy：$1 有遮蔽"; fi
+}
+rm -f "$tmp/polls"
+got=$(FAKE_OUTPUT=$'migrate: postgres://app:PwOut1@db/arcade\nMemAvailable:   512000 kB' FAKE_STATUSES=Success "$td" arcade-next i-0abc "$o" 2>&1)
+leaked "主機端標準輸出" PwOut1 "@db/arcade" "$got"
+leaked "寫給部署後檢查讀的輸出檔" PwOut1 "MemAvailable:   512000 kB" "$(cat "$o")"
+rm -f "$tmp/polls"
+got=$(FAKE_OUTPUT="" FAKE_STDERR=$'journal: arcade-next-memory-rush@a[12]: dial "postgresql://app:PwErr2@arcade-next-db:5432/arcade": refused' \
+  FAKE_STATUSES=Failed "$td" arcade-next i-0abc "$o" 2>&1)
+leaked "主機端錯誤輸出" PwErr2 '@arcade-next-db:5432/arcade": refused' "$got"
+rm -f "$tmp/polls"
+got=$(FAKE_STATUSES=Denied FAKE_DENIED_EXTRA=" (password=PwAws3 arn:aws:ssm:ap-northeast-1:$acct:document/x)" "$td" arcade-next i-0abc "$o" 2>&1)
+leaked "查狀態時雲端指令的錯誤" PwAws3 "AccessDenied" "$got"
+leaked "查狀態時雲端指令的錯誤裡的帳號編號" "$acct" "document/x" "$got"
+rm -f "$tmp/polls"
+got=$(FAKE_SEND=denied FAKE_DENIED_EXTRA=' postgres://app:PwSend4@db/x' "$td" arcade-next i-0abc "$o" 2>&1)
+leaked "送出時雲端指令的錯誤" PwSend4 "@db/x" "$got"
+rm -f "$tmp/polls"
+got=$(FAKE_CMD_ID='oops password=PwId5' "$td" arcade-next i-0abc "$o" 2>&1)
+leaked "送出後沒拿到指令 ID 時印的內容" PwId5 "沒拿到指令 ID" "$got"
 
 ad="$here/after-deploy.sh"
 printf 'ok\nMemAvailable:   512000 kB\n' >"$tmp/mem-ok"

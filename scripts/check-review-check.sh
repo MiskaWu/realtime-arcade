@@ -5,6 +5,7 @@
 #   2. review.yml 以外的 workflow 不得要求 checks: write、statuses: write、write-all（可用 API 建立任意名稱的檢查）。
 #   3. job 層級的 name 不得用運算式組名稱（${{ … }} 能拼出 review-passed 而不出現字面）。
 #   4. review.yml 只能由 pull_request_target 觸發（PR 若加上 pull_request，跑的就是 PR 自己那份）。
+#   5. 另外呼叫 check-workflow-triggers.sh（在 main 情境執行的觸發、正式環境身分要掛 prod）：見檔尾。
 # 判斷看 YAML 解析後的值，不看原始文字：`"review-p\x61ssed"` 這類跳脫、任何縮排、錨點都先由解析器還原，
 # 再比對（lessons L-022）。原始文字的字面比對留著當第二層。解析器是釘版的 yq（tools/yq，docs/references.md §4），
 # 一律用這支腳本所在 repo 的那份：審查 workflow 掃的是 PR 的檔，PR 改不到基準分支的解析器。
@@ -43,5 +44,8 @@ for f in .github/workflows/*.yml .github/workflows/*.yaml; do
     report "$f 的 job 名稱用了運算式：" "$hits"
   fi
 done
+# 順便以同一份（基準分支的）腳本檢查觸發與雲端身分（#114 P-19）：審查 workflow 在 review-passed 呼叫這支掃 PR 的檔，
+# 接在這裡 PR 就改不掉那道檢查，也不必改 workflow。結果各自印出，任一支紅就紅。
+"$here/check-workflow-triggers.sh" "$PWD" || bad=1
 ((bad)) && exit 1
 echo "review-passed：$n 個 workflow 檔，只有 review.yml 能產生，且它只由 pull_request_target 觸發"

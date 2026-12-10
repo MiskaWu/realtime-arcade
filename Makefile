@@ -228,9 +228,10 @@ lint-py-%:
 	cd games/$*/bots/python && $(UV) run ruff check .
 	cd games/$*/bots/python && $(UV) run ruff format --check .
 
-lint-ci: ## actionlint 與 workflow 的 shell 規則（GitHub Actions 工作流程）
+lint-ci: ## actionlint、workflow 的 shell 規則、觸發與雲端身分的規則（GitHub Actions 工作流程）
 	$(ACTIONLINT)
 	scripts/check-workflow-shell.sh
+	scripts/check-workflow-triggers.sh
 
 check-versions: ## 釘選版本與 docs/references.md 一致
 	scripts/check-versions.sh

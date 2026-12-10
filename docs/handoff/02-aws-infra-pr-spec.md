@@ -143,7 +143,7 @@ oidc_ref           = optional(string)
 `image.yml`
 
 - 觸發加上 `push: branches: [main]`；不加 `tags:`。不得加 `workflow_call`、`pull_request_target`、`workflow_run`。
-- 上面兩個檔的觸發禁止清單之後要有靜態檢查擋（比照 `scripts/check-review-check.sh`），由協調線另排，不在這次。
+- 上面兩個檔的觸發限制由 `scripts/check-workflow-triggers.sh` 擋（#114 P-19）：任何 workflow 不得用 `pull_request_target`、`workflow_run`（審查 workflow 例外），能拿 OIDC 權杖的 workflow 只收 `push`、`pull_request`，用到正式環境身分的 job 要掛 `environment: prod`。`make lint-ci` 跑它；審查 workflow 經 `check-review-check.sh` 以基準分支的版本掃 PR。
 - 新增推映像與 `deploy-next` 的 job，只在 `github.event_name == 'push' && github.ref == 'refs/heads/main'` 時跑，`permissions` 才給 `id-token: write`；這些 job 不設 `environment:`（設了 `sub` 就不含 ref，扮演不了 `arcade-next`）。第一次在 `main` 上的 run 印出解碼後的 `sub` 與 `job_workflow_ref`。
 - `concurrency` 的 `cancel-in-progress: true` 會讓 `main` 上新的推送取消進行中的部署；改成只在 PR 時取消，例如 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`。
 - 檔頭註解拿掉「正式環境（v* tag）」，改成「預備環境（`main`）在這個檔；正式環境由 `release.yml` 在 `prod` 環境核准後部署」；「部署 job 也要在這個檔裡，不能拆成可重用 workflow」保留。
