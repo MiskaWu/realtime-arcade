@@ -168,6 +168,6 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 ## 數學複核紀錄
 
 - 狀態：**待複核**。第一款的賠付表、輪帶、RTP 與測試向量已重算相符（[docs/fable-queue.md](../../docs/fable-queue.md) 的 FQ-002）；種子期的兩項必須修還沒解（issue #29）。
-- 複核通過前不得上架（裁決 [D-2026-12-09-C-01](../../docs/decisions/2026-12-09-C-01.md)），頁面與文件也不得寫「伺服器不能挑選結果」或「已通過數學複核」。
+- 複核通過前只能以試營運上架（裁決 [D-2026-12-09-C-01](../../docs/decisions/2026-12-09-C-01.md)；2026-12-10 擁有者決定放寬為試營運，[D-2026-12-10-Z-02](../../docs/decisions/2026-12-10-Z-02.md)），頁面與文件也不得寫「伺服器不能挑選結果」或「已通過數學複核」。
 - 對象：[neon-orchard.md](docs/spec/titles/neon-orchard.md) 全文，加上 [game-rules §2.3、§4、§6（含定理 4 的殘留通道）、§8、§16 的版本切換頻率](docs/spec/game-rules.md) 與 [engine §5.3、§7](docs/spec/engine.md)；版本雜湊見 neon-orchard §11.1。
 - 複核者：`math-reviewer`（模型與等級見 [docs/ai-workflow.md](../../docs/ai-workflow.md)），由專案擁有者安排。結論檔：`docs/math-review/<YYYY-MM-DD>-neon-orchard-r<輪次>.md`（conformance 取檔名排序最後的一份），記下被複核的三個版本雜湊。
