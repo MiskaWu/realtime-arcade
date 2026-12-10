@@ -4,10 +4,12 @@ import type {
   ActiveSeed,
   ClientMsg,
   LoginError,
+  PendingSeed,
   Round,
   SeedRecord,
   ServerMsg,
 } from '../shared/domain';
+import type { KnownSeed } from './verify';
 
 export type Phase =
   | 'loading' // 還沒收到 Welcome
@@ -45,7 +47,8 @@ export interface Settled {
 /**
  * 種子警示的原因（game-rules §2.3 第 5 點）。畫面依類別決定能不能說「積分沒有變動」：
  * - 沒有結算，這次沒有扣注：clientSeed（啟用的種子期帶的玩家種子或版本組合和送出的不同）、
- *   replaced（版本沒變卻換了待啟用的種子）、missing（伺服器沒給可以啟用的種子）、rejected（下注或換種子因種子被拒）。
+ *   replaced（版本沒變卻換了待啟用的種子）、missing（伺服器沒給可以啟用的種子）、rejected（下注或換種子因種子被拒）、
+ *   pendingVersion（要換種子時，待啟用種子的版本組合和生效版本的不同，§2.3 第 2.1 點）。
  * - epoch：重連後種子期或序號和這一頁先前看到的不一致；積分以伺服器為準，可能已經變動。
  * - settled：這一局已經結算，結果卻和送出的對不上；餘額是那一局結算後的值。
  * clientSeed 與 epoch 帶著伺服器說的已啟用種子期（clientSeed 沒有時是 null），畫面要並列兩邊（§2.3 第 5 點）。
@@ -55,7 +58,7 @@ export interface Settled {
 export type Warning =
   | { readonly reason: 'clientSeed'; readonly server: ActiveSeed | null }
   | { readonly reason: 'epoch'; readonly server: ActiveSeed; readonly sent: string | null }
-  | { readonly reason: 'replaced' | 'missing' | 'rejected' }
+  | { readonly reason: 'replaced' | 'missing' | 'rejected' | 'pendingVersion' }
   | Settled;
 
 type Spin = ClientMsg & { type: 'spin' };
@@ -74,6 +77,18 @@ export interface State {
   readonly rtp: string;
   /** 已啟用的種子期。 */
   readonly seed: ActiveSeed | null;
+  /** 伺服器最後說的待啟用種子；玩家換種子時啟用它。 */
+  readonly pending: PendingSeed | null;
+  /** 生效版本的版本組合與版本 id（Welcome 帶來）。 */
+  readonly version: string;
+  readonly versionId: string;
+  /** 這一頁最後一次換種子時揭露的舊種子期：它的承諾與伺服器種子。 */
+  readonly revealed: {
+    readonly commit: string;
+    readonly serverSeed: string;
+    /** 那一期這個瀏覽器送出的玩家種子（驗算第 6 步拿它比，§9）；那一期是別處啟用的就是空字串，玩家種子是伺服器說的。 */
+    readonly clientSeed: string;
+  } | null;
   /** waiting、seeding 送出、還沒有回應的請求；重送用同一份。 */
   readonly request: Spin | Activate | null;
   /** 同一個請求因為沒有回應已經重送幾次（確認中的重送）。 */
@@ -111,6 +126,8 @@ export type Event =
   | { readonly type: 'spin' }
   | { readonly type: 'bet'; readonly lineBet: number }
   | { readonly type: 'landed' }
+  /** 玩家要求換種子（待機時）。 */
+  | { readonly type: 'reseed' }
   /** 請求送出後太久沒有回應。 */
   | { readonly type: 'timeout' }
   | { readonly type: 'halt'; readonly reason: Exclude<HaltReason, 'seed'> };
@@ -137,6 +154,10 @@ export const INITIAL: State = {
   betUnits: 0,
   rtp: '',
   seed: null,
+  pending: null,
+  version: '',
+  versionId: '',
+  revealed: null,
   request: null,
   tries: 0,
   backoffs: 0,
@@ -311,6 +332,47 @@ export function blocked(
   return null;
 }
 
+/**
+ * 能不能要求換種子（§2.1「待機，沒有版本更新提示」那一列；§8 用戶端只在待機時讓玩家換）：
+ * 待機、連線正常、已經有一期，也知道下一個待啟用的種子。第一版沒有版本更新提示（§2.4），所以不用另外判斷。
+ */
+export function canReseed(s: State): boolean {
+  return s.phase === 'idle' && s.link === 'ok' && s.seed !== null && s.pending !== null;
+}
+
+/**
+ * 玩家要求換種子：先做 §2.3 第 2.1 點的核對（待啟用種子的版本組合等於生效版本的），不通過就停在種子警示、不送出；
+ * 通過才產生新的玩家種子、寫換種子紀錄（送出前的已啟用承諾記為目前這一期），送出 ActivateSeed。
+ * 玩家種子每次要求都重新產生，重送才用紀錄裡同一個（§2.3 第 1 點，D-2026-12-11-C-01 決定 1）。
+ */
+function reseed(s: State, fresh: Fresh): Next {
+  if (!canReseed(s) || s.seed === null || s.pending === null) return to(s);
+  if (s.pending.version !== s.version) return warn(s, { reason: 'pendingVersion' });
+  const record: SeedRecord = {
+    commit: s.pending.commit,
+    clientSeed: fresh.clientSeed(),
+    version: s.pending.version,
+    before: s.seed.commit,
+    state: 'sent',
+  };
+  return request({ ...s, record, notice: '' }, 'seeding', activate(record));
+}
+
+/**
+ * 這一頁知道的「哪一期送出了哪個玩家種子」：這一期、上一期（換種子時揭露的那一期）與換種子紀錄。
+ * 第一版的核對過的種子期與上一個核對過的種子期（§2.1）就是這兩期，驗算第 6 步拿它們比（§9、§2.4）。
+ */
+export function knownSeeds(s: State): KnownSeed[] {
+  const out: KnownSeed[] = [];
+  // 別處啟用的一期，玩家種子是伺服器說的，拿它比等於沒比
+  if (s.seed !== null && !s.foreign)
+    out.push({ commit: s.seed.commit, clientSeed: s.seed.clientSeed });
+  if (s.revealed !== null && s.revealed.clientSeed !== '')
+    out.push({ commit: s.revealed.commit, clientSeed: s.revealed.clientSeed });
+  if (s.record !== null) out.push({ commit: s.record.commit, clientSeed: s.record.clientSeed });
+  return out;
+}
+
 /** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。重新整理後還沒收到 Welcome 時不扣（餘額還不知道）。 */
 export function shownBalance(s: State): number {
   if (s.phase === 'landing' && s.round !== null) return s.round.balanceBefore - s.round.totalBet;
@@ -375,7 +437,9 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
     case 'welcome':
       return welcome(s, e, fresh);
     case 'seedActivated':
-      return seedActivated(s, e.active);
+      return seedActivated(s, e);
+    case 'historyPage':
+      return to(s); // 紀錄頁自己處理，不經過局的狀態機（§2.1 事件清單）
     case 'spinResult': {
       if (s.request?.type !== 'spin' || s.request.roundId !== e.round.roundId) return to(s);
       const why = mismatch(s, s.request, e.round);
@@ -409,6 +473,8 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return s.phase === 'idle' && s.lineBets.includes(e.lineBet)
         ? to({ ...s, lineBet: e.lineBet, notice: '' })
         : to(s);
+    case 'reseed':
+      return reseed(s, fresh);
     case 'landed': {
       if (s.phase !== 'landing' || s.round === null) return to(s);
       const ack: Effect = { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } };
@@ -442,6 +508,9 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     lineBet: m.lineBets.includes(s.lineBet) ? s.lineBet : (m.lineBets[0] ?? 0),
     betUnits: m.betUnits,
     rtp: m.rtp,
+    pending: m.pending,
+    version: m.version,
+    versionId: m.versionId,
   };
   // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分，餘額照伺服器這次說的。
   if (s.seed !== null && m.active === null) return reset(base);
@@ -532,14 +601,29 @@ function epoch(
   return { go: { ...next, seed: a, foreign } };
 }
 
-function seedActivated(s: State, active: ActiveSeed | null): Next {
+/**
+ * 換種子中收到 SeedActivated（§2.1）：核對通過就換成新的一期與下一個待啟用的種子，
+ * 並記下揭露的舊伺服器種子（第一次進場沒有舊的一期，揭露是空字串）。
+ */
+function seedActivated(s: State, m: ServerMsg & { type: 'seedActivated' }): Next {
   if (s.request?.type !== 'activate') return to(s);
   const rec = s.record;
+  const active = m.active;
   if (active === null || rec?.commit !== active.commit || !matches(active, rec)) {
     return warn(s, clientSeed(active));
   }
+  const old = s.seed;
   return to({
     ...s,
+    pending: m.pending,
+    revealed:
+      old !== null && m.revealed !== ''
+        ? {
+            commit: old.commit,
+            serverSeed: m.revealed,
+            clientSeed: s.foreign ? '' : old.clientSeed,
+          }
+        : s.revealed,
     phase: 'idle',
     request: null,
     seed: active,

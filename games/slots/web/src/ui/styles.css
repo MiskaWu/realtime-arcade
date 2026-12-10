@@ -508,6 +508,184 @@ p {
   stroke: currentColor;
   stroke-width: 4;
 }
+/* 紀錄頁：換種子區在上、局的列表在下；點一局換成那一局的重現與驗算，各種尺寸都一樣 */
+.hist .hb {
+  min-height: 0;
+  overflow-y: auto;
+}
+.hl,
+.hdt {
+  display: grid;
+  gap: calc(10 * var(--u));
+  align-content: start;
+  max-width: 64em;
+}
+.hist h3 {
+  margin: 0;
+  font-size: max(15px, calc(16 * var(--u)));
+}
+.hist p {
+  margin: 0;
+}
+.seedbox,
+.verify {
+  display: grid;
+  gap: max(6px, calc(6 * var(--u)));
+  padding: max(10px, calc(10 * var(--u))) max(12px, calc(12 * var(--u)));
+  border-radius: calc(12 * var(--u));
+  background: var(--key);
+}
+/* 標籤與值同一列；承諾、種子用等寬字、可以選取複製 */
+.hist dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  color: var(--soft);
+  font-size: max(12px, calc(12 * var(--u)));
+  user-select: text;
+  -webkit-user-select: text;
+}
+.hist dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.hist .act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.hist .act button,
+.hist .retry,
+.hist .back {
+  min-height: var(--tap);
+  padding: 0 calc(18 * var(--u));
+  border-radius: calc(10 * var(--u));
+  background: var(--blue);
+  font-size: max(14px, calc(15 * var(--u)));
+  font-weight: 700;
+}
+/* 回到列表、重新載入是次要動作：比主要的按鈕弱，靠左 */
+.hist .retry,
+.hist .back {
+  justify-self: start;
+  border: 1px solid #64748b;
+  background: transparent;
+}
+.hist button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
+}
+.rw,
+.rh,
+.head,
+.state,
+.past,
+.vh {
+  color: var(--soft);
+}
+.foreign {
+  color: var(--warn);
+  font-weight: 700;
+}
+.rounds {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rounds button {
+  display: grid;
+  grid-template-columns: 8em 1fr 1fr 6em auto;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 4px 12px;
+  border-radius: 10px;
+  background: var(--key);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.rounds .w {
+  color: var(--win);
+  font-weight: 700;
+}
+.rounds .nc {
+  color: var(--soft);
+}
+.rounds .st {
+  justify-self: end;
+  color: var(--soft);
+  font-size: max(12px, calc(12 * var(--u)));
+}
+.rounds .st.ok {
+  color: var(--ok);
+}
+/* 當時的盤面：小一號的 5 × 3，中獎的格子框起來 */
+.board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--rows), auto);
+  grid-template-columns: repeat(var(--reels), minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 24em);
+  padding: 6px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 40%);
+}
+.board .c {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 2px solid transparent;
+  border-radius: 8px;
+}
+.board .c.on {
+  border-color: var(--win);
+  background: color-mix(in srgb, var(--win) 14%, transparent);
+}
+.board .sym {
+  width: 82%;
+  height: 82%;
+}
+.verdict {
+  font-weight: 700;
+}
+.verdict[data-ok='true'],
+.steps .ok .mk {
+  color: var(--ok);
+}
+.verdict[data-ok='false'],
+.steps .ng .mk {
+  color: var(--warn);
+}
+.steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.steps li {
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  gap: 2px 10px;
+}
+.steps .mk {
+  font-weight: 700;
+}
+.steps .nt,
+.steps .df {
+  grid-column: 2;
+  color: var(--soft);
+}
 /* 停下來的對話框：一欄靠左，往前走的按鈕在右下角（design-brief 主要動作的位置）；直的畫面整塊貼底，拇指按得到 */
 .stop {
   place-content: safe center;
@@ -622,6 +800,13 @@ p {
   }
   .cols {
     grid-template-columns: 1fr;
+  }
+  .rounds button {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-block: 6px;
+  }
+  .rounds .st {
+    grid-column: 2 / 4;
   }
 }
 .sr {

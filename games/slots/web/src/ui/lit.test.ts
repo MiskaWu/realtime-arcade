@@ -15,7 +15,13 @@ function board(t: TitleView, rows: string): string[] {
   return out;
 }
 
-const win = (symbol: string, count: number, line = 0): Win => ({ line, symbol, count, amount: 1 });
+const win = (symbol: string, count: number, line = 0): Win => ({
+  line,
+  symbol,
+  count,
+  multiplier: 1,
+  amount: 1,
+});
 
 describe('路數', () => {
   test('neon-quarry §10 nonce 62：一排 WILD 同時替三種符號成立，各自標前 count 輪', () => {

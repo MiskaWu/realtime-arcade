@@ -81,6 +81,115 @@ test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
   });
 });
 
+// 驗算面板要的欄位（game-rules §9）：版本、版本雜湊、rules_version、倍數與時間，解碼不能丟掉。
+test('紀錄頁：每一局帶驗算要的欄位、是否確認與揭露的伺服器種子', () => {
+  const round = {
+    roundId: 'r',
+    titleId: 'neon-quarry',
+    version: { id: 'rtp96', rtp: '1/2', hash: 'ab', rulesVersion: 1 },
+    lineBet: 2n,
+    totalBet: 50n,
+    commit: 'c',
+    clientSeed: 'x',
+    nonce: 3n,
+    stops: [1, 2, 3, 4, 5],
+    window: Array<string>(15).fill('ACE'),
+    wins: [{ line: 0, symbol: 'ACE', count: 5, multiplier: 40n, amount: 80n }],
+    totalWin: 80n,
+    balanceBefore: 100n,
+    balanceAfter: 130n,
+    timeMs: 1_765_000_000_123n,
+  };
+  const m = decode(
+    wire({
+      payload: {
+        case: 'historyPage',
+        value: {
+          entries: [
+            { round, acked: true, serverSeed: 'ff' },
+            { round: { ...round, roundId: 'q' }, acked: false, serverSeed: '' },
+          ],
+        },
+      },
+    }),
+    T,
+  );
+  expect(m).toEqual({
+    type: 'historyPage',
+    entries: [
+      {
+        acked: true,
+        serverSeed: 'ff',
+        round: {
+          roundId: 'r',
+          titleId: 'neon-quarry',
+          versionId: 'rtp96',
+          versionHash: 'ab',
+          rulesVersion: 1,
+          lineBet: 2,
+          totalBet: 50,
+          commit: 'c',
+          clientSeed: 'x',
+          nonce: 3,
+          stops: [1, 2, 3, 4, 5],
+          window: Array<string>(15).fill('ACE'),
+          wins: [{ line: 0, symbol: 'ACE', count: 5, multiplier: 40, amount: 80 }],
+          totalWin: 80,
+          balanceBefore: 100,
+          balanceAfter: 130,
+          timeMs: 1_765_000_000_123,
+        },
+      },
+      expect.objectContaining({ acked: false, serverSeed: '' }) as unknown,
+    ],
+  });
+});
+
+test('紀錄頁的局盤面格數不對也是錯', () => {
+  const bad = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: ['C'] };
+  expect(() =>
+    decode(wire({ payload: { case: 'historyPage', value: { entries: [{ round: bad }] } } }), T),
+  ).toThrow();
+});
+
+test('換種子完成：帶揭露的舊伺服器種子與新的待啟用承諾', () => {
+  const seeds = {
+    active: {
+      commit: 'c2',
+      clientSeed: 'y',
+      nextNonce: 0n,
+      version: { hash: 'h', rulesVersion: 1 },
+    },
+    pending: { commit: 'p3', version: { id: 'rtp96', hash: 'h', rulesVersion: 1 } },
+  };
+  expect(
+    decode(
+      wire({ payload: { case: 'seedActivated', value: { seeds, revealedServerSeed: 'ab' } } }),
+      T,
+    ),
+  ).toEqual({
+    type: 'seedActivated',
+    active: { commit: 'c2', clientSeed: 'y', version: 'h/1', nextNonce: 0 },
+    pending: { commit: 'p3', version: 'h/1' },
+    revealed: 'ab',
+  });
+});
+
+test('Welcome 帶生效版本的 id', () => {
+  const effective = { id: 'rtp94', rtp: '47/50', hash: 'h', rulesVersion: 1 };
+  expect(decode(wire({ payload: { case: 'welcome', value: { effective } } }), T)).toMatchObject({
+    versionId: 'rtp94',
+    version: 'h/1',
+    rtp: '47/50',
+  });
+});
+
+test('讀紀錄帶筆數', () => {
+  const m = fromBinary(ClientMessageSchema, encode({ type: 'history', limit: 50 }, T));
+  expect(m.payload.case).toBe('history');
+  expect(m.payload.value).toMatchObject({ limit: 50 });
+});
+
 test('局號已經用過和格式錯分開：前者不能說那一局沒有成立', () => {
   const reject = (code: RejectCode) =>
     decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }), T);

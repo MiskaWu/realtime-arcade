@@ -1,0 +1,411 @@
+// 驗算面板（game-rules §9）：以揭露的伺服器種子在瀏覽器重算一局，和局紀錄逐欄比對。純函式，不碰 DOM。
+// 亂數、承諾與停點照 §4；版本雜湊照 engine.md §3.6；判獎照 engine.md §5.3（固定線）、§5.4（路數）。
+// 和伺服器的 internal/fair 是兩份實作，verify.test.ts 用數學規格的測試向量逐位核對兩邊相同。
+import { sha256 } from '@noble/hashes/sha2.js';
+import type {
+  Evaluation,
+  HistoryEntry,
+  Round,
+  TitleView,
+  VersionData,
+  Win,
+} from '../shared/domain';
+
+/** 這一版前端認得的規則版本（game-rules 開頭的 rules_version）。 */
+const RULES_VERSION = 1;
+/** SymbolInfo.pays 從幾連開始。 */
+const PAY_FROM = 3;
+/** 一局最多抽幾次（§4：draw < 2^16）。 */
+const DRAW_BUDGET = 1 << 16;
+const TWO64 = 1n << 64n;
+const CLIENT_SEED = /^[0-9A-Za-z_-]{1,64}$/;
+const HEX32 = /^[0-9a-f]{64}$/;
+const enc = new TextEncoder();
+
+const toHex = (b: Uint8Array): string =>
+  Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
+/** 64 個小寫十六進位字元轉 32 位元組；格式不對是 null。 */
+function bytes32(hex: string): Uint8Array | null {
+  if (!HEX32.test(hex)) return null;
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/** 機制的標準參數（engine.md §3.6、§5.3、§5.4）。 */
+function mechanic(e: Evaluation): string {
+  if (e.kind === 'ways') return `ways;min_count=${e.minCount};units=${e.units}`;
+  return `lines;min_count=${e.minCount};lines=${e.lines.map((l) => l.join(',')).join('/')}`;
+}
+
+/** 版本雜湊的標準文字（engine.md §3.6）。 */
+function canonicalText(t: TitleView, v: VersionData): string {
+  const out = ['slots.title/v1', `id=${t.id}`, `grid=${t.reels}x${t.rows}`];
+  for (const s of t.symbols) out.push(`symbol=${s.code},${s.id},${s.kind}`);
+  out.push(`mechanic=${mechanic(t.evaluation)}`);
+  for (const s of t.symbols) {
+    s.pays.forEach((p, i) => {
+      if (p !== 0) out.push(`pay=${s.id},${i + PAY_FROM},${p}`);
+    });
+  }
+  out.push(`version=${v.id};rtp=${v.rtp}`);
+  v.strips.forEach((s, i) => out.push(`strip=${i + 1},${s}`));
+  return out.map((l) => `${l}\n`).join('');
+}
+
+/** 版本雜湊，64 個小寫十六進位字元。 */
+export function versionHash(t: TitleView, v: VersionData): string {
+  return toHex(sha256(enc.encode(canonicalText(t, v))));
+}
+
+const byHash = new WeakMap<TitleView, ReadonlyMap<string, VersionData>>();
+
+/** 依版本雜湊找回前端套件裡那一版的資料（§9 第 3 步）。 */
+function findVersion(t: TitleView, hash: string): VersionData | undefined {
+  let m = byHash.get(t);
+  if (m === undefined) {
+    m = new Map(t.versions.map((v) => [versionHash(t, v), v]));
+    byHash.set(t, m);
+  }
+  return m.get(hash);
+}
+
+/** 承諾 = SHA-256("slots/commit/v1" ‖ server_seed ‖ 版本雜湊的 32 位元組 ‖ rules_version 4 位元組大端)（§4）。 */
+export function commitOf(serverSeed: string, hash: string, rulesVersion: number): string {
+  const seed = bytes32(serverSeed);
+  const vh = bytes32(hash);
+  if (seed === null || vh === null) return '';
+  const rv = new Uint8Array(4);
+  new DataView(rv.buffer).setUint32(0, rulesVersion >>> 0, false);
+  return toHex(sha256(concat(enc.encode('slots/commit/v1'), seed, vh, rv)));
+}
+
+/** 金鑰 K = SHA-256("slots/v1" ‖ server_seed ‖ client_seed)（§4）。 */
+export function keyOf(serverSeed: string, clientSeed: string): string {
+  const seed = bytes32(serverSeed);
+  if (seed === null) return '';
+  return toHex(sha256(concat(enc.encode('slots/v1'), seed, enc.encode(clientSeed))));
+}
+
+/** prf(K, 1, nonce × 2^16 + draw)：SHA-256 的前 8 位元組，大端（§4）。 */
+function prf(k: Uint8Array, counter: bigint): bigint {
+  const input = new Uint8Array(41);
+  input.set(k, 0);
+  input[32] = 1; // stream = REEL
+  const view = new DataView(input.buffer);
+  view.setBigUint64(33, counter, false);
+  const h = sha256(input);
+  return new DataView(h.buffer, h.byteOffset, 8).getBigUint64(0, false);
+}
+
+/** 拒絕取樣的一次：u 落在 [0, 2^64 − (2^64 mod n)) 就回傳 u mod n，否則 null（丟掉重抽）。 */
+export function accept(u: bigint, n: number): number | null {
+  const rem = TWO64 % BigInt(n);
+  if (rem !== 0n && u >= TWO64 - rem) return null;
+  return Number(u % BigInt(n));
+}
+
+/** 重算的一局。 */
+export interface Replay {
+  readonly stops: readonly number[];
+  readonly window: readonly string[];
+  readonly wins: readonly Win[];
+  readonly totalWin: number;
+}
+
+/** 以金鑰 K（十六進位）、序號與線注重算一局：停點、盤面、贏分（§4、engine.md §6）。 */
+export function replay(
+  t: TitleView,
+  v: VersionData,
+  key: string,
+  nonce: number,
+  lineBet: number,
+): Replay {
+  const k = bytes32(key);
+  if (k === null) throw new RangeError('K 要是 64 個十六進位字元');
+  let draw = 0;
+  const byCode = new Map(t.symbols.map((s) => [s.code, s.id]));
+  const stops: number[] = [];
+  const window: string[] = [];
+  for (const strip of v.strips) {
+    const cells = strip.split(' ');
+    let stop: number | null = null;
+    while (stop === null) {
+      if (draw >= DRAW_BUDGET) throw new RangeError('抽樣次數用完');
+      stop = accept(prf(k, BigInt(nonce) * 65536n + BigInt(draw)), cells.length);
+      draw++;
+    }
+    stops.push(stop);
+    for (let row = 0; row < t.rows; row++) {
+      window.push(byCode.get(cells[(stop + row) % cells.length] ?? '') ?? '');
+    }
+  }
+  const wins = judge(t, window).map((w) => ({ ...w, amount: w.multiplier * lineBet }));
+  return { stops, window, wins, totalWin: wins.reduce((a, w) => a + w.amount, 0) };
+}
+
+/** 判獎，贏分先填 0（線注由呼叫端乘）。 */
+function judge(t: TitleView, window: readonly string[]): Win[] {
+  const wild = t.symbols.find((s) => s.kind === 'wild')?.id ?? null;
+  const pay = (id: string | null, n: number): number => {
+    const s = t.symbols.find((x) => x.id === id);
+    if (s === undefined || s.kind === 'scatter' || n < PAY_FROM) return 0;
+    return s.pays[n - PAY_FROM] ?? 0;
+  };
+  const ev = t.evaluation;
+  const out: Win[] = [];
+  if (ev.kind === 'lines') {
+    ev.lines.forEach((line, i) => {
+      const cells = line.map((row, reel) => window[reel * t.rows + row] ?? '');
+      let wilds = 0;
+      while (wilds < cells.length && cells[wilds] === wild) wilds++;
+      let symbol: string;
+      let count: number;
+      let p: number;
+      if (wilds === cells.length) {
+        [symbol, count, p] = [wild ?? '', wilds, pay(wild, wilds)];
+      } else {
+        const x = cells[wilds] ?? '';
+        let n = wilds + 1;
+        while (n < cells.length && (cells[n] === x || cells[n] === wild)) n++;
+        const w = pay(wild, wilds);
+        const sp = n < ev.minCount ? 0 : pay(x, n);
+        // 兩者取大；同分記 wild（engine.md §5.3 第 3 步）
+        [symbol, count, p] = w < sp || w === 0 ? [x, n, sp] : [wild ?? '', wilds, w];
+      }
+      if (p > 0) out.push({ line: i + 1, symbol, count, multiplier: p, amount: 0 });
+    });
+    return out;
+  }
+  for (const s of t.symbols) {
+    if (s.kind !== 'normal') continue;
+    let ways = 1;
+    let n = 0;
+    for (let reel = 0; reel < t.reels; reel++) {
+      const k = window
+        .slice(reel * t.rows, (reel + 1) * t.rows)
+        .filter((id) => id === s.id || id === wild).length;
+      if (k === 0) break;
+      ways *= k;
+      n++;
+    }
+    const p = pay(s.id, n);
+    if (n >= ev.minCount && p > 0) {
+      out.push({ line: 0, symbol: s.id, count: n, multiplier: p * ways, amount: 0 });
+    }
+  }
+  return out;
+}
+
+/** 總押注是線注的幾倍：線數或路數機制的 units。 */
+function betUnits(t: TitleView): number {
+  return t.evaluation.kind === 'lines' ? t.evaluation.lines.length : t.evaluation.units;
+}
+
+// ───────────── 整局驗算 ─────────────
+
+/** §9 的五個步驟：承諾、開獎亂數、款式資料、結果、序號。 */
+export type StepKey = 'commit' | 'draw' | 'data' | 'result' | 'nonce' | 'seed' | 'balance';
+
+/** 這個瀏覽器知道的一期：承諾與送出的玩家種子（State 的 knownSeeds）。 */
+export interface KnownSeed {
+  readonly commit: string;
+  readonly clientSeed: string;
+}
+
+/** 一個不一致的欄位：紀錄上寫的與重算的。欄位名和伺服器的 fair.Verify 相同。 */
+export interface Diff {
+  readonly field: string;
+  readonly recorded: string;
+  readonly computed: string;
+}
+
+export interface Step {
+  readonly key: StepKey;
+  readonly ok: boolean;
+  readonly diffs: readonly Diff[];
+  /** 給畫面的一句補充（例如重算出的值、只核對了哪幾局）；沒有是空字串。 */
+  readonly note: string;
+}
+
+export interface Verdict {
+  readonly ok: boolean;
+  readonly steps: readonly Step[];
+}
+
+class Diffs {
+  readonly list: Diff[] = [];
+  /** 不同就記下；回傳是否相同。 */
+  eq(field: string, recorded: string | number, computed: string | number): boolean {
+    if (recorded === computed) return true;
+    this.list.push({ field, recorded: String(recorded), computed: String(computed) });
+    return false;
+  }
+  each(
+    field: string,
+    recorded: readonly (string | number)[],
+    computed: readonly (string | number)[],
+  ): void {
+    if (!this.eq(field, `${recorded.length} 個`, `${computed.length} 個`)) return;
+    computed.forEach((c, i) => this.eq(`${field}[${i}]`, recorded[i] ?? '', c));
+  }
+}
+
+const step = (key: StepKey, d: Diffs, note = '', ok = d.list.length === 0): Step => ({
+  key,
+  ok,
+  diffs: d.list,
+  note,
+});
+
+/**
+ * 驗算一局（game-rules §9）。種子期還沒結束、伺服器種子還沒揭露時回傳 null。
+ * page 是同一次讀到的紀錄頁（由新到舊），limit 是那次要求的筆數：第 5 步用它判斷更早的局是不是超出紀錄頁。
+ * known 是這一頁知道的各期送出的玩家種子：第 6 步遇到同一期就比。
+ */
+export function verify(
+  t: TitleView,
+  e: HistoryEntry,
+  page: readonly HistoryEntry[],
+  limit: number,
+  known: readonly KnownSeed[],
+): Verdict | null {
+  if (e.serverSeed === '') return null;
+  const r = e.round;
+  const epoch = page
+    .map((x) => x.round)
+    .filter((x) => x.commit === r.commit && x.roundId !== r.roundId);
+  const steps = [
+    checkCommit(e.serverSeed, r, epoch),
+    ...checkDraw(t, e.serverSeed, r),
+    checkNonce(r, epoch, page.length < limit),
+    checkSeed(r, epoch, known),
+    checkBalance(t, r),
+  ];
+  // 依 §9 的順序排：承諾、亂數、款式資料、結果、序號、玩家種子、餘額
+  const order: StepKey[] = ['commit', 'draw', 'data', 'result', 'nonce', 'seed', 'balance'];
+  steps.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+  return { ok: steps.every((s) => s.ok), steps };
+}
+
+/** 第 1 步：揭露的伺服器種子算出的承諾等於紀錄的；同一期每一局的版本雜湊與 rules_version 都相同。 */
+function checkCommit(serverSeed: string, r: Round, epoch: readonly Round[]): Step {
+  const d = new Diffs();
+  if (bytes32(serverSeed) === null) {
+    d.eq('server_seed', serverSeed, '64 個小寫十六進位字元');
+    return step('commit', d);
+  }
+  d.eq(
+    'commit',
+    r.commit,
+    commitOf(serverSeed, r.versionHash, r.rulesVersion) || '（版本雜湊格式不對，算不出來）',
+  );
+  for (const x of epoch) {
+    d.eq(`rounds[${x.roundId}].version_hash`, x.versionHash, r.versionHash);
+    d.eq(`rounds[${x.roundId}].rules_version`, x.rulesVersion, r.rulesVersion);
+  }
+  return step('commit', d);
+}
+
+/** 第 2–4 步：規則版本與玩家種子、款式資料與版本雜湊、停點盤面與贏分。 */
+function checkDraw(t: TitleView, serverSeed: string, r: Round): Step[] {
+  const draw = new Diffs();
+  draw.eq('rules_version', r.rulesVersion, RULES_VERSION);
+  if (!CLIENT_SEED.test(r.clientSeed))
+    draw.eq('client_seed', r.clientSeed, '1–64 個 [0-9A-Za-z_-]');
+  const key = keyOf(serverSeed, r.clientSeed);
+
+  const data = new Diffs();
+  const v = findVersion(t, r.versionHash);
+  if (v === undefined) data.eq('version_hash', r.versionHash, '前端套件裡沒有這一版');
+  else {
+    data.eq('title_id', r.titleId, t.id);
+    data.eq('version_id', r.versionId, v.id);
+  }
+
+  const result = new Diffs();
+  const computable = draw.list.length === 0 && v !== undefined && key !== '';
+  if (computable) {
+    const got = replay(t, v, key, r.nonce, r.lineBet);
+    result.each('stops', r.stops, got.stops);
+    result.each('window', r.window, got.window);
+    if (result.eq('wins', `${r.wins.length} 筆`, `${got.wins.length} 筆`)) {
+      got.wins.forEach((w, i) => {
+        const rw = r.wins[i];
+        if (rw === undefined) return;
+        for (const f of ['line', 'symbol', 'count', 'multiplier', 'amount'] as const) {
+          result.eq(`wins[${i}].${f}`, rw[f], w[f]);
+        }
+      });
+    }
+    result.eq('total_win', r.totalWin, got.totalWin);
+  }
+  return [
+    step('draw', draw, key === '' ? '' : `K = ${key}`),
+    step('data', data, v === undefined ? '' : `${v.id}（理論回報率 ${v.rtp}）`),
+    step(
+      'result',
+      result,
+      computable ? '' : '前面的步驟不成立，無法重算',
+      computable && result.list.length === 0,
+    ),
+  ];
+}
+
+/** 第 5 步：同一期的局序號連續。紀錄頁沒滿時，最早的一局一定是序號 0。 */
+function checkNonce(r: Round, epoch: readonly Round[], complete: boolean): Step {
+  const d = new Diffs();
+  const nonces = [r.nonce, ...epoch.map((x) => x.nonce)].sort((a, b) => a - b);
+  const first = nonces[0] ?? 0;
+  const last = nonces.at(-1) ?? 0;
+  for (let i = 1; i < nonces.length; i++) {
+    const prev = nonces[i - 1] ?? 0;
+    const cur = nonces[i] ?? 0;
+    if (cur !== prev + 1) {
+      d.eq('nonce', `${prev} 之後是 ${cur}`, `${prev} 之後是 ${prev + 1}`);
+      break;
+    }
+  }
+  if (d.list.length === 0 && complete && first !== 0) d.eq('nonce', `最早是 ${first}`, '最早是 0');
+  const seen = `這一期看得到 ${nonces.length} 局，序號 ${first}–${last}`;
+  const note = complete || first === 0 ? seen : `${seen}；更早的局超出紀錄頁，沒有核對`;
+  return step('nonce', d, note);
+}
+
+/**
+ * 第 6 步：同一期每一局的玩家種子都相同；這個瀏覽器記得這一期時，還要等於送出的。
+ * 第一版只記得這一期、上一期與換種子紀錄（§2.4），更早的期只核對同一期的局。
+ */
+function checkSeed(r: Round, epoch: readonly Round[], known: readonly KnownSeed[]): Step {
+  const d = new Diffs();
+  for (const x of epoch) d.eq(`rounds[${x.roundId}].client_seed`, x.clientSeed, r.clientSeed);
+  const sent = known.find((k) => k.commit === r.commit);
+  if (sent !== undefined) d.eq('sent.client_seed', r.clientSeed, sent.clientSeed);
+  const note =
+    sent === undefined
+      ? '這個瀏覽器沒有這一期的紀錄，只核對同一期的局都相同'
+      : '和這個瀏覽器送出的玩家種子相同';
+  return step('seed', d, d.list.length === 0 ? note : '');
+}
+
+/**
+ * 第 7 步：總押注等於線注 × 押注單位，結算前後餘額的差等於總贏分減總押注。
+ * 「紀錄的線注等於送出時的線注」第一版不核對：沒有送出過的局（§2.4）。
+ */
+function checkBalance(t: TitleView, r: Round): Step {
+  const d = new Diffs();
+  d.eq('total_bet', r.totalBet, r.lineBet * betUnits(t));
+  d.eq('balance_after', r.balanceAfter, r.balanceBefore - r.totalBet + r.totalWin);
+  return step('balance', d);
+}
