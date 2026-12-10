@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -48,31 +49,47 @@ func trustedProxies(getenv func(string) string) ([]netip.Addr, error) {
 }
 
 func run(logger *slog.Logger, listen string, getenv func(string) string) error {
-	trusted, err := trustedProxies(getenv)
-	if err != nil {
-		return err
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	games, clients := demo.Setup(backoffice.RealNow())
 	dir, err := os.MkdirTemp("", "backoffice-")
 	if err != nil {
 		return fmt.Errorf("暫存資料夾: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	tracker, err := backoffice.OpenTracker(filepath.Join(dir, "state.json"))
+	a, err := newApp(logger, getenv, dir)
 	if err != nil {
-		return fmt.Errorf("狀態檔: %w", err)
+		return err
+	}
+	if err := backoffice.Run(ctx, logger, listen, a.h, a.srv, a.ref, 30*time.Second, backoffice.RealNow); err != nil {
+		return fmt.Errorf("營運後台: %w", err)
+	}
+	return nil
+}
+
+// app 是組好的服務：h 交給監聽（edge 的前綴與根路徑健康檢查包在外面），srv 與 ref 交給刷新。
+type app struct {
+	h   http.Handler
+	srv *backoffice.Server
+	ref *backoffice.Refresher
+}
+
+// newApp 讀環境變數組出服務：受信任的代理、限流、示範資料都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
+func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (app, error) {
+	trusted, err := trustedProxies(getenv)
+	if err != nil {
+		return app{}, err
+	}
+	games, clients := demo.Setup(backoffice.RealNow())
+	tracker, err := backoffice.OpenTracker(filepath.Join(stateDir, "state.json"))
+	if err != nil {
+		return app{}, fmt.Errorf("狀態檔: %w", err)
 	}
 	srv, err := backoffice.NewServer(base, backoffice.RateConfig{PerMinute: 600, Burst: 100}, trusted, backoffice.RealNow)
 	if err != nil {
-		return fmt.Errorf("公開頁: %w", err)
+		return app{}, fmt.Errorf("公開頁: %w", err)
 	}
 	srv.Logger = logger
 	ref := backoffice.NewRefresher(games, clients, tracker)
 	ref.Logger = logger
-	if err := backoffice.Run(ctx, logger, listen, backoffice.EdgeHandler(base, srv), srv, ref, 30*time.Second, backoffice.RealNow); err != nil {
-		return fmt.Errorf("營運後台: %w", err)
-	}
-	return nil
+	return app{h: backoffice.EdgeHandler(base, srv), srv: srv, ref: ref}, nil
 }
