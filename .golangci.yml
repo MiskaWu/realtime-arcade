@@ -401,7 +401,9 @@ linters:
               desc: "bot 只能看公開視圖（sim/view）"
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn
               desc: "bot 只能看公開視圖（sim/view）"
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf
+            - pkg: github.com/MiskaWu/realtime-arcade/platform/fairness$
+              desc: "bot 只能看公開視圖（sim/view）"
+            - pkg: github.com/MiskaWu/realtime-arcade/platform/fairness/
               desc: "bot 只能看公開視圖（sim/view）"
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules
               desc: "bot 只能看公開視圖（sim/view）"
@@ -430,7 +432,9 @@ linters:
               desc: "用戶端只能看公開視圖（sim/view）"
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market
               desc: "用戶端只能看公開視圖（sim/view）"
-            - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf
+            - pkg: github.com/MiskaWu/realtime-arcade/platform/fairness$
+              desc: "用戶端只能看公開視圖（sim/view）"
+            - pkg: github.com/MiskaWu/realtime-arcade/platform/fairness/
               desc: "用戶端只能看公開視圖（sim/view）"
         platform-no-games:
           # 憲法第 13 條：平台不依賴任何遊戲。遊戲之間的隔離靠 Go 的 internal 規則與 games 區塊的 games-isolation、platform-no-protocol（ADR-0001）。

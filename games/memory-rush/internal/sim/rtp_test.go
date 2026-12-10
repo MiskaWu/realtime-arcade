@@ -7,8 +7,8 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/combat"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 const ppmSpace = 1_000_000
@@ -76,7 +76,7 @@ var specVariance = [rules.NumKinds + 1]float64{
 // 並先確認表上的數字等於 M² × p_派彩 − 0.96²。種子固定，結果確定，不會偶發失敗。
 func TestRTPConvergence(t *testing.T) {
 	t.Parallel()
-	seeds := []prf.Seed{{1}, {0xa5, 0x5a, 7}}
+	seeds := []fairness.Seed{{1}, {0xa5, 0x5a, 7}}
 	const hits = 1_000_000
 	for k := rules.Kind(1); k <= rules.NumKinds; k++ {
 		t.Run(fmt.Sprintf("kind%d", k), func(t *testing.T) {
@@ -89,10 +89,10 @@ func TestRTPConvergence(t *testing.T) {
 			for _, seed := range seeds {
 				var paid uint64
 				for i := range uint64(hits) {
-					roll := prf.PPM(prf.PRF(&seed, rules.StreamRoll, i))
+					roll := fairness.PPM(fairness.PRF(&seed, rules.StreamRoll, i))
 					var fake uint64
 					if k == rules.KindRefurb {
-						fake = prf.PPM(prf.PRF(&seed, rules.StreamFake, i))
+						fake = fairness.PPM(fairness.PRF(&seed, rules.StreamFake, i))
 					}
 					if combat.Settle(roll, fake, k) == combat.Kill {
 						paid += uint64(m)

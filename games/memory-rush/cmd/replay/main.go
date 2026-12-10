@@ -19,10 +19,10 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 var errUsage = errors.New("用法：replay verify <檔案…> | replay record --out <目錄>")
@@ -90,7 +90,7 @@ type scenario struct {
 	gen   func(s *sim.State) func(s *sim.State) []sim.FireInput
 }
 
-func seedOf(name string) prf.Seed { return sha256.Sum256([]byte("memoryrush-golden-" + name)) }
+func seedOf(name string) fairness.Seed { return sha256.Sum256([]byte("memoryrush-golden-" + name)) }
 
 func botsFiring(cfg botai.Config, onlyBoss bool) func(*sim.State) func(*sim.State) []sim.FireInput {
 	return func(*sim.State) func(*sim.State) []sim.FireInput {

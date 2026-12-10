@@ -14,8 +14,8 @@ package combat
 
 import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // TimeOne 是一個 tick 的時間單位數。
@@ -206,11 +206,11 @@ func Settle(rollPPM, fakePPM uint64, k rules.Kind) Outcome {
 }
 
 // RollPPM 是擊殺擲骰 ppm(prf(ROLL, bullet_id))（§6）。
-func RollPPM(seed *prf.Seed, bulletID uint32) uint64 {
-	return prf.PPM(prf.PRF(seed, rules.StreamRoll, uint64(bulletID)))
+func RollPPM(seed *fairness.Seed, bulletID uint32) uint64 {
+	return fairness.PPM(fairness.PRF(seed, rules.StreamRoll, uint64(bulletID)))
 }
 
 // FakePPM 是翻新貨真假 ppm(prf(FAKE, target_id))（§6）；只由目標決定，擊殺時才揭曉。
-func FakePPM(seed *prf.Seed, targetID uint32) uint64 {
-	return prf.PPM(prf.PRF(seed, rules.StreamFake, uint64(targetID)))
+func FakePPM(seed *fairness.Seed, targetID uint32) uint64 {
+	return fairness.PPM(fairness.PRF(seed, rules.StreamFake, uint64(targetID)))
 }

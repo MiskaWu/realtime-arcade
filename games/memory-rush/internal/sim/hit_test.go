@@ -5,15 +5,15 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/combat"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 命中的選擇與結算順序（game-rules §7）：同一顆子彈取交點最早的目標，時間相同取 target_id 最小；
 // 子彈依 bullet_id 遞增處理，命中後即消失；擊殺的目標當場移除，後面的子彈看不到它。
 
 // emptyState 是空場的狀態（不開局、不生成目標），讓測試自己擺目標與子彈。
-func emptyState(seed prf.Seed) *State {
+func emptyState(seed fairness.Seed) *State {
 	s := New(seed, [rules.Seats]bool{})
 	s.Targets, s.Bullets = s.Targets[:0], s.Bullets[:0]
 	return s
@@ -75,7 +75,7 @@ func TestHitTieGoesToSmallerTargetID(t *testing.T) {
 	twin := small
 	twin.ID = 9 // 同路徑、同時出生：位置永遠相同，交點時間必然相同
 	angle, tick := aimAt(t, small)
-	s := emptyState(prf.Seed{1})
+	s := emptyState(fairness.Seed{1})
 	s.Targets = append(s.Targets, small, twin)
 	s.place(Bullet{ID: 1, Seat: 0, Bet: 1, Angle: angle})
 	hits := hitsThrough(s, tick)
@@ -99,7 +99,7 @@ func TestHitPicksEarliestIntersection(t *testing.T) {
 					continue
 				}
 				if hl != combat.NoHit && he != combat.NoHit && he < hl {
-					s := emptyState(prf.Seed{1})
+					s := emptyState(fairness.Seed{1})
 					s.Targets = append(s.Targets, late, early)
 					s.place(b)
 					hits := hitsThrough(s, tick)
@@ -117,23 +117,23 @@ func TestHitPicksEarliestIntersection(t *testing.T) {
 }
 
 // seedWhere 找一個種子，讓 bullet 1 對種類 k 的擲骰結果為 want。
-func seedWhere(t *testing.T, k rules.Kind, want combat.Outcome) prf.Seed {
+func seedWhere(t *testing.T, k rules.Kind, want combat.Outcome) fairness.Seed {
 	t.Helper()
 	for i := range 256 {
-		seed := prf.Seed{byte(i), 0x77}
+		seed := fairness.Seed{byte(i), 0x77}
 		if combat.Settle(combat.RollPPM(&seed, 1), 0, k) == want {
 			return seed
 		}
 	}
 	t.Fatalf("找不到結果為 %d 的種子", want)
-	return prf.Seed{}
+	return fairness.Seed{}
 }
 
 func TestBulletsSettleInIDOrder(t *testing.T) {
 	tg := Target{ID: 5, Kind: rules.KindMemoryCard, PathID: 0}
 	angle, tick := aimAt(t, tg)
 	// 兩顆同一條軌跡、同一個 tick 抵達的子彈。
-	setup := func(seed prf.Seed) (*State, []Event) {
+	setup := func(seed fairness.Seed) (*State, []Event) {
 		s := emptyState(seed)
 		s.Targets = append(s.Targets, tg)
 		s.place(Bullet{ID: 1, Seat: 0, Bet: 1, Angle: angle})
