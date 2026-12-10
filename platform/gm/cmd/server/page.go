@@ -17,6 +17,11 @@ var pageHTML string
 //go:embed static/style.css
 var styleCSS []byte
 
+// headerWebp 是頁首插圖：平台 ui-kit 的 office-header.webp 的複本（嵌入讀不到套件目錄外；art_test.go 比對兩份一致）。
+//
+//go:embed static/office-header.webp
+var headerWebp []byte
+
 // page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。
 type page struct{ html []byte }
 

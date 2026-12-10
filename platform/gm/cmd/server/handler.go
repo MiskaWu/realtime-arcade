@@ -8,13 +8,13 @@ import (
 // base 是 GM 後台的網址前綴；edge 把 /gm 剝掉再轉進來。
 const base = "/gm/"
 
-// csp 不准任何腳本、表單與外部資源，只准同源的樣式表；頁面沒有內嵌樣式。
-const csp = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+// csp 不准任何腳本、表單與外部資源，只准同源的樣式表與圖（頁首插圖）；頁面沒有內嵌樣式。
+const csp = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // newHandler 回唯讀的處理者：只收 GET、HEAD。
 //   - 根路徑（與帶前綴）的 /readyz、/healthz 回 200，給部署單元的健康檢查。
 //   - edge 剝掉 /gm 前綴轉進來的請求，這裡補回去；直接連服務、帶著前綴的請求照原樣。
-//   - /gm/ 是頁面、/gm/static/style.css 是樣式表、/gm 轉到 /gm/，其他一律 404。
+//   - /gm/ 是頁面、/gm/static/style.css 是樣式表、/gm/static/office-header.webp 是頁首插圖、/gm 轉到 /gm/，其他一律 404。
 func newHandler(p *page) http.Handler {
 	prefix := strings.TrimSuffix(base, "/")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +46,10 @@ func newHandler(p *page) http.Handler {
 			h.Set("Content-Type", "text/css; charset=utf-8")
 			h.Set("Cache-Control", "no-cache")
 			_, _ = w.Write(styleCSS)
+		case base + "static/office-header.webp":
+			h.Set("Content-Type", "image/webp")
+			h.Set("Cache-Control", "public, max-age=300")
+			_, _ = w.Write(headerWebp)
 		default:
 			http.NotFound(w, r)
 		}
