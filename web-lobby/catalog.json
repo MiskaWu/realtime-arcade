@@ -14,7 +14,7 @@
       "id": "baccarat",
       "name": "百家樂",
       "kind": "共用牌桌",
-      "blurb": "多人同桌押同一局，局後可以自己重算這局的牌。",
+      "blurb": "多人同桌押同一局，閒、莊、和三區下注。",
       "accent": "#F0B54A",
       "wide": "key-baccarat-wide.webp",
       "tall": "key-baccarat-tall.webp",
@@ -24,7 +24,7 @@
       "id": "slots",
       "name": "霓虹果園",
       "kind": "老虎機",
-      "blurb": "5 輪 10 線的水果機，每一局都能自己驗算。",
+      "blurb": "5 輪 10 線的水果機，一局一次結算。",
       "accent": "#FF4FD8",
       "wide": "key-slots-wide.webp",
       "tall": "key-slots-tall.webp",
@@ -42,7 +42,7 @@
       "id": "gm",
       "name": "GM 後台",
       "kind": "要登入",
-      "blurb": "客服與營運用：查玩家、調整積分、切換維護。"
+      "blurb": "權限表與稽核紀錄的示範（唯讀）。"
     }
   ]
 }
