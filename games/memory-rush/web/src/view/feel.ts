@@ -1,29 +1,63 @@
 // 打擊回饋的時間曲線（art-direction §6、§8）：純函式，不碰 PixiJS，方便單元測試。
 // tick 是遊戲時間（1 tick = 50 ms，game-rules）；ms 是本地表現時間。
+// 跟著遊戲事件走的（命中縮放）用 tick；對人眼的上限（閃爍頻率、震動長度）一律用 ms：網路卡住時遊戲時間會停住再跳，
+// 眼睛看到的只有畫面時間（lessons L-903）。
 import { TICK_MS } from '../shared/rules';
 
-/** 命中閃白的整段長度（tick）：120 ms。 */
-export const HIT_FLASH_TICKS = 2.4;
-/** 閃白最亮的那一段（tick）：約一幀（§6「閃白 1 幀」）。 */
-const FLASH_PEAK_TICKS = 0.35;
+/** 命中閃白的整段長度：120 ms（閃白以畫面時間播，縮放以遊戲時間播，兩者等長）。 */
+export const HIT_FLASH_MS = 120;
+export const HIT_FLASH_TICKS = HIT_FLASH_MS / TICK_MS;
+/** 閃白最亮的那一段：約一幀（§6「閃白 1 幀」）。 */
+const FLASH_PEAK_MS = 17.5;
 /**
- * 任何閃光（命中閃白、大獎全畫面閃光）兩次之間至少相隔的毫秒：350 ms。§8 要求閃爍 < 3 Hz（光敏風險），
+ * 同一種閃光（同一目標的命中閃白、大獎全畫面閃光）兩次之間至少相隔的毫秒：350 ms。§8 要求閃爍 < 3 Hz（光敏風險），
  * 1000 / 350 ≈ 2.86 Hz，任何 1 秒內最多 3 次（WCAG 2.3.1）。連射 233 ms 一發、四個人同時打同一隻時，
- * 每一發都閃會到 4 Hz 以上。兩種閃光都從這裡判斷，不各自寫間隔。
+ * 每一發都閃會到 4 Hz 以上。兩種閃光都從 canFlashAfter 判斷，不各自寫間隔。
+ *
+ * 間隔一律用畫面時間（本地 ms）算，不用遊戲 tick：網路卡住時遊戲時間停住，封包補到後一口氣往前，
+ * 晚畫出來的命中和下一發準時的命中在遊戲時間相隔 350 ms，眼睛看到的可能只差 100 ms。光敏看的是眼睛看到的。
  */
 const FLASH_MIN_GAP_MS = 350;
 
-/** 這次命中要不要閃白：距離這個目標上一次閃白夠久才閃（縮放與火花照常播）。 */
-export function canFlash(ticksSinceLastFlash: number): boolean {
-  return ticksSinceLastFlash * TICK_MS >= FLASH_MIN_GAP_MS;
+/** 距離上一次開始閃光已經 msSinceLastStart 毫秒，這次能不能再閃。 */
+function canFlashAfter(msSinceLastStart: number): boolean {
+  return msSinceLastStart >= FLASH_MIN_GAP_MS;
 }
 
 /** 閃白疊圖的不透明度：一開始全白一幀，之後快速淡掉。 */
-export function flashAlpha(ticksSinceFlash: number): number {
-  if (ticksSinceFlash < 0 || ticksSinceFlash >= HIT_FLASH_TICKS) return 0;
-  if (ticksSinceFlash < FLASH_PEAK_TICKS) return 1;
-  const k = (ticksSinceFlash - FLASH_PEAK_TICKS) / (HIT_FLASH_TICKS - FLASH_PEAK_TICKS);
+export function flashAlpha(msSinceFlash: number): number {
+  if (msSinceFlash < 0 || msSinceFlash >= HIT_FLASH_MS) return 0;
+  if (msSinceFlash < FLASH_PEAK_MS) return 1;
+  const k = (msSinceFlash - FLASH_PEAK_MS) / (HIT_FLASH_MS - FLASH_PEAK_MS);
   return 0.8 * (1 - k) * (1 - k);
+}
+
+/**
+ * 一個目標的命中閃白（§6、§8）。開始播放的唯一入口是 hit()，它自己檢查和上一次的間隔：
+ * 呼叫端在每一次新命中第一次畫出來的那一幀叫它，不用記得先問；被擋下的那次不閃（縮放與火花照常播）。
+ */
+export class HitFlash {
+  private startMs = Number.NEGATIVE_INFINITY;
+
+  /** 一次新的命中在畫面時間 nowMs 畫出來；回傳有沒有真的開始閃白。 */
+  hit(nowMs: number): boolean {
+    if (!canFlashAfter(nowMs - this.startMs)) return false;
+    this.startMs = nowMs;
+    return true;
+  }
+
+  /** 距離這次閃白開始的毫秒；沒閃過是 +∞。 */
+  sinceMs(nowMs: number): number {
+    return nowMs - this.startMs;
+  }
+
+  alpha(nowMs: number): number {
+    return flashAlpha(this.sinceMs(nowMs));
+  }
+
+  reset(): void {
+    this.startMs = Number.NEGATIVE_INFINITY;
+  }
 }
 
 /** 命中的縮放：0.92 → 1（§6）。 */
@@ -85,7 +119,7 @@ export class ScreenFlash {
 
   /** 要開始一次閃光；回傳有沒有真的開始。 */
   trigger(): boolean {
-    if (this.sinceStartMs < FLASH_MIN_GAP_MS) return false;
+    if (!canFlashAfter(this.sinceStartMs)) return false;
     this.elapsedMs = 0;
     this.sinceStartMs = 0;
     return true;
