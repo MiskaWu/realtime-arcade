@@ -1,0 +1,35 @@
+/* 第一款「霓虹果園」的主題（art-direction §2 的「每款」與光暈表）。只在 #app[data-title] 底下，換款就換這一份。 */
+#app[data-title='neon-orchard'] {
+  --wall: #140c14;
+  --bg-img: url('../../assets/neon-orchard/bg.webp');
+  --frame-outer: #ff3ea5;
+  --frame-inner: #22d3c5;
+  --spin: #1f6fd1;
+  --spin-rim: #6ff5ea;
+  --spin-ink: #ffffff;
+  --win: #ffd84a;
+}
+#app[data-title='neon-orchard'] [data-s='WILD'] {
+  --glow: #22d3c5;
+}
+#app[data-title='neon-orchard'] [data-s='SEVEN'] {
+  --glow: #ef3e4a;
+}
+#app[data-title='neon-orchard'] [data-s='BELL'] {
+  --glow: #ffd166;
+}
+#app[data-title='neon-orchard'] [data-s='MELON'] {
+  --glow: #5ee08f;
+}
+#app[data-title='neon-orchard'] [data-s='GRAPE'] {
+  --glow: #b9a5ff;
+}
+#app[data-title='neon-orchard'] [data-s='PLUM'] {
+  --glow: #ff8fdb;
+}
+#app[data-title='neon-orchard'] [data-s='LEMON'] {
+  --glow: #fff08a;
+}
+#app[data-title='neon-orchard'] [data-s='CHERRY'] {
+  --glow: #ff8ba0;
+}

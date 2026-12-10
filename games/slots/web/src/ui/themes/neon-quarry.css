@@ -1,0 +1,43 @@
+/* 第二款「霓虹礦坑」的主題（art-direction §2 的「每款」與光暈表）。款式清單加進第二款時直接生效；
+   免費遊戲中的暖色背景是 --bg-free-img，由免費遊戲的畫面換上。 */
+#app[data-title='neon-quarry'] {
+  --wall: #0d1116;
+  --bg-img: url('../../assets/neon-quarry/bg.webp');
+  --bg-free-img: url('../../assets/neon-quarry/bg-free.webp');
+  --frame-outer: #38bdf8;
+  --frame-inner: #f59e0b;
+  --spin: #f59e0b;
+  --spin-rim: #38bdf8;
+  --spin-ink: #1d1505;
+  --win: #fbbf24;
+}
+#app[data-title='neon-quarry'] [data-s='WILD'] {
+  --glow: #f59e0b;
+}
+#app[data-title='neon-quarry'] [data-s='CART'] {
+  --glow: #38bdf8;
+}
+#app[data-title='neon-quarry'] [data-s='DIAMOND'] {
+  --glow: #7dd3fc;
+}
+#app[data-title='neon-quarry'] [data-s='RUBY'] {
+  --glow: #ff4d5e;
+}
+#app[data-title='neon-quarry'] [data-s='EMERALD'] {
+  --glow: #34e07a;
+}
+#app[data-title='neon-quarry'] [data-s='SAPPHIRE'] {
+  --glow: #3b82f6;
+}
+#app[data-title='neon-quarry'] [data-s='ACE'] {
+  --glow: #ff3ea5;
+}
+#app[data-title='neon-quarry'] [data-s='KING'] {
+  --glow: #5ee08f;
+}
+#app[data-title='neon-quarry'] [data-s='QUEEN'] {
+  --glow: #f59e0b;
+}
+#app[data-title='neon-quarry'] [data-s='JACK'] {
+  --glow: #60a5fa;
+}
