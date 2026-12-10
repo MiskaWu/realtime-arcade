@@ -1,4 +1,4 @@
-# X 上正式前資安必修（#114 P-15、P-19、P-06）：驗收條件
+# X 上正式前資安必修（#114 P-15、P-19、P-06）與上線後補強：驗收條件
 
 來源：協調線 2026-12-10 交辦（擁有者 12/10 拍板：#114 裡這幾條要在上正式環境前修完）。出處：P-15 是 #63「測試與檢查補強」（#62 審查），
 P-19 是 #41 已知限制與交接 `docs/handoff/02-aws-infra-pr-spec.md`「realtime-arcade 這邊要配合的 workflow 改動」，P-06 是 #80 已知限制。
@@ -30,3 +30,10 @@ P-06 補強（PR 三；#146 資安審查）：
 |---|---|---|
 | XS13 | 正式環境（`arcade`）的部署包只收強制的 `Content-Security-Policy`，只回報在建置時就失敗（沒有 `report-uri`，只回報在正式等於沒有政策）；預備環境可以改回只回報試新的政策 | `deploy/bundle/check.test.sh`「正式包的內容安全政策只回報」與「預備環境的內容安全政策改回只回報照樣通過」 |
 | XS14 | 那一行以外動到這個標頭的寫法一律擋：內層 handle 的區塊寫法、帶比對器的標頭行、`reverse_proxy` 的 `header_down`、名稱帶萬用字元或變數的標頭操作、站台最外層、不是服務的 `handle_path`、大廳多一行；站台設定不用 `import` | `deploy/bundle/check.test.sh`「內層 handle 用區塊寫法刪掉政策」等 9 案 |
+
+上線後補強（PR 四；#114 對帳，P-26 的緩解補到遷移那一步）：
+
+| # | 條件 | 檢查方式 |
+|---|---|---|
+| XS15 | 拿資料庫連線字串（`<專案>_database_url`）的容器都設 `PGREQUIREAUTH=scram-sha-256`，照秘密判斷、不照容器種類（遷移容器、搶記憶體伺服器，之後新加的也算）：資料庫的名稱被冒用時，對方要求明文或 MD5 密碼、或不驗證直接放行，連線都在送出密碼與 SQL 之前中止；沒設或放寬的部署包在建置時就失敗 | `deploy/bundle/check.test.sh`「遷移容器沒限制資料庫的驗證方式」「伺服器的資料庫驗證方式放寬到明文密碼」；遷移工具對假資料庫的實測見 `docs/references.md`「pgx v5.13.0 限制資料庫驗證方式」 |
+| XS16 | 映像裡的遷移工具（goose，用 `tools/go.mod` 建）的 pgx 和主模組同版，都等於 `docs/references.md` 登記的版本 | `scripts/check-versions.sh`「tools/go.mod 的 pgx（遷移工具 goose 的驅動）」 |

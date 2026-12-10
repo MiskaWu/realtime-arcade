@@ -13,6 +13,9 @@ Entrypoint=/app/bin/goose
 Exec=-dir /app/memory-rush/migrations up
 Environment=GOOSE_DRIVER=postgres
 Secret=__PROJECT___database_url,type=env,target=GOOSE_DBSTRING
+# 只接受 SCRAM 驗證：資料庫的名稱被別人冒用時，對方要求明文或 MD5 密碼、或不驗證直接放行，遷移都在送出密碼與 SQL 之前中止。
+# goose 用 pgx，連線字串沒寫 require_auth 時讀這個環境變數（docs/references.md「pgx v5.13.0 限制資料庫驗證方式」）；check.sh 擋沒設或放寬的
+Environment=PGREQUIREAUTH=scram-sha-256
 ReadOnly=true
 NoNewPrivileges=true
 DropCapability=ALL

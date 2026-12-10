@@ -271,6 +271,9 @@ cases=(
   "管理埠綁到容器外|sed -i.bak 's/^Environment=MR_ADMIN_ADDR=.*/Environment=MR_ADMIN_ADDR=0.0.0.0:9090/' quadlet/$project-memory-rush@.container|MR_ADMIN_ADDR"
   "停止等待不比關機總期限長|sed -i.bak 's/^StopTimeout=.*/StopTimeout=60/' quadlet/$project-memory-rush@.container|StopTimeout"
   "systemd 的停止期限比容器的短|sed -i.bak 's/^TimeoutStopSec=.*/TimeoutStopSec=100/' quadlet/$project-memory-rush@.container|TimeoutStopSec"
+  # 拿資料庫連線字串的容器只接受 SCRAM 驗證（#114 P-26）：伺服器另外寫死在程式裡，遷移工具只靠這個環境變數
+  "遷移容器沒限制資料庫的驗證方式|sed -i.bak '/^Environment=PGREQUIREAUTH=/d' quadlet/$project-migrate.container|PGREQUIREAUTH"
+  "伺服器的資料庫驗證方式放寬到明文密碼|sed -i.bak 's/^Environment=PGREQUIREAUTH=.*/Environment=PGREQUIREAUTH=password,scram-sha-256/' quadlet/$project-memory-rush@.container|PGREQUIREAUTH"
   "資料庫掛上對外網路|printf '[Container]\nNetwork=edge.network\n' >>quadlet/$project-db.container|edge.network"
   "信任的代理寫成名稱|sed -i.bak 's/^Environment=MR_TRUSTED_PROXIES=.*/Environment=MR_TRUSTED_PROXIES=edge-caddy/' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"
   "沒設信任的代理|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"

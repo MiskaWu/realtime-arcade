@@ -51,6 +51,7 @@ check "lefthook |" 1 "lefthook" "$(gomod tools/go.mod github.com/evilmartians/le
 check "buf CLI |" 1 "buf" "$(gomod tools/go.mod github.com/bufbuild/buf)"
 check "github.com/coder/websocket |" 1 "coder/websocket" "$(gomod go.mod github.com/coder/websocket)"
 check "github.com/jackc/pgx/v5 |" 1 "pgx" "$(gomod go.mod github.com/jackc/pgx/v5)"
+check "github.com/jackc/pgx/v5 |" 1 "tools/go.mod 的 pgx（遷移工具 goose 的驅動）" "$(gomod tools/go.mod github.com/jackc/pgx/v5)"
 check "github.com/prometheus/client_golang |" 1 "client_golang" "$(gomod go.mod github.com/prometheus/client_golang)"
 check "go.yaml.in/yaml/v3 |" 1 "yaml（老虎機的款式資料）" "$(gomod go.mod go.yaml.in/yaml/v3)"
 check "google.golang.org/protobuf |" 1 "Go protobuf 執行期" "$(gomod go.mod google.golang.org/protobuf)"
