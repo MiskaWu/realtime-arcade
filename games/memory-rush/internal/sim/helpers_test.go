@@ -4,8 +4,8 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // rng 是測試用的 splitmix64（sim 不得 import math/rand）。
@@ -19,11 +19,11 @@ func (r *rng) next() uint64 {
 	return z ^ (z >> 31)
 }
 
-func (r *rng) n(k uint64) uint64 { return prf.Uniform(r.next(), k) }
+func (r *rng) n(k uint64) uint64 { return fairness.Uniform(r.next(), k) }
 
 // seedFor 由編號產生固定種子。
-func seedFor(i uint64) prf.Seed {
-	var s prf.Seed
+func seedFor(i uint64) fairness.Seed {
+	var s fairness.Seed
 	r := rng(i * 0x51ed27)
 	for j := range 4 {
 		binary.LittleEndian.PutUint64(s[j*8:], r.next())
@@ -85,7 +85,7 @@ func (g *inputGen) gen(buf []FireInput) []FireInput {
 }
 
 // newPlaying 建立一局並進入 PLAYING。
-func newPlaying(tb testing.TB, seed prf.Seed) *State {
+func newPlaying(tb testing.TB, seed fairness.Seed) *State {
 	tb.Helper()
 	s := New(seed, [rules.Seats]bool{false, true, false, true})
 	if _, err := s.Begin(); err != nil {
@@ -95,7 +95,7 @@ func newPlaying(tb testing.TB, seed prf.Seed) *State {
 }
 
 // runGame 跑完整局，每 tick 後呼叫 onTick；回傳最終狀態。
-func runGame(tb testing.TB, seed prf.Seed, g *inputGen, onTick func(s *State, res StepResult)) *State {
+func runGame(tb testing.TB, seed fairness.Seed, g *inputGen, onTick func(s *State, res StepResult)) *State {
 	tb.Helper()
 	s := newPlaying(tb, seed)
 	buf := make([]FireInput, 0, 16)
