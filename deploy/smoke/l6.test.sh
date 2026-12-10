@@ -20,13 +20,16 @@ done
 
 # curl：記下打了哪個網址；/healthz、/readyz 回 200，其餘 404；FAKE_CODES 可覆寫（「網址=碼」以空白分隔）。
 # 打 FAKE_LOBBY_URL 時把 FAKE_LOBBY_HTML 這個檔寫到 -o 指定的檔（大廳頁），碼照上面的規則。
+# 有 -D <檔> 時把回應標頭寫進去：FAKE_HDR（printf %b 展開），沒設就是一個合格、只回報的內容安全政策；設成空字串就是沒有。
 cat >"$work/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 url=${!#}
 echo "$url" >>"$FAKE_DIR/curl.log"
-prev='' to=''
-for a in "$@"; do [[ "$prev" == -o ]] && to=$a; prev=$a; done
+prev='' to='' hdr=''
+for a in "$@"; do [[ "$prev" == -o ]] && to=$a; [[ "$prev" == -D ]] && hdr=$a; prev=$a; done
 if [[ -n "${FAKE_LOBBY_URL:-}" && "$url" == "$FAKE_LOBBY_URL" && -n "$to" && "$to" != /dev/null ]]; then cp "$FAKE_LOBBY_HTML" "$to"; fi
+good="content-security-policy-report-only: default-src 'self'; img-src 'self' data:; connect-src 'self' wss://a.test; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n"
+[[ -z "$hdr" ]] || { echo "headers $url" >>"$FAKE_DIR/curl.log"; printf "HTTP/1.1 200 OK\r\n%b\r\n" "${FAKE_HDR-$good}" >"$hdr"; }
 for kv in ${FAKE_CODES:-}; do [[ "${kv%=*}" == "$url" ]] && { printf '%s' "${kv##*=}"; exit 0; }; done
 case "$url" in */healthz | */readyz) printf 200 ;; *) printf 404 ;; esac
 EOF
@@ -51,13 +54,15 @@ cat >"$work/bin/make" <<'EOF'
 [[ -z "${FAKE_MAKE_FAIL:-}" ]] || { echo "make 替身：失敗" >&2; exit 2; }
 echo "${FAKE_SERVER_GAMES-memory-rush}"
 EOF
-# pnpm -C <目錄> exec node <腳本> <網址> <產物目錄>：FAKE_PW 決定結果（ok、fail、hook）
+# pnpm -C <目錄> exec node <腳本> <網址> <產物目錄>：FAKE_PW 決定結果（ok、fail、hook；csp 是有一則違規、nocsp 是沒印違規統計）
 cat >"$work/bin/pnpm" <<'EOF'
 #!/usr/bin/env bash
 echo "playwright url=$6" >>"$FAKE_DIR/pw.log"
 case "${FAKE_PW:-ok}" in
-  ok) echo 'testhook absent'; [[ "${L6_NOTICE_PENDING:-0}" == 1 ]] || echo 'notice ok'; exit 0 ;;
-  hook) echo 'testhook present'; echo 'notice ok'; exit 0 ;;
+  ok) echo 'testhook absent'; [[ "${L6_NOTICE_PENDING:-0}" == 1 ]] || echo 'notice ok'; echo 'csp violations 0'; exit 0 ;;
+  hook) echo 'testhook present'; echo 'notice ok'; echo 'csp violations 0'; exit 0 ;;
+  csp) echo 'testhook absent'; echo 'notice ok'; echo 'csp violation report script-src eval http://a.test/assets/pixi.js:36'; echo 'csp violations 1'; exit 0 ;;
+  nocsp) echo 'testhook absent'; echo 'notice ok'; exit 0 ;;
   *) echo '[L6] 失敗：替身'; exit 1 ;;
 esac
 EOF
@@ -200,6 +205,35 @@ L6_LOBBY="https://a.test/?x=1" run "大廳網址不合法：未通過" 1 -- memo
 expect=("memory-rush：GET /healthz | 通過")
 run "沒給 L6_LOBBY 就不查大廳" 0 -- memory-rush=http://a.test
 if grep -q '大廳' "$work/case$n/out/l6-report.md"; then echo "FAIL 沒給 L6_LOBBY 卻查了大廳"; fail=1; else echo "ok   沒給 L6_LOBBY 時報告裡沒有大廳"; fi
+if grep -q '內容安全政策' "$work/case$n/out/l6-report.md"; then
+  echo "FAIL 沒給 L6_LOBBY（本機一款一個埠、沒有 edge）卻查了內容安全政策"; fail=1
+else
+  echo "ok   沒給 L6_LOBBY 時不查內容安全政策（政策由 edge 加，本機直連伺服器沒有）"
+fi
+
+# 內容安全政策（#114 P-06）：走 edge（給了 L6_LOBBY）時，每款的頁面恰好帶一個、要有的指令都在、沒放行 unsafe-；
+# Playwright 那局收到的違規（強制與只回報兩種都算）是 0 則。
+mr=(memory-rush=https://a.test/memory-rush/)
+mr_codes="https://a.test/=200 https://a.test/memory-rush/=200"
+lobby_page memory-rush=/memory-rush/
+strict="default-src 'self'; img-src 'self' data:; connect-src 'self' wss://a.test; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+expect=("memory-rush：內容安全政策 | 通過 | 只回報" "memory-rush：內容安全政策的違規 | 通過 | Playwright 那局沒有違規")
+FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：頁面帶只回報的內容安全政策、沒有違規" 0 -- "${mr[@]}"
+if grep -qx 'headers https://a.test/memory-rush/' "$work/case$n/curl.log"; then echo "ok   內容安全政策看的是遊戲頁（補上結尾斜線的網址）"; else echo "FAIL 沒有打遊戲頁拿標頭"; fail=1; fi
+expect=("memory-rush：內容安全政策 | 通過 | 強制")
+FAKE_HDR="Content-Security-Policy: $strict\r\n" FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：強制的內容安全政策" 0 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策 | 未通過 | 頁面沒有內容安全政策標頭")
+FAKE_HDR="" FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：頁面沒有內容安全政策：未通過" 1 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策 | 未通過 | 少了 object-src 'none'")
+FAKE_HDR="content-security-policy: default-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n" FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：政策少了 object-src：未通過" 1 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策 | 未通過 | 放行了 'unsafe-")
+FAKE_HDR="content-security-policy: $strict; script-src 'self' 'unsafe-eval'\r\n" FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：政策放行 unsafe-eval：未通過" 1 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策 | 未通過 | 有 2 個")
+FAKE_HDR="content-security-policy: $strict\r\ncontent-security-policy-report-only: $strict\r\n" FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：兩個內容安全政策標頭：未通過" 1 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策的違規 | 未通過 | 1 則" "memory-rush：Playwright 手機一局 | 通過")
+FAKE_PW=csp FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：Playwright 那局有違規：未通過" 1 -- "${mr[@]}"
+expect=("memory-rush：內容安全政策的違規 | 未通過 | 沒有拿到")
+FAKE_PW=nocsp FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：沒拿到違規統計：未通過" 1 -- "${mr[@]}"
 unset FAKE_LOBBY_HTML FAKE_LOBBY_URL
 
 printf 'memory-rush\tpoints-only-notice\t待補\n' >>"$tree/scripts/conformance-pending.tsv"
@@ -210,4 +244,4 @@ if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 4 項額外檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 6 項額外檢查）"

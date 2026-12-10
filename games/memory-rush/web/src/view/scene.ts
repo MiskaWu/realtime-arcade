@@ -12,6 +12,9 @@ import {
   Texture,
 } from 'pixi.js';
 import type { FederatedPointerEvent } from 'pixi.js';
+// 內容安全政策不放行 eval（deploy/bundle/game/site.caddy）：PixiJS 預設用 new Function 產生著色器的同步程式，
+// 沒有 unsafe-eval 時啟動就丟錯。官方的做法是載入這個模組，改用不需要 eval 的實作（畫面相同）。
+import 'pixi.js/unsafe-eval';
 import { formatInt, formatPrice } from '../shared/format';
 import {
   ANGLE_UNITS,

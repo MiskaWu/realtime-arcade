@@ -8,6 +8,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { watchCsp } from '../csp.mjs';
 
 const require = createRequire(join(process.cwd(), 'package.json'));
 const { chromium, devices } = require('@playwright/test');
@@ -31,6 +32,7 @@ const context = await browser.newContext({
   recordVideo: { dir: outDir, size: phone.viewport },
 });
 const page = await context.newPage();
+const reportCsp = await watchCsp(page); // 內容安全政策的違規（#114 P-06），一局結束後印給 l6.sh
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 
@@ -97,6 +99,7 @@ try {
   await page.screenshot({ path: join(outDir, 'failure.png') }).catch(() => {});
   console.error(`[L6 memory-rush] 失敗：${e instanceof Error ? e.message : String(e)}`);
 } finally {
+  await reportCsp();
   const video = page.video();
   await context.close();
   await browser.close();

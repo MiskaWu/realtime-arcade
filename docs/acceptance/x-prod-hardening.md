@@ -14,3 +14,12 @@ P-19 是 #41 已知限制與交接 `docs/handoff/02-aws-infra-pr-spec.md`「real
 | XS6 | 觸發與環境用 YAML 解析後的值判斷：字串、清單、字典（行內與區塊）、引號、跳脫字元、錨點都認得；有重複鍵、找不到觸發條件、解析不了都不放行 | 同上 |
 | XS7 | 審查 workflow 的 review-passed 用基準分支的這支腳本掃 PR 的 workflow，PR 改不掉這道檢查 | `scripts/check-review-check.sh` 呼叫它；`check-workflow-triggers.test.sh` 驗證 |
 | XS8 | `prod` 環境的保護規則由擁有者設定：必要審核者只有擁有者、管理員不能略過、只有 `main` 能部署 | 人工：共用筆記 `x-prod-env-protection.md` 的步驟；第一次上架照交接 02 驗收第 5 項對照 OIDC claim |
+
+P-06（內容安全政策，PR 二；#80 已知限制）：
+
+| # | 條件 | 檢查方式 |
+|---|---|---|
+| XS9 | 每款遊戲（以及同一個區塊範本的平台服務）在 `/<id>/` 底下的每個回應（頁面、前端檔、API、WebSocket）恰好帶一個內容安全政策：`default-src 'self'`、`connect-src` 放行 `'self'` 與自己網域的 `wss:`、`object-src`、`base-uri`、`frame-ancestors`、`form-action` 都是 `'none'`；大廳只帶自己的那一個 | `deploy/bundle/site.test.sh`「帶內容安全政策」「大廳只帶自己的內容安全政策」 |
+| XS10 | 政策只用例外表（`deploy/bundle/check.sh` 的 `csp_allow`，每列寫理由）列的指令與來源：不放行 eval、內嵌腳本與樣式、外部字型網站、任何其他網域；每個服務那段恰好一行、放在 `handle_path` 第一層、不用附加或延後的寫法、指令不重複、必要的指令都在；從只回報改成強制照樣通過 | `deploy/bundle/check.test.sh`「內容安全政策…」「WebSocket 放行別的網域」等 12 案與「改成強制照樣通過」 |
+| XS11 | 先只回報（`Content-Security-Policy-Report-Only`）：走 edge 的 L6（給了 `L6_LOBBY`）查每款頁面的標頭，並收 Playwright 那局的違規（強制與只回報都算），0 則才通過；本機一款一個埠的冒煙不查 | `deploy/smoke/l6.test.sh`「走 edge：…」8 案與「沒給 L6_LOBBY 時不查內容安全政策」 |
+| XS12 | 三款在強制的政策下照樣打完一局、沒有違規：本機用真的站台設定與三款伺服器實測；搶記憶體的 PixiJS 預設要 eval，改載入官方的 `pixi.js/unsafe-eval` | 本機實測（PR 說明附結果）；預備環境的 L6 一輪 0 則後，協調線決定改成強制 |

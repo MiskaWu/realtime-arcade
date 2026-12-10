@@ -104,6 +104,11 @@
 - @noble/hashes 2.4.0：同步 SHA-256 由 `@noble/hashes/sha2.js` 匯出 `sha256`（2.x 的子路徑要帶 `.js`）。
 - @bufbuild/protobuf 2.17.0：`toBinary` 回傳 `Uint8Array<ArrayBuffer>`；TypeScript 7 的 DOM lib 中 `WebSocket.send` 不接受 `Uint8Array<ArrayBufferLike>`，上行編碼函式因此宣告回傳 `Uint8Array<ArrayBuffer>`。
 - PixiJS 8.23.0：`Application.init({ resizeTo })` 接受 `HTMLElement`；`renderer.resolution` 有 setter（低階裝置降解析度）；`Ticker.minFPS` 可設。
+- PixiJS 8.23.0 與內容安全政策（2026-12-10 X 線，#114 P-06）：預設用 `Function(…)` 產生著色器與統一變數的同步程式，`AbstractRenderer._unsafeEvalCheck`、`UboSystem._systemCheck` 先試一次 eval；
+  政策不放行 eval 時啟動丟「Current environment does not allow unsafe-eval」（實跑：強制的 `default-src 'self'` 下搶記憶體顯示啟動失敗，瀏覽器回報 `script-src` 擋了 eval）。
+  載入 `pixi.js/unsafe-eval`（套件 exports 的子路徑，`sideEffects` 有列 `./lib/unsafe-eval/init.*`，不會被打包丟掉）把這兩個檢查換成空的、同步程式換成不用 eval 的實作；
+  打包後的檔案看得到 `_unsafeEvalCheck(){}`、`_systemCheck(){}`（改之前沒有）。
+- 內容安全政策的 `'self'` 與 WebSocket：CSP Level 3 規定 `'self'` 也涵蓋同主機的 `ws:`／`wss:`；較舊的瀏覽器不認，所以遊戲的 `connect-src` 另外明寫 `wss://<網域>`（推論，依規格的「`'self'` 比對」一節；沒逐一實測舊瀏覽器）。
 - @playwright/test 1.65.2：裝置描述檔有 `iPhone 15 landscape`、`Pixel 7 landscape`（iPhone 預設 WebKit，本專案以 `browserName: 'chromium'` 覆寫）；`playwright install chromium` 下載 `chromium_headless_shell-1255`（Chrome Headless Shell 159.0.8154.6）到 `~/.cache/ms-playwright`。
 - @playwright/test 1.65.2 + Chromium：`context.setOffline(true)` 會中斷既有 WebSocket 的收送（實跑：3 秒內 tick 停住、看門狗觸發重連，恢復後重連成功）。
 - @playwright/test 1.65.2：`--update-snapshots` 不帶值時只重寫差異超過門檻的基準圖；改動小於 `maxDiffPixelRatio` 時要用 `--update-snapshots=all`（實跑觀察）。

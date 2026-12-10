@@ -259,6 +259,18 @@ multi_cases=(
   "大廳少列一款|sed -i.bak '/lobby-start-slots/d' site.caddy|沒有連到 /slots/"
   "站台轉到沒有單元的遊戲|rm quadlet/$project-x-slots@.container|上游"
   "兩款的位子用同一個 cookie|sed -i.bak 's#cookie slots_slot#cookie memory_rush_slot#' site.caddy|slots_slot"
+  # 內容安全政策（#114 P-06）：每個 /<服務>/ 底下恰好一行、直接放在 handle_path 裡；指令與來源只收 check.sh 例外表列了的
+  "別款的路由沒有內容安全政策|awk '/handle_path \/slots\// { s = 1 } s && /Content-Security-Policy/ { s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/slots/ 底下要帶內容安全政策"
+  "內容安全政策只放在裡面的 handle|awk '/handle_path \/slots\// { s = 1 } s && /Content-Security-Policy/ { c = \$0; next } s && /^\t\thandle \{/ { print; print \"\t\" c; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|要直接放在 handle_path /slots/"
+  "內容安全政策寫了兩行|awk '/handle_path \/memory-rush\// { s = 1 } s && /Content-Security-Policy/ { print; s = 0 } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/memory-rush/ 底下的內容安全政策要恰好一行"
+  "內容安全政策用延後或刪除的寫法|sed -i.bak -E 's#header (Content-Security-Policy(-Report-Only)?) (.default-src .self.)#header >\1 \3#' site.caddy|要寫成 header Content-Security-Policy"
+  "內容安全政策放行 eval|sed -i.bak \"s#default-src 'self';#default-src 'self'; script-src 'self' 'unsafe-eval';#\" site.caddy|例外表沒有的指令 script-src"
+  "內容安全政策放行外部字型網站|sed -i.bak \"s#img-src 'self' data:;#img-src 'self' data:; font-src https://fonts.gstatic.com;#\" site.caddy|例外表沒有的指令 font-src"
+  "圖片放行任何 https 網站|sed -i.bak \"s#img-src 'self' data:;#img-src 'self' data: https:;#\" site.caddy|img-src 不能放行 https:"
+  "default-src 放寬成任何來源|sed -i.bak \"s#default-src 'self';#default-src *;#\" site.caddy|default-src 不能放行 *"
+  "內容安全政策少了 frame-ancestors|sed -i.bak \"s#; frame-ancestors 'none'##\" site.caddy|少了 frame-ancestors"
+  "WebSocket 放行別的網域|sed -i.bak \"s#wss://$domain#wss://evil.example.com#\" site.caddy|connect-src 不能放行 wss://evil.example.com"
+  "內容安全政策的指令重複|sed -i.bak \"s#object-src 'none';#object-src 'none'; object-src 'self';#\" site.caddy|object-src 重複"
 )
 
 # 放了 GM 後台的部署包才看得出來的案例：平台服務不呼叫遊戲（D-2026-12-10-B-01 丙），沒有權杖、網址、網段、內部端點與 drop-in；
@@ -366,6 +378,7 @@ gm_cases=(
   "GM 拿了資料庫的主機名|add_to Container $u_gm 'Environment=MR_DB_HOST=$project-db'|只收範本的環境變數"
   "GM 換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' $u_gm|Image=registry.example.com/other:1"
   "GM 加了 Exec|add_to Container $u_gm 'Exec=--flag'|平台服務的單元不收 Exec="
+  "GM 後台的路由沒有內容安全政策|awk '/handle_path \/gm\// { s = 1 } s && /Content-Security-Policy/ { s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/gm/ 底下要帶內容安全政策"
 )
 
 # 正式環境（專案 arcade）的部署包才看得出來的案例：預備環境的名稱（arcade-next-…）也以 arcade- 開頭
@@ -391,6 +404,20 @@ for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|
     echo "通過：擋下「$name」"
   fi
 done
+
+# 內容安全政策從只回報改成強制（預備環境跑過一輪、確認沒有違規之後的下一步，#114 P-06），照樣通過；
+# 每個服務那段都要真的換到（大廳那行本來就是強制，不算）
+dir="$tmp/case"
+rm -rf "$dir"; cp -R "$tmp/gm/$project" "$dir"
+sed -i.bak 's/header Content-Security-Policy-Report-Only /header Content-Security-Policy /' "$dir/site.caddy" && rm -f "$dir/site.caddy.bak"
+enforced=$(grep -cF "header Content-Security-Policy \"default-src 'self';" "$dir/site.caddy")
+if [[ "$enforced" != 4 ]]; then
+  echo "失敗：改成強制後，四個服務（三款與 GM 後台）那段應該各有一行強制的內容安全政策，現在 $enforced 行"; fail=1
+elif "$here/check.sh" "$dir" "$project" >"$tmp/case.log" 2>&1; then
+  echo "通過：內容安全政策改成強制照樣通過"
+else
+  echo "失敗：內容安全政策改成強制被擋下："; sed 's/^/  /' "$tmp/case.log"; fail=1
+fi
 
 ((fail)) && { echo "check.test.sh：有失敗"; exit 1; }
 echo "check.test.sh：全部通過"
