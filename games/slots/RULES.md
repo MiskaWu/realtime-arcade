@@ -3,7 +3,7 @@
 位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊，不能放寬。每一條都要指向存在的測試或腳本，由 `scripts/check-game-conformance.sh` 檢查（CI `l0-static`）。
 數值的唯一來源是規格與款式資料；本檔只摘要並指向章節，兩者不一致時以規格為準，並修正本檔。
 
-**目前階段：開發中**（裁決 [D-2026-12-09-C-01](../../docs/decisions/2026-12-09-C-01.md)）。引擎與第一款資料已有程式；還沒做好的項目列在 `scripts/conformance-pending.tsv`，清單上還有老虎機就不得上架。§2 第一版不做的列見 [game-rules §2.4](docs/spec/game-rules.md#24-第一版的範圍)（[D-2026-12-09-C-03](../../docs/decisions/2026-12-09-C-03.md)）。
+**目前階段：開發中**（裁決 [D-2026-12-09-C-01](../../docs/decisions/2026-12-09-C-01.md)）。引擎與第一款資料已有程式；還沒做好的項目列在 `scripts/conformance-pending.tsv`，清單上還有老虎機就只能以試營運上架（憲法第 14 條）。§2 第一版不做的列見 [game-rules §2.4](docs/spec/game-rules.md#24-第一版的範圍)（[D-2026-12-09-C-03](../../docs/decisions/2026-12-09-C-03.md)）。
 
 各表「測試或腳本」欄的反引號一律是參照，由 conformance 查存在。測試還不存在的格子寫佔位 `待建`（[D-2026-12-08-F0-01](../../docs/decisions/2026-12-08-F0-01.md)），後面用一般文字寫預定的測試名與要斷言什麼，不加反引號；「第 N 項」是[路線圖](docs/roadmap.md)的項次。
 
@@ -41,7 +41,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 第 5 條 | 規格先於實作、數值只有一個來源。改行為先改規格與本規章；規則數值只在款式資料，載入時由機制算出的理論 RTP 必須與宣告值精確相等，否則拒絕啟動（[engine §4 的 V12、§8](docs/spec/engine.md)）。本遊戲沒有黃金重播，改由 [neon-orchard §11](docs/spec/titles/neon-orchard.md) 的測試向量與數學報告守住數值。動到 sim 要同時動到測試，由共用腳本檢查 | `TestDeclaredRTPMatchesAnalytic`、`TestNeonOrchardVectors`：TestDeclaredRTPMatchesAnalytic（第 2 項）、TestNeonOrchardVectors（第 2 項，§11 的三個承諾與八組測試向量）、games/slots/titles/neon-orchard/math-report.md（第 3 項） |
 | 第 12 條 | 只有遊戲內積分。沒有儲值、購買、兌換、提領、轉讓；每個畫面有「純積分遊戲：無儲值、無兌換」聲明（[game-rules §12.3、§14](docs/spec/game-rules.md)） | `scripts/check-no-cashout.sh`；`待建`（第 7 項）：games/slots/web/e2e/notice.spec.ts（L4：每個畫面都有聲明） |
 | 第 13 條 | 遊戲之間互不依賴。只 import `platform/` 與自己的套件；`games/slots/internal` 靠 Go 的 internal 規則，協定產生碼 `gen/go/slots` 靠 depguard | `.golangci.yml`（games-isolation-slots） |
-| 第 14 條 | 每款必備的門檻：本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面。還缺的項目登記在待補清單（裁決 D-2026-12-09-C-01），清單上還有老虎機就不得上架 | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
+| 第 14 條 | 每款必備的門檻：本規章、[企劃書](docs/design-brief.md)、設計產物、第 1–3 條的測試、四種網路與斷線測試、UI 檢查、聲明、統計介面。還缺的項目登記在待補清單（裁決 D-2026-12-09-C-01），清單上還有老虎機就只能以試營運上架 | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
 
 ## 數值（唯一來源指向規格）
 

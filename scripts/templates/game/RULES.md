@@ -3,7 +3,7 @@
 位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊。每一條都要指向存在的測試或腳本，由 `scripts/check-game-conformance.sh` 檢查（CI `l0-static`）。
 類型：@KIND_ZH@。由 `make new-game ID=@ID@ KIND=@KIND@` 產生。
 
-**佔位**：下面表格的「測試」欄寫反引號的 `待建`，表示這一格還沒有測試。它不是參照：`scripts/check-game-conformance.sh` 不把它當成「已指向測試」，而且有佔位的遊戲一定要在 `scripts/conformance-pending.tsv` 有一列 `@ID@／placeholder`（`make new-game` 已寫入）；待補清單上有項目的遊戲不得上架。規格 PR 把每個 `…` 填完、把 `待建` 換成實際的測試名或腳本，最後刪掉那一列。列還在而佔位沒了、或佔位還在而列不見了，檢查都會失敗。
+**佔位**：下面表格的「測試」欄寫反引號的 `待建`，表示這一格還沒有測試。它不是參照：`scripts/check-game-conformance.sh` 不把它當成「已指向測試」，而且有佔位的遊戲一定要在 `scripts/conformance-pending.tsv` 有一列 `@ID@／placeholder`（`make new-game` 已寫入）；待補清單上有項目的遊戲只能以試營運上架（憲法第 14 條）。規格 PR 把每個 `…` 填完、把 `待建` 換成實際的測試名或腳本，最後刪掉那一列。列還在而佔位沒了、或佔位還在而列不見了，檢查都會失敗。
 
 ## 基本資料
 

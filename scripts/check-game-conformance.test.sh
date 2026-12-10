@@ -475,4 +475,30 @@ expect 0 "conformance：規格階段的遊戲標 trial 也不得上架" conf_err
 d=$(newrepo t7) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1; fable_queue "$d" demo
 expect 0 "conformance：試營運不放寬 Fable 降級複核" conf_err "$d" "降級複核待 Fable 補做"
 
+# 上架清單要嚴格解析：形狀不對就失敗，不能靜靜跳過。#150 審查：stage 是陣列或物件時 jq 的 @tsv 出錯、
+# 迴圈一圈不跑就以 0 結束，連 Fable 那關也略過，而部署端（deploy/ci/services.sh）只讀 id、照樣上架。
+d=$(newrepo t8) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":["trial"]}]}' 0
+expect 0 "conformance：stage 是陣列" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t9) || exit 1; trial_fixture "$d" '{"games":[{"id":"other","stage":{}},{"id":"demo"}]}' 1; fable_queue "$d" demo
+expect 0 "conformance：stage 是物件、排在待補遊戲前面" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t10) || exit 1; trial_fixture "$d" '{"games":[' 1
+expect 0 "conformance：上架清單不是合法 JSON" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t11) || exit 1; trial_fixture "$d" '{"games":"demo"}' 1
+expect 0 "conformance：games 不是陣列" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t12) || exit 1; trial_fixture "$d" '{"game":["demo"]}' 1
+expect 0 "conformance：games 拼錯" conf_err "$d" "release/manifest.json 的格式不對"
+d=$(newrepo t13) || exit 1; trial_fixture "$d" '{"games":[{"id":"Demo","stage":"trial"}]}' 1
+expect 0 "conformance：遊戲名稱有大寫" conf_err "$d" "遊戲名稱只能是小寫英數與連字號"
+d=$(newrepo t14) || exit 1; trial_fixture "$d" '{"games":[{"stage":"trial"}]}' 1
+expect 0 "conformance：物件缺 id" conf_err "$d" "release/manifest.json 的格式不對"
+# 待補清單清空後還標 trial：通過，但要提醒拿掉 stage（憲法：清空後才拿掉）
+conf_warn() { # conf_warn <目錄> <訊息>：檢查要通過，而且印出這則提醒
+  local out
+  out=$(env CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) || return 1
+  grep -qF -- "$2" <<<"$out"
+}
+d=$(newrepo t15) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1
+printf 'game\titem\treason\tlane\tdue\tdecision\n' >"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：待補清單已清空卻還標 trial，提醒拿掉" conf_warn "$d" "標了試營運，但待補清單已經沒有它"
+
 finish check-game-conformance
