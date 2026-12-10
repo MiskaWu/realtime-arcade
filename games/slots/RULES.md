@@ -92,6 +92,23 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 第一款每輪相鄰兩格（含頭尾）符號不同 | 同一輪的視窗裡同一符號最多兩次、Wild 最多一個 | `待建`（第 4 項）：第一款資料的測試 |
 | 惡意與格式錯誤的請求全數被拒，積分不變，其他玩家不受影響 | 憲法第 1 條、驗收條件 B7 | `TestMaliciousRequestsAreRejectedWithoutSideEffects`：L3 惡意用戶端 |
 
+## 營運統計
+
+介面以 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) 為準；老虎機的對應與待遷移項目在 [game-rules §17](docs/spec/game-rules.md)，限制值在 §16。
+
+| 規則 | 為什麼 | 測試或腳本 |
+|---|---|---|
+| 統計端點只在統計監聽埠，要營運金鑰（目前與上一把）；沒有金鑰與金鑰錯的回應相同；公開埠上 `/arcadeops` 底下一律 404 | SPEC §2；後台以外的人連端點在不在都看不出來 | `TestStatsEndpointNeedsTheOpsKey`、`TestArcadeopsPathsAreNotOnThePublicPort`、`TestStatsEndpointsAreNotOnThePublicPort`、`TestStatsPortNeedsTheOpsKey`：opsstats 單元測試；L3 經真實的兩個監聽埠 |
+| 統計監聽埠只綁本機或私有網段、不與公開埠共用，一定要配營運金鑰；主機只收 IP 字面值或 localhost，開埠後再驗實際綁到的位址 | 設錯時寧可不啟動，不讓統計埠對外；名稱與縮寫綁到哪裡由作業系統決定，只驗設定字串擋不住 | `TestLoadStatsAndDrill`、`TestServeRunsTheStatsListener`：設定的表格測試（含名稱、縮寫、IPv6 的寫法）；L3：有金鑰卻沒給統計監聽埠、或實際綁在所有介面與公網位址，都拒絕啟動 |
+| 本文、並行、範圍與列數的上限照 SPEC §2、§3；範圍兩端限在 0 到 2^53 毫秒，先限住再相減 | 後台查詢不拖垮遊戲；不受信任的整數先運算再比較，溢位就繞過上限 | `TestStatsEndpointTransport`、`TestStatsEndpointLimitsConcurrentQueries`、`TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
+| bot 自己記的押注與派彩，等於依（bot、演練、族群）查到的統計，逐位相等 | 驗收 07 F2：統計要能和 bot 總帳逐筆對得上 | `TestBotTotalsMatchTheStats`：L3：多個演練、族群與真人同時玩，每種過濾都比對；帳本那一側也相等、沒有重複結算 |
+| 統計紀錄不跟著儲存修剪舊局、移除玩家 | 記憶體儲存會修剪，統計不能因此少算 | `TestStatsSurviveTrimAndEviction`、`TestMemoryHandsEveryWriteToTheJournal`、`TestMemoryHandsNothingWhenTheWriteFails` |
+| 重複結算與帳本對帳照 SPEC §6.2、§6.3 計算 | 後台靠這兩組數字發現重複派彩與漏寫分錄 | `TestDuplicateSettlements`、`TestLedgerReconciliation` |
+| 回應不帶玩家編號、局號或任何可回推玩家的資料；統計紀錄只存玩家編號的雜湊 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesCarryNoPlayerOrRoundIDs` |
+| 演練身分只由伺服器簽發：演練登入要演練憑證，失敗不分原因一律 404 並計入上限，到了上限也是 404；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | 真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestPlayWithDrillLogin`、`TestGuestsAreHuman`、`TestRingAcceptsCurrentAndPrevious` |
+| 理論 RTP 取款式資料，σ² 取已提交的數學報告，以版本雜湊對到版本 | 數值只有一個來源（憲法第 5 條） | `TestVariancesComeFromTheMathReport`、`TestStatsPortNeedsTheOpsKey` |
+| 統計紀錄在上限內，到了整塊丟掉最舊的，並在來源說明寫明；一次寫入（一局與它的分錄）一定在同一塊 | 記憶體預算（容器 GOMEMLIMIT 96 MiB，紀錄占 13 MiB 以內）；丟塊拆開一局會讓對帳出現假差額 | `TestJournalFitsItsBudget`、`TestJournalDropsTheOldestChunk` |
+
 ## 弱網路門檻
 
 四種網路條件照驗收條件：基準；輕度（80 ms、0.5% 掉包）；中等（150 ms、抖動 30 ms、2%）；惡劣（300 ms、抖動 80 ms、3%）。用 `tools/netsim` 的共用套件。

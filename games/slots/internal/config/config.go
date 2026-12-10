@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,10 @@ type Config struct {
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	Version         string       // 生效中的 RTP 版本 id；空 = 款式的預設版本
+	Build           string       // 部署版本（統計的 build_version）；沒給是 dev
+	StatsAddr       string       // 統計監聽埠；空 = 不開
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
+	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
 }
 
 // 讀設定時的錯誤。
@@ -70,7 +75,87 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
+	if err := c.loadOps(get); err != nil {
+		return c, err
+	}
 	return c, nil
+}
+
+// buildPattern 是統計維度字串的格式（platform/opsmetrics/SPEC.md §3）。
+var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// minKeyBytes 是營運金鑰與演練憑證的最短長度（SPEC §2、§3）。
+const minKeyBytes = 32
+
+// loadOps 讀統計與演練的設定。統計監聽埠只綁本機或私有網段（網路層的隔離不由本專案單獨掌控，所以金鑰一定要有），
+// 不與公開埠共用；營運金鑰與演練憑證各收目前與上一把（輪替）。
+func (c *Config) loadOps(get func(k, def string) string) error {
+	c.Build = get("MR_BUILD_VERSION", "dev")
+	if !buildPattern.MatchString(c.Build) {
+		return fmt.Errorf("MR_BUILD_VERSION 只收英數與 ._-，最多 64 字: %w", ErrInvalid)
+	}
+	var err error
+	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
+		return err
+	}
+	if c.DrillKeys, err = keyPair(get, "MR_DRILL_KEY"); err != nil {
+		return err
+	}
+	c.StatsAddr = get("MR_STATS_ADDR", "")
+	switch {
+	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
+		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
+	case c.StatsAddr == "":
+		return nil
+	case len(c.OpsKeys) == 0:
+		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
+	case c.StatsAddr == c.Addr:
+		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR 相同: %w", ErrInvalid)
+	}
+	h, _, err := net.SplitHostPort(c.StatsAddr)
+	if err != nil || h == "" {
+		return fmt.Errorf("MR_STATS_ADDR %q 要寫明主機: %w", c.StatsAddr, ErrInvalid)
+	}
+	if h == "localhost" {
+		return nil // 實際綁到的位址由 app.Serve 再驗一次
+	}
+	// 只收 IP 字面值：名稱與「0」這類縮寫綁到哪裡由解析與作業系統決定，這裡驗不到。
+	ip, err := netip.ParseAddr(h)
+	if err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收 IP 字面值或 localhost: %w", c.StatsAddr, ErrInvalid)
+	}
+	if !StatsHostAllowed(ip) {
+		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, ErrInvalid)
+	}
+	return nil
+}
+
+// StatsHostAllowed 是統計監聽埠可以綁的位址：本機或私有網段（IPv4 對映的位址先還原）。
+// 設定檢查與啟動後對實際位址的檢查（app.Serve）共用這一個判斷（game-rules §17）。
+func StatsHostAllowed(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+// keyPair 讀「目前」與「上一把」兩個秘密；上一把不能單獨給，兩把都至少 32 位元組。
+func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
+	cur, prev := get(name, ""), get(name+"_PREVIOUS", "")
+	if cur == "" {
+		if prev != "" {
+			return nil, fmt.Errorf("給了 %s_PREVIOUS 卻沒有 %s: %w", name, name, ErrMissing)
+		}
+		return nil, nil
+	}
+	out := [][]byte{[]byte(cur)}
+	if prev != "" {
+		out = append(out, []byte(prev))
+	}
+	for _, k := range out {
+		if len(k) < minKeyBytes {
+			return nil, fmt.Errorf("%s 至少 %d 位元組: %w", name, minKeyBytes, ErrInvalid)
+		}
+	}
+	return out, nil
 }
 
 func loopback(addr string) bool {
@@ -111,5 +196,8 @@ func list(s string) []string {
 
 // Masked 回傳可以印進日誌的設定（祕密遮罩）。
 func (c Config) Masked() []any {
-	return []any{"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies)}
+	return []any{
+		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"build", c.Build, "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
+	}
 }

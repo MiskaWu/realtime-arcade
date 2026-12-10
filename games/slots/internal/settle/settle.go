@@ -101,7 +101,7 @@ func (s *Service) Open(ctx context.Context, player string) (State, error) {
 		if snap.Account == nil {
 			acc := Account{Balance: OpeningGrant, Pending: s.newPending()}
 			out = State{Account: acc}
-			return Change{Account: &acc, Entries: []Entry{{From: platformAccount, To: playerAccount(player), Amount: OpeningGrant}}}, nil
+			return Change{Account: &acc, Entries: []Entry{{From: platformAccount, To: playerAccount(player), Amount: OpeningGrant, At: s.cfg.Now()}}}, nil
 		}
 		acc, changed := s.refresh(*snap.Account)
 		out = State{Account: acc, Unacked: snap.Unacked}
@@ -235,9 +235,9 @@ func wins(syms []sim.SymbolDef, ws []sim.Win) []Win {
 }
 
 func entries(player string, r Round) []Entry {
-	out := []Entry{{From: playerAccount(player), To: houseAccount(r.Title), Amount: r.TotalBet, Round: r.ID}}
+	out := []Entry{{From: playerAccount(player), To: houseAccount(r.Title), Amount: r.TotalBet, Round: r.ID, At: r.At}}
 	if r.TotalWin > 0 {
-		out = append(out, Entry{From: houseAccount(r.Title), To: playerAccount(player), Amount: r.TotalWin, Round: r.ID})
+		out = append(out, Entry{From: houseAccount(r.Title), To: playerAccount(player), Amount: r.TotalWin, Round: r.ID, At: r.At})
 	}
 	return out
 }

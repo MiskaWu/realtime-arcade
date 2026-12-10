@@ -1,0 +1,195 @@
+package opsstats
+
+import (
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+)
+
+var taipei = time.FixedZone("Asia/Taipei", 8*3600)
+
+// noon 是台北 2026-12-09 12:00；測試的時刻都寫成「12:mm:ss」相對它。
+var noon = time.Date(2026, 12, 9, 12, 0, 0, 0, taipei)
+
+// hms 是台北 12:mm:ss。
+func hms(minute, second int) time.Time {
+	return noon.Add(time.Duration(minute)*time.Minute + time.Duration(second)*time.Second)
+}
+
+func ms(t time.Time) int64 { return t.UnixMilli() }
+
+// rid 是第 n 個局號（小寫 UUID）。
+func rid(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+// 玩家：訪客是 UUID（真人），演練 bot 是「bot.<演練>.<族群>.<UUID>」（drill.NewPlayer）。
+const (
+	human1 = "6f1c2a3b-0000-4000-8000-000000000001"
+	human2 = "6f1c2a3b-0000-4000-8000-000000000002"
+	botD1A = "bot.d1.a.6f1c2a3b-0000-4000-8000-000000000003"
+	botD1B = "bot.d1.b.6f1c2a3b-0000-4000-8000-000000000004"
+	botD2A = "bot.d2.a.6f1c2a3b-0000-4000-8000-000000000005"
+	botD2X = "bot.d2.a.6f1c2a3b-0000-4000-8000-000000000006"
+)
+
+// spin 是一局：局紀錄加上結算寫下的分錄。
+type spin struct {
+	player, title, version string
+	id                     string
+	at                     time.Time
+	bet, win               int64
+}
+
+func (s spin) round() *settle.Round {
+	return &settle.Round{ID: s.id, Title: s.title, Version: settle.Version{ID: s.version}, TotalBet: s.bet, TotalWin: s.win, At: s.at}
+}
+
+// wager、payout 是結算寫下的兩種分錄（settle 的 entries：押注一筆，有贏分再一筆派彩，帳戶名稱照 playerAccount、houseAccount）。
+func (s spin) wager() settle.Entry {
+	return settle.Entry{From: "player/" + s.player, To: "house/" + s.title, Amount: s.bet, Round: s.id, At: s.at}
+}
+
+func (s spin) payout() settle.Entry {
+	return settle.Entry{From: "house/" + s.title, To: "player/" + s.player, Amount: s.win, Round: s.id, At: s.at}
+}
+
+func (s spin) entries() []settle.Entry {
+	out := []settle.Entry{s.wager()}
+	if s.win > 0 {
+		out = append(out, s.payout())
+	}
+	return out
+}
+
+func (s spin) record(j *Journal) { j.Record(s.player, s.round(), s.entries()) }
+
+// request 是預設的查詢：12:00 到 12:10、BUCKET_ALL、不分組；mod 改它。
+func request(mod func(*pb.QueryStatsRequest)) *pb.QueryStatsRequest {
+	r := &pb.QueryStatsRequest{InterfaceVersion: InterfaceVersion, FromUnixMs: ms(hms(0, 0)), ToUnixMs: ms(hms(10, 0)), Bucket: pb.Bucket_BUCKET_ALL}
+	if mod != nil {
+		mod(r)
+	}
+	return r
+}
+
+func query(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *pb.QueryStatsResponse {
+	t.Helper()
+	res, err := NewService(j, "b1", noon, nil).Query(request(mod))
+	if err != nil {
+		t.Fatalf("查詢被拒：%v", err)
+	}
+	return res
+}
+
+func queryErr(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *Error {
+	t.Helper()
+	res, err := NewService(j, "b1", noon, nil).Query(request(mod))
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatalf("應該被拒（*Error），得回應 %v、錯誤 %v", res, err)
+	}
+	if res != nil {
+		t.Fatalf("被拒時不得帶部分結果，得 %v", res)
+	}
+	return e
+}
+
+// top 是查詢範圍兩端的上限 2^53 毫秒（game-rules §17）。
+const top = int64(1) << 53
+
+// extremes 是兩端都對齊分鐘、差值超過 int64 的範圍（-9×10^18 到 9×10^18 毫秒）。
+func extremes(b pb.Bucket) func(*pb.QueryStatsRequest) {
+	return func(r *pb.QueryStatsRequest) { r.Bucket, r.FromUnixMs, r.ToUnixMs = b, -9e18, 9e18 }
+}
+
+func groupBy(d ...pb.Dimension) func(*pb.QueryStatsRequest) {
+	return func(r *pb.QueryStatsRequest) { r.GroupBy = d }
+}
+
+// minutes 改成分鐘桶。
+func minutes(r *pb.QueryStatsRequest) { r.Bucket = pb.Bucket_BUCKET_MINUTE }
+
+func both(fs ...func(*pb.QueryStatsRequest)) func(*pb.QueryStatsRequest) {
+	return func(r *pb.QueryStatsRequest) {
+		for _, f := range fs {
+			f(r)
+		}
+	}
+}
+
+// sum 是手算的一組局。
+type sum struct {
+	wager, payout int64
+	settlements   uint64
+	sq            int64
+	players       map[string]bool
+}
+
+func total(spins []spin, keep func(spin) bool) sum {
+	s := sum{players: map[string]bool{}}
+	for _, x := range spins {
+		if keep != nil && !keep(x) {
+			continue
+		}
+		s.wager += x.bet
+		s.payout += x.win
+		s.settlements++
+		s.sq += x.bet * x.bet
+		s.players[x.player] = true
+	}
+	return s
+}
+
+// econTotal 把經濟列逐列相加（不同玩家數不能相加，不在這裡）。
+func econTotal(rows []*pb.EconomyRow) sum {
+	var s sum
+	for _, r := range rows {
+		s.wager += r.GetValues().GetWagerTotal()
+		s.payout += r.GetValues().GetPayoutTotal()
+		s.settlements += r.GetValues().GetSettlements()
+		s.sq += int64(r.GetValues().GetEventWagerSqSum())
+	}
+	return s
+}
+
+// opsTotal 把營運列逐列相加：局數、重複結算、三個帳本值。
+type opsSum struct {
+	rounds, dups                  uint64
+	ledgerWager, ledgerPayout, rf int64
+}
+
+func opsTotal(rows []*pb.OperationsRow) opsSum {
+	var s opsSum
+	for _, r := range rows {
+		v := r.GetValues()
+		s.rounds += v.GetRounds()
+		s.dups += v.GetDuplicateSettlements()
+		s.ledgerWager += v.GetLedgerWagerTotal()
+		s.ledgerPayout += v.GetLedgerPayoutTotal()
+		s.rf += v.GetLedgerRefundTotal()
+	}
+	return s
+}
+
+// dupsByMinute 是每個分鐘桶（相對 12:00 的分鐘數）的重複結算次數。
+func dupsByMinute(res *pb.QueryStatsResponse) map[int]uint64 {
+	out := map[int]uint64{}
+	for _, r := range res.GetOperationsRows() {
+		if n := r.GetValues().GetDuplicateSettlements(); n > 0 {
+			out[int((r.GetBucketStartUnixMs()-ms(noon))/minuteMS)] += n
+		}
+	}
+	return out
+}
+
+// only 回傳唯一一列經濟列的值；不是剛好一列就失敗（不讓索引當掉整個測試行程）。
+func only(t *testing.T, res *pb.QueryStatsResponse) *pb.EconomyValues {
+	t.Helper()
+	if n := len(res.GetEconomyRows()); n != 1 {
+		t.Fatalf("應該剛好一列經濟列，得 %d 列", n)
+	}
+	return res.GetEconomyRows()[0].GetValues()
+}

@@ -39,7 +39,14 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	if err := a.Serve(ctx, ln); err != nil {
+	var stats net.Listener
+	if cfg.StatsAddr != "" {
+		if stats, err = lc.Listen(ctx, "tcp", cfg.StatsAddr); err != nil {
+			_ = ln.Close()
+			return fmt.Errorf("listen stats: %w", err)
+		}
+	}
+	if err := a.Serve(ctx, ln, stats); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil

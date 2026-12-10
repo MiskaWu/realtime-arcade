@@ -21,6 +21,7 @@ type Memory struct {
 	forgottenLimit int
 	seq            uint64
 	players        map[string]*memPlayer
+	journal        Journal // nil = 不記統計
 }
 
 type memPlayer struct {
@@ -96,6 +97,13 @@ func NewMemory(limit int) *Memory {
 	return &Memory{limit: limit, forgottenLimit: defaultForgottenLimit, players: map[string]*memPlayer{}}
 }
 
+// SetJournal 讓之後每一次生效的寫入都交給 j；在開始服務前呼叫。
+func (m *Memory) SetJournal(j Journal) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journal = j
+}
+
 // Update 實作 Store。
 func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Snapshot) (Change, error)) error {
 	if err := ctx.Err(); err != nil {
@@ -143,6 +151,9 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 		if id, ok := p.lastEpoch(); ok && id == c.Ended.ID {
 			p.revealed[c.Ended.ID] = c.Ended.Seed
 		}
+	}
+	if m.journal != nil && (c.Round != nil || len(c.Entries) > 0) {
+		m.journal.Record(player, c.Round, c.Entries)
 	}
 	if p != nil {
 		p.ledger = append(p.ledger, c.Entries...)

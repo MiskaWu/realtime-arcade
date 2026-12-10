@@ -14,6 +14,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/drill"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/keyring"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -117,5 +119,106 @@ func TestRoutes(t *testing.T) {
 	s.Drain()
 	if w := get("/readyz"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("排空中的 /readyz：%d", w.Code)
+	}
+}
+
+var drillKey, oldDrillKey = strings.Repeat("d", 32), strings.Repeat("e", 32)
+
+func drillLogin(t *testing.T, h http.Handler, peer, auth, query string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/auth/drill?"+query, nil)
+	r.RemoteAddr = peer
+	if auth != "" {
+		r.Header.Set("Authorization", auth)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+// 驗收 S7（platform/opsmetrics/SPEC.md §3）：bot 身分只能由演練憑證取得；訪客登入永遠是真人。
+// 憑證缺少、錯誤、或伺服器沒開演練登入，回應都一樣是 404（看不出這個端點在不在）；失敗計入每個來源位址每分鐘 10 次的上限。
+func TestDrillLogin(t *testing.T) {
+	t.Parallel()
+	withDrill := func(c *Config) { c.Drill = keyring.New([]byte(drillKey), []byte(oldDrillKey)) }
+	h := newServer(withDrill).Handler()
+	for _, key := range []string{drillKey, oldDrillKey} {
+		w := drillLogin(t, h, "203.0.113.9:1", "Bearer "+key, "drill_id=d1&bot_cohort=a")
+		var resp pb.GuestLoginResponse
+		if err := proto.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK || resp.GetAccessToken() != "token-"+resp.GetPlayerId() {
+			t.Fatalf("演練登入：%d %v %v", w.Code, &resp, err)
+		}
+		if got := drill.Of(resp.GetPlayerId()); got != (drill.Tags{Bot: true, Drill: "d1", Cohort: "a"}) {
+			t.Fatalf("演練登入的玩家 %q 應該帶 bot、d1、a，得 %+v", resp.GetPlayerId(), got)
+		}
+	}
+	var guest pb.GuestLoginResponse
+	if err := proto.Unmarshal(login(t, h, "203.0.113.9:1", "", "").Body.Bytes(), &guest); err != nil || drill.Of(guest.GetPlayerId()).Bot {
+		t.Fatalf("訪客登入拿到 bot 身分：%q %v", guest.GetPlayerId(), err)
+	}
+
+	var first string
+	for name, c := range map[string]struct {
+		h    http.Handler
+		auth string
+	}{
+		"沒有憑證":      {h, ""},
+		"憑證錯":       {h, "Bearer " + strings.Repeat("x", 32)},
+		"不是 Bearer": {h, "Basic " + drillKey},
+		"沒開演練登入":    {newServer(nil).Handler(), "Bearer " + drillKey},
+	} {
+		w := drillLogin(t, c.h, "203.0.113.50:1", c.auth, "drill_id=d1&bot_cohort=a")
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s：%d，要 404", name, w.Code)
+		}
+		if first == "" {
+			first = w.Body.String()
+		} else if w.Body.String() != first {
+			t.Errorf("%s：回應和其他被拒的情況不同", name)
+		}
+	}
+	for _, q := range []string{"", "drill_id=d1", "bot_cohort=a", "drill_id=D1&bot_cohort=a", "drill_id=d1&bot_cohort=a.b", "drill_id=" + strings.Repeat("a", 41) + "&bot_cohort=a"} {
+		if w := drillLogin(t, h, "203.0.113.9:1", "Bearer "+drillKey, q); w.Code != http.StatusBadRequest {
+			t.Errorf("演練編號或族群不合格式（%q）：%d，要 400", q, w.Code)
+		}
+	}
+
+	// 失敗上限：同一個來源 10 次失敗之後，連正確的憑證也擋；別的來源不受影響。
+	h = newServer(withDrill).Handler()
+	for i := range 10 {
+		if w := drillLogin(t, h, "203.0.113.77:1", "Bearer wrong", "drill_id=d1&bot_cohort=a"); w.Code != http.StatusNotFound {
+			t.Fatalf("第 %d 次失敗：%d", i+1, w.Code)
+		}
+	}
+	// 到了上限的回應也和不存在的路徑相同（404、同一個本文、沒有 Retry-After）：回 429 就等於告訴對方這個路徑存在。
+	for _, auth := range []string{"Bearer " + drillKey, "Bearer wrong", ""} {
+		w := drillLogin(t, h, "203.0.113.77:1", auth, "drill_id=d1&bot_cohort=a")
+		if w.Code != http.StatusNotFound || w.Body.String() != first || w.Header().Get("Retry-After") != "" {
+			t.Fatalf("失敗 10 次之後（%q）應該和不存在的路徑一樣回 404，得 %d、Retry-After %q", auth, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+	if w := drillLogin(t, h, "203.0.113.78:1", "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusOK {
+		t.Fatalf("別的來源不受影響，得 %d", w.Code)
+	}
+	// 成功不計入失敗：同一個來源成功很多次都不會被擋。
+	for range 20 {
+		if w := drillLogin(t, h, "203.0.113.79:1", "Bearer "+drillKey, "drill_id=d2&bot_cohort=b"); w.Code != http.StatusOK {
+			t.Fatalf("成功的登入不該被擋，得 %d", w.Code)
+		}
+	}
+}
+
+// 驗收 S1：統計端點不在公開埠；不管什麼方法，/arcadeops/ 底下（含用戶端回報，platform/opsmetrics 就緒前）一律 404，不退回首頁。
+func TestArcadeopsPathsAreNotOnThePublicPort(t *testing.T) {
+	t.Parallel()
+	h := newServer(nil).Handler()
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for _, p := range []string{"/arcadeops/v1/describe", "/arcadeops/v1/stats", "/arcadeops/v1/client-reports", "/arcadeops/v1%2fstats", "/arcadeops"} {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, p, nil))
+			if w.Code != http.StatusNotFound {
+				t.Errorf("%s %s：%d，要 404", method, p, w.Code)
+			}
+		}
 	}
 }

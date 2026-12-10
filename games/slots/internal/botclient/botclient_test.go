@@ -25,6 +25,19 @@ func fakeServer(t *testing.T, balanceAfter int64, edit ...func(*pb.Round)) strin
 		}
 		_, _ = w.Write(b)
 	})
+	// 演練登入：憑證是 drill-key、演練 d1、族群 a 才給；其他一律和不存在的路徑一樣（404）。
+	mux.HandleFunc("POST /v1/auth/drill", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Header.Get("Authorization") != "Bearer drill-key" || q.Get("drill_id") != "d1" || q.Get("bot_cohort") != "a" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		b, err := proto.Marshal(&pb.GuestLoginResponse{AccessToken: "tok"})
+		if err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write(b)
+	})
 	mux.HandleFunc("GET /v1/ws", func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -120,3 +133,35 @@ func TestPlayCountsFreeSpins(t *testing.T) {
 		t.Fatalf("總贏分漏了免費遊戲要報對帳錯誤，得到 %v", err)
 	}
 }
+
+// 演練登入（驗收 S8）：帶演練憑證、演練編號與族群；押注合計和自己轉的局數對得上。憑證錯就是登入失敗。
+func TestPlayWithDrillLogin(t *testing.T) {
+	t.Parallel()
+	base := fakeServer(t, 4990)
+	o := Options{Title: "t", Rounds: 1, LineBet: 1, ClientSeed: "x", Drill: &Drill{Key: "drill-key", ID: "d1", Cohort: "a"}}
+	r, err := (&Client{Base: base}).Play(t.Context(), o)
+	if err != nil || r.Wagered != 10 || r.Rounds != 1 {
+		t.Fatalf("演練登入：%+v, %v", r, err)
+	}
+	o.Drill = &Drill{Key: "wrong", ID: "d1", Cohort: "a"}
+	if _, err := (&Client{Base: base}).Play(t.Context(), o); !errors.Is(err, ErrLogin) {
+		t.Fatalf("演練憑證錯要報登入失敗，得到 %v", err)
+	}
+	// 演練憑證不走明文送到別台機器：不是本機就要 https，送出任何請求之前就拒絕。
+	sent := false
+	never := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { sent = true; return nil, errors.New("不該送出") })}
+	for _, b := range []string{"http://example.com/slots", "http://10.0.0.5:8080", "ftp://example.com"} {
+		if _, err := (&Client{Base: b, HTTP: never}).Play(t.Context(), o); !errors.Is(err, ErrOption) || sent {
+			t.Fatalf("%s 帶演練憑證要在送出前拒絕，得 %v（送出了：%v）", b, err, sent)
+		}
+	}
+	for _, b := range []string{"http://127.0.0.1:1", "http://localhost:1", "http://[::1]:1", "https://example.com/slots"} {
+		if _, err := (&Client{Base: b, HTTP: never}).Play(t.Context(), o); errors.Is(err, ErrOption) {
+			t.Fatalf("%s 可以帶演練憑證，得 %v", b, err)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

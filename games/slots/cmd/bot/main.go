@@ -2,6 +2,7 @@
 //
 //	bot play --base https://host/slots --count 3 --name L6   # 部署後檢查（deploy/smoke/l6.sh）：3 個 bot 各轉一局
 //	bot play --rounds 50 --line-bet 10                       # 本機：一個 bot 轉 50 局
+//	MR_DRILL_KEY=… bot play --drill-id d1 --cohort a --count 5   # 演練登入：統計依演練與族群分得出這些 bot
 //	bot gameday --plan plan.json --server-log server.log --out result.json   # 演練（tools/gameday）
 //
 // 每個 bot 打完印一行「一局結束」；有任何一個失敗，結束碼是 1。
@@ -27,6 +28,7 @@ import (
 var (
 	errUsage   = errors.New("用法：bot play [旗標]，或 bot gameday --plan 計畫檔 --out 結果檔")
 	errNoTitle = errors.New("內建的款式資料沒有任何款式")
+	errDrill   = errors.New("--drill-id 與 --cohort 要一起給，演練憑證放在環境變數 MR_DRILL_KEY")
 )
 
 func main() {
@@ -53,8 +55,18 @@ func run(logger *slog.Logger, args []string) error {
 	rounds := fs.Int("rounds", 1, "每個 bot 轉幾局")
 	lineBet := fs.Int64("line-bet", 1, "線注")
 	title := fs.String("title", "", "款式 id；空字串用內建款式資料的第一款")
+	drillID := fs.String("drill-id", "", "演練編號；給了就用演練登入（演練憑證從環境變數 MR_DRILL_KEY 讀，不放命令列）")
+	cohort := fs.String("cohort", "", "bot 族群（演練登入時必填）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return fmt.Errorf("play: %w", err)
+	}
+	var login *botclient.Drill
+	if *drillID != "" || *cohort != "" {
+		key := os.Getenv("MR_DRILL_KEY")
+		if *drillID == "" || *cohort == "" || key == "" {
+			return errDrill
+		}
+		login = &botclient.Drill{Key: key, ID: *drillID, Cohort: *cohort}
 	}
 	if *title == "" {
 		id, err := firstTitle()
@@ -74,14 +86,14 @@ func run(logger *slog.Logger, args []string) error {
 	for i := range *count {
 		wg.Go(func() {
 			n := fmt.Sprintf("%s-%d", *name, i+1)
-			r, err := cli.Play(ctx, botclient.Options{Title: *title, Rounds: *rounds, LineBet: *lineBet, ClientSeed: n + "-" + ids.UUID()})
+			r, err := cli.Play(ctx, botclient.Options{Title: *title, Rounds: *rounds, LineBet: *lineBet, ClientSeed: n + "-" + ids.UUID(), Drill: login})
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", n, err))
 				return
 			}
-			logger.InfoContext(ctx, "一局結束", "bot", n, "rounds", r.Rounds, "won", r.Won, "balance", r.Balance)
+			logger.InfoContext(ctx, "一局結束", "bot", n, "rounds", r.Rounds, "wagered", r.Wagered, "won", r.Won, "balance", r.Balance)
 		})
 	}
 	wg.Wait()

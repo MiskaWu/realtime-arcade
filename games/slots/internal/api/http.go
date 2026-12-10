@@ -48,6 +48,14 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
+// exhausted 回報 key 現在是不是沒有額度了；不消耗（失敗才用 allow 扣）。
+func (l *limiter) exhausted(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	return ok && min(l.n, b.tokens+l.n*now.Sub(b.last).Seconds()/l.per.Seconds()) < 1
+}
+
 func (l *limiter) prune(now time.Time) {
 	for k, b := range l.buckets {
 		if now.Sub(b.last) >= l.per {
@@ -110,7 +118,9 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" {
+		// /arcadeops/ 是統計端點與用戶端回報（platform/opsmetrics/SPEC.md §2）：統計端點只在統計監聽埠，
+		// 用戶端回報在 platform/opsmetrics 就緒前不收；不管什麼方法都 404，不退回首頁。
+		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" || p == "/arcadeops" || strings.HasPrefix(p, "/arcadeops/") {
 			http.NotFound(w, r)
 			return
 		}

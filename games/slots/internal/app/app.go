@@ -3,6 +3,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"time"
 
@@ -19,7 +21,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/keyring"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/token"
@@ -42,6 +46,7 @@ type App struct {
 	api      *api.Server
 	webRoot  *os.Root
 	public   *http.Server
+	stats    *http.Server // 統計監聽埠；nil = 沒設定營運金鑰，不開
 }
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
@@ -56,8 +61,12 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) 
 		return nil, fmt.Errorf("載入款式: %w", err)
 	}
 	games := map[string]wsconn.Game{}
+	// 統計紀錄全部款式共用一份：結算在記憶體儲存的同一個操作內寫進去，不跟著儲存修剪與移除（opsstats）。
+	build := cmp.Or(cfg.Build, "dev") // 直接組 Config 的測試沒給
+	journal := opsstats.NewJournal(build, 0)
 	for _, t := range cat.Titles() {
 		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
+		store.SetJournal(journal)
 		svc, err := service(t, cfg.Version, store, clk)
 		if err != nil {
 			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
@@ -75,11 +84,22 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) 
 		a.webRoot, web = root, root.FS()
 	}
 	signer := token.New(cfg.JWTSecret)
+	var drills *keyring.Ring
+	if len(cfg.DrillKeys) > 0 {
+		drills = keyring.New(cfg.DrillKeys...)
+	}
 	a.hub = wsconn.New(wsconn.Config{Games: games, Verifier: signer, Clock: clk, Logger: logger, Origins: cfg.AllowedOrigins})
 	a.api = api.New(api.Config{
-		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, GuestPerMin: cfg.GuestPerMin, Proxies: cfg.TrustedProxies,
+		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, GuestPerMin: cfg.GuestPerMin, Proxies: cfg.TrustedProxies, Drill: drills,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	if len(cfg.OpsKeys) > 0 {
+		svc := opsstats.NewService(journal, build, clk.Now(), variants(cat))
+		a.stats = &http.Server{
+			Handler: opsstats.Handler(svc, keyring.New(cfg.OpsKeys...), logger), ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second,
+		}
+	}
 	return a, nil
 }
 
@@ -124,23 +144,51 @@ func (fairness) Source(seed [32]byte, clientSeed string, nonce uint64) (sim.Sour
 // Handler 是公開埠的路由。
 func (a *App) Handler() http.Handler { return a.public.Handler }
 
-// Serve 服務到 ctx 取消（收到訊號），然後優雅關機。
-func (a *App) Serve(ctx context.Context, ln net.Listener) error {
-	errc := make(chan error, 1)
-	go func() { errc <- a.public.Serve(ln) }()
-	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "listen", ln.Addr().String())...)
+// ErrStatsListener 表示統計監聽埠與營運金鑰只設了一邊（有金鑰沒給 listener，或反過來）。
+var ErrStatsListener = errors.New("統計監聽埠與營運金鑰要一起設定")
+
+// ErrStatsAddr 表示統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrStatsAddr = errors.New("統計監聽埠只能綁本機或私有網段")
+
+// Serve 服務到 ctx 取消（收到訊號），然後優雅關機。stats 是統計監聽埠；沒設定營運金鑰時傳 nil。
+// 任一個 listener 結束都開始關機：統計埠掛了就重啟整個行程，不留一個查不到統計的伺服器。
+func (a *App) Serve(ctx context.Context, ln, stats net.Listener) error {
+	if (stats == nil) != (a.stats == nil) {
+		return ErrStatsListener
+	}
+	if stats != nil {
+		if err := checkStatsAddr(stats.Addr()); err != nil {
+			return err
+		}
+	}
+	servers := []*http.Server{a.public}
+	listeners := []net.Listener{ln}
+	if stats != nil {
+		servers, listeners = append(servers, a.stats), append(listeners, stats)
+	}
+	errc := make(chan error, len(servers))
+	for i, s := range servers {
+		go func() { errc <- fmt.Errorf("serve %s: %w", listeners[i].Addr(), s.Serve(listeners[i])) }()
+	}
+	attrs := append(a.cfg.Masked(), "listen", ln.Addr().String())
+	if stats != nil {
+		attrs = append(attrs, "stats_listen", stats.Addr().String())
+	}
+	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 	var serveErr error
 	select {
 	case <-ctx.Done():
 	case err := <-errc:
-		serveErr = fmt.Errorf("serve %s: %w", ln.Addr(), err)
+		serveErr = err
 		a.logger.ErrorContext(ctx, "listener 結束，開始關機", "err", err)
 	}
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
 	err := errors.Join(serveErr, a.Shutdown(stop))
-	if herr := a.public.Shutdown(stop); herr != nil {
-		err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), a.public.Close())
+	for _, s := range servers {
+		if herr := s.Shutdown(stop); herr != nil {
+			err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), s.Close())
+		}
 	}
 	a.logger.InfoContext(ctx, "關機完成")
 	return err
@@ -158,6 +206,48 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 	if err != nil {
 		return fmt.Errorf("關閉連線: %w", err)
+	}
+	return nil
+}
+
+// variants 是 Describe 的理論 RTP：每一款的每一個版本。RTP 是款式資料的宣告值（載入時已核對等於理論值），
+// σ² 從已提交的數學報告讀（依版本雜湊對到版本；對不上就不帶，後台不畫容許帶）。
+func variants(cat *engine.Catalog) []opsstats.Variant {
+	var out []opsstats.Variant
+	for _, t := range cat.Titles() {
+		hashes := map[string][32]byte{}
+		for _, v := range t.Versions {
+			hashes[v.ID] = v.Hash
+		}
+		vars := opsstats.Variances(titles.Reports, t.Model.ID, hashes)
+		for _, v := range t.Versions {
+			out = append(out, opsstats.Variant{
+				Title: t.Model.ID, Version: v.ID, RTP: v.RTP, Variance: vars[v.ID],
+				Report: "games/slots/titles/" + t.Model.ID + "/math-report.md",
+			})
+		}
+	}
+	return out
+}
+
+// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
+func (a *App) StatsHandler() http.Handler {
+	if a.stats == nil {
+		return nil
+	}
+	return a.stats.Handler
+}
+
+// checkStatsAddr 驗統計監聽埠實際綁到的位址：設定只收 IP 字面值或 localhost，這裡是雙保險，
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（game-rules §17）。
+func checkStatsAddr(a net.Addr) error {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrStatsAddr, a)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.StatsHostAllowed(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrStatsAddr, a)
 	}
 	return nil
 }
