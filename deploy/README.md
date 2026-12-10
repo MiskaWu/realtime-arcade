@@ -14,12 +14,12 @@ make -C deploy up
 建映像並在前景跑搶記憶體，開 <http://127.0.0.1:8080>，Ctrl-C 結束。用記憶體儲存（不需要資料庫），JWT 密鑰每次隨機產生，不開測試模式。
 沒有 podman 時加 `PODMAN=docker`。要讓同一個區網的手機連進來，加 `BIND=0.0.0.0` 後用電腦的區網位址開。
 不建映像、直接跑倉庫上已發佈的那一份，見下方「本機跑已發佈的映像」。
-換一款跑用 `UP_GAME=<id>`（要是宣告了 `server` 的遊戲）；`make -C deploy print` 印出會收哪些遊戲、本機各用哪個埠。
+換一款跑用 `UP_GAME=<id>`（要是宣告了 `server` 的遊戲）；`make -C deploy print` 印出映像收哪些服務、本機各用哪個埠。
 
-不用 make 的等價指令（收哪些遊戲要自己給，值就是 `make -s print-games CAPS=server` 與 `CAPS="server web"` 的輸出）：
+不用 make 的等價指令（收哪些服務要自己給原始碼目錄，值就是 `deploy/ci/services.sh dirs server` 與 `dirs server web` 的輸出）：
 
 ```bash
-podman build --build-arg SERVER_GAMES=memory-rush --build-arg WEB_GAMES=memory-rush -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e MR_JWT_SECRET="$(openssl rand -hex 32)" realtime-arcade
+podman build --build-arg SERVER_DIRS=games/memory-rush --build-arg WEB_DIRS=games/memory-rush -t realtime-arcade . && podman run --rm -p 127.0.0.1:8080:8080 -e MR_JWT_SECRET="$(openssl rand -hex 32)" realtime-arcade
 ```
 
 ## 映像
@@ -27,14 +27,15 @@ podman build --build-arg SERVER_GAMES=memory-rush --build-arg WEB_GAMES=memory-r
 `Dockerfile`（repo 根目錄）是多階段建置：前端與 Go 都在建置機的架構上跑，Go 交叉編譯，最後一層只複製檔案，
 所以建 `linux/arm64` 不需要模擬器。執行層是 distroless static，以 65532 執行（非 root），沒有 shell。
 
-收哪些遊戲讀能力宣告（`games/<id>/game.mk` 的 `CAPS_<id>`），不走訪目錄猜：`make -s print-games CAPS=…` 印出同時宣告了每一項能力的遊戲，
-`deploy/Makefile` 與 `image.yml` 把結果當建置參數傳進 Dockerfile，L6 也讀同一個目標。新遊戲在 `game.mk` 宣告 `server`，不用改 Dockerfile。
+收哪些服務讀宣告，不走訪目錄猜：遊戲是 `games/<id>/game.mk` 的 `CAPS_<id>`，平台服務（GM 後台這類不是遊戲的服務）是 `deploy/services.json`（「平台服務」一節）。
+`deploy/ci/services.sh dirs <能力…>` 印出同時宣告了每一項能力的服務的原始碼目錄（`games/<id>`、`platform/<id>`），`deploy/Makefile` 把它當建置參數傳進 Dockerfile。
+新遊戲在 `game.mk` 宣告 `server`、新的平台服務在 `services.json` 宣告，都不用改 Dockerfile。兩個服務同名（`/app/<id>` 會互相蓋掉）時建置失敗，`services.sh` 也擋平台服務和遊戲同名。
 
-| 路徑 | 收哪些遊戲 | 內容 |
+| 路徑 | 收哪些服務 | 內容 |
 |---|---|---|
-| `/app/<id>/server` | 宣告了 `server`（建置參數 `SERVER_GAMES`） | 該款伺服器（`games/<id>/cmd/server`） |
-| `/app/<id>/web/` | 同時宣告 `server` 與 `web`（`WEB_GAMES`） | 該款前端（`MR_WEB_DIR`）；前端由該款伺服器提供，沒有伺服器的前端進映像也沒有人送 |
-| `/app/<id>/migrations/` | 有伺服器、且有 `games/<id>/db/migrations` | goose 遷移檔；遷移檔是資料不是能力，有就帶 |
+| `/app/<id>/server` | 宣告了 `server`（建置參數 `SERVER_DIRS`） | 該服務的伺服器（`<目錄>/cmd/server`） |
+| `/app/<id>/web/` | 同時宣告 `server` 與 `web`（`WEB_DIRS`） | 該服務的前端（`MR_WEB_DIR`，`<目錄>/web` 的建置結果）；前端由該服務的伺服器提供，沒有伺服器的前端進映像也沒有人送 |
+| `/app/<id>/migrations/` | 有伺服器、且有 `<目錄>/db/migrations` | goose 遷移檔；遷移檔是資料不是能力，有就帶 |
 | `/app/bin/healthcheck` | 容器健康檢查：`GET /readyz`，200 才算健康（`deploy/cmd/healthcheck`） |
 | `/app/bin/goose` | 資料庫遷移，只留 postgres 驅動 |
 
@@ -72,8 +73,8 @@ Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local`
 
 bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間（交接 05 的 B 段只要求每款各一局）。
 
-新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會打它；網址由 `deploy/ci/games.sh` 產生，不用改 workflow。要補齊的東西見「新遊戲的伺服器要配合什麼」。
-環境裡故意不放的遊戲用 `L6_SKIP="<遊戲> …"` 列出（workflow 填 `games.sh <環境> skipped`），報告記「略過」、不算失敗；列了沒宣告 `server` 的、或又給了網址的，記未通過。
+新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會打它；網址由 `deploy/ci/services.sh <環境> urls` 產生，不用改 workflow（平台服務沒有 bot，不打）。要補齊的東西見「新遊戲的伺服器要配合什麼」。
+環境裡故意不放的遊戲用 `L6_SKIP="<遊戲> …"` 列出（workflow 填 `services.sh <環境> skipped`），報告記「略過」、不算失敗；列了沒宣告 `server` 的、或又給了網址的，記未通過。
 
 ### 多款遊戲的網址怎麼分
 
@@ -98,27 +99,29 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 ### 大廳
 
-網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工）：列出這個環境放的每一款，每款有名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列營運後台與 GM 後台（建置中）。
+網站根目錄是大廳（`web-lobby/`，協調線 2026-12-09 開工）：列出這個環境放的每一款，每款有名稱、一句話介紹、「開始」（連到 `/<遊戲>/`，遊戲網址不變）；遊戲後面列這個環境部署了的後台（營運後台、GM 後台），每格一顆「開啟」；沒部署的不列。
 沒列在 `release/manifest.json` 的標「預覽版」（說明寫「還沒正式推出，可以先玩」，用字是擁有者 2026-12-09 定的）：預備環境看得出哪些還沒正式推出；正式環境只放上架的，不會出現這個標記。
 
-- 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的遊戲…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
+- 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <這個環境的服務…>` 產生整頁，寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
   代價是整頁只能是一個檔：不用腳本、縮圖是內嵌的 SVG；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
 - 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; style-src 'unsafe-inline'`（不准腳本與外部資源）、`X-Content-Type-Options: nosniff`。
 - 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
 - 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
-- 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面、不分環境。
-  還沒上線，所以一律標「建置中」、不連過去；`build.sh` 照大廳頁上標建置中的每一格接一段 `backoffice/site.caddy`，預留 `/<後台>`、`/<後台>/…` 回 503「建置中」（`text/plain`、不快取），不落到根目錄的 404。
-  `check.sh` 核對兩邊一致（標建置中的都有預留、預留的都列在大廳、頁面不連過去、和遊戲不同名），`site.test.sh` 實際打 `/ops/`、`/gm/`。
-  接上時（D 線、GM 線給服務名稱與埠）：單元進部署包、這段換成轉送（照 `game/site.caddy`：剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`），大廳那一格改成連結，三處同一個 PR。
+- 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
+  那一格是「開啟」連到 `/<後台>/`，站台設定照遊戲接一段 `game/site.caddy`（剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`）。沒部署的不列、網址落到最後的 404；一格都沒有時整個後台區不出現。
+  `check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/ops/`、`/gm/` 是 404，另外起一份放了 GM 後台的站台設定驗轉送與連結。
 - L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
+- 已知限制（#113 資安快審，低）：大廳的回應沒帶 `Strict-Transport-Security` 與 `Referrer-Policy`。頁面不用腳本、不載入外部資源、只連到同網域的 `/<id>/`，影響小；要加時在 `handle @lobby` 加 `header`，HSTS 也可以在網域層設，兩者現在都沒設。
 
-### 每個環境放哪些遊戲
+### 每個環境放哪些服務
 
-`deploy/ci/games.sh <next|prod> list` 決定，部署包與 L6 都問它：
+`deploy/ci/services.sh <next|prod> list` 決定，部署包與 L6 都問它（遊戲在前、平台服務在後；L6 只拿遊戲）：
 
 - 預備環境：宣告了 `server` 的全部，扣掉 `deploy/next-skip-games.txt` 裡暫時不放的。新遊戲宣告 `server` 並合併，下一次 `main` 部署就有它的網址、容器與部署後檢查。
 - 正式環境：宣告了 `server`、而且列在上架清單 `release/manifest.json` 的 `games`。沒上架的不會出現；列了卻沒有伺服器，`release.yml` 的 `check` 就失敗，不會走到擁有者核准。
+
+- 平台服務：宣告了 `server`、而且 `deploy/services.json` 的 `envs` 列了這個環境的（不看上架清單，平台服務不上架）。`build.sh` 也照專案名稱擋：`envs` 沒列的環境，部署包產生就失敗。
 
 兩邊都一定要有搶記憶體：資料庫、遷移、備份是它的。
 
@@ -157,30 +160,72 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 壞掉的那款通常在 PR 就看得到：`image.yml` 的冒煙用同一組限制把每一款起起來。
 
+### 平台服務（GM 後台）
+
+不是遊戲、但跟遊戲一起部署的服務（第一個是 GM 後台 `platform/gm`），宣告在 `deploy/services.json`；`deploy/ci/services.sh` 讀它，各腳本不另寫特例：
+
+| 欄位 | 意思 |
+|---|---|
+| `id` | 服務名稱，也是網址 `/<id>/` 與映像裡的 `/app/<id>/`；不能和遊戲同名 |
+| `kind` | `platform`（遊戲的宣告在 `game.mk`，不寫在這裡） |
+| `caps` | 和遊戲同一組能力：`server`（有 `platform/<id>/cmd/server/main.go`）、`web`（有 `platform/<id>/web/package.json`，要先有 `server`）。兩個方向都核對目錄樹：有伺服器卻沒宣告也擋 |
+| `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
+
+GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像與部署包；GM 線的 PR 把 `server`（之後 `web`）加上，下一次 `main` 部署就上預備環境。
+`image.yml` 的部署包檢查已經先用名字產生過放了 GM 的那一包。
+
+每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：和別款遊戲一樣的兩個位子、健康檢查、停止等待與 128 MB；
+沒有 JWT 也不接資料庫；`MR_GM_ENV` 照專案填 `staging`（預備）或 `prod`。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+
+**不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
+這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。
+
+- 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM；`build.sh` 擋，`check.sh` 也擋。
+- `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只放行明列的 `MR_GM_ENV`，只寫在 GM 自己的單元、值照專案填 `staging`／`prod`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
+  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Requires=`、`After=`、環境變數的值不帶網址、進入點是 `/app/<服務>/server`；
+  `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
+  對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（範本只用逐網路的別名）。
+- `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`game/`、`services/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照上一段綁），終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
+  每一行是範本的樣子：段名整行是 `[段]`、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的 `鍵=值`。
+  單元檔名只收範本產生的那幾種（`.container`、`.network`、`.volume`，名稱見 `check.sh` 的 `unit_stem`）；`quadlet/` 裡不放資料夾（drop-in 一律不收）。
+  每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，只能出現一次的鍵只寫一次，同一條網路只加入一次、同一個變數只拿一個秘密。
+  名稱只收固定字元，容器名稱與別名照單元檔名決定（正式環境的部署包也就拿不到預備環境的名稱）；資料庫以外的容器都有 `ReadOnly=true`、`NoNewPrivileges=true`、`DropCapability=ALL`。
+  格式表是 `check.sh` 的 `val_re`；要用新的寫法就加在那裡，PR 說明為什麼安全。另外核對指到的東西在這個部署包裡：`Network=` 只能是 edge 或部署包裡的網路，`Volume=` 只掛部署包裡的具名卷，
+  `Requires=`、`After=` 只拉部署包裡的單元，`NetworkName=`、`VolumeName=` 等於檔名。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
+- `check.sh` 的範圍：防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台，見 #114 P-26。
+
+已知限制：
+
+- 逐網路的別名只在本機 podman 6.2 試過。主機是 5.7，推論相同，要等第一次部署確認。
+- 搶記憶體連資料庫另開分支改用固定位址（#114 的緩解）。
+- Helm（EKS 平行驗證，`deploy/helm/`）只部署遊戲，還沒有 GM。
+
 ## 部署包（deploy/bundle）
 
 ```bash
-deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄> <遊戲…>   # 產生、檢查、打包成 bundle.tar.gz
+deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄> <服務…>   # 產生、檢查、打包成 bundle.tar.gz
 deploy/bundle/check.sh <部署包目錄> <專案>                                          # 只檢查
 deploy/bundle/check.test.sh                                                          # 檢查腳本的回歸測試
 DOCKER=podman deploy/bundle/site.test.sh                                             # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
 
 `templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
-`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱。
+`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__`、`__STAGE__`（`staging` 或 `prod`）換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
+平台服務放 `services/<id>/` 自己的檔案（「平台服務」一節）。
 打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
 
 | 檔 | 內容 |
 |---|---|
-| `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network` 與專案網路，`NetworkAlias=<專案>-memory-rush-%i`；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
+| `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 45 秒；128 MB、半顆 CPU |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、建置中的後台回 503、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
+| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址（寫名稱會被同網路的別的專案用別名冒用）、上游名稱對得上單元別名、根目錄有可執行的 `backup.sh`），`build.sh` 不合就不打包。
+`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；`quadlet/` 裡不放資料夾，只收範本會產生的寫法（契約、範圍與平台服務的權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 
@@ -201,14 +246,15 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|---|
 | 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | `check.sh` 擋；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面、掃 `._` 項目（測試會先替檔案加上延伸屬性，拿掉 `COPYFILE_DISABLE=1` 就紅） |
 | 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>` | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `check.sh` 擋其他寫法 |
-| 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName`、`NetworkAlias` 帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `check.sh`；`site.test.sh` |
+| 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `check.sh`；`site.test.sh` |
 | edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`check.sh` 擋其他寫法 |
 | edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都到不了伺服器。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
+| drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | 範本不產生 drop-in；`check.sh` 擋 `quadlet/` 裡的任何資料夾 |
 | 同一版重新部署什麼都不重啟；單元檔、drop-in 或秘密變了才重啟或換位子 | host-platform 「只重啟需要的」；tenant-deploy 第 4 段 | 重跑時直接再執行一次部署文件（「重跑」一節） |
 | 一般單元部署後要是 active | tenant-deploy 第 5 段 | 遷移單元是 oneshot，帶 `RemainAfterExit=yes` |
 | 部署時拉每個單元的 `Image=`（主機上已有的不重拉） | tenant-deploy 第 3 段 | 本專案映像寫成「倉庫:標籤@摘要」，資料庫用 Docker Hub 的 `postgres:18.7` |
 | 備份：每天 04:17（台北）以 root 執行 `/srv/<專案>/backup.sh`、不帶參數，標準輸出整份上傳 | host-platform 「備份」那列 | `backup.sh` 沒給參數就寫到標準輸出；`check.sh` 要它可執行 |
-| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`NetworkAlias=`、`StopTimeout=` 照常；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
+| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`StopTimeout=` 照常；逐網路的別名（`Network=x.network:alias=…`）在本機 podman 6.2 的 quadlet 試轉過，5.7 推論相同；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
 
 ## 推映像與部署（預備：image.yml；正式：release.yml）
 
@@ -219,7 +265,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
 | `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
-| `l6-next` | 否 | 對預備環境放的每一款跑 `make verify-l6`（網址由 `deploy/ci/games.sh next urls` 產生；驗收 E3） |
+| `l6-next` | 否 | 對預備環境放的每一款跑 `make verify-l6`（網址由 `deploy/ci/services.sh next urls` 產生；驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
 `deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy-arcade`、E7）、`l6-prod`；

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015 # 「條件 && ok || no」：ok 只印一行、一定成功，不會兩個都跑
 # web-lobby/render.sh 的回歸測試：大廳列出這個環境放的每一款、沒上架的標「預覽版」、每張卡的「開始」連到該款的網址；
-# 後台（營運後台、GM 後台）列在遊戲後面、標「建置中」且不連過去；
+# 後台（營運後台、GM 後台）只列這個環境部署了的，是「開啟」連到 /<後台>/；
 # 目錄寫錯都擋下；目錄文字的大括號照 HTML 跳脫，樣板寫出 Caddy 會換掉的字樣（{file.…}、{path}、{$VAR}、\{）擋下。用法：web-lobby/render.test.sh（只在暫存目錄裡寫檔）。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -48,17 +48,10 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
       ok "$t 說明預覽版是還沒正式推出、可以先玩" || no "$t 的說明要講預覽版是還沒正式推出、可以先玩（目前「$s」）"
   done
   if grep -n '__LOBBY_' "$tmp/next.html"; then no "頁面留下沒換掉的佔位（上面幾行）"; else ok "範本的佔位都換掉了"; fi
-  # 後台：兩張都在、都標建置中、還沒上線就不連過去；排在遊戲卡後面
-  for t in ops gm; do
-    tl=$(tool "$tmp/next.html" "$t")
-    if [[ -z "$tl" ]]; then no "沒有後台 $t"; continue; fi
-    grep -q "data-testid=\"lobby-building-$t\"" <<<"$tl" && grep -q '建置中' <<<"$tl" && ok "後台 $t：標建置中" || no "後台 $t：沒標建置中"
-    grep -q '<h3>' <<<"$tl" && grep -q '<p>' <<<"$tl" && ok "後台 $t：有名稱與一句話介紹" || no "後台 $t：缺名稱或介紹"
-    if grep -qE "href=\"/$t(/|\")" "$tmp/next.html"; then no "建置中的後台 $t 有連結（頁面還沒上線）"; else ok "建置中的後台 $t 不連過去"; fi
-  done
-  tools_at=$(grep -n 'data-testid="lobby-tools"' "$tmp/next.html" | cut -d: -f1)
-  last_card=$(grep -n 'data-testid="lobby-card-' "$tmp/next.html" | tail -n 1 | cut -d: -f1)
-  [[ -n "$tools_at" && -n "$last_card" ]] && ((tools_at > last_card)) && ok "後台排在遊戲卡後面" || no "後台區（第 ${tools_at:-?} 行）要在最後一張遊戲卡（第 ${last_card:-?} 行）後面"
+  # 後台只列這個環境真的部署了的（協調線 2026-12-09 拍板）：三款都沒有平台服務，後台區整個不出現、也沒有「建置中」
+  if grep -qE 'data-testid="lobby-(tools|tool-[a-z0-9-]+)"' "$tmp/next.html"; then no "沒部署任何後台，頁面卻有後台區或後台格"; else ok "沒部署後台時不出現後台區"; fi
+  if grep -qE '建置中|lobby-building-' "$tmp/next.html"; then no "頁面還有「建置中」（沒部署的後台不列）"; else ok "沒有「建置中」"; fi
+  if grep -qE 'href="/(ops|gm)(/|")' "$tmp/next.html"; then no "沒部署的後台有連結"; else ok "沒部署的後台不連過去"; fi
   # 不能被 Caddy 換掉：站台設定把整頁寫在 respond 裡，{path} 這類字樣會被換成請求的值、{$VAR} 換成環境變數、\{ 的反斜線被吃掉
   if grep -nE '\{[^[:space:]]|\\[{}]' "$tmp/next.html"; then no "產生的頁面有會被 Caddy 換掉的字樣（上面幾行）"; else ok "產生的頁面沒有 Caddy 佔位的字樣"; fi
   if grep -nE '<(script|link|img|iframe|object|embed)[ >]' "$tmp/next.html"; then no "頁面載入了腳本或外部資源（上面幾行）"; else ok "頁面不用腳本、不載入外部樣式與圖片（CSP 是 default-src 'none'）"; fi
@@ -78,9 +71,28 @@ fi
 if render "$tmp/prod.html" "memory-rush" memory-rush; then
   if grep -qE '預覽版|lobby-card-(baccarat|slots)' "$tmp/prod.html"; then no "正式環境出現預覽版或沒放的遊戲"; else ok "正式環境只有上架的、沒有預覽版"; fi
   [[ "$(start_href "$tmp/prod.html" memory-rush)" == /memory-rush/ ]] && ok "正式環境的搶記憶體連到 /memory-rush/" || no "正式環境的搶記憶體連結不對"
-  [[ -n "$(tool "$tmp/prod.html" ops)" && -n "$(tool "$tmp/prod.html" gm)" ]] && ok "正式環境也列後台（不分環境）" || no "正式環境沒列後台"
+  grep -q 'data-testid="lobby-tools"' "$tmp/prod.html" && no "正式環境沒部署後台，卻有後台區" || ok "正式環境沒部署後台時不列後台"
 else
   no "只放搶記憶體時產生不出來：$(cat "$tmp/prod.html.err")"
+fi
+
+# 3b. 這個環境部署了的後台（平台服務，例如 GM 後台）：那一格是「開啟」連到 /<後台>/，排在遊戲卡後面；沒部署的整格不列
+# open_href <頁面> <後台 id>：「開啟」連到哪裡（check.sh 用同一個寫法讀）
+open_href() { sed -nE "s/.*data-testid=\"lobby-open-$2\" href=\"([^\"]*)\".*/\\1/p" "$1"; }
+if render "$tmp/live.html" "" baccarat memory-rush slots gm; then
+  tl=$(tool "$tmp/live.html" gm)
+  [[ "$(open_href "$tmp/live.html" gm)" == /gm/ ]] && ok "部署了的後台 gm：「開啟」連到 /gm/" || no "部署了的後台 gm：「開啟」連到「$(open_href "$tmp/live.html" gm)」"
+  grep -q '<h3>' <<<"$tl" && grep -q '<p>' <<<"$tl" && ok "後台 gm：有名稱與一句話介紹" || no "後台 gm：缺名稱或介紹"
+  grep -q 'aria-label="開啟GM 後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏" || no "「開啟」沒帶後台名稱"
+  if grep -qE '建置中|lobby-building-' "$tmp/live.html"; then no "頁面還有「建置中」"; else ok "沒有「建置中」"; fi
+  [[ -z "$(tool "$tmp/live.html" ops)" ]] && ok "沒部署的營運後台整格不列" || no "沒部署的營運後台還列著"
+  if grep -qE 'href="/ops(/|")' "$tmp/live.html"; then no "沒部署的後台 ops 有連結"; else ok "沒部署的後台不連過去"; fi
+  grep -q 'lobby-card-gm' "$tmp/live.html" && no "後台被當成遊戲卡" || ok "後台不出現在遊戲卡"
+  tools_at=$(grep -n 'data-testid="lobby-tools"' "$tmp/live.html" | cut -d: -f1)
+  last_card=$(grep -n 'data-testid="lobby-card-' "$tmp/live.html" | tail -n 1 | cut -d: -f1)
+  [[ -n "$tools_at" && -n "$last_card" ]] && ((tools_at > last_card)) && ok "後台排在遊戲卡後面" || no "後台區（第 ${tools_at:-?} 行）要在最後一張遊戲卡（第 ${last_card:-?} 行）後面"
+else
+  no "部署了 GM 後台時產生不出來：$(cat "$tmp/live.html.err")"
 fi
 
 # 4. 目錄寫錯的各種情況：擋下、訊息說得出原因
@@ -145,7 +157,7 @@ catalog=''
 catalog=$tmp/brace.json
 # shellcheck disable=SC2016 # 要的就是字面的 {$HOME}（Caddy 的環境變數寫法），不展開
 printf '%s' "{\"games\":[$(e memory-rush '{path}' '{file./etc/hostname} 與 {$HOME}'),$(e slots '{http.request.uri}' '{>X-Real-IP}')],\"backoffice\":[$(t gm '{path}' '{file./etc/hostname}')]}" >"$catalog"
-if render "$tmp/brace.html" "" memory-rush slots; then
+if render "$tmp/brace.html" "" memory-rush slots gm; then # gm 部署了：後台那一格的文字也要跳脫
   if grep -nE '\{[^[:space:]]|\\[{}]' "$tmp/brace.html"; then no "目錄文字的大括號沒跳脫（上面幾行）"; else ok "目錄文字的大括號都跳脫了，頁面沒有 Caddy 會換掉的字樣"; fi
   grep -qF '&#123;file./etc/hostname&#125;' "$tmp/brace.html" && ok "{file.…} 照字面顯示（&#123; &#125;）" || no "{file.…} 沒照字面顯示"
   # shellcheck disable=SC2016 # 字面的 $HOME

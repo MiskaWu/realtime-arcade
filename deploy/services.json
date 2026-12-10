@@ -1,0 +1,10 @@
+{
+  "services": [
+    {
+      "id": "gm",
+      "kind": "platform",
+      "caps": [],
+      "envs": ["next"]
+    }
+  ]
+}

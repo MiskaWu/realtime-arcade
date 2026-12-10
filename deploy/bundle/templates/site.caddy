@@ -1,7 +1,7 @@
 # edge-caddy 載入的站台設定。由 deploy/bundle/build.sh 產生：專案與網域換成實際值，每款遊戲接一段 game/site.caddy。
 # 網址：每款遊戲在 /<遊戲>/ 底下（擁有者 2026-12-08）。剝掉前綴再轉給該款伺服器，伺服器照舊只看到 /v1/…、/healthz、/readyz 與前端檔案。
 # 網站根目錄是大廳（web-lobby/，遊戲網址不變）；根目錄其餘路徑一律 404。
-# 後台（營運後台、GM 後台）還沒上線：每個接一段 backoffice/site.caddy，預留 /<後台>/ 回 503「建置中」。
+# 後台（GM 後台、營運後台）只放這個環境部署了的（deploy/services.json 的 envs 與 server），和遊戲用同一段 game/site.caddy；沒部署的網址落到最後的 404。
 # 每款的上游是它的兩個位子（範本單元的實例 a、b，NetworkAlias=__PROJECT__-<遊戲>-%i）；沒在跑的位子查不到名字，
 # 由主動健康檢查標成不可用。X-Real-IP 每段都覆寫成 {client_ip}：用戶端自己帶的同名標頭不會傳到伺服器，
 # 伺服器也只在對端是 edge-caddy 時才讀它（驗收 E4）。{client_ip} 由 edge-caddy 的全域設定決定：平台只信任 Cloudflare 的網段
@@ -14,17 +14,15 @@
 __DOMAIN__ {
 	encode zstd gzip
 
-	# 管理路徑不對公網（驗收 E3）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
+	# 管理路徑與內部端點不對公網（驗收 E3；/internal 是遊戲給平台服務的端點，現在不開，這裡先擋）：根目錄與每款的前綴底下都擋，同一條正則在剝前綴之前比對。伺服器的公開埠本來就不掛 /metrics、/debug/pprof，這裡再擋一層。
 	# 用不分大小寫的正則而不是字面路徑：名稱後面接 ; . 空白、NUL 等任何非名稱字元（/metrics;x、/metrics%00）都算，前綴後多的斜線也算；
 	# /debugger.js 這種只是開頭像的名稱不擋。代價是服務根底下 debug.*、metrics.* 的檔名也會被擋（assets/ 底下的不受影響）。
-	@internal path_regexp internal (?i)^/+(__GAME_PREFIXES__)?(metrics|debug)([^a-z0-9_-]|$)
+	@internal path_regexp internal (?i)^/+(__GAME_PREFIXES__)?(metrics|debug|internal)([^a-z0-9_-]|$)
 	handle @internal {
 		respond 404
 	}
 
 __GAME_BLOCKS__
-
-__TOOL_BLOCKS__
 
 	# 網站根目錄是大廳：整頁在產生部署包時寫進這裡（build.sh 呼叫 web-lobby/render.sh，列這個環境放的每一款），由 edge-caddy 原樣送出，
 	# 不多一個常駐容器、也不用改平台。只收 GET、HEAD，其餘方法落到最後的 404。頁面不用腳本、不載入外部資源，CSP 只放行內嵌的樣式；

@@ -53,7 +53,7 @@ deploy/helm/kind.test.sh   # 本機 kind 叢集實跑：結構、restricted、�
 ```bash
 go -C tools/k8s tool helm upgrade --install arcade "$PWD/deploy/helm/arcade" --namespace arcade \
   --set image.repository=<倉庫> --set image.tag=sha-<7> --set image.digest=sha256:<摘要> \
-  --set "games={$(deploy/ci/games.sh next list | tr ' ' ,)}" --wait
+  --set "games={$(deploy/ci/services.sh next games | tr ' ' ,)}" --wait
 ```
 
 命名空間與 `arcade-jwt` 這個 Secret 要先有；命名空間建議標 `pod-security.kubernetes.io/enforce=restricted`。

@@ -4,15 +4,15 @@
 # 站台設定收三款（搶記憶體、百家樂、老虎機），後兩款各一個假的上游：驗每款只到自己的伺服器、一款倒了別款照常，
 # 以及只收搶記憶體時另外兩款的網址是 404。
 # 驗的是：遊戲在 /memory-rush/ 底下、前綴剝掉才轉給伺服器；根目錄是大廳（GET、HEAD，內容和站台設定裡的一字不差、列出放了的每一款）、
-# 還沒上線的後台（/ops/、/gm/）回 503「建置中」、
+# 沒部署的後台（/ops/、/gm/）不列在大廳、網址是一般的 404；部署了平台服務 GM 後台時 /gm/ 照遊戲一樣轉送、大廳的那一格連過去、
 # /memory-rush 補斜線並保留查詢字串、其餘 404；
-# 前綴底下與根目錄的 /metrics、/debug 都擋，大小寫、多的斜線、名稱後面接 ; . 空白 NUL 也擋（驗收 E3）；
+# 前綴底下與根目錄的 /metrics、/debug、/internal（遊戲給平台服務的內部端點） 都擋，大小寫、多的斜線、名稱後面接 ; . 空白 NUL 也擋（驗收 E3）；
 # 兩段 reverse_proxy 都覆寫用戶端帶的 X-Real-IP（驗收 E4）、Host 原樣轉給伺服器（WebSocket 同源檢查靠它）；
 # 排空中的位子仍收帶它 cookie 的 WebSocket 重連、其餘請求改到另一個位子（驗收 E5）；位子跟著 cookie 走。
 # check.sh 只看字面，這些行為它看不出來，所以另有這支。
 # 用法：deploy/bundle/site.test.sh；DOCKER 預設 docker（本機用 podman：DOCKER=podman）。CADDY_IMAGE 沒給就讀 image.yml 的 env。
 # edge-caddy 平台的全域設定（只信任 Cloudflare 的網段、只看 CF-Connecting-IP）也實際載入，灰色雲與橘色雲各驗一次。
-# 需要 docker（或 podman）與 curl；會起九個容器與一個網路，結束時收掉。
+# 需要 docker（或 podman）與 curl；會起十一個容器與一個網路，結束時收掉。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -26,7 +26,7 @@ name=site-test-$$
 tmp=$(mktemp -d)
 cleanup() {
   "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-orange" "$name-edge-gray" "$name-edge-solo" "$name-a" "$name-b" \
-    "$name-baccarat" "$name-slots" >/dev/null 2>&1
+    "$name-baccarat" "$name-slots" "$name-gm" "$name-edge-gm" >/dev/null 2>&1
   "$docker" network rm "$name" >/dev/null 2>&1
   rm -rf "$tmp"
 }
@@ -45,6 +45,7 @@ site() {
 }
 site "$tmp/edge.caddy" baccarat memory-rush slots
 site "$tmp/edge-solo.caddy" memory-rush
+site "$tmp/edge-gm.caddy" baccarat memory-rush slots gm
 
 # 假的位子：每個請求都回報位子、路徑、X-Real-IP、Host。b 是排空中的舊位子：/readyz 回 503（伺服器排空時就是這樣），/healthz 照常 200。
 for slot in a b; do
@@ -56,7 +57,7 @@ for slot in a b; do
   } >"$tmp/up-$slot.caddy"
 done
 
-for g in baccarat slots; do
+for g in baccarat slots gm; do
   printf "%s\n" "{" "	admin off" "}" ":8080 {" \
     "	respond \"game=$g path={http.request.uri.path} real_ip={http.request.header.X-Real-IP} host={http.request.hostport}\" 200" "}" >"$tmp/up-$g.caddy"
 done
@@ -67,7 +68,7 @@ for slot in a b; do
     -v "$tmp/up-$slot.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的位子 $slot"
 done
 # 另外兩款只起位子 a：平常就只有一個位子在跑，另一個名字查不到
-for g in baccarat slots; do
+for g in baccarat slots gm; do
   "$docker" run -d --name "$name-$g" --network "$name" --network-alias "$project-$g-a" \
     -v "$tmp/up-$g.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的 $g"
 done
@@ -132,7 +133,8 @@ check "名稱只是開頭像管理路徑的檔案照常轉給伺服器" /memory-
 for p in /memory-rush/metrics /memory-rush/metrics/x /memory-rush/debug /memory-rush/debug/pprof/ /memory-rush/debug/hash \
   /memory-rush//metrics /memory-rush/Metrics /Memory-Rush/METRICS /memory-rush/metrics\;x /memory-rush/metrics%20 \
   /memory-rush/metrics%00 /memory-rush/metrics. /memory-rush/debug\;x /memory-rush/./metrics /memory-rush/x/../metrics \
-  /memory-rush/%6detrics /memory-rush/%2e/metrics /memory-rush/metrics%2fx /metrics /METRICS /debug/pprof/; do
+  /memory-rush/%6detrics /memory-rush/%2e/metrics /memory-rush/metrics%2fx /metrics /METRICS /debug/pprof/ \
+  /memory-rush/internal /memory-rush/internal/gm/v1/adjust /memory-rush/Internal/x /memory-rush/internal\;x /internal /internal/gm/v1/balance; do
   check "管理路徑對公網 404：$p（驗收 E3）" "$p" 404 ""
 done
 location "前綴少了結尾斜線就補上" /memory-rush 308 /memory-rush/
@@ -166,14 +168,13 @@ check "根目錄的其他路徑 404（不落到遊戲）" /v1/auth/guest 404 ""
 check "根目錄的前端檔名 404" /index.html 404 ""
 check "大廳沒有第二個網址" /lobby/ 404 ""
 
-# 後台（營運後台、GM 後台）還沒上線：預留 /<後台>/ 回 503「建置中」，大廳只標建置中、不連過去。接上時這裡改成驗轉送。
+# 後台（營運後台、GM 後台）只列這個環境部署了的（deploy/services.json）：這份站台三款都沒有後台，大廳沒有後台區、網址是一般的 404
+check "大廳沒有後台區（沒部署後台）" / 200 "lobby-card-memory-rush"
+if grep -qE 'lobby-tools|lobby-tool-|建置中' "$tmp/body"; then echo "未通過  沒部署後台，大廳卻有後台區或「建置中」"; fail=1; else echo "通過  沒部署後台時大廳沒有後台區"; fi
 for t in ops gm; do
-  check "大廳列出後台 $t、標建置中" / 200 "data-testid=\"lobby-building-$t\""
-  if grep -qE "href=\"/$t(/|\")" "$tmp/body"; then echo "未通過  大廳連到建置中的後台 /$t/"; fail=1; else echo "通過  大廳不連到建置中的後台 /$t/"; fi
-  check "後台 /$t/ 預留成建置中" "/$t/" 503 "建置中"
-  header_has "後台 /$t/ 的建置中是 UTF-8 文字" '^content-type: text/plain; charset=utf-8'
-  check "後台 /$t（少了斜線）也是建置中" "/$t" 503 "建置中"
-  check "後台 /$t/ 底下的路徑也是建置中，不落到遊戲" "/$t/v1/x" 503 "建置中"
+  check "沒部署的後台 /$t/ 是一般的 404" "/$t/" 404 ""
+  check "沒部署的後台 /$t（少了斜線）也是 404" "/$t" 404 ""
+  check "沒部署的後台底下的管理路徑也是 404：/$t/metrics" "/$t/metrics" 404 ""
 done
 check "只是開頭像後台的路徑照舊 404" /opsx 404 ""
 
@@ -271,7 +272,7 @@ for g in baccarat slots; do
   check "$g：WebSocket 路徑到自己的伺服器" "/$g/v1/ws" 200 "game=$g path=/v1/ws "
   check "$g：API 路徑到自己的伺服器" "/$g/v1/auth/guest" 200 "game=$g path=/v1/auth/guest "
   location "$g：少了結尾斜線就補上、保留查詢字串" "/$g?x=1" 308 "/$g/?x=1"
-  for p in "/$g/metrics" "/$g/debug/pprof/" "/$g//metrics" "/$g/METRICS" "/$g/metrics;x" "/$g/x/../metrics"; do
+  for p in "/$g/metrics" "/$g/debug/pprof/" "/$g//metrics" "/$g/METRICS" "/$g/metrics;x" "/$g/x/../metrics" "/$g/internal/gm/v1/adjust"; do
     check "$g：管理路徑對公網 404：$p（驗收 E3）" "$p" 404 ""
   done
   for p in "/$g/v1/ws" "/$g/v1/auth/guest"; do
@@ -315,6 +316,27 @@ if grep -qE 'lobby-card-(baccarat|slots)' "$tmp/body"; then
 else
   echo "通過  只收搶記憶體時大廳不列沒放的遊戲"
 fi
+port=$keep
+
+# 部署了平台服務 GM 後台（預備環境，deploy/services.json）：/gm/ 照遊戲一樣轉送（同一個區塊範本），大廳的那一格是「開啟」連過去；
+# 沒部署的營運後台不列、網址是一般的 404
+keep=$port
+start_edge "$name-edge-gm" "$tmp/edge-gm.caddy"
+for _ in $(seq 1 30); do [[ "$(req /gm/readyz)" == 200 ]] && break; sleep 0.5; done # 等主動健康檢查看到它
+check "GM 後台：首頁到自己的伺服器、前綴已剝掉" /gm/ 200 "game=gm path=/ "
+check "GM 後台：API 路徑到自己的伺服器" /gm/api/v1/players 200 "game=gm path=/api/v1/players "
+location "GM 後台：少了結尾斜線就補上" /gm 308 /gm/
+for p in /gm/metrics /gm/debug/pprof/ /gm//metrics /gm/METRICS /gm/internal/../metrics /gm/internal/gm/v1/adjust; do
+  check "GM 後台：管理路徑對公網 404：$p" "$p" 404 ""
+done
+req /gm/api/v1/players -H "X-Real-IP: 203.0.113.9" -H "X-Forwarded-For: 203.0.113.8" >/dev/null
+real=$(sed -nE "s/.* real_ip=([^[:space:]]*).*/\1/p" "$tmp/body")
+if [[ -n "$real" && "$real" != 203.0.113.* ]]; then echo "通過  GM 後台：X-Real-IP 被覆寫"; else echo "未通過  GM 後台的伺服器看到 X-Real-IP「$real」"; fail=1; fi
+check "放了 GM 後台時大廳的那一格連到 /gm/" / 200 'data-testid="lobby-open-gm" href="/gm/"'
+if grep -qE 'lobby-tool-ops|建置中' "$tmp/body"; then echo "未通過  部署了 GM 後台時大廳列了沒部署的營運後台或「建置中」"; fail=1; else echo "通過  部署了 GM 後台時大廳只列 GM 後台"; fi
+check "部署了 GM 後台時沒部署的營運後台是 404" /ops/ 404 ""
+check "部署了 GM 後台時營運後台底下的管理路徑也是 404" /ops/metrics 404 ""
+check "放了 GM 後台時遊戲照常" /memory-rush/v1/auth/guest 200 "slot="
 port=$keep
 
 # edge-caddy 平台的全域設定（deploy/README.md「平台的約定」來源 IP 那一條，驗收 E4）：aws-infra 的 install.sh 產生

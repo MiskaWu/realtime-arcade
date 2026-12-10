@@ -5,7 +5,7 @@
 # 網址可以帶路徑前綴（對外是 https://<網域>/memory-rush/），結尾斜線可有可無：先去掉結尾斜線，curl 接 /healthz 這類路徑、
 # bot 的 --base 用去掉斜線的網址（bot 自己補斜線再解析），Playwright 開頁時補回斜線。
 # 清單是空的、項目格式不對、列了沒宣告 server 的遊戲、或宣告了的遊戲沒給網址，都記未通過。
-# 這個環境故意沒放的遊戲用 L6_SKIP 列出（以空白分隔，deploy/ci/games.sh 的 skipped）：報告裡記「略過」，不算失敗。
+# 這個環境故意沒放的遊戲用 L6_SKIP 列出（以空白分隔，deploy/ci/services.sh 的 skipped）：報告裡記「略過」，不算失敗。
 # 每款逐項檢查，每項各自記結果，一項紅不遮住其他項（lessons L-014）：
 #   1. /healthz、/readyz 回 200
 #   2. 公網打 /metrics、/debug/pprof/、/debug/hash 得 404（驗收 E3，解讀成 /debug/*；/debug/hash 只在測試模式存在，正式不能開）
@@ -144,7 +144,7 @@ done
 for id in $declared; do
   [[ "$given" == *" $id "* ]] && continue
   if [[ "$skip" == *" $id "* ]]; then
-    record "$id" 略過 "這個環境沒放（deploy/ci/games.sh）"
+    record "$id" 略過 "這個環境沒放（deploy/ci/services.sh）"
   else
     record "$id" 未通過 "宣告了 server，清單卻沒有它的網址"
   fi
