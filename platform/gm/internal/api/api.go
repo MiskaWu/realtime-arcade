@@ -1,0 +1,226 @@
+// Package api 是 GM 後台的 HTTP API：示範登入、玩家查詢、申請、稽核紀錄，以及積分調整、核准、駁回三道寫入指令。
+//
+// 規則都在 gm.Service：這一層只做身分（權杖換成 gm.Actor）、限流、讀寫 JSON、把錯誤換成代碼。
+// 路由、回應與錯誤代碼見 platform/gm/README.md 的「HTTP API」。
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/MiskaWu/realtime-arcade/platform/gm"
+)
+
+// Service 是 API 用到的 gm.Service 方法；介面定義在使用端，測試可以換掉其中一個。
+type Service interface {
+	Do(ctx context.Context, a gm.Actor, c gm.Command) (gm.Result, error)
+	Player(ctx context.Context, a gm.Actor, g gm.GameID, p gm.PlayerID) (gm.PlayerView, error)
+	Requests(ctx context.Context, a gm.Actor) ([]gm.Request, error)
+	AuditLog(ctx context.Context, a gm.Actor, after uint64, limit int) ([]gm.Record, error)
+	Dangling(ctx context.Context, a gm.Actor) ([]gm.Record, error)
+}
+
+// Game 是一款遊戲在後台的樣子。
+type Game struct {
+	ID        gm.GameID
+	Name      string
+	Connected bool // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
+}
+
+// Limits 是積分調整的規定，給畫面顯示用；數值和 gm.Policy 同一份設定。
+type Limits struct {
+	Threshold int64
+	Limit     int64
+	Window    time.Duration
+	TTL       time.Duration
+}
+
+// Config 是 API 的設定。
+type Config struct {
+	Service Service
+	Games   []Game
+	Env     Env
+	Limits  Limits
+	Proxies []netip.Addr // 受信任的反向代理：只有它們帶的 X-Real-IP 算數
+	Clock   gm.Clock
+	Rand    io.Reader    // nil 用 crypto/rand
+	Log     *slog.Logger // nil 用 slog.Default()
+}
+
+// ErrConfig 是設定不合規定。
+var ErrConfig = errors.New("GM API 的設定不合規定")
+
+// API 是 GM 後台的 HTTP 處理者。
+type API struct {
+	cfg      Config
+	log      *slog.Logger
+	mux      *http.ServeMux
+	sessions *sessions
+	reads    *limiter // 每個來源的全部請求
+	logins   *limiter // 每個來源的示範登入
+	writes   *limiter // 每個來源的寫入
+	global   *limiter // 全部來源的寫入
+	draining atomic.Bool
+}
+
+// New 檢查設定、建好路由。
+func New(cfg Config) (*API, error) {
+	if err := check(cfg); err != nil {
+		return nil, err
+	}
+	if cfg.Rand == nil {
+		cfg.Rand = rand.Reader
+	}
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	a := &API{
+		cfg: cfg, log: log, sessions: newSessions(),
+		reads: newLimiter(ReadsPerMinute), logins: newLimiter(SessionsPerMinute),
+		writes: newLimiter(WritesPerMinute), global: newLimiter(WritesGlobalPerMinute),
+	}
+	a.mux = a.routes()
+	return a, nil
+}
+
+func check(cfg Config) error {
+	if cfg.Service == nil || cfg.Clock == nil {
+		return fmt.Errorf("沒有服務或時鐘：%w", ErrConfig)
+	}
+	if _, err := ParseEnv(string(cfg.Env)); err != nil || cfg.Env == "" {
+		return fmt.Errorf("環境 %q：%w", cfg.Env, ErrConfig)
+	}
+	seen := map[gm.GameID]bool{}
+	for _, g := range cfg.Games {
+		if !gm.ValidID(string(g.ID)) || g.Name == "" || seen[g.ID] {
+			return fmt.Errorf("遊戲 %q：%w", g.ID, ErrConfig)
+		}
+		seen[g.ID] = true
+	}
+	return nil
+}
+
+func (a *API) routes() *http.ServeMux {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", a.healthz)
+	m.HandleFunc("GET /readyz", a.readyz)
+	m.HandleFunc("GET /v1/info", a.open(a.info))
+	m.HandleFunc("GET /v1/demo/personas", a.open(a.demoOnly(a.personas)))
+	m.HandleFunc("POST /v1/demo/sessions", a.open(a.demoOnly(a.login)))
+	m.HandleFunc("GET /v1/me", a.authed(a.me))
+	m.HandleFunc("DELETE /v1/session", a.authed(a.logout))
+	m.HandleFunc("GET /v1/players/{game}/{player}", a.authed(a.player))
+	m.HandleFunc("GET /v1/requests", a.authed(a.requests))
+	m.HandleFunc("GET /v1/audit", a.authed(a.audit))
+	m.HandleFunc("GET /v1/audit/dangling", a.authed(a.dangling))
+	m.HandleFunc("POST /v1/adjust", a.writer(a.adjust))
+	m.HandleFunc("POST /v1/approve", a.writer(a.approve))
+	m.HandleFunc("POST /v1/reject", a.writer(a.reject))
+	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fail(w, http.StatusNotFound, "not_found") })
+	return m
+}
+
+// ServeHTTP 加上安全標頭再交給路由。回應只有 JSON：不讓瀏覽器猜型別、不能被嵌進框架、不帶來源網址。
+func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	a.mux.ServeHTTP(w, r)
+}
+
+// Drain 讓就緒檢查回 503：收到停止訊號後呼叫，代理就不再送新的請求進來。
+func (a *API) Drain() { a.draining.Store(true) }
+
+// Draining 回報 Drain 之後的狀態。
+func (a *API) Draining() bool { return a.draining.Load() }
+
+func (a *API) healthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (a *API) readyz(w http.ResponseWriter, _ *http.Request) {
+	if a.draining.Load() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "draining"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// caller 是請求的來源與（登入後的）身分。
+type caller struct {
+	ip    string
+	token string
+	sess  session
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, c caller)
+
+// open 是不用登入的路由：只算每個來源的請求數。
+func (a *API) open(h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c := caller{ip: clientIP(r.Context(), a.log, r, a.cfg.Proxies)}
+		if a.limited(w, a.reads, c.ip) {
+			return
+		}
+		h(w, r, c)
+	}
+}
+
+// authed 要有效的權杖：沒有、錯的、過期的、登出的一律 401，不分原因。
+func (a *API) authed(h handler) http.HandlerFunc {
+	return a.open(func(w http.ResponseWriter, r *http.Request, c caller) {
+		tok, ok := bearer(r)
+		if ok {
+			c.sess, ok = a.sessions.lookup(tok, a.cfg.Clock.Now())
+		}
+		if !ok {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			fail(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		c.token = tok
+		h(w, r, c)
+	})
+}
+
+// writer 是寫入指令：登入之後才算寫入的額度，沒登入的請求用不掉別人的全體額度。
+func (a *API) writer(h handler) http.HandlerFunc {
+	return a.authed(func(w http.ResponseWriter, r *http.Request, c caller) {
+		if a.limited(w, a.writes, c.ip) || a.limited(w, a.global, "") {
+			return
+		}
+		h(w, r, c)
+	})
+}
+
+func (a *API) demoOnly(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request, c caller) {
+		if !a.cfg.Env.Demo() {
+			fail(w, http.StatusNotFound, "not_found")
+			return
+		}
+		h(w, r, c)
+	}
+}
+
+// limited 在額度用完時回 429 並帶 Retry-After（補回一次額度要的秒數）。
+func (a *API) limited(w http.ResponseWriter, l *limiter, key string) bool {
+	if l.allow(key, a.cfg.Clock.Now()) {
+		return false
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int((time.Minute/time.Duration(l.n)+time.Second-1)/time.Second)))
+	fail(w, http.StatusTooManyRequests, "rate_limited")
+	return true
+}

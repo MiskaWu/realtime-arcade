@@ -1,0 +1,157 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
+)
+
+// Config 是 GM 服務的全部設定，從 MR_ 前綴的環境變數讀（名字與遊戲的服務相同，部署包照同一套給）。
+type Config struct {
+	Addr            string // 公開埠：API（之後加上頁面）
+	AdminAddr       string // 管理埠：/metrics，只綁本機或私有網段
+	ShutdownTimeout time.Duration
+	TrustedProxies  []netip.Addr
+	Env             api.Env       // MR_GM_ENV；沒設是正式：寫入關閉、沒有示範登入
+	LedgerTimeout   time.Duration // 等遊戲帳本回應的上限
+	ChainCheck      time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
+
+	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。沒設 BaccaratPort 時百家樂也記在替身；正式環境不接（ADR-0006 決策 5）。
+	BaccaratPort uint16       // MR_GM_BACCARAT_PORT：百家樂 GM 監聽的埠
+	Project      string       // MR_PROJECT：部署的專案名，組出固定身分 <名稱>.<專案>.internal 與位子別名 <專案>-<遊戲>-a、-b
+	EdgeNet      netip.Prefix // MR_EDGE_NET：edge 網段；位子別名只接受解析到這個網段裡的位址
+	Bundle       string       // MR_SVC_BUNDLE：GM 的用戶端憑據檔，預設 /run/secrets/svc
+	// Resolve 把位子別名解析成位址；零值查名稱解析（IPv4）。只給測試換，Load 不設。
+	Resolve func(ctx context.Context, host string, port uint16) ([]netip.AddrPort, error)
+}
+
+// ErrConfig 是設定不合規定。
+var ErrConfig = errors.New("GM 服務的設定不合規定")
+
+// Load 以 lookup（通常是 os.LookupEnv）讀設定並驗證；不認得的值報錯，不猜。
+func Load(lookup func(string) (string, bool)) (Config, error) {
+	get := func(k, def string) string {
+		if v, ok := lookup(k); ok && v != "" {
+			return v
+		}
+		return def
+	}
+	c := Config{
+		Addr: get("MR_ADDR", "127.0.0.1:8080"), AdminAddr: get("MR_ADMIN_ADDR", "127.0.0.1:9090"),
+		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"),
+	}
+	var err error
+	if c.Env, err = api.ParseEnv(get("MR_GM_ENV", "")); err != nil {
+		return c, fmt.Errorf("MR_GM_ENV：%w：%w", ErrConfig, err)
+	}
+	if c.ShutdownTimeout, err = ms(get("MR_SHUTDOWN_TIMEOUT_MS", "30000")); err != nil {
+		return c, fmt.Errorf("MR_SHUTDOWN_TIMEOUT_MS：%w", err)
+	}
+	if c.LedgerTimeout, err = ms(get("MR_GM_LEDGER_TIMEOUT_MS", "5000")); err != nil || c.LedgerTimeout == 0 || c.LedgerTimeout >= c.ShutdownTimeout {
+		return c, fmt.Errorf("MR_GM_LEDGER_TIMEOUT_MS 要大於 0、小於停止寬限：%w", ErrConfig)
+	}
+	if c.TrustedProxies, err = proxies(get("MR_TRUSTED_PROXIES", "")); err != nil {
+		return c, fmt.Errorf("MR_TRUSTED_PROXIES：%w", err)
+	}
+	if !privateAddr(c.AdminAddr) {
+		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段：%w", c.AdminAddr, ErrConfig)
+	}
+	if c.ChainCheck, err = ms(get("MR_GM_CHAIN_CHECK_MS", "60000")); err != nil || c.ChainCheck < time.Second {
+		return c, fmt.Errorf("MR_GM_CHAIN_CHECK_MS 至少 1000：%w", ErrConfig)
+	}
+	if c.BaccaratPort, err = port(get("MR_GM_BACCARAT_PORT", "")); err != nil {
+		return c, fmt.Errorf("MR_GM_BACCARAT_PORT：%w", err)
+	}
+	if c.BaccaratPort == 0 {
+		return c, nil
+	}
+	if c.Env == api.EnvProd {
+		return c, fmt.Errorf("正式環境不接遊戲的帳本（ADR-0006 決策 5）：%w", ErrConfig)
+	}
+	if _, idErr := svclink.ParseIdentity(string(identity("gm", c.Project))); idErr != nil {
+		return c, fmt.Errorf("MR_PROJECT %q：%w：%w", c.Project, ErrConfig, idErr)
+	}
+	if c.EdgeNet, err = edge(get("MR_EDGE_NET", "")); err != nil {
+		return c, fmt.Errorf("MR_EDGE_NET：%w", err)
+	}
+	if !filepath.IsAbs(c.Bundle) {
+		return c, fmt.Errorf("MR_SVC_BUNDLE %q 要是絕對路徑：%w", c.Bundle, ErrConfig)
+	}
+	return c, nil
+}
+
+// Masked 是可以寫進日誌的設定（沒有秘密：憑據只記路徑）。
+func (c Config) Masked() []any {
+	return []any{
+		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"project", c.Project, "baccarat_port", c.BaccaratPort, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle,
+	}
+}
+
+// identity 是固定身分 <名稱>.<專案>.internal（ADR-0006 決策 2）。
+func identity(name, project string) svclink.Identity {
+	return svclink.Identity(name + "." + project + ".internal")
+}
+
+// edge 只收 IPv4 /24 或更窄、寫成網段起點的網段（同遊戲端 svclink.ServerConfig.Edge），而且要是私有或本機網段。
+func edge(s string) (netip.Prefix, error) {
+	p, err := netip.ParsePrefix(s)
+	if err != nil || !p.Addr().Is4() || (!p.Addr().IsPrivate() && !p.Addr().IsLoopback()) || p.Bits() < 24 || p.Masked() != p {
+		return netip.Prefix{}, fmt.Errorf("%q 不是私有或本機、/24 以內、對齊的 IPv4 網段：%w", s, ErrConfig)
+	}
+	return p, nil
+}
+
+func port(s string) (uint16, error) {
+	if s == "" {
+		return 0, nil
+	}
+	v, err := strconv.ParseUint(s, 10, 16)
+	if err != nil || v == 0 {
+		return 0, fmt.Errorf("%q 不是 1 到 65535 的埠：%w", s, ErrConfig)
+	}
+	return uint16(v), nil
+}
+
+// privateAddr：管理埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址；主機名照用（部署平台的內網名稱）。
+func privateAddr(addr string) bool {
+	h, _, err := net.SplitHostPort(addr)
+	if err != nil || h == "" {
+		return false
+	}
+	ip, err := netip.ParseAddr(h)
+	return err != nil || ip.IsLoopback() || ip.IsPrivate()
+}
+
+// proxies 只收單一位址，而且要是本機或私有網段；不收主機名與網段（理由同百家樂的設定，docs/backend.md §3）。
+func proxies(s string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for item := range strings.SplitSeq(s, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil || a.Zone() != "" || (!a.Unmap().IsLoopback() && !a.Unmap().IsPrivate()) {
+			return nil, fmt.Errorf("%q 不是本機或私有網段的單一位址：%w", item, ErrConfig)
+		}
+		out = append(out, a.Unmap())
+	}
+	return out, nil
+}
+
+func ms(s string) (time.Duration, error) {
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 0 {
+		return 0, fmt.Errorf("%q 不是毫秒數：%w", s, ErrConfig)
+	}
+	return time.Duration(v) * time.Millisecond, nil
+}

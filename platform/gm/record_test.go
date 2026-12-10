@@ -94,6 +94,7 @@ var changers = map[reflect.Kind]func(reflect.Value){
 	reflect.String: func(f reflect.Value) { f.SetString(f.String() + "x") },
 	reflect.Int64:  func(f reflect.Value) { f.SetInt(f.Int() + 1) },
 	reflect.Uint64: func(f reflect.Value) { f.SetUint(f.Uint() + 1) },
+	reflect.Bool:   func(f reflect.Value) { f.SetBool(!f.Bool()) },
 	reflect.Slice: func(f reflect.Value) {
 		f.Set(reflect.Append(reflect.MakeSlice(f.Type(), 0, f.Len()+1), reflect.Zero(f.Type().Elem())))
 	},
