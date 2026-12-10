@@ -106,6 +106,10 @@ expect_out 0 "提示把代理定義裡其他種類的必須修改列建議" "改
 expect_out 0 "資安重點的提示帶資安清單" "JWT" "$here/review-prompt.sh" fallback reviewer-security 1
 expect_out 0 "數學重點的提示帶數學清單" "RTP" "$here/review-prompt.sh" fallback reviewer-math 1
 expect_out 0 "第二輪複查的提示只看上一輪的必須修" "只複查" "$here/review-prompt.sh" recheck reviewer 1
+# 第二輪不重審整個差異，所以修法以外的改動不能就這樣合進去：要列為必須修（#182 第 1 輪審查必須修 1，憲法第 6 條）
+expect_out 0 "第二輪複查：修法以外的改動列為必須修" "不屬於那幾條修法的改動，列為必須修" "$here/review-prompt.sh" recheck reviewer 1
+expect_out 0 "第二輪複查：修法以外的改動標資安、繞過必要的審查" "繞過必要的審查" "$here/review-prompt.sh" recheck reviewer 1
+expect_out 0 "不確定是不是資安就列為必須修" "不確定是否屬於資安，列為必須修" "$here/review-prompt.sh" fallback reviewer 1
 expect_out 0 "審查 workflow 的提示要填每條必須修的類別" "must_fix_kinds" "$here/review-prompt.sh" workflow reviewer 1
 nodesign() { ! "$here/review-prompt.sh" fallback reviewer 1 | grep -qE '設計評分表|JWT'; }
 expect 0 "沒有重點的提示不帶設計評分表與資安清單" nodesign
