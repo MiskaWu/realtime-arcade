@@ -1,0 +1,44 @@
+flowchart LR
+    P["玩家瀏覽器"] --> CF["Cloudflare 代理"]
+    CF --> EC
+
+    subgraph HOST["自建多租戶 AWS 主機（podman）"]
+        EC["edge-caddy<br/>每款在 /遊戲名/ 底下"]
+        subgraph NEXT["預備環境 arcade-next"]
+            LOBBY["大廳 /<br/>（進行中）"]
+            MR["搶記憶體<br/>a / b 兩個位子換版"]
+            BA["百家樂<br/>a / b 兩個位子換版"]
+            SL["老虎機<br/>a / b 兩個位子換版"]
+            OPS["營運後台 /ops/<br/>只讀統計（進行中）"]
+            GM["GM 後台 /gm/<br/>經帳本調整積分（進行中）"]
+            PG[("PostgreSQL<br/>只在專案內部網路")]
+        end
+        PS["Parameter Store<br/>同步成 podman secret"]
+    end
+
+    EC --> LOBBY
+    EC --> MR
+    EC --> BA
+    EC --> SL
+    EC --> OPS
+    EC --> GM
+    MR --> PG
+    OPS -. "統計埠（唯讀）" .-> MR
+    OPS -. "統計埠（唯讀）" .-> BA
+    OPS -. "統計埠（唯讀）" .-> SL
+    GM -. "GM 埠（私有網路）" .-> BA
+    PS -. 密鑰 .-> NEXT
+
+    subgraph CI["GitHub Actions"]
+        BUILD["建 arm64 映像<br/>只拿最小權限"]
+        DEP["OIDC 換短期憑證<br/>推映像、部署"]
+        L6["部署後 L6 冒煙<br/>bot 一局＋手機錄影"]
+        REL["release.yml<br/>擁有者核准 prod 才部署"]
+    end
+
+    BUILD --> DEP --> NEXT
+    DEP --> L6
+    L6 --> REL --> PROD["正式環境 arcade<br/>成功才打版本號"]
+
+    EKS["EKS 平行驗證<br/>同一份映像、Helm 套件"]
+    DEP -. 同映像 .-> EKS

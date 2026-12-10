@@ -3,27 +3,42 @@
 即時多人 H5 遊戲平台：同一套憲法、驗證流程與腳手架，量產多款遊戲。所有遊戲只用遊戲內積分，**不儲值、不兌換、不碰現金**。
 一個人加數個 AI 模型，在這個 monorepo 裡完成；每款遊戲是 `games/` 底下的一個資料夾。
 
-## 試玩與門檻進度
+<!-- 主視覺位置：美術換皮完成後放截圖（docs/img/），目前先留空 -->
 
-預備環境每次 `main` 更新就自動部署（網址在 `arcade-next.miskawu.com`）。「門檻」是 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv) 列出的、還沒補齊的必備項目；補齊且擁有者試玩核准之前，不進正式大廳、不計數（[驗收條件](docs/handoff/07-acceptance-criteria.md)）。
+## 試玩
 
-| 遊戲 | 預備環境 | 門檻進度（還缺哪些） |
+預備環境每次 `main` 更新就自動部署，網址在 `arcade-next.miskawu.com`。「門檻」是 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv) 列出的、還沒補齊的必備項目；補齊且擁有者試玩核准之前，不進正式大廳、不計數（[驗收條件](docs/handoff/07-acceptance-criteria.md)）。整體的服務拓樸見 [docs/architecture.md](docs/architecture.md)。
+
+| 入口 | 網址 | 狀態 |
 |---|---|---|
-| 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade-next.miskawu.com/memory-rush/) | 企劃書、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學複核、數學報告 |
-| 百家樂：共用牌桌、三區下注 | [試玩](https://arcade-next.miskawu.com/baccarat/) | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學報告、玩家端驗算面板 |
-| 老虎機：四種線注、一局結算 | [試玩](https://arcade-next.miskawu.com/slots/) | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、數學複核、數學報告、紀錄頁與驗算面板 |
+| 大廳 | [arcade-next.miskawu.com](https://arcade-next.miskawu.com/) | 進行中：大廳還在部署線上，現在根目錄會轉到搶記憶體；這是目標網址 |
+| 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade-next.miskawu.com/memory-rush/) | 預備環境 |
+| 百家樂：共用牌桌、三區下注 | [試玩](https://arcade-next.miskawu.com/baccarat/) | 預備環境 |
+| 老虎機：四種線注、一局結算 | [試玩](https://arcade-next.miskawu.com/slots/) | 預備環境 |
+| 營運後台：只讀各款的統計 | [/ops/](https://arcade-next.miskawu.com/ops/) | 進行中：統計介面已合併（[ADR-0002](docs/adr/0002-ops-backoffice.md)），頁面還沒上線；這是目標網址 |
+| GM 後台：積分調整、稽核（示範身分） | [/gm/](https://arcade-next.miskawu.com/gm/) | 進行中：權限表與帳本調整已合併（[ADR-0005](docs/adr/0005-gm-backoffice.md)），頁面還沒上線；這是目標網址 |
+
+各款還缺的門檻項目（來源 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv)）：
+
+| 遊戲 | 還缺哪些 |
+|---|---|
+| 搶記憶體 | 企劃書、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學複核、數學報告 |
+| 百家樂 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學報告、玩家端驗算面板 |
+| 老虎機 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、數學複核、數學報告、紀錄頁與驗算面板、未完成局的處理、用戶端回報 |
 
 ## 七項主張與目前的證據
 
+證據對照的是 `main` 的現況（`afa18c7` 之後）。還沒有的寫「進行中」並連到追蹤項目。
+
 | 主張 | 目前的證據 |
 |---|---|
-| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體、百家樂、老虎機三款都已在預備環境。 |
-| C2 做得對 | 三款中，搶記憶體與百家樂有 RTP 的窮舉與收斂測試，老虎機的數學報告還在補；百家樂的[數學複核紀錄](games/baccarat/docs/math-review)有多輪。重複結算、弱網路與斷線的自動測試進行中，見[上表的門檻進度](scripts/conformance-pending.tsv)。 |
-| C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR。新增一款的邊際成本還沒量，進行中。 |
-| C4 懂整門生意 | 版面與狀態稿已合併（[搶記憶體的設計稿](games/memory-rush/docs/design/README.md)）；GM 後台的[權限表](platform/gm/README.md)已合併；營運後台介面進行中（[PR](https://github.com/MiskaWu/realtime-arcade/pull/75)）；GM 後台的畫面與 SinShot 進行中，進度看[交接文件](docs/handoff.md)。 |
-| C5 能上線與維運 | `main` 更新自動部署預備環境（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）已寫好，正式環境等擁有者核准，尚未用過；EKS 平行驗證進行中。 |
-| C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁最下方；沒過門檻不計數。每個數字都連到結果檔。 |
-| C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)已有；觀點文只有[大綱](docs/viewpoint.md)，正文進行中。 |
+| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體（即時射擊）、百家樂（牌桌）、老虎機（單次請求）三種形狀都在預備環境，部署包用同一份映像收三款（[deploy/README.md](deploy/README.md)）。 |
+| C2 做得對 | 百家樂與老虎機各有[數學複核紀錄](games/baccarat/docs/math-review)（老虎機的在[這裡](games/slots/docs/math-review)）；搶記憶體的數學複核還缺。四種網路條件的[共用測試套件](tools/netsim)已合併，各款接上進行中；演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。重複結算測試與數學報告進行中，見[門檻進度](scripts/conformance-pending.tsv)。 |
+| C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
+| C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）；營運後台與 GM 後台的頁面進行中，進度看[交接文件](docs/handoff.md)；SinShot 進行中。 |
+| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）已寫好，正式環境等擁有者核准，尚未用過；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
+| C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
+| C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有；觀點文只有[大綱](docs/viewpoint.md)，正文進行中。 |
 
 ## 數字
 
@@ -33,25 +48,28 @@
 | 項目 | 結果 | 出處 |
 |---|---|---|
 | 規格到第一個可玩版本（小時） | 搶記憶體 13.2、百家樂 34.9、老虎機 36.6 | [spec-hours.json](docs/results/spec-hours.json) |
-| 被門檻擋下的 PR（個） | 63 個 PR 中有 33 個被 CI 或審查擋下（CI 紅 21 個，其中 15 個發生時 main 本身也紅；審查不通過 15 個 PR、25 輪），另有 17 個關掉重切；CI 紅含環境造成的失敗，審查是人工貼的結論，數字只是上限 | [gate-stats.json](docs/results/gate-stats.json) |
+| 被門檻擋下的 PR（個） | 88 個 PR 中有 36 個被 CI 或審查擋下（CI 紅 24 個，其中 16 個發生時 main 本身也紅；審查不通過 15 個 PR、25 輪），另有 21 個關掉重切；CI 紅含環境造成的失敗，審查是人工貼的結論，數字只是上限 | [gate-stats.json](docs/results/gate-stats.json) |
 <!-- numbers:end -->
 
 ## 請試著弄斷它
 
-1. 開啟上面的預備環境網址，打一局搶記憶體；局終按「我要驗牌」，看瀏覽器用公開種子自己重算的結果是否全部吻合。
-2. 打開百家樂，同一桌多開幾個分頁下注，看各分頁的牌面與結算是否一致。
-3. 想找證據：被擋下的 PR 與審查結論在[被擋下的 PR 統計](docs/results/gate-stats.json)裡逐筆列出；各款的規格與規章在 `games/<遊戲>/docs/`。
+1. **搶記憶體**：開預備環境的[搶記憶體](https://arcade-next.miskawu.com/memory-rush/)打一局，局終按「我要驗牌」，看瀏覽器用公開種子自己重算的結果是否全部吻合。
+2. **百家樂**：開[百家樂](https://arcade-next.miskawu.com/baccarat/)，同一桌多開幾個分頁下注，看各分頁的牌面與結算是否一致；試著在發牌途中重新整理，看那一局的結果有沒有消失。
+3. **老虎機**：開[老虎機](https://arcade-next.miskawu.com/slots/)，轉幾局後重新整理，看餘額與上一局結果是否仍對得上；試著連點轉動，看同一局有沒有被結算兩次。
+4. 想找證據：被擋下的 PR 與審查結論在[被擋下的 PR 統計](docs/results/gate-stats.json)裡逐筆列出；各款的規格與規章在 `games/<遊戲>/docs/`。
 
 斷線重連目前只有約 5 秒的重試（見[同步設計](games/memory-rush/docs/spec/netcode.md)），不適合拿來測，這是已知限制。
 
 ## 已知限制
 
-- 兩款都還有門檻項目沒補齊（見上面的門檻進度），所以還不進正式大廳、不計數。
+- 三款都還有門檻項目沒補齊（見上面的門檻進度），所以還不進正式大廳、不計數。
 - 審查 workflow（[review.yml](.github/workflows/review.yml)）目前沒有一次成功啟動；實際的審查由協調線派獨立審查代理執行，結論貼在 PR 留言，所以「合併由審查把關」目前是手動流程。
 - AI 代理使用擁有者的 GitHub 身分；審查與上架核准是流程規則加減速帶，不是技術隔離。
-- 搶記憶體的畫面是程式繪製的占位；手感調校需要真人在弱網路上試玩，尚未做。
+- 百家樂與老虎機的帳放在記憶體，預備環境每次部署都會清空；只有搶記憶體用 PostgreSQL。
+- GM 的積分調整目前只接百家樂；正式環境的 GM 一律拒絕寫入，緊急停收走部署流程。
+- 營運後台與 GM 後台的頁面進行中，上面的 /ops/、/gm/ 是目標網址；已合併的是介面、權限表與帳本。大廳同理。
+- 搶記憶體的畫面是程式繪製的占位，美術換皮進行中；手感調校需要真人在弱網路上試玩，尚未做。
 - 斷線重連只重試約 5 秒，重新整理頁面會丟座位。
-- 營運後台與 GM 後台還沒有可用版本，沒有真實玩家資料。
 
 ---
 
@@ -73,33 +91,46 @@
 
 ## 平台
 
-現在共用的是**方法**，不是程式：憲法（[CONSTITUTION.md](CONSTITUTION.md)）、驗證金字塔、AI 開發流程、靜態檢查、CI 與目錄慣例都只維護一份，每款遊戲直接沿用。
+共用有兩層。第一層是**方法**：憲法（[CONSTITUTION.md](CONSTITUTION.md)）、驗證金字塔、AI 開發流程、靜態檢查、CI 與目錄慣例只維護一份，每款遊戲直接沿用。
+第二層是**程式**：[ADR-0003](docs/adr/0003-platform-modules.md) 取代了原本「等第二款再抽」的做法，因為第二、三款已經各自複製完了；規則是有兩個以上確定使用者的能力現在就做成 `platform/` 的模組，其餘留在遊戲裡並逐項寫明理由。
+依賴方向由憲法第 13 條強制：`platform/` 不依賴任何遊戲，遊戲之間互不依賴（depguard 逐款檢查）。
 
-程式的共用等第二款遊戲才抽：只有一個用例時抽出來的介面一定會猜錯。候選是連線層、房間 actor 與 tick 迴圈、配對與 bot 補位、訪客登入、
-重播與黃金重播框架、bot 用戶端框架、觀測與優雅關機、前端 net／state 骨架與 app 殼、驗證框架。抽取條件與步驟見
-[ADR-0001](docs/adr/0001-monorepo-platform.md)；依賴方向由憲法第 13 條強制：`platform/` 不依賴任何遊戲，遊戲之間互不依賴。
+| 模組 | 一句話 | 使用者（現況） |
+|---|---|---|
+| [session](platform/session/README.md) | 訪客憑證的簽發與驗證、訪客取名 | 搶記憶體已改用；百家樂、老虎機待改用，期限記在 [scripts/platform-modules.tsv](scripts/platform-modules.tsv) |
+| [ledger](platform/ledger/README.md) | 複式、只增不改、交易鍵冪等的積分帳本（連接埠、記憶體轉接器、契約測試） | GM 後台的帳本連接埠照它的形狀；遊戲端改用待接 |
+| [opsmetrics](platform/opsmetrics/SPEC.md) | 各款統計端點的共同介面與協定（`arcadeops.v1`） | 營運後台（進行中）只經它取資料；三款的統計端點待接，列在門檻清單 |
+| [gm](platform/gm/README.md) | GM 後台的核心：四種角色的權限表、積分調整、雙人核准、雜湊串起的稽核紀錄 | GM 後台頁面（進行中）；目前只接百家樂 |
+
+每個模組有自己的 README（介面、使用者、不做什麼），對外介面不超過五個方法。模組的線上格式（憑證欄位、交易鍵）由模組的測試釘住，改名會讓已經發出去的東西失效。
 
 ```mermaid
 flowchart TB
     subgraph Repo["realtime-arcade（單一 Go module、單一 pnpm workspace、單一 buf module）"]
-        PROTO["proto/&lt;id&gt;/v1<br/>各遊戲協定"]
+        PROTO["proto/<br/>各遊戲協定與 arcadeops 統計介面"]
         GEN["gen/go<br/>產生碼"]
-        PLATFORM["platform/<br/>刻意留空，第二款遊戲時抽取"]
+        subgraph PLATFORM["platform/"]
+            SESS["session"]
+            LEDG["ledger"]
+            OPSM["opsmetrics"]
+            GMM["gm"]
+        end
         subgraph Games["games/"]
-            MR["memory-rush/<br/>docs、cmd、internal、web、bots、db、testdata、perf"]
-            NEXT["&lt;下一款&gt;/<br/>（候選）"]
+            MR["memory-rush"]
+            BA["baccarat"]
+            SL["slots"]
         end
         SHARED["CONSTITUTION、AGENTS、CLAUDE、.claude/、docs/、scripts/、Makefile、CI<br/>共用的方法"]
     end
-    PROTO --> GEN --> MR
-    PLATFORM -. 第二款遊戲後 .-> MR
-    PLATFORM -. 第二款遊戲後 .-> NEXT
+    PROTO --> GEN --> Games
+    PLATFORM --> Games
     SHARED -.-> Games
+    SHARED -.-> PLATFORM
 ```
 
 ## 搶記憶體（Memory Rush）
 
-> Demo：TBD（部署列在路線圖「之後」）。
+> 試玩：[預備環境](https://arcade-next.miskawu.com/memory-rush/)（服務拓樸見 [docs/architecture.md](docs/architecture.md)）。
 
 > 2026 年，AI 伺服器把記憶體產能吃光：記憶卡、記憶體、SSD、顯示卡全面漲價。
 > 四個人搶同一批貨，行情每 50 毫秒跳一次。90 秒後，誰手上的庫存最值錢？
@@ -265,17 +296,34 @@ flowchart LR
 
 ## AI 開發流程
 
-這個專案假設大部分程式碼由 AI 代理撰寫，所以重點不是「AI 寫得多快」，而是**怎麼讓錯誤跑不出去**：
+這個專案假設大部分程式碼由 AI 代理撰寫，所以重點不是「AI 寫得多快」，而是**怎麼讓錯誤跑不出去**。現況是：
+
+- **多條工作線並行**：每條線有自己的 worktree 與分支，一個 session 只做一個交付項；由一個協調 session 派工、開 PR、收結果（[工作線](docs/handoff/04-lanes.md)）。
+- **每個 PR 都過獨立審查**：審查代理看不到作者的實作過程，只看差異、規格與測試結果；第一輪依風險派（程式與架構、資安、數學、畫面各自加派），第二輪起只審差異（[審查流程](docs/handoff/04-lanes.md)）。審查 workflow 目前啟動不了，所以審查是協調線手動派、貼成 PR 留言（見已知限制）。
+- **只擋四種問題**：結果算錯（不能玩、積分或機率錯）、資安問題、規則數值錯、文件前後矛盾；缺測試、措辭與其他建議不擋合併，開追蹤單。
+- **第三輪還不過就交裁決**：由全新情境的裁決代理依憲法與驗收條件決定怎麼收尾，紀錄一筆一檔放 [docs/decisions/](docs/decisions/)；裁決不能放行未解的必須修。
+- **教訓一條一檔，靜態檢查優先**：每類錯誤記一筆（[docs/lessons/](docs/lessons)），先補 lint、測試或 CI 檢查把它擋住，教訓只是紀錄（[docs/lessons.md](docs/lessons.md)）。
+
+可查的統計（現查，時間是台北時間 2026-12-09 23:38；之後重跑會變）：
+
+| 項目 | 數字 | 怎麼查 |
+|---|---|---|
+| PR 總數／已合併 | 88／63 | `gh pr list --state all --limit 1000 --json number -q length`；加 `--state merged` 是已合併 |
+| 審查輪數／不通過的輪數 | 44／25 | [gate-stats.json](docs/results/gate-stats.json)，由 `scripts/gate-stats.sh` 數 PR 留言的「第○輪審查」標題；人工貼的結論，只是下限 |
+| 裁決紀錄 | 24 筆 | `ls docs/decisions \| grep -c '^20'` |
+| 教訓條目 | 65 筆 | `ls docs/lessons \| wc -l` |
+
+機制與檔案：
 
 | 機制 | 做什麼 | 檔案 |
 |---|---|---|
-| 憲法 | 13 條不可違反的原則，每條都附「如何被機器強制」；沒有強制手段的不寫進憲法 | [CONSTITUTION.md](CONSTITUTION.md) |
+| 憲法 | 不可違反的原則，每條都附「如何被機器強制」；沒有強制手段的不寫進憲法 | [CONSTITUTION.md](CONSTITUTION.md) |
 | 工作守則 | 指令、目錄地圖、完成定義 | [AGENTS.md](AGENTS.md)、[CLAUDE.md](CLAUDE.md) |
-| Hooks | 編輯後自動格式化與型別檢查；收工前強制 `make verify-fast`；產生碼與黃金檔禁止直接編輯 | [.claude/settings.json](.claude/settings.json) |
+| Hooks | 編輯後自動格式化；收工前強制 `make verify-fast`；產生碼與黃金檔禁止直接編輯 | [.claude/settings.json](.claude/settings.json) |
 | 技能 | `/verify-pyramid`、`/review-independent`、`/lesson` 等固定流程 | [.claude/skills/](.claude/skills/) |
-| 獨立代理 | 審查、驗證、效能、資安、素材，各自限定工具與模型；審查者看不到實作過程 | [.claude/agents/](.claude/agents/) |
+| 獨立代理 | 審查、驗證、效能、資安、數學、素材，各自限定工具與模型 | [.claude/agents/](.claude/agents/) |
 | 模型分工 | 依工作風險指定模型與思考等級，預設偏省 | [docs/ai-workflow.md](docs/ai-workflow.md) |
-| 錯誤→規則 | 每類 bug 記錄並盡量補成 lint／測試／CI | [docs/lessons.md](docs/lessons.md) |
+| 自主決策 | 原本要等擁有者的事，交裁決代理並留紀錄；只有六類事情停下來問擁有者 | [AGENTS.md](AGENTS.md)「自主決策」、[docs/decisions/](docs/decisions/) |
 
 ## 靜態檢查
 
@@ -348,7 +396,7 @@ make bot-py       # Python bot 跨語言冒煙
 
 - **決策**：repo 改名為中性的 realtime-arcade，搶記憶體移進 `games/memory-rush/`，`platform/` 先留空。
 - **理由**：這類產品每月推多款新遊戲，作品要證明的是「能穩定量產」，不是只做出一款。憲法、CI、驗證金字塔、AI 流程只維護一份，每款遊戲直接沿用；各遊戲從第一個 commit 到可玩、到 v1 的天數放在同一張表上，看得出後續遊戲有沒有變快。
-- **刻意不做**：不提前抽象，等第二款遊戲真的需要同一個能力才抽到 `platform/`；proto 不拆，`memoryrush.v1` 原封保留。
+- **刻意不做**：只有一個使用者的能力不抽到 `platform/`（有兩個以上確定使用者的才抽，見 [ADR-0003](docs/adr/0003-platform-modules.md)）；proto 不拆，`memoryrush.v1` 原封保留。
 - 決策、考慮過的選項與抽取規則見 [ADR-0001](docs/adr/0001-monorepo-platform.md)。
 
 ### 9. 多條 AI 工作線並行開發（2026-12-08 起）
@@ -394,7 +442,7 @@ go.mod                 單一 Go module
 package.json           單一 pnpm workspace（成員 games/*/web）
 proto/memoryrush/v1/   搶記憶體協定
 gen/go/                全部 proto 的 Go 產生碼
-platform/              刻意留空；抽取規則見 ADR-0001
+platform/              共用模組：session、ledger、opsmetrics、gm（見 ADR-0003）
 games/
   memory-rush/
     docs/              規則、同步、協定規格（spec/）、美術方向、路線圖
