@@ -389,6 +389,11 @@ gm_cases=(
   "GM 換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' $u_gm|Image=registry.example.com/other:1"
   "GM 加了 Exec|add_to Container $u_gm 'Exec=--flag'|平台服務的單元不收 Exec="
   "GM 後台的路由沒有內容安全政策|awk '/handle_path \/gm\// { s = 1 } s && /Content-Security-Policy/ { s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/gm/ 底下要帶內容安全政策"
+  "GM 的變數值開頭帶空白|add_to Container $u_gm 'Environment= MR_DB_HOST=$project-db'|只收範本的環境變數"
+  "GM 的變數鍵是小寫|add_to Container $u_gm 'Environment=mr_db_host=$project-db'|只收範本的環境變數"
+  "GM 的映像只換標籤|sed -i.bak 's#^Image=.*#Image=${image%:*}:other#' $u_gm|Image=${image%:*}:other"
+  "GM 的映像接了摘要|sed -i.bak 's#^Image=.*#&@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef#' $u_gm|Image=$image@sha256:"
+  "GM 的 Exec 鍵名前後有空白|add_to Container $u_gm 'Exec = --flag'|平台服務的單元不收 Exec="
 )
 
 # 正式環境（專案 arcade）的部署包才看得出來的案例：預備環境的名稱（arcade-next-…）也以 arcade- 開頭
