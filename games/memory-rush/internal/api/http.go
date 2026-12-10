@@ -93,8 +93,22 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// noFallbackSegments 是公開埠上不退回首頁的路段：路段本身與底下任何路徑一律 404（backend.md §7）。
+// 比對整理過的整個路段：path.Clean 會拿掉尾端斜線，「/debug」「/debug/」「/debug/x」必須一視同仁，
+// 開頭剛好相同的前端路由（「/debugger」）不受影響。只比字首「/debug/」時，/debug 與 /debug/ 回了首頁（issue #44）。
+var noFallbackSegments = []string{"/debug", "/metrics"}
+
+func isNoFallback(p string) bool {
+	for _, seg := range noFallbackSegments {
+		if p == seg || strings.HasPrefix(p, seg+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // staticHandler 提供 games/memory-rush/web/dist：檔案存在就送檔；沒有副檔名的路徑回 index.html（前端路由）；其餘 404。
-// /v1/、/debug/、/metrics 不會退回首頁，避免公開埠誤回首頁（backend.md §7）。
+// /v1/ 回 API 的 404 本文、noFallbackSegments 回 404，都不會退回首頁。
 // root 由呼叫端以 os.OpenRoot 開好（Config.Web）：「..」與指到目錄外的符號連結都打不開，
 // 讀不到 dist 以外是 root 的性質，不靠這裡檢查路徑。root 為 nil 時不提供靜態檔。
 // apiNotFound 是 /v1/ 底下未知路徑的回應（protocol §6 的 Error 本文）。
@@ -110,7 +124,7 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" {
+		if root == nil || isNoFallback(p) {
 			http.NotFound(w, r)
 			return
 		}

@@ -412,6 +412,13 @@ func TestStaticAndUnknownPaths(t *testing.T) {
 		{"/metrics", 404, ""},
 		{"/debug/hash?room=a&tick=1", 404, ""},
 		{"/debug/pprof/", 404, ""},
+		// issue #44：整理路徑會拿掉尾端斜線，/debug 與 /debug/ 都變成 /debug，同樣不能退回首頁。
+		{"/debug", 404, ""},
+		{"/debug/", 404, ""},
+		{"/debug/x", 404, ""},
+		{"/metrics/", 404, ""},
+		{"/debugger", 200, "INDEX"}, // 只擋 /debug 這一段，不擋開頭剛好是 debug 的前端路由
+		{"/metricsx", 200, "INDEX"},
 		{"/../../etc/passwd", 307, ""},         // ServeMux 先正規化並轉址，不會讀到目錄外
 		{"/%2e%2e/%2e%2e/etc/passwd", 400, ""}, // 解碼後含「..」，http.ServeFileFS 直接拒絕
 		{"/etc/passwd", 200, "INDEX"},
