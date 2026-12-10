@@ -1,6 +1,6 @@
 # ADR-0003　有兩個以上確定使用者的能力，現在就做成 platform 模組
 
-- 狀態：已採用
+- 狀態：已採用；2026-12-10 依 [ADR-0006](0006-platform-to-game-link.md) 加 `platform/svclink`，`opsmetrics` 與 `sourcelimit` 兩列一起改
 - 日期：2026-12-09
 - 取代：[ADR-0001](0001-monorepo-platform.md) 的「platform/ 等第二款再抽」與「抽取規則」兩節；ADR-0001 其餘決策（單一 repo、單一 module、依賴方向、`memoryrush.v1` 不拆）照舊。
 
@@ -22,8 +22,9 @@ ADR-0001 寫的是「只有一個用例時不抽，等第二款遊戲實作時�
 | `platform/web/net`：用戶端連線（重連、連線狀態、回報；codec 由遊戲注入） | 搶記憶體 `web/src/net` | 搶記憶體、百家樂的前端 | 4 |
 | `platform/fairness`：計數器式 PRF、承諾與揭露 | 搶記憶體 `internal/sim/prf` | 搶記憶體、老虎機、百家樂 | 5 |
 | `platform/runtime`：設定守衛、指標、管理埠、優雅關機骨架 | 搶記憶體 `internal/app` | 全部伺服器 | 6 |
-| `platform/opsmetrics`、`platform/web/ui-kit` | 新做：opsmetrics 由 D 線；ui-kit 依 UX 線的設計稿 | 全部遊戲、後台 | 各自排 |
-| `platform/sourcelimit`：每來源（IPv4 位址、IPv6 /64）的同時連線、未完成握手總數與登入速率上限，表有上界 | 新做（#114 P-01～P-03，2026-12-10 加列）；登入速率取代三款各一份的 `api` 權杖桶 | 搶記憶體、百家樂、老虎機 | 上正式前 |
+| `platform/opsmetrics`、`platform/web/ui-kit` | 新做：opsmetrics 由 D 線，第一項程式是統計端點的 HTTP 外殼與資料範圍（ADR-0006 決策 3）；ui-kit 依 UX 線的設計稿 | 全部遊戲、後台 | 各自排；外殼與範圍跟 `svclink` 同一批 |
+| `platform/sourcelimit`：每來源（IPv4 位址、IPv6 /64）的同時連線、未完成握手總數與登入速率上限，表有上界 | 新做（#114 P-01～P-03，2026-12-10 加列）；登入速率取代三款各一份的 `api` 權杖桶 | 搶記憶體、百家樂、老虎機；`platform/svclink` 的內部監聽（在接受連線時用 `Acquire`、握手後用 `Established`，ADR-0006 決策 8） | 上正式前 |
+| `platform/svclink`：平台服務與遊戲之間的連線。伺服器端（TLS 1.3、雙向憑證、握手時核對身分、每個監聽的身分清單與資料範圍、就緒才開與排空時關、握手逾時、只收 `edge` 網段的來源）與呼叫端（只信專案 CA、核對固定身分、逐一試解析出的位址、寫入不跨位子重送） | 新做（ADR-0006，2026-12-10 加列）；伺服器的要求（失敗即關閉、不跟轉址、不吃代理、`Idempotency-Key`、排空時立刻關監聽）照搬 GM 線原本私有網路實作的那幾條 | GM 後台、營運後台、三款遊戲（統計監聽）、百家樂（GM 監聽） | 營運後台與 GM 接遊戲之前 |
 
 順序依「誰在等」：session 是三款都複製了一份的；ledger 是 GM 後台開工要對著寫的。
 來不及的模組寫進 P 線 PR 的「已知限制」，遊戲線先用介面替身，不砍項目。
