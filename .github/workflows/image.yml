@@ -160,7 +160,7 @@ jobs:
           list=$(deploy/ci/services.sh next list) # 先存起來：失敗時這一步才會停
           read -r -a services <<<"$list"
           deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${services[@]}"
-          # 正式環境：遊戲沿用預備環境的（上架清單還沒有時也驗得到），平台服務只收 envs 列了 prod 的（GM 後台不進正式環境）
+          # 正式環境：遊戲沿用預備環境的（上架清單還沒有時也驗得到），平台服務只收 envs 列了 prod 的（deploy/services.json）
           games=$(deploy/ci/services.sh next games)
           platform=$(deploy/ci/services.sh prod platform)
           read -r -a prod <<<"$games $platform"

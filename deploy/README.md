@@ -185,7 +185,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：伺服器是 GM 線給訪客看的唯讀示範頁（`platform/gm/cmd/server`：權限表與示範稽核紀錄，只收讀取、沒有登入與寫入路徑；和營運後台同一個形狀：讀 `MR_ADDR`、根路徑 `/readyz`、`/healthz`、補回 edge 剝掉的前綴），網址 `/gm/`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。
 營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：預備與正式環境都放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`。
-上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。正式站要等下一次上架（上架清單升版）才部署。
+上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷；
 環境變數只放伺服器讀的 `MR_ADDR`、照程式實際寫的 `MR_SHUTDOWN_TIMEOUT_MS`（10 秒）與對外服務都要的 `MR_TRUSTED_PROXIES`、`GOMEMLIMIT`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
