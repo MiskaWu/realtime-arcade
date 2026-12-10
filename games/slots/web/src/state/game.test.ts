@@ -261,23 +261,6 @@ describe('一局', () => {
     expect(busy.fx).toEqual([{ type: 'timeoutIn', ms: 2500 }]);
   });
 
-  test('還有沒看過的局：先呈現那一局，這次按下不算', () => {
-    const s = run(ready(), { type: 'spin' }).s;
-    const id = s.request?.type === 'spin' ? s.request.roundId : '';
-    const old = round('old');
-    const next = run(s, {
-      type: 'rejected',
-      roundId: id,
-      code: 'unseen',
-      retryAfterMs: 0,
-      balance: 4990,
-      unseen: old,
-    }).s;
-    expect(next.phase).toBe('landing');
-    expect(next.round).toBe(old);
-    expect(next.request).toBeNull();
-  });
-
   test('餘額不夠總押注不能轉；調低線注就可以', () => {
     const s = run(INITIAL, welcome({ balance: 30 }), { type: 'bet', lineBet: 5 }).s;
     expect(blocked(s)).toBe('insufficient');
@@ -782,5 +765,92 @@ describe('重新整理時記得待決的局（game-rules §2.1 sessionStorage、
     expect(inflightChange(waiting, run(waiting, { type: 'versionChanged' }).s)).toBeNull();
     // 沒有請求、也不在呈現：不動。
     expect(inflightChange(idle, run(idle, { type: 'bet', lineBet: 5 }).s)).toBeUndefined();
+  });
+});
+
+describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', () => {
+  const unseen = (id: string, u: Round, balance = 4990): Event => ({
+    type: 'rejected',
+    roundId: id,
+    code: 'unseen',
+    retryAfterMs: 0,
+    balance,
+    unseen: u,
+  });
+
+  test('旋轉被「還有沒看過的局」擋下：先補看那一局、標成補看，演出結束才確認它並以同一局號重送', () => {
+    const { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    const id = spinId(fx);
+    const other = round('other', { nonce: 0 });
+    const back = run(s, unseen(id, other));
+    expect(back.s).toMatchObject({ phase: 'landing', round: other, replay: true, request: null });
+    expect(sent(back.fx)).toEqual([]); // 演出結束前不確認、不重送
+    const done = run(back.s, { type: 'landed' });
+    expect(sent(done.fx)).toEqual([
+      { type: 'ack', roundId: 'other' },
+      { type: 'spin', roundId: id, lineBet: 5, commit: 'p1' },
+    ]);
+    expect(done.s).toMatchObject({ phase: 'waiting', presented: 'other', balance: 4990 });
+    // 重送的這一局排在補看的那一局之後：序號推到它之後，誠實的結果不誤報。
+    const r = round(id, { lineBet: 5, totalBet: 50, nonce: 1 });
+    expect(run(done.s, { type: 'spinResult', round: r }).s).toMatchObject({
+      phase: 'landing',
+      replay: false,
+      warning: null,
+    });
+  });
+
+  test('附帶的局就是最後一個已呈現的局（確認沒送到）：不重播，只送確認再重送', () => {
+    const first = run(ready(), { type: 'spin' });
+    const shown = round(spinId(first.fx));
+    const s0 = run(first.s, { type: 'spinResult', round: shown }, { type: 'landed' }).s;
+    expect(s0.presented).toBe(shown.roundId);
+    const { s, fx } = run(s0, { type: 'spin' });
+    const id = spinId(fx);
+    const back = run(s, unseen(id, shown));
+    expect(back.s).toMatchObject({ phase: 'waiting', replay: false });
+    expect(sent(back.fx)).toEqual([
+      { type: 'ack', roundId: shown.roundId },
+      { type: 'spin', roundId: id, lineBet: 1, commit: 'p1' },
+    ]);
+  });
+
+  test('重連的 Welcome 帶回別的局、手上還有待決的局：補看，演出結束後以同一局號重送', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
+    const id = spinId(fx);
+    const other = round('other');
+    const back = run(s, welcome({ unacked: other, active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: true, round: other });
+    const done = run(back, { type: 'landed' });
+    expect(sent(done.fx)).toEqual([
+      { type: 'ack', roundId: 'other' },
+      { type: 'spin', roundId: id, lineBet: 1, commit: 'p1' },
+    ]);
+  });
+
+  test('重新整理後沒有待決的局、Welcome 帶回未確認的局：補看，演出結束回待機，不送任何旋轉', () => {
+    const back = run(INITIAL, welcome({ unacked: round('old'), active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: true });
+    const done = run(back, { type: 'landed' });
+    expect(done.s).toMatchObject({ phase: 'idle', replay: true, presented: 'old' });
+    expect(sent(done.fx)).toEqual([{ type: 'ack', roundId: 'old' }]);
+    // 下一局照常演出，不再是補看。
+    const next = run(done.s, { type: 'spin' });
+    const r = round(spinId(next.fx), { nonce: 1 });
+    expect(run(next.s, { type: 'spinResult', round: r }).s.replay).toBe(false);
+  });
+
+  test('帶回的就是手上這一局：照常呈現，不是補看', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
+    const back = run(s, welcome({ unacked: round(spinId(fx)), active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', replay: false });
+  });
+
+  test('補看途中停下：待決的局一起放棄，不重送', () => {
+    const { s, fx } = run(ready(), { type: 'spin' });
+    const back = run(s, unseen(spinId(fx), round('other'))).s;
+    const stopped = run(back, { type: 'halt', reason: 'replaced' });
+    expect(stopped.s.phase).toBe('halted');
+    expect(inflightChange(back, stopped.s)).toBeNull();
   });
 });

@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import type { ActiveSeed, SeedRecord } from '../shared/domain';
+import type { ActiveSeed, Round, SeedRecord } from '../shared/domain';
 import { INITIAL, step } from '../state/game';
 import type { Settled, State, Warning } from '../state/game';
-import { flaggedText, restartText, startText, stopDialog } from './copy';
+import { flaggedText, replayText, restartText, startText, stopDialog } from './copy';
 
 const REC: SeedRecord = {
   commit: 'c1',
@@ -203,5 +203,30 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
     const same = dialog(seedHalt({ reason: 'epoch', server, sent: null }, { record: REC }));
     expect(same.body).toContain('重新連線後');
     expect(same.seeds.map(([k]) => k)).toEqual(['伺服器的承諾', '伺服器用的玩家種子']);
+  });
+});
+
+describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', () => {
+  const r = (totalWin: number): Round => ({
+    roundId: 'r1',
+    lineBet: 5,
+    totalBet: 50,
+    commit: 'c1',
+    clientSeed: 'mine',
+    nonce: 3,
+    stops: [0, 0, 0, 0, 0],
+    window: [],
+    wins: [],
+    totalWin,
+    balanceBefore: 1000,
+    balanceAfter: 1000 - 50 + totalWin,
+  });
+
+  test.each([
+    [0, '斷線期間完成的局：沒有中獎'],
+    [20, '斷線期間完成的局：回收 20'],
+    [1250, '斷線期間完成的局：贏 1,250'],
+  ])('贏分 %i：%s', (win, text) => {
+    expect(replayText(r(win))).toBe(text);
   });
 });

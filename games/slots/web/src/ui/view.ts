@@ -3,7 +3,7 @@ import { blocked, broke, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { symbolName } from '../shared/title';
-import { flaggedText, restartText, startText, stopDialog } from './copy';
+import { flaggedText, replayText, restartText, startText, stopDialog } from './copy';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
@@ -21,6 +21,10 @@ const COUNT_UP_MS = 500;
 const CYCLE_MS = 1300;
 /** 贏分是總押注的幾倍以上，數字會跳動。 */
 const BIG_WIN = 10;
+/**
+ * 補看完還有待決的局要重送時，補看的局在畫面上停多久才轉下一局：玩家要看得到「斷線期間完成的局」（#85 U3、game-rules §2.4）。
+ */
+const REPLAY_HOLD_MS = 1500;
 /** 送出後重送過就算「確認中」。 */
 const CONFIRMING_TRIES = 1;
 
@@ -172,7 +176,15 @@ export class View {
     if (s.phase === 'landing' && round !== null && this.landing !== round.roundId) {
       this.landing = round.roundId;
       this.reels.land(round, () => {
-        this.act.landed();
+        const now = this.state;
+        if (now?.replay !== true || now.held === null) {
+          this.act.landed();
+          return;
+        }
+        this.showResult(round);
+        window.setTimeout(() => {
+          this.act.landed();
+        }, REPLAY_HOLD_MS);
       });
     }
   }
@@ -183,15 +195,20 @@ export class View {
     this.shown = this.state?.round ?? null;
   }
 
+  /** 補看的局（斷線期間完成）只標出結果，不演慶祝：不跳數字、不亮框，玩家才不會以為剛剛才贏（#85 U3）。 */
   private showResult(r: Round): void {
     this.shown = r;
+    const replay = this.state?.replay === true;
     const won = r.totalWin >= r.totalBet;
+    const cheer = won && !replay;
     this.text('.win .lb', r.totalWin > 0 && !won ? '回收' : '贏分');
-    this.text('.sr', r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`);
+    let said = r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`;
+    if (replay) said = replayText(r);
+    this.text('.sr', said);
     this.reels.light(r.wins, r.window);
-    this.main.classList.toggle('won', won);
-    this.main.classList.toggle('big', r.totalWin >= r.totalBet * BIG_WIN);
-    if (won && !this.still.matches) this.countUp(r);
+    this.main.classList.toggle('won', cheer);
+    this.main.classList.toggle('big', cheer && r.totalWin >= r.totalBet * BIG_WIN);
+    if (cheer && !this.still.matches) this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
     if (r.wins.length < 2) return;
     let i = 0;
@@ -239,12 +256,14 @@ export class View {
     }
     if (why === 'loading') return '準備中';
     if (why === 'offline') return '重新連線中';
+    if (s.phase === 'landing' && s.replay && s.round !== null) return replayText(s.round);
     if (why === 'busy') return this.still.matches ? '轉動中' : '';
     if (s.notice !== '') return NOTICE[s.notice];
     if (why === 'insufficient') return NOTICE.insufficient;
     if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
     if (r === null) return startText(s);
+    if (s.replay) return replayText(r);
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
     if (r.wins.length === 1) return this.describe(first);

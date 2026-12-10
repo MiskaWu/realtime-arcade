@@ -95,7 +95,7 @@ class App {
       title,
       factory: (): SocketLike => new WebSocket(url),
       sched,
-      hello: () => ({ type: 'hello', token: this.token, presented: loadPresented(title.id) }),
+      hello: () => ({ type: 'hello', token: this.token, presented: this.state.presented }),
       onMessage: (m) => {
         this.dispatch(m);
       },
@@ -122,6 +122,7 @@ class App {
       ...this.state,
       record: loadSeedRecord(title.id),
       flagged: loadFlagged(title.id),
+      presented: loadPresented(title.id),
     };
     // 重新整理前送出的局（§2.2 第 2、3 步）：Welcome 帶回就核對後呈現，沒有就以同一局號重送。
     const p = this.state.request === null ? loadInflight(title.id) : null;
@@ -171,6 +172,7 @@ class App {
     // 存的東西跟著狀態走，而且在送出這一步的訊息之前（§2.3 第 2 點：先寫紀錄再送 ActivateSeed）。
     if (this.state.record !== before.record) saveSeedRecord(title.id, this.state.record);
     if (this.state.flagged !== before.flagged) saveFlagged(title.id, this.state.flagged);
+    if (this.state.presented !== before.presented) savePresented(title.id, this.state.presented);
     const p = inflightChange(before, this.state);
     if (p !== undefined) saveInflight(title.id, p);
     if (this.state.request === null) sched.clearTimeout(this.timer);
@@ -182,7 +184,6 @@ class App {
   private run(f: Effect): void {
     switch (f.type) {
       case 'send':
-        if (f.msg.type === 'ack') savePresented(title.id, f.msg.roundId);
         this.conn.send(f.msg);
         return;
       case 'timeoutIn':

@@ -1,6 +1,6 @@
 // 停下來的對話框與訊息列的文字（game-rules §2.3 第 5 點、§12）。純函式：畫面層只把它放進 DOM。
 // 用詞照下注區：玩家看到的是「總押注」，不是線注；沒有結算的一律說「積分沒有變動」。
-import type { ActiveSeed } from '../shared/domain';
+import type { ActiveSeed, Round } from '../shared/domain';
 import type { HaltReason, Mismatch, Settled, State, Warning } from '../state/game';
 
 export interface Dialog {
@@ -155,4 +155,14 @@ export function stopDialog(s: State): Dialog | null {
   }
   const [title, body, button] = HALT[s.halt];
   return { title, body, button, seeds: [], balance: '' };
+}
+
+/**
+ * 補看的局（斷線期間完成、不是這一頁剛送出的）在訊息列的文字：先說是補看，玩家才不會以為剛剛才贏（#85 U3）。
+ * 用詞照贏分欄：贏分不到總押注叫回收。
+ */
+export function replayText(r: Round): string {
+  const head = '斷線期間完成的局';
+  if (r.totalWin === 0) return `${head}：沒有中獎`;
+  return `${head}：${r.totalWin >= r.totalBet ? '贏' : '回收'} ${fmt(r.totalWin)}`;
 }

@@ -66,6 +66,12 @@ export interface State {
   readonly tries: number;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
+  /** round 是補看的局（斷線期間完成、不是這一頁剛送出的）：標示出來、不演慶祝（舊版 §2.1 補看，#85 U3）。 */
+  readonly replay: boolean;
+  /** 補看期間保留的待決的局：演出結束後以同一局號重送（舊版 §2.1「補看｜演出結束」）。 */
+  readonly held: Spin | null;
+  /** 最後一個已呈現的局號（§2.1）；呼叫端存進 sessionStorage、放進 Hello。 */
+  readonly presented: string;
   readonly notice: '' | 'unavailable' | 'failed' | 'conflict' | 'insufficient';
   readonly halt: HaltReason | null;
   /** 換種子紀錄（§2.1）；呼叫端在它改變時存進 localStorage，而且在送出這一步的訊息之前。 */
@@ -112,6 +118,9 @@ export const INITIAL: State = {
   request: null,
   tries: 0,
   round: null,
+  replay: false,
+  held: null,
+  presented: '',
   notice: '',
   halt: null,
   record: null,
@@ -205,13 +214,17 @@ const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
     },
   );
 
-/** 呈現一局；同一期的局把下一個序號推到它之後。 */
-const present = (s: State, round: Round): Next =>
+/**
+ * 呈現一局；同一期的局把下一個序號推到它之後。replay 是補看（斷線期間完成的局），held 是補看完要重送的待決的局。
+ */
+const present = (s: State, round: Round, replay = false, held: Spin | null = null): Next =>
   to({
     ...s,
     phase: 'landing',
     request: null,
     round,
+    replay,
+    held,
     notice: '',
     seed:
       s.seed !== null && s.seed.commit === round.commit
@@ -221,15 +234,14 @@ const present = (s: State, round: Round): Next =>
 
 /**
  * 重連或拒絕帶回的局：是手上請求的結果就先核對（mismatch，用 prev 的種子期），不符就停在種子警示；
- * 不是（例如重新整理後拿回的局）就照常呈現，沒有請求可比。
+ * 不是（在別的分頁或裝置完成、或重新整理前沒送出的請求可比）就補看：標示出來、沒有請求可比，
+ * 手上的待決的局保留，演出結束後重送（舊版 §2.2 第 2.3 步）。
  */
 function presentReturned(next: State, prev: State, round: Round): Next {
-  const req = prev.request;
-  if (req?.type === 'spin' && req.roundId === round.roundId) {
-    const why = mismatch(prev, req, round);
-    if (why !== null) return settledMismatch(next, req, round, why);
-  }
-  return present(next, round);
+  const req = prev.request?.type === 'spin' ? prev.request : null;
+  if (req?.roundId !== round.roundId) return present(next, round, true, req);
+  const why = mismatch(prev, req, round);
+  return why === null ? present(next, round) : settledMismatch(next, req, round, why);
 }
 
 const activate = (r: SeedRecord): Activate => ({
@@ -343,12 +355,21 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return s.phase === 'idle' && s.lineBets.includes(e.lineBet)
         ? to({ ...s, lineBet: e.lineBet, notice: '' })
         : to(s);
-    case 'landed':
+    case 'landed': {
       if (s.phase !== 'landing' || s.round === null) return to(s);
-      return to(
-        { ...s, phase: 'idle', balance: s.round.balanceAfter },
-        { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } },
-      );
+      const ack: Effect = { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } };
+      const shown: State = {
+        ...s,
+        phase: 'idle',
+        balance: s.round.balanceAfter,
+        presented: s.round.roundId,
+        held: null,
+      };
+      if (s.held === null) return to(shown, ack);
+      // 補看完還有待決的局：先確認補看的那一局，再以同一局號重送（舊版 §2.1「補看｜演出結束」）。
+      const again = request(shown, 'waiting', s.held);
+      return to(again.state, ack, ...again.effects);
+    }
     case 'timeout':
       return timeout(s);
     case 'halt':
@@ -482,10 +503,18 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
   if (m.roundId !== s.request.roundId) return to(s);
   const idle: State = { ...s, phase: 'idle', request: null, balance: m.balance };
   switch (m.code) {
-    case 'unseen':
-      return m.unseen === null
-        ? to({ ...idle, notice: 'failed' })
-        : presentReturned(idle, s, m.unseen);
+    case 'unseen': {
+      const u = m.unseen;
+      if (u === null) return to({ ...idle, notice: 'failed' });
+      // 已經呈現過、只是確認沒送到：不重播，補送確認再重送同一個請求（舊版 §2.1）。
+      if (u.roundId !== s.presented) return presentReturned(idle, s, u);
+      const again = request({ ...s, balance: m.balance }, 'waiting', s.request);
+      return to(
+        again.state,
+        { type: 'send', msg: { type: 'ack', roundId: u.roundId } },
+        ...again.effects,
+      );
+    }
     case 'unavailable-title':
       return to({ ...idle, notice: 'unavailable' });
     case 'insufficient':
