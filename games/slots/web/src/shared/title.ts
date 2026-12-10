@@ -2,8 +2,9 @@
 // 一款一個檔（titles/<id>.ts），內容要和 games/slots/titles/<id> 相同，title.test.ts 會比對。新增一款是加一個檔、在 TITLES 加一列。
 import type { TitleView } from './domain';
 import { NEON_ORCHARD } from './titles/neon-orchard';
+import { NEON_QUARRY } from './titles/neon-quarry';
 
-export const TITLES: readonly TitleView[] = [NEON_ORCHARD];
+export const TITLES: readonly TitleView[] = [NEON_ORCHARD, NEON_QUARRY];
 
 /** 網址的 ?title=<id> 選款；沒有或不認得就是第一款。 */
 export function pickTitle(search: string): TitleView {
