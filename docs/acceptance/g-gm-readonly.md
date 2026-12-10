@@ -15,4 +15,6 @@
 | GR6 | 回應帶安全標頭（CSP 不准腳本與外部資源、不准被嵌進框架、`nosniff`、`no-referrer`）；頁面沒有腳本、表單與內嵌樣式 | `TestSecurityHeaders` |
 | GR7 | 監聽位址讀 `MR_ADDR`，沒設只聽 `127.0.0.1:8080`；不需要秘密或資料庫 | `TestListenAddr` |
 | GR8 | 手機直拿（390×844）、手機橫放（844×390）、桌面（1280×800）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
+| GR9 | 收到停止訊號：`/readyz` 先回 503（`/healthz` 與頁面照常），等排空時間到了才關監聽（docs/backend.md §8 第 1 步） | `TestReadyzFailsWhileDraining`、`TestServeDrainsBeforeShutdown` |
+| GR10 | 示範服務打開寫入是登記過的例外：`platform/gm` 裡 `Policy.Writes` 不是寫死 `false` 的地方都要登記理由，過期的登記也會紅（ADR-0005 決策 5） | `platform/gm/writes_guard_test.go` 的 `TestWritesOpenOnlyWhereRegistered`、`TestWritesSettingsFindsEveryForm` |
 | A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |

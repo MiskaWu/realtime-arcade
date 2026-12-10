@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 )
@@ -23,7 +28,7 @@ func testHandler(t *testing.T) (http.Handler, *demoView) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return newHandler(p), v
+	return newHandler(p, &atomic.Bool{}), v
 }
 
 func do(t *testing.T, h http.Handler, method, target string) (int, http.Header, string) {
@@ -190,6 +195,97 @@ func TestSecurityHeaders(t *testing.T) {
 	_, _, body := do(t, h, http.MethodGet, "/gm/")
 	if strings.Contains(body, "<script") || strings.Contains(body, "<form") || strings.Contains(body, " style=") {
 		t.Error("頁面不該有腳本、表單或內嵌樣式")
+	}
+}
+
+// 關機的約定和遊戲伺服器相同（docs/backend.md §8 第 1 步）：排空時 /readyz 回 503，/healthz 與頁面照常。
+func TestReadyzFailsWhileDraining(t *testing.T) {
+	v, err := seedDemo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := renderPage(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draining atomic.Bool
+	h := newHandler(p, &draining)
+	if code, _, _ := do(t, h, http.MethodGet, "/readyz"); code != http.StatusOK {
+		t.Fatalf("排空前 /readyz 應該回 200，得到 %d", code)
+	}
+	draining.Store(true)
+	for _, p := range []string{"/readyz", "/gm/readyz"} {
+		if code, _, _ := do(t, h, http.MethodGet, p); code != http.StatusServiceUnavailable {
+			t.Errorf("排空時 %s 應該回 503，得到 %d", p, code)
+		}
+	}
+	for _, p := range []string{"/healthz", "/gm/"} {
+		if code, _, _ := do(t, h, http.MethodGet, p); code != http.StatusOK {
+			t.Errorf("排空時 %s 應該照常回 200，得到 %d", p, code)
+		}
+	}
+}
+
+// 收到停止訊號：先讓 /readyz 回 503，等一段排空時間（讓前面的轉送發現）才關監聽。
+func TestServeDrainsBeforeShutdown(t *testing.T) {
+	v, err := seedDemo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := renderPage(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := "http://" + ln.Addr().String() + "/readyz"
+	const delay = 600 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, slog.New(slog.DiscardHandler), ln, p, delay) }()
+
+	// 不重用連線：連線池預先開好、還沒送請求的連線，關機時要等 5 秒才算閒置（net/http 的規則），會拖慢測試。
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	get := func() int {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(); code != http.StatusOK {
+		t.Fatalf("啟動後 /readyz 應該回 200，得到 %d", code)
+	}
+	start := time.Now()
+	cancel()
+	saw503 := false
+	for time.Since(start) < delay/2 {
+		if get() == http.StatusServiceUnavailable {
+			saw503 = true
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !saw503 {
+		t.Error("收到停止訊號後，排空期間 /readyz 應該回 503")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("正常關機應該回 nil，得到 %v", err)
+		}
+		if took := time.Since(start); took < delay {
+			t.Errorf("排空時間還沒到就關了：%s < %s", took, delay)
+		}
+	case <-time.After(delay + 5*time.Second):
+		t.Fatal("關機沒有在期限內結束")
+	}
+	if get() != 0 {
+		t.Error("關機後監聽應該已經關閉")
 	}
 }
 
