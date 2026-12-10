@@ -1,133 +1,203 @@
-// art-direction §12 占位幾何：以 Graphics 畫一次後 generateTexture 成貼圖，之後全部用 Sprite（frontend §7）。
-// 尺寸與 §9 素材清單相同，換素材時不必改版面。
-import { Container, Graphics, Text } from 'pixi.js';
-import type { Renderer, Texture } from 'pixi.js';
+// 貼圖：AI 生成素材的圖集與背景（art-direction §9；art/memory-rush/README.md 有來源與審查紀錄），
+// 加上三張程式繪製的小圖：子彈（A12，§10 指定程式繪製）、命中圈、被拒的灰煙，以及翻新貨的「?」角標（§8 色彩以外的標示）。
+// 圖集由 art/tools/memrush.py 產生。@1x 開局就載；低階裝置判定後換 @0.5x（frontend §10），就地換掉同一批貼圖，
+// 所有精靈不用重新指定貼圖。
+import { Container, Graphics, ImageSource, Spritesheet, Text, Texture } from 'pixi.js';
+import type { Renderer, SpritesheetData } from 'pixi.js';
+import atlas1xData from '../assets/atlas-1x.json';
+import atlas05Url from '../assets/atlas-0.5x.png?url';
+import atlas1xUrl from '../assets/atlas-1x.png?url';
+import board05Url from '../assets/board-0.5x.webp?url';
+import board1xUrl from '../assets/board-1x.webp?url';
+import warning05Url from '../assets/boss-warning-0.5x.webp?url';
+import warning1xUrl from '../assets/boss-warning-1x.webp?url';
+import { FRAME, FRAME_GROUPS, TARGET_FRAMES } from './frames';
 import { C } from './palette';
 
 export interface Textures {
   /** 以 kind − 1 為索引。 */
   readonly targets: readonly Texture[];
-  readonly refurbHalo: Texture;
+  /** 受擊白，以 kind − 1 為索引。 */
+  readonly targetsWhite: readonly Texture[];
+  readonly bossDamaged: Texture;
+  readonly ssdGhost: Texture;
+  /** 光暈明滅 4 格。 */
+  readonly refurbHalo: readonly Texture[];
+  /** 減少動態時的靜態虛線外框（§8）。 */
+  readonly refurbDash: Texture;
+  readonly refurbBadge: Texture;
   readonly fan: Texture;
-  readonly bullet: Texture;
-  readonly cannonRing: Texture;
+  /** 砲台底座，以座位為索引（座位色的環）。 */
+  readonly turret: readonly Texture[];
+  readonly turretSelf: Texture;
   readonly barrel: Texture;
-  readonly spark: Texture;
-  readonly shard: Texture;
+  readonly muzzle: readonly Texture[];
+  readonly sparks: readonly Texture[];
+  readonly shards: readonly Texture[];
+  readonly coins: readonly Texture[];
+  readonly bullet: Texture;
   readonly ring: Texture;
+  readonly puff: Texture;
   readonly warning: Texture;
   readonly background: Texture;
 }
 
-function memoryCard(): Graphics {
-  const g = new Graphics();
-  g.roundRect(0, 0, 56, 56, 4).fill(C.copper);
-  // 右上切角 14 px（SD 卡式）：用底色蓋掉一角再描邊
-  g.poly([42, 0, 56, 0, 56, 14]).fill(C.solder);
-  g.poly([0, 0, 42, 0, 56, 14, 56, 56, 0, 56]).stroke({ width: 2, color: C.silk, alpha: 0.6 });
-  for (let i = 0; i < 4; i++) g.rect(4, 10 + i * 10, 10, 4).fill(C.gold);
-  return g;
+/**
+ * 載入一張圖成貼圖。不用 PixiJS 的 Assets：它會把整套載入器、快取與格式偵測打包進首次載入的 JS
+ * （實測多 9 KB gzip，超過打包預算）。resolution 是這張圖每個邏輯像素對應幾個實際像素。
+ */
+async function loadTexture(url: string, resolution: number): Promise<Texture> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`載入 ${url} 失敗：${String(res.status)}`);
+  const resource = await createImageBitmap(await res.blob());
+  return new Texture({
+    source: new ImageSource({ resource, resolution, alphaMode: 'premultiply-alpha-on-upload' }),
+  });
 }
 
-function memoryModule(): Graphics {
-  const g = new Graphics();
-  g.rect(0, 0, 128, 40).fill(C.moduleBody).stroke({ width: 2, color: C.silk, alpha: 0.7 });
-  for (let i = 0; i < 8; i++) g.rect(6 + i * 15, 8, 11, 14).fill(C.chip);
-  g.rect(0, 34, 128, 6).fill(C.gold);
-  g.rect(58, 34, 6, 6).fill(C.moduleBody); // 金手指缺口
-  return g;
+async function loadSheet(url: string, data: SpritesheetData): Promise<Spritesheet> {
+  const sheet = new Spritesheet(await loadTexture(url, 1), data);
+  await sheet.parse();
+  return sheet;
 }
 
-function ssd(): Graphics {
-  const g = new Graphics();
-  g.rect(0, 0, 112, 40).fill({ color: C.silk, alpha: 0.7 });
-  g.circle(112, 20, 8).cut(); // 一端半圓缺口
-  for (let i = 0; i < 3; i++) g.rect(14 + i * 30, 10, 22, 20).fill(C.chip);
-  return g;
+function pick(sheet: Spritesheet, name: string): Texture {
+  const t = sheet.textures[name];
+  if (t === undefined) throw new Error(`圖集缺少格子 ${name}`);
+  // 換圖集時就地改這張貼圖，用到它的精靈會跟著更新
+  t.dynamic = true;
+  return t;
 }
 
-function refurb(): Container {
+/** 把 dst 換成 src 的內容（同一個邏輯尺寸），用到 dst 的精靈會收到更新。 */
+function swapInPlace(dst: Texture, src: Texture): void {
+  dst.source = src.source;
+  dst.frame.copyFrom(src.frame);
+  dst.orig.copyFrom(src.orig);
+  dst.update();
+}
+
+/** 翻新貨的「?」角標（§8 色彩以外的辨識）：直徑 30，手機橫向縮小後問號仍有約 8 CSS px 高。 */
+function refurbBadge(): Container {
   const c = new Container();
-  const g = memoryModule();
-  c.addChild(g);
-  const badge = new Graphics().circle(120, 6, 9).fill(C.refurb);
-  c.addChild(badge);
+  c.addChild(
+    new Graphics().circle(15, 15, 15).fill(C.refurb).stroke({ width: 3, color: C.solderDark }),
+  );
   const q = new Text({
     text: '?',
-    style: { fontFamily: 'sans-serif', fontSize: 14, fontWeight: '700', fill: C.silk },
+    style: { fontFamily: 'sans-serif', fontSize: 24, fontWeight: '800', fill: C.silk },
   });
   q.anchor.set(0.5);
-  q.position.set(120, 6);
+  q.position.set(15, 15.5);
   c.addChild(q);
   return c;
 }
 
-function refurbHalo(): Graphics {
-  return new Graphics().roundRect(0, 0, 140, 52, 8).stroke({ width: 3, color: C.refurb });
-}
+export class GameTextures implements Textures {
+  readonly targets: readonly Texture[];
+  readonly targetsWhite: readonly Texture[];
+  readonly bossDamaged: Texture;
+  readonly ssdGhost: Texture;
+  readonly refurbHalo: readonly Texture[];
+  readonly refurbDash: Texture;
+  readonly refurbBadge: Texture;
+  readonly fan: Texture;
+  readonly turret: readonly Texture[];
+  readonly turretSelf: Texture;
+  readonly barrel: Texture;
+  readonly muzzle: readonly Texture[];
+  readonly sparks: readonly Texture[];
+  readonly shards: readonly Texture[];
+  readonly coins: readonly Texture[];
+  readonly bullet: Texture;
+  readonly ring: Texture;
+  readonly puff: Texture;
+  readonly warning: Texture;
+  readonly background: Texture;
+  private lowRes = false;
 
-function boss(): Graphics {
-  const g = new Graphics();
-  g.roundRect(0, 0, 300, 136, 6).fill(C.bossBody).stroke({ width: 3, color: C.silk, alpha: 0.5 });
-  for (let i = 0; i < 14; i++) g.rect(8 + i * 20, 4, 10, 6).fill({ color: C.silk, alpha: 0.25 }); // 散熱鰭片
-  g.circle(90, 64, 50).fill(C.solderDark);
-  g.circle(210, 64, 50).fill(C.solderDark);
-  g.rect(40, 126, 220, 10).fill(C.gold); // PCIe 金手指
-  return g;
-}
+  private constructor(
+    sheet: Spritesheet,
+    background: Texture,
+    warning: Texture,
+    renderer: Renderer,
+  ) {
+    const p = (n: string): Texture => pick(sheet, n);
+    this.targets = TARGET_FRAMES.map(p);
+    this.targetsWhite = FRAME_GROUPS.targetsWhite.map(p);
+    this.bossDamaged = p(FRAME.bossDamaged);
+    this.ssdGhost = p(FRAME.ssdGhost);
+    this.refurbHalo = FRAME_GROUPS.refurbHalo.map(p);
+    this.refurbDash = p(FRAME.refurbDash);
+    this.fan = p(FRAME.fan);
+    this.turret = FRAME_GROUPS.turret.map(p);
+    this.turretSelf = p(FRAME.turretSelf);
+    this.barrel = p(FRAME.barrel);
+    this.muzzle = FRAME_GROUPS.muzzle.map(p);
+    this.sparks = FRAME_GROUPS.sparks.map(p);
+    this.shards = FRAME_GROUPS.shards.map(p);
+    this.coins = FRAME_GROUPS.coins.map(p);
+    background.dynamic = true;
+    warning.dynamic = true;
+    this.background = background;
+    this.warning = warning;
 
-function fan(): Graphics {
-  const g = new Graphics();
-  g.circle(48, 48, 48).fill(C.fan);
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2;
-    g.moveTo(48, 48)
-      .lineTo(48 + Math.cos(a) * 44, 48 + Math.sin(a) * 44)
-      .stroke({ width: 5, color: C.silk, alpha: 0.8 });
+    const tex = (c: Container): Texture => {
+      const t = renderer.generateTexture(c);
+      c.destroy({ children: true });
+      return t;
+    };
+    this.refurbBadge = tex(refurbBadge());
+    this.bullet = tex(new Graphics().circle(6, 6, 6).fill(0xffffff));
+    this.ring = tex(new Graphics().circle(32, 32, 30).stroke({ width: 4, color: 0xffffff }));
+    this.puff = tex(new Graphics().circle(8, 8, 8).fill({ color: 0xffffff, alpha: 0.6 }));
   }
-  g.circle(48, 48, 10).fill(C.copper);
-  return g;
-}
 
-function background(): Graphics {
-  const g = new Graphics();
-  g.rect(0, 0, 1600, 900).fill(C.solder);
-  // 低對比的銅箔走線與焊點，讓精靈跳出來
-  const traces: readonly (readonly number[])[] = [
-    [0, 180, 260, 180, 320, 240, 720, 240],
-    [1600, 300, 1300, 300, 1240, 360, 900, 360],
-    [0, 640, 380, 640, 440, 580, 860, 580],
-    [1600, 700, 1180, 700, 1120, 640, 980, 640],
-    [800, 0, 800, 120, 860, 180, 860, 420],
-  ];
-  for (const t of traces) {
-    g.poly([...t], false).stroke({ width: 4, color: C.copper, alpha: 0.18 });
-    const x = t[t.length - 2] ?? 0;
-    const y = t[t.length - 1] ?? 0;
-    g.circle(x, y, 7).fill({ color: C.copper, alpha: 0.3 });
+  static async load(renderer: Renderer): Promise<GameTextures> {
+    const [sheet, background, warning] = await Promise.all([
+      loadSheet(atlas1xUrl, atlas1xData),
+      loadTexture(board1xUrl, 1),
+      loadTexture(warning1xUrl, 1),
+    ]);
+    return new GameTextures(sheet, background, warning, renderer);
   }
-  // 邊框畫在內側：外擴的筆畫會讓貼圖邊界超出 1600×900、整張位移
-  g.rect(8, 8, 1584, 884).stroke({ width: 16, color: C.solderDark, alpha: 0.9 });
-  return g;
-}
 
-export function createTextures(renderer: Renderer): Textures {
-  const tex = (c: Container): Texture => {
-    const t = renderer.generateTexture(c);
-    c.destroy({ children: true });
-    return t;
-  };
-  return {
-    targets: [tex(memoryCard()), tex(memoryModule()), tex(ssd()), tex(refurb()), tex(boss())],
-    refurbHalo: tex(refurbHalo()),
-    fan: tex(fan()),
-    bullet: tex(new Graphics().circle(6, 6, 6).fill(0xffffff)),
-    cannonRing: tex(new Graphics().circle(40, 40, 36).stroke({ width: 8, color: 0xffffff })),
-    barrel: tex(new Graphics().roundRect(0, 0, 24, 72, 4).fill(0xffffff)),
-    spark: tex(new Graphics().rect(0, 0, 6, 6).fill(0xffffff)),
-    shard: tex(new Graphics().poly([0, 0, 14, 3, 10, 14, 2, 10]).fill(0xffffff)),
-    ring: tex(new Graphics().circle(32, 32, 30).stroke({ width: 4, color: 0xffffff })),
-    warning: tex(new Graphics().rect(0, 0, 1600, 80).fill({ color: C.up, alpha: 0.85 })),
-    background: tex(background()),
-  };
+  /** 低階裝置：換成 @0.5x 的圖集、背景與警告條（frontend §10）。只換一次。 */
+  async useLowRes(): Promise<void> {
+    if (this.lowRes) return;
+    this.lowRes = true;
+    const { default: data } = await import('../assets/atlas-0.5x.json');
+    const [half, background, warning] = await Promise.all([
+      loadSheet(atlas05Url, data),
+      loadTexture(board05Url, 0.5),
+      loadTexture(warning05Url, 0.5),
+    ]);
+    const swap = (dst: readonly Texture[], names: readonly string[]): void => {
+      names.forEach((n, i) => {
+        const d = dst[i];
+        if (d !== undefined) swapInPlace(d, pick(half, n));
+      });
+    };
+    swap(this.targets, TARGET_FRAMES);
+    swap(this.targetsWhite, FRAME_GROUPS.targetsWhite);
+    swap(this.refurbHalo, FRAME_GROUPS.refurbHalo);
+    swap(this.turret, FRAME_GROUPS.turret);
+    swap(this.muzzle, FRAME_GROUPS.muzzle);
+    swap(this.sparks, FRAME_GROUPS.sparks);
+    swap(this.shards, FRAME_GROUPS.shards);
+    swap(this.coins, FRAME_GROUPS.coins);
+    swap(
+      [this.bossDamaged, this.ssdGhost, this.refurbDash, this.fan, this.turretSelf, this.barrel],
+      [
+        FRAME.bossDamaged,
+        FRAME.ssdGhost,
+        FRAME.refurbDash,
+        FRAME.fan,
+        FRAME.turretSelf,
+        FRAME.barrel,
+      ],
+    );
+    swapInPlace(this.background, background);
+    swapInPlace(this.warning, warning);
+  }
 }

@@ -23,6 +23,7 @@ import {
   NUM_KINDS,
   ROUND_TICKS,
   SEATS,
+  TICK_MS,
   isKind,
   kindSpec,
 } from '../shared/rules';
@@ -33,14 +34,22 @@ import type { Vec } from '../state/geom';
 import type { Mirror } from '../state/mirror';
 import type { Predictor } from '../state/predict';
 import { Effects } from './effects';
+import {
+  BOSS_DAMAGED_HITS,
+  JACKPOT_MULTIPLIER,
+  canFlash,
+  flashAlpha,
+  haloFrame,
+  hitScale,
+  jackpotFlashAlpha,
+  shakeOffset,
+} from './feel';
+import { BOSS_FAN_POS } from './frames';
 import { C, seatColor } from './palette';
 import { Pool } from './pool';
-import { createTextures } from './textures';
-import type { Textures } from './textures';
+import { GameTextures } from './textures';
 
 const RAD_PER_UNIT = (Math.PI * 2) / ANGLE_UNITS;
-/** 命中閃白／縮放的時長（tick）：120 ms。 */
-const HIT_FLASH_TICKS = 2.4;
 /** renderTick 已越過超過這麼多 tick 的特效視為過期，不補播（分頁從背景回來）。 */
 const FX_STALE_TICKS = 4;
 /** 行情走線顯示的 tick 範圍與重畫間隔。 */
@@ -49,6 +58,14 @@ const TRACE_STEP = 5;
 /** 開火後座的時長（ms）與距離（px）。 */
 const RECOIL_MS = 90;
 const RECOIL_PX = 4;
+/** 砲管從旋轉軸到砲口的長度（A11 24×72，旋轉軸在 85% 處）。 */
+const BARREL_TIP_PX = 61;
+/** 翻新貨「?」角標相對於本體中心的位置（A04 120×44 的右上角）。 */
+const BADGE_POS: readonly [number, number] = [56, -22];
+/** 名牌中心離砲口的水平距離：名牌和砲台底座之間留約 24 px。 */
+const PLATE_DX = 146;
+/** SSD 殘影相對於本體的位移（前進方向是 +x）。 */
+const SSD_GHOST_X = -18;
 
 /** 每幀輸入：由 app 持有一份、原地更新，不在熱路徑建立物件。 */
 export interface FrameInput {
@@ -82,11 +99,21 @@ export interface ViewOptions {
 interface TargetRec {
   id: number;
   seen: number;
+  kind: number;
   readonly root: Container;
   readonly body: Sprite;
+  /** 受擊白：同一個輪廓的純白疊圖（§6 命中閃白）。 */
+  readonly white: Sprite;
   readonly halo: Sprite;
+  readonly ghost: Sprite;
+  readonly badge: Sprite;
   readonly fanA: Sprite;
   readonly fanB: Sprite;
+  /** 上一次看到的命中 tick，用來數新命中。 */
+  lastHitTick: number;
+  /** 目前這次閃白的開始 tick（§8：兩次閃白至少相隔 FLASH_MIN_GAP_TICKS）。 */
+  flashTick: number;
+  hits: number;
 }
 
 interface BulletRec {
@@ -101,6 +128,8 @@ interface Cannon {
   readonly self: Sprite;
   readonly barrel: Sprite;
   readonly flash: Sprite;
+  /** 底座朝板邊：座位 2、3 在上緣，轉 180°。 */
+  readonly baseRotation: number;
   readonly plate: BitmapText;
   angle: number;
   lastFireTick: number;
@@ -116,7 +145,6 @@ function defaultAngle(seat: number): number {
 }
 
 export class GameView {
-  private readonly tex: Textures;
   private readonly root = new Container();
   private readonly world = new Container();
   private readonly targetLayer = new Container();
@@ -148,14 +176,14 @@ export class GameView {
   private baseX = 0;
   private baseY = 0;
   private gallery = false;
+  private galleryNow = 0;
 
   private constructor(
     readonly app: Application,
     private readonly handlers: ViewHandlers,
     private readonly opts: ViewOptions,
+    private readonly tex: GameTextures,
   ) {
-    this.tex = createTextures(app.renderer);
-    const tex = this.tex;
     this.effects = new Effects(tex, opts.reducedMotion);
 
     app.stage.addChild(this.root);
@@ -171,7 +199,13 @@ export class GameView {
 
     this.world.pivot.set(FIELD_W_PX / 2, FIELD_H_PX / 2);
     this.world.position.set(FIELD_W_PX / 2, FIELD_H_PX / 2);
-    this.world.addChild(this.targetLayer, this.bulletLayer, this.cannonLayer, this.effects.layer);
+    this.world.addChild(
+      this.targetLayer,
+      this.bulletLayer,
+      this.cannonLayer,
+      this.effects.solidLayer,
+      this.effects.glowLayer,
+    );
     this.root.addChild(this.world);
     this.root.addChild(this.overlay);
 
@@ -182,7 +216,13 @@ export class GameView {
     this.warning.position.set(0, 120);
     const warnText = new Text({
       text: '警告：顯示卡 Boss 登場',
-      style: { fontFamily: 'sans-serif', fontSize: 40, fontWeight: '800', fill: C.silk },
+      style: {
+        fontFamily: 'sans-serif',
+        fontSize: 40,
+        fontWeight: '800',
+        fill: C.silk,
+        stroke: { color: C.solderDark, width: 6, join: 'round' },
+      },
     });
     warnText.anchor.set(0.5);
     warnText.position.set(FIELD_W_PX / 2, 40);
@@ -195,7 +235,8 @@ export class GameView {
     this.flash.height = FIELD_H_PX;
     this.flash.tint = C.gold;
     this.flash.visible = false;
-    this.overlay.addChild(this.flash);
+    // 放在最底下：派彩數字與警告條不被金光洗掉
+    this.overlay.addChildAt(this.flash, 0);
 
     this.targetPool = new Pool<TargetRec>(
       () => this.makeTarget(),
@@ -204,7 +245,7 @@ export class GameView {
         r.root.alpha = 1;
         r.root.scale.set(1);
         r.root.rotation = 0;
-        r.body.tint = 0xffffff;
+        r.white.alpha = 0;
       },
       160,
     );
@@ -266,8 +307,9 @@ export class GameView {
       preference: 'webgl',
     });
     app.ticker.minFPS = 10; // 單幀時間上限 100 ms（frontend §5）
+    const tex = await GameTextures.load(app.renderer);
     host.appendChild(app.canvas);
-    return new GameView(app, handlers, opts);
+    return new GameView(app, handlers, opts, tex);
   }
 
   /** 自己的座位：決定世界是否旋轉 180°。 */
@@ -283,7 +325,7 @@ export class GameView {
       const m = this.muzzleView(s);
       // 名牌放在砲台外側（不擋砲管）：左半場往左、右半場往右
       c.plate.position.set(
-        m.x + (m.x < FIELD_W_PX / 2 ? -130 : 130),
+        m.x + (m.x < FIELD_W_PX / 2 ? -PLATE_DX : PLATE_DX),
         m.y > FIELD_H_PX / 2 ? m.y - 18 : m.y + 18,
       );
     }
@@ -314,6 +356,11 @@ export class GameView {
   /** 降解析度（低階裝置，frontend §10）。 */
   setResolution(r: number): void {
     this.app.renderer.resolution = r;
+  }
+
+  /** 低階裝置：換 @0.5x 圖集（frontend §10）。載入失敗就留在 @1x，照樣能玩。 */
+  async useLowResAssets(): Promise<void> {
+    await this.tex.useLowRes();
   }
 
   /** 自己開火（預測）：砲口火光與後座立即播放。 */
@@ -348,6 +395,7 @@ export class GameView {
   /** 對局外（大廳、結算、gallery）：只維持版面與特效。 */
   idle(dtMs: number, now: number): void {
     this.layout();
+    if (this.gallery) this.galleryHits(now);
     this.updateEffects(dtMs, now);
   }
 
@@ -371,9 +419,19 @@ export class GameView {
       const age = rt - t.spawnTick;
       targetPosPx(t.pathId, t.kind, age, v);
       r.root.position.set(v.x, v.y);
-      const sinceHit = rt - t.hitTick;
-      const hitNow = sinceHit >= 0 && sinceHit < HIT_FLASH_TICKS;
-      r.root.scale.set(hitNow ? 0.92 + (0.08 * sinceHit) / HIT_FLASH_TICKS : 1);
+      const sinceHit = t.hitTick >= 0 ? rt - t.hitTick : -1;
+      // 新的命中：數一次；距離上次閃白夠久才閃（§8 < 3 Hz），縮放每次都播
+      if (t.hitTick !== r.lastHitTick && sinceHit >= 0) {
+        r.lastHitTick = t.hitTick;
+        r.hits++;
+        if (canFlash(t.hitTick - r.flashTick)) r.flashTick = t.hitTick;
+        if (t.kind === Kind.GPUBoss && r.hits === BOSS_DAMAGED_HITS) {
+          r.body.texture = this.tex.bossDamaged;
+        }
+      }
+      const hitNow = hitScale(sinceHit) < 1;
+      r.root.scale.set(hitScale(sinceHit));
+      r.white.alpha = flashAlpha(rt - r.flashTick);
       switch (t.kind) {
         case Kind.MemoryCard:
           r.root.rotation = Math.sin(now / 300 + t.id) * 0.08;
@@ -385,12 +443,11 @@ export class GameView {
           targetPosPx(t.pathId, t.kind, age + 0.5, w);
           if (w.x !== v.x || w.y !== v.y) r.root.rotation = Math.atan2(w.y - v.y, w.x - v.x);
           if (t.kind === Kind.Refurb) {
-            // 0.6 秒週期明滅（≈1.7 Hz，< 3 Hz）；reduced motion 改為靜態
-            r.halo.alpha = this.opts.reducedMotion
-              ? 0.7
-              : Math.floor(now / 300) % 2 === 0
-                ? 1
-                : 0.3;
+            // 0.6 秒一圈明滅（≈1.7 Hz，< 3 Hz）；減少動態時是靜態虛線外框（setupTarget）
+            if (!this.opts.reducedMotion) {
+              const h = this.tex.refurbHalo[haloFrame(now)];
+              if (h !== undefined) r.halo.texture = h;
+            }
           }
           break;
         }
@@ -401,6 +458,10 @@ export class GameView {
           break;
         }
       }
+    }
+    // 「?」角標保持正立（§8 色彩以外的辨識）：抵銷目標本身與世界（座位 2、3 轉 180°）的旋轉
+    for (const r of this.targetList) {
+      if (r.badge.visible) r.badge.rotation = -r.root.rotation - this.world.rotation;
     }
     // 這一幀沒看到的歸還（原地壓縮）
     let w = 0;
@@ -417,10 +478,21 @@ export class GameView {
   }
 
   private setupTarget(r: TargetRec, kind: number): void {
+    r.kind = kind;
     const tex = this.tex.targets[kind - 1];
     if (tex !== undefined) r.body.texture = tex;
-    r.halo.visible = kind === Kind.Refurb;
-    r.halo.alpha = 1;
+    const white = this.tex.targetsWhite[kind - 1];
+    if (white !== undefined) r.white.texture = white;
+    r.white.alpha = 0;
+    r.lastHitTick = -1;
+    r.flashTick = Number.NEGATIVE_INFINITY;
+    r.hits = 0;
+    const refurb = kind === Kind.Refurb;
+    r.halo.visible = refurb;
+    r.badge.visible = refurb;
+    const halo = this.opts.reducedMotion ? this.tex.refurbDash : this.tex.refurbHalo[0];
+    if (halo !== undefined) r.halo.texture = halo;
+    r.ghost.visible = kind === Kind.SSD;
     const boss = kind === Kind.GPUBoss;
     r.fanA.visible = boss;
     r.fanB.visible = boss;
@@ -429,19 +501,43 @@ export class GameView {
 
   private makeTarget(): TargetRec {
     const root = new Container();
-    const halo = new Sprite(this.tex.refurbHalo);
-    halo.anchor.set(0.5);
-    const body = new Sprite(this.tex.targets[0]);
-    body.anchor.set(0.5);
-    const fanA = new Sprite(this.tex.fan);
-    fanA.anchor.set(0.5);
-    fanA.position.set(-60, -4);
-    const fanB = new Sprite(this.tex.fan);
-    fanB.anchor.set(0.5);
-    fanB.position.set(60, -4);
-    root.addChild(halo, body, fanA, fanB);
+    const sprite = (t: Texture | undefined): Sprite => {
+      const s = new Sprite(t);
+      s.anchor.set(0.5);
+      return s;
+    };
+    const halo = sprite(this.tex.refurbHalo[0]);
+    const ghost = sprite(this.tex.ssdGhost);
+    ghost.position.set(SSD_GHOST_X, 0);
+    const body = sprite(this.tex.targets[0]);
+    const fans = BOSS_FAN_POS.map(([x, y]) => {
+      const f = sprite(this.tex.fan);
+      f.position.set(x, y);
+      return f;
+    });
+    const [fanA, fanB] = [fans[0] ?? sprite(this.tex.fan), fans[1] ?? sprite(this.tex.fan)];
+    const white = sprite(this.tex.targetsWhite[0]);
+    white.alpha = 0;
+    const badge = sprite(this.tex.refurbBadge);
+    badge.position.set(BADGE_POS[0], BADGE_POS[1]);
+    root.addChild(halo, ghost, body, fanA, fanB, white, badge);
     this.targetLayer.addChild(root);
-    return { id: 0, seen: 0, root, body, halo, fanA, fanB };
+    return {
+      id: 0,
+      seen: 0,
+      kind: 0,
+      root,
+      body,
+      white,
+      halo,
+      ghost,
+      badge,
+      fanA,
+      fanB,
+      lastHitTick: -1,
+      flashTick: Number.NEGATIVE_INFINITY,
+      hits: 0,
+    };
   }
 
   // ───────────── 子彈 ─────────────
@@ -530,22 +626,24 @@ export class GameView {
     const m = MUZZLE_PX[seat] ?? [0, 0];
     const root = new Container();
     root.position.set(m[0], m[1]);
-    const ring = new Sprite(this.tex.cannonRing);
-    ring.anchor.set(0.5);
-    ring.tint = seatColor(seat);
-    const self = new Sprite(this.tex.cannonRing);
+    // 底座的接口朝板邊：下緣的座位照原樣，上緣的座位轉 180°
+    const baseRotation = m[1] < FIELD_H_PX / 2 ? Math.PI : 0;
+    const base = new Sprite(this.tex.turret[seat]);
+    base.anchor.set(0.5);
+    base.rotation = baseRotation;
+    // 自己的座位：底座外圍一圈白框（§2）
+    const self = new Sprite(this.tex.turretSelf);
     self.anchor.set(0.5);
-    self.scale.set(1.18);
+    self.rotation = baseRotation;
     self.visible = false;
     const barrel = new Sprite(this.tex.barrel);
     barrel.anchor.set(0.5, 0.85);
-    barrel.tint = C.copper;
-    const flash = new Sprite(this.tex.spark);
-    flash.anchor.set(0.5);
-    flash.scale.set(4);
-    flash.tint = C.gold;
+    // 開局前（大廳背後）也朝場內：上緣的砲管朝下，不伸出板邊
+    barrel.rotation = defaultAngle(seat) * RAD_PER_UNIT + Math.PI / 2;
+    const flash = new Sprite(this.tex.muzzle[0]);
+    flash.anchor.set(0.5, 1);
     flash.visible = false;
-    root.addChild(barrel, ring, self, flash);
+    root.addChild(self, base, barrel, flash);
     this.cannonLayer.addChild(root);
     const plate = new BitmapText({
       text: '',
@@ -559,6 +657,7 @@ export class GameView {
       self,
       barrel,
       flash,
+      baseRotation,
       plate,
       angle: defaultAngle(seat),
       lastFireTick: -1,
@@ -598,7 +697,11 @@ export class GameView {
       c.barrel.position.set(-dx * recoil, -dy * recoil);
       c.flash.visible = c.flashFrames > 0;
       if (c.flashFrames > 0) {
-        c.flash.position.set(dx * 66, dy * 66);
+        // A11 火光兩格：先小後大，貼在砲口、朝砲管方向
+        const t = this.tex.muzzle[this.tex.muzzle.length - c.flashFrames];
+        if (t !== undefined) c.flash.texture = t;
+        c.flash.rotation = c.barrel.rotation;
+        c.flash.position.set(dx * (BARREL_TIP_PX - recoil), dy * (BARREL_TIP_PX - recoil));
         c.flashFrames--;
       }
       const seat = seats[s];
@@ -699,13 +802,15 @@ export class GameView {
         this.effects.hit(e.x, e.y);
         return;
       case FxType.Kill: {
-        const jackpot = isKind(e.kind) && kindSpec(e.kind).multiplier >= 30;
-        this.effects.kill(e.x, e.y, e.amount, false, jackpot);
+        const jackpot = isKind(e.kind) && kindSpec(e.kind).multiplier >= JACKPOT_MULTIPLIER;
+        // 碎屑飛向擊殺者的砲台（名牌就在旁邊）
+        const m = MUZZLE_PX[e.seat] ?? [e.x, e.y];
+        this.effects.kill(e.x, e.y, m[0], m[1], seatColor(e.seat), e.amount, false, jackpot);
         if (e.kind === Kind.Refurb) this.effects.genuine(e.x, e.y);
         return;
       }
       case FxType.FakeReveal:
-        this.effects.kill(e.x, e.y, 0, true, false);
+        this.effects.kill(e.x, e.y, e.x, e.y, C.smoke, 0, true, false);
         return;
       case FxType.Boss:
         this.effects.bossWarning();
@@ -718,16 +823,14 @@ export class GameView {
   private updateEffects(dtMs: number, now: number): void {
     const fx = this.effects;
     fx.update(dtMs);
-    if (fx.shakeMs > 0) {
-      this.root.position.set(
-        this.baseX + (Math.random() - 0.5) * 12 * this.root.scale.x,
-        this.baseY + (Math.random() - 0.5) * 12 * this.root.scale.y,
-      );
-    } else {
-      this.root.position.set(this.baseX, this.baseY);
-    }
-    this.flash.visible = fx.flashMs > 0;
-    if (fx.flashMs > 0) this.flash.alpha = (fx.flashMs / 500) * 0.45;
+    // 大獎：全畫面金色閃光＋震動 6 px（§6）；減少動態時 Effects 不會開始播放
+    const j = fx.screen.elapsedMs;
+    this.root.position.set(
+      this.baseX + shakeOffset(j, 0) * this.root.scale.x,
+      this.baseY + shakeOffset(j, 1) * this.root.scale.y,
+    );
+    this.flash.visible = j >= 0;
+    if (j >= 0) this.flash.alpha = jackpotFlashAlpha(j);
     this.warning.visible = fx.warningMs > 0;
     if (fx.warningMs > 0) {
       this.warning.alpha = this.opts.reducedMotion ? 0.9 : 0.65 + 0.3 * Math.sin(now / 160);
@@ -764,8 +867,8 @@ export class GameView {
   }
 
   /**
-   * 占位素材的靜態展示（`?gallery=1`，僅測試建置）：每種目標、四座砲台、名牌，固定位置、無亂數。
-   * L4 placeholder-visual 以此截圖比對。
+   * 素材的靜態展示（`?gallery=1`，僅測試建置）：五種目標、四座砲台與名牌、子彈，以及特效用的碎屑、火花、金幣、火光，
+   * 固定位置、無亂數。L4（e2e/placeholder-visual.spec.ts）以此截圖比對；demoFx 在這個畫面上播打擊回饋（Artifact 的連續畫格）。
    */
   showGallery(): void {
     this.gallery = true;
@@ -776,7 +879,6 @@ export class GameView {
       r.id = -k;
       this.setupTarget(r, k);
       r.root.position.set(xs[k - 1] ?? 0, k === Kind.GPUBoss ? 450 : 300);
-      r.halo.alpha = 1;
       this.targetList.push(r);
     }
     const angles = [2800, 3400, 700, 1300];
@@ -796,6 +898,75 @@ export class GameView {
         b.key = -1000 - s * 10 - i;
         this.bulletList.push(b);
       }
+    }
+    const strip = new Container();
+    const row = (
+      texs: readonly Texture[],
+      x0: number,
+      y: number,
+      step: number,
+      scale: number,
+    ): void => {
+      texs.forEach((t, i) => {
+        const sp = new Sprite(t);
+        sp.anchor.set(0.5);
+        sp.scale.set(scale);
+        sp.position.set(x0 + i * step, y);
+        strip.addChild(sp);
+      });
+    };
+    row(this.tex.shards, 200, 640, 40, 2);
+    row(this.tex.sparks, 470, 640, 40, 2);
+    row(this.tex.coins, 660, 640, 44, 1.5);
+    row(this.tex.muzzle, 940, 640, 60, 1);
+    this.targetLayer.addChild(strip);
+  }
+
+  /** gallery 上被 demoFx 打中的目標：閃白與縮放照遊戲裡的曲線播（以 now 換算成 tick）。 */
+  private galleryHits(now: number): void {
+    this.galleryNow = now;
+    for (const r of this.targetList) {
+      const since = now / TICK_MS - r.flashTick;
+      r.white.alpha = flashAlpha(since);
+      r.root.scale.set(hitScale(since));
+    }
+  }
+
+  /**
+   * 測試建置：在 gallery 上播一次打擊回饋（test hook 的 demoFx）。
+   * what：hit 命中、kill 擊殺、fake 假貨、jackpot 大獎；kind 是目標種類（1..5）。
+   */
+  demoFx(what: string, kind: number): void {
+    const r = this.targetList.find((t) => t.kind === kind);
+    if (r === undefined) return;
+    const { x, y } = r.root.position;
+    const m = MUZZLE_PX[this.seat] ?? [x, y];
+    switch (what) {
+      case 'hit':
+        r.flashTick = this.galleryNow / TICK_MS;
+        this.effects.hit(x, y);
+        return;
+      case 'kill':
+      case 'jackpot':
+        r.root.visible = false;
+        this.effects.kill(
+          x,
+          y,
+          m[0],
+          m[1],
+          seatColor(this.seat),
+          kindSpec(kind).multiplier * 5,
+          false,
+          what === 'jackpot',
+        );
+        if (kind === Kind.Refurb) this.effects.genuine(x, y);
+        return;
+      case 'fake':
+        r.root.visible = false;
+        this.effects.kill(x, y, x, y, C.smoke, 0, true, false);
+        return;
+      default:
+        return;
     }
   }
 

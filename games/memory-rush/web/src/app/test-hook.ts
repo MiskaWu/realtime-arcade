@@ -50,6 +50,10 @@ export interface MrTestHook {
   errorCount(): number;
   /** 物件池成長總次數（pool_grow_total，frontend §6）。 */
   poolGrowTotal(): number;
+  /** gallery 上播一次打擊回饋：hit／kill／fake／jackpot，kind 1..5。 */
+  demoFx(what: string, kind: number): void;
+  /** 換成 @0.5x 圖集（和低階裝置判定後一樣）。 */
+  useLowRes(): void;
 }
 
 declare global {
@@ -98,6 +102,12 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
     verify: () => json(game.lastVerify.map((i) => ({ key: i.key, ok: i.ok, summary: i.summary }))),
     errorCount: () => reporter.count,
     poolGrowTotal: () => poolStats.growTotal,
+    demoFx: (what, kind) => {
+      game.demoFx(what, kind);
+    },
+    useLowRes: () => {
+      game.useLowResAssets();
+    },
   };
   Object.defineProperty(window, '__MR_TEST__', { value: Object.freeze(hook), configurable: true });
 }
