@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
@@ -103,7 +104,11 @@ func Main(ctx context.Context, log *slog.Logger, configPath, clearGame string) e
 	if err != nil {
 		return err
 	}
-	srv, err := NewServer(cfg.BasePath, cfg.RateLimit, cfg.TrustedHops, RealNow)
+	trusted, err := ParseTrustedProxies(strings.Join(cfg.TrustedProxies, ","))
+	if err != nil {
+		return err
+	}
+	srv, err := NewServer(cfg.BasePath, cfg.RateLimit, trusted, RealNow)
 	if err != nil {
 		return err
 	}

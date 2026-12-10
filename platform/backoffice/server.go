@@ -7,8 +7,8 @@ import (
 	"html/template"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,13 +29,13 @@ type Server struct {
 	tmpl    *template.Template
 	css     []byte
 	limiter *limiter
-	hops    int
+	trusted []netip.Addr
 	// Logger 預設丟掉所有紀錄；進入點換成真正的 logger。
 	Logger *slog.Logger
 }
 
-// NewServer 建立公開頁。trustedHops 是前面有幾層會附加 X-Forwarded-For 的反向代理（0 表示直接用連線位址）。
-func NewServer(basePath string, rate RateConfig, trustedHops int, now func() time.Time) (*Server, error) {
+// NewServer 建立公開頁。trusted 是受信任的反向代理（部署時是 edge-caddy 的固定位址）；空的表示不在代理後面，一律用連線位址限流。
+func NewServer(basePath string, rate RateConfig, trusted []netip.Addr, now func() time.Time) (*Server, error) {
 	if !strings.HasPrefix(basePath, "/") || !strings.HasSuffix(basePath, "/") {
 		return nil, fmt.Errorf("%w: base_path %q 要以斜線開頭與結尾", ErrConfig, basePath)
 	}
@@ -51,7 +51,7 @@ func NewServer(basePath string, rate RateConfig, trustedHops int, now func() tim
 		return nil, fmt.Errorf("讀取樣式表: %w", err)
 	}
 	return &Server{
-		base: basePath, now: now, tmpl: tmpl, css: css, hops: trustedHops,
+		base: basePath, now: now, tmpl: tmpl, css: css, trusted: trusted,
 		limiter: newLimiter(rate, now), Logger: slog.New(slog.DiscardHandler),
 	}, nil
 }
@@ -109,24 +109,50 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// clientKey 是限流用的來源：有反向代理時取代理附加的那一個值（最左邊的由訪客自己填，不能信）。
+// realIPHeader 由 edge-caddy 一律覆寫成它算出的來源位址（部署包站台設定的 header_up X-Real-IP {client_ip}，check.sh 擋其他寫法）。
+const realIPHeader = "X-Real-IP"
+
+// clientKey 是限流用的來源：連線位址；連線來自受信任的代理時，改用它覆寫的 X-Real-IP。
+// 標頭缺少、重複或不是單一位址時退回連線位址：寧可把代理後面的人算成同一個來源，也不讓人自報位址。
+// X-Forwarded-For 一律不看（訪客自己就能填；經 Cloudflare 時最右邊是 Cloudflare 的位址）。
+// 和搶記憶體 internal/api 的 clientIP 同一套規則（部署約定見 deploy/README.md）。
 func (s *Server) clientKey(r *http.Request) string {
-	if s.hops > 0 {
-		var parts []string
-		for _, h := range r.Header.Values("X-Forwarded-For") {
-			for p := range strings.SplitSeq(h, ",") {
-				parts = append(parts, strings.TrimSpace(p))
-			}
-		}
-		if i := len(parts) - s.hops; i >= 0 && i < len(parts) && parts[i] != "" {
-			return parts[i]
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	peer := ap.Addr().Unmap().WithZone("")
+	if !slices.Contains(s.trusted, peer) {
+		return peer.String()
+	}
+	if vals := r.Header.Values(realIPHeader); len(vals) == 1 {
+		if a, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
+			return a.Unmap().WithZone("").String()
+		}
+	}
+	// 多半是站台設定漏了 header_up：全站訪客會被算成同一個來源而互相擋掉，所以留警告。只有受信任的代理走得到這裡，外部灌不了日誌。
+	s.Logger.WarnContext(r.Context(), "受信任的代理沒帶有效的 X-Real-IP，改用連線位址限流", "peer", peer.String())
+	return peer.String()
+}
+
+// ParseTrustedProxies 解析逗號分隔的受信任代理（MR_TRUSTED_PROXIES 與設定檔的 trusted_proxies 共用）。
+// 每一項都要是單一的本機或私有位址：寫成名稱、網段、公網位址或帶 zone 都拒收（和部署包 check.sh 的約定一致）。空字串是不在代理後面。
+func ParseTrustedProxies(s string) ([]netip.Addr, error) {
+	var out []netip.Addr
+	for item := range strings.SplitSeq(s, ",") {
+		if item = strings.TrimSpace(item); item == "" {
+			continue
+		}
+		a, err := netip.ParseAddr(item)
+		if err != nil || a.Zone() != "" {
+			return nil, fmt.Errorf("%w: 受信任的代理 %q 不是單一位址", ErrConfig, item)
+		}
+		if a = a.Unmap(); !a.IsLoopback() && !a.IsPrivate() {
+			return nil, fmt.Errorf("%w: 受信任的代理 %q 不是本機或私有網段的位址", ErrConfig, item)
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {

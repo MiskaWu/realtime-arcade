@@ -49,7 +49,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 
 ## 部署需要（交 B 線）
 
-- **目前部署的是示範版 `cmd/server`**（協調線 2026-12-10：統計端點接上前先用示範資料上預備站與正式站）。部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`。不讀設定檔、不需要金鑰；資料在記憶體裡，重啟就以啟動時刻重造。限流不看 `X-Forwarded-For`，edge 後面所有訪客共用一個桶（每分鐘 600、突發 100）。
+- **目前部署的是示範版 `cmd/server`**（協調線 2026-12-10：統計端點接上前先用示範資料上預備站與正式站）。部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`。不讀設定檔、不需要金鑰；資料在記憶體裡，重啟就以啟動時刻重造。限流每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；`MR_TRUSTED_PROXIES` 格式不對就不啟動。
 - 下面是接上真的統計端點之後的正式版 `cmd/backoffice`：
 - **服務**：`backoffice`，執行檔 `go build ./platform/backoffice/cmd/backoffice`，`backoffice -config /etc/backoffice/config.yaml`。
 - **埠**：容器內 `8090`（設定檔 `listen`），只接反向代理；對外路徑 `https://arcade-next.miskawu.com/ops/` 原樣轉過來（不去掉 `/ops/` 前綴）。
@@ -57,7 +57,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 - **連到遊戲**：每款遊戲的統計監聽埠走本專案的內部網路（`stats_url`，例如 `http://memory-rush:9100`）；後台不需要對外連線、不連任何資料庫。
 - **秘密**：每款一把營運金鑰，放在 `key_env` 指名的環境變數，至少 32 位元組；開關關閉的遊戲不需要。
 - **狀態檔**：`state_file` 要放在持久的磁碟區（例如 `/var/lib/backoffice/state.json`）：界線倒退的標記要在重啟後仍在。
-- **反向代理**：前面有一層會附加 `X-Forwarded-For` 的代理時，`trusted_proxy_hops: 1`，限流才以真正的來源計算。
+- **反向代理**：`trusted_proxies` 列 edge-caddy 的固定位址（單一的本機或私有位址，名稱與網段拒收）。只有從它連進來的請求才採用它覆寫的 `X-Real-IP`，限流才按訪客分開算；其他來源一律用連線位址，`X-Forwarded-For` 不看。設定檔裡不認得的欄位（例如舊的 `trusted_proxy_hops`）直接拒收。
 - 設定範例：[config.example.yaml](config.example.yaml)。
 
 ## 每款遊戲要實作的最小端點（交協調線分派）

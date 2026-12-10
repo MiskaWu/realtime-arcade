@@ -4,11 +4,14 @@
 package backoffice
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
@@ -16,13 +19,13 @@ import (
 
 // Config 是後台的設定檔（YAML）。秘密不放在這裡：營運金鑰從 KeyEnv 指名的環境變數讀。
 type Config struct {
-	Listen      string       `yaml:"listen"`       // 例如 :8090
-	BasePath    string       `yaml:"base_path"`    // 對外路徑前綴，例如 /ops/
-	StateFile   string       `yaml:"state_file"`   // 記住各款收到過的最大界線與「界線倒退」標記（SPEC §4），重啟後仍在
-	RefreshSecs int          `yaml:"refresh_secs"` // 刷新快取的間隔；不設是 30 秒（SPEC §4 的建議）
-	TrustedHops int          `yaml:"trusted_proxy_hops"`
-	RateLimit   RateConfig   `yaml:"rate_limit"`
-	Games       []GameConfig `yaml:"games"`
+	Listen         string       `yaml:"listen"`          // 例如 :8090
+	BasePath       string       `yaml:"base_path"`       // 對外路徑前綴，例如 /ops/
+	StateFile      string       `yaml:"state_file"`      // 記住各款收到過的最大界線與「界線倒退」標記（SPEC §4），重啟後仍在
+	RefreshSecs    int          `yaml:"refresh_secs"`    // 刷新快取的間隔；不設是 30 秒（SPEC §4 的建議）
+	TrustedProxies []string     `yaml:"trusted_proxies"` // 受信任的反向代理（單一的本機或私有位址）；只有從它們連進來時才採用它們覆寫的 X-Real-IP
+	RateLimit      RateConfig   `yaml:"rate_limit"`
+	Games          []GameConfig `yaml:"games"`
 }
 
 // RateConfig 是公開頁的限流：每個來源每分鐘 PerMinute 個請求、可以一次用掉 Burst 個。
@@ -74,7 +77,10 @@ func LoadConfig(path string) (*Config, error) {
 // ParseConfig 解析並驗證設定檔。
 func ParseConfig(raw []byte) (*Config, error) {
 	var c Config
-	if err := yaml.Unmarshal(raw, &c); err != nil {
+	// 不認得的欄位直接拒收：改名或拿掉的欄位（例如舊的 trusted_proxy_hops）留在設定檔裡會被默默忽略。
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	if err := c.Validate(); err != nil {
@@ -97,8 +103,11 @@ func (c *Config) Validate() error {
 	if c.StateFile == "" {
 		bad("state_file 不能是空的：界線倒退的標記要在重啟後仍在（SPEC §4）")
 	}
-	if c.RefreshSecs < 0 || c.TrustedHops < 0 || c.RateLimit.PerMinute < 0 || c.RateLimit.Burst < 0 {
-		bad("refresh_secs、trusted_proxy_hops、rate_limit 不能是負數")
+	if c.RefreshSecs < 0 || c.RateLimit.PerMinute < 0 || c.RateLimit.Burst < 0 {
+		bad("refresh_secs、rate_limit 不能是負數")
+	}
+	if _, err := ParseTrustedProxies(strings.Join(c.TrustedProxies, ",")); err != nil {
+		bad("trusted_proxies: %v", err)
 	}
 	seen := map[string]bool{}
 	for i, g := range c.Games {
