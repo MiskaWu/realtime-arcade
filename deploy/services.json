@@ -3,7 +3,7 @@
     {
       "id": "gm",
       "kind": "platform",
-      "caps": [],
+      "caps": ["server"],
       "envs": ["next"]
     },
     {
