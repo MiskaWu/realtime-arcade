@@ -29,6 +29,10 @@ const (
 	maxRows  = 10_000
 )
 
+// maxUnixMS 是範圍兩端的上限 2^53 毫秒（約西元 287396 年；前端的 number 也能精確表示）。
+// 兩端先限在 [0, maxUnixMS]，之後的相減、加時區位移、分桶都不會溢位（game-rules §15）。
+const maxUnixMS = int64(1) << 53
+
 // maxRange 是各分桶的範圍上限。
 var maxRange = map[pb.Bucket]int64{
 	pb.Bucket_BUCKET_MINUTE: dayMS,
@@ -98,6 +102,9 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 	limit, ok := maxRange[p.bucket]
 	if !ok {
 		return nil, invalid("bucket 不認得")
+	}
+	if p.from < 0 || p.to > maxUnixMS {
+		return nil, invalid("範圍兩端要在 0 到 2^53 毫秒之間")
 	}
 	if p.from >= p.to {
 		return nil, invalid("from_unix_ms 要早於 to_unix_ms")

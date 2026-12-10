@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"sync"
 	"time"
@@ -176,6 +177,23 @@ func (a *App) StatsHandler() http.Handler {
 // ErrStatsListener 表示統計監聽埠與營運金鑰只有一邊（有金鑰沒給 listener，或反過來）。
 var ErrStatsListener = errors.New("統計監聽埠與營運金鑰要一起設定")
 
+// ErrBindAddr 表示管理埠或統計埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrBindAddr = errors.New("管理埠與統計埠只能綁本機或私有網段")
+
+// checkBound 驗管理埠與統計埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是雙保險：
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（docs/backend.md §3）。
+func checkBound(a net.Addr) error {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrBindAddr, a)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.InternalHost(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrBindAddr, a)
+	}
+	return nil
+}
+
 // Start 啟動背景工作（配對、落庫）。之後必須呼叫 Shutdown。
 func (a *App) Start(ctx context.Context) {
 	// 房間的生命週期只在強制關機時結束；收到訊號只是開始排空。
@@ -197,6 +215,14 @@ func (a *App) Start(ctx context.Context) {
 func (a *App) Serve(ctx context.Context, public, admin, stats net.Listener) error {
 	if (stats == nil) != (a.stats == nil) {
 		return ErrStatsListener
+	}
+	for _, ln := range []net.Listener{admin, stats} {
+		if ln == nil {
+			continue
+		}
+		if err := checkBound(ln.Addr()); err != nil {
+			return err
+		}
 	}
 	a.Start(ctx)
 	errc := make(chan error, 3)

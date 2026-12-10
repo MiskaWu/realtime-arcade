@@ -4,6 +4,9 @@ package app
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -100,8 +103,8 @@ func TestStatsEndToEnd(t *testing.T) {
 		if p.PlayerID != "" {
 			i = 0
 		}
-		want[i].wager += int64(p.Wagered)  //nolint:gosec // 一場的總額很小
-		want[i].payout += int64(p.PaidOut) //nolint:gosec // 同上
+		want[i].wager += int64(p.Wagered)
+		want[i].payout += int64(p.PaidOut)
 	}
 	kindIndex := map[ops.PlayerKind]int{ops.PlayerKind_PLAYER_KIND_HUMAN: 0, ops.PlayerKind_PLAYER_KIND_BOT: 1}
 	var econ [2]struct{ wager, payout, refund int64 }
@@ -169,3 +172,53 @@ func TestStatsListenerIsOptional(t *testing.T) {
 		t.Error("沒給營運金鑰時統計端點不開")
 	}
 }
+
+// 驗收 T2 的雙保險：設定只收 IP 字面值，但作業系統實際綁到的位址才算數。管理埠或統計埠實際綁在所有介面或公網位址時
+// Serve 不啟動（platform/opsmetrics/SPEC.md §2；docs/backend.md §3）。
+func TestServeChecksBoundAddresses(t *testing.T) {
+	var lc net.ListenConfig
+	listen := func() net.Listener {
+		ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+	wide := []net.Addr{
+		&net.TCPAddr{IP: net.IPv6unspecified, Port: 9100},
+		&net.TCPAddr{IP: net.IPv4zero, Port: 9100},
+		&net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 9100},
+		&net.UnixAddr{Name: "stats.sock", Net: "unix"},
+	}
+	for _, port := range []string{"管理埠", "統計埠"} {
+		for _, addr := range wide {
+			t.Run(port+" "+addr.String(), func(t *testing.T) {
+				a, err := New(t.Context(), statsConfig(), discardLogger(), clockReal(), "l3")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer a.Close()
+				admin, stats := listen(), listen()
+				if port == "管理埠" {
+					admin = addrListener{admin, addr}
+				} else {
+					stats = addrListener{stats, addr}
+				}
+				ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+				defer stop()
+				if err := a.Serve(ctx, listen(), admin, stats); !errors.Is(err, ErrBindAddr) {
+					t.Fatalf("%s實際綁在 %s，要拒絕啟動，得 %v", port, addr, err)
+				}
+			})
+		}
+	}
+}
+
+// addrListener 回報指定的位址：模擬設定檢查放行、實際卻綁到所有介面的情況。
+type addrListener struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l addrListener) Addr() net.Addr { return l.addr }
