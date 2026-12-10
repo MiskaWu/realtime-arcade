@@ -22,6 +22,15 @@ func distinct(i int) netip.Addr {
 	return netip.AddrFrom16(b)
 }
 
+// distinctBlock 是第 i 個不同的 /48（2001:xxxx:xxxx::1）：每個來源各在自己的區塊，區塊的表也一起灌。
+func distinctBlock(i int) netip.Addr {
+	var b [16]byte
+	b[0], b[1] = 0x20, 0x01
+	b[2], b[3], b[4], b[5] = byte(i>>24), byte(i>>16), byte(i>>8), byte(i)
+	b[15] = 1
+	return netip.AddrFrom16(b)
+}
+
 func heapAlloc() int64 {
 	runtime.GC()
 	runtime.GC()
@@ -35,11 +44,11 @@ func TestConnsTableStaysBounded(t *testing.T) {
 		t.Skip("要灌十萬個來源")
 	}
 	const maxSources = 10_000
-	c := newConns(t, sourcelimit.ConnConfig{PerSource: 4, Pending: flood, MaxSources: maxSources})
+	c := newConns(t, sourcelimit.ConnConfig{PerSource: 4, Pending: flood, MaxSources: maxSources, BlockPending: 4, BlockSources: 1})
 	held := make([]*sourcelimit.Ticket, 0, flood)
 	before := heapAlloc()
 	for i := range flood {
-		tk, err := c.Acquire(distinct(i))
+		tk, err := c.Acquire(distinctBlock(i))
 		switch {
 		case err == nil:
 			held = append(held, tk)
@@ -49,18 +58,18 @@ func TestConnsTableStaysBounded(t *testing.T) {
 	}
 	grown := heapAlloc() - before
 	s := c.Stats()
-	t.Logf("灌 %d 個來源：表裡 %d 個、拒絕 %d 個，堆積增加 %.2f MiB（含放行的票）", flood, s.Sources, s.RejectedSources, float64(grown)/(1<<20))
-	if s.Sources != maxSources || len(held) != maxSources || s.RejectedSources != flood-maxSources {
+	t.Logf("灌 %d 個來源（各在不同的 /48）：表裡 %d 個來源、%d 個區塊、拒絕 %d 個，堆積增加 %.2f MiB（含放行的票）", flood, s.Sources, s.Blocks, s.RejectedSources, float64(grown)/(1<<20))
+	if s.Sources != maxSources || s.Blocks != maxSources || len(held) != maxSources || s.RejectedSources != flood-maxSources {
 		t.Fatalf("Stats() = %+v、放行 %d 個，應為表滿 %d 個、其餘拒絕", s, len(held), maxSources)
 	}
-	const budget = 3 << 20
+	const budget = 6 << 20 // 最壞情況：每個來源各占一個區塊；一筆約 430 B（票、全站與區塊兩個佇列節點、區塊、兩張表的項目），實測 4.1 MiB
 	if grown > budget {
 		t.Fatalf("堆積增加 %.2f MiB，超過 %d MiB", float64(grown)/(1<<20), budget>>20)
 	}
 	for _, tk := range held {
 		tk.Release()
 	}
-	if s := c.Stats(); s.Sources != 0 || s.Conns != 0 || s.Pending != 0 {
+	if s := c.Stats(); s.Sources != 0 || s.Blocks != 0 || s.Conns != 0 || s.Pending != 0 {
 		t.Fatalf("全部釋放之後還有 %+v", s)
 	}
 	runtime.KeepAlive(c)

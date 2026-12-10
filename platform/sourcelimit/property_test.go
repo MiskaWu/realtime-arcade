@@ -40,90 +40,148 @@ func (r *rng) next() uint64 {
 func (r *rng) IntN(n int) int       { return int(r.next() % uint64(n)) }
 func (r *rng) Int64N(n int64) int64 { return int64(r.next() % uint64(n)) }
 
-// pool 是性質測試用的位址：有幾組會落在同一個來源（IPv4 與它映射的 IPv6、同一個 /64 的兩個位址、不合法的位址）。
-var pool = []netip.Addr{v4a, v4aMap, v4b, v4c, v6a, v6aSame, v6b, invalid}
+// pool 是性質測試用的位址：有幾組會落在同一個來源（IPv4 與它映射的 IPv6、同一個 /64 的兩個位址、不合法的位址），
+// 也有幾組落在同一個區塊（同一個 /24、同一個 /48）。
+var pool = []netip.Addr{v4a, v4aMap, v4b, v4c, v4d, v6a, v6aSame, v6b, v6c, invalid}
+
+// block 是參考實作自己算的區塊：IPv4 /24、IPv6 /48、不合法的位址自成一個。
+func block(key netip.Prefix) netip.Prefix {
+	if !key.IsValid() {
+		return netip.Prefix{}
+	}
+	bits := 48
+	if key.Addr().Is4() {
+		bits = 24
+	}
+	p, _ := key.Addr().Prefix(bits)
+	return p
+}
 
 type ticketState int
 
 const (
-	pending ticketState = iota
-	established
-	released
+	mPending ticketState = iota
+	mEstablished
+	mEvicted
+	mReleased
 )
 
 type modelTicket struct {
-	tk    *sourcelimit.Ticket
-	key   netip.Prefix
-	state ticketState
+	tk       *sourcelimit.Ticket
+	key, blk netip.Prefix
+	state    ticketState
 }
 
-// model 是最直接的參考實作：每個來源一個計數、未完成握手一個計數、三個拒絕計數。
+// model 是最直接的參考實作：每個來源一個計數、每個區塊一個來源數、未完成握手照取得的先後排成一列。
 type model struct {
-	cfg      sourcelimit.ConnConfig
-	count    map[netip.Prefix]int
-	conns    int
-	pending  int
-	rejected [3]uint64 // 每來源、來源數、未完成握手
+	cfg     sourcelimit.ConnConfig
+	count   map[netip.Prefix]int
+	sources map[netip.Prefix]int
+	queue   []*modelTicket
+	st      sourcelimit.ConnStats
 }
 
-func (m *model) acquire(key netip.Prefix) error {
+func (m *model) acquire(key netip.Prefix) (*modelTicket, error) {
+	blk := block(key)
+	n := m.count[key]
 	switch {
-	case m.count[key] >= m.cfg.PerSource:
-		m.rejected[0]++
-		return sourcelimit.ErrPerSource
-	case m.count[key] == 0 && len(m.count) >= m.cfg.MaxSources:
-		m.rejected[1]++
-		return sourcelimit.ErrSources
-	case m.pending >= m.cfg.Pending:
-		m.rejected[2]++
-		return sourcelimit.ErrPending
+	case n >= m.cfg.PerSource:
+		m.st.RejectedPerSource++
+		return nil, sourcelimit.ErrPerSource
+	case n == 0 && m.sources[blk] >= m.cfg.BlockSources:
+		m.st.RejectedBlockSources++
+		return nil, sourcelimit.ErrBlockSources
+	case n == 0 && len(m.count) >= m.cfg.MaxSources:
+		m.st.RejectedSources++
+		return nil, sourcelimit.ErrSources
+	}
+	var inBlock []*modelTicket
+	for _, q := range m.queue {
+		if q.blk == blk {
+			inBlock = append(inBlock, q)
+		}
+	}
+	switch {
+	case len(inBlock) >= m.cfg.BlockPending:
+		m.st.EvictedBlockPending++
+		m.unqueue(inBlock[0])
+		inBlock[0].state = mEvicted
+	case len(m.queue) >= m.cfg.Pending:
+		m.st.EvictedPending++
+		victim := m.queue[0]
+		m.unqueue(victim)
+		victim.state = mEvicted
+	}
+	if n == 0 {
+		m.sources[blk]++
 	}
 	m.count[key]++
-	m.conns++
-	m.pending++
-	return nil
+	m.st.Conns++
+	t := &modelTicket{key: key, blk: blk}
+	m.queue = append(m.queue, t)
+	return t, nil
+}
+
+func (m *model) unqueue(t *modelTicket) {
+	for i, q := range m.queue {
+		if q == t {
+			m.queue = append(m.queue[:i], m.queue[i+1:]...)
+			return
+		}
+	}
 }
 
 func (m *model) stats() sourcelimit.ConnStats {
-	return sourcelimit.ConnStats{
-		Sources: len(m.count), Conns: m.conns, Pending: m.pending,
-		RejectedPerSource: m.rejected[0], RejectedSources: m.rejected[1], RejectedPending: m.rejected[2],
-	}
+	s := m.st
+	s.Sources, s.Blocks, s.Pending = len(m.count), len(m.sources), len(m.queue)
+	return s
 }
 
-func (m *model) establish(t *modelTicket) {
-	if t.state == pending {
-		t.state = established
-		m.pending--
+func (m *model) establish(t *modelTicket) bool {
+	switch t.state {
+	case mPending:
+		m.unqueue(t)
+		t.state = mEstablished
+		return true
+	case mEstablished:
+		return true
+	case mEvicted, mReleased:
 	}
+	return false
 }
 
 func (m *model) release(t *modelTicket) {
 	switch t.state {
-	case pending:
-		m.pending--
-		fallthrough
-	case established:
-		m.conns--
-		if m.count[t.key]--; m.count[t.key] == 0 {
-			delete(m.count, t.key)
-		}
-	case released:
+	case mPending:
+		m.unqueue(t)
+	case mEstablished, mEvicted:
+	case mReleased:
+		return
 	}
-	t.state = released
+	t.state = mReleased
+	m.st.Conns--
+	if m.count[t.key]--; m.count[t.key] > 0 {
+		return
+	}
+	delete(m.count, t.key)
+	if m.sources[t.blk]--; m.sources[t.blk] == 0 {
+		delete(m.sources, t.blk)
+	}
 }
 
-// 隨機的取得、握手完成、釋放（含重複呼叫、對已釋放的票呼叫），每一步之後和參考實作比對結果與計數。
+// 隨機的取得、握手完成、釋放（含重複呼叫、對已擠掉或已釋放的票呼叫），每一步之後和參考實作比對結果與計數；
+// 握手完成的回傳值也要相同，所以擠掉的是不是最舊的那條也會比對到。
 func TestConnsModel(t *testing.T) {
 	t.Parallel()
 	for _, seed := range seeds(16) {
 		r := newRNG(seed, 0x5eed)
 		cfg := sourcelimit.ConnConfig{PerSource: 1 + r.IntN(3), Pending: 1 + r.IntN(5), MaxSources: 1 + r.IntN(4)}
+		cfg.BlockPending, cfg.BlockSources = 1+r.IntN(cfg.Pending), 1+r.IntN(cfg.MaxSources)
 		c, err := sourcelimit.NewConns(cfg)
 		if err != nil {
 			t.Fatalf("種子 %d：%v", seed, err)
 		}
-		m := &model{cfg: cfg, count: map[netip.Prefix]int{}}
+		m := &model{cfg: cfg, count: map[netip.Prefix]int{}, sources: map[netip.Prefix]int{}}
 		var held []*modelTicket
 		for step := range 3_000 {
 			what := ""
@@ -131,19 +189,21 @@ func TestConnsModel(t *testing.T) {
 			case op < 5 || len(held) == 0:
 				a := pool[r.IntN(len(pool))]
 				what = fmt.Sprintf("取得 %s", a)
-				want := m.acquire(sourcelimit.Key(a))
+				mt, want := m.acquire(sourcelimit.Key(a))
 				tk, err := c.Acquire(a)
 				if (want == nil) != (err == nil) || (want != nil && !errors.Is(err, want)) || (err == nil) != (tk != nil) {
 					t.Fatalf("種子 %d 第 %d 步 %s：得到 %v（票 %v），應為 %v；設定 %+v", seed, step, what, err, tk != nil, want, cfg)
 				}
 				if tk != nil {
-					held = append(held, &modelTicket{tk: tk, key: sourcelimit.Key(a)})
+					mt.tk = tk
+					held = append(held, mt)
 				}
 			case op < 7:
 				h := held[r.IntN(len(held))]
 				what = fmt.Sprintf("握手完成 %s（%d）", h.key, h.state)
-				m.establish(h)
-				h.tk.Established()
+				if want, got := m.establish(h), h.tk.Established(); got != want {
+					t.Fatalf("種子 %d 第 %d 步 %s：Established() = %v，應為 %v；設定 %+v", seed, step, what, got, want, cfg)
+				}
 			default:
 				i := r.IntN(len(held))
 				h := held[i]
@@ -161,7 +221,7 @@ func TestConnsModel(t *testing.T) {
 		for _, h := range held {
 			h.tk.Release()
 		}
-		if got := c.Stats(); got.Sources != 0 || got.Conns != 0 || got.Pending != 0 {
+		if got := c.Stats(); got.Sources != 0 || got.Blocks != 0 || got.Conns != 0 || got.Pending != 0 {
 			t.Fatalf("種子 %d：全部釋放之後還有 %+v", seed, got)
 		}
 	}
@@ -169,19 +229,19 @@ func TestConnsModel(t *testing.T) {
 
 // 多個 goroutine 同時取得、握手完成、釋放：任何時刻都不超過上限，結束後全部歸零（要配 -race）。
 // 每個來源的觀察計數在取得成功「之後」才加、釋放「之前」就減，所以永遠不大於限制器裡真正占著的數量。
+// 未完成握手的上限很小，會一直有連線被擠掉；被擠掉的在釋放之前仍算在來源裡。
 func TestConnsConcurrent(t *testing.T) {
 	t.Parallel()
 	for _, seed := range seeds(2) {
-		cfg := sourcelimit.ConnConfig{PerSource: 3, Pending: 4, MaxSources: 3}
+		cfg := sourcelimit.ConnConfig{PerSource: 3, Pending: 4, MaxSources: 3, BlockPending: 2, BlockSources: 2}
 		c, err := sourcelimit.NewConns(cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var (
-			perKey  sync.Map // netip.Prefix → *atomic.Int64
-			pending atomic.Int64
-			fail    atomic.Pointer[string]
-			wg      sync.WaitGroup
+			perKey sync.Map // netip.Prefix → *atomic.Int64
+			fail   atomic.Pointer[string]
+			wg     sync.WaitGroup
 		)
 		counter := func(k netip.Prefix) *atomic.Int64 {
 			v, _ := perKey.LoadOrStore(k, new(atomic.Int64))
@@ -197,7 +257,6 @@ func TestConnsConcurrent(t *testing.T) {
 				type mine struct {
 					tk  *sourcelimit.Ticket
 					key netip.Prefix
-					est bool
 				}
 				var held []mine
 				for range 2_000 {
@@ -211,31 +270,19 @@ func TestConnsConcurrent(t *testing.T) {
 						if n := counter(k).Add(1); n > int64(cfg.PerSource) {
 							report("來源 %s 同時有 %d 條，上限 %d", k, n, cfg.PerSource)
 						}
-						if n := pending.Add(1); n > int64(cfg.Pending) {
-							report("未完成握手 %d 條，上限 %d", n, cfg.Pending)
-						}
 						held = append(held, mine{tk: tk, key: k})
 						continue
 					}
 					i := r.IntN(len(held))
-					h := &held[i]
-					if !h.est && r.IntN(2) == 0 {
-						h.est = true
-						pending.Add(-1)
-						h.tk.Established()
+					if r.IntN(2) == 0 {
+						held[i].tk.Established()
 						continue
 					}
-					if !h.est {
-						pending.Add(-1)
-					}
-					counter(h.key).Add(-1)
-					h.tk.Release()
+					counter(held[i].key).Add(-1)
+					held[i].tk.Release()
 					held = append(held[:i], held[i+1:]...)
 				}
 				for _, h := range held {
-					if !h.est {
-						pending.Add(-1)
-					}
 					counter(h.key).Add(-1)
 					h.tk.Release()
 				}
@@ -250,7 +297,7 @@ func TestConnsConcurrent(t *testing.T) {
 					return
 				default:
 				}
-				if s := c.Stats(); s.Sources > cfg.MaxSources || s.Pending > cfg.Pending || s.Conns > cfg.MaxSources*cfg.PerSource {
+				if s := c.Stats(); s.Sources > cfg.MaxSources || s.Blocks > s.Sources || s.Pending > cfg.Pending || s.Conns > cfg.MaxSources*cfg.PerSource {
 					report("計數超過上限：%+v", s)
 				}
 			}
@@ -261,23 +308,27 @@ func TestConnsConcurrent(t *testing.T) {
 		if msg := fail.Load(); msg != nil {
 			t.Fatal(*msg)
 		}
-		if s := c.Stats(); s.Sources != 0 || s.Conns != 0 || s.Pending != 0 {
+		if s := c.Stats(); s.Sources != 0 || s.Blocks != 0 || s.Conns != 0 || s.Pending != 0 {
 			t.Fatalf("種子 %d：全部釋放之後還有 %+v", seed, s)
+		}
+		if s := c.Stats(); s.EvictedPending+s.EvictedBlockPending == 0 {
+			t.Fatalf("種子 %d：一次都沒擠掉，沒測到擠掉與握手完成、釋放同時發生：%+v", seed, s)
 		}
 	}
 }
 
-// 同一張票同時握手完成、釋放、重複釋放：只算一次。
+// 同一張票同時握手完成、釋放、重複釋放，同時還有別的連線在擠它：只算一次。
 func TestTicketRace(t *testing.T) {
 	t.Parallel()
-	c := newConns(t, sourcelimit.ConnConfig{PerSource: 1000, Pending: 1000, MaxSources: 10})
+	c := newConns(t, flat(1000, 4, 10))
 	var wg sync.WaitGroup
 	for range 500 {
 		tk := acquire(t, c, v4a)
-		wg.Go(tk.Established)
+		wg.Go(func() { tk.Established() })
 		wg.Go(tk.Release)
 		wg.Go(tk.Release)
 	}
 	wg.Wait()
-	stats(t, c, sourcelimit.ConnStats{})
+	s := c.Stats()
+	stats(t, c, sourcelimit.ConnStats{EvictedBlockPending: s.EvictedBlockPending})
 }

@@ -7,6 +7,8 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
 func TestKey(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ name, addr, want string }{
@@ -26,7 +28,10 @@ func TestKey(t *testing.T) {
 		{"IPv6 全零", "::", "::/64"},
 		{"IPv6 全一", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "ffff:ffff:ffff:ffff::/64"},
 		{"IPv4 相容位址（已廢止）不當 IPv4", "::192.0.2.1", "::/64"},
-		{"NAT64 前綴不當 IPv4", "64:ff9b::192.0.2.1", "64:ff9b::/64"},
+		{"NAT64 公定前綴取出裡面的 IPv4", "64:ff9b::192.0.2.1", "192.0.2.1/32"},
+		{"NAT64 公定前綴的全一", "64:ff9b::255.255.255.255", "255.255.255.255/32"},
+		{"NAT64 公定前綴之外（/96 外差一個位元）不拆", "64:ff9b::1:c000:201", "64:ff9b::/64"},
+		{"NAT64 自訂前綴（RFC 8215）不拆", "64:ff9b:1::192.0.2.1", "64:ff9b:1::/64"},
 		{"映射前綴只差一個位元就不是映射", "::fffe:192.0.2.1", "::/64"},
 	}
 	for _, c := range cases {
@@ -38,7 +43,12 @@ func TestKey(t *testing.T) {
 		if got != got.Masked() {
 			t.Errorf("%s：Key(%s) = %s 的主機位元沒有清掉", c.name, c.addr, got)
 		}
-		if !got.Contains(addr.Unmap().WithZone("")) {
+		inner := addr.Unmap().WithZone("")
+		if nat64.Contains(inner) {
+			b := inner.As16()
+			inner = netip.AddrFrom4([4]byte(b[12:]))
+		}
+		if !got.Contains(inner) {
 			t.Errorf("%s：Key(%s) = %s 不包含原位址", c.name, c.addr, got)
 		}
 	}
@@ -51,6 +61,7 @@ func TestKeySameAndDifferent(t *testing.T) {
 		{"2001:db8::1", "2001:db8::ffff:ffff:ffff:ffff"},
 		{"fe80::1%eth0", "fe80::2%eth1"},
 		{"fe80::1%eth0", "fe80::1"},
+		{"192.0.2.1", "64:ff9b::192.0.2.1"}, // 經過 NAT64 轉換的 IPv4 用戶
 	}
 	for _, p := range same {
 		a, b := sourcelimit.Key(netip.MustParseAddr(p[0])), sourcelimit.Key(netip.MustParseAddr(p[1]))
@@ -63,7 +74,7 @@ func TestKeySameAndDifferent(t *testing.T) {
 		{"2001:db8::1", "2001:db8:0:1::1"},
 		{"192.0.2.1", "::192.0.2.1"},
 		{"0.0.0.0", "::"},
-		{"192.0.2.1", "64:ff9b::192.0.2.1"},
+		{"64:ff9b::192.0.2.1", "64:ff9b::192.0.2.2"}, // 經過 NAT64 的不同 IPv4 用戶不併成一個來源
 	}
 	for _, p := range diff {
 		a, b := sourcelimit.Key(netip.MustParseAddr(p[0])), sourcelimit.Key(netip.MustParseAddr(p[1]))
