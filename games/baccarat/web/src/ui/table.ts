@@ -379,7 +379,9 @@ export class TableUi {
     this.leave.addEventListener('click', (e) => {
       if (e.target === this.leave) this.askLeave(false);
     });
-    this.leave.addEventListener('keydown', (e) => {
+    // 掛在 document：焦點落到頁面上（例如點到對話框的字）時，Esc 與 Tab 一樣要管用；對話框關著時不處理。
+    document.addEventListener('keydown', (e) => {
+      if (this.leave.hidden) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         this.askLeave(false);
