@@ -37,26 +37,30 @@
 </head>
 <body>
 <header class="top">
+<div class="topbar"><div class="wrap topbar-in">
+<a class="lobby-link" href="/" aria-label="回大廳"><svg class="lobby-ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg>大廳</a>
+<p class="brand"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="sq-a" x="1" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="13" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="1" y="13" width="10" height="10" rx="2.5"/><rect class="sq-c" x="13" y="13" width="10" height="10" rx="2.5"/></svg><span>Realtime Arcade</span></p>
+<span class="where">營運後台</span>
+</div></div>
+<div class="stage">
+<div class="hero" aria-hidden="true"></div>
 <div class="wrap">
 {{if .Demo}}<p class="demo-banner" id="demo-note" role="note">{{.Demo}}</p>
-{{end}}<div class="hero" aria-hidden="true"></div>
-<div class="head">
-<div class="head-main">
-<p class="eyebrow">即時街機・營運後台</p>
+{{end}}<div class="head-main">
 <h1{{if .Demo}} aria-describedby="demo-note"{{end}}>演練數據公開檢視</h1>
 <p class="alert tone-{{.Alert.Tone}}">{{.Alert.Text}}{{if .Alert.Href}} <a href="{{.Alert.Href}}">看是哪一列 ›</a>{{end}}</p>
 <p class="summary">{{.Summary}}</p>
-<p class="lede">RTP 是派彩占押注的比例；容許帶是照數學報告算出、實際值正常會落在的範圍，落在外面就標「超出」。{{if .Demo}}這一頁目前是<strong>示範</strong>：數字由契約替身寫好，用來展示遊戲的統計端點接上之後，演練 bot 的帳目會怎麼呈現。{{else}}這一頁只放<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。{{end}}不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
 </div>
+</div>
+</div>
+<div class="wrap head">
 <div class="head-side">
 <nav class="seg" aria-label="時間範圍">
 {{- range .Tabs}}
 <a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
 {{- end}}
 </nav>
-{{if .RangeNote}}<p class="meta">{{.RangeNote}}</p>
-{{end}}<p class="meta">資料更新於 {{.Generated}}（台北時間）。{{if .Demo}}示範數字在伺服器啟動時寫好，之後不會增加。{{else}}伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。{{end}}點任一個數字可以看它從哪裡來。</p>
-</div>
+<p class="meta">{{if .RangeNote}}{{.RangeNote}}{{end}}資料更新於 {{.Generated}}（台北時間）。{{if .Demo}}示範數字在伺服器啟動時寫好，之後不會增加。{{else}}伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。{{end}}點任一個數字可以看它從哪裡來。</p>
 </div>
 </div>
 </header>
@@ -84,7 +88,7 @@
 </section>
 <section class="ledger" aria-labelledby="led-h">
 <h2 id="led-h">RTP 帳目：每次演練、每種下注</h2>
-<p class="meta">RTP 是派彩占押注的比例。長條上的圓點是實際值，直線是理論值，色帶是容許帶；每一列的比例尺不同，帶的寬窄不能跨列比較。</p>
+<p class="meta">RTP＝派彩 ÷ 押注。容許帶是理論值上下 {{.Z}} 個標準差，落在帶外標「超出」。長條上的圓點是實際值，直線是理論值，色帶是容許帶；每一列的比例尺不同，帶的寬窄不能跨列比較。</p>
 {{- range .Games}}
 <section class="game" aria-labelledby="g-{{.ID}}">
 <div class="game-head">
@@ -146,9 +150,12 @@
 {{- end}}
 </section>
 </main>
-<footer class="notes wrap">
+<footer class="notes">
+<div class="wrap">
 <p class="declare">{{if .Demo}}<span class="declare-demo">{{.Demo}}。</span>{{end}}{{.Notice}}。<a href="#notes-h">說明</a></p>
 <h2 id="notes-h">怎麼讀這一頁</h2>
+<p class="lede">RTP 是派彩占押注的比例；容許帶是照數學報告算出、實際值正常會落在的範圍，落在外面就標「超出」。{{if .Demo}}這一頁目前是<strong>示範</strong>：數字由契約替身寫好，用來展示遊戲的統計端點接上之後，演練 bot 的帳目會怎麼呈現。{{else}}這一頁只放<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。{{end}}不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
+
 <ul>
 <li>實際 RTP＝派彩 ÷ 押注，依 RTP 版本與下注種類分開算；派彩含本金。</li>
 <li>容許帶＝理論值 ± {{.Z}}·σ·√Q ÷ 押注合計（Q 是每個結算事件押注合計的平方和）。它不是實際 RTP 的信賴區間，是用來判斷實際值偏得夠不夠遠。有效樣本數不到 {{.MinN}} 標「樣本不足」，不判定。</li>
@@ -157,6 +164,7 @@
 <li>各款對照的加總是這段時間各次演練相加；同時在線峰值取各次演練裡最高的一次。</li>
 <li>只顯示已經結算完、不會再變的時段；開放公開之前的演練、用了未經檢查的版本的演練，整次都不顯示。</li>
 </ul>
+</div>
 </footer>
 </body>
 </html>

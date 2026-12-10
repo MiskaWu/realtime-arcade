@@ -4,15 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>GM 後台（示範資料）</title>
+<title>GM 後台（示範資料）｜即時街機</title>
 <link rel="stylesheet" href="{{.Base}}static/style.css">
 </head>
 <body>
 <header class="top">
+  <div class="topbar"><div class="wrap topbar-in">
+    <a class="lobby-link" href="/" aria-label="回大廳"><svg class="lobby-ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg>大廳</a>
+    <p class="brand"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="sq-a" x="1" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="13" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="1" y="13" width="10" height="10" rx="2.5"/><rect class="sq-c" x="13" y="13" width="10" height="10" rx="2.5"/></svg><span>Realtime Arcade</span></p>
+    <span class="where">GM 後台</span>
+  </div></div>
+  <div class="stage">
+  <div class="hero" aria-hidden="true"></div>
   <div class="wrap">
-    <p class="eyebrow">Realtime Arcade</p>
-    <h1>GM 後台 <span class="badge">示範資料</span></h1>
+    <h1>權限與稽核紀錄 <span class="badge">示範資料</span></h1>
+    <p class="headline{{if not .ChainOK}} tone-danger{{end}}">{{if .ChainOK}}唯讀示範：稽核紀錄&nbsp;{{len .Records}}&nbsp;筆，雜湊鏈驗證通過{{else}}雜湊鏈驗證失敗{{end}}</p>
     <p class="lead">這是給訪客看的唯讀示範頁。下面的稽核紀錄是預先放好的示範資料，玩家與帳號都是虛構的；這一版沒有接任何遊戲的帳本，也沒有任何修改功能。</p>
+  </div>
   </div>
 </header>
 <main class="wrap">
@@ -66,5 +74,8 @@
 
   <p class="later">之後會補：玩家查詢、待核准的申請、可以切換角色的展示身分。</p>
 </main>
+<footer class="notes">
+  <div class="wrap"><p class="declare">純積分，無儲值、無兌換</p></div>
+</footer>
 </body>
 </html>

@@ -38,9 +38,32 @@
   --space-6: 24px;
   --space-8: 32px;
   --shadow-card: 0 4px 16px rgba(0,0,0,0.35);
+  /* 和大廳（web-lobby/lobby.html）同一套外框：右上的主色微光、半透明頂列、焦點框、外框按鈕的邊、大卡片的圓角與陰影。 */
+  --glow: rgba(59,158,255,0.10);
+  --glow-none: rgba(10,15,20,0);
+  --bar-bg: rgba(17,24,33,0.78);
+  --glass: rgba(17,24,33,0.80);
+  --border-strong: #64748B;
+  --ring: #8CC8FF;
+  --ring-lobby: 0 0 0 2px #0A0F14, 0 0 0 4px #3B9EFF;
+  --link-bg: rgba(17,24,33,0.88);
+  --primary-soft: rgba(59,158,255,0.10);
+  --danger-soft: rgba(248,113,113,0.07);
+  --warning-soft: rgba(251,191,36,0.10);
+  --radius-lg: 18px;
+  --shadow-panel: 0 0 0 1px rgba(255,255,255,0.03), 0 18px 48px rgba(0,0,0,0.45);
+  /* 頁首插圖上的暗幕：標題疊在插圖左側的暗區，再疊一層由左往右、由下往上的暗漸層保證白字 4.5:1。 */
+  --scrim-0: rgba(10,15,20,0);
+  --scrim-20: rgba(10,15,20,0.2);
+  --scrim-55: rgba(10,15,20,0.55);
+  --scrim-80: rgba(10,15,20,0.8);
+  --scrim-85: rgba(10,15,20,0.85);
+  --scrim-92: rgba(10,15,20,0.92);
+  --wide: 1168px;
 }
 
-/* 版面 B「三款並排」：頁首大標、各款對照、逐次演練的 RTP 帳目。寬度斷點：720（手機橫放以上）、1024（桌面）。 */
+/* 平台的後場：外框沿用大廳的深藍三階、主色藍與點綴青，頁首是平台插圖（美術規則書 platform/web/ui-kit/design/art-direction.md §1、§8）。
+   版面 B「三款並排」：頁首（插圖、大標、時間範圍）、各款對照、逐次演練的 RTP 帳目、頁尾說明。寬度斷點：720（手機橫放以上）、1024（桌面）。 */
 
 * { box-sizing: border-box; }
 
@@ -54,66 +77,98 @@ body {
   font-size: var(--font-size-md);
   line-height: var(--font-lineHeight-body);
   -webkit-text-size-adjust: 100%;
+  background: radial-gradient(70% 40% at 70% 0, var(--glow), var(--glow-none) 70%) no-repeat, var(--color-bg-0);
 }
 
-.wrap { max-width: 1168px; margin: 0 auto; padding: 0 var(--space-4); }
+.wrap { max-width: var(--wide); margin: 0 auto; padding: 0 var(--space-4); }
 .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 h1, h2, h3, h4 { line-height: var(--font-lineHeight-heading); margin: 0; }
-h1 { font-size: var(--font-size-md); font-weight: var(--font-weight-bold); color: var(--color-text-2); }
-h2 { font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); }
-h3 { font-size: var(--font-size-md); font-weight: var(--font-weight-bold); }
-h4 { font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
+h2 { font-size: var(--font-size-lg); font-weight: 800; letter-spacing: -0.01em; }
+h3 { font-size: var(--font-size-lg); font-weight: 800; letter-spacing: -0.01em; }
+h4 { font-size: var(--font-size-md); font-weight: var(--font-weight-bold); }
 
-/* 頁首 */
-.top { background: var(--color-bg-1); border-bottom: 1px solid var(--color-border); padding: var(--space-4) 0; }
-/* 示範模式的標示：放在頁首最上面、大標之前，用警示色的左邊線與粗體，捲到哪都知道這頁不是實際營運數字的前提。 */
+a { color: var(--color-primary); }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* 頂列：左上是回大廳的膠囊（照 platform/web/ui-kit/design/lobby-link.md，三款遊戲同一顆），接著是大廳的品牌標誌與這是哪個後台。 */
+.topbar { background: var(--bar-bg); border-bottom: 1px solid var(--color-border); }
+.topbar-in { max-width: none; display: flex; align-items: center; gap: var(--space-3); min-height: 60px; }
+.lobby-link {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+  min-height: 44px; padding: 0 var(--space-3);
+  background: var(--link-bg); border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+  color: var(--color-text-1); font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); line-height: 1; text-decoration: none; white-space: nowrap;
+}
+.lobby-ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.lobby-link:hover { border-color: var(--color-text-3); }
+.lobby-link:active { background: var(--color-bg-2); translate: 0 1px; }
+.lobby-link:focus-visible { outline: none; box-shadow: var(--ring-lobby); border-radius: var(--radius-pill); }
+.brand { display: flex; align-items: center; gap: 10px; margin: 0; font-size: var(--font-size-lg); font-weight: 800; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; }
+.brand svg { flex: none; width: 24px; height: 24px; }
+.sq-a { fill: var(--color-primary); }
+.sq-b { fill: var(--color-accent); }
+.sq-c { fill: var(--color-secondary); }
+.where { padding-left: var(--space-3); border-left: 1px solid var(--color-border); color: var(--color-text-2); font-size: var(--font-size-sm); white-space: nowrap; }
+@media (max-width: 479px) { .where { display: none; } }
+
+/* 頁首：插圖整塊當背景（右側是控制室，左側暗區留給標題），只放示範標示、頁名、大標與摘要；說明與時間範圍在插圖下面的平底上。
+   圖讀不到時只剩底色，字照常讀得到。 */
+.stage { position: relative; isolation: isolate; padding: var(--space-4) 0 var(--space-6); }
+/* 手機：圖靠右上、高 220，示範標示與標題之間露出一段螢幕，標題疊在插圖淡出的下緣（那裡的暗幕已經 0.85 以上）。 */
+.hero {
+  position: absolute; inset: 0; z-index: -1;
+  background:
+    linear-gradient(180deg, var(--scrim-0) 0, var(--scrim-20) 50px, var(--scrim-85) 140px, var(--color-bg-0) 200px),
+    linear-gradient(90deg, var(--scrim-55), var(--scrim-0) 70%),
+    url(office-header.webp) right top / auto 220px no-repeat,
+    var(--color-bg-0);
+}
+/* 示範模式的標示：頁首最上面、大標之前，警示色的左邊線與粗體，不是實際營運數字的前提一進來就看到。 */
 .demo-banner {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-4);
+  width: fit-content; max-width: 100%;
+  word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--color-warning);
   border-left-width: 4px;
   border-radius: var(--radius-md);
-  background: var(--color-bg-2);
+  background: var(--glass);
   color: var(--color-warning);
-  font-size: var(--font-size-md);
+  font-size: var(--font-size-sm);
   font-weight: var(--font-weight-bold);
-  line-height: var(--font-lineHeight-heading);
+  line-height: 1.4;
 }
-/* 頁首插圖：平台素材 office-header.webp（3:1，左側 55% 是平整的暗藍，主體在右側中段），從右側對齊裁成這條長條。
-   垂直 58%：寬的長條只露出原圖約三成高，讓切線落在兩排螢幕之間（原圖 y≈260），露出下排螢幕、檯燈與桌面；
-   頁首改成 160 px 以上的整塊背景時再調。圖是 platform/web/ui-kit/assets/ 的複本，由公開頁自己送（同源，CSP 的 img-src 'self'）。 */
-.hero {
-  height: 72px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: url(office-header.webp) right 58% / cover no-repeat, var(--color-bg-0);
-}
-.head { display: grid; gap: var(--space-4); margin-top: var(--space-4); }
-.head-main { display: flex; flex-direction: column; gap: var(--space-2); }
-.eyebrow { margin: 0; color: var(--color-accent); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); }
-.alert { margin: 0; font-size: var(--font-size-lg); font-weight: var(--font-weight-bold); line-height: var(--font-lineHeight-heading); }
+.head-main { display: flex; flex-direction: column; gap: var(--space-1); margin-top: 64px; }
+/* 頁名小、頁首大標最大：第一眼落在「有沒有超出」（介面審查 2026-12-10、2026-12-11） */
+h1 { color: var(--color-text-2); font-size: var(--font-size-md); font-weight: var(--font-weight-bold); letter-spacing: 0; }
+.alert { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 .alert a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--color-primary);
   font-size: var(--font-size-md);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-bold);
+  letter-spacing: 0;
   white-space: nowrap;
 }
-.summary { margin: 0; font-size: var(--font-size-sm); max-width: 68ch; }
-.lede { margin: 0; color: var(--color-text-2); font-size: var(--font-size-sm); max-width: 68ch; }
+.summary { margin: var(--space-1) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
+/* 時間範圍與資料時間：插圖下面的平底，手機上下排、平板以上左右排。說明段在頁尾「怎麼讀這一頁」：首屏留給頁首大標與對照表（介面審查 2026-12-11）。 */
+.top { border-bottom: 1px solid var(--color-border); }
+.head { padding-bottom: var(--space-6); }
+.lede { margin: 0 0 var(--space-3); color: var(--color-text-2); max-width: 80ch; }
 .lede strong { color: var(--color-text-1); font-weight: var(--font-weight-bold); }
 .meta { margin: var(--space-2) 0 0; color: var(--color-text-3); font-size: var(--font-size-sm); }
 .head-side .meta { font-size: var(--font-size-xs); }
 
-/* 時間範圍：分段選擇，選中的用平台的實心色；外框用 secondary（3:1 以上）。 */
+/* 時間範圍：分段選擇，霧面底；選中的用底線加粗字，不用實心色塊，免得和頁首大標搶第一眼（介面審查 2026-12-10）。 */
 .seg {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-1);
   padding: var(--space-1);
+  background: var(--glass);
   border: 1px solid var(--color-secondary);
   border-radius: var(--radius-md);
 }
@@ -122,7 +177,7 @@ h4 { font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   color: var(--color-text-2);
   font-size: var(--font-size-sm);
   text-decoration: none;
@@ -130,118 +185,142 @@ h4 { font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
   white-space: nowrap;
 }
 .seg a:hover { color: var(--color-text-1); background: var(--color-bg-2); }
-/* 選中的範圍用框線加粗字，不用實心色塊，免得和頁首大標搶第一眼（介面審查 2026-12-10）。 */
 .seg a[aria-current="page"] { color: var(--color-text-1); background: var(--color-bg-2); box-shadow: inset 0 -3px 0 var(--color-primary); font-weight: var(--font-weight-bold); } /* 底線代表選中，藍框只代表鍵盤焦點 */
-a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 
-/* 各款對照：寬螢幕是並排的表，窄螢幕是一款一行的清單，加總改放在每款帳目的開頭。 */
-.cmp-sec { padding: var(--space-6) 0 0; }
-.cmp { margin-top: var(--space-3); }
-.cmp thead th { vertical-align: bottom; }
+/* 區塊標題：大標加一行說明，三個區塊（對照、帳目、頁尾）同一種排法。 */
+.cmp-sec { padding: var(--space-8) 0 0; }
+.cmp-sec > .meta, .ledger > .meta { max-width: 72ch; }
+
+/* 各款對照：寬螢幕是一張大卡片裡的並排表，窄螢幕是一款一張小卡，加總改放在每款帳目的開頭。 */
+.cmp-wide {
+  display: none;
+  margin-top: var(--space-4);
+  padding: var(--space-2) var(--space-6) var(--space-4);
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+}
+.cmp { margin-top: 0; }
+.cmp thead th { vertical-align: bottom; padding-top: var(--space-3); }
 .cmp thead a {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
   color: var(--color-text-1);
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-bold);
+  font-size: var(--font-size-lg);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 6px;
 }
+.cmp thead a:hover { color: var(--color-primary); text-decoration-color: currentColor; }
 .cmp tbody th { color: var(--color-text-2); }
 .cmp td .sub { margin-top: 0; }
 .parts > span { white-space: nowrap; }
 .cmp td .parts, .cmp-narrow .parts { font-weight: var(--font-weight-bold); }
-.cmp-narrow { list-style: none; margin: var(--space-3) 0 0; padding: 0; display: grid; gap: var(--space-2); }
+.cmp-narrow { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; gap: var(--space-2); }
 .cmp-narrow a {
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  min-height: 44px;
-  padding: var(--space-2) var(--space-3);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-8) var(--space-3) var(--space-4);
   background: var(--color-bg-1);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-text-1);
   text-decoration: none;
   font-size: var(--font-size-sm);
 }
-.cmp-narrow a:hover { background: var(--color-bg-2); }
-.cmp-name { font-size: var(--font-size-md); font-weight: var(--font-weight-bold); }
-.cmp-wide { display: none; }
+.cmp-narrow a::after { content: "›"; content: "›" / ""; position: absolute; right: var(--space-4); top: 50%; margin-top: -14px; color: var(--color-text-3); font-size: var(--font-size-xl); line-height: 28px; }
+.cmp-narrow a:hover { border-color: var(--border-strong); background: var(--color-bg-2); }
+.cmp-name { font-size: var(--font-size-md); font-weight: 800; }
 @media (min-width: 720px) {
   .cmp-wide { display: block; }
   .cmp-narrow, .totals { display: none; }
 }
 
-/* RTP 帳目 */
+/* RTP 帳目：每款一張大卡片（名稱、狀態、示範標記在卡片頂），每次演練是卡片裡較暗的一格。 */
 .ledger { padding: var(--space-8) 0 0; }
-.game { padding: var(--space-6) 0; border-bottom: 1px solid var(--color-border); scroll-margin-top: var(--space-4); }
+.game {
+  margin-top: var(--space-4);
+  padding: var(--space-4);
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+}
+/* 對照表的遊戲名連到每款卡片的標題：跳過去時把卡片上緣也留在畫面裡（介面審查 2026-12-11） */
+.game h3 { scroll-margin-top: calc(var(--space-6) + var(--space-4)); }
 .game-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-bg-2);
-  border-radius: var(--radius-sm);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
 }
+.game-head h3 { margin-right: var(--space-1); }
 .drill-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
 .tot-head { margin: var(--space-4) 0 0; font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
 .totals .stats { margin-top: var(--space-2); }
 
-/* 狀態膠囊（中性）、判定文字（有色）、標籤（底色塊）是三種不同的外觀。 */
+/* 狀態膠囊（中性外框）、判定文字（有色）、標籤（底色塊）是三種不同的外觀；膠囊與標籤和大廳的類型標籤同一種圓。 */
 .chip {
   display: inline-block;
-  padding: 0 var(--space-2);
+  padding: 0 10px;
   border: 1px solid currentColor;
   border-radius: var(--radius-pill);
   font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-medium);
-  line-height: 20px;
+  font-weight: var(--font-weight-bold);
+  line-height: 22px;
   white-space: nowrap;
 }
-.tag { padding: 0 var(--space-2); background: var(--color-bg-2); border-radius: var(--radius-sm); color: var(--color-text-2); font-size: var(--font-size-xs); white-space: nowrap; }
+.tag { padding: 0 10px; background: var(--color-bg-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); color: var(--color-text-2); font-size: var(--font-size-xs); line-height: 22px; white-space: nowrap; }
 .tone-neutral, .tone-muted { color: var(--color-text-2); }
 .alert.tone-neutral { color: var(--color-text-1); }
 .tone-ok { color: var(--color-success); }
 .tone-warn { color: var(--color-warning); }
 .tone-danger { color: var(--color-danger); }
 /* 示範模式：每款帳目標題旁的膠囊與頁尾聲明用和頁首標示同一個警示色。 */
+.chip.demo { background: var(--warning-soft); }
 .chip.demo, .declare-demo { color: var(--color-warning); }
 
-/* 空狀態：左邊一張小插圖（.empty-art），右邊說明。 */
-.empty-row { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); padding: 0 var(--space-3); }
-/* 空狀態插圖：平台素材 office-empty.webp（4:3，透明），整張縮進方框，不裁。 */
+/* 空狀態：平台的空狀態插圖（160×120，讀屏略過）放中間，說明排在圖下方（platform/web/ui-kit/assets/README.md）。 */
+.empty-row { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin-top: var(--space-4); padding: var(--space-4) var(--space-4) var(--space-6); text-align: center; background: var(--color-bg-0); border: 1px dashed var(--color-border); border-radius: var(--radius-md); }
 .empty-art {
-  flex: 0 0 64px;
-  width: 64px;
-  height: 64px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: url(office-empty.webp) center / contain no-repeat, var(--color-bg-1);
+  flex: none;
+  width: 160px;
+  height: 120px;
+  background: url(office-empty.webp) center / contain no-repeat;
 }
-.reason, .empty { margin: 0; color: var(--color-text-1); }
+.reason, .empty { margin: 0; color: var(--color-text-1); font-weight: var(--font-weight-bold); }
 .detail { margin: var(--space-1) 0 0; color: var(--color-text-3); font-size: var(--font-size-sm); }
 
 .drill {
   margin-top: var(--space-4);
   padding: var(--space-4);
-  background: var(--color-bg-1);
+  background: var(--color-bg-0);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-card);
 }
 
 .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); margin-top: var(--space-3); }
 @media (min-width: 720px) { .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 1024px) { .stats { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.stat { padding: var(--space-2) var(--space-3); background: var(--color-bg-2); border-radius: var(--radius-sm); min-width: 0; }
+.stat { padding: var(--space-2) var(--space-3); background: var(--color-bg-2); border: 1px solid var(--color-border); border-radius: var(--radius-md); min-width: 0; }
 .stat:has(details[open]) { grid-column: 1 / -1; } /* 點開來源時佔滿整列，說明才讀得下 */
+@media (max-width: 719px) { .stat:last-child:nth-child(odd) { grid-column: 1 / -1; } } /* 兩欄時最後一格不落單 */
 .label { margin: 0; color: var(--color-text-2); font-size: var(--font-size-xs); }
 .sub { display: block; margin: 0; color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); }
 
 .metric summary { display: flex; align-items: baseline; gap: var(--space-2); min-height: 44px; padding-top: var(--space-1); cursor: pointer; list-style: none; }
 .metric summary::-webkit-details-marker { display: none; }
 .num { font-family: var(--font-family-mono); font-size: var(--font-size-md); font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat .num { font-size: var(--font-size-lg); }
 .more { color: var(--color-primary); font-size: var(--font-size-xs); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .metric[open] > summary .more { color: var(--color-text-3); }
 
@@ -250,7 +329,7 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary)
   padding: var(--space-3);
   background: var(--color-bg-0);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   color: var(--color-text-2);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-regular);
@@ -272,12 +351,13 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary)
 }
 .tech > summary { display: flex; align-items: center; min-height: 44px; color: var(--color-primary); cursor: pointer; text-decoration: underline; }
 
-/* 表格：固定欄寬，點開的來源在格子裡換行，不會把表撐破。 */
+/* 表格：固定欄寬，點開的來源在格子裡換行，不會把表撐破；表頭是小字、列之間一條細線。 */
 table { width: 100%; margin-top: var(--space-4); border-collapse: collapse; font-size: var(--font-size-sm); table-layout: fixed; }
 caption { text-align: left; padding-bottom: var(--space-2); color: var(--color-text-1); font-weight: var(--font-weight-bold); }
-.caption-note { display: block; color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); }
+/* 每張演練卡的 RTP 定義只給讀屏念（畫面上在「RTP 帳目」的區塊說明講一次）。 */
+.caption-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 th, td { padding: var(--space-2) var(--space-3); border-top: 1px solid var(--color-border); text-align: left; vertical-align: top; }
-thead th { color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-medium); border-top: 0; }
+thead th { color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: var(--font-weight-bold); letter-spacing: 0.02em; border-top: 0; }
 tbody th { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
 td .num { white-space: nowrap; }
 .verdict-text { display: block; font-weight: var(--font-weight-bold); }
@@ -285,10 +365,11 @@ td .num { white-space: nowrap; }
 .note { display: block; color: var(--color-text-3); font-size: var(--font-size-xs); }
 .band { display: block; font-family: var(--font-family-mono); color: var(--color-text-2); font-size: var(--font-size-xs); }
 .tone-band-muted { color: var(--color-text-3); }
-/* 超出的列左側一條紅色標記；從頁首大標跳過來的那次演練加框。 */
+/* 超出的列左側一條紅色標記、整列淡紅底；從頁首大標跳過來的那次演練加框。 */
 tr.rtp.is-out > th { box-shadow: inset 4px 0 0 var(--color-danger); padding-left: var(--space-4); }
+tr.rtp.is-out > * { background: var(--danger-soft); }
 .drill { scroll-margin-top: var(--space-4); }
-.drill:target { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary), var(--shadow-card); }
+.drill:target { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary), 0 0 24px var(--primary-soft); }
 
 /* 容許帶長條：SVG，顏色從符記來。 */
 .bar { display: block; width: 100%; height: 24px; overflow: visible; }
@@ -296,19 +377,23 @@ tr.rtp.is-out > th { box-shadow: inset 4px 0 0 var(--color-danger); padding-left
 .band-rect { fill: var(--color-primaryFill-rest); stroke: var(--color-primary); stroke-width: 1; }
 .band-rect.band-dashed { fill: none; stroke: var(--color-text-2); stroke-dasharray: 4 3; }
 .bar-tick { fill: var(--color-text-1); }
-.bar-dot { fill: currentColor; stroke: var(--color-bg-1); stroke-width: 2; }
+.bar-dot { fill: currentColor; stroke: var(--color-bg-0); stroke-width: 2; }
 
 /* 窄螢幕（手機直拿）：RTP 的每一列是一張小卡，欄名放在值的左邊，不用橫向捲動；角色寫在標記上，讀屏仍當表格念。 */
 @media (max-width: 719px) {
   .rtp-table, .rtp-table caption, .rtp-table tbody, .rtp-table tr, .rtp-table th, .rtp-table td { display: block; }
   .rtp-table thead { display: none; }
   tr.rtp { padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
+  tr.rtp.is-out { padding-left: var(--space-3); padding-right: var(--space-3); margin: 0 calc(0px - var(--space-3)); background: var(--danger-soft); box-shadow: inset 4px 0 0 var(--color-danger); }
+  tr.rtp.is-out > * { background: none; }
+  tr.rtp.is-out > th { box-shadow: none; padding-left: 0; }
   .rtp-table tbody th, .rtp-table tbody td { border-top: 0; padding: var(--space-1) 0; }
   .rtp-table tbody th { padding-bottom: var(--space-1); font-size: var(--font-size-md); }
   .rtp-table tbody td { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: baseline; gap: var(--space-3); }
   .rtp-table tbody td::before { content: attr(data-label); color: var(--color-text-3); font-size: var(--font-size-xs); }
   .rtp-table td.band-cell { align-items: center; }
   .rtp-table td.band-cell .band, .rtp-table td.verdict .note { grid-column: 2; }
+  .drill { padding: var(--space-3); }
 }
 /* 寬螢幕在表內點開任一個來源時，整張表切成同樣的小卡，說明才有整張卡片的寬度（介面審查 2026-12-10 擋交付第 1 條）。 */
 .rtp-table:has(.metric[open]), .rtp-table:has(.metric[open]) caption, .rtp-table:has(.metric[open]) tbody,
@@ -324,10 +409,34 @@ tr.rtp.is-out > th { box-shadow: inset 4px 0 0 var(--color-danger); padding-left
 .rtp-table:has(.metric[open]) .metric summary { flex-wrap: nowrap; }
 /* 點開來源的那一格不再分欄名與值兩欄，說明框橫跨整格（手機也適用）。 */
 .rtp-table:has(.metric[open]) tbody td:has(.metric[open]) { display: block; }
+.rtp-table:has(.metric[open]) td.band-cell .bar { max-width: 480px; }
+/* 超出的列切成小卡時（手機，或寬螢幕點開來源）：紅標與淡紅底畫在整列上，字和其他列對齊、不壓到紅標（介面審查 2026-12-11 擋交付第 1 條）。 */
+.rtp-table:has(.metric[open]) tr.rtp.is-out { background: var(--danger-soft); box-shadow: inset 4px 0 0 var(--color-danger); }
+.rtp-table:has(.metric[open]) tr.rtp.is-out > * { background: none; }
+.rtp-table:has(.metric[open]) tr.rtp.is-out > th { box-shadow: none; padding-left: var(--space-3); }
+@media (max-width: 719px) {
+  .rtp-table tr.rtp.is-out, .rtp-table:has(.metric[open]) tr.rtp.is-out { padding: var(--space-2) var(--space-3); }
+  .rtp-table:has(.metric[open]) tr.rtp.is-out > th { padding-left: 0; }
+}
+
 @media (min-width: 720px) {
   .wrap { padding: 0 var(--space-6); }
-  .alert { font-size: var(--font-size-xl); }
-  h1 { font-size: var(--font-size-lg); }
+  h1 { font-size: 18px; }
+  h2 { font-size: var(--font-size-xl); }
+  .alert { font-size: 28px; }
+  .stage { padding: var(--space-6) 0 var(--space-8); }
+  .head-main { max-width: 50%; margin-top: var(--space-8); }
+  /* 平板以上：插圖蓋滿頁首，控制室在右側；字只放在左半，暗幕一路蓋到字的右緣再退掉（白字 4.5:1，介面審查 2026-12-11 量過）。 */
+  .hero {
+    background:
+      linear-gradient(90deg, var(--scrim-92) 0, var(--scrim-85) 46%, var(--scrim-0) 74%),
+      linear-gradient(0deg, var(--color-bg-0) 0, var(--scrim-80) 20%, var(--scrim-0) 55%),
+      url(office-header.webp) right 58% / cover no-repeat,
+      var(--color-bg-0);
+  }
+  .head-side { display: grid; grid-template-columns: minmax(300px, 400px) minmax(0, 1fr); gap: var(--space-6); align-items: center; }
+  .head-side .meta { margin: 0; max-width: 60ch; }
+  .game { padding: var(--space-6); }
   .rtp-table thead th:nth-child(1) { width: 15%; }
   .rtp-table thead th:nth-child(2) { width: 22%; }
   .rtp-table thead th:nth-child(5) { width: 26%; }
@@ -338,16 +447,16 @@ tr.rtp.is-out > th { box-shadow: inset 4px 0 0 var(--color-danger); padding-left
   .rtp-table .metric summary { flex-wrap: wrap; row-gap: 0; }
   .rtp-table th, .rtp-table td { padding-left: var(--space-2); padding-right: var(--space-2); }
 }
-@media (min-width: 1024px) {
-  .top { padding: var(--space-6) 0; }
-  .hero { height: 120px; }
-  .head { grid-template-columns: minmax(0, 1fr) 400px; gap: var(--space-8); align-items: end; margin-top: var(--space-6); }
+@media (min-width: 1100px) {
+  .alert { font-size: var(--font-size-2xl); }
+  .stage { min-height: 300px; }
+  .head-main { max-width: 560px; }
 }
 
-.notes { padding: var(--space-6) var(--space-4) var(--space-8); color: var(--color-text-2); font-size: var(--font-size-sm); }
-.notes h2 { font-size: var(--font-size-md); margin-bottom: var(--space-2); }
-.notes ul { margin: 0; padding-left: var(--space-6); }
+/* 頁尾：和大廳的頁尾同一條帶子，放積分聲明與「怎麼讀這一頁」。 */
+.notes { margin-top: var(--space-8); padding: var(--space-6) 0 var(--space-8); background: var(--color-bg-1); border-top: 1px solid var(--color-border); color: var(--color-text-2); font-size: var(--font-size-sm); }
+.notes h2 { font-size: var(--font-size-md); margin-bottom: var(--space-2); color: var(--color-text-1); }
+.notes ul { margin: 0; padding-left: var(--space-6); max-width: 80ch; }
 .notes li { margin-bottom: var(--space-1); }
 .declare { margin: 0 0 var(--space-4); color: var(--color-text-2); }
 .declare a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; color: var(--color-primary); }
-.rtp-table:has(.metric[open]) td.band-cell .bar { max-width: 480px; }
