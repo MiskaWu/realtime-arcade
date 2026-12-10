@@ -53,7 +53,7 @@
 | 同步與重連設計 | [netcode.md](../games/memory-rush/docs/spec/netcode.md) |
 | 憲法與機器強制手段 | [CONSTITUTION.md](../CONSTITUTION.md) |
 | 一個人加 AI 扮演的角色 | [roles.md](roles.md) |
-| 觀點：AI 如何改變遊戲開發流程 | [viewpoint.md](viewpoint.md)（正文待量） |
+| 觀點：AI 如何改變遊戲開發流程 | [viewpoint.md](viewpoint.md)（草稿，部分數字待量） |
 | 做事方式與踩過的錯 | [lessons.md](lessons.md) |
 
 ## 合併與上架怎麼把關
