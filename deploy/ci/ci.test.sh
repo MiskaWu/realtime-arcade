@@ -191,6 +191,22 @@ masked "key=value 形式的連線字串" 'host=db user=app password=Pw10Secret d
 masked "key=value 的值用引號、含空白" "password='Pw11 Secret' sslmode=require" Pw11 -- 'sslmode=require'
 masked "環境變數與 JSON 裡的密碼" $'PGPASSWORD=Pw12Secret\nMR_JWT_SECRET=Jw13Secret\n{"password": "Pw14Secret", "user": "app"}' \
   Pw12Secret Jw13Secret Pw14Secret -- PGPASSWORD MR_JWT_SECRET '"user": "app"'
+# 資安快審第一輪（#124）：網址使用者欄與 key=value 的值，原本遇到引號、角括號、跳脫字元、分號、逗號就停，後半段原樣印出
+masked "網址的密碼含單引號與括號" "dial postgres://app:Ab'c9(x)!Qs1Secret@example.com:5432/app" Qs1Secret "Ab'c9" -- 'dial postgres://' '@example.com:5432/app'
+masked "網址的密碼含雙引號" 'postgres://app:pa"Qs2Secret@db/x' Qs2Secret -- 'postgres://' '@db/x'
+masked "網址的密碼含角括號" 'postgres://app:p>Qs3Secret@db/x' Qs3Secret -- 'postgres://' '@db/x'
+masked "JSON 的值裡有跳脫的雙引號" '{"password":"ab\"cdQs4Secret","user":"app"}' Qs4Secret -- '{"password":' '"user":"app"}'
+masked "單引號的值裡有跳脫的單引號" "password='it\\'sQs5Secret' host=x" Qs5Secret -- 'host=x'
+masked "沒引號的值，分號後面還有" 'password=abc;Qs6Secret host=x' Qs6Secret -- 'host=x'
+masked "沒引號的值，逗號後面還有" 'password=abc,Qs7Secret host=x' Qs7Secret -- 'host=x'
+masked "沒引號的值用反斜線跳脫空白" 'PGPASSWORD=Qs8\ Secret\ Tail next' Qs8 Tail -- 'PGPASSWORD=' next
+masked "Authorization 的值，分號後面還有" 'Authorization: Bearer abc;Qs9Secret next' Qs9Secret -- 'Authorization: Bearer' next
+masked "Authorization 的值是全英文字、後面還有字" 'Authorization: abcQsSecret next' QsSecret -- 'Authorization: ' next
+masked "Bearer 後面的憑證，分號後面還有" 'got bearer abcdefgh;Qs10Secret next' Qs10Secret -- 'got bearer' next
+masked "鍵名是 PASS（DB_PASS）" 'DB_PASS=Qs11Secret next' Qs11Secret -- 'DB_PASS=' next
+masked "沒有 scheme 的 帳號:密碼@主機" 'dsn app:Qs12Secret@db:5432/arcade next' Qs12Secret -- 'dsn ' '@db:5432/arcade next'
+masked "只是含 pass 字樣的鍵、映像的摘要不遮" 'bypass=true passport=x pull docker.io/library/postgres:16@sha256:abc123 ok' \
+  -- 'bypass=true passport=x' 'docker.io/library/postgres:16@sha256:abc123 ok'
 # 權杖與帳號編號在執行時才拼起來：寫成字面會被 repo 自己的全歷史金鑰掃描（gitleaks）與識別資訊掃描當成真的。
 acct=123456""789012
 toks="key AKIA""IOSFODNN7EXAMPLE"$'\n'"gh gh""p_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789"$'\n'"pat github""_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"

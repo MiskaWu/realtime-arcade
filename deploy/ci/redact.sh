@@ -5,21 +5,29 @@
 #
 # 遮掉的東西（依序套用；回歸測試在 deploy/ci/ci.test.sh「遮蔽」）：
 #   1. 私鑰區塊：BEGIN 與 END 之間整段（沒有 END 就遮到結尾）。
-#   2. 網址的使用者欄：scheme://<帳號:密碼>@ 整段換成 ***，到同一串（不含空白與引號）裡最後一個 @ 為止，
-#      所以密碼沒照規定編碼、含 @ 或 / 也遮得到；postgres://、postgresql://、redis://、https:// 都一樣。
+#   2. 網址的使用者欄：scheme://<帳號:密碼>@ 整段換成 ***，到同一串（不含空白）裡最後一個 @ 為止，所以密碼沒照規定編碼、
+#      含 @ / ' " < > 也遮得到（' 在 RFC 3986 是合法的使用者欄字元）；postgres://、postgresql://、redis://、https:// 都一樣。
+#      沒寫 scheme 的「帳號:密碼@主機」也遮（前面緊接 / 的不算：映像的「名稱:標籤@摘要」照原樣）。
 #   3. ARN 裡的 12 位帳號編號（憲法第 15 條：識別資訊不進公開紀錄）。
 #   4. 已知的權杖樣式：AWS 存取金鑰 ID、GitHub 權杖、Anthropic 金鑰、JWT、Slack 權杖。
-#   5. Authorization 標頭與 Bearer 後面的憑證。
-#   6. key=value、key: value 形式，鍵名含 password、passwd、pwd、secret、token、api key、access key、private key、credential
-#      （不分大小寫；涵蓋 libpq 的 password=…、PGPASSWORD=…、JSON 的 "password": "…"、quadlet 的 Secret=…）。值帶引號時整段遮。
+#   5. Authorization 標頭的值（認得的認證方式名稱保留，例如 Bearer）與 Bearer 後面的憑證。
+#   6. key=value、key: value 形式，鍵名含 password、passwd、pwd、secret、token、api key、access key、private key、credential，
+#      或整個詞是 pass（DB_PASS、PASS；bypass、passport 不算）。不分大小寫；涵蓋 libpq 的 password=…、PGPASSWORD=…、
+#      JSON 的 "password": "…"、quadlet 的 Secret=…。
+#   5、6 的值：帶引號時遮到對應的結尾引號（認得反斜線跳脫的引號）；沒帶引號時遮到空白為止（反斜線跳脫的空白算值的一部分），
+#   分號、逗號、& 都不當結尾（資安快審 #124 第一輪：原本在這些字元停下，後半段原樣印出）。
+# 不涵蓋：值寫在下一行的（YAML 的 password: | 區塊寫法）、帶引號的值後面緊接的字（password="a"b 的 b）、任意格式的秘密。
 # 寧可多遮：遮過頭只是紀錄少一點線索，少遮就是秘密進了公開紀錄。網址路徑裡有 @ 時，會連主機名一起遮。
 # 失敗時（沒有 jq、規則寫錯）什麼都不輸出、結束碼 1：遮不了就不印，不退回原文。
 # 用 jq 的正規表示式（Oniguruma）：macOS 與 Linux 的 sed、awk 正規表示式不一致，jq 是每台都有的基本套件。
 set -uo pipefail
 # 用內建的 read 讀規則（不靠 cat）：PATH 上只剩 bash 時，也是在 jq 那一步明確失敗。
 IFS= read -r -d '' prog <<'JQ'
+# 值：雙引號或單引號包住（認得反斜線跳脫），或不帶引號、到空白為止（反斜線跳脫的字元算在值裡）
+def val: "(?:\"(?:[^\"\\\\\\n]|\\\\.)*\"|'(?:[^'\\\\\\n]|\\\\.)*'|(?:[^\\s\\\\]|\\\\.)+)";
 gsub("(?<b>-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----)[\\s\\S]*?(?<e>-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----|\\z)"; "\(.b)***\(.e // "")")
-| gsub("(?<s>\\b[A-Za-z][A-Za-z0-9+.-]*://)[^\\s\"'<>]*@"; "\(.s)***@")
+| gsub("(?<s>\\b[A-Za-z][A-Za-z0-9+.-]*://)\\S*@"; "\(.s)***@")
+| gsub("(?<![A-Za-z0-9._%+/:-])[A-Za-z0-9._%+-]+:[^\\s/]+@(?=[A-Za-z0-9])"; "***@")
 | gsub("(?<p>\\barn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:)[0-9]{12}"; "\(.p)***")
 | gsub("\\b(?:AKIA|ASIA)[A-Z0-9]{16}\\b"; "***")
 | gsub("\\bgh[pousr]_[A-Za-z0-9]{20,}"; "***")
@@ -27,9 +35,9 @@ gsub("(?<b>-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----)[\\s\\S]*?(?<e>----
 | gsub("\\bsk-ant-[A-Za-z0-9_-]{8,}"; "***")
 | gsub("\\beyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*"; "***")
 | gsub("\\bxox[abposr]-[A-Za-z0-9-]{10,}"; "***")
-| gsub("(?i)(?<k>\\bauthorization[\"']?[ \\t]*[:=][ \\t]*[\"']?(?:[A-Za-z]+[ \\t]+)?)[^\\s\"',;]+"; "\(.k)***")
-| gsub("(?i)(?<k>\\bbearer[ \\t]+)[A-Za-z0-9._~+/=-]{8,}"; "\(.k)***")
-| gsub("(?i)(?<k>\\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)[A-Za-z0-9_.-]*[\"']?[ \\t]*[:=][ \\t]*)(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"',;&]+)"; "\(.k)***")
+| gsub("(?i)(?<k>\\bauthorization[\"']?[ \\t]*[:=][ \\t]*(?:(?:bearer|basic|token|digest|negotiate|ntlm|aws4-hmac-sha256)[ \\t]+)?)" + val; "\(.k)***")
+| gsub("(?i)(?<k>\\bbearer[ \\t]+)[^\\s\"']{8,}"; "\(.k)***")
+| gsub("(?i)(?<k>\\b[A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|(?<![A-Za-z0-9])pass(?![A-Za-z]))[A-Za-z0-9_.-]*[\"']?[ \\t]*[:=][ \\t]*)" + val; "\(.k)***")
 | . + "x"
 JQ
 # 結尾加一個 x 再去掉：命令替換會吃掉結尾換行，原樣輸出要保留它；jq 失敗時 out 是空的，什麼都不印。
