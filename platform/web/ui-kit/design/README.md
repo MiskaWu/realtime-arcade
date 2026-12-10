@@ -14,6 +14,7 @@
 | 檔案 | 內容 |
 |---|---|
 | [screens-and-states.md](screens-and-states.md) | 共通規則、連線四級與邊界、連線面板、聲明元件、降級提示條、對話框、大廳版面與八種狀態、ui-kit 元件清單與測試標記 |
+| [art-direction.md](art-direction.md) | 平台美術規則書（定稿「夜場街機廊」，大廳是遊戲選單 B）：三款遊戲在大廳並列的規則、主視覺的亮度帶與疊字區、生圖與程式畫的分工、大廳怎麼放圖與動態、素材清單 |
 | [tokens-proposal.md](tokens-proposal.md) | 平台設計符記提案：照抄已核准定稿，加上狀態色、遮罩、焦點、間距、層級、視窗組等新增項與對比實測 |
 | [lobby-link.md](lobby-link.md) | 回大廳入口（定稿）：三款共用的「‹ 大廳」膠囊、什麼時候先問、大廳「剛剛玩的」亮起、防線 |
 | [drafts/](drafts/)、[screens/](screens/) | 稿的原始檔與截圖 |

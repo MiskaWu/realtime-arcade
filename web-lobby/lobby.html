@@ -8,105 +8,211 @@
 <meta name="description" content="即時連線的小遊戲合集：搶記憶體、百家樂、老虎機。純積分，無儲值、無兌換。">
 <title>Realtime Arcade</title>
 <style>
+/* 大廳是遊戲選單（擁有者 2026-12-10 選 B）：清單選一款，選中的那款是會動的大展示，「開始」在大展示右下角。
+   不用腳本：每一格是選項（radio）＋標籤＋那款的大展示，選取全靠 CSS（lobby-link.md「大廳端」）。
+   版面三種：手機直拿（大展示在上、清單在下）、手機橫拿（左清單、右大展示，頁尾不固定）、電腦（左清單、右大圖）。
+   樣板的寫法限制：CSS 的左大括號後面一律空白或換行（整頁寫在 Caddy 的 respond 裡，大括號緊接字會被當成佔位）；
+   @media 的結尾「}」自成一行；「開始」本身不加 transform、filter、position（render.test.sh 檢查）。
+   焦點框一律用 outline，選中的光暈與「開始」的呼吸光用 box-shadow：兩個屬性分開，動畫或更優先的選取規則才蓋不掉焦點框（ux 審查 2026-12-10） */
 :root {
   --bg0: #0A0F14; --bg1: #111821; --bg2: #1A2430; --border: #2A3746; --border-strong: #64748B;
   --text1: #F1F5F9; --text2: #B6C2CF; --text3: #8695A7;
   --primary: #3B9EFF; --fill: #1F6FD1; --fill-hover: #2575D6; --fill-pressed: #1A64C0;
-  --warning: #FBBF24; --focus: 0 0 0 2px #0A0F14, 0 0 0 4px #3B9EFF;
-  --pad-l: max(24px, env(safe-area-inset-left)); --pad-r: max(24px, env(safe-area-inset-right));
-  --card: 360px; --btn: 44px; --body: 16px; --small: 14px; --tiny: 12px; --h1: 32px; --h2: 20px;
-  /* 內容寬（三張卡加兩個間距）；頂列與頁尾的左右緣跟內容對齊（100% 是視窗寬） */
-  --main: calc(3 * var(--card) + 2 * 24px);
+  --ring: #8CC8FF;
+  --pad-l: max(16px, env(safe-area-inset-left)); --pad-r: max(16px, env(safe-area-inset-right));
+  --btn: 44px; --body: 16px; --small: 14px; --tiny: 12px; --h1: 18px; --h2: 34px; --go: 20px;
+  --main: 1440px;
   --edge-l: max(var(--pad-l), calc((100% - var(--main)) / 2));
   --edge-r: max(var(--pad-r), calc((100% - var(--main)) / 2));
+  --radius: 18px;
 }
 * { box-sizing: border-box; }
-html { background: var(--bg0); }
+/* 頁尾固定在底部（44px 加一條框線與安全區）：鍵盤焦點捲進畫面時扣掉它，「開啟」才不會停在頁尾後面（ux 審查第二輪） */
+html { background: var(--bg0); scroll-padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
 body {
   margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
-  color: var(--text1); background: var(--bg0); font-size: var(--body); line-height: 1.6;
+  color: var(--text1); font-size: var(--body); line-height: 1.6;
   font-family: Inter, "Noto Sans TC", "PingFang TC", system-ui, sans-serif;
   -webkit-text-size-adjust: 100%;
+  background: radial-gradient(70% 50% at 70% 10%, rgba(59,158,255,0.10), rgba(10,15,20,0) 70%), var(--bg0);
 }
 a { color: var(--primary); }
-a:focus-visible, summary:focus-visible { outline: none; box-shadow: var(--focus); border-radius: 6px; }
+a:focus-visible, summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bar {
   display: flex; align-items: center; gap: 12px; min-height: 60px;
-  padding: max(8px, env(safe-area-inset-top)) var(--edge-r) 8px var(--edge-l); background: var(--bg1); border-bottom: 1px solid var(--border);
+  padding: max(8px, env(safe-area-inset-top)) var(--edge-r) 8px var(--edge-l); background: rgba(17,24,33,0.78); border-bottom: 1px solid var(--border);
 }
-.brand { display: flex; align-items: center; gap: 10px; font-size: var(--h2); font-weight: 800; letter-spacing: -0.02em; }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; white-space: nowrap; }
 .brand svg { width: 24px; height: 24px; flex: none; }
 .brand .short { display: none; }
-.bar-note { display: none; margin-left: auto; color: var(--text2); font-size: var(--tiny); line-height: 1.4; text-align: right; }
-main { flex: 1; width: 100%; max-width: calc(var(--main) + 48px); margin: 0 auto; padding: 20px var(--pad-r) 20px var(--pad-l); }
-h1 { margin: 0 0 4px; font-size: var(--h1); line-height: 1.2; font-weight: 800; letter-spacing: -0.02em; }
-.lead { margin: 0; color: var(--text2); }
-.note { margin: 4px 0 0; color: var(--text2); font-size: var(--small); }
+/* 只在 <wbr>（標點後）換行、兩行長度平均、都靠左：手機橫拿三句並排時不剩孤字、不把詞拆開、左右不參差（試營運標籤 ux 審查） */
+.bar-note, .bar-disc { display: none; color: var(--text2); font-size: var(--tiny); line-height: 1.4; word-break: keep-all; text-wrap: balance; }
+.bar-note { margin-left: auto; }
+/* 頂列有兩句說明（還沒上架的、試營運的）時並排，中間一條分隔線（和純積分的短說明同一種） */
+.bar-note + .bar-note { margin-left: 0; padding-left: 12px; border-left: 1px solid var(--border); }
+main { flex: 1; width: 100%; max-width: calc(var(--main) + 48px); margin: 0 auto; padding: 16px var(--pad-r) 20px var(--pad-l); }
+
+/* ── 選單：每款的大展示（.show）疊在同一塊「舞台」上，位置由 --stage-l、--stage-h 決定。
+   手機直拿的舞台高度留 300px 給頂列、標題、清單第一排與頁尾：iPhone 的 Safari 帶工具列時視窗只剩約 664 高，用 64svh 時清單會被頁尾蓋掉一半 ── */
+.menu {
+  --stage-l: 0px; --stage-h: max(220px, min(calc((100vw - var(--pad-l) - var(--pad-r)) * 1.5), calc(100svh - 300px), 620px));
+  --art-pos: 50% 100%; --list-w: auto; --from: 0 18px;
+  position: relative; display: flex; flex-direction: column; padding-top: calc(var(--stage-h) + 20px);
+}
+@supports not (height: 1svh) {
+  .menu { --stage-h: max(220px, min(calc((100vw - var(--pad-l) - var(--pad-r)) * 1.5), calc(100vh - 300px), 620px)); }
+}
+h1 { margin: 0 0 10px; font-size: var(--h1); line-height: 1.3; font-weight: 800; letter-spacing: -0.02em; }
+.lead { order: 2; margin: 14px 0 0; color: var(--text2); font-size: var(--small); }
+.note { order: 3; margin: 4px 0 0; color: var(--text2); font-size: var(--small); }
 .note b { color: var(--text1); }
-/* 中文只在標點與空白處換行，詞不被拆開；整段放不下才硬斷 */
-.lead, .blurb, .tool p, .disc p { word-break: keep-all; overflow-wrap: anywhere; }
-.cards { list-style: none; margin: 20px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 24px; }
-.cards > li { display: flex; flex: 1 1 240px; max-width: var(--card); }
-.card {
-  position: relative; display: flex; flex-direction: column; width: 100%; overflow: hidden;
-  background: var(--bg1); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+.lead, .disc p { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* 清單：每一格是選項＋標籤；選項看不見但鍵盤點得到（方向鍵換一款），焦點框畫在標籤上 */
+.list { order: 1; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; }
+.pick { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.tile {
+  position: relative; display: flex; flex-direction: column; gap: 6px; height: 100%; min-height: 44px; padding: 5px 5px 8px;
+  background: var(--bg1); border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
 }
-/* 可點的卡片外框用 borderStrong（符記：border 只當裝飾分隔） */
-.card:hover { border-color: var(--text3); }
-.thumb { position: relative; aspect-ratio: 16 / 9; background: var(--bg2); }
-.thumb svg { display: block; width: 100%; height: 100%; }
-.ph {
-  position: absolute; left: 8px; bottom: 8px; padding: 0 6px; border-radius: 6px;
-  background: rgba(10,15,20,0.85); color: var(--text2); font-size: var(--tiny); line-height: 20px;
+.tile:hover { border-color: var(--border-strong); }
+.thumb {
+  display: block; aspect-ratio: 16 / 10; border-radius: 8px; background: var(--wide, none) 62% 50% / cover no-repeat, var(--bg2);
+  filter: saturate(0.7) brightness(0.75); transition: filter 0.2s;
 }
-.body { display: flex; flex-direction: column; flex: 1; gap: 8px; padding: 16px; }
-.head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-h2 { margin: 0; font-size: var(--h2); line-height: 1.25; font-weight: 700; }
+.tile-text { display: flex; flex-direction: column; align-items: center; text-align: center; line-height: 1.3; }
+.tile-text b { font-size: var(--small); }
+.tile-kind { color: var(--text3); font-size: var(--tiny); }
+.tile.in { animation: tile-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; animation-delay: calc(0.4s + var(--i, 0) * 0.12s); }
+@keyframes tile-in { from { opacity: 0; translate: var(--from); } }
+/* 選中的那一格：點了的；沒點過時是網址 #款式 那款（從遊戲回來）；都沒有時是第一款。:has 不支援的瀏覽器只剩「點了的」 */
+.pick:checked + .tile { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 55%, transparent); transform: translateY(-3px); }
+.menu:not(:has(.pick:checked)) li:has(.show:target) .tile { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 55%, transparent); transform: translateY(-3px); }
+.menu:not(:has(.pick:checked, .show:target)) li:first-child .tile { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 20px color-mix(in srgb, var(--accent) 55%, transparent); transform: translateY(-3px); }
+.pick:checked + .tile .thumb { filter: none; }
+.menu:not(:has(.pick:checked)) li:has(.show:target) .thumb { filter: none; }
+.menu:not(:has(.pick:checked, .show:target)) li:first-child .thumb { filter: none; }
+.pick:focus-visible + .tile { outline: 3px solid var(--ring); outline-offset: 3px; }
+/* 從遊戲按「‹ 大廳」回來（/#<遊戲 id>）：那一格與它的大展示加角標「剛剛玩的」 */
+/* 淺底深字的貼紙：和藍色的按鈕、連結、焦點框分得開，看起來不像可以點 */
+.just {
+  display: none; align-items: center; padding: 0 8px; border-radius: 999px;
+  background: #F1F5F9; color: #0A0F14; font-size: var(--tiny); font-weight: 700; line-height: 22px; white-space: nowrap;
+}
+.tile .just { position: absolute; left: 9px; top: 9px; }
+li:has(.show:target) .tile .just, .show:target .just { display: inline-flex; }
+
+/* 大展示：選中那款的主視覺（慢移、掃光）、出框的道具、名稱與介紹，右下角是「開始」；整塊都點得到（「開始」的 ::after 蓋滿） */
+.show { display: none; position: absolute; z-index: 1; top: 0; left: var(--stage-l); right: 0; height: var(--stage-h);
+  grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr auto; align-items: end; column-gap: 16px;
+  padding: 18px; border-radius: var(--radius); scroll-margin-top: 200px; animation: pop 0.4s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* scroll-margin-top 大於大展示到頁頂的距離（各版面都在 100px 內）：從遊戲回來（#款式）時瀏覽器停在最上面，不往下捲切掉頂列 */
+.pick:checked ~ .show { display: grid; }
+.menu:not(:has(.pick:checked)) .show:target { display: grid; }
+.menu:not(:has(.pick:checked, .show:target)) li:first-child .show { display: grid; }
+@keyframes pop { from { opacity: 0; scale: 0.97; } }
+.frame {
+  position: absolute; inset: 0; overflow: hidden; border-radius: inherit; background: var(--bg2);
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 24px 60px rgba(0,0,0,0.6);
+  box-shadow: 0 0 0 1px rgba(255,255,255,0.08), 0 24px 60px rgba(0,0,0,0.6), 0 0 56px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+/* 用哪一張（直或寬）要在帶 g-款式 的那一層宣告：在上層（.menu）宣告時 --tall、--wide 還沒有值，整個變數失效、大圖不見 */
+.show, .strip i { --art: var(--tall); }
+.art { position: absolute; inset: 0; background: var(--art, none) var(--art-pos) / cover no-repeat; animation: drift 18s ease-in-out infinite alternate; }
+@keyframes drift { from { scale: 1.02; translate: 0 0; } to { scale: 1.09; translate: -1.5% -1%; } }
+/* 疊字的暗底（主視覺的疊字區已經壓暗，這層再保證白字 4.5:1）＋一道慢慢掃過的光 */
+.frame::before {
+  content: ""; position: absolute; inset: 0; z-index: 1;
+  background: linear-gradient(180deg, rgba(10,15,20,0) 42%, rgba(10,15,20,0.72) 68%, rgba(10,15,20,0.94));
+}
+.frame::after {
+  content: ""; position: absolute; inset: 0; z-index: 2;
+  background: linear-gradient(105deg, rgba(255,255,255,0) 42%, rgba(255,255,255,0.10) 50%, rgba(255,255,255,0) 58%) 0 0 / 250% 100% no-repeat;
+  animation: sheen 7s ease-in-out 1.2s infinite;
+}
+@keyframes sheen { 0% { background-position: 120% 0; } 40%, 100% { background-position: -20% 0; } }
+.prop { position: absolute; z-index: 2; pointer-events: none; background: var(--pp, none) center / contain no-repeat; filter: drop-shadow(0 10px 16px rgba(0,0,0,0.6)); }
+.p1 { --pp: var(--p1); top: -14px; right: 7%; width: 92px; height: 76px; animation: bob 3.4s ease-in-out infinite, var(--prop-in, none); }
+.p2 { --pp: var(--p2); left: -10px; top: 38%; width: 68px; height: 68px; animation: bob 4.1s ease-in-out 0.6s infinite reverse, var(--prop-in, none); }
+@keyframes bob { 0%, 100% { translate: 0 0; rotate: -4deg; } 50% { translate: 0 -10px; rotate: 4deg; } }
+.info { grid-column: 1; grid-row: 2; z-index: 3; min-width: 0; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .kind {
   flex: none; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px;
   color: var(--text2); font-size: var(--tiny); line-height: 22px;
 }
-.blurb { flex: 1; margin: 0; color: var(--text2); font-size: var(--small); line-height: 1.5; }
-.foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.show .kind { border-color: var(--accent); background: var(--accent); color: var(--bg0); font-weight: 700; }
 /* 狀態標籤用中性色：警告黃在平台裡是「網路不穩」，意思靠標籤上的文字 */
 .tag {
-  flex: none; padding: 0 8px; border: 1px solid var(--text3); border-radius: 999px;
+  flex: none; padding: 0 8px; border: 1px solid var(--text3); border-radius: 999px; background: rgba(10,15,20,0.7);
   color: var(--text2); font-size: var(--tiny); font-weight: 600; line-height: 22px;
 }
+h2 { margin: 0; font-size: var(--h2); line-height: 1.1; font-weight: 800; letter-spacing: 0.01em;
+  text-shadow: 0 2px 0 rgba(0,0,0,0.7), 0 0 22px var(--accent, transparent); }
+.blurb { margin: 8px 0 0; color: #DFE6EE; font-size: var(--small); line-height: 1.5; text-shadow: 0 1px 2px rgba(0,0,0,0.8); }
 .btn {
-  display: inline-flex; align-items: center; justify-content: center; margin-left: auto;
-  min-width: 96px; min-height: var(--btn); padding: 0 20px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center; min-width: 96px; min-height: var(--btn); padding: 0 20px; border-radius: 8px;
   background: var(--fill); color: #FFFFFF; font-weight: 700; text-decoration: none;
 }
-/* 整張卡都點得到：按鈕的點擊範圍蓋滿整張卡，外觀上的主要動作仍是右下的「開始」 */
-.btn::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
-.btn:hover, .card:hover .btn { background: var(--fill-hover); }
-/* 按下的權重要高過卡片的滑過（滑鼠按下時一定也在卡片上），再往下壓 1px 當回饋 */
-.btn:active, .card:active .btn { background: var(--fill-pressed); transform: translateY(1px); }
-.tools { margin-top: 24px; }
+/* 整格都點得到：按鈕的點擊範圍（::after）蓋滿整個大展示／整格後台，外觀上的主要動作仍是右下的按鈕 */
+.btn::after { content: ""; position: absolute; inset: 0; z-index: 4; border-radius: inherit; }
+.show .btn {
+  grid-column: 2; grid-row: 2; z-index: 3; min-width: 124px; min-height: 52px; padding: 0 22px; border-radius: 14px; gap: 8px;
+  background: linear-gradient(180deg, #2B80E0, var(--fill)); border: 1px solid #8CC8FF; font-size: var(--go); font-weight: 800; letter-spacing: 0.08em;
+  box-shadow: 0 4px 0 #0F3F7A; animation: glow 2.2s ease-in-out infinite;
+}
+.show .btn::before { content: "▶"; font-size: 0.7em; }
+@keyframes glow { 0%, 100% { box-shadow: 0 4px 0 #0F3F7A, 0 0 0 0 rgba(59,158,255,0.55); } 50% { box-shadow: 0 4px 0 #0F3F7A, 0 0 0 10px rgba(59,158,255,0); } }
+.show:hover .btn { background: linear-gradient(180deg, #3389EA, var(--fill-hover)); }
+/* 按下：只換顏色、陰影變薄（不位移：transform 會讓蓋板縮成按鈕大小，放開時落在別的元素上就不會進遊戲） */
+.show:active .btn { background: var(--fill-pressed); box-shadow: 0 1px 0 #0F3F7A; }
+.show .btn:focus-visible { outline: 3px solid var(--ring); outline-offset: 4px; }
+
+/* 進場表演：第一款大展示的主視覺像轉盤往下轉，每款露臉一次、停回第一款，接著清單一格一格滑入（約 2 秒）。
+   轉盤放在第一款的圖框裡、疊在圖上面、字與「開始」底下：轉動時看得到的名稱與按鈕就是點下去會進的那款（ux 審查 2026-12-10）。
+   轉盤平常看不見、不擋點擊；動畫用 backwards 只在播的時候露出，所以不播、播完、減少動態都直接是終態 */
+.reel { position: absolute; inset: 0; overflow: hidden; pointer-events: none; visibility: hidden; opacity: 0; background: var(--bg0); }
+.strip { display: flex; flex-direction: column; height: 100%; }
+.strip i { flex: none; height: 100%; background: var(--art, none) var(--art-pos) / cover no-repeat, var(--bg2); box-shadow: inset 0 -2px 0 rgba(0,0,0,0.6); }
+.reel.in { animation: reel-show 2s linear backwards; }
+.reel.in .strip { animation: reel-spin 1.55s cubic-bezier(0.5, 0, 0.15, 1) 0.1s both; }
+@keyframes reel-show { 0%, 80% { opacity: 1; visibility: visible; } 100% { opacity: 0; visibility: visible; } }
+@keyframes reel-spin { 0% { translate: 0 0; filter: blur(0); } 25%, 70% { filter: blur(3px); } 100% { translate: 0 calc(var(--n, 1) * -100%); filter: blur(0); } }
+/* 從遊戲回來（網址帶 #款式）：直接是選好那款的終態，不再表演 */
+body:has(:target) .in { animation: none; }
+/* 轉盤只在還沒點過時播：轉盤在第一款的大展示裡，切走再切回來時大展示重新顯示，動畫會從頭再播一次 */
+.menu:has(.pick:checked) .reel { display: none; }
+/* 進場時第一款的道具等轉盤停了才出來：轉動中疊在別款的圖上不對 */
+.menu:not(:has(.pick:checked, :target)) .show:has(.reel) { --prop-in: prop-in 0.4s ease-out 1.65s backwards; }
+@keyframes prop-in { from { opacity: 0; scale: 0.6; } }
+
+/* 後台：只列這個環境部署了的，靠右一顆「開啟」，點擊範圍蓋滿整格（同大展示）。「開啟」是外框按鈕，比「開始」弱一階（ux 審查 2026-12-10） */
+.tools { order: 4; margin-top: 24px; }
 .sec { margin: 0 0 8px; color: var(--text2); font-size: var(--small); font-weight: 700; line-height: 1.4; }
-.tool-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 24px; }
-/* 後台只列這個環境部署了的：實線框，靠右一顆「開啟」，點擊範圍蓋滿整格（同遊戲卡） */
+.tool-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .tool {
   position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px;
   background: var(--bg1); border: 1px solid var(--border); border-radius: 12px;
 }
-.tool .btn { min-width: 72px; padding: 0 16px; }
-.tool:hover .btn { background: var(--fill-hover); }
-.tool:active .btn { background: var(--fill-pressed); transform: translateY(1px); }
+.tool .btn { min-width: 72px; padding: 0 16px; background: transparent; border: 1px solid var(--border-strong); color: var(--text1); }
+.tool:hover .btn { border-color: var(--primary); background: rgba(59,158,255,0.10); }
+.tool:active .btn { background: rgba(59,158,255,0.20); }
 .tool-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; }
 .tool-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 h3 { margin: 0; font-size: var(--body); line-height: 1.3; font-weight: 700; }
 .tool p { margin: 0; color: var(--text2); font-size: var(--small); line-height: 1.5; }
-/* 頁尾（純積分聲明）固定在視窗底部：內容比視窗高時也一直看得到 */
+
+/* 頁尾（純積分聲明）固定在視窗底部：內容比視窗高時也一直看得到（視窗矮的時候除外，見下面的 @media (max-height: 600px)） */
 footer {
-  position: sticky; bottom: 0; z-index: 2;
+  position: sticky; bottom: 0; z-index: 6;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 24px;
   padding: 0 var(--edge-r) env(safe-area-inset-bottom) var(--edge-l);
   background: var(--bg1); border-top: 1px solid var(--border); color: var(--text2); font-size: var(--small);
 }
 /* 頁尾貼著視窗底，焦點框畫在內側，才不會被切掉 */
-footer a:focus-visible, footer summary:focus-visible { box-shadow: inset 0 0 0 2px var(--primary); }
+footer a:focus-visible, footer summary:focus-visible { outline-offset: -3px; }
 .disc { min-height: 44px; }
 summary { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
@@ -121,59 +227,159 @@ summary .more { color: var(--primary); text-decoration: underline; }
   box-shadow: 0 4px 16px rgba(0,0,0,0.5); color: var(--text1);
 }
 .links a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 4px; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-height: 480px) {
+
+/* 平板直拿與更寬的直式畫面：舞台改用寬的主視覺（直圖放進接近方形的框會被裁掉一半） */
+@media (min-width: 600px) and (min-height: 481px) {
+  .show, .strip i { --art: var(--wide); }
+  .menu { --art-pos: 65% 40%; --stage-h: min(calc((100vw - var(--pad-l) - var(--pad-r)) / 1.5), 60svh, 620px); }
+  .show { padding: 24px 28px; }
+  .p1 { width: 130px; height: 104px; top: -24px; }
+  .p2 { width: 92px; height: 92px; left: -12px; }
+  .frame::before { background: linear-gradient(90deg, rgba(10,15,20,0.85), rgba(10,15,20,0.4) 40%, rgba(10,15,20,0) 62%), linear-gradient(0deg, rgba(10,15,20,0.92), rgba(10,15,20,0) 52%); }
+  :root { --h2: 48px; --body: 16px; }
+}
+/* 電腦：左清單、右大圖（並排稿 B 的電腦版） */
+@media (min-width: 900px) and (min-height: 481px) {
+  :root { --pad-l: max(24px, env(safe-area-inset-left)); --pad-r: max(24px, env(safe-area-inset-right)); --h1: 32px; --h2: 64px; --body: 16px; --small: 15px; --go: 24px; }
+  main { padding-top: 28px; padding-bottom: 28px; }
+  .menu { --list-w: 320px; --stage-l: calc(var(--list-w) + 40px); --stage-h: clamp(420px, calc(100svh - 60px - 46px - 56px), 760px); --from: -28px 0;
+    display: block; min-height: var(--stage-h); padding-top: 0; }
+  .menu > * { width: var(--list-w); }
+  h1 { margin-bottom: 4px; }
+  .lead { margin: 0; }
+  .list { grid-template-columns: 1fr; gap: 12px; margin-top: 20px; }
+  .tile { flex-direction: row; align-items: center; gap: 12px; padding: 10px; border-radius: 14px; }
+  .thumb { flex: 0 0 120px; height: 68px; aspect-ratio: auto; }
+  .tile-text { align-items: flex-start; text-align: left; }
+  .tile-text b { font-size: 19px; }
+  .tile-kind { font-size: var(--small); }
+  .tile .just { left: auto; right: 10px; top: 8px; }
+  .tile::before { content: "▶"; content: "▶" / ""; position: absolute; left: -22px; top: 50%; margin-top: -11px; font-size: 14px; line-height: 22px; color: var(--accent); opacity: 0; transition: opacity 0.2s; }
+  .pick:checked + .tile { transform: translateX(10px); }
+  .menu:not(:has(.pick:checked)) li:has(.show:target) .tile { transform: translateX(10px); }
+  .menu:not(:has(.pick:checked, .show:target)) li:first-child .tile { transform: translateX(10px); }
+  .pick:checked + .tile::before { opacity: 1; }
+  .menu:not(:has(.pick:checked)) li:has(.show:target) .tile::before { opacity: 1; }
+  .menu:not(:has(.pick:checked, .show:target)) li:first-child .tile::before { opacity: 1; }
+  .show { padding: 40px 40px 40px 48px; border-radius: 22px; column-gap: 32px; }
+  .info { max-width: 600px; }
+  .blurb { margin-top: 12px; font-size: 18px; }
+  .show .kind, .show .tag, .show .just { font-size: 14px; line-height: 26px; padding: 0 12px; }
+  .show .btn { min-width: 220px; min-height: 64px; border-radius: 16px; }
+  .p1 { width: 170px; height: 130px; top: -40px; right: 9%; }
+  .p2 { width: 104px; height: 104px; left: -16px; top: 34%; }
+  .tools { margin-top: 28px; }
+  .tool-list { grid-template-columns: 1fr; }
+}
+/* 電腦版但大展示不夠寬（視窗寬 900–1199）：名稱與介紹佔滿整列，「開始」移到下一列的右邊，名稱才不會被擠成兩行（ux 審查 2026-12-10） */
+@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) {
+  .show { grid-template-rows: 1fr auto auto; row-gap: 20px; }
+  .info { grid-column: 1 / -1; }
+  .show .btn { grid-row: 3; justify-self: end; }
+  /* 「開始」自成一列，文字區比較高：左邊的道具放在上緣，不壓到標籤與名稱（ux 審查第二輪；改之前視窗高 601–721 都壓到） */
+  .p2 { top: 10%; }
+}
+/* 電腦版但視窗矮（高 481–600）：頁尾跟著頁面捲，大展示跟著視窗高度縮（頂端在 88px，最矮 420 會被截掉 3–27px：LB7，ux 審查第二輪）；
+   左邊的道具往上移，不壓到名稱上面的標籤 */
+@media (min-width: 900px) and (min-height: 481px) and (max-height: 600px) {
+  .menu { --stage-h: min(420px, calc(100svh - 100px)); }
+  .p2 { top: 10%; }
+}
+/* 電腦版中寬又矮：大展示縮到 380 上下，文字區佔掉下半，左邊的道具沒有位置，藏起來（同手機橫拿） */
+@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) and (max-height: 600px) {
+  .p2 { display: none; }
+}
+@media (min-width: 1600px) and (min-height: 1000px) {
+  :root { --btn: 52px; --body: 18px; --small: 16px; --tiny: 16px; --h1: 40px; --h2: 80px; }
+  .menu { --list-w: 380px; }
+  .kind, .tag, .just { line-height: 26px; }
+}
+/* 手機橫拿：左邊窄清單、右邊大展示填滿頂列以下；純積分聲明改在頂列右側看得到（讀屏讀頁尾那一份）。
+   「開始」20px 粗體才算大字（≥ 18.67px），疊在漸層上 3:1 就過。
+   寬 < 560 時不用：電腦放大 400% 等於 320×256 的視窗，擠進左右兩欄會讓名稱一字一行、「開始」掉出大展示（WCAG 1.4.10，ux 審查第二輪），改用直拿版面往下捲 */
+@media (max-height: 480px) and (min-width: 560px) {
+  :root { --h2: 28px; --go: 20px; }
   .bar { min-height: 44px; padding-top: env(safe-area-inset-top); padding-bottom: 0; }
   .brand .full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .brand .short { display: inline; }
-  /* 標題區收進讀屏後，標籤的說明改放頂列右側（讀屏照舊讀標題區那一句） */
   .bar-note { display: block; }
-  main { padding-top: 8px; padding-bottom: 8px; }
-  .intro { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* 卡片列延伸到視窗左右緣：放不下時被切的那張貼著視窗邊，看得出還能往右捲；放得下時拉滿寬度 */
-  .cards {
-    margin: 0 calc(-1 * var(--pad-r)) 0 calc(-1 * var(--pad-l)); padding: 0 var(--pad-r) 4px var(--pad-l);
-    flex-wrap: nowrap; justify-content: flex-start; gap: 12px;
-    overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--pad-l) var(--pad-r);
-  }
-  .cards > li { flex: 1 0 240px; max-width: 300px; scroll-snap-align: start; }
-  .body { padding: 10px 12px 12px; gap: 6px; }
-  h2 { font-size: 18px; }
+  .bar-disc { display: block; margin-left: auto; padding-left: 12px; border-left: 1px solid var(--border); }
+  .bar-note + .bar-disc { margin-left: 0; }
+  main { padding-top: 8px; padding-bottom: 12px; }
+  .show, .strip i { --art: var(--wide); }
+  .menu { --list-w: clamp(180px, 30vw, 260px); --stage-l: calc(var(--list-w) + 16px); --stage-h: calc(100svh - 44px - 20px - env(safe-area-inset-top));
+    --art-pos: 60% 35%; --from: -20px 0; display: block; min-height: var(--stage-h); padding-top: 0; }
+  .menu > * { width: var(--list-w); }
+  h1, .lead, .note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .list { grid-template-columns: 1fr; gap: 8px; }
+  .tile { flex-direction: row; align-items: center; gap: 10px; padding: 6px; }
+  .thumb { flex: 0 0 64px; height: 40px; aspect-ratio: auto; }
+  .tile-text { align-items: flex-start; text-align: left; }
+  /* 「剛剛玩的」貼在縮圖上（64×40，貼紙 64 寬）：清單窄，貼在格子右上會蓋住名稱（試營運標籤 ux 審查：568×320 只剩「搶記」） */
+  .tile .just { left: 6px; top: 50%; margin-top: -11px; }
+  .pick:checked + .tile { transform: translateX(6px); }
+  .menu:not(:has(.pick:checked)) li:has(.show:target) .tile { transform: translateX(6px); }
+  .menu:not(:has(.pick:checked, .show:target)) li:first-child .tile { transform: translateX(6px); }
+  .show { padding: 14px 16px; column-gap: 12px; }
+  .frame::before { background: linear-gradient(90deg, rgba(10,15,20,0.85), rgba(10,15,20,0.35) 45%, rgba(10,15,20,0) 65%), linear-gradient(0deg, rgba(10,15,20,0.92), rgba(10,15,20,0) 58%); }
+  .blurb { margin-top: 4px; }
+  .show .btn { min-width: 112px; min-height: 48px; }
+  .p1 { width: 84px; height: 64px; top: -10px; }
+  .p2 { display: none; }
   .tools { margin-top: 12px; }
-  .sec { margin-bottom: 8px; }
-  .tool-list { grid-template-columns: 1fr 1fr; gap: 12px; }
-  .tool { padding: 8px 12px; }
+  .tool-list { grid-template-columns: 1fr; gap: 8px; }
+  .tool { padding: 6px 10px; }
 }
-@media (min-width: 1600px) and (min-height: 1000px) {
-  :root { --card: 480px; --btn: 52px; --body: 18px; --small: 16px; --tiny: 16px; --h1: 40px; --h2: 24px; }
-  /* 大螢幕：標題、卡片與後台整塊在主內容區上下置中（規格 §7） */
-  main { display: flex; flex-direction: column; justify-content: center; padding-top: 48px; padding-bottom: 48px; }
-  .kind, .tag { line-height: 26px; }
-  .ph { line-height: 24px; }
-  .tools { margin-top: 48px; }
+/* 視窗矮（高 ≤ 600）時頁尾跟著頁面捲，不分版面：固定在底部會蓋住大展示右下的「開始」
+   （ux 審查 2026-12-10：手機橫拿，以及電腦版視窗高 481–512 時大展示停在最小高度 420） */
+@media (max-height: 600px) {
+  html { scroll-padding-bottom: 0; }
+  footer { position: relative; }
+}
+/* 手機（直拿與橫拿）：「剛剛玩的」只貼在清單格（直拿在大展示正下方、橫拿在旁邊）。
+   大展示窄，類型、試營運、剛剛玩的三個標籤會折成兩行：直拿時往上撞到道具，橫拿 568 寬也折（試營運標籤 ux 審查） */
+@media (max-width: 599px), (max-height: 480px) {
+  .show:target .just { display: none; }
+}
+/* 很窄的手機（寬 < 360）：名稱縮一級，四個字的名稱和「開始」排得下同一列；清單三格排一列；左邊的道具往上移，不壓到標籤 */
+@media (max-width: 359px) {
+  :root { --h2: 26px; }
+  .show .btn { min-width: 104px; padding: 0 16px; }
+  .list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .p2 { top: 12%; }
+}
+@supports not (height: 1svh) {
+  @media (max-height: 480px) and (min-width: 560px) {
+    .menu { --stage-h: calc(100vh - 44px - 20px); }
+  }
+}
+/* :has 不支援的瀏覽器：沒點過時沒有預設那款，改成第一款一直顯示，點了的疊在它上面 */
+@supports not selector(:has(*)) {
+  li:first-child .show { display: grid; }
+}
+/* 減少動態：所有動畫與轉場關掉，只看到終態（轉盤平常就是隱藏的） */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 </style>
+__LOBBY_STYLE__
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-<symbol id="art-circuit" viewBox="0 0 160 90"><rect width="160" height="90" fill="#0E3A3B"/><path d="M14 22 H88 V70 M88 46 H140" fill="none" stroke="#B87333" stroke-width="2.5"/><rect x="26" y="40" width="20" height="20" rx="2" fill="#C97A3D"/><rect x="100" y="56" width="42" height="14" rx="2" fill="#23786E"/><rect x="100" y="68" width="42" height="2.5" fill="#FBBF24"/><circle cx="88" cy="22" r="3" fill="#B87333"/></symbol>
-<symbol id="art-cards" viewBox="0 0 160 90"><rect width="160" height="90" fill="#123628"/><ellipse cx="80" cy="96" rx="96" ry="40" fill="none" stroke="#2E6B4F" stroke-width="2"/><rect x="50" y="18" width="30" height="44" rx="3" fill="#F1F5F9" transform="rotate(-8 65 40)"/><rect x="82" y="20" width="30" height="44" rx="3" fill="#F1F5F9" transform="rotate(7 97 42)"/><path d="M64 32 l5 7 -5 7 -5 -7 z" fill="#E5484D" transform="rotate(-8 65 40)"/><circle cx="97" cy="40" r="5" fill="#1A2430" transform="rotate(7 97 42)"/><circle cx="128" cy="62" r="8" fill="#FBBF24" stroke="#0A0F14" stroke-width="2" stroke-dasharray="3 3"/></symbol>
-<symbol id="art-reels" viewBox="0 0 160 90"><rect width="160" height="90" fill="#191B33"/><rect x="22" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><rect x="63" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><rect x="104" y="16" width="34" height="58" rx="4" fill="#0F1220" stroke="#3B3F6B"/><path d="M14 45 H146" stroke="#22D3C5" stroke-width="2" opacity="0.7"/><circle cx="39" cy="45" r="9" fill="#F87171"/><circle cx="80" cy="45" r="9" fill="#FBBF24"/><circle cx="121" cy="45" r="9" fill="#34D399"/></symbol>
-</svg>
 <header class="bar">
 <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2.5" fill="#3B9EFF"/><rect x="13" y="1" width="10" height="10" rx="2.5" fill="#22D3C5"/><rect x="1" y="13" width="10" height="10" rx="2.5" fill="#22D3C5"/><rect x="13" y="13" width="10" height="10" rx="2.5" fill="#7A8CA5"/></svg><span class="full">Realtime Arcade</span><span class="short" aria-hidden="true">RA</span></div>
 __LOBBY_BAR_NOTE__
+<span class="bar-disc" aria-hidden="true">純積分，<wbr>無儲值、<wbr>無兌換</span>
 </header>
 <main data-testid="lobby">
-<div class="intro">
-<h1>挑一款開始</h1>
+<div class="menu">
+<h1 id="lobby-h">挑一款開始</h1>
 <p class="lead">全部只用遊戲內積分；按「開始」直接進遊戲，不用登入。</p>
 __LOBBY_NOTE__
-</div>
-<ul class="cards">
-__LOBBY_CARDS__
+<ul class="list" aria-labelledby="lobby-h">
+__LOBBY_ITEMS__
 </ul>
 __LOBBY_TOOLS__
+</div>
 </main>
 <footer>
 <details class="disc" data-testid="disclaimer">

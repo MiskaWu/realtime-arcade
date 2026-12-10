@@ -156,7 +156,24 @@ header_has() { # header_has <名稱> <標頭（不分大小寫的正則）>
   if grep -qiE "$2" "$tmp/hdr"; then echo "通過  $1"; else echo "未通過  $1：回應標頭沒有 /$2/"; fail=1; fi
 }
 header_has "大廳是 UTF-8 的 HTML" '^content-type: text/html; charset=utf-8'
-header_has "大廳的 CSP 不准載入任何外部資源與腳本" "^content-security-policy: default-src 'none'; style-src 'unsafe-inline';"
+# CSP 照 Caddy 實際送出的標頭逐條拆開看：預設全擋；圖只放行 data:（主視覺與道具小圖由 render.sh 內嵌）；樣式只放行內嵌；
+# 沒有放行腳本的指令。其他來源的圖（同源、https:、別的網域、*）不在 img-src 裡，瀏覽器照樣擋下。
+csp=$(sed -nE 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: (.*)$/\1/p' "$tmp/hdr" | tr -d '\r')
+csp_dir() { tr ';' '\n' <<<"$csp" | awk -v d="$1" '$1 == d { $1 = ""; sub(/^ +/, ""); print }'; }
+csp_is() { # csp_is <名稱> <指令> <要恰好等於的來源（空字串＝沒有這條指令）>
+  local got
+  got=$(csp_dir "$2")
+  if [[ "$got" == "$3" ]]; then echo "通過  $1"; else echo "未通過  $1：$2 是「$got」（要「$3」；整條 CSP「$csp」）"; fail=1; fi
+}
+[[ -n "$csp" ]] || { echo "未通過  大廳沒有送出 CSP"; fail=1; }
+csp_is "大廳的 CSP 預設全擋（default-src 'none'）" default-src "'none'"
+csp_is "大廳的圖只放行內嵌的 data:，其他來源的圖（同源、https:、別的網域）仍被擋" img-src "data:"
+csp_is "大廳的樣式只放行內嵌的" style-src "'unsafe-inline'"
+for d in script-src script-src-elem script-src-attr connect-src font-src; do
+  csp_is "大廳的 CSP 沒有 $d（落到 default-src 'none'）" "$d" ""
+done
+extra=$(tr ';' '\n' <<<"$csp" | awk 'NF { print $1 }' | grep -vxE 'default-src|img-src|style-src|base-uri|form-action|frame-ancestors')
+if [[ -z "$extra" ]]; then echo "通過  大廳的 CSP 沒有其他放行來源的指令"; else echo "未通過  大廳的 CSP 多了指令：$extra"; fail=1; fi
 header_has "大廳不快取，換版就看得到" '^cache-control: no-cache'
 for g in memory-rush baccarat slots; do
   check "大廳列出 $g，「開始」連到 /$g/（遊戲網址照舊）" / 200 "data-testid=\"lobby-start-$g\" href=\"/$g/\""

@@ -7,6 +7,7 @@
 #       services.sh <next|prod> urls <網域>      要放的遊戲寫成 L6 要的「<遊戲>=https://<網域>/<遊戲>/」（平台服務沒有 bot，不跑 L6）
 #       services.sh <next|prod> skipped          宣告了 server、這個環境卻不放的遊戲（L6 的 L6_SKIP），沒有就印空行
 #       services.sh released                     上架清單列了的遊戲（大廳用它決定標不標「預覽版」），沒有上架清單就印空行
+#       services.sh trial                        上架清單裡 stage 是 trial 的遊戲（以試營運上架，大廳標「試營運」），沒有就印空行
 #       services.sh dirs <能力…>                 同時宣告了這些能力（server、web）的服務的原始碼目錄，映像建置用（Dockerfile 的 SERVER_DIRS、WEB_DIRS）
 #       services.sh kind <id>                    game 或 platform（部署包依它選單元）
 #       services.sh envs <id>                    平台服務放哪些環境（宣告的 envs）；遊戲放哪個環境看上面的清單
@@ -16,13 +17,16 @@
 # 哪個環境放哪些：
 #   遊戲      next：宣告了 server 的扣掉 deploy/next-skip-games.txt 暫時不放的；prod：release/manifest.json 列了的（上架才進正式環境）
 #   平台服務  宣告了 server、而且 envs 列了這個環境的（平台服務不上架，放哪個環境寫在宣告裡，改它要經過審查）
+# 上架清單的每一項是遊戲名稱，或 {"id": <遊戲>[, "stage": "trial"]}：stage 只認 trial（試營運，修憲 2026-12-10：第 14 條待補清單上的遊戲
+# 只能以試營運上架），沒寫就是正式上架；試營運也是上架，released 與正式環境照樣列。
 # 清單裡一定要有 memory-rush：資料庫、遷移、備份是它的。任何一項對不上就失敗，不猜。
-# 宣告檔可用 DEPLOY_SERVICES 換成別的檔（測試用），預設 deploy/services.json。
+# 宣告檔可用 DEPLOY_SERVICES 換成別的檔（測試用），預設 deploy/services.json；上架清單可用 RELEASE_MANIFEST 換（測試用），預設 release/manifest.json。
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "services.sh：$*" >&2; exit 1; }
-usage="用法：services.sh <next|prod> <list|games|platform|urls <網域>|skipped>、services.sh released、services.sh dirs <能力…>、services.sh <kind|envs> <id>、services.sh ids、services.sh env-of <專案>、services.sh check"
-manifest=release/manifest.json
+usage="用法：services.sh <next|prod> <list|games|platform|urls <網域>|skipped>、services.sh <released|trial>、services.sh dirs <能力…>、services.sh <kind|envs> <id>、services.sh ids、services.sh env-of <專案>、services.sh check"
+manifest_file=${RELEASE_MANIFEST:-$root/release/manifest.json}
+manifest=${manifest_file#"$root/"} # 訊息裡寫的名字
 decl=${DEPLOY_SERVICES:-$root/deploy/services.json}
 name_re='^[a-z][a-z0-9-]*$'
 has() { local x=$1 y; shift; for y in "$@"; do [[ "$x" == "$y" ]] && return 0; done; return 1; }
@@ -78,10 +82,15 @@ for m in "$root"/platform/*/cmd/server/main.go; do
 done
 shopt -u nullglob
 
-# manifest_ids：上架清單的遊戲，一行一個（項目可以是字串或帶 id 的物件）
+# manifest_ids [trial]：上架清單的遊戲，一行一個（項目可以是字串或帶 id 的物件）；給 trial 就只印 stage 是 trial 的。
+# stage 寫了 trial 以外的值（含 null）一律失敗：上架清單決定正式環境放什麼，寫錯了不猜
 manifest_ids() {
   local ids g
-  ids=$(jq -r '.games[] | if type == "object" then .id else . end' "$root/$manifest") || die "讀不懂 $manifest"
+  ids=$(jq -r --arg only "${1-}" '.games[]
+    | if type == "object" and has("stage") and .stage != "trial"
+      then error("stage 只能是 \"trial\"（試營運），沒寫就是正式上架：\(tojson)") else . end
+    | select($only == "" or (type == "object" and .stage == "trial"))
+    | if type == "object" then .id else . end' "$manifest_file" 2>&1) || die "讀不懂 $manifest：$ids"
   while IFS= read -r g; do
     [[ -z "$g" || "$g" =~ $name_re ]] || die "$manifest 的遊戲名稱只能是小寫英數與連字號：$g"
   done <<<"$ids"
@@ -135,9 +144,9 @@ case "${1-}:$#" in
     echo "${out[*]}"
     exit 0
     ;;
-  released:1)
-    if [[ -f "$root/$manifest" ]]; then
-      ids=$(manifest_ids) || exit 1
+  released:1 | trial:1)
+    if [[ -f "$manifest_file" ]]; then
+      if [[ "$1" == trial ]]; then ids=$(manifest_ids trial) || exit 1; else ids=$(manifest_ids) || exit 1; fi
       mapfile -t rel <<<"$ids"
       echo "${rel[*]}"
     else
@@ -176,7 +185,7 @@ case $where in
     ;;
   prod)
     file=$manifest
-    [[ -f "$root/$file" ]] || die "找不到 $file（上架清單）"
+    [[ -f "$manifest_file" ]] || die "找不到 $file（上架清單）"
     ids=$(manifest_ids) || exit 1
     mapfile -t listed < <(sed '/^$/d' <<<"$ids")
     for g in "${listed[@]}"; do has "$g" "${declared[@]}" || die "$file 列了「$g」，它沒有宣告 server（宣告了的：${declared[*]}）"; done

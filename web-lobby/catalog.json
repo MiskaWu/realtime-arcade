@@ -5,21 +5,30 @@
       "name": "搶記憶體",
       "kind": "即時多人",
       "blurb": "四人同場射擊電路板上的零件，局終依行情計分。",
-      "art": "circuit"
+      "accent": "#22D3EE",
+      "wide": "key-memory-rush-wide.webp",
+      "tall": "key-memory-rush-tall.webp",
+      "props": ["prop-module.webp", "prop-memcard.webp"]
     },
     {
       "id": "baccarat",
       "name": "百家樂",
       "kind": "共用牌桌",
       "blurb": "多人同桌押同一局，局後可以自己重算這局的牌。",
-      "art": "cards"
+      "accent": "#F0B54A",
+      "wide": "key-baccarat-wide.webp",
+      "tall": "key-baccarat-tall.webp",
+      "props": ["prop-chip.webp", "prop-chip-red.webp"]
     },
     {
       "id": "slots",
       "name": "霓虹果園",
       "kind": "老虎機",
       "blurb": "5 輪 10 線的水果機，每一局都能自己驗算。",
-      "art": "reels"
+      "accent": "#FF4FD8",
+      "wide": "key-slots-wide.webp",
+      "tall": "key-slots-tall.webp",
+      "props": ["prop-cherry.webp", "prop-star.webp"]
     }
   ],
   "backoffice": [

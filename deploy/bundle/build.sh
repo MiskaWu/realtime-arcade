@@ -12,7 +12,7 @@
 #   game/site.caddy   每個服務一段轉送（遊戲與平台服務都掛在 /<id>/ 底下），接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     遊戲伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
 # services/<id>/ 是平台服務自己的檔案（單元範本），照它的目錄結構放進部署包。
-# 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「預覽版」；放了的後台是連結）。
+# 站台設定的 __LOBBY_HTML__ 換成大廳頁（web-lobby/render.sh：列這幾款，沒在 release/manifest.json 的標「預覽版」、以試營運上架的標「試營運」；放了的後台是連結）。
 # 檢查（check.sh）通過後打包成 <輸出目錄>/bundle.tar.gz（上傳到部署包儲存桶的 <專案>/bundle.tar.gz）。
 # 打包設 COPYFILE_DISABLE=1、不存延伸屬性：macOS 的 tar 會把延伸屬性存成 ._<檔名>，平台的 tenant-deploy 看到 quadlet/ 裡的隱藏檔就整包拒收。
 set -uo pipefail
@@ -56,7 +56,8 @@ done
 
 # 大廳頁：上架清單決定哪幾款標「預覽版」（正式環境只放上架的，所以不會出現）；放了的後台是連結
 released=$(svc released) || die "讀不到上架清單（deploy/ci/services.sh released）"
-lobby=$("$root/web-lobby/render.sh" "$released" "${services[@]}") || die "產生不出大廳頁（web-lobby/render.sh）"
+trial=$(svc trial) || die "讀不到試營運的遊戲（deploy/ci/services.sh trial）"
+lobby=$("$root/web-lobby/render.sh" "$released" "$trial" "${services[@]}") || die "產生不出大廳頁（web-lobby/render.sh）"
 # 站台設定把整頁放在 respond <<LOBBY_HTML … LOBBY_HTML 200 裡：頁面自己有一行以標記開頭，heredoc 就會提早結束
 ! grep -qE '^[[:space:]]*LOBBY_HTML' <<<"$lobby" || die "大廳頁有一行以 LOBBY_HTML 開頭，會提早結束站台設定裡的 heredoc"
 

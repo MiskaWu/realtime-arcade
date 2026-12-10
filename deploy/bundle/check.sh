@@ -33,7 +33,7 @@
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
-#   - 根目錄是大廳：@lobby 只比對 / 的 GET、HEAD；handle @lobby 帶 CSP、HTML 的 Content-Type，整頁寫在唯一一段
+#   - 根目錄是大廳：@lobby 只比對 / 的 GET、HEAD；handle @lobby 帶 CSP（只放行內嵌樣式與 data: 的圖）、HTML 的 Content-Type，整頁寫在唯一一段
 #     respond <<LOBBY_HTML … LOBBY_HTML 200 裡；頁面列出每個對外服務（遊戲的「開始」、後台的「開啟」連到 /<id>/）、不連到沒放的、有純積分聲明、
 #     沒有會被 Caddy 換掉的字樣；根目錄不再轉址。heredoc 的內容（HTML 的大括號、#）先拿掉，其餘的站台設定照舊解析
 #   - 後台只列這個環境部署了的：大廳的每一格（lobby-tool-<id>）都是這次放了的服務
@@ -709,8 +709,9 @@ for c in "${caddy[@]}"; do
     err "$n" "@lobby 要恰好是 path / 加 method GET HEAD（目前「$matcher」）：大廳只在根目錄、只給看，別的路徑與方法落到 404"
   handler=$(awk '$1 == "handle" && $2 == "@lobby" && $3 == "{" { on = 1; next } on && $1 == "}" { exit } on { $1 = $1; print }' <<<"$body")
   [[ -n "$handler" ]] || err "$n" "根目錄要有 handle @lobby（大廳）"
-  grep -qxF "header Content-Security-Policy \"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"" <<<"$handler" ||
-    err "$n" "handle @lobby 要帶 CSP：default-src 'none'，只放行內嵌樣式（大廳不用腳本、不載入外部資源）"
+  # CSP 只放行內嵌樣式與內嵌圖（img-src data:：主視覺由 render.sh 內嵌，edge-caddy 送不了另外的圖檔）；不准腳本、不准任何網址的資源
+  grep -qxF "header Content-Security-Policy \"default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\"" <<<"$handler" ||
+    err "$n" "handle @lobby 要帶 CSP：default-src 'none'，只放行內嵌樣式與 data: 的圖（大廳不用腳本、不載入任何網址的資源）"
   grep -qxF 'header Content-Type "text/html; charset=utf-8"' <<<"$handler" || err "$n" "handle @lobby 要帶 Content-Type text/html; charset=utf-8"
   if ! grep -qxF 'respond <<LOBBY_HTML' <<<"$handler" || ! grep -qxF 'LOBBY_HTML 200' <<<"$handler"; then
     err "$n" "handle @lobby 要用 respond <<LOBBY_HTML … LOBBY_HTML 200 送出大廳頁（結尾標記放在行首）"
@@ -746,6 +747,10 @@ for c in "${caddy[@]}"; do
   done < <(sed -nE 's/.*data-testid="lobby-tool-([a-z0-9-]+)".*/\1/p' <<<"$lobby")
   if bad_ph=$(grep -nE '\{[^[:space:]]|\\[{}]' <<<"$lobby"); then
     err "$n" "大廳頁有會被 Caddy 換掉的字樣（{ 後面緊接非空白：佔位、{file.…} 讀檔、環境變數；反斜線加大括號）：$(head -n 1 <<<"$bad_ph")"
+  fi
+  # 圖只能是內嵌的 WebP：CSP 的 img-src 只放行 data:，頁面引用別的網址會被瀏覽器擋下
+  if bad_url=$(grep -oE 'url\([^)]{0,40}' <<<"$lobby" | grep -vF 'url("data:image/webp;base64,'); then
+    err "$n" "大廳頁引用了內嵌圖以外的網址（CSP 只放行 data: 的圖）：$(head -n 1 <<<"$bad_url")"
   fi
 
   while read -r up; do
