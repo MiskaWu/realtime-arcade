@@ -360,6 +360,12 @@ gm_cases=(
   "GM 拉資料庫|add_to Unit $u_gm 'Requires=$project-db.service'|平台服務的單元不收 Requires="
   "GM 排在資料庫後面|add_to Unit $u_gm 'After=$project-db.service'|平台服務的單元不收 After="
   "GM 換了進入點|sed -i.bak 's#^Entrypoint=.*#Entrypoint=/app/memory-rush/server#' $u_gm|Entrypoint=/app/memory-rush/server"
+  # 平台服務的單元：環境變數只收範本的那幾個鍵（plat_env），映像和搶記憶體的一樣，不收 Exec=
+  "GM 拿了不帶協定的遊戲位址|add_to Container $u_gm 'Environment=MR_BACCARAT_URL=$project-baccarat-a:8080'|只收範本的環境變數"
+  "GM 拿了遊戲的主機名|add_to Container $u_gm 'Environment=MR_BACCARAT_HOST=$project-baccarat-a'|只收範本的環境變數"
+  "GM 拿了資料庫的主機名|add_to Container $u_gm 'Environment=MR_DB_HOST=$project-db'|只收範本的環境變數"
+  "GM 換了映像|sed -i.bak 's#^Image=.*#Image=registry.example.com/other:1#' $u_gm|Image=registry.example.com/other:1"
+  "GM 加了 Exec|add_to Container $u_gm 'Exec=--flag'|平台服務的單元不收 Exec="
 )
 
 # 正式環境（專案 arcade）的部署包才看得出來的案例：預備環境的名稱（arcade-next-…）也以 arcade- 開頭
