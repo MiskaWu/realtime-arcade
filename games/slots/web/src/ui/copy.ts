@@ -71,9 +71,12 @@ export function startText(s: State): string {
   return s.foreign ? '這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子' : '按旋轉開始';
 }
 
-/** 積分用完時的訊息列；有上次暫停的局就一起說，不讓它被蓋掉。 */
+/**
+ * 積分用完時的訊息列；有上次暫停的局就一起說，不讓它被蓋掉。
+ * 不寫開戶發放的數字：它是規則數值（game-rules §16），只定義在規格與結算的常數，新訪客的餘額由 Welcome 帶來（#108）。
+ */
 export function restartText(s: State): string {
-  const out = '積分用完了，可以領新的 5,000';
+  const out = '積分用完了，按「重新開始」領一份新的開戶積分';
   return s.flagged === null ? out : `${flaggedText(s.flagged, s.betUnits)}。${out}`;
 }
 
