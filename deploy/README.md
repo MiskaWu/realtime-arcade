@@ -282,6 +282,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
 `deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy-arcade`、E7）、`l6-prod`；
 `deploy-prod` 成功後 `tag` 打 `vX.Y.Z`（L6 紅了不撤回：tag 記的是「這一版部署上去了」）。
+每一版的內容記在根目錄的 `CHANGELOG.md`：上架 PR 同時加一節，日期先寫「未上架」，部署成功後補上。
 
 拿 id-token 的 job 只做要角色的事：跑第三方套件的建置（pnpm、Go 模組）與 Playwright 都在不拿權杖的 job。
 角色的信任條件（交接 02）綁 workflow 檔名與 `refs/heads/main`：預備的 `sub` 是 `ref:refs/heads/main`（job 不掛環境），正式的 `sub` 是 `environment:prod` 再加 `ref` 條件。

@@ -1,0 +1,8 @@
+{
+  "version": "v1.0.0",
+  "games": [
+    { "id": "memory-rush", "stage": "trial" },
+    { "id": "baccarat", "stage": "trial" },
+    { "id": "slots", "stage": "trial" }
+  ]
+}
