@@ -4,7 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // rng 是測試用的 splitmix64（sim 不得 import math/rand）。
@@ -18,11 +18,11 @@ func (r *rng) next() uint64 {
 	return z ^ (z >> 31)
 }
 
-func (r *rng) n(k uint64) uint64 { return prf.Uniform(r.next(), k) }
+func (r *rng) n(k uint64) uint64 { return fairness.Uniform(r.next(), k) }
 
 // seed 產生下一局的種子。
-func (r *rng) seed() prf.Seed {
-	var s prf.Seed
+func (r *rng) seed() fairness.Seed {
+	var s fairness.Seed
 	for i := 0; i < len(s); i += 8 {
 		binary.BigEndian.PutUint64(s[i:], r.next())
 	}
