@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 審查 workflow 的最後一步（review-passed）：每個審查者都要有結論，且「必須修」全部為 0 才成功（憲法第 6、10 條）。
+# 審查 workflow 的最後一步（review-passed）：名單上的審查（每張 PR 一份）要有結論，且「必須修」為 0 才成功（憲法第 6、10 條）。
+# 名單不能是空的：只有空白時迴圈一圈都不跑，不能因此印「通過」。
 # 必須修只限三類（不能玩、積分或機率、資安；docs/handoff/04「審查流程」第 4 點、D-2026-12-11-Z-01）：
 #   每條必須修都要在 must_fix_kinds 標三類之一，條數等於 must_fix；標不出來或標了別的，就是結論格式不對，視為不通過。
 # 用法：review-gate.sh <結論目錄> "<審查者…>" [PR 編號]
@@ -7,6 +8,7 @@
 #   給 PR 編號時，把每份結論貼成 PR 留言（需要 GH_TOKEN 與 pull-requests: write）；不給就只判定（腳本測試用）。
 set -uo pipefail
 dir=${1:?用法：review-gate.sh <結論目錄> "<審查者…>" [PR]} reviewers=${2:?} pr=${3:-}
+[[ "$reviewers" =~ [^[:space:]] ]] || { echo "審查者名單是空的：沒有任何結論可以判定，視為不通過"; exit 1; }
 bad=0 summary=()
 for r in $reviewers; do
   f=$dir/$r/result.json

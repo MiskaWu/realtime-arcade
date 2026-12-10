@@ -48,6 +48,12 @@ for f in games/memory-rush/internal/room/room.go games/memory-rush/internal/room
   m=$(plan '' "$f")
   expect 0 "$f：一份，帶資安重點" bash -c "$fns; jq -e 'length == 1 and (.[0].reviewer | test(\"^reviewer-security\"))' <<<'$m' >/dev/null"
 done
+# 種子與公平性：platform/fairness 帶資安重點（也帶數學重點），仍是一份。搶記憶體與百家樂的 sim/prf 改用它，刪除合併之前 sim/prf 照舊帶資安。
+for f in platform/fairness/fairness.go platform/fairness/commit_test.go \
+  games/memory-rush/internal/sim/prf/prf.go games/baccarat/internal/sim/prf/prf.go; do
+  m=$(plan '' "$f")
+  expect 0 "$f：一份，帶資安與數學重點" bash -c "$fns; only '$m' reviewer-security-math $FABLE"
+done
 m=$(plan '' games/memory-rush/internal/room/metrics.go)
 expect 0 "room 的指標檔：一份，沒有資安重點" bash -c "$fns; only '$m' reviewer $FABLE"
 for f in games/demo/internal/tokenizer/lex.go games/demo/internal/bot/token.md; do

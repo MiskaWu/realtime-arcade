@@ -5,7 +5,7 @@
 #   角色是 reviewer，碰到資安路徑加 -security（多看憑證、權限、秘密、限流），碰到數學路徑加 -math（多看機率與結算）。
 #   輪次省略等於 1（審查 workflow 的呼叫方式），第 1 輪不帶第三個參數。
 #   第 2 輪只在第一輪有必須修時才有：清單給第一輪之後的差異，第三個參數寫第一輪的角色，派同一個角色只複查那幾條的修法
-#   （提示用 review-prompt.sh recheck）。沒有第三輪：第二輪還不過交協調線決定（04 第 6 點）。
+#   （提示用 review-prompt.sh recheck；差異裡不屬於修法的改動列為必須修，免得沒人審就合進去）。沒有第三輪：第二輪還不過交協調線決定（04 第 6 點）。
 # 只讀路徑字串，不讀也不執行 PR 的任何檔案。
 set -uo pipefail
 (($# <= 3)) || { echo "參數太多：最多三個（變更檔清單、輪次、第一輪的審查角色）" >&2; exit 1; }
@@ -32,7 +32,8 @@ docs='\.md$|^docs/|^games/[^/]+/docs/|^art/'
 math='/internal/sim/|/internal/(ledger|settle|engine|paytable)/|^platform/(ledger|fairness)/|/docs/spec/(game-rules|math)|/docs/math|paytable|reels'
 # 資安重點：帳本、種子、token、連線限制、workflow 與權限、對外 API、後台、部署、依賴，信任邊界的文件（交接 02 的部署角色、
 # 03 的憲法與權限、憲法本身），以及 scripts/。
-# 搶記憶體的帳本與種子在 sim 底下（sim/ledger、sim/prf），種子揭露、下行編碼與連線限制在 room 的 room.go、encode.go、conn.go。
+# 種子與公平性在 platform/fairness（也帶數學重點）。搶記憶體與百家樂原本各自的 sim/prf 改用它；兩款的刪除合併之前，sim/prf 照舊帶資安重點，
+# 刪完就把 prf 從下面的樣式拿掉。搶記憶體的帳本在 sim/ledger；種子揭露、下行編碼與連線限制在 room 的 room.go、encode.go、conn.go。
 # token 的欄位、用途值與效期不論放在哪個套件，檔名都含 token（搶記憶體的 room/token.go、百家樂與老虎機接 platform/session 的
 # app/tokens.go）：遊戲 internal 底下檔名含 token 的 Go 檔一律帶資安重點（#88 資安審查必須修 1）。
 # scripts/ 全部帶資安重點：審查閘門、CI 與上架閘門、秘密與金流的檢查都在這裡，CI 跑的是 PR 自己那份（D-2026-12-08-Z-04）。
