@@ -186,7 +186,7 @@ else
   if [[ ${#pb_units[@]} == 1 && -f "$pb/quadlet/arcade-x-backoffice@.container" ]]; then echo "通過：正式包有營運後台的單元，恰好一個"; else echo "失敗：正式包的營運後台單元應該恰好一個（arcade-x-backoffice@.container）：${pb_units[*]}"; fail=1; fi
   if grep -qx 'Environment=MR_TRUSTED_PROXIES=172.30.0.2' "$pb/quadlet/arcade-x-backoffice@.container"; then echo "通過：正式包的營運後台帶 edge 的固定位址（限流照來源算）"; else echo "失敗：正式包的營運後台沒帶 MR_TRUSTED_PROXIES=172.30.0.2"; fail=1; fi
   if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$pb/site.caddy"; then echo "通過：正式大廳的營運後台連到 /backoffice/"; else echo "失敗：正式大廳的營運後台沒連到 /backoffice/"; fail=1; fi
-  if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（它還不放正式環境）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
+  if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（這一包沒放 GM，大廳只列放了的後台）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
 fi
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
