@@ -247,6 +247,51 @@ func RunOpsContract(t *testing.T, open func(t *testing.T) Store) {
 			t.Errorf("只有場外那一筆落在範圍內時，整場也要讀回：%v %+v", err, got)
 		}
 	})
+
+	// 憲法第 3 條「每局只結算一次」的落庫那一側：落庫器重試（提交成功但回應逾時）或任何路徑把同一局再寫一次，
+	// 即使第二次的內容不同，也只回 ErrDuplicate、什麼都不留下：分錄、結算、退款、座位、排行榜、重播都和第一次一樣。
+	t.Run("同一局再寫一次（內容不同也一樣）只留第一次", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		human := ids.UUID()
+		if err := s.CreatePlayer(ctx, store.Player{ID: human, Name: "Alice"}); err != nil {
+			t.Fatal(err)
+		}
+		end := time.Date(2026, 12, 11, 4, 1, 30, 0, time.UTC)
+		first := opsMatch(end, human)
+		first.Replay, first.Result = []byte("log-first"), []byte("result-first")
+		if err := s.SaveMatch(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		retry := opsMatch(end, human)
+		retry.ID = first.ID
+		retry.Players[1].Score, retry.Players[1].Chips = 999, 999
+		retry.Replay, retry.Result = []byte("log-retry"), []byte("result-retry")
+		retry.Ops.Settlements = append(retry.Ops.Settlements, retry.Ops.Settlements[0])
+		retry.Ops.Ledger = append(retry.Ops.Ledger, retry.Ops.Ledger[0], retry.Ops.Ledger[3])
+		if err := s.SaveMatch(ctx, retry); !errors.Is(err, store.ErrDuplicate) {
+			t.Fatalf("同一局再寫一次應回 store.ErrDuplicate，實際 %v", err)
+		}
+		got, err := collectOps(ctx, s, 0, end.Add(time.Hour).UnixMilli())
+		if err != nil || len(got) != 1 || got[0].ID != first.ID {
+			t.Fatalf("應只有一場：%v %+v", err, got)
+		}
+		if !equalOps(got[0].Records, first.Ops) {
+			t.Errorf("第二次寫入留下了紀錄：\n得 %+v\n應 %+v", got[0].Records, first.Ops)
+		}
+		rows, err := s.DailyLeaderboard(ctx, store.Day(end), 10)
+		if err != nil || len(rows) != 1 || rows[0].MatchesPlayed != 1 || rows[0].BestScore != first.Players[1].Score {
+			t.Errorf("排行榜應只算第一次的一局：%v %+v", err, rows)
+		}
+		seats, err := s.SeatsByPlayers(ctx, []string{human})
+		if err != nil || len(seats) != 1 {
+			t.Errorf("座位應只有一筆：%v %+v", err, seats)
+		}
+		r, err := s.GetReplay(ctx, first.ID)
+		if err != nil || !bytes.Equal(r.Log, first.Replay) || !bytes.Equal(r.Result, first.Result) {
+			t.Errorf("重播應是第一次的：%v %q", err, r.Log)
+		}
+	})
 }
 
 // errUnsorted：EachOpsMatch 交出的場沒有依場次編號排序。

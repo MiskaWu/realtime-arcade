@@ -16,7 +16,7 @@
 |---|---|---|
 | 第 1 條 | 惡意用戶端送出非法角度、超速開火、偽造 `client_seq`，全數被拒且籌碼不變；被拒的輸入不留公開痕跡 | `TestMaliciousFiresAreRejectedWithoutSideEffects`、`TestRejectedInputsLeaveNoPublicTrace`、`TestFireValidation` |
 | 第 2 條 | `internal/sim` 只允許純計算的標準庫套件（depguard `sim-pure`）；不出現浮點、`go` 敘述、`map` 走訪；同種子同輸入同雜湊以 `-count=20 -race` 執行；穩態 `Step` 零配置 | `.golangci.yml`、`scripts/check-sim-purity.sh`、`TestDeterminism`、`TestStepAllocs` |
-| 第 3 條 | 籌碼守恆、餘額非負、每次命中的期望派彩恰為押注的 96%、行情不影響帳本。「每局只結算一次」在重複、亂序、重送下的測試尚缺，列在待補清單 | `TestLedgerConservation`、`TestRTPExhaustive`、`TestRTPConvergence`、`TestMarketIndependence`、`TestBulletsSettleInIDOrder` |
+| 第 3 條 | 籌碼守恆、餘額非負、每次命中的期望派彩恰為押注的 96%、行情不影響帳本；每局只結算一次：同一（座位、`client_seq`）在重複、亂序、重送（含重連後重送）下最多押注一次、恰好結清一次，同一局落庫只算第一次 | `TestLedgerConservation`、`TestRTPExhaustive`、`TestRTPConvergence`、`TestMarketIndependence`、`TestBulletsSettleInIDOrder`、`TestSettleOnceUnderDuplicateReorderAndRetry`、`TestRetriedFireAfterReconnectSettlesOnce`、`TestMemoryOpsContract`、`TestPostgresOpsContract` |
 | 第 4 條 | `memoryrush.v1` 只做向後相容變更；產生碼不漂移 | `make proto-check`、`make gen-check` |
 | 第 5 條 | 動到 sim 非測試檔要同時動到測試；黃金重播只能經 `make golden-update` 重寫；`rules_version` 與黃金檔表頭不一致時 L2 失敗 | `scripts/check-sim-tests.sh`、`make verify-l2` |
 | 第 13 條 | 本遊戲的 `shared` 與協定產生碼不被其他遊戲 import | `.golangci.yml` |
@@ -35,6 +35,7 @@
 | 規則 | 為什麼 | 測試或腳本 |
 |---|---|---|
 | 行情不得影響籌碼、命中與擊殺 | 行情是演出，不是帳本；換掉行情函式結果完全不變 | `TestMarketIndependence`、`.golangci.yml` |
+| 每局只結算一次：同一（座位、`client_seq`）最多一筆押注、一個開火事件，有押注的恰好一筆結清（輸、派彩或退款）；重送不改變任何結果；同一局再落庫一次（內容不同也一樣）回重複、什麼都不留下 | 憲法第 3 條。結算鍵是（場次、座位、`client_seq`）（[game-rules §4、§10 定理 1、§15](docs/spec/game-rules.md)）；擋重送的是「`client_seq` 必須大於上一個」（過期序號拒絕），不是開火冷卻 | `TestSettleOnceUnderDuplicateReorderAndRetry`、`FuzzSettleOnce`、`TestRetriedFireAfterReconnectSettlesOnce`、`TestMemoryOpsContract`、`TestPostgresOpsContract`：L1 性質測試把每發開火延後 0–3 tick、15% 多送一份、偶爾把 20 tick 內送過的全部重送，每 tick 的狀態雜湊和只收第一份的同一局相同，多送的份數恰好等於多出的過期序號拒絕；L3 經真實連線斷線 2 秒、重連後重送同一個序號，回 STALE_SEQ，落庫的分錄裡這一發押注 1 筆、結清 1 筆；落庫契約（記憶體版與 PostgreSQL 版）同一局再寫一次回 ErrDuplicate，分錄、座位、排行榜與重播都是第一次的 |
 | 玩家可以重算整局（驗牌） | 開局承諾種子、局終公開；竄改重播一定被發現 | `TestReplayDetectsTampering`、`TestVectorsPRF` |
 | Go、TypeScript、Python 三種實作逐位元一致 | 前端預測與驗牌要和伺服器算出同一個結果 | `TestVectorsHash`、`TestVectorsPath`、`TestVectorsBullet` |
 

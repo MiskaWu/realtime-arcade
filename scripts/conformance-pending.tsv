@@ -3,7 +3,6 @@ memory-rush	design-brief	沒有企劃書（檢查已有：寫出企劃書後 con
 memory-rush	weak-network	沒有四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、FA（門檻與測試）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	ui-check	沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付	F0（tools/uicheck）、FA（接上）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	points-only-notice	純積分聲明只在 README，對外頁面沒有，L4 也沒檢查	UX（聲明元件）、FA（頁面）、F0（L4 檢查）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
-memory-rush	settle-once	缺重複、亂序、重送下每局只結算一次的測試	FA	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 memory-rush	math-review	沒有結論為通過的數學複核紀錄（Fable 5.2 複核；檢查已有：最新一份 docs/math-review/*.md 的結論是通過後 conformance 會要求刪這一列）	FA（排入 math-reviewer）	2026-12-10	docs/decisions/2026-12-08-G0-01.md
 memory-rush	math-report	第 3 條要求 CI 產生數學報告、未過不得合併；目前只有 L1 的 RTP 窮舉與收斂測試，沒有報告產物	F0（報告產生與 CI 接線）	2026-12-09	docs/decisions/2026-12-08-G0-01.md
 baccarat	placeholder	規章的測試欄還有佔位（待建）；六副與一副牌的對照、deal 輸出的卡方檢定也還沒做	H	2026-12-16	docs/decisions/2026-12-09-H-001.md

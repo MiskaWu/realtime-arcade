@@ -10,4 +10,5 @@ gen-tables-memory-rush:
 
 fuzz-memory-rush:
 	$(GO) test -run='^$$' -fuzz=FuzzStep -fuzztime=$(FUZZTIME) ./games/memory-rush/internal/sim
+	$(GO) test -run='^$$' -fuzz=FuzzSettleOnce -fuzztime=$(FUZZTIME) ./games/memory-rush/internal/sim
 	$(GO) test -run='^$$' -fuzz=FuzzDecodeClientMessage -fuzztime=$(FUZZTIME) ./games/memory-rush/internal/room
