@@ -2,7 +2,16 @@ import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, Round, SeedRecord } from '../shared/domain';
 import { INITIAL, step } from '../state/game';
 import type { Settled, State, Warning } from '../state/game';
-import { flaggedText, replayText, restartText, startText, stopDialog } from './copy';
+import {
+  LINK_BLOCKED,
+  LOGIN_FAILED,
+  flaggedText,
+  linkText,
+  replayText,
+  restartText,
+  startText,
+  stopDialog,
+} from './copy';
 
 const REC: SeedRecord = {
   commit: 'c1',
@@ -228,5 +237,30 @@ describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', (
     [1250, '斷線期間完成的局：贏 1,250'],
   ])('贏分 %i：%s', (win, text) => {
     expect(replayText(r(win))).toBe(text);
+  });
+});
+
+describe('連線狀態與登入失敗的文字（game-rules §12.1 條件 2；#85 U2）', () => {
+  test.each([
+    ['ok', 'idle', '連線正常'],
+    ['unstable', 'idle', '連線不穩'],
+    ['reconnecting', 'loading', '連線中'],
+    ['reconnecting', 'idle', '重新連線中'],
+    ['offline', 'idle', '已離線'],
+  ] as const)('膠囊：%s／%s 是「%s」', (link, phase, text) => {
+    expect(linkText({ ...INITIAL, link, phase })).toBe(text);
+  });
+
+  test('旋轉鍵旁：三種不能按的連線狀態各有一句；離線要說怎麼辦', () => {
+    expect(LINK_BLOCKED).toEqual({
+      unstable: '連線不穩，暫停下注',
+      reconnecting: '重新連線中',
+      offline: '已離線，按「重新連線」再試',
+    });
+  });
+
+  test('登入失敗說原因，不停在「連線中」', () => {
+    expect(Object.keys(LOGIN_FAILED).sort()).toEqual(['limited', 'network', 'server']);
+    for (const t of Object.values(LOGIN_FAILED)) expect(t).toMatch(/自動/);
   });
 });

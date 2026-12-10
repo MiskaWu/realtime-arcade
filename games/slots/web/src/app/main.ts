@@ -2,7 +2,7 @@
 import '../ui/styles.css';
 import { Connection } from '../net/connection';
 import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
-import { guestLogin, wsUrl } from '../net/login';
+import { LoginFailed, guestLogin, wsUrl } from '../net/login';
 import { pickTitle } from '../shared/title';
 import { INITIAL, inflightChange, resume, step } from '../state/game';
 import type { Effect, Event, Fresh, State } from '../state/game';
@@ -87,6 +87,9 @@ class App {
           clearLogin();
           location.reload();
         },
+        reconnect: () => {
+          this.nudge();
+        },
       },
       pointsOnlyNotice(),
     );
@@ -104,6 +107,9 @@ class App {
       },
       onFatal: (r) => {
         this.fatal(r);
+      },
+      onLink: (l) => {
+        this.dispatch({ type: 'link', status: l });
       },
     });
     document.addEventListener('visibilitychange', () => {
@@ -138,15 +144,24 @@ class App {
       try {
         const l = await guestLogin(root);
         saveLogin(l);
+        if (this.state.loginError !== '') this.dispatch({ type: 'loginError', reason: '' });
         return l.token;
-      } catch {
-        await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS)); // 沒網路或登入太頻繁：畫面停在「連線中」
+      } catch (e) {
+        // 沒網路、登入太頻繁或伺服器的問題：訊息列說原因，過一下自己再試（#85 U2）。
+        this.dispatch({
+          type: 'loginError',
+          reason: e instanceof LoginFailed ? e.reason : 'server',
+        });
+        await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS));
       }
     }
   }
 
+  /** 切回這一頁、網路恢復、按重新連線：沒接上就馬上試一次。離線時先回到重連中，畫面才不會停在「已離線」。 */
   private nudge(): void {
-    if (this.token !== '' && this.state.phase !== 'halted') this.conn.nudge();
+    if (this.token === '' || this.state.phase === 'halted') return;
+    if (this.state.link === 'offline') this.dispatch({ type: 'down' });
+    this.conn.nudge();
   }
 
   /** 伺服器不認得憑證（過期、換了密鑰）：重新登入一次；其他情況停下來等玩家重新整理。 */

@@ -183,7 +183,7 @@ describe('一局', () => {
   test('斷線重連：伺服器沒有這一局就以同一局號重送；有就呈現', () => {
     const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
     const first = sent(fx)[0];
-    expect(s.online).toBe(false);
+    expect(s.link).toBe('reconnecting');
     const again = run(s, welcome());
     expect(again.s.phase).toBe('waiting');
     expect(sent(again.fx)).toEqual([first]);
@@ -933,5 +933,47 @@ describe('伺服器忙碌與限流的退避（game-rules §16、舊版 §2.1；#
     expect(sent(run(s2, { type: 'timeout' }).fx)).toEqual([
       { type: 'activate', clientSeed: 'seed-1', commit: 'p1' },
     ]);
+  });
+});
+
+describe('連線狀態與能不能按旋轉（game-rules §12.1 條件 2；#85 U2）', () => {
+  const link = (status: 'ok' | 'unstable' | 'offline'): Event => ({ type: 'link', status });
+
+  test('Welcome 是正常；斷線是重連中；連著但太久沒收到是不穩；自動重連用完是離線', () => {
+    expect(INITIAL.link).toBe('reconnecting');
+    const s = ready();
+    expect(s.link).toBe('ok');
+    expect(run(s, { type: 'down' }).s.link).toBe('reconnecting');
+    expect(run(s, link('unstable')).s.link).toBe('unstable');
+    expect(run(s, link('unstable'), link('ok')).s.link).toBe('ok');
+    expect(run(s, { type: 'down' }, link('offline')).s.link).toBe('offline');
+    expect(run(s, { type: 'down' }, link('offline'), welcome()).s.link).toBe('ok');
+  });
+
+  test('重連中收到「正常」不算數：要等 Welcome 才回正常', () => {
+    expect(run(ready(), { type: 'down' }, link('ok')).s.link).toBe('reconnecting');
+  });
+
+  test.each([
+    ['不穩', [link('unstable')], 'unstable'],
+    ['重連中', [{ type: 'down' }], 'reconnecting'],
+    ['離線', [{ type: 'down' }, link('offline')], 'offline'],
+  ] as const)('%s：旋轉鍵停用，按了也不送', (_, events, why) => {
+    const s = run(ready(), ...events).s;
+    expect(blocked(s)).toBe(why);
+    expect(run(s, { type: 'spin' }).fx).toEqual([]);
+  });
+
+  test('轉動中變成不穩：這一局照常完成，不中斷', () => {
+    const { s, fx } = run(ready(), { type: 'spin' }, link('unstable'));
+    expect(s.phase).toBe('waiting');
+    expect(run(s, { type: 'spinResult', round: round(spinId(fx)) }).s.phase).toBe('landing');
+  });
+
+  test('登入失敗記下原因，連上之後清掉', () => {
+    const s = run(INITIAL, { type: 'loginError', reason: 'network' }).s;
+    expect(s.loginError).toBe('network');
+    expect(run(s, { type: 'loginError', reason: '' }).s.loginError).toBe('');
+    expect(run(s, welcome()).s.loginError).toBe('');
   });
 });

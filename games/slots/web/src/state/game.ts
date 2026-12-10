@@ -1,6 +1,13 @@
 // 一局的狀態機（docs/spec/game-rules.md §2；第一版做哪些列見 §2.4）：事件進來，算出新狀態與要做的事。
 // 純函式：局號、玩家種子由呼叫端帶進來；送訊息、計時，以及把換種子紀錄與上次暫停的局存進 localStorage 由呼叫端做。
-import type { ActiveSeed, ClientMsg, Round, SeedRecord, ServerMsg } from '../shared/domain';
+import type {
+  ActiveSeed,
+  ClientMsg,
+  LoginError,
+  Round,
+  SeedRecord,
+  ServerMsg,
+} from '../shared/domain';
 
 export type Phase =
   | 'loading' // 還沒收到 Welcome
@@ -12,6 +19,12 @@ export type Phase =
 
 /** seed 一定帶著 State.warning，說明是哪一種種子警示。 */
 export type HaltReason = 'replaced' | 'outdated' | 'seed' | 'reset';
+
+/**
+ * 連線狀態（game-rules §12.1 條件 2）：正常、不穩、重連中、離線。Welcome 才回正常；斷線是重連中；
+ * 不穩與離線由連線模組判定（net/connection.ts，第一版的門檻見 §2.4）。只有正常可以按旋轉。
+ */
+export type Link = 'ok' | 'unstable' | 'reconnecting' | 'offline';
 
 /** 一局的結果哪裡和送出的請求對不上。 */
 export type Mismatch = 'lineBet' | 'commit' | 'totalBet' | 'clientSeed' | 'nonce';
@@ -51,7 +64,8 @@ type Welcome = ServerMsg & { type: 'welcome' };
 
 export interface State {
   readonly phase: Phase;
-  readonly online: boolean;
+  readonly link: Link;
+  readonly loginError: LoginError;
   /** 伺服器最後告知的餘額；呈現途中的局不算在內。 */
   readonly balance: number;
   readonly lineBets: readonly number[];
@@ -91,6 +105,9 @@ export interface State {
 export type Event =
   | ServerMsg
   | { readonly type: 'down' }
+  /** 連線模組判定的不穩、離線，以及不穩之後恢復。 */
+  | { readonly type: 'link'; readonly status: Exclude<Link, 'reconnecting'> }
+  | { readonly type: 'loginError'; readonly reason: LoginError }
   | { readonly type: 'spin' }
   | { readonly type: 'bet'; readonly lineBet: number }
   | { readonly type: 'landed' }
@@ -112,7 +129,8 @@ export interface Fresh {
 
 export const INITIAL: State = {
   phase: 'loading',
-  online: false,
+  link: 'reconnecting',
+  loginError: '',
   balance: 0,
   lineBets: [],
   lineBet: 0,
@@ -272,10 +290,12 @@ export function broke(s: State): boolean {
 }
 
 /** 能不能按旋轉（game-rules §12.1）：null 是可以，否則是第一個不成立的條件。 */
-export function blocked(s: State): 'busy' | 'loading' | 'offline' | 'insufficient' | null {
+export function blocked(
+  s: State,
+): 'busy' | 'loading' | Exclude<Link, 'ok'> | 'insufficient' | null {
   if (s.phase === 'loading' || s.phase === 'seeding') return 'loading';
   if (s.phase !== 'idle') return 'busy';
-  if (!s.online) return 'offline';
+  if (s.link !== 'ok') return s.link;
   if (s.balance < totalBet(s)) return 'insufficient';
   return null;
 }
@@ -331,6 +351,13 @@ export function resume(s: State, p: Inflight): State {
   };
 }
 
+/** 連線模組報的狀態怎麼改目前的：不穩只從正常進入；恢復只從不穩回正常（重連中要等 Welcome）；離線一律接受。 */
+function nextLink(now: Link, got: Exclude<Link, 'reconnecting'>): Link {
+  if (got === 'offline') return 'offline';
+  if (got === 'unstable') return now === 'ok' ? 'unstable' : now;
+  return now === 'unstable' ? 'ok' : now;
+}
+
 export function step(s: State, e: Event, fresh: Fresh): Next {
   if (s.phase === 'halted') return to(s);
   switch (e.type) {
@@ -350,7 +377,15 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
     case 'pong':
       return to(s);
     case 'down':
-      return to({ ...s, online: false, phase: s.phase === 'seeding' ? 'loading' : s.phase });
+      return to({
+        ...s,
+        link: 'reconnecting',
+        phase: s.phase === 'seeding' ? 'loading' : s.phase,
+      });
+    case 'link':
+      return to({ ...s, link: nextLink(s.link, e.status) });
+    case 'loginError':
+      return to({ ...s, loginError: e.reason });
     case 'spin':
       if (blocked(s) !== null || s.seed === null) return to(s);
       return request({ ...s, notice: '', flagged: null }, 'waiting', {
@@ -389,7 +424,8 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
 function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   const base: State = {
     ...s,
-    online: true,
+    link: 'ok',
+    loginError: '',
     balance: m.balance,
     lineBets: m.lineBets,
     lineBet: m.lineBets.includes(s.lineBet) ? s.lineBet : (m.lineBets[0] ?? 0),

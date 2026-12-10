@@ -3,7 +3,16 @@ import { blocked, broke, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { symbolName } from '../shared/title';
-import { flaggedText, replayText, restartText, startText, stopDialog } from './copy';
+import {
+  LINK_BLOCKED,
+  LOGIN_FAILED,
+  flaggedText,
+  linkText,
+  replayText,
+  restartText,
+  startText,
+  stopDialog,
+} from './copy';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
@@ -15,6 +24,8 @@ export interface Actions {
   reload(): void;
   /** 換一個新的訪客重新開始。 */
   restart(): void;
+  /** 離線時馬上試一次重新連線。 */
+  reconnect(): void;
 }
 
 const COUNT_UP_MS = 500;
@@ -27,6 +38,9 @@ const BIG_WIN = 10;
 const REPLAY_HOLD_MS = 1500;
 /** 送出後重送過、或伺服器忙碌而退避過，就算「確認中」（§2.1）。 */
 const CONFIRMING_TRIES = 1;
+
+/** 離線時旋轉鍵換成「重新連線」（§12.1 條件 2：「已離線」與重新連線按鈕）。 */
+const canReconnect = (s: State): boolean => s.link === 'offline' && s.phase !== 'halted';
 
 const NOTICE: Readonly<Record<State['notice'], string>> = {
   '': '',
@@ -118,6 +132,7 @@ export class View {
   private press(): void {
     if (this.state === null) return;
     if (this.canRestart(this.state)) this.act.restart();
+    else if (canReconnect(this.state)) this.act.reconnect();
     else this.act.spin();
   }
 
@@ -234,12 +249,17 @@ export class View {
   private renderStatus(s: State): void {
     const why = blocked(s);
     const restart = this.canRestart(s);
-    this.spinButton.textContent = restart ? '重新開始' : '旋轉';
-    this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart));
+    const reconnect = canReconnect(s);
+    let label = '旋轉';
+    if (restart) label = '重新開始';
+    else if (reconnect) label = '重新連線';
+    this.spinButton.textContent = label;
+    this.spinButton.setAttribute('aria-disabled', String(why !== null && !restart && !reconnect));
     this.main.classList.toggle('rolling', s.phase === 'waiting' || s.phase === 'landing');
     const conn = must(this.root, '.conn');
-    conn.textContent = s.online ? '連線正常' : s.phase === 'loading' ? '連線中' : '重新連線中';
-    conn.dataset['ok'] = String(s.online);
+    conn.textContent = linkText(s);
+    conn.dataset['ok'] = String(s.link === 'ok');
+    conn.dataset['link'] = s.link;
     const text = this.message(s, why, restart);
     // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
     const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
@@ -254,8 +274,9 @@ export class View {
     if (s.phase === 'waiting' && (s.tries >= CONFIRMING_TRIES || s.backoffs > 0)) {
       return '正在確認這一局，不會重複扣分';
     }
-    if (why === 'loading') return '準備中';
-    if (why === 'offline') return '重新連線中';
+    if (s.link === 'offline') return LINK_BLOCKED.offline;
+    if (why === 'loading') return s.loginError === '' ? '準備中' : LOGIN_FAILED[s.loginError];
+    if (why === 'unstable' || why === 'reconnecting') return LINK_BLOCKED[why];
     if (s.phase === 'landing' && s.replay && s.round !== null) return replayText(s.round);
     if (why === 'busy') return this.still.matches ? '轉動中' : '';
     if (s.notice !== '') return NOTICE[s.notice];
@@ -295,7 +316,7 @@ export class View {
   }
 
   private canRestart(s: State): boolean {
-    return s.phase === 'idle' && s.online && broke(s);
+    return s.phase === 'idle' && s.link === 'ok' && broke(s);
   }
 
   private toggleHelp(on: boolean): void {

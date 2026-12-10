@@ -151,3 +151,6 @@ export interface TitleView {
   /** 說明頁的玩法段落。 */
   readonly rules: string;
 }
+
+/** 訪客登入失敗的原因：沒有網路、太頻繁、伺服器的問題；空字串是沒有失敗。登入會自己重試（#85 U2）。 */
+export type LoginError = '' | 'network' | 'limited' | 'server';
