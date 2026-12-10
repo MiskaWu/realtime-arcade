@@ -38,6 +38,8 @@ var Ranges = []RangeKey{Range24h, Range7d, RangeAll}
 type View struct {
 	GeneratedAt time.Time
 	Games       []GameView
+	// Demo 是這次刷新至少有一款的資料來自示範用的用戶端（statsapi.Synthetic），頁面要標明不是實際營運數字。
+	Demo bool
 }
 
 // GameView 是一款遊戲。

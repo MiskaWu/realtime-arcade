@@ -49,6 +49,11 @@ type Fake struct {
 	describes     int
 }
 
+// Synthetic 回 true：替身的數字是寫進去的，不是實際營運數字（statsapi.Synthetic）。
+func (*Fake) Synthetic() bool { return true }
+
+var _ statsapi.Synthetic = (*Fake)(nil)
+
 // New 建立一款遊戲的替身。
 func New(describe *opsv1.DescribeResponse) *Fake {
 	return &Fake{describe: describe, samplesPerMin: 6}

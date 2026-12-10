@@ -566,6 +566,49 @@ func TestInsufficientNoteMatchesDefinition(t *testing.T) {
 	h := newHarness(t, true)
 	h.fake.Add(drillRec(at(10), "d1", 5000, 4800)) // 有效樣本數 = 5000²/5000 = 5,000，不到 10,000。
 	_, _, body := render(t, h.build(), "/ops/?range=all")
-	mustContain(t, body, "樣本不足", "有效樣本不到 1 萬筆")
-	mustNotContain(t, body, "押注還太少")
+	// 列上的說明和頁尾的定義用同一個門檻數字，改門檻時兩處一起變。
+	mustContain(t, body, "樣本不足", "有效樣本不到 10,000 筆", "有效樣本數不到 10,000 標「樣本不足」")
+	mustNotContain(t, body, "押注還太少", "1 萬筆")
+}
+
+// 示範模式：數字來自契約替身時，頁首在大標之前講明不是實際營運數字，
+// 開頭那句也不能再說「只放演練 bot 玩出來的數字」（協調線 2026-12-10，營運後台上正式站前先用示範資料）。
+func TestDemoDataLabeled(t *testing.T) {
+	h := newHarness(t, true)
+	h.fake.Add(drillRec(at(10), "d1", 50000, 48000))
+	v := h.buildDemo()
+	if !v.Demo {
+		t.Fatal("資料來自替身時 View.Demo 要是 true")
+	}
+	_, _, body := render(t, v, "/ops/?range=all")
+	mustContain(t, body, backoffice.DemoNotice, "<title>營運後台（示範資料）｜即時街機</title>")
+	mustNotContain(t, body, "這一頁只放")
+	if i, j := strings.Index(body, backoffice.DemoNotice), strings.Index(body, `class="alert`); i < 0 || j < 0 || i > j {
+		t.Error("示範標示要在頁首大標之前")
+	}
+	// 介面審查 2026-12-10：任何一屏被單獨截圖轉傳時都看得出是示範。
+	// 頁首大標（全頁最大的字）本身帶「示範：」；每款帳目的標題旁、頁尾聲明各標一次；
+	// 讀屏跳到 h1 時也會念到標示；不寫「每 30 秒更新、看到最新的」（示範數字啟動後不會增加）。
+	if !regexp.MustCompile(`class="alert tone-[a-z]+">示範：`).MatchString(body) {
+		t.Error("示範模式的頁首大標要以「示範：」開頭")
+	}
+	if n := strings.Count(body, `<span class="chip demo">示範</span>`); n != len(v.Games) {
+		t.Errorf("每款帳目的標題旁都要標「示範」，%d 款只標了 %d 次", len(v.Games), n)
+	}
+	mustContain(t, body, `<p class="declare"><span class="declare-demo">`+backoffice.DemoNotice, `<h1 aria-describedby="demo-note">`, `id="demo-note"`)
+	mustNotContain(t, body, "看到最新的")
+}
+
+// 正式模式不變：資料來自真的統計端點時沒有示範標示，開頭那句照舊。
+func TestLiveDataHasNoDemoLabel(t *testing.T) {
+	h := newHarness(t, true)
+	h.fake.Add(drillRec(at(10), "d1", 50000, 48000))
+	v := h.build()
+	if v.Demo {
+		t.Fatal("資料來自真的統計端點時 View.Demo 要是 false")
+	}
+	_, _, body := render(t, v, "/ops/?range=all")
+	mustContain(t, body, "這一頁只放<strong>演練 bot</strong> 玩出來的數字", "<title>營運後台｜即時街機</title>")
+	mustNotContain(t, body, backoffice.DemoNotice, "示範資料", "契約替身", "示範：", `chip demo`, "aria-describedby")
+	mustContain(t, body, "重新整理頁面可以看到最新的")
 }
