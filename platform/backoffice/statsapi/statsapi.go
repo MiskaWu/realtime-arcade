@@ -27,6 +27,13 @@ type Client interface {
 	QueryStats(ctx context.Context, req *opsv1.QueryStatsRequest) (*opsv1.QueryStatsResponse, error)
 }
 
+// Synthetic 是「這個用戶端回的是示範資料」的標記：契約替身實作它，真的統計端點不實作。
+// 後台只要有一款的用戶端是示範資料，整頁就走示範模式，頁首標明不是實際營運數字（見 backoffice.DemoNotice）。
+// 標記跟著資料來源走，進入點不用另外記得打開示範模式。
+type Synthetic interface {
+	Synthetic() bool
+}
+
 // ErrResponseTooLarge 是回應本文超過上限。
 var ErrResponseTooLarge = errors.New("統計端點的回應過大")
 

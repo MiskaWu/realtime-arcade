@@ -40,6 +40,9 @@ func NewRefresher(games []GameConfig, clients map[string]statsapi.Client, tracke
 func (r *Refresher) Build(ctx context.Context, now time.Time) *View {
 	v := &View{GeneratedAt: now}
 	for _, g := range r.games {
+		if s, ok := r.clients[g.ID].(statsapi.Synthetic); ok && s.Synthetic() {
+			v.Demo = true
+		}
 		gv := r.buildGame(ctx, g)
 		if gv.Status != StatusOK {
 			gv.Ranges, gv.CompleteUntil = nil, 0 // 不是 OK 的遊戲沒有任何數字

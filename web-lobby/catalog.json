@@ -33,7 +33,7 @@
   ],
   "backoffice": [
     {
-      "id": "ops",
+      "id": "backoffice",
       "name": "營運後台",
       "kind": "免登入",
       "blurb": "各款遊戲的營運指標，每個數字都點得到來源。"

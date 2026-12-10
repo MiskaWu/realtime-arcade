@@ -15,7 +15,7 @@
 | 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade-next.miskawu.com/memory-rush/) | 預備環境 |
 | 百家樂：共用牌桌、三區下注 | [試玩](https://arcade-next.miskawu.com/baccarat/) | 預備環境 |
 | 老虎機：四種線注、一局結算 | [試玩](https://arcade-next.miskawu.com/slots/) | 預備環境 |
-| 營運後台：只讀各款的統計 | [/ops/](https://arcade-next.miskawu.com/ops/) | 進行中：統計介面已合併（[ADR-0002](docs/adr/0002-ops-backoffice.md)），頁面還沒上線；這是目標網址 |
+| 營運後台：只讀各款的統計 | [/backoffice/](https://arcade-next.miskawu.com/backoffice/) | 進行中：統計介面已合併（[ADR-0002](docs/adr/0002-ops-backoffice.md)），頁面還沒上線；這是目標網址 |
 | GM 後台：積分調整、稽核（示範身分） | [/gm/](https://arcade-next.miskawu.com/gm/) | 進行中：權限表與帳本調整已合併（[ADR-0005](docs/adr/0005-gm-backoffice.md)），頁面還沒上線；這是目標網址 |
 
 各款還缺的門檻項目（來源 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv)）：
@@ -67,7 +67,7 @@
 - AI 代理使用擁有者的 GitHub 身分；審查與上架核准是流程規則加減速帶，不是技術隔離。
 - 百家樂與老虎機的帳放在記憶體，預備環境每次部署都會清空；只有搶記憶體用 PostgreSQL。
 - GM 的積分調整目前只接百家樂；正式環境的 GM 一律拒絕寫入，緊急停收走部署流程。
-- 營運後台與 GM 後台的頁面進行中，上面的 /ops/、/gm/ 是目標網址；已合併的是介面、權限表與帳本。大廳同理。
+- 營運後台與 GM 後台的頁面進行中，上面的 /backoffice/、/gm/ 是目標網址；已合併的是介面、權限表與帳本。大廳同理。
 - 搶記憶體的場地、目標、砲台與打擊特效已換成第一批 AI 素材（等擁有者過目）；HUD、押注鈕、行情與新聞列、結算面板仍是 CSS 排版，下一批才換。手感調校需要真人在弱網路上試玩，尚未做。
 - 斷線重連只重試約 5 秒，重新整理頁面會丟座位。
 

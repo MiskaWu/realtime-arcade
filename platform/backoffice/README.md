@@ -12,9 +12,15 @@
 - 每個數字可點開：遊戲 `Describe` 給的欄位來源與查詢原文，以及後台送出的 `QueryStats`（F1）。每個 bot 的數字旁標「模擬族群」（F3）。
 - 時間範圍只有三個：近 24 小時、近 7 天、開放以來（最多 366 天）；全部只到完整界線 C 為止。
 - 遊戲不是可公開的狀態時（尚未開放、介面版本不符、界線倒退、設定錯誤、暫時無法判斷、尚無已完成的資料），那款只顯示狀態與原因，沒有任何數字。
-- 頁首插圖與空狀態插圖先留位置（`.hero`、`.empty-art`，符記色的漸層）。平台美術線的素材到了，在樣式表換成背景圖，並在 CSP 加上 `img-src 'self'`（目前 `default-src 'none'`，圖片會被擋）。
+- 頁首插圖與空狀態插圖先留位置（`.hero`、`.empty-art`，符記色的漸層）。平台美術線的素材到了，在樣式表換成背景圖；CSP 已經允許同源圖片（`img-src 'self'`），不用再改。
 
-畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800，資料來自 `cmd/backoffice-demo` 的替身）。
+畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800，資料來自 `cmd/server` 的示範資料）。
+
+## 示範模式與正式模式
+
+- **示範模式**（`cmd/server`，示範資料在 `demo/`）：三款都接契約替身（`statsfake`），數字是寫好的。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
+- **正式模式**（`cmd/backoffice`）：只接設定檔裡各款的統計端點，沒有示範標示。統計端點還沒接上時：開關關著的款不連、不需要金鑰，顯示「檢查中」；開關打開的款要有營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，端點回界線 0 就顯示「等待資料」。三種都沒有任何數字。
+- 判斷跟著資料來源走，進入點不用另外打開：用戶端實作 `statsapi.Synthetic` 而且回 true（替身就是），這次刷新就是示範模式。只要有一款是替身，整頁都標示範，寧可把真數字也標成示範，不會把替身的數字當成實際營運數字。
 
 ## 怎麼做的
 
@@ -24,9 +30,11 @@
 | `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
 | `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等 `-clear-regression` |
 | `rtp.go` | 容許帶與判定 |
-| `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流，CSP 不允許腳本與外部資源 |
+| `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
 | `statsapi/` | 後台呼叫統計端點的連接埠與 HTTP 轉接器 |
 | `statsfake/` | 契約替身：各遊戲的統計端點實作之前，用它做頁面、測試與展示 |
+| `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
+| `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200 |
 
 頁面由伺服器直接產生，沒有前端建置、沒有腳本（ADR-0002：不引入新的前端框架）；點開數字用 HTML 的 `<details>`。樣式只用平台設計符記，`TestStyleUsesPlatformTokens` 對照 `art/styles/platform/tokens.json`。
 ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck。
@@ -34,13 +42,15 @@ ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck
 本機看畫面：
 
 ```bash
-go run ./platform/backoffice/cmd/backoffice-demo -listen 127.0.0.1:18090
+MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 ```
 
-然後開 `http://127.0.0.1:18090/ops/`。
+然後開 `http://127.0.0.1:18090/backoffice/`。
 
 ## 部署需要（交 B 線）
 
+- **目前部署的是示範版 `cmd/server`**（協調線 2026-12-10：統計端點接上前先用示範資料上預備站與正式站）。部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`。不讀設定檔、不需要金鑰；資料在記憶體裡，重啟就以啟動時刻重造。限流不看 `X-Forwarded-For`，edge 後面所有訪客共用一個桶（每分鐘 600、突發 100）。
+- 下面是接上真的統計端點之後的正式版 `cmd/backoffice`：
 - **服務**：`backoffice`，執行檔 `go build ./platform/backoffice/cmd/backoffice`，`backoffice -config /etc/backoffice/config.yaml`。
 - **埠**：容器內 `8090`（設定檔 `listen`），只接反向代理；對外路徑 `https://arcade-next.miskawu.com/ops/` 原樣轉過來（不去掉 `/ops/` 前綴）。
 - **健康檢查**：`GET /ops/healthz` 回 200 與 `ok`，不受限流。第一次刷新完成前頁面回 503，健康檢查照常 200。
@@ -56,6 +66,7 @@ go run ./platform/backoffice/cmd/backoffice-demo -listen 127.0.0.1:18090
 
 1. **統計監聽埠**：獨立的內部監聽位址，`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，`application/x-protobuf`，`Authorization: Bearer <營運金鑰>`（SPEC §2；比較方式與錯誤碼照 §2、§7）。
 2. **`Describe`**：`game_id`、`display_name`、`build_version`、`interface_version = 1`、`settlement_scope`；`theoretical_rtps` 列出每個（RTP 版本, 下注種類）的 `rtp`、`payout_variance_per_unit`、`math_report_path`；`metric_sources` 至少列出 `wager_total`、`payout_total`、`refund_total`、`settlements`、`event_wager_sq_sum`、`rounds`、`online_peak`、`online_sample_sum`（沒做的標 `SOURCE_KIND_NOT_PROVIDED`，頁面顯示「無資料」）。
+   **`metric_sources` 的 `description`、`query` 與 `math_report_path` 會原樣放上公開頁**（點開數字就看得到），所以只能寫給訪客看也無妨的內容：不放內部主機名稱或位址、資料庫或服務帳號、連線字串、金鑰與內部網址。查詢原文寫表與欄位就好，參數用 `$1` 之類的佔位。
 3. **`QueryStats`**，第一版只需要：
    - `bucket = BUCKET_ALL`，範圍對齊分鐘、最長 366 天（後台會分段）。
    - `filter.player_kind = PLAYER_KIND_BOT`。

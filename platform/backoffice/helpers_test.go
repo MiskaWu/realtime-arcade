@@ -142,11 +142,25 @@ func newHarness(t *testing.T, enabled bool) *harness {
 	return &harness{t: t, fake: newFake(), cfg: gameCfg(enabled), tracker: tr, state: state}
 }
 
+// build 刷新一次。替身包成 liveClient，所以頁面走正式模式；示範模式的測試用 buildDemo。
 func (h *harness) build() *backoffice.View {
 	h.t.Helper()
-	r := backoffice.NewRefresher([]backoffice.GameConfig{h.cfg}, map[string]statsapi.Client{gameID: h.fake}, h.tracker)
+	return h.buildWith(liveClient{h.fake})
+}
+
+// buildDemo 直接把替身交給後台，頁面走示範模式（cmd/server 與 demo 套件的接法）。
+func (h *harness) buildDemo() *backoffice.View {
+	h.t.Helper()
+	return h.buildWith(h.fake)
+}
+
+func (h *harness) buildWith(c statsapi.Client) *backoffice.View {
+	r := backoffice.NewRefresher([]backoffice.GameConfig{h.cfg}, map[string]statsapi.Client{gameID: c}, h.tracker)
 	return r.Build(context.Background(), nowT)
 }
+
+// liveClient 只嵌入介面，替身「是示範資料」的標記不會傳上來：測試用它代表真的統計端點。
+type liveClient struct{ statsapi.Client }
 
 func gameOf(t *testing.T, v *backoffice.View) backoffice.GameView {
 	t.Helper()
