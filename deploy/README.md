@@ -143,7 +143,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 | 項目 | 內容 |
 |---|---|
-| 設定 | 讀和搶記憶體同名的變數：`MR_ADDR`（`0.0.0.0:8080`）、`MR_ADMIN_ADDR`（`127.0.0.1:9090`）、`MR_WEB_DIR`（`/app/<id>/web`）、`MR_SHUTDOWN_TIMEOUT_MS`（`30000`）、`MR_TRUSTED_PROXIES`（`172.30.0.2`）、`MR_JWT_SECRET`。沒有 `MR_DATABASE_URL`，也連不到資料庫 |
+| 設定 | 讀和搶記憶體同名的變數：`MR_ADDR`（`0.0.0.0:8080`）、`MR_ADMIN_ADDR`（`127.0.0.1:9090`）、`MR_WEB_DIR`（`/app/<id>/web`）、`MR_SHUTDOWN_TIMEOUT_MS`（`30000`）、`MR_TRUSTED_PROXIES`（`172.30.0.2`）、`MR_JWT_SECRET`、`MR_BUILD_VERSION`（映像的標籤，預備環境是 `sha-` 加 7 位十六進位；統計的部署版本回報它，營運後台的允許版本是同一個值，`check.sh` 擋它對不上 `Image`）。沒有 `MR_DATABASE_URL`，也連不到資料庫 |
 | 健康 | 公開埠有 `/healthz`、`/readyz`；起來後一分鐘內 `/readyz` 要回 200，否則這次部署失敗 |
 | 關機 | 收到 SIGTERM 後 `/readyz` 改回 503，30 秒內結束；45 秒還沒結束會被強制停掉 |
 | 限制 | 128 MB 記憶體、半顆 CPU；唯讀檔案系統、非 root、沒有 shell |
@@ -184,13 +184,14 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
 
 GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：伺服器是 GM 線給訪客看的唯讀示範頁（`platform/gm/cmd/server`：權限表與示範稽核紀錄，只收讀取、沒有登入與寫入路徑；和營運後台同一個形狀：讀 `MR_ADDR`、根路徑 `/readyz`、`/healthz`、補回 edge 剝掉的前綴），網址 `/gm/`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。
-營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：預備與正式環境都放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`。
+營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/backoffice/`：模式看單元的 `MR_STAGE`（`platform/backoffice/README.md`）。正式環境是 `prod`、照舊示範版（契約替身與演練 bot 的數字；ADR-0006 決策 5：平台修好前沒有到遊戲的連線）；預備環境是 `next`、跑正式模式，各款開關打開以前都顯示「尚未開放」，沒有數字。
 上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷；
 環境變數只放伺服器讀的 `MR_ADDR`、照程式實際寫的 `MR_SHUTDOWN_TIMEOUT_MS`（10 秒）與對外服務都要的 `MR_TRUSTED_PROXIES`、`GOMEMLIMIT`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
-營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷（示範版的狀態在容器的暫存資料夾，重啟就重來）；
-環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；這一版不拿秘密、不連遊戲與資料庫、不掛卷（狀態在容器的暫存資料夾，重啟就重來；接上第一款遊戲時才加憑據與營運金鑰）；
+環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
+`check.sh` 另外擋：營運後台的 `MR_STAGE` 不等於這個專案的環境（正式環境寫成 `next` 就會去連遊戲；預備環境漏寫就一直是示範）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤、其他單元帶這兩個變數；`build.sh` 不收沒有標籤的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
 這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。
@@ -225,7 +226,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 ```
 
 `templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
-`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__` 換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
+`build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__`、`__STAGE__`（這個專案的環境）、`__BUILD__`（映像的標籤）換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
 平台服務放 `services/<id>/` 自己的檔案（「平台服務」一節）。
 打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
 
