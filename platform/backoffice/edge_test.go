@@ -20,7 +20,7 @@ func edgeHandler(t *testing.T) http.Handler {
 	t.Helper()
 	h := newHarness(t, true)
 	h.fake.Add(drillRec(at(10), "d1", 50000, 48000))
-	s, err := backoffice.NewServer(edgeBase, backoffice.RateConfig{PerMinute: 600, Burst: 600}, 0, func() time.Time { return nowT })
+	s, err := backoffice.NewServer(edgeBase, backoffice.RateConfig{PerMinute: 600, Burst: 600}, nil, func() time.Time { return nowT })
 	if err != nil {
 		t.Fatal(err)
 	}

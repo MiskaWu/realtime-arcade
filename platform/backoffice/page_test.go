@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -278,7 +279,7 @@ func TestVisitorCannotTriggerQueries(t *testing.T) {
 	h.fake.Add(drillRec(at(10), "d1", 100, 90))
 	v := h.build()
 	d0, q0 := h.fake.Calls()
-	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 600, Burst: 600}, 0, func() time.Time { return nowT })
+	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 600, Burst: 600}, nil, func() time.Time { return nowT })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,9 +303,9 @@ func TestVisitorCannotTriggerQueries(t *testing.T) {
 	}
 }
 
-func newTestServer(t *testing.T, rate backoffice.RateConfig, hops int) *backoffice.Server {
+func newTestServer(t *testing.T, rate backoffice.RateConfig, trusted []netip.Addr) *backoffice.Server {
 	t.Helper()
-	s, err := backoffice.NewServer("/ops/", rate, hops, func() time.Time { return nowT })
+	s, err := backoffice.NewServer("/ops/", rate, trusted, func() time.Time { return nowT })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +314,7 @@ func newTestServer(t *testing.T, rate backoffice.RateConfig, hops int) *backoffi
 }
 
 func TestServerReadOnlyAndHeaders(t *testing.T) {
-	s := newTestServer(t, backoffice.RateConfig{PerMinute: 600, Burst: 600}, 0)
+	s := newTestServer(t, backoffice.RateConfig{PerMinute: 600, Burst: 600}, nil)
 	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		rec := httptest.NewRecorder()
 		s.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), m, "/ops/", strings.NewReader("x")))
@@ -360,7 +361,7 @@ func TestServerReadOnlyAndHeaders(t *testing.T) {
 
 // 第一次刷新之前，頁面回 503 並說明資料準備中，健康檢查仍是 200。
 func TestServerBeforeFirstRefresh(t *testing.T) {
-	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 60, Burst: 10}, 0, func() time.Time { return nowT })
+	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 60, Burst: 10}, nil, func() time.Time { return nowT })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,37 +377,105 @@ func TestServerBeforeFirstRefresh(t *testing.T) {
 	}
 }
 
-func TestServerRateLimit(t *testing.T) {
-	s := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 5}, 1)
-	get := func(xff string) int {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ops/", nil)
-		r.RemoteAddr = "10.0.0.2:5555" // 反向代理
-		r.Header.Set("X-Forwarded-For", xff)
-		rec := httptest.NewRecorder()
-		s.ServeHTTP(rec, r)
-		if rec.Code == http.StatusTooManyRequests && rec.Header().Get("Retry-After") == "" {
-			t.Error("429 應該帶 Retry-After")
+// edgeIP 是 edge-caddy 在 edge 網路上的固定位址（部署包 MR_TRUSTED_PROXIES 只寫它）。
+var edgeIP = netip.MustParseAddr("172.30.0.2")
+
+// rateGet 從 peer 連進來、帶 hdr 的標頭打一次公開頁，回狀態碼。
+func rateGet(t *testing.T, s http.Handler, target, peer string, hdr map[string][]string) int {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	r.RemoteAddr = peer
+	for k, vs := range hdr {
+		for _, v := range vs {
+			r.Header.Add(k, v)
 		}
-		return rec.Code
 	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, r)
+	if rec.Code == http.StatusTooManyRequests && rec.Header().Get("Retry-After") == "" {
+		t.Error("429 應該帶 Retry-After")
+	}
+	return rec.Code
+}
+
+// 限流按訪客分開算（資安審查 2026-12-10）：edge 後面的不同訪客各自一桶；
+// edge 覆寫的 X-Real-IP 才算數，X-Forwarded-For 一律不看。
+func TestServerRateLimitPerVisitorBehindEdge(t *testing.T) {
+	s := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 5}, []netip.Addr{edgeIP})
+	edge := "172.30.0.2:40000"
 	for i := range 5 {
-		// 最左邊的值由訪客自己填，換掉它不能繞過限流；以代理附加的最後一個值為準。
-		if c := get(fmt.Sprintf("198.51.100.%d, 203.0.113.7", i)); c != http.StatusOK {
+		// 訪客自己填的 X-Forwarded-For 每次都換，不能換到新的桶。
+		h := map[string][]string{"X-Real-IP": {"203.0.113.7"}, "X-Forwarded-For": {fmt.Sprintf("198.51.100.%d", i)}}
+		if c := rateGet(t, s, "/ops/", edge, h); c != http.StatusOK {
 			t.Fatalf("第 %d 個請求應該是 200，得到 %d", i+1, c)
 		}
 	}
-	if c := get("198.51.100.99, 203.0.113.7"); c != http.StatusTooManyRequests {
-		t.Errorf("同一個來源第 6 個請求應該是 429，得到 %d", c)
+	if c := rateGet(t, s, "/ops/", edge, map[string][]string{"X-Real-IP": {"203.0.113.7"}, "X-Forwarded-For": {"198.51.100.99"}}); c != http.StatusTooManyRequests {
+		t.Errorf("同一個訪客第 6 個請求應該是 429，得到 %d", c)
 	}
-	if c := get("203.0.113.8"); c != http.StatusOK {
-		t.Errorf("另一個來源應該不受影響，得到 %d", c)
+	if c := rateGet(t, s, "/ops/", edge, map[string][]string{"X-Real-IP": {"203.0.113.8"}}); c != http.StatusOK {
+		t.Errorf("edge 帶來的另一位訪客要有自己的桶，得到 %d", c)
 	}
-	rec := httptest.NewRecorder()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ops/healthz", nil)
-	r.Header.Set("X-Forwarded-For", "203.0.113.7")
-	s.ServeHTTP(rec, r)
-	if rec.Code != http.StatusOK {
-		t.Errorf("健康檢查不受限流，得到 %d", rec.Code)
+	// IPv4 對映的 IPv6 寫法也是 edge。
+	if c := rateGet(t, s, "/ops/", "[::ffff:172.30.0.2]:40001", map[string][]string{"X-Real-IP": {"203.0.113.9"}}); c != http.StatusOK {
+		t.Errorf("edge 以對映位址連進來時也要認得，得到 %d", c)
+	}
+	if c := rateGet(t, s, "/ops/healthz", edge, map[string][]string{"X-Real-IP": {"203.0.113.7"}}); c != http.StatusOK {
+		t.Errorf("健康檢查不受限流，得到 %d", c)
+	}
+}
+
+// 不是 edge 的連線，自報的 X-Real-IP 與 X-Forwarded-For 都不算數：偽造標頭換不了桶。
+func TestServerRateLimitIgnoresForgedHeaders(t *testing.T) {
+	s := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 5}, []netip.Addr{edgeIP})
+	for i := range 5 {
+		h := map[string][]string{"X-Real-IP": {fmt.Sprintf("198.51.100.%d", i)}, "X-Forwarded-For": {fmt.Sprintf("192.0.2.%d", i)}}
+		if c := rateGet(t, s, "/ops/", "203.0.113.50:1234", h); c != http.StatusOK {
+			t.Fatalf("第 %d 個請求應該是 200，得到 %d", i+1, c)
+		}
+	}
+	if c := rateGet(t, s, "/ops/", "203.0.113.50:1234", map[string][]string{"X-Real-IP": {"198.51.100.200"}}); c != http.StatusTooManyRequests {
+		t.Errorf("直連的來源換了自報的位址還是同一桶，第 6 個應該是 429，得到 %d", c)
+	}
+	// 沒設信任代理時，連 edge 帶來的 X-Real-IP 也不看。
+	s2 := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 1}, nil)
+	rateGet(t, s2, "/ops/", "172.30.0.2:1", map[string][]string{"X-Real-IP": {"203.0.113.1"}})
+	if c := rateGet(t, s2, "/ops/", "172.30.0.2:1", map[string][]string{"X-Real-IP": {"203.0.113.2"}}); c != http.StatusTooManyRequests {
+		t.Errorf("沒設信任代理時應該以連線位址限流，得到 %d", c)
+	}
+}
+
+// edge 沒帶、帶了兩個或帶了不是位址的 X-Real-IP：退回連線位址（寧可把 edge 後面的人算成同一個來源，也不讓人自報位址）。
+func TestServerRateLimitBadRealIPFallsBackToPeer(t *testing.T) {
+	for name, h := range map[string]map[string][]string{
+		"沒帶":   {},
+		"兩個":   {"X-Real-IP": {"203.0.113.1", "203.0.113.2"}},
+		"不是位址": {"X-Real-IP": {"edge-caddy"}},
+		"帶網段":  {"X-Real-IP": {"203.0.113.0/24"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 1}, []netip.Addr{edgeIP})
+			rateGet(t, s, "/ops/", "172.30.0.2:1", h)
+			if c := rateGet(t, s, "/ops/", "172.30.0.2:1", map[string][]string{}); c != http.StatusTooManyRequests {
+				t.Errorf("退回連線位址時應該和 edge 本身同一桶，得到 %d", c)
+			}
+		})
+	}
+}
+
+// 信任的代理只收單一的本機或私有位址：寫成名稱、網段、公網位址、帶 zone 都拒收（部署包 check.sh 同一個約定）。
+func TestParseTrustedProxies(t *testing.T) {
+	got, err := backoffice.ParseTrustedProxies(" 172.30.0.2 , ::1 ")
+	if err != nil || len(got) != 2 || got[0] != edgeIP {
+		t.Fatalf("合格的清單被拒收或解錯：%v %v", got, err)
+	}
+	if got, err := backoffice.ParseTrustedProxies(""); err != nil || len(got) != 0 {
+		t.Errorf("空字串是不在代理後面，得到 %v %v", got, err)
+	}
+	for _, bad := range []string{"edge-caddy", "172.30.0.0/24", "8.8.8.8", "fe80::1%eth0", "172.30.0.2,"} {
+		if _, err := backoffice.ParseTrustedProxies(bad); !errors.Is(err, backoffice.ErrConfig) && bad != "172.30.0.2," {
+			t.Errorf("%q 應該被拒收，得到 %v", bad, err)
+		}
 	}
 }
 
@@ -611,4 +680,19 @@ func TestLiveDataHasNoDemoLabel(t *testing.T) {
 	mustContain(t, body, "這一頁只放<strong>演練 bot</strong> 玩出來的數字", "<title>營運後台｜即時街機</title>")
 	mustNotContain(t, body, backoffice.DemoNotice, "示範資料", "契約替身", "示範：", `chip demo`, "aria-describedby")
 	mustContain(t, body, "重新整理頁面可以看到最新的")
+}
+
+// 正式版的設定檔：trusted_proxies 照同一套規則（取代原本數 X-Forwarded-For 層數的 trusted_proxy_hops）。
+func TestConfigTrustedProxies(t *testing.T) {
+	base := "listen: \":8090\"\nbase_path: /ops/\nstate_file: /var/lib/backoffice/state.json\ntrusted_proxies: [%s]\ngames: []\n"
+	c, err := backoffice.ParseConfig([]byte(sprintf(base, `"172.30.0.2"`)))
+	if err != nil || len(c.TrustedProxies) != 1 || c.TrustedProxies[0] != "172.30.0.2" {
+		t.Fatalf("合格的設定被拒收或解錯：%+v %v", c, err)
+	}
+	if _, err := backoffice.ParseConfig([]byte(sprintf(base, `"edge-caddy"`))); !errors.Is(err, backoffice.ErrConfig) {
+		t.Errorf("信任代理寫成名稱應該被拒收，得到 %v", err)
+	}
+	if _, err := backoffice.ParseConfig([]byte("listen: \":8090\"\nbase_path: /ops/\nstate_file: /x\ntrusted_proxy_hops: 1\ngames: []\n")); !errors.Is(err, backoffice.ErrConfig) {
+		t.Errorf("舊的 trusted_proxy_hops 應該被拒收（不認得的欄位），得到 %v", err)
+	}
 }

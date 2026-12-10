@@ -1,6 +1,6 @@
 // 營運後台的部署進入點（部署包編的是 platform/<id>/cmd/server）。各遊戲的統計端點接上之前，資料是示範資料
 // （platform/backoffice/demo），頁首標「示範資料」。網址前綴 /backoffice/：edge 剝掉前綴再轉進來，這裡補回去。
-// 監聽位址讀 MR_ADDR；健康檢查是根路徑的 /readyz、/healthz。
+// 監聽位址讀 MR_ADDR；健康檢查是根路徑的 /readyz、/healthz；限流按訪客分開算：只信 MR_TRUSTED_PROXIES 列的代理覆寫的 X-Real-IP。
 //
 //	MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 //	然後開 http://127.0.0.1:18090/backoffice/
@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -25,7 +26,7 @@ const base = "/backoffice/"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(logger, listenAddr(os.Getenv)); err != nil {
+	if err := run(logger, listenAddr(os.Getenv), os.Getenv); err != nil {
 		logger.ErrorContext(context.Background(), "營運後台結束", "err", err)
 		os.Exit(1) // 進入點唯一的結束碼出口
 	}
@@ -36,7 +37,21 @@ func listenAddr(getenv func(string) string) string {
 	return cmp.Or(getenv("MR_ADDR"), "127.0.0.1:8080")
 }
 
-func run(logger *slog.Logger, listen string) error {
+// trustedProxies 讀 MR_TRUSTED_PROXIES（部署單元給 edge-caddy 的固定位址）：只有從它連進來的請求才採用它覆寫的 X-Real-IP，
+// 限流才會按訪客分開算。沒設時一律用連線位址。
+func trustedProxies(getenv func(string) string) ([]netip.Addr, error) {
+	ps, err := backoffice.ParseTrustedProxies(getenv("MR_TRUSTED_PROXIES"))
+	if err != nil {
+		return nil, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
+	}
+	return ps, nil
+}
+
+func run(logger *slog.Logger, listen string, getenv func(string) string) error {
+	trusted, err := trustedProxies(getenv)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	games, clients := demo.Setup(backoffice.RealNow())
@@ -49,7 +64,7 @@ func run(logger *slog.Logger, listen string) error {
 	if err != nil {
 		return fmt.Errorf("狀態檔: %w", err)
 	}
-	srv, err := backoffice.NewServer(base, backoffice.RateConfig{PerMinute: 600, Burst: 100}, 0, backoffice.RealNow)
+	srv, err := backoffice.NewServer(base, backoffice.RateConfig{PerMinute: 600, Burst: 100}, trusted, backoffice.RealNow)
 	if err != nil {
 		return fmt.Errorf("公開頁: %w", err)
 	}

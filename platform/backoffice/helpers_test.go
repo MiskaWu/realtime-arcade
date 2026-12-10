@@ -188,7 +188,7 @@ func drillsOf(v *backoffice.View) []string {
 
 func render(t *testing.T, v *backoffice.View, target string) (int, http.Header, string) {
 	t.Helper()
-	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 600, Burst: 600}, 0, func() time.Time { return nowT })
+	s, err := backoffice.NewServer("/ops/", backoffice.RateConfig{PerMinute: 600, Burst: 600}, nil, func() time.Time { return nowT })
 	if err != nil {
 		t.Fatal(err)
 	}
