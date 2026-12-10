@@ -19,7 +19,9 @@ mkrepo() { # $1 名稱：兩款遊戲 a、b，各有一個 sim 檔與一個測�
   echo "$d"
 }
 touch_file() { printf '// change\n' >>"$1/$2"; }
-run_check() { (cd "$1" && "${2:-scripts/check-sim-tests.sh}" base); }
+# 外層的 PR_BASE 不能滲進來（有值時只看 commit）：一般情況清掉，CI 的情況用 run_ci 自己帶。
+run_check() { (cd "$1" && env -u PR_BASE "${2:-scripts/check-sim-tests.sh}" base); }
+run_ci() { (cd "$1" && env PR_BASE=base scripts/check-sim-tests.sh base); }
 
 d=$(mkrepo t1); touch_file "$d" games/a/internal/sim/x.go; touch_file "$d" games/b/internal/sim/x_test.go; commit_all "$d" "a sim, b test"
 expect_out 1 "A 改 sim、B 改測試：要失敗，並點名 a" "a：動到 sim 原始碼但沒有動到任何測試" run_check "$d"
@@ -53,6 +55,16 @@ expect 0 "sim 已 commit、測試還沒 commit：通過（全部 commit 之後�
 d=$(mkrepo t9); git -C "$d" checkout -q base && touch_file "$d" games/b/internal/sim/x.go && commit_all "$d" "base b sim" && git -C "$d" checkout -q work
 touch_file "$d" games/a/internal/sim/x_test.go; commit_all "$d" "a test"
 expect_out 0 "基準在分岔之後動了 b 的 sim：不算這個分支的" "未動到 sim 原始碼" run_check "$d"
+
+# CI（PR_BASE 有值）只看分岔點到 HEAD 的 commit：工作樹裡前面步驟留下的檔不算 PR 的變更。
+d=$(mkrepo t10); touch_file "$d" games/a/internal/sim/x.go
+expect_out 0 "CI：未 commit 的 sim 變更不算" "未動到 sim 原始碼" run_ci "$d"
+d=$(mkrepo t11); printf 'package sim\n' >"$d/games/a/internal/sim/new.go"
+expect_out 0 "CI：未追蹤的新 sim 檔不算" "未動到 sim 原始碼" run_ci "$d"
+d=$(mkrepo t12); touch_file "$d" games/a/internal/sim/x.go; commit_all "$d" "a sim"; touch_file "$d" games/a/internal/sim/x_test.go
+expect_out 1 "CI：sim 已 commit、測試只在工作樹：要失敗（PR 裡沒有測試）" "a：動到 sim 原始碼但沒有動到任何測試" run_ci "$d"
+# 不在任何 repo 裡：找不到根目錄要失敗並說明，不能留在原地往下跑（work 保證不在 repo 裡）。
+expect_out 1 "不在 repo 裡：失敗並說明找不到根目錄" "找不到 repo 的根目錄" bash -c "cd '$work' && '$here/check-sim-tests.sh' base"
 
 # sim 純度：走訪每一款，不只預設遊戲（DEFAULT_GAME = memory-rush）。
 mkpurity() { # $1 名稱：memory-rush 乾淨、zed（非預設）可放違規

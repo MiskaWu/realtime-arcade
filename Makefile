@@ -251,7 +251,7 @@ check-docs: ## 文件與程式一致：lessons 的強制手段、指標表、文
 	scripts/check-doc-tests.sh
 
 # CI 只在 PR 跑、只需要 git 的兩項（lessons L-028）：本機 verify-l0 與 verify-fast 跑同一個目標。基準由 pr-check.sh 決定：
-# CI 傳 PR_BASE=origin/<基準分支>；本機是 HEAD 與 origin/main 的分岔點，在 main 上或沒有 origin/main 時略過並印原因。
+# CI 傳 PR_BASE=origin/<基準分支>（CI=true 而沒傳就失敗）；本機是 HEAD 與 origin/main 的分岔點，在 main 上或沒有 origin/main 時略過並印原因。
 check-sim-tests: ## 憲法第 5 條：分支動到 sim 要附同一款遊戲的測試（含未 commit 的變更；基準見上方註解）
 	scripts/pr-check.sh scripts/check-sim-tests.sh
 

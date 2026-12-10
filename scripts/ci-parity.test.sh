@@ -112,6 +112,40 @@ expect_out 1 "突變：check-sim-tests 不經 pr-check.sh、直接比 origin/mai
 sed 's|run: make check-sim-tests$|run: scripts/check-sim-tests.sh "origin/$BASE_REF"|' "$root/.github/workflows/ci.yml" >"$work/m/ci-direct.yml"
 grep -q 'run: scripts/check-sim-tests.sh' "$work/m/ci-direct.yml" || { echo "失敗  突變前提：ci.yml 找不到 run: make check-sim-tests"; fail=1; }
 expect_out 1 "突變：CI 改回直接呼叫 check-sim-tests.sh 要擋下並點名" "scripts/check-sim-tests.sh" covered "$work/m/ci-direct.yml" "$root/Makefile"
+# 跑這兩個目標的 CI 步驟都要傳 PR_BASE，而且只在 pull_request 跑：漏了 PR_BASE，CI 裡的 pr-check.sh 會失敗（CI=true），
+# 這裡在靜態檢查就先擋下（#143 資安快審的建議）。
+step_of() { # $1 = ci.yml、$2 = 目標：l0-static 裡 run 是 `make <目標>` 的那一步（從 `- ` 開頭到下一步之前）
+  l0_block "$1" | awk -v t="$2" '
+    /^      - / { if (hit) { printf "%s", buf; done = 1; exit } buf = "" }
+    { buf = buf $0 "\n" }
+    $0 ~ ("run: make " t "$") { hit = 1 }
+    END { if (hit && !done) printf "%s", buf }'
+}
+pr_base_passed() { # $1 = ci.yml
+  local t s
+  for t in $pr_targets; do
+    s=$(step_of "$1" "$t")
+    [[ -n $s ]] || { echo "ci.yml 的 l0-static 找不到 run: make $t 的步驟"; return 1; }
+    grep -qF 'PR_BASE: origin/${{ github.base_ref }}' <<<"$s" || { echo "ci.yml 跑 $t 的步驟沒有傳 PR_BASE: origin/\${{ github.base_ref }}"; return 1; }
+    grep -qF "github.event_name == 'pull_request'" <<<"$s" || { echo "ci.yml 跑 $t 的步驟不是只在 pull_request 跑"; return 1; }
+  done
+}
+expect 0 "現況：跑兩個目標的 CI 步驟都傳 PR_BASE、只在 pull_request 跑" pr_base_passed "$root/.github/workflows/ci.yml"
+drop_pr_base() { # $1 = 目標：拿掉緊接在 `run: make <目標>` 前面的那一行 PR_BASE
+  awk -v t="$1" '
+    held != "" { if ($0 ~ ("run: make " t "$")) { held = ""; print; next } print held; held = "" }
+    /^ *PR_BASE: / { held = $0; next }
+    { print }
+    END { if (held != "") print held }' "$root/.github/workflows/ci.yml"
+}
+for t in $pr_targets; do
+  drop_pr_base "$t" >"$work/m/ci-nobase-$t.yml"
+  cmp -s "$root/.github/workflows/ci.yml" "$work/m/ci-nobase-$t.yml" && { echo "失敗  突變前提：ci.yml 找不到 $t 那一步的 PR_BASE"; fail=1; }
+  expect_out 1 "突變：拿掉 $t 那一步的 PR_BASE 要擋下並點名" "跑 $t 的步驟沒有傳 PR_BASE" pr_base_passed "$work/m/ci-nobase-$t.yml"
+done
+awk '/- name: 憲法第 11、15 條/ { on = 1 } on && /if:/ { sub(/ && github.event_name == .pull_request./, ""); on = 0 } { print }' "$root/.github/workflows/ci.yml" >"$work/m/ci-always.yml"
+cmp -s "$root/.github/workflows/ci.yml" "$work/m/ci-always.yml" && { echo "失敗  突變前提：提交訊息那一步的 if 沒有改到"; fail=1; }
+expect_out 1 "突變：提交訊息那一步不限 pull_request 要擋下" "跑 check-commit-msgs 的步驟不是只在 pull_request 跑" pr_base_passed "$work/m/ci-always.yml"
 
 # 突變：同一行 make 的第二個以後的目標也要檢查（拿掉 vuln）。
 sed '/^verify-l0:/ s/ vuln / /' "$root/Makefile" >"$work/m/Makefile.novuln"
