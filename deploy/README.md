@@ -182,7 +182,7 @@ GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像
 
 - 正式環境：`envs` 只有 `next`，所以正式環境的部署包不收 GM；`build.sh` 擋，`check.sh` 也擋。
 - `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只放行明列的 `MR_GM_ENV`，只寫在 GM 自己的單元、值照專案填 `staging`／`prod`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
-  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Requires=`、`After=`、環境變數的值不帶網址、進入點是 `/app/<服務>/server`；
+  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Secret=`、`Volume=`、`Exec=`、`Requires=`、`After=`、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
   `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
   對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（範本只用逐網路的別名）。
 - `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`game/`、`services/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照上一段綁），終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。

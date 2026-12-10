@@ -26,10 +26,10 @@
 #     NetworkName=、VolumeName= 等於檔名。鍵名前後的空白照 systemd 去掉再比對；不用行尾反斜線接續、不用 CRLF
 #   - 範圍：這支檢查防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台（#114 P-26）
 #   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙；服務清單照 deploy/services.json）：任何單元都不拿平台服務的權杖
-#     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（只放行 plat_env 明列的，
+#     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（只放行 plat_env_stage 明列的，
 #     只寫在那個服務自己的單元、值照專案的環境），也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
-#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Requires=、After=、
-#     Environment 的值不含 ://、Entrypoint 是 /app/<服務>/server
+#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
+#     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -405,12 +405,13 @@ done
 
 # 平台服務（D-2026-12-10-B-01 丙：平台服務不呼叫遊戲）。服務清單照 deploy/services.json，規則照下面兩張表：
 #   - 任何單元：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數；
-#     只有 plat_env 明列的變數能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
-#   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 的值不含 ://；
-#     Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這兩張表，PR 說明為什麼安全
-declare -A plat_env=([gm]=MR_GM_ENV)
+#     只有 plat_env_stage 明列的那一個能寫，而且只寫在那個服務自己的單元，值照專案的環境（plat_stage）
+#   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；Environment 只收 plat_env 列的鍵、
+#     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
+declare -A plat_env=([gm]="MR_ADDR MR_ADMIN_ADDR MR_WEB_DIR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_GM_ENV")
+declare -A plat_env_stage=([gm]=MR_GM_ENV)
 declare -A plat_stage=([next]=staging [prod]=prod)
-plat_unit_none="Container:Secret Container:Volume Unit:Requires Unit:After"
+plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
   pids=''
@@ -435,11 +436,11 @@ for pc in $pids; do
     done < <(vals "$f" Container Secret)
     while IFS='=' read -r k v; do
       [[ "${k^^}" =~ ^MR_${pcu}_ ]] || continue
-      if [[ "$n" == "$own" && " ${plat_env[$pc]-} " == *" $k "* ]]; then
+      if [[ "$n" == "$own" && "$k" == "${plat_env_stage[$pc]-}" ]]; then
         [[ -n "$stage" && "$v" == "$stage" ]] ||
           err "$n" "$k=$v：要照專案的環境填（$project 是 ${env_now:-不認得的環境}，範本填 ${stage:-（沒有）}）"
       else
-        err "$n" "$k=$v：不給平台服務 $pc 的變數（範本只有 ${plat_env[$pc]:-（沒有）}，只寫在 $own）"
+        err "$n" "$k=$v：不給平台服務 $pc 的變數（範本只有 ${plat_env_stage[$pc]:-（沒有）}，只寫在 $own）"
       fi
     done < <(vals "$f" Container Environment)
   done
@@ -455,8 +456,12 @@ for pc in $pids; do
     [[ -z "$(vals "$f" "${sk%%:*}" "${sk#*:}")" ]] || err "$own" "平台服務的單元不收 ${sk#*:}=（範本沒有）"
   done
   while IFS='=' read -r k v; do
+    [[ " ${plat_env[$pc]-} " == *" $k "* ]] || err "$own" "Environment=$k=$v：平台服務的單元只收範本的環境變數（${plat_env[$pc]:-沒有}）"
     [[ "$v" != *://* ]] || err "$own" "Environment=$k=$v：平台服務的單元不帶網址（範本沒有）"
   done < <(vals "$f" Container Environment)
+  img=$(vals "$f" Container Image | tail -n 1) ref=''
+  [[ -f "$dir/quadlet/$FIRST_UNIT" ]] && ref=$(vals "$dir/quadlet/$FIRST_UNIT" Container Image | tail -n 1)
+  [[ -n "$ref" && "$img" == "$ref" ]] || err "$own" "Image=$img：平台服務的單元用專案的映像（和 $FIRST_UNIT 的 Image 一樣，範本就是這樣）"
   ep=$(vals "$f" Container Entrypoint | tail -n 1)
   [[ "$ep" == "/app/$pc/server" ]] || err "$own" "Entrypoint=$ep：平台服務的單元要是 /app/$pc/server（範本就是這樣）"
 done
