@@ -32,6 +32,8 @@ type verdict struct {
 	event   Event
 	effect  string
 	expires time.Time // 提出申請時：申請的有效期限
+	game    GameID    // 意圖（OutcomeApplying）要記帳的那一款：服務照它向分位子的帳本取標記
+	pin     string    // 意圖的位子標記，寫意圖之前由服務填（Service.Do）
 	err     error
 }
 
@@ -77,7 +79,7 @@ func (c Adjust) run(ctx context.Context, x *execution) verdict {
 	if abs(c.Amount) > x.policy.AdjustThreshold-used {
 		return verdict{outcome: OutcomePending, request: RequestID(c.ID), event: EventCreated, expires: x.now.Add(x.policy.RequestTTL)}
 	}
-	return verdict{outcome: OutcomeApplying, effect: effectKey(string(c.ID))}
+	return verdict{outcome: OutcomeApplying, effect: effectKey(string(c.ID)), game: c.Game}
 }
 
 // Approve 核准一筆別人提出的申請，並立刻套用。先寫核准的意圖（申請變成套用中），再照意圖套用。
@@ -109,7 +111,7 @@ func (c Approve) run(ctx context.Context, x *execution) verdict {
 	if _, ok := x.ledgers[req.Input.Game]; !ok {
 		return withRequest(refused(ErrGameUnavailable), req.ID, "")
 	}
-	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(string(req.ID))}
+	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(string(req.ID)), game: req.Input.Game}
 }
 
 // Reject 駁回一筆申請；備註必填。和核准一樣，提出的人不能決定自己的申請（decidable）。
@@ -144,7 +146,7 @@ var appliedEvents = map[Outcome]Event{OutcomeDone: EventApproved, OutcomeRefused
 // appliers 是「核准之後怎麼套用」的註冊表：提出申請的動作 → 照核准的意圖套用的方法。
 var appliers = map[Action]func(ctx context.Context, x *execution, r Request, intent Record) verdict{
 	ActionAdjust: func(ctx context.Context, x *execution, r Request, intent Record) verdict {
-		return x.post(ctx, intent.EffectKey, r.Input, intent.At)
+		return x.post(ctx, intent.EffectKey, r.Input, intent.At, intent.Pin)
 	},
 }
 
@@ -152,7 +154,7 @@ var appliers = map[Action]func(ctx context.Context, x *execution, r Request, int
 // 只讀意圖與不會變的紀錄（提出申請時的內容），不看現在的權限、額度與申請狀態（寫入開關由 finish 先擋）。
 var effects = map[Action]func(ctx context.Context, x *execution, intent Record) verdict{
 	ActionAdjust: func(ctx context.Context, x *execution, intent Record) verdict {
-		return x.post(ctx, intent.EffectKey, intent.Input, intent.At)
+		return x.post(ctx, intent.EffectKey, intent.Input, intent.At, intent.Pin)
 	},
 	ActionApprove: func(ctx context.Context, x *execution, intent Record) verdict {
 		all, _, err := x.requests(ctx)

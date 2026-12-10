@@ -1,0 +1,131 @@
+{
+  "about": "遊戲 GM 監聽（ADR-0006，svclink 的控制範圍，只收 gm.<專案>.internal）上兩個端點的請求與回應樣例。放在平台這側：遊戲可以依賴平台、平台不得依賴遊戲。遊戲的端點測試照順序把每一筆送進真的處理程式、比對狀態碼與本文；GM 的轉接器（platform/gm/gamelink）測試用同一份當假遊戲。改格式時兩邊的測試都會紅。案例有先後關係，共用同一本帳與同一段上限時間：setup.players 是開始時已有的玩家與餘額，GM 鍵最多記 setup.max_adjust_keys 個。key 是寫入請求的 Idempotency-Key 標頭（交易鍵去掉 gm/ 的指令或申請編號），不在本文裡；svclink 另外要求的預期位子與開機編號標頭不在樣例裡（由 svclink 在處理程式之前檢查）。規則：本文只收 player、amount、note 三個欄位（多的、少的、型別不對都是 invalid），amount 是不為 0 的整數，note 去掉空白後不能是空的、不超過 500 位元組；invalid 不留紀錄，同一個鍵之後照常可用。applied、insufficient、limit、no_account、cap 是這個鍵的確定結果：同一個鍵、同樣內容重送回同一個結果（applied 帶當時的餘額），內容不同回 key_conflict；之後餘額夠了、上限的時間過了也不會晚一步生效。判斷順序：invalid、同鍵重送或衝突、no_account、cap（單筆的絕對值超過 setup.caps.per_adjust，或這一段時間內 applied 的絕對值合計加上這一筆超過 setup.caps.per_window；上限每個位子、每個行程各算一份，ADR-0006 決策 6）、insufficient、limit（餘額超過 10^12）。unavailable 是結果不明（例如鍵記滿了），GM 之後用同一個鍵重送。查餘額沒見過的玩家回 0。",
+  "setup": {
+    "players": [
+      {"id": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "balance": 10000},
+      {"id": "a0d4b7c2-5e19-4f3a-8c6d-7b2e1f9a0c35", "balance": 10000},
+      {"id": "e2b9c4d1-6f3a-4b8e-9c7d-0a5f1e2d3c46", "balance": 999999999000}
+    ],
+    "caps": {"per_adjust": 50000, "per_window": 60000},
+    "max_adjust_keys": 9
+  },
+  "cases": [
+    {
+      "name": "補發",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1001",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 2500, "note": "客服補償：斷線那局"},
+      "status": 200, "response": {"result": "applied", "balance": 12500}
+    },
+    {
+      "name": "同內容重送：回同一個結果，不再生效",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1001",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 2500, "note": "客服補償：斷線那局"},
+      "status": 200, "response": {"result": "applied", "balance": 12500}
+    },
+    {
+      "name": "同鍵不同內容",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1001",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 3000, "note": "客服補償：斷線那局"},
+      "status": 409, "response": {"result": "key_conflict"}
+    },
+    {
+      "name": "扣回超過錢包",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1002",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": -20000, "note": "誤發收回"},
+      "status": 409, "response": {"result": "insufficient"}
+    },
+    {
+      "name": "單筆超過遊戲的上限",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1003",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 50001, "note": "超過單筆上限"},
+      "status": 409, "response": {"result": "cap"}
+    },
+    {
+      "name": "超過上限是確定結果：同內容重送回同一個",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1003",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 50001, "note": "超過單筆上限"},
+      "status": 409, "response": {"result": "cap"}
+    },
+    {
+      "name": "大額補發（單筆與時段合計都還在上限內）",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1004",
+      "body": {"player": "a0d4b7c2-5e19-4f3a-8c6d-7b2e1f9a0c35", "amount": 40000, "note": "活動獎勵"},
+      "status": 200, "response": {"result": "applied", "balance": 50000}
+    },
+    {
+      "name": "這段時間的合計超過上限（2500＋40000＋30000）",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1005",
+      "body": {"player": "a0d4b7c2-5e19-4f3a-8c6d-7b2e1f9a0c35", "amount": 30000, "note": "活動獎勵"},
+      "status": 409, "response": {"result": "cap"}
+    },
+    {
+      "name": "補發後超過帳本上限（10^12）",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1006",
+      "body": {"player": "e2b9c4d1-6f3a-4b8e-9c7d-0a5f1e2d3c46", "amount": 5000, "note": "測試帳本上限"},
+      "status": 409, "response": {"result": "limit"}
+    },
+    {
+      "name": "沒有這位玩家",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1007",
+      "body": {"player": "5c7a9e1b-3d2f-4a6b-8e0c-1f4d7a2b9c68", "amount": 100, "note": "沒來過的玩家"},
+      "status": 409, "response": {"result": "no_account"}
+    },
+    {
+      "name": "金額 0：內容不合規定，不留紀錄",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1008",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 0, "note": "金額 0"},
+      "status": 400, "response": {"result": "invalid"}
+    },
+    {
+      "name": "金額不是整數",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1008",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 2.5, "note": "小數"},
+      "status": 400, "response": {"result": "invalid"}
+    },
+    {
+      "name": "多了不認得的欄位",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1008",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 1, "note": "多的欄位", "key": "g-1008"},
+      "status": 400, "response": {"result": "invalid"}
+    },
+    {
+      "name": "沒寫原因",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1008",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": 1, "note": "  "},
+      "status": 400, "response": {"result": "invalid"}
+    },
+    {
+      "name": "扣回（先前不合規定的鍵沒有留紀錄，同一個鍵照常生效）",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1008",
+      "body": {"player": "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "amount": -500, "note": "誤發收回"},
+      "status": 200, "response": {"result": "applied", "balance": 12000}
+    },
+    {
+      "name": "查餘額",
+      "method": "GET", "path": "/gm/v1/balance?player=3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71",
+      "status": 200, "response": {"balance": 12000}
+    },
+    {
+      "name": "查沒見過的玩家：0",
+      "method": "GET", "path": "/gm/v1/balance?player=5c7a9e1b-3d2f-4a6b-8e0c-1f4d7a2b9c68",
+      "status": 200, "response": {"balance": 0}
+    },
+    {
+      "name": "查餘額沒給玩家",
+      "method": "GET", "path": "/gm/v1/balance",
+      "status": 400, "response": {"result": "invalid"}
+    },
+    {
+      "name": "記滿最後一格",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1009",
+      "body": {"player": "a0d4b7c2-5e19-4f3a-8c6d-7b2e1f9a0c35", "amount": 100, "note": "活動獎勵"},
+      "status": 200, "response": {"result": "applied", "balance": 50100}
+    },
+    {
+      "name": "GM 鍵記滿了：結果不明，之後用同一個鍵重送",
+      "method": "POST", "path": "/gm/v1/adjust", "key": "g-1010",
+      "body": {"player": "a0d4b7c2-5e19-4f3a-8c6d-7b2e1f9a0c35", "amount": 100, "note": "活動獎勵"},
+      "status": 503, "response": {"result": "unavailable"}
+    }
+  ]
+}

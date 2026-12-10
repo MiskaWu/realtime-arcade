@@ -27,6 +27,38 @@ var (
 	ErrLedgerLimit        = errors.New("帳本：超過帳本上限")
 )
 
+// 遊戲自己的帳本（經 svclink 呼叫，ADR-0006）才有的錯誤。ErrLedgerNoAccount 與 ErrLedgerCap 和上面兩個一樣是這個交易鍵的確定結果；
+// ErrLedgerTargetChanged 不是：遊戲在套用之前就拒絕了這次，但第一次送出時有沒有套用仍然不知道（ADR-0005 決策 3）。
+var (
+	ErrLedgerNoAccount     = errors.New("帳本：遊戲沒有這位玩家")
+	ErrLedgerCap           = errors.New("帳本：超過遊戲自己的調整上限") // ADR-0006 決策 6：單筆或一段時間內的總額
+	ErrLedgerTargetChanged = errors.New("帳本：遊戲換了位子或重開過")
+)
+
+// Pinner 是分位子的帳本（遊戲有兩個位子、各一本記憶體帳本，ADR-0006 決策 7）另外要實作的方法。
+// 服務寫意圖之前呼叫 Pin 取得「這次寫哪個位子」的標記，和意圖一起寫進稽核紀錄；之後記帳（含延後重送）都把同一個標記放在 Tx.Pin，
+// 帳本只寫到那個位子，對不上回 ErrLedgerTargetChanged，不改送別的位子。標記是轉接器自己的編碼，服務只負責留著、原樣帶回去。
+// 不分位子的帳本（記憶體替身、單一資料庫）不實作它，標記是空的。
+type Pinner interface {
+	// Pin 回現在要寫的位子標記（1 到 MaxPinBytes 個可見 ASCII 字元）。連不上遊戲時回錯誤，服務不寫任何紀錄。
+	Pin(ctx context.Context) (string, error)
+}
+
+// MaxPinBytes 是位子標記的長度上限。
+const MaxPinBytes = 256
+
+func validPin(s string) bool {
+	if s == "" || len(s) > MaxPinBytes {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < 0x21 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
 // Account 是帳本裡的帳戶。以 sys/ 開頭的是系統帳戶，餘額可以為負；其他帳戶（玩家錢包）不得為負。
 type Account string
 
@@ -56,6 +88,16 @@ func PlayerAccount(p PlayerID) (Account, error) {
 	return a, nil
 }
 
+// Player 讀回玩家錢包帳戶的玩家；不是 PlayerAccount 建得出來的帳戶（系統帳戶、格式不對）回 false。
+// 遊戲帳本的轉接器用它把分錄換回遊戲認得的玩家識別碼。
+func (a Account) Player() (PlayerID, bool) {
+	p, ok := strings.CutPrefix(string(a), playerPrefix)
+	if !ok || !ValidID(p) {
+		return "", false
+	}
+	return PlayerID(p), true
+}
+
 // Entry 是一筆分錄：正數入帳、負數出帳。
 type Entry struct {
 	Account Account
@@ -68,6 +110,7 @@ type Tx struct {
 	Entries []Entry
 	Note    string // GM 寫的是調整的原因
 	At      time.Time
+	Pin     string // 分位子的帳本（Pinner）：意圖裡的位子標記，只寫到那個位子；其他帳本是空的。不算內容
 }
 
 // Ledger 是一款遊戲的帳本。GM 依 Policy.Games 每款遊戲接一本（Deps.Ledgers）。

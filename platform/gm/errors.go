@@ -22,7 +22,16 @@ var (
 	ErrExpired         = errors.New("這筆申請已經過了有效期限")
 	ErrBalanceLimit    = errors.New("調整之後的餘額會超過帳本的上限")
 	ErrGameUnavailable = errors.New("這款遊戲已經不在設定裡")
+	ErrNoPlayer        = errors.New("這款遊戲沒有這位玩家")
+	ErrGameCap         = errors.New("超過遊戲自己的調整上限") // ADR-0006 決策 6：遊戲不信 GM 已經檢查過，自己再擋一道
 )
+
+// ErrGameUnreachable 是連不上遊戲：寫意圖之前取不到位子標記（Pinner）。沒有寫稽核紀錄、指令編號沒用掉，稍後用同一個編號再送。
+var ErrGameUnreachable = errors.New("連不上遊戲，這次沒有寫任何紀錄")
+
+// ErrTargetChanged 是意圖留著、結果不明，交給人：遊戲換了位子或重開過，在套用之前拒絕了這次，但第一次送出時有沒有套用仍然不知道
+// （ADR-0005 決策 3）。不寫結果、不改送別的位子；同一個編號重送回同一個錯，直到有人查過遊戲那邊的帳。
+var ErrTargetChanged = errors.New("遊戲換了位子或重開過，這筆調整有沒有生效要人查")
 
 // 儲存端的錯。
 var (
@@ -47,6 +56,8 @@ var codes = [...]struct {
 	{"expired", ErrExpired},
 	{"balance_limit", ErrBalanceLimit},
 	{"game_unavailable", ErrGameUnavailable},
+	{"no_player", ErrNoPlayer},
+	{"game_cap", ErrGameCap},
 }
 
 // codeOf 是錯誤的代碼；不在對照表上的錯誤沒有代碼。
