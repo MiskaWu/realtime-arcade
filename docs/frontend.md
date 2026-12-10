@@ -146,4 +146,4 @@ WebSocket bytes → net.decode → DomainEvent[] → state.apply(tick, events) �
 | 端到端（四瀏覽器同房、去同步 = 0、驗牌通過） | Playwright | L4 |
 | 效能（FPS、長任務、記憶體） | Playwright + CDP `Performance.getMetrics` | L5 |
 
-`view/` 不寫單元測試；以 L4 截圖比對（`?gallery=1` 的素材畫面，容許差 1%）、`view/feel.ts` 的時間曲線單元測試與 FPS 指標把關。
+`view/` 只有純函式寫單元測試：`feel.ts` 的時間曲線、`frames.ts` 的圖集格子名稱、`keepout.ts` 的讓位；其餘 `scene.ts` 接 PixiJS 的接線不寫，以 L4 截圖比對（`?gallery=1` 的素材畫面，容許差 1%）與 FPS 指標把關。

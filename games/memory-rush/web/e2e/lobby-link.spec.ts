@@ -34,6 +34,31 @@ const RESULT_KNOWN: readonly IgnoreRule[] = [
   },
 ];
 
+/**
+ * LL1：膠囊從安全區內緣起算，左 ≤ 16 px、上 ≤ 12 px，也不跑進安全區外（沒有安全區的裝置，內緣就是畫面邊緣）。
+ * 安全區在頁面裡讀 env(safe-area-inset-*)；回傳讀到的內縮，讓模擬安全區的測試確認模擬有生效。
+ */
+async function linkInCorner(page: Page, label: string): Promise<{ left: number; top: number }> {
+  const m = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;visibility:hidden;padding-left:env(safe-area-inset-left,0px);padding-top:env(safe-area-inset-top,0px)';
+    document.body.append(probe);
+    const cs = getComputedStyle(probe);
+    const inset = { left: parseFloat(cs.paddingLeft), top: parseFloat(cs.paddingTop) };
+    probe.remove();
+    const r = document.querySelector('[data-testid="lobby-link"]')?.getBoundingClientRect();
+    return { inset, x: r?.x ?? Number.POSITIVE_INFINITY, y: r?.y ?? Number.POSITIVE_INFINITY };
+  });
+  const dx = m.x - m.inset.left;
+  const dy = m.y - m.inset.top;
+  expect(dx, `${label}：膠囊離安全區左緣`).toBeGreaterThanOrEqual(0);
+  expect(dx, `${label}：膠囊離安全區左緣`).toBeLessThanOrEqual(16);
+  expect(dy, `${label}：膠囊離安全區上緣`).toBeGreaterThanOrEqual(0);
+  expect(dy, `${label}：膠囊離安全區上緣`).toBeLessThanOrEqual(12);
+  return m.inset;
+}
+
 /** 畫布裡的名牌（uicheck 看不到畫布內容）和膠囊不交疊。 */
 async function platesClearOfLink(page: Page, label: string): Promise<void> {
   const link = await page.getByTestId('lobby-link').boundingBox();
@@ -61,11 +86,29 @@ test('配對前：左上角的膠囊連到大廳，44×44 以上，按下直接�
   const box = await link.boundingBox();
   expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
   expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-  expect(box?.x ?? Infinity).toBeLessThanOrEqual(16);
-  expect(box?.y ?? Infinity).toBeLessThanOrEqual(12);
+  await linkInCorner(page, '配對前');
   await link.click();
   await expect(page.getByTestId('dialog')).toBeHidden();
   await expect(page).toHaveURL(/\/#memory-rush$/);
+});
+
+test('有安全區：膠囊從安全區內緣起算仍在左上角', async ({ browser }) => {
+  // 橫拿的瀏海手機：瀏海那側內縮 44、上方 20。Chromium 才有這個模擬（CDP），沒有安全區的情況由其他測試量
+  const v = views[0];
+  if (v === undefined) throw new Error('沒有尺寸');
+  const ctx = await browser.newContext(viewportOptions(v));
+  try {
+    const page = await ctx.newPage();
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { left: 44, top: 20, right: 44, bottom: 21 },
+    });
+    await openGame(page);
+    const inset = await linkInCorner(page, `安全區@${v.name}`);
+    expect(inset, '模擬的安全區有生效').toEqual({ left: 44, top: 20 });
+  } finally {
+    await ctx.close();
+  }
 });
 
 test('四種尺寸：配對前、對局中、結算都不重疊；對局中先確認，結算直接走', async ({
@@ -84,6 +127,7 @@ test('四種尺寸：配對前、對局中、結算都不重疊；對局中先�
       const box = await p.getByTestId('lobby-link').boundingBox();
       expect(box?.width ?? 0, `${name(i)}：膠囊寬`).toBeGreaterThanOrEqual(44);
       expect(box?.height ?? 0, `${name(i)}：膠囊高`).toBeGreaterThanOrEqual(44);
+      await linkInCorner(p, `lobby@${name(i)}`);
     }
 
     await joinTogether(pages, LONG_NAMES);
@@ -91,6 +135,7 @@ test('四種尺寸：配對前、對局中、結算都不重疊；對局中先�
     for (const [i, p] of pages.entries()) {
       await layoutClean(p, testInfo, `playing@${name(i)}`);
       await platesClearOfLink(p, `playing@${name(i)}`);
+      await linkInCorner(p, `playing@${name(i)}`);
     }
 
     // 對局中：先問一次；「留在這局」、Esc、點背景都留下，「回大廳」才走
@@ -127,6 +172,27 @@ test('四種尺寸：配對前、對局中、結算都不重疊；對局中先�
       '框開著時沒有再開火',
     );
     expect(seqOpen, '按住期間有開火').toBeGreaterThanOrEqual(2);
+    // 開框時的放開只管「已經按著的」；框開著時重新按下，要靠遊戲自己的輸入判斷擋（看暫停原因）。
+    // 平常焦點一直在框裡（點框裡的內文，焦點落在框本身），按鍵被框攔下、到不了遊戲，這是第一層；
+    // 這裡讓焦點離開框，按鍵才會送到遊戲的按鍵處理，咬住第二層
+    await p.evaluate(() => {
+      const a = document.activeElement;
+      if (a instanceof HTMLElement) a.blur();
+    });
+    expect(await p.evaluate(() => document.activeElement === document.body), '焦點離開對話框').toBe(
+      true,
+    );
+    await p.keyboard.up(' ');
+    await p.keyboard.down(' ');
+    const seqAgain = await quietFor(
+      p,
+      () => window.__MR_TEST__?.triggerIdle() === true,
+      lastSeq,
+      1200,
+      '框開著時再按空白鍵也沒有開火',
+    );
+    expect(seqAgain, '框開著時再按空白鍵也沒有開火').toBe(seqOpen);
+    // 焦點在頁面上時，Esc 一樣關得掉框
     await p.keyboard.press('Escape');
     await p.keyboard.up(' ');
     await expect(dialog).toBeHidden();
@@ -184,6 +250,10 @@ test('四種尺寸：配對前、對局中、結算都不重疊；對局中先�
     await expect(r.getByTestId('dialog')).toBeHidden();
     for (const [i, q] of pages.entries()) {
       await layoutClean(q, testInfo, `result@${name(i)}`, RESULT_KNOWN);
+    }
+    // 第 1 頁剛才按「回大廳」走了，量留下來看結算的三頁
+    for (const [i, q] of pages.entries()) {
+      if (i > 0) await linkInCorner(q, `result@${name(i)}`);
     }
     const q = pages[1];
     if (q === undefined) throw new Error('沒有頁面');
