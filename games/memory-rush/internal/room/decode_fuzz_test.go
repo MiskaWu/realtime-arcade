@@ -7,9 +7,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 用戶端送來的任意位元組：解碼與轉成模擬輸入都不會 panic；開火的欄位原樣進模擬（不截斷，驗證只在 sim）；
@@ -42,7 +42,7 @@ func FuzzDecodeClientMessage(f *testing.F) {
 		if in.Seat != 0 || in.Angle != fire.GetAngle() || in.Bet != fire.GetBet() || in.ClientSeq != fire.GetClientSeq() {
 			t.Fatalf("轉換改了數值：%+v ← %v", in, fire)
 		}
-		s := sim.New(prf.Seed{9}, [rules.Seats]bool{})
+		s := sim.New(fairness.Seed{9}, [rules.Seats]bool{})
 		if _, err := s.Begin(); err != nil {
 			t.Fatal(err)
 		}

@@ -18,9 +18,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // splitmix 是產生測試輸入用的小亂數（全專案禁止 math/rand）。
@@ -34,10 +34,10 @@ func (r *splitmix) next() uint64 {
 	return z ^ (z >> 31)
 }
 
-func (r *splitmix) n(k uint64) uint64 { return prf.Uniform(r.next(), k) }
+func (r *splitmix) n(k uint64) uint64 { return fairness.Uniform(r.next(), k) }
 
-func seedFor(i uint64) prf.Seed {
-	var s prf.Seed
+func seedFor(i uint64) fairness.Seed {
+	var s fairness.Seed
 	r := splitmix(i * 0x9e37)
 	for j := range 4 {
 		binary.LittleEndian.PutUint64(s[j*8:], r.next())
@@ -154,12 +154,12 @@ func prfVectors() []prfVector {
 		if i < 6 {
 			counter = uint64(i)
 		}
-		u := prf.PRF(&seed, stream, counter)
+		u := fairness.PRF(&seed, stream, counter)
 		n := ns[i%len(ns)]
 		out = append(out, prfVector{
 			Seed: hex.EncodeToString(seed[:]), Stream: stream,
 			Counter: strconv.FormatUint(counter, 10), Out: strconv.FormatUint(u, 10),
-			N: strconv.FormatUint(n, 10), Uniform: strconv.FormatUint(prf.Uniform(u, n), 10), PPM: prf.PPM(u),
+			N: strconv.FormatUint(n, 10), Uniform: strconv.FormatUint(fairness.Uniform(u, n), 10), PPM: fairness.PPM(u),
 		})
 	}
 	return out
@@ -208,7 +208,7 @@ func marketVectors() []marketVector {
 	for i := range uint64(4) {
 		seed := seedFor(100 + i)
 		c := market.Build(&seed)
-		commit := prf.Commit(&seed)
+		commit := fairness.Commit(&seed)
 		mv := marketVector{Seed: hex.EncodeToString(seed[:]), Commit: hex.EncodeToString(commit[:])}
 		for _, e := range c.Events {
 			mv.Events = append(mv.Events, struct {
@@ -248,12 +248,12 @@ func marketVectors() []marketVector {
 	return out
 }
 
-func killByPRF(seed *prf.Seed, id uint32, k rules.Kind) bool {
-	return prf.PPM(prf.PRF(seed, rules.StreamRoll, uint64(id))) < rules.Kinds[k].KillPPM
+func killByPRF(seed *fairness.Seed, id uint32, k rules.Kind) bool {
+	return fairness.PPM(fairness.PRF(seed, rules.StreamRoll, uint64(id))) < rules.Kinds[k].KillPPM
 }
 
-func fakeByPRF(seed *prf.Seed, id uint32) bool {
-	return prf.PPM(prf.PRF(seed, rules.StreamFake, uint64(id))) < rules.RefurbFakePPM
+func fakeByPRF(seed *fairness.Seed, id uint32) bool {
+	return fairness.PPM(fairness.PRF(seed, rules.StreamFake, uint64(id))) < rules.RefurbFakePPM
 }
 
 func snapshot(s *sim.State) hashVector {

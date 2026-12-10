@@ -7,8 +7,8 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // Target 是場上目標物；位置由 (PathID, SpawnTick, tick) 決定，不存。
@@ -94,7 +94,7 @@ type Event struct {
 
 // State 是一局的完整模擬狀態。除了種子與預先算好的行情，全部欄位都是公開狀態（netcode §7）。
 type State struct {
-	seed   prf.Seed
+	seed   fairness.Seed
 	market *market.Curve
 
 	Tick    uint32
@@ -122,7 +122,7 @@ const (
 )
 
 // New 建立一局，處於 WAITING、tick 0。
-func New(seed prf.Seed, isBot [rules.Seats]bool) *State {
+func New(seed fairness.Seed, isBot [rules.Seats]bool) *State {
 	s := &State{
 		seed:         seed,
 		market:       market.Build(&seed),
@@ -144,7 +144,7 @@ func New(seed prf.Seed, isBot [rules.Seats]bool) *State {
 }
 
 // Seed 回傳種子（只給 room 在局終公開、給重播使用）。
-func (s *State) Seed() prf.Seed { return s.seed }
+func (s *State) Seed() fairness.Seed { return s.seed }
 
 // MarketEvents 回傳本局行情事件（局終驗牌、測試用）。
 func (s *State) MarketEvents() []market.Event { return s.market.Events }

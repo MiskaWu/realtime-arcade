@@ -29,9 +29,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
@@ -117,7 +117,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	a.match = match.New(match.Config{
 		Wait: cfg.MatchWait, HelloWait: cfg.HelloWait, MaxRooms: cfg.MaxRooms, Clock: clk, Rooms: a.Hub,
 		Persister: persister{w: a.writer, logger: logger}, RoomMetrics: roomMetrics, Logger: logger, ServerBuild: build,
-		NewID: ids.UUID, NewSeed: func() prf.Seed { return ids.Seed32() }, NewBotSeed: ids.Uint64,
+		NewID: ids.UUID, NewSeed: func() fairness.Seed { return ids.Seed32() }, NewBotSeed: ids.Uint64,
 	}, a.Registry)
 	var hash api.HashLookup
 	if cfg.TestMode {
