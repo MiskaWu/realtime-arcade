@@ -45,8 +45,8 @@ func (Mechanic) Compile(t *sim.Title, p mech.Params) (mech.Compiled, error) {
 	if ps.MinCount < 2 || ps.MinCount > t.Reels {
 		return nil, fmt.Errorf("%w: min_count = %d，要在 2 到 %d", ErrParams, ps.MinCount, t.Reels)
 	}
-	if ps.Units < 1 {
-		return nil, fmt.Errorf("%w: units = %d，要是正整數", ErrParams, ps.Units)
+	if ps.Units < 1 || ps.Units > sim.MaxUnits {
+		return nil, fmt.Errorf("%w: units = %d，要在 1 到 %d", ErrParams, ps.Units, sim.MaxUnits)
 	}
 	c := &compiled{
 		reels:     t.Reels,

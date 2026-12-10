@@ -201,7 +201,9 @@ ExpectedReturn = Σ_{t ∈ S^reels} pay_line(t) × Π_r c_{v,r}(t_r)  /  Π_r L_
 
 ### 5.4 `ways` 機制（第二款）
 
-參數：`min_count`（2–`grid.reels`）、`units`（正整數；總押注 = `units` × 線注）。標準參數：`min_count=<n>;units=<u>`。
+參數：`min_count`（2–`grid.reels`）、`units`（1–15,625；總押注 = `units` × 線注）。標準參數：`min_count=<n>;units=<u>`。
+
+`units` 的上限 15,625 = 5^6，和 `lines` 的線數上限相同（盤面最大 6 輪 5 列、線兩兩不同）：總押注最多 15,625 × 1,000 線注，贏分與總押注的溢位論證兩種機制共用（2026-12-10 加上；先前沒有上限，論證不成立。沒有款式受影響，`rules_version` 不變）。
 
 判獎（每個一般符號，照 `symbols` 的順序）：
 
@@ -210,7 +212,7 @@ ExpectedReturn = Σ_{t ∈ S^reels} pay_line(t) × Π_r c_{v,r}(t_r)  /  Π_r L_
 3. `n(s) ≥ min_count` 而且 `pay(s, n(s)) > 0` 時，路數 = `Π_{r=1..n(s)} c_r(s)`，倍數 = `pay(s, n(s))` × 路數；輸出一筆贏分：線號 0、符號 `s`、連線數 `n(s)`、倍數。
 4. Wild 沒有自己的賠付（V8：賠付表裡 wild 的倍數全為 0，否則載入失敗）；scatter 不參與。不同符號的贏分各自成立、相加。
 
-V8 另外檢查：`min_count` 範圍、wild 沒有賠付、賠付表中一般符號小於 `min_count` 的連線數倍數為 0（scatter 那一列由追加流程解讀，見 §5.5）。
+V8 另外檢查：`min_count` 與 `units` 的範圍、wild 沒有賠付、賠付表中一般符號小於 `min_count` 的連線數倍數為 0（scatter 那一列由追加流程解讀，見 §5.5）。
 
 理論期望值（每單位總押注）：
 

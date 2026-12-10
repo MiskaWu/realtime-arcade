@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
+	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
 
 // fakeParams 直接把值填進參數結構，不經過 YAML。
@@ -31,7 +34,22 @@ func (fakeParams) DecodeFile(name string, _ any) error { return fmt.Errorf("讀�
 
 var quarry = fakeParams{min: 3, units: 25}
 
-// 符號表與賠付照 neon-quarry §2、§3。
+// neonQuarry 經由載入器讀第二款的資料檔（titles/neon-quarry），只註冊路數機制。
+// 走載入器而不是手寫參數：資料檔的欄位名與這裡的 yaml 標籤對不上，就在這裡失敗。
+func neonQuarry(tb testing.TB) *engine.Title {
+	tb.Helper()
+	reg, err := engine.NewRegistry(New())
+	if err != nil {
+		tb.Fatal(err)
+	}
+	t, err := engine.Load(titles.FS, "neon-quarry", reg)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return t
+}
+
+// 合成的款式：neon-quarry 的符號與賠付，另加一個 scatter（S），用來測 scatter 不參與路數與參數檢查。
 const codes = "WSDREBAKQJ"
 
 func title() *sim.Title {
@@ -55,11 +73,17 @@ func title() *sim.Title {
 	return t
 }
 
-func syms(s string) []sim.Symbol {
+// syms 把以空白分隔的代碼換成符號序號，照 t 的符號表。
+func syms(tb testing.TB, t *sim.Title, s string) []sim.Symbol {
+	tb.Helper()
 	fields := strings.Fields(s)
 	out := make([]sim.Symbol, len(fields))
 	for i, f := range fields {
-		out[i] = sim.Symbol(strings.Index(codes, f))
+		x := slices.IndexFunc(t.Symbols, func(d sim.SymbolDef) bool { return d.Code == f })
+		if x < 0 {
+			tb.Fatalf("%s 沒有代碼 %q", t.ID, f)
+		}
+		out[i] = sim.Symbol(x)
 	}
 	return out
 }
@@ -79,7 +103,7 @@ func evaluate(tb testing.TB, t *sim.Title, c mech.Compiled, board string) []sim.
 	rows := strings.Split(board, "/")
 	strips := make([][]sim.Symbol, t.Reels)
 	for _, row := range rows {
-		for reel, s := range syms(row) {
+		for reel, s := range syms(tb, t, row) {
 			strips[reel] = append(strips[reel], s)
 		}
 	}
@@ -97,30 +121,50 @@ func evaluate(tb testing.TB, t *sim.Title, c mech.Compiled, board string) []sim.
 	return append([]sim.Win(nil), s.Wins()...)
 }
 
-func win(code string, count int, multiplier int64) sim.Win {
-	return sim.Win{Symbol: sim.Symbol(strings.Index(codes, code)), Count: count, Multiplier: multiplier}
+// win 是一筆贏分；符號照 t 的代碼。
+func win(tb testing.TB, t *sim.Title, code string, count int, multiplier int64) sim.Win {
+	tb.Helper()
+	return sim.Win{Symbol: syms(tb, t, code)[0], Count: count, Multiplier: multiplier}
 }
 
-// 判獎：engine.md §5.4。盤面取自 neon-quarry §11 的測試向量；照符號順序輸出，線號一律 0。
+// 判獎：engine.md §5.4。盤面是 neon-quarry §10 測試向量開出來的盤面，判獎用資料檔載入的機制；照符號順序輸出，線號一律 0。
 func TestWaysEvaluation(t *testing.T) {
 	t.Parallel()
-	tt := title()
-	c := compile(t, tt, quarry)
+	q := neonQuarry(t)
+	tt, c := q.Model, q.Mechanics[0]
+	w := func(code string, count int, multiplier int64) sim.Win { return win(t, tt, code, count, multiplier) }
 	for _, tc := range []struct {
 		name, board string
 		want        []sim.Win
 	}{
-		{"nonce 0：連線在第 2、3 輪斷掉，第 4 輪的 W 接不上", "E J K W J / B B E E E / A R J R R", nil},
-		{"nonce 1：同一個 W 同時成立三種符號", "Q W W K K / B K E J Q / A J R E D", []sim.Win{win("B", 3, 8), win("A", 3, 4), win("Q", 3, 3)}},
-		{"nonce 8 rtp96：第 3 輪的 A 與 W 是 2 路", "Q W A R J / B E W E A / A R K B K", []sim.Win{win("B", 4, 20), win("A", 3, 8), win("Q", 3, 3)}},
-		{"nonce 8 rtp94", "Q W A R J / B E W E A / J R K B K", []sim.Win{win("B", 4, 20), win("Q", 3, 3), win("J", 3, 2)}},
-		{"nonce 8 rtp92", "Q W A R J / K E W E A / J R K B K", []sim.Win{win("K", 3, 8), win("Q", 3, 3), win("J", 3, 2)}},
-		{"nonce 57 免費第 9 轉：DIAMOND 5 連 2×2×2×1×1 路", "R W Q Q R / D W D J R / D J D W D", []sim.Win{win("D", 5, 2400)}},
-		{"nonce 7691 免費第 14 轉：兩種符號都是多路", "D W J B Q / D W W A R / B E W R R", []sim.Win{win("D", 3, 160), win("B", 4, 80)}},
-		{"nonce 7691 基本局：scatter 不參與路數", "S A J J S / R K S S D / B E Q Q D", nil},
+		{"nonce 0：EMERALD 3 連，第 4 輪接不上", "K R E D B / E E B D A / J J A D R", []sim.Win{w("E", 3, 10)}},
+		{"nonce 1：沒有中獎", "R D A K B / Q D K R A / B J R E K", nil},
+		{"nonce 41 rtp96：ACE 在第 4 輪有 A 與 W 是 2 路，KING 靠兩個 W 5 連", "A Q B W K / K J A B R / Q W K A E", []sim.Win{w("A", 4, 20), w("K", 5, 30)}},
+		{"nonce 41 rtp94、rtp92：第 1 輪換成 J，ACE 不成立", "J Q B W K / K J A B R / Q W K A E", []sim.Win{w("K", 5, 30)}},
+		{"nonce 62：同一排 W 同時成立三種符號，QUEEN 在第 2 輪是 2 路", "Q J J A A / K W W Q D / E Q R K D", []sim.Win{w("E", 3, 10), w("K", 4, 9), w("Q", 4, 16)}},
+		{"nonce 927：DIAMOND 5 連 2×2×2×2×1 = 16 路", "D K K D D / D D D J Q / A D D W J", []sim.Win{w("D", 5, 4800)}},
+	} {
+		got := evaluate(t, tt, c, tc.board)
+		if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+			t.Errorf("%s：%s\n得到 %v\n要   %v", tc.name, tc.board, got, tc.want)
+		}
+	}
+}
+
+// 合成的盤面（第二款沒有 scatter，也不會開出全是 W 的盤面）：判獎的兩個邊界。
+func TestWaysEvaluationSynthetic(t *testing.T) {
+	t.Parallel()
+	tt := title()
+	c := compile(t, tt, quarry)
+	w := func(code string, count int, multiplier int64) sim.Win { return win(t, tt, code, count, multiplier) }
+	for _, tc := range []struct {
+		name, board string
+		want        []sim.Win
+	}{
+		{"scatter 不參與路數", "S A J J S / R K S S D / B E Q Q D", nil},
 		{"全是 W：每一種一般符號都 5 連 3^5 = 243 路（W 自己不賠）", "W W W W W / W W W W W / W W W W W", []sim.Win{
-			win("D", 5, 300*243), win("R", 5, 150*243), win("E", 5, 90*243), win("B", 5, 60*243),
-			win("A", 5, 40*243), win("K", 5, 30*243), win("Q", 5, 25*243), win("J", 5, 20*243),
+			w("D", 5, 300*243), w("R", 5, 150*243), w("E", 5, 90*243), w("B", 5, 60*243),
+			w("A", 5, 40*243), w("K", 5, 30*243), w("Q", 5, 25*243), w("J", 5, 20*243),
 		}},
 	} {
 		got := evaluate(t, tt, c, tc.board)
@@ -130,41 +174,60 @@ func TestWaysEvaluation(t *testing.T) {
 	}
 }
 
-// 理論期望值：neon-quarry §7.4（基本局路數）與 §7.3（免費一轉，乘 3 之前）的精確值。
+// engine.md §5.4 第 3 步的「pay(s, n(s)) > 0」：連線數夠、賠付表卻是 0 的那一筆不輸出（不是輸出倍數 0 的贏分）。
+func TestZeroPayNoWin(t *testing.T) {
+	t.Parallel()
+	tt := title()
+	k := syms(t, tt, "K")[0]
+	tt.Pays[k][4] = 0
+	c := compile(t, tt, quarry)
+	if got := evaluate(t, tt, c, "K K K K D / R E B A Q / J Q R E B"); got != nil {
+		t.Errorf("KING 4 連的賠付是 0，應該沒有贏分，得到 %v", got)
+	}
+	tt.Pays[k][4] = 9
+	if got, want := evaluate(t, tt, c, "K K K K D / R E B A Q / J Q R E B"), []sim.Win{win(t, tt, "K", 4, 9)}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("對照：KING 4 連賠 9，得到 %v", got)
+	}
+}
+
+// 理論期望值：資料檔的每個版本，解析式等於 neon-quarry §6 的精確值。
 func TestExpectedReturnMatchesSpec(t *testing.T) {
 	t.Parallel()
-	const (
-		base2to4 = "W E R A B K J S Q D D A K E J B R Q A W K J E B Q A K D J R E B A K Q J"
-		base5    = "E R A B K J Q S D D J A K E Q B R J A K Q E B J A K Q D R J E B A K Q J"
-	)
-	c := compile(t, title(), quarry)
-	for _, tc := range []struct {
-		name   string
-		strips []string
-		want   string
-	}{
-		{"rtp96", []string{"B E A K Q S R B D D A E J K Q B A E K Q B A J R E K B Q D A E B A K Q J", base2to4, base2to4, base2to4, base5}, "987469/1555200"},
-		{"rtp94", []string{"B E A K Q S R B D D J E J K Q B A E K Q B J A J E K B Q D A E B A K Q J", base2to4, base2to4, base2to4, base5}, "3825191/6220800"},
-		{"rtp92", []string{"B E A K Q S R B D D J E J K Q B A E K Q K J A J E K B K B A E B A K Q J", base2to4, base2to4, base2to4, base5}, "231319/388800"},
-		{"免費輪帶", []string{
-			"B E A K Q J R R D D B A K E Q J B A K Q J E R R B A K Q D J E B A K Q J",
-			"W W E B A J R R K Q D D E J B A K Q W W J E B A R R K Q D J E B A K Q J",
-			"W W E B A R R K Q D D J W W E B A K Q E B J A R R K W W Q D E B A K Q J",
-			"W W E B A J R R K Q D D E J B A K Q W W J E B A R R K Q D J E B A K Q J",
-			"E A B K J Q R R D D J A K E Q B J A K Q E B J R R A K Q D J E B A K Q J",
-		}, "2358059/1244160"},
-	} {
-		strips := make([][]sim.Symbol, len(tc.strips))
-		for i, s := range tc.strips {
-			strips[i] = syms(s)
-		}
-		got, err := c.ExpectedReturn(strips)
+	q := neonQuarry(t)
+	want := map[string]string{"rtp96": "300001/312500", "rtp94": "587513/625000", "rtp92": "57499/62500"}
+	if len(q.Versions) != len(want) {
+		t.Fatalf("%d 個版本，規格有 %d 個", len(q.Versions), len(want))
+	}
+	for _, v := range q.Versions {
+		got, err := q.Mechanics[0].ExpectedReturn(v.Machine.Strips())
 		if err != nil {
-			t.Fatalf("%s：%v", tc.name, err)
+			t.Fatalf("%s：%v", v.ID, err)
 		}
-		if got.RatString() != tc.want {
-			t.Errorf("%s：期望值 %s，規格是 %s", tc.name, got.RatString(), tc.want)
+		if got.RatString() != want[v.ID] {
+			t.Errorf("%s：期望值 %s，規格是 %s", v.ID, got.RatString(), want[v.ID])
 		}
+	}
+}
+
+// 輪帶條數與輪數不符：解析式拒絕計算。
+func TestExpectedReturnRejectsStrips(t *testing.T) {
+	t.Parallel()
+	q := neonQuarry(t)
+	strips := q.Default.Machine.Strips()
+	for _, bad := range [][][]sim.Symbol{strips[:4], append(slices.Clone(strips), strips[0])} {
+		if _, err := q.Mechanics[0].ExpectedReturn(bad); !errors.Is(err, ErrStrips) {
+			t.Errorf("%d 條輪帶：錯誤 %v，要包著 ErrStrips", len(bad), err)
+		}
+	}
+}
+
+// 資料檔的參數經由載入器解開（yaml 標籤對得上），標準參數字串照 engine.md §5.4。
+func TestLoadedParams(t *testing.T) {
+	t.Parallel()
+	got := neonQuarry(t).Mechanics[0].Info()
+	want := mech.Info{Canonical: "min_count=3;units=25", Units: 25}
+	if got != want {
+		t.Errorf("Info = %+v，要 %+v", got, want)
 	}
 }
 
@@ -242,15 +305,6 @@ func exhaust(tb testing.TB, tt *sim.Title, c mech.Compiled, strips [][]sim.Symbo
 	return big.NewRat(sum, cycle*c.Info().Units)
 }
 
-func TestInfo(t *testing.T) {
-	t.Parallel()
-	got := compile(t, title(), quarry).Info()
-	want := mech.Info{Canonical: "min_count=3;units=25", Units: 25}
-	if got != want {
-		t.Errorf("Info = %+v，要 %+v", got, want)
-	}
-}
-
 // V8：參數與賠付表不合規就拒絕載入。
 func TestCompileRejects(t *testing.T) {
 	t.Parallel()
@@ -263,8 +317,10 @@ func TestCompileRejects(t *testing.T) {
 	}{
 		{"參數解不開", nil, fakeParams{min: 3, units: 25, err: boom}, boom},
 		{"min_count 太小", nil, fakeParams{min: 1, units: 25}, ErrParams},
-		{"min_count 超過輪數", nil, fakeParams{min: 6, units: 25}, ErrParams},
+		// 賠付全為 0：「min_count 以下有賠付」那條擋不到，只剩範圍檢查。
+		{"min_count 超過輪數", noPays, fakeParams{min: 6, units: 25}, ErrParams},
 		{"units 不是正整數", nil, fakeParams{min: 3, units: 0}, ErrParams},
+		{"units 超過上限", nil, fakeParams{min: 3, units: sim.MaxUnits + 1}, ErrParams},
 		{"wild 有賠付", func(t *sim.Title) { t.Pays[0][5] = 1 }, quarry, ErrParams},
 		{"一般符號在 min_count 以下有賠付", func(t *sim.Title) { t.Pays[2][2] = 1 }, quarry, ErrParams},
 	} {
@@ -275,6 +331,23 @@ func TestCompileRejects(t *testing.T) {
 		_, err := New().Compile(tt, tc.p)
 		if !errors.Is(err, tc.cause) {
 			t.Errorf("%s：錯誤 %v，要包著 %v", tc.name, err, tc.cause)
+		}
+	}
+	// 對照：邊界上的值要編譯得過，上面的列才證明擋下的是規則本身。
+	for _, tc := range []struct {
+		name string
+		edit func(*sim.Title)
+		p    fakeParams
+	}{
+		{"min_count 等於輪數", noPays, fakeParams{min: 5, units: 25}},
+		{"units 剛好在上限", nil, fakeParams{min: 3, units: sim.MaxUnits}},
+	} {
+		tt := title()
+		if tc.edit != nil {
+			tc.edit(tt)
+		}
+		if _, err := New().Compile(tt, tc.p); err != nil {
+			t.Errorf("對照 %s：%v", tc.name, err)
 		}
 	}
 	// scatter 那一列由追加流程解讀（engine.md §5.5），min_count 以下有賠付也不影響路數。
@@ -302,4 +375,13 @@ func (g *gen) IntN(n int) int {
 	h := sha256.Sum256(binary.BigEndian.AppendUint64([]byte(g.seed), g.n))
 	g.n++
 	return int(binary.BigEndian.Uint64(h[:8]) % uint64(n))
+}
+
+// noPays 把一般符號的賠付全改成 0。
+func noPays(t *sim.Title) {
+	for s := range t.Pays {
+		if t.Symbols[s].Kind == sim.Normal {
+			clear(t.Pays[s])
+		}
+	}
 }

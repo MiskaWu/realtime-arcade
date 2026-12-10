@@ -128,7 +128,6 @@ func TestStructureRules(t *testing.T) {
 		{"V6", "倍數大到會溢位", pay, "5: 60", "5: 1000000001", nil, engine.ErrPaytable},
 		{"V6", "找不到賠付表", title, "paytable: paytable.yaml", "paytable: nope.yaml", nil, engine.ErrPaytable},
 		{"V6", "賠付表在款式目錄外", title, "paytable: paytable.yaml", "paytable: ../paytable.yaml", nil, engine.ErrPaytable},
-		{"V7", "沒有註冊的機制", title, "id: lines", "id: ways", nil, engine.ErrMechanic},
 		{"V7", "沒有機制", title, "mechanics:\n" + mechanics, "mechanics: []\n", nil, engine.ErrMechanic},
 		{"V7", "第一個不是判獎", title, mechanics, "  - id: bonus\n" + mechanics, []mech.Mechanic{feature}, engine.ErrMechanic},
 		{"V7", "只有追加流程", title, mechanics, "  - id: bonus\n", []mech.Mechanic{feature}, engine.ErrMechanic},
@@ -333,5 +332,16 @@ func TestLoaderBindsEvaluator(t *testing.T) {
 	_, err := engine.Load(fsys, neon, registry(t, binder{stub: stub{id: "bonus", kind: mech.Feature}, got: &got, err: errors.New("接不上")}))
 	if !errors.Is(err, engine.ErrMechanic) {
 		t.Errorf("接不上的錯誤是 %v，應為 ErrMechanic", err)
+	}
+}
+
+// V7：資料檔用了沒有註冊的機制。用永遠不會註冊的 id；拿已註冊的 id（例如 ways）會被那個機制的 V8 擋下，走不到這條路。
+func TestUnregisteredMechanic(t *testing.T) {
+	t.Parallel()
+	fsys := neonFS(t, neon)
+	replace(t, fsys, neon+"/title.yaml", "id: lines", "id: nope")
+	_, err := engine.Load(fsys, neon, registry(t))
+	if !errors.Is(err, engine.ErrMechanic) || !strings.Contains(err.Error(), `沒有註冊機制 "nope"`) {
+		t.Errorf("錯誤是 %v，應為 ErrMechanic 而且寫明沒有註冊 nope", err)
 	}
 }
