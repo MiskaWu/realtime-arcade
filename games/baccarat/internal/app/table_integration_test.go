@@ -28,6 +28,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // prefix 是部署時的網址前綴：edge-caddy 剝掉它再轉給伺服器，前綴以外一律 404。
@@ -271,6 +272,20 @@ func TestConnectionRules(t *testing.T) {
 		l := r.login("A")
 		if got := r.dial(&pb.GuestLoginResponse{WsUrl: l.GetWsUrl(), AccessToken: l.GetAccessToken() + "x"}).closed(); got != 4001 {
 			t.Errorf("token 不對應以 4001 關線：%d", got)
+		}
+		// 同一把密鑰簽、但用途不是登入或簽發者是別款遊戲的憑證，一律 4001（platform/session 的用途與簽發者檢查）。
+		for _, c := range []struct{ name, issuer, kind string }{{"用途不是登入", "baccarat", "room"}, {"別款遊戲簽的", "slots", session.KindAccess}} {
+			signer, err := session.New(c.issuer, r.app.cfg.JWTSecret)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tok, err := signer.Sign(&session.Claims{Kind: c.kind, Sub: "intruder"}, time.Now(), time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.dial(&pb.GuestLoginResponse{WsUrl: l.GetWsUrl(), AccessToken: tok}).closed(); got != 4001 {
+				t.Errorf("%s的憑證應以 4001 關線：%d", c.name, got)
+			}
 		}
 		first := r.dial(l)
 		wait(first, (*pb.ServerMessage).GetTableSnapshot)

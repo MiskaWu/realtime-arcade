@@ -27,8 +27,11 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
+
+// tokenIssuer 是登入憑證的簽發者（platform/session）：各款遊戲可能共用同一把密鑰，靠它分開，別款簽的憑證在這裡驗不過。
+const tokenIssuer = "baccarat"
 
 // tableID 是唯一的一張牌桌。局號由它加流水號組成，前面加上啟動時的隨機碼：
 // 帳本在記憶體裡，重啟後流水號從頭算，局號仍不能和上一次的重複。
@@ -63,7 +66,10 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	}
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	signer := token.New(cfg.JWTSecret)
+	signer, err := session.New(tokenIssuer, cfg.JWTSecret)
+	if err != nil {
+		return nil, fmt.Errorf("建立登入憑證的簽發器: %w", err)
+	}
 	led := ledger.NewMemory()
 	registerLedger(reg, led)
 	// 營運統計：帳本與牌桌各寫自己那一份到同一份統計紀錄（opsstats）。沒設定統計埠就不記，不花那 12 MiB。
