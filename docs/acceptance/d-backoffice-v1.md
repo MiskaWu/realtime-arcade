@@ -25,4 +25,5 @@
 | BO15 | 頁首插圖與空狀態插圖留好位置（讀屏略過），平台美術線的素材到了直接換上 | `TestLayoutIllustrationSlots` |
 | BO16 | 示範模式（協調線 2026-12-10：營運後台上正式站，接真數字前先用示範資料）：資料來自契約替身時，頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」，分頁標題加「（示範資料）」，開頭那句不再說「只放演練 bot 玩出來的數字」；頁首大標以「示範：」開頭，每款帳目標題旁與頁尾聲明各標一次，不寫「每 30 秒更新」；資料來自真的統計端點時頁面不變。判斷跟著資料來源走，不靠進入點另外打開 | `TestDemoDataLabeled`、`TestLiveDataHasNoDemoLabel` |
 | BO17 | 「樣本不足」那一列的說明和頁尾的定義用同一個門檻數字 | `TestInsufficientNoteMatchesDefinition` |
+| BO18 | 部署進入點 `cmd/server`（協調線 2026-12-10）：監聽位址讀 `MR_ADDR`；根路徑 `/readyz`、`/healthz` 回 200；edge 剝掉 `/backoffice` 前綴後的請求與沒剝的請求都拿得到頁面與樣式表，頁面裡的連結帶 `/backoffice/`；示範資料三款都在、至少兩款公開中、有一列超出 | `TestEdgeHealthAtRoot`、`TestEdgeServesPageWithAndWithoutPrefix`、`TestListenAddr`、`TestSetupPublishesDemoNumbers`、`TestSetupIndependentCalls` |
 | A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |
