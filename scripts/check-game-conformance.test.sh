@@ -6,6 +6,15 @@ source "$(dirname "$0")/lib/script-test.sh" || exit 1
 # 一律照 CI 的條件跑（GitHub Actions 會設 CI=true，沒有主線基準就報錯）：本機沒設時腳本只略過，
 # 夾具漏建基準的案例在本機會綠、到 CI 才紅（#150 的試營運夾具就是這樣）。
 export CI=true
+# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格、
+# 或缺主線基準就算過）。預期失敗的案例一律用它，不用只看結束碼的 expect 1。
+conf_err() {
+  local out
+  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
+  grep -qF -- "$2" <<<"$out"
+}
+# 建主線基準（在改壞夾具之前）：沒有基準時 CI=true 下一定報「找不到 origin/main」，預期失敗的案例會假綠（#150 第四輪審查）
+based() { commit_all "$1" && git -C "$1" update-ref refs/remotes/origin/main HEAD; }
 
 conformance_fixture() { # 一款合格的遊戲 demo，待補清單有一列
   local d=$1
@@ -37,24 +46,24 @@ EOF
 }
 d=$(newrepo c1) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
 expect 0 "conformance：合格的遊戲" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c2) || exit 1; conformance_fixture "$d"; rm "$d/games/demo/RULES.md"
-expect 1 "conformance：缺規章" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c3) || exit 1; conformance_fixture "$d"; sed -i.bak 's/`TestRTPExhaustive` |$/`TestRTPGone` |/' "$d/games/demo/RULES.md"
-expect 1 "conformance：規章指向不存在的測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c4) || exit 1; conformance_fixture "$d"; sed -i.bak 's/| 守恆與 RTP | .*|$/| 守恆與 RTP | 之後補 |/' "$d/games/demo/RULES.md"
-expect 1 "conformance：規章有一條沒指向測試" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c5) || exit 1; conformance_fixture "$d"; sed -i.bak '/^| 第 2 條/d' "$d/games/demo/RULES.md"
-expect 1 "conformance：缺第 2 條的對應" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c6) || exit 1; conformance_fixture "$d"; printf 'demo\tui-check\t\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
-expect 1 "conformance：待補清單缺原因" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c2) || exit 1; conformance_fixture "$d"; based "$d"; rm "$d/games/demo/RULES.md"
+expect 0 "conformance：缺規章" conf_err "$d" "[demo] 缺 games/demo/RULES.md"
+d=$(newrepo c3) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak 's/`TestRTPExhaustive` |$/`TestRTPGone` |/' "$d/games/demo/RULES.md"
+expect 0 "conformance：規章指向不存在的測試" conf_err "$d" "TestRTPGone"
+d=$(newrepo c4) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak 's/| 守恆與 RTP | .*|$/| 守恆與 RTP | 之後補 |/' "$d/games/demo/RULES.md"
+expect 0 "conformance：規章有一條沒指向測試" conf_err "$d" "沒有指向測試或腳本"
+d=$(newrepo c5) || exit 1; conformance_fixture "$d"; based "$d"; sed -i.bak '/^| 第 2 條/d' "$d/games/demo/RULES.md"
+expect 0 "conformance：缺第 2 條的對應" conf_err "$d" "缺第 2 條"
+d=$(newrepo c6) || exit 1; conformance_fixture "$d"; based "$d"; printf 'demo\tui-check\t\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+expect 0 "conformance：待補清單缺原因" conf_err "$d" "六欄要齊全"
 d=$(newrepo c7) || exit 1; conformance_fixture "$d"; commit_all "$d" && git -C "$d" update-ref refs/remotes/origin/main HEAD
 printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 1 "conformance：既有遊戲的待補清單變長、沒附新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
 touch "$d/docs/decisions/2026-12-09-F0-01.md" && sed -i.bak '$d' "$d/scripts/conformance-pending.tsv" &&
   printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-09-F0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
 expect 0 "conformance：待補清單變長但附了新裁決" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
-d=$(newrepo c8) || exit 1; conformance_fixture "$d"; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
-expect 1 "conformance：有待補項目的遊戲進了上架清單" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo c8) || exit 1; conformance_fixture "$d"; based "$d"; mkdir -p "$d/release" && echo '{"games":[{"id":"demo"}]}' >"$d/release/manifest.json"
+expect 0 "conformance：有待補項目的遊戲進了上架清單" conf_err "$d" "還有第 14 條的待補項目"
 fable_queue() { # $1 目錄 $2 待處理表裡的遊戲（空 = 沒有列）
   printf '# x\n\n## 待處理\n\n| 編號 | 登記日 | 遊戲 | 事 | 降級複核 | 材料 |\n|---|---|---|---|---|---|\n' >"$1/docs/fable-queue.md"
   [[ -n $2 ]] && printf '| F-001 | 2026-12-09 | %s | 數學複核 | #9 opus xhigh 通過 | abc |\n' "$2" >>"$1/docs/fable-queue.md"
@@ -72,12 +81,6 @@ expect 0 "conformance：別款遊戲的降級複核不影響上架" env CHECK_RO
 # 規格階段（裁決 D-2026-12-08-G0-02）：只有 RULES.md 與 docs/ 的遊戲登記一列 spec-stage，只查規章存在、不得上架。
 # 規章故意不合完整規則（測試欄寫「待建」「同上」、沒有條文對應），證明放寬的只有登記過的規格階段。
 # 不用 sed -i：它留下的 .bak 會被當成程式碼。
-# conf_err <目錄> <訊息>：檢查要失敗，而且是因為這則訊息（不只看結束碼，免得規章本身不合格就算過）。
-conf_err() {
-  local out
-  out=$(env CI=true CHECK_ROOT="$1" "$here/check-game-conformance.sh" 2>&1) && return 1
-  grep -qF -- "$2" <<<"$out"
-}
 spec_fixture() { # $1 目錄 $2 是否登記 spec-stage（1／0）
   local d=$1
   conformance_fixture "$d"
