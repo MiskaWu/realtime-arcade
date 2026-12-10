@@ -122,6 +122,9 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 		return Result{}, fmt.Errorf("指令 %q：%w", id, err)
 	}
 	v := x.decide(ctx, action, c)
+	if v.err == nil && v.outcome == OutcomeApplying {
+		v.pin, v.err = x.pin(ctx, v.game)
+	}
 	if v.err != nil {
 		return Result{}, fmt.Errorf("指令 %q：%w", id, v.err)
 	}
@@ -163,8 +166,25 @@ func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
 func (x *execution) record(id CommandID, action Action, in Input, v verdict) Record {
 	return Record{
 		At: x.now, Actor: x.actor.ID, Roles: slices.Clone(x.actor.Roles), Command: id, Action: action, Input: in,
-		Outcome: v.outcome, Code: v.code, Request: v.request, Event: v.event, EffectKey: v.effect, ExpiresAt: v.expires,
+		Outcome: v.outcome, Code: v.code, Request: v.request, Event: v.event, EffectKey: v.effect, Pin: v.pin, ExpiresAt: v.expires,
 	}
+}
+
+// pin 是意圖要記帳的那一款的位子標記（ADR-0005 決策 3）：分位子的帳本（Pinner）在寫意圖之前取得，和意圖一起留下，
+// 之後記帳與延後重送都帶同一個；其他帳本是空的。取不到（連不上遊戲）回 ErrGameUnreachable，服務不寫任何紀錄。
+func (x *execution) pin(ctx context.Context, g GameID) (string, error) {
+	p, ok := x.ledgers[g].(Pinner)
+	if !ok {
+		return "", nil
+	}
+	pin, err := p.Pin(ctx)
+	if err != nil {
+		return "", fmt.Errorf("取 %s 的位子：%w：%w", g, ErrGameUnreachable, err)
+	}
+	if !validPin(pin) {
+		return "", fmt.Errorf("%s 的位子標記 %q 不合格式：%w", g, pin, ErrGameUnreachable)
+	}
+	return pin, nil
 }
 
 // resultOf 把稽核紀錄轉回結果；被拒的紀錄另外回代碼對映的錯誤。
@@ -238,9 +258,10 @@ func (x *execution) decide(ctx context.Context, action Action, c Command) verdic
 // effectKey 是調整記進帳本的交易鍵 gm/<ref>：直接生效的調整用指令編號，核准的申請用申請編號（就是提出它的指令編號）。
 func effectKey(ref string) string { return "gm/" + ref }
 
-// post 照意圖把一筆調整記進帳本。時間用意圖的時間，重送時交給帳本的內容和第一次一模一樣。
+// post 照意圖把一筆調整記進帳本。時間與位子標記用意圖的，重送時交給帳本的內容和第一次一模一樣。
 // 遊戲在寫意圖之後才從設定拿掉時，帳可能已經記了、也可能還沒，所以回結果不明（不寫結果），遊戲放回設定後重送完成。
-func (x *execution) post(ctx context.Context, key string, in Input, at time.Time) verdict {
+// 遊戲換了位子或重開過也是結果不明，但重送不會自己好（標記是第一次的），所以另外回 ErrTargetChanged 交給人。
+func (x *execution) post(ctx context.Context, key string, in Input, at time.Time, pin string) verdict {
 	ledger, ok := x.ledgers[in.Game]
 	if !ok {
 		return verdict{err: fmt.Errorf("記帳 %s 到 %q：%w", key, in.Game, ErrGameUnavailable)}
@@ -254,6 +275,7 @@ func (x *execution) post(ctx context.Context, key string, in Input, at time.Time
 		Entries: []Entry{{Account: wallet, Amount: in.Amount}, {Account: AdjustAccount, Amount: -in.Amount}},
 		Note:    in.Reason,
 		At:      at,
+		Pin:     pin,
 	})
 	switch {
 	case err == nil:
@@ -262,6 +284,12 @@ func (x *execution) post(ctx context.Context, key string, in Input, at time.Time
 		return refused(ErrInsufficient)
 	case errors.Is(err, ErrLedgerLimit):
 		return refused(ErrBalanceLimit)
+	case errors.Is(err, ErrLedgerNoAccount):
+		return refused(ErrNoPlayer)
+	case errors.Is(err, ErrLedgerCap):
+		return refused(ErrGameCap)
+	case errors.Is(err, ErrLedgerTargetChanged):
+		return verdict{err: fmt.Errorf("記帳 %s 到位子 %q：%w：%w", key, pin, ErrTargetChanged, err)}
 	default:
 		return verdict{err: fmt.Errorf("記帳 %s：%w", key, err)}
 	}
