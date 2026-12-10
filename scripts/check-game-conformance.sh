@@ -9,7 +9,7 @@
 #      Go 測試名（TestX、FuzzX、BenchmarkX，在 games/<id> 的 *_test.go 裡有 func）、repo 內的路徑、或 `make <目標>`。
 #   3. RULES.md 的「## 憲法條文對應」有第 1、2、3 條三列（第 3 條沒有押注的遊戲寫「不適用」並指向證明的測試）。
 #   4. 待補清單每一列六欄齊全（game、item、reason、lane、due、decision），遊戲與裁決紀錄都存在，期限是日期。
-#   5. 既有遊戲的待補清單只能變短：相對 origin/main 新增的列，要附這個 PR 新增的裁決紀錄。
+#   5. 既有遊戲的待補清單只能變短：相對分岔點（與 origin/main 的 merge-base）新增的列，要附這個 PR 新增的裁決紀錄。
 #   6. release/manifest.json 存在時，裡面的遊戲不得有待補項目。
 #   7. 同上，也不得有 docs/fable-queue.md「待處理」表裡的降級複核項目（docs/ai-workflow.md §5）。
 #   8. 規格階段（裁決 docs/decisions/2026-12-08-G0-02.md）：待補清單有一列 `<id>	spec-stage` 的遊戲，
@@ -34,14 +34,23 @@
 #      還沒限定只收測試或腳本檔名（lessons L-034 的缺口）。
 # 還缺的項目（弱網路、UI 檢查、純積分聲明、統計介面、第 1–3 條的數學報告與每局只結算一次）等 tools/netsim、tools/uicheck 等交付後，
 # 在 items 加一項並刪掉對應的待補列。
-# CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設 refs/remotes/origin/main）。
+# CHECK_ROOT 指定 repo 根目錄（腳本測試用）；CONFORMANCE_BASE 指定比對基準（預設是 HEAD 與 refs/remotes/origin/main 的分岔點）。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 source "$here/lib/date.sh" || exit 1
 root=${CHECK_ROOT:-$(cd "$here/.." && pwd)}
 cd "$root" || exit 1
 rootp=$(pwd -P) # 路徑參照解析後要在這底下（符號連結、.. 跳不出去）
-base=${CONFORMANCE_BASE:-refs/remotes/origin/main}
+# 比對基準是分岔點（git merge-base origin/main HEAD），不是主線頂端：主線在分岔後改了清單、分支沒動，不是分支新增或刪除。
+# 拿頂端比，#116 移掉老虎機 stats-interface 那列後，在它之前開的分支都被誤判成「新增待補項目」。
+# 兩種 checkout 都對：PR 頂端（本機的 verify、證據表）的分岔點就是開分支的地方；合併結果（CI 的 l0，checkout 的預設）
+# 已經包含主線，分岔點就是主線那顆。找不到分岔點（沒有 origin/main、淺層 clone）時退回 origin/main 本身，後面照舊處理。
+main_ref=refs/remotes/origin/main
+if [[ -n ${CONFORMANCE_BASE:-} ]]; then
+  base=$CONFORMANCE_BASE
+else
+  base=$(git merge-base "$main_ref" HEAD 2>/dev/null) || base=$main_ref
+fi
 pending=scripts/conformance-pending.tsv
 bad=0
 err() { echo "$*"; bad=1; }

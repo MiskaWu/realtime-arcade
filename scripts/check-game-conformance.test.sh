@@ -417,4 +417,37 @@ expect 0 "點目錄裡的檔，不算有稿" conf_err "$d" "缺設計產物"
 d=$(ref_fixture y3 games/demo/blank.txt); printf '\n' >"$d/games/demo/blank.txt"
 expect 0 "路徑參照：只有換行的檔，算空檔" conf_err "$d" "是空檔"
 
+# ---- 比對基準是分岔點（git merge-base origin/main HEAD），不是主線頂端 ----
+# #116 移掉老虎機 stats-interface 那列後，在它之前開的分支都被誤判成「新增待補項目」。主線在分岔後改了清單、分支沒動，
+# 不算分支新增或刪除；分支自己新增的照樣要附新裁決。CI 的 l0 拿到的是合併結果（checkout 的預設），本機的 verify 與證據表
+# 跑在 PR 頂端，兩種都驗。
+mainline() { # $1 目錄、其餘是在主線上執行的指令：HEAD 留在分岔點，主線往前一顆，origin/main 指過去
+  local d=$1; shift
+  git -C "$d" switch -q -c mainline && "$@" && commit_all "$d" main-moves &&
+    git -C "$d" update-ref refs/remotes/origin/main HEAD && git -C "$d" switch -q -
+}
+drop_row() { grep -v "	$2	" "$1/scripts/conformance-pending.tsv" >"$1/p.tmp" && mv "$1/p.tmp" "$1/scripts/conformance-pending.tsv"; }
+row_after_header() { # 插在表頭後面：和主線刪的那列隔開，合併時不衝突
+  awk -v r="demo	$2	還沒有	F0	2026-12-09	docs/decisions/2026-12-08-G0-01.md" 'NR == 1 { print; print r; next } 1' \
+    "$1/scripts/conformance-pending.tsv" >"$1/p.tmp" && mv "$1/p.tmp" "$1/scripts/conformance-pending.tsv"
+}
+mb_repo() { # $1 名稱：分岔點的待補清單有 weak-network、ui-check 兩列；主線之後移掉 ui-check，HEAD 停在分岔點
+  local d
+  d=$(newrepo "$1") || exit 1; conformance_fixture "$d"
+  printf 'demo\tui-check\t還沒有\tF0\t2026-12-09\tdocs/decisions/2026-12-08-G0-01.md\n' >>"$d/scripts/conformance-pending.tsv"
+  commit_all "$d" fork && mainline "$d" drop_row "$d" ui-check || exit 1
+  echo "$d"
+}
+d=$(mb_repo mb1)
+expect 0 "基準：主線在分岔後移掉一列、分支還留著（PR 頂端），不算新增" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+row_after_header "$d" stats-interface
+expect 0 "基準：分支自己新增一列、沒附新裁決（PR 頂端），照樣擋" conf_err "$d" "既有遊戲 demo 新增待補項目「stats-interface」"
+d=$(mb_repo mb2); printf '# x\n' >"$d/README.md"; commit_all "$d" branch-work && tgit -C "$d" merge -q --no-ff --no-edit mainline >/dev/null
+expect 0 "基準：合併結果（CI 的 checkout）也放行" env CI=true CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(mb_repo mb3); row_after_header "$d" stats-interface; commit_all "$d" branch-adds && tgit -C "$d" merge -q --no-ff --no-edit mainline >/dev/null
+expect 0 "基準：合併結果裡分支自己新增的一列，照樣擋" conf_err "$d" "既有遊戲 demo 新增待補項目「stats-interface」"
+d=$(plat_repo pb1); commit_all "$d" fork
+mainline "$d" eval "printf 'session\tinternal/auth\t2026-12-11\t驗證也改用 platform/session\n' >>'$d/scripts/platform-modules.tsv'"
+expect 0 "基準：主線在分岔後加了一列平台清單、分支沒有（PR 頂端），不算刪列" plat "$d" 2026-12-01
+
 finish check-game-conformance
