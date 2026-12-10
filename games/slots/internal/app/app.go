@@ -26,7 +26,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/token"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
@@ -52,6 +51,11 @@ type App struct {
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
 func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) {
 	a := &App{cfg: cfg, logger: logger}
+	// 簽發器最先建：密鑰不合格就直接回錯誤，不先載款式、開前端目錄。
+	signer, err := newAccess(cfg.JWTSecret)
+	if err != nil {
+		return nil, err
+	}
 	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		return nil, fmt.Errorf("註冊機制: %w", err)
@@ -83,7 +87,6 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) 
 		}
 		a.webRoot, web = root, root.FS()
 	}
-	signer := token.New(cfg.JWTSecret)
 	var drills *keyring.Ring
 	if len(cfg.DrillKeys) > 0 {
 		drills = keyring.New(cfg.DrillKeys...)
