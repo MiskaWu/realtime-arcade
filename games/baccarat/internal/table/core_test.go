@@ -369,6 +369,90 @@ func TestResendSettlesOnce(t *testing.T) {
 	}
 }
 
+// 同一位玩家開兩個分頁、斷線重連、跨階段重送：每注只扣一次、只結算一次，個人結果只送一次，帳本上這局恰好兩筆押注、
+// 兩筆了結（憲法第 3 條）。第二個分頁連上時 Table.join 換掉舊連線，對 core 是同一位玩家再 join 一次、不先 leave；
+// 舊分頁還在路上的注照樣以同一位玩家送到 core，所以「兩個分頁都送」就是同一則注送兩次。
+func TestSettleOnceAcrossTabsAndReconnects(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.join(alice) // 第一個分頁
+	start := r.balance(alice)
+	b1 := r.mustBet(alice, pb.Area_AREA_PLAYER, 100)
+	if s := r.join(alice); len(s.GetMyBets()) != 1 { // 第二個分頁取代第一個
+		t.Fatalf("第二個分頁的快照應帶第一個分頁押的注：%v", s.GetMyBets())
+	}
+	resent := func(when string, bets ...*pb.PlaceBet) {
+		t.Helper()
+		for _, b := range bets {
+			before := r.balance(alice)
+			if acc := r.bet(alice, b).GetBetAccepted(); acc == nil || !acc.GetResent() {
+				t.Fatalf("%s：同一注再送一次應回「重送」的接受，得到 %v", when, acc)
+			}
+			if r.balance(alice) != before {
+				t.Fatalf("%s：同一注再送一次動到了積分", when)
+			}
+		}
+	}
+	resent("兩個分頁都送第一注", b1, b1)
+	b2 := r.mustBet(alice, pb.Area_AREA_BANKER, 200) // 第二個分頁押新的一注
+	resent("舊分頁晚到的同一則", b2)
+	charged := r.balance(alice)
+	if start-charged != 300 {
+		t.Fatalf("兩注合計 300，實際扣了 %d", start-charged)
+	}
+	r.leave(alice) // 下注中斷線重連
+	r.join(alice)
+	resent("重連後重送", b2, b1)
+	r.step(BetWindow)
+	r.leave(alice) // 發牌中斷線重連
+	r.join(alice)
+	resent("發牌中重送", b1, b2)
+	round, n := r.c.roundID, len(r.inbox[alice])
+	r.toResult()
+	var results []*pb.MyResult
+	for _, m := range r.inbox[alice][n:] {
+		if m.GetMyResult().GetRoundId() == round {
+			results = append(results, m.GetMyResult())
+		}
+	}
+	if len(results) != 1 {
+		t.Fatalf("個人結果應只送一次，送了 %d 次", len(results))
+	}
+	if ret := results[0].GetReturns(); len(ret) != 2 || !bytes.Equal(ret[0].GetBetId(), b1.GetBetId()) || !bytes.Equal(ret[1].GetBetId(), b2.GetBetId()) {
+		t.Fatalf("個人結果應恰好列出這兩注各一次：%v", ret)
+	}
+	want := charged
+	for _, b := range []struct {
+		area  rules.Area
+		stake int64
+	}{{rules.AreaPlayer, 100}, {rules.AreaBanker, 200}} {
+		st, err := sim.Settle(b.area, b.stake, r.c.result.Outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want += st.Return()
+	}
+	if got := r.balance(alice); got != want {
+		t.Fatalf("結算後積分 %d，照結算函式應為 %d", got, want)
+	}
+	r.join(alice) // 結果展示中再開第三個分頁：快照附本局結果（只是顯示），不再結算
+	resent("結果展示中重送", b1, b2)
+	r.step(ResultHold)
+	resent("下一局重送上一局的注", b2, b1)
+	if got := r.balance(alice); got != want {
+		t.Fatalf("結算之後再連線、再重送，積分從 %d 變成 %d", want, got)
+	}
+	tot, err := r.led.RoundTotals(t.Context(), ledger.RoundID(round))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := tot[sim.KindLose].Count + tot[sim.KindPush].Count + tot[sim.KindPayout].Count
+	if tot[sim.KindBet].Count != 2 || closed != 2 || tot[sim.KindRefund].Count != 0 {
+		t.Fatalf("帳本上這局應恰好兩筆押注、兩筆了結：%+v", tot)
+	}
+	r.checkRoundClosed(round)
+}
+
 // 種子在結果之前不外流，牌在截止之前不外流。
 func TestNothingLeaksEarly(t *testing.T) {
 	t.Parallel()
