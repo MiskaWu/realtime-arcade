@@ -13,6 +13,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // displayName 是給人看的遊戲名稱。
@@ -68,15 +69,22 @@ func theory(k rules.Kind) (rtp, variance float64) {
 	return rtp, variance
 }
 
-// Query 回答 QueryStats；請求本身的錯誤是 *Error，讀不到資料是一般錯誤（HTTP 層回 503）。
-func (s *Service) Query(ctx context.Context, req *pb.QueryStatsRequest) (*pb.QueryStatsResponse, error) {
+// Query 回答 QueryStats（opsmetrics.Backend）；請求本身的錯誤是 *opsmetrics.Error，讀不到資料是一般錯誤（外殼回 503）。
+// ex 是外殼依監聽的範圍給的排除條件：backoffice 範圍排除 drill_id 為空的紀錄，在累加與列數上限之前。
+func (s *Service) Query(ctx context.Context, req *pb.QueryStatsRequest, ex opsmetrics.Exclusion) (*pb.QueryStatsResponse, error) {
+	return s.query(ctx, req, ex.EmptyDrill())
+}
+
+// query 是 Query 的本體；emptyDrill 單獨傳，測試才量得到「在累加與列數上限之前」排除（Exclusion 只有外殼建得出來）。
+func (s *Service) query(ctx context.Context, req *pb.QueryStatsRequest, emptyDrill bool) (*pb.QueryStatsResponse, error) {
 	p, verr := validate(req)
 	if verr != nil {
 		return nil, verr
 	}
+	p.emptyDrill = emptyDrill
 	res, err := run(ctx, s.reader, p)
 	if err != nil {
-		var e *Error
+		var e *opsmetrics.Error
 		if errors.As(err, &e) {
 			return nil, e
 		}

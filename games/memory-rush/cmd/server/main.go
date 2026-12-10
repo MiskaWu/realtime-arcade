@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -31,7 +32,7 @@ func run(logger *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	a, err := app.New(ctx, cfg, logger, clock.Real{}, build())
+	a, err := app.New(ctx, cfg, logger, clock.Real{}, cmp.Or(cfg.BuildVersion, gitBuild()))
 	if err != nil {
 		return fmt.Errorf("assemble: %w", err)
 	}
@@ -45,21 +46,15 @@ func run(logger *slog.Logger) error {
 		_ = pub.Close()
 		return fmt.Errorf("listen admin: %w", err)
 	}
-	var stats net.Listener
-	if cfg.StatsAddr != "" {
-		if stats, err = lc.Listen(ctx, "tcp", cfg.StatsAddr); err != nil {
-			_, _ = pub.Close(), adm.Close()
-			return fmt.Errorf("listen stats: %w", err)
-		}
-	}
-	if err := a.Serve(ctx, pub, adm, stats); err != nil {
+	if err := a.Serve(ctx, pub, adm); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
 }
 
-// build 是 git 版本（vcs.revision 前 12 碼，有未提交變更時加 -dirty）；寫進 Welcome.server_build 與重播檔。
-func build() string {
+// gitBuild 是沒給 MR_BUILD_VERSION 時的部署版本：git 版本（vcs.revision 前 12 碼，有未提交變更時加 -dirty），沒有就是 dev。
+// 部署版本寫進 Welcome.server_build、重播檔與統計的 build_version。
+func gitBuild() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"

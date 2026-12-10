@@ -7,7 +7,7 @@
 
 - 類型：即時多人（四人同房，伺服器權威的 tick 模擬）
 - 規格：[game-rules.md](docs/spec/game-rules.md)、[netcode.md](docs/spec/netcode.md)、[protocol.md](docs/spec/protocol.md)　企劃書：尚無（見待補清單）　設計產物：尚無（見待補清單）
-- 使用的 platform 模組：尚無（`platform/` 的模組由 P 線抽出後改用；見 ADR-0001）
+- 使用的 platform 模組：`session`、`svclink`、`opsmetrics`（其餘照 ADR-0003 與 `scripts/platform-modules.tsv` 的期限改用）
 - 協定套件：`memoryrush.v1`（`proto/memoryrush/v1/`）
 
 ## 憲法條文對應
@@ -41,14 +41,17 @@
 ## 營運統計
 
 介面以 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) 為準；做法的裁決是 [D-2026-12-10-M-01](../../docs/decisions/2026-12-10-M-01.md)，搶記憶體的對應寫在 [game-rules §15](docs/spec/game-rules.md)。
-待遷移：查詢核心與營運金鑰比對和老虎機各一份（遊戲之間不得互相 import），`platform/opsmetrics` 提供共用版後改用；分錄寫在本遊戲自己的表，`platform/ledger` 有 PostgreSQL 轉接器並支援 SPEC §10 P 列的結算鍵與分錄種類後遷過去。
+傳輸、營運金鑰、範圍檢查與同時查詢的名額用 `platform/svclink` 與 `platform/opsmetrics` 的外殼（ADR-0006）；本遊戲只實作外殼背後的查詢。
+待遷移：查詢核心（驗證、分桶、過濾）和老虎機各一份（遊戲之間不得互相 import），`platform/opsmetrics` 提供共用版後改用；分錄寫在本遊戲自己的表，`platform/ledger` 有 PostgreSQL 轉接器並支援 SPEC §10 P 列的結算鍵與分錄種類後遷過去。
 
 | 規則 | 為什麼 | 測試或腳本 |
 |---|---|---|
-| 統計端點只在統計監聽埠，要營運金鑰（目前與上一把）；沒有金鑰與金鑰錯的回應相同；公開埠上是 404 | SPEC §2：後台以外的人連端點在不在都看不出來 | `TestStatsEndpointNeedsTheOpsKey`、`TestStatsEndToEnd` |
-| 統計監聽埠與營運金鑰一起給才開；只綁本機或私有網段，不與公開埠、管理埠共用；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計埠對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsListenerIsOptional` |
-| 統計埠與管理埠的主機只收 IP 字面值或 localhost；開埠之後再驗實際綁到的位址，不是本機或私有網段就不啟動 | 主機名與 `0:port` 這類縮寫綁到哪裡由解析器與作業系統決定，設定檢查驗不到（SPEC §2） | `TestStatsListener`、`TestBindAddressGuards`、`TestServeChecksBoundAddresses` |
-| 本文、並行、範圍與列數的上限照 SPEC §4 | 後台查詢不拖垮遊戲 | `TestStatsEndpointTransport`、`TestStatsEndpointLimitsConcurrentQueries`、`TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
+| 統計端點只在統計監聽（svclink 雙向憑證）：只收 `backoffice.<專案>.internal`，別的身分與別把 CA 簽的憑證握手就失敗；要營運金鑰（目前與上一把）；公開埠上是 404 | SPEC §2、ADR-0006：後台以外的人連端點在不在都看不出來 | `TestStatsLink`、`TestStatsEndToEnd` |
+| backoffice 範圍只收 `player_kind = BOT` 加演練的查詢形狀，其他 403；`drill_id` 為空的紀錄（補位 bot 與真人）在累加與列數上限之前排除 | SPEC §2：營運後台只看演練，不看真人與補位 bot | `TestStatsLink`、`TestBackofficeExcludesEmptyDrill`、`TestBackofficeExclusionComesBeforeRowLimit` |
+| 有 `MR_STATS_PORT` 才開統計監聽，這時營運金鑰、edge 網段（/24 或更窄）、專案、位子都要給，埠不和公開埠、管理埠相同；監聽綁在 edge 網段裡自己的位址；組不起來（憑據讀不到或是別款的、找不到 edge 位址）就不啟動；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計監聽對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsLinkFailsFast`、`TestServeOpensStatsLink`、`TestStatsListenerIsOptional` |
+| 管理埠的主機只收 IP 字面值或 localhost；開埠之後再驗實際綁到的位址，不是本機或私有網段就不啟動 | 主機名與 `0:port` 這類縮寫綁到哪裡由解析器與作業系統決定，設定檢查驗不到 | `TestBindAddressGuards`、`TestServeChecksBoundAddresses` |
+| 部署版本讀 `MR_BUILD_VERSION`（映像標籤）：統計的 `build_version`、`Describe`、`Welcome.server_build` 與重播檔共用；格式不合不啟動，沒給時用 git 版本 | 預備站後台只公開目前部署版本上的演練（裁決 D-2026-12-11-D-01），版本對不上就不公開 | `TestBuildVersion`、`TestServeOpensStatsLink` |
+| 範圍與列數的上限照 SPEC §4（本文與同時查詢的上限在外殼） | 後台查詢不拖垮遊戲 | `TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
 | 查詢範圍兩端限在 0 到 2^53 毫秒，先限值域再相減與分桶 | 相減溢位會繞過範圍上限、讓分鐘桶配置失敗（game-rules §15） | `TestQueryRejectsBadShapes` |
 | 結算與退款紀錄由房間從事件組出，分錄由 sim 的籌碼帳寫下，兩側和局紀錄同一個交易落庫；加總等於座位總帳 | SPEC §6.3：兩條程式路徑才算對帳；狀態雜湊與黃金重播不變 | `TestOutcomeCarriesOpsRecords`、`TestEveryMoveIsJournaled`、`TestJournalAgreesWithSeatTotals`、`TestMarketIndependence` |
 | 金額、重複結算與帳本對帳照 SPEC §6.1–§6.3；歸屬與重複在整場上算完才套範圍與過濾 | 後台靠這些數字發現重複派彩與漏寫分錄（憲法第 3 條） | `TestQueryAmounts`、`TestDuplicateSettlements`、`TestLedgerReconciliation`、`TestOrphansUseTheirOwnTime`、`TestDuplicatesInPostgres` |

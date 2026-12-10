@@ -14,6 +14,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // fillCohort 是補位 bot 的族群（SPEC §3 bot_cohort）。演練 bot 還沒有：演練憑證帶出種類之前，演練的帳號會算成真人。
@@ -119,7 +120,7 @@ type acc struct {
 	ops  map[gkey]*opsAcc
 }
 
-var errTooManyRows = &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_TOO_MANY_ROWS, Message: "列數超過上限，請縮小範圍或減少分組"}
+var errTooManyRows = &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_TOO_MANY_ROWS, Message: "列數超過上限，請縮小範圍或減少分組"}
 
 func (a *acc) opsAt(at int64, d dims) *opsAcc {
 	k := gkey{a.p.bucketOf(at), a.p.mask(d, true)}

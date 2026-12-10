@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // 驗收 T11：五種目標各一列理論 RTP 0.96 與 game-rules §10 的變異數；metric_sources 涵蓋三個訊息的每一個欄位。
@@ -73,7 +74,7 @@ func TestResponsesDoNotLeakIdentity(t *testing.T) {
 	svc := NewService(s, "b1", noon)
 	all := groupBy(pb.Dimension_DIMENSION_GAME_ID, pb.Dimension_DIMENSION_PLAYER_KIND, pb.Dimension_DIMENSION_DRILL_ID,
 		pb.Dimension_DIMENSION_BOT_COHORT, pb.Dimension_DIMENSION_RTP_VERSION, pb.Dimension_DIMENSION_BUILD_VERSION, pb.Dimension_DIMENSION_BET_TYPE)
-	res, err := svc.Query(t.Context(), request(both(minutes, all)))
+	res, err := svc.Query(t.Context(), request(both(minutes, all)), opsmetrics.Exclusion{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +93,8 @@ func TestResponsesDoNotLeakIdentity(t *testing.T) {
 
 // 讀不到資料時回一般錯誤（HTTP 層轉成 503），不是請求本身有錯。
 func TestQueryReportsStoreFailure(t *testing.T) {
-	_, err := NewService(failingReader{}, "b1", noon).Query(t.Context(), request(nil))
-	var e *Error
+	_, err := NewService(failingReader{}, "b1", noon).Query(t.Context(), request(nil), opsmetrics.Exclusion{})
+	var e *opsmetrics.Error
 	if err == nil || errors.As(err, &e) {
 		t.Fatalf("資料庫掛掉時應回一般錯誤，得 %v", err)
 	}
