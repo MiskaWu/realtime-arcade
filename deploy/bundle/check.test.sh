@@ -271,6 +271,16 @@ multi_cases=(
   "內容安全政策少了 frame-ancestors|sed -i.bak \"s#; frame-ancestors 'none'##\" site.caddy|少了 frame-ancestors"
   "WebSocket 放行別的網域|sed -i.bak \"s#wss://$domain#wss://evil.example.com#\" site.caddy|connect-src 不能放行 wss://evil.example.com"
   "內容安全政策的指令重複|sed -i.bak \"s#object-src 'none';#object-src 'none'; object-src 'self';#\" site.caddy|object-src 重複"
+  # 那一行以外動到這個標頭的寫法（#146 資安審查）：每一種都能讓部分回應沒有政策或多一份政策，check.sh 只收那一行
+  "內層 handle 用區塊寫法刪掉政策|awk '/handle_path \/slots\// { s = 1 } s && /^\t\thandle \{/ { print; print \"\t\t\theader {\"; print \"\t\t\t\t-Content-Security-Policy\"; print \"\t\t\t}\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/slots/ 底下的內容安全政策要恰好一行"
+  "帶比對器的標頭行刪掉部分路徑的政策|awk '/handle_path \/memory-rush\// { s = 1 } s && /Content-Security-Policy/ { print; print \"\t\theader /v1/* -Content-Security-Policy\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/memory-rush/ 底下的內容安全政策要恰好一行"
+  "reverse_proxy 用 header_down 刪掉政策|awk '/handle_path \/baccarat\// { s = 1 } s && /header_up X-Real-IP/ { print; print \"\t\t\t\theader_down -Content-Security-Policy\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|/baccarat/ 底下的內容安全政策要恰好一行"
+  "用萬用字元刪掉標頭|awk '/handle_path \/slots\// { s = 1 } s && /^\t\thandle \{/ { print; print \"\t\t\theader -Content-*\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|多出「header -Content-"
+  "標頭名稱用變數|awk '/handle_path \/memory-rush\// { s = 1 } s && /^\t\thandle \{/ { print; print \"\t\t\theader {http.request.uri.query.h} x\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|多出「header {http.request.uri.query.h}"
+  "站台最外層刪掉政策|awk '/^\tencode zstd gzip\$/ { print; print \"\theader -Content-Security-Policy\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|只能寫在每款 handle_path 的第一層"
+  "不是服務的 handle_path 動政策|awk '/^\tencode zstd gzip\$/ { print; print \"\thandle_path /zz/* {\"; print \"\t\theader -Content-Security-Policy\"; print \"\t}\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|只能寫在每款 handle_path 的第一層"
+  "大廳多一行延後的政策|awk '/header Cache-Control/ { print; print \"\t\theader >Content-Security-Policy \\\"default-src *\\\"\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|handle @lobby 的內容安全政策要恰好一行"
+  "用 import 引進設定|awk '/handle_path \/slots\// { s = 1 } s && /^\t\thandle \{/ { print; print \"\t\t\timport /etc/caddy/extra.caddy\"; s = 0; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|不用 import"
 )
 
 # 放了 GM 後台的部署包才看得出來的案例：平台服務不呼叫遊戲（D-2026-12-10-B-01 丙），沒有權杖、網址、網段、內部端點與 drop-in；
@@ -387,6 +397,8 @@ prod_cases=(
   "正式包在 edge 多掛預備環境的名稱|sed -i.bak 's#^Network=edge.network:alias=arcade-slots-%i\$#&,alias=arcade-next-memory-rush-%i#' quadlet/arcade-x-slots@.container|別名"
   "正式包多一個預備環境名稱的單元檔|cp quadlet/arcade-migrate.container quadlet/arcade-next-zz.container|單元檔名要照固定格式"
   "正式包放了 GM 的單元|sed 's/$project/arcade/g; s/^Environment=MR_GM_ENV=.*/Environment=MR_GM_ENV=prod/' $tmp/gm/$project/quadlet/$project-x-gm@.container >quadlet/arcade-x-gm@.container|gm 不放進 prod 環境"
+  # 只回報在正式環境等於沒有政策（沒有 report-uri，也沒人看玩家的主控台），只准在預備環境試（#114 P-06、#146 資安審查）
+  "正式包的內容安全政策只回報|sed -i.bak \"s/header Content-Security-Policy \\\"default-src 'self'/header Content-Security-Policy-Report-Only \\\"default-src 'self'/\" site.caddy|要用強制的 header Content-Security-Policy"
 )
 
 for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${prod_cases[@]/#/prod|}"; do
@@ -405,18 +417,18 @@ for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|
   fi
 done
 
-# 內容安全政策從只回報改成強制（預備環境跑過一輪、確認沒有違規之後的下一步，#114 P-06），照樣通過；
-# 每個服務那段都要真的換到（大廳那行本來就是強制，不算）
+# 預備環境可以把內容安全政策改回只回報，試新的政策（#114 P-06；正式環境不行，見 prod_cases），照樣通過；
+# 每個服務那段都要真的換到（大廳那行一直是強制，不算）
 dir="$tmp/case"
 rm -rf "$dir"; cp -R "$tmp/gm/$project" "$dir"
-sed -i.bak 's/header Content-Security-Policy-Report-Only /header Content-Security-Policy /' "$dir/site.caddy" && rm -f "$dir/site.caddy.bak"
-enforced=$(grep -cF "header Content-Security-Policy \"default-src 'self';" "$dir/site.caddy")
-if [[ "$enforced" != 4 ]]; then
-  echo "失敗：改成強制後，四個服務（三款與 GM 後台）那段應該各有一行強制的內容安全政策，現在 $enforced 行"; fail=1
+sed -i.bak "s/header Content-Security-Policy \"default-src 'self'/header Content-Security-Policy-Report-Only \"default-src 'self'/" "$dir/site.caddy" && rm -f "$dir/site.caddy.bak"
+report_only=$(grep -cF "header Content-Security-Policy-Report-Only \"default-src 'self';" "$dir/site.caddy")
+if [[ "$report_only" != 4 ]]; then
+  echo "失敗：改回只回報後，四個服務（三款與 GM 後台）那段應該各有一行只回報的內容安全政策，現在 $report_only 行"; fail=1
 elif "$here/check.sh" "$dir" "$project" >"$tmp/case.log" 2>&1; then
-  echo "通過：內容安全政策改成強制照樣通過"
+  echo "通過：預備環境的內容安全政策改回只回報照樣通過"
 else
-  echo "失敗：內容安全政策改成強制被擋下："; sed 's/^/  /' "$tmp/case.log"; fail=1
+  echo "失敗：預備環境的內容安全政策改回只回報被擋下："; sed 's/^/  /' "$tmp/case.log"; fail=1
 fi
 
 ((fail)) && { echo "check.test.sh：有失敗"; exit 1; }
