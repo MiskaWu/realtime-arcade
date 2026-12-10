@@ -9,5 +9,10 @@ export default defineConfig({
   base: './',
   build: { target: 'es2022' },
   server: { proxy: { '/v1': { target: backend, ws: true } } },
-  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+  test: {
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+    // 樣式的數字（44 px、每款主題的變數）由測試讀 ?raw 檢查；Vitest 預設把 CSS 換成空字串，這裡只放行 ui 底下的樣式
+    css: { include: [/src\/ui\/.*\.css/] },
+  },
 });
