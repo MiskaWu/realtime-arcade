@@ -5,6 +5,13 @@ KIND_memory-rush      := realtime
 CAPS_memory-rush      := sim botai web py golden e2e sqlc buf server
 PY_MODULE_memory-rush := memoryrush_bot
 
+# 搶記憶體的 L1 明寫成自己的規則，多跑一條不開 -race 的數學報告測試：CI 的 L1 每次重新產生報告並和提交的比對（憲法第 3 條）。
+# 前兩行照抄根目錄 Makefile 的 l1-sim-%（明寫的規則會蓋過樣式規則）；根目錄改了 l1-sim-% 要一起改。
+l1-sim-memory-rush:
+	$(GO) test -race -count=1 ./games/memory-rush/internal/sim/...
+	$(GO) test -race -count=20 -run 'TestDeterminism' ./games/memory-rush/internal/sim/
+	$(GO) test -count=1 ./games/memory-rush/internal/mathreport/...
+
 gen-tables-memory-rush:
 	cd games/memory-rush/internal/sim/geom && $(GO) generate ./...
 

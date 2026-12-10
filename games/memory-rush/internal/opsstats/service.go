@@ -18,8 +18,8 @@ import (
 // displayName 是給人看的遊戲名稱。
 const displayName = "搶記憶體"
 
-// mathReportPath 是理論 RTP 與變異數的出處（game-rules §10）。
-const mathReportPath = "games/memory-rush/docs/spec/game-rules.md"
+// mathReportPath 是理論 RTP 與變異數的出處：數學報告（由 cmd/mathreport 從規則數值重算，L1 比對；推導在 game-rules §10）。
+const mathReportPath = "games/memory-rush/docs/math-report.md"
 
 // Service 回答 Describe 與 QueryStats。
 type Service struct {
