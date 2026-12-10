@@ -13,7 +13,7 @@ Entrypoint=/app/backoffice/server
 Network=edge.network:alias=__PROJECT__-backoffice-%i
 # 變數名稱照遊戲的慣例（deploy/README.md「新遊戲的伺服器要配合什麼」）：映像的健康檢查打容器內 8080 的 /readyz。
 # 示範版的進入點讀 MR_ADDR；關機期限是程式裡的 10 秒（platform/backoffice/run.go），這裡照實寫，check.sh 拿它比 StopTimeout；
-# MR_TRUSTED_PROXIES 是對外服務都要的（驗收 E4），示範版還沒讀它：所有訪客共用一個限流桶（D 線接受，改成分來源算時讀它）。
+# MR_TRUSTED_PROXIES 是對外服務都要的（驗收 E4）：伺服器拿它認出 edge-caddy 轉來的訪客來源，限流照來源算（上正式站的條件，資安審查 2026-12-11）。
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_SHUTDOWN_TIMEOUT_MS=10000
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
