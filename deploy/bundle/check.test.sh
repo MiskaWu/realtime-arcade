@@ -103,7 +103,7 @@ q=$tmp/gm/$project/quadlet
 # 關機期限照程式裡實際的 10 秒寫（platform/gm/cmd/server/main.go），check.sh 拿它比停止等待
 gm_keys=$(sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$q/$project-x-gm@.container" | sort | tr '\n' ' ')
 if [[ "$gm_keys" == "GOMEMLIMIT MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES " ]]; then echo "通過：GM 單元只帶伺服器讀的與對外服務都要的變數"; else echo "失敗：GM 單元的變數應該只有 GOMEMLIMIT MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES，現在是：$gm_keys"; fail=1; fi
-has_line "GM 單元：關機期限照程式實際的 10 秒" "$q/$project-x-gm@.container" "Environment=MR_SHUTDOWN_TIMEOUT_MS=10000"
+has_line "GM 單元：關機期限照程式實際的 15 秒（排空 5 秒＋關機 10 秒）" "$q/$project-x-gm@.container" "Environment=MR_SHUTDOWN_TIMEOUT_MS=15000"
 has_line "GM 單元：edge 網路上每個位子一個別名" "$q/$project-x-gm@.container" "Network=edge.network:alias=$project-gm-%i"
 has_line "GM 單元：執行檔在 /app/gm/" "$q/$project-x-gm@.container" "Entrypoint=/app/gm/server"
 if grep -q 'jwt_secret' "$q/$project-x-gm@.container"; then echo "失敗：GM 單元拿到遊戲的 JWT 密鑰"; fail=1; else echo "通過：GM 單元不拿遊戲的 JWT 密鑰"; fi

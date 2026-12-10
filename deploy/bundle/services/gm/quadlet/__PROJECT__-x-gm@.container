@@ -13,10 +13,11 @@ Entrypoint=/app/gm/server
 # 對外只經 edge-caddy（/gm/）；別名寫在 Network= 後面，理由同遊戲的單元
 Network=edge.network:alias=__PROJECT__-gm-%i
 # 變數名稱照遊戲的慣例（deploy/README.md「新遊戲的伺服器要配合什麼」）：映像的健康檢查打容器內 8080 的 /readyz。
-# 這一版的進入點只讀 MR_ADDR；關機期限是程式裡的 10 秒（platform/gm/cmd/server/main.go），這裡照實寫，check.sh 拿它比 StopTimeout；
+# 這一版的進入點只讀 MR_ADDR；關機總期限是程式裡寫死的 15 秒（platform/gm/cmd/server/main.go：/readyz 先回 503 排空 5 秒，
+# 再關監聽、最多等 10 秒），這裡照實寫，check.sh 拿它比 StopTimeout；
 # MR_TRUSTED_PROXIES 是對外服務都要的（驗收 E4），這一版沒有限流、還沒讀它。
 Environment=MR_ADDR=0.0.0.0:8080
-Environment=MR_SHUTDOWN_TIMEOUT_MS=10000
+Environment=MR_SHUTDOWN_TIMEOUT_MS=15000
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
 Environment=GOMEMLIMIT=96MiB
 HealthCmd=CMD /app/bin/healthcheck
@@ -25,7 +26,7 @@ HealthTimeout=4s
 HealthRetries=3
 HealthStartPeriod=10s
 Notify=healthy
-# 停止等待大於伺服器的關機期限（MR_SHUTDOWN_TIMEOUT_MS 10 秒）
+# 停止等待大於伺服器的關機總期限（MR_SHUTDOWN_TIMEOUT_MS 15 秒）
 StopTimeout=20
 ReadOnly=true
 NoNewPrivileges=true

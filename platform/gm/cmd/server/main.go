@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -44,9 +46,24 @@ func run(logger *slog.Logger, listen string) error {
 	if err != nil {
 		return fmt.Errorf("頁面: %w", err)
 	}
+	ln, err := new(net.ListenConfig).Listen(ctx, "tcp", listen)
+	if err != nil {
+		return fmt.Errorf("監聽 %s: %w", listen, err)
+	}
+	return serve(ctx, logger, ln, p, drainDelay)
+}
+
+// drainDelay 是收到停止訊號後、/readyz 回 503 到關監聽之間等的時間：一個健康檢查週期（部署單元的 HealthInterval 5 秒），
+// 讓前面的轉送有機會發現這個位子要停了。加上關機的 10 秒共 15 秒：部署單元的 MR_SHUTDOWN_TIMEOUT_MS 照這個總數寫，
+// 部署檢查（deploy/bundle/check.sh）拿它比單元的停止等待（StopTimeout）。改這裡的秒數要一起改單元與 deploy/bundle/check.test.sh。
+const drainDelay = 5 * time.Second
+
+// serve 在 ln 上提供頁面，直到 ctx 結束。關機照遊戲伺服器的約定（docs/backend.md §8）：先讓 /readyz 回 503，
+// 等 delay 讓前面的轉送發現，再關監聽、等進行中的請求做完（最多 10 秒）。
+func serve(ctx context.Context, logger *slog.Logger, ln net.Listener, p *page, delay time.Duration) error {
+	var draining atomic.Bool
 	hs := &http.Server{
-		Addr:              listen,
-		Handler:           newHandler(p),
+		Handler:           newHandler(p, &draining),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -54,12 +71,21 @@ func run(logger *slog.Logger, listen string) error {
 		MaxHeaderBytes:    16 << 10,
 	}
 	errc := make(chan error, 1)
-	go func() { errc <- hs.ListenAndServe() }()
-	logger.InfoContext(ctx, "GM 後台啟動", "listen", listen)
+	go func() { errc <- hs.Serve(ln) }()
+	logger.InfoContext(ctx, "GM 後台啟動", "listen", ln.Addr().String())
 	select {
 	case err := <-errc:
-		return fmt.Errorf("監聽 %s: %w", listen, err)
+		return fmt.Errorf("監聽 %s: %w", ln.Addr(), err)
 	case <-ctx.Done():
+	}
+	draining.Store(true)
+	logger.InfoContext(ctx, "開始排空", "delay", delay.String())
+	wait := time.NewTimer(delay)
+	select {
+	case <-wait.C:
+	case err := <-errc: // 排空期間監聽自己掛了，就不用再等
+		wait.Stop()
+		return fmt.Errorf("排空時監聽結束: %w", err)
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

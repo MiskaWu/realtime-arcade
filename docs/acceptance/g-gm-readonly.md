@@ -16,4 +16,6 @@
 | GR7 | 監聽位址讀 `MR_ADDR`，沒設只聽 `127.0.0.1:8080`；不需要秘密或資料庫 | `TestListenAddr` |
 | GR8 | 手機直拿（390×844）、手機橫放（844×390）、桌面（1280×800）截圖，交 PR 前 ux-reviewer 審過一輪 | PR 附截圖與審查結論 |
 | GR9 | 外觀和營運後台、大廳同一套（擁有者 2026-12-11）：頁首插圖用平台素材（讀屏略過），由頁面自己送（同源），內容與 `platform/web/ui-kit/assets/` 那份一致；樣式表引用的每張圖都送得出來；樣式表的符記值與平台符記檔一致，`:root` 以外不寫死顏色 | `TestHeaderIllustrationServedFromUIKit`、`TestStyleIllustration`、`TestStyleUsesPlatformTokens`；截圖在 `platform/gm/screens/` |
+| GR10 | 收到停止訊號：`/readyz` 先回 503（`/healthz` 與頁面照常），等排空時間到了才關監聽（docs/backend.md §8 第 1 步） | `TestReadyzFailsWhileDraining`、`TestServeDrainsBeforeShutdown` |
+| GR11 | 示範服務打開寫入是登記過的例外：`platform/gm` 裡 `Policy.Writes` 不是寫死 `false` 的地方都要登記理由，過期的登記也會紅（ADR-0005 決策 5） | `platform/gm/writes_guard_test.go` 的 `TestWritesOpenOnlyWhereRegistered`、`TestWritesSettingsFindsEveryForm` |
 | A | 07 A 節：A1、A2、A6、A7 | CI；流程審查 |
