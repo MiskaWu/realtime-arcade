@@ -4,7 +4,6 @@
 package api
 
 import (
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -13,8 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -22,13 +19,12 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // 參數。
 const (
-	MaxNameRunes    = 16
 	maxBodyBytes    = 4 << 10
 	bodyReadTimeout = 5 * time.Second // 讀請求本文的期限（公開埠不設 ReadTimeout，見 decode）
 )
@@ -39,7 +35,7 @@ const wsURL = "v1/ws"
 
 // Config 是 api 的依賴。
 type Config struct {
-	Signer   *token.Signer
+	Signer   *session.Signer // 簽發者是 baccarat 的登入憑證（platform/session）
 	WS       http.Handler    // GET /v1/ws（table.Table）
 	Down     <-chan struct{} // 牌桌結束後關閉：/readyz 從此回 503
 	Web      fs.FS           // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
@@ -87,39 +83,20 @@ func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
-	name := cleanName(req.GetDisplayName())
-	if name == "" {
-		name = fmt.Sprintf("Guest-%04d", ids.Uint64()%10000)
-	}
+	// 取名規則（去控制與格式字元、截到 16 字、空的給 Guest-NNNN）由 platform/session 統一。
+	name := session.DisplayName(req.GetDisplayName(), ids.Uint64())
 	// 積分在連上牌桌時才發（table.join）：只登入不進桌的不佔帳本。
 	id, now := ids.UUID(), s.cfg.Clock.Now()
-	tok, err := s.cfg.Signer.Sign(token.Claims{Sub: id, Name: name}, now, token.AccessTTL)
+	claims := session.Claims{Kind: session.KindAccess, Sub: id, Name: name}
+	tok, err := s.cfg.Signer.Sign(&claims, now, session.AccessTTL)
 	if err != nil {
 		s.internal(w, r, "簽發 access token 失敗", err)
 		return
 	}
 	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
-		PlayerId: id, DisplayName: name, AccessToken: tok, ExpiresAt: now.Add(token.AccessTTL).Unix(),
+		PlayerId: id, DisplayName: name, AccessToken: tok, ExpiresAt: claims.Exp,
 		WsUrl: wsURL, Balance: ledger.NewPlayerGrant,
 	})
-}
-
-// cleanName 去掉控制字元與前後空白，截到 16 個字元（proto 註解：伺服器會過濾）。
-func cleanName(s string) string {
-	if !utf8.ValidString(s) {
-		s = strings.ToValidUTF8(s, "")
-	}
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s)
-	s = strings.TrimSpace(s)
-	if utf8.RuneCountInString(s) > MaxNameRunes {
-		s = strings.TrimSpace(string([]rune(s)[:MaxNameRunes]))
-	}
-	return s
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {

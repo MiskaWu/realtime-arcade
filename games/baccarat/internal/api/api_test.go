@@ -15,16 +15,20 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 const proxy = "172.30.0.2"
 
 func newServer() (*Server, chan struct{}) {
+	signer, err := session.New("baccarat", []byte(strings.Repeat("k", 32)))
+	if err != nil {
+		panic(err)
+	}
 	down := make(chan struct{})
 	return New(Config{
-		Signer: token.New([]byte(strings.Repeat("k", 32))), WS: http.NotFoundHandler(), Down: down, Clock: clock.Real{},
+		Signer: signer, WS: http.NotFoundHandler(), Down: down, Clock: clock.Real{},
 		Logger: slog.New(slog.DiscardHandler), GuestCap: 2, Proxies: []netip.Addr{netip.MustParseAddr(proxy)},
 		Web: fstest.MapFS{
 			"index.html":      {Data: []byte("首頁")},
@@ -64,16 +68,22 @@ func TestGuestLogin(t *testing.T) {
 	if resp.GetDisplayName() != "阿明" || resp.GetBalance() != ledger.NewPlayerGrant || resp.GetWsUrl() != "v1/ws" {
 		t.Errorf("回應 %v", &resp)
 	}
-	c, err := s.cfg.Signer.Verify(resp.GetAccessToken(), time.Now())
-	if err != nil || c.Sub != resp.GetPlayerId() || c.Name != "阿明" {
-		t.Errorf("token 的內容 %+v %v", c, err)
+	// 登入憑證由 platform/session 簽：用途是 access、簽發者是 baccarat（別款遊戲或別種用途的憑證在這裡驗不過）。
+	var c session.Claims
+	err := s.cfg.Signer.Verify(resp.GetAccessToken(), session.KindAccess, time.Now(), &c)
+	if err != nil || c.Sub != resp.GetPlayerId() || c.Name != "阿明" || c.Iss != "baccarat" || resp.GetExpiresAt() != c.Exp {
+		t.Errorf("token 的內容 %+v（expires_at %d）%v", c, resp.GetExpiresAt(), err)
 	}
-	if w := login(t, s, `{"displayName":1}`, "1.1.1.1", ""); w.Code != http.StatusBadRequest {
-		t.Errorf("本文不合法應回 400：%d", w.Code)
+	w = login(t, s, `{"displayName":"  "}`, "1.1.1.2", "")
+	if err := protojson.Unmarshal(w.Body.Bytes(), &resp); err != nil || !strings.HasPrefix(resp.GetDisplayName(), "Guest-") {
+		t.Errorf("清完是空的名字應給訪客名：%q %v", resp.GetDisplayName(), err)
 	}
-	long := cleanName(strings.Repeat("長", 40))
-	if utf8.RuneCountInString(long) != MaxNameRunes || cleanName(" \t\u200b ") != "" || cleanName("a\xffb") != "ab" {
-		t.Error("名字沒有照規則清理")
+	if code := login(t, s, `{"displayName":1}`, "1.1.1.1", "").Code; code != http.StatusBadRequest {
+		t.Errorf("本文不合法應回 400：%d", code)
+	}
+	w = login(t, s, `{"displayName":"`+strings.Repeat("長", 40)+`"}`, "1.1.1.3", "")
+	if err := protojson.Unmarshal(w.Body.Bytes(), &resp); err != nil || utf8.RuneCountInString(resp.GetDisplayName()) != session.MaxNameRunes {
+		t.Errorf("名字應截到 %d 字：%q %v", session.MaxNameRunes, resp.GetDisplayName(), err)
 	}
 }
 

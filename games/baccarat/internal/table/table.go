@@ -13,8 +13,8 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // inputQueue 是每桌玩家指令的輸入佇列（table.md §3 INPUT_QUEUE）。
@@ -32,7 +32,7 @@ type Config struct {
 	ID          string
 	Ledger      ledger.Ledger
 	NewSeed     func() prf.Seed
-	Signer      *token.Signer
+	Signer      *session.Signer // 驗 Hello 的登入憑證（用途 access、簽發者 baccarat）
 	Clock       clock.Clock
 	Metrics     *Metrics
 	Logger      *slog.Logger

@@ -14,6 +14,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 // 待遷移：platform/wsconn 還不存在，連線這一層從搶記憶體的 internal/room/conn.go 複製後改成單一牌桌（遊戲之間不得 import，憲法第 13 條）。
@@ -265,8 +266,8 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		t.refuse(ctx, ws, closeVersion)
 		return
 	}
-	claims, err := t.cfg.Signer.Verify(hello.GetAccessToken(), t.cfg.Clock.Now())
-	if err != nil {
+	var claims session.Claims
+	if err := t.cfg.Signer.Verify(hello.GetAccessToken(), session.KindAccess, t.cfg.Clock.Now(), &claims); err != nil {
 		t.refuse(ctx, ws, closeUnauthenticated)
 		return
 	}
