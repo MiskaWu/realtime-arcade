@@ -43,6 +43,14 @@ done
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
 if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project" "$tmp/plat/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+# 預備環境照真正的宣告（deploy/services.json）放兩個後台：GM 後台的伺服器（GM 線：唯讀加免登入展示身分）合併後宣告 server，下一次 main 部署就上預備環境
+if np=$("$here/../ci/services.sh" next platform 2>"$tmp/svc.err"); then
+  for p in gm backoffice; do
+    if [[ " $np " == *" $p "* ]]; then echo "通過：預備環境放平台服務 $p"; else echo "失敗：預備環境沒放平台服務 $p（services.sh next platform 是「$np」）"; fail=1; fi
+  done
+else
+  echo "失敗：讀不到預備環境的平台服務："; sed "s/^/  /" "$tmp/svc.err"; fail=1
+fi
 
 # 壓縮檔的版面要合平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 # 根目錄只有 quadlet/、site.caddy、backup.sh（hourly.sh 選配，這裡沒有）；單元檔都在 quadlet/、以專案名稱開頭；沒有符號連結。

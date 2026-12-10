@@ -183,8 +183,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `caps` | 和遊戲同一組能力：`server`（有 `platform/<id>/cmd/server/main.go`）、`web`（有 `platform/<id>/web/package.json`，要先有 `server`）。兩個方向都核對目錄樹：有伺服器卻沒宣告也擋 |
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
 
-GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像與部署包；GM 線的 PR 把 `server`（之後 `web`）加上，下一次 `main` 部署就上預備環境。
-`image.yml` 的部署包檢查已經先用名字產生過放了 GM 的那一包。
+GM 後台是 `caps: ["server"]`、`envs: ["next"]`：伺服器是 GM 線的唯讀版加免登入展示身分（`platform/gm/cmd/server`，和營運後台同一個形狀：讀 `MR_ADDR`、根路徑 `/readyz`、`/healthz`、補回 edge 剝掉的前綴），網址 `/gm/`，預備環境放。
 營運後台是 `caps: ["server"]`、`envs: ["next"]`：預備環境放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`；正式站跟著上架再加 `prod`。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：和別款遊戲一樣的兩個位子、健康檢查、停止等待與 128 MB；

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>GM 後台（示範資料）</title>
+<link rel="stylesheet" href="{{.Base}}static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Realtime Arcade</p>
+    <h1>GM 後台 <span class="badge">示範資料</span></h1>
+    <p class="lead">這是給訪客看的唯讀示範頁。下面的稽核紀錄是預先放好的示範資料，玩家與帳號都是虛構的；這一版沒有接任何遊戲的帳本，也沒有任何修改功能。</p>
+  </div>
+</header>
+<main class="wrap">
+  <section aria-labelledby="perm-title">
+    <h2 id="perm-title">權限表</h2>
+    <p class="note">四種角色對九個動作的權限，直接由後台程式的權限表產生。標「寫入」的動作會改變狀態；這個示範頁沒有開放任何寫入。</p>
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="perm-title">
+      <table class="perm">
+        <thead>
+          <tr><th scope="col">動作</th><th scope="col" class="desc">說明</th>{{range .Roles}}<th scope="col">{{.}}</th>{{end}}</tr>
+        </thead>
+        <tbody>
+          {{range .Actions}}<tr>
+            <th scope="row">{{.Name}}{{if .Write}} <span class="tag">寫入</span>{{end}}<code>{{.Code}}</code></th>
+            <td class="desc">{{.Desc}}</td>
+            {{range .Cells}}<td class="{{if .Allowed}}yes{{else}}no{{end}}" data-cell="{{.Key}}">{{if .Allowed}}允許{{else}}拒絕{{end}}</td>{{end}}
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="audit-title">
+    <h2 id="audit-title">稽核紀錄 <span class="badge">示範資料</span></h2>
+    {{if .ChainOK}}<p class="chain ok">雜湊鏈驗證通過：共 {{len .Records}} 筆，每一筆都接在前一筆的雜湊後面，改動、刪掉或插入任何一筆都會驗不過。</p>
+    {{else}}<p class="chain bad">雜湊鏈驗證失敗：{{.ChainError}}</p>{{end}}
+    <p class="note">每一道指令都寫一筆，被拒的也寫；要記帳的指令先寫「記帳中」，記完再寫結果。超過門檻的調整成為申請，要另一位核准人核准才生效。</p>
+    <div class="scroll" tabindex="0" role="region" aria-labelledby="audit-title">
+      <table class="audit">
+        <thead>
+          <tr><th scope="col">#</th><th scope="col">時間（台北）</th><th scope="col">帳號</th><th scope="col">動作</th><th scope="col">對象</th><th scope="col" class="num">積分</th><th scope="col">原因</th><th scope="col">結果</th><th scope="col">雜湊（前 12 碼）</th></tr>
+        </thead>
+        <tbody>
+          {{range .Records}}<tr>
+            <td class="mono" data-label="#">{{.Seq}}</td>
+            <td class="mono nowrap" data-label="時間">{{.At}}</td>
+            <td class="nowrap" data-label="帳號">{{.Actor}}<span class="sub">{{.Roles}}</span></td>
+            <td class="nowrap" data-label="動作">{{.Action}}</td>
+            <td class="mono nowrap" data-label="對象">{{.Target}}</td>
+            <td class="mono num" data-label="積分">{{.Amount}}</td>
+            <td data-label="原因">{{.Note}}</td>
+            <td class="out {{.OutcomeClass}}" data-label="結果">{{.Outcome}}</td>
+            <td class="mono" data-label="雜湊">{{.Hash}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <p class="later">之後會補：玩家查詢、待核准的申請、可以切換角色的展示身分。</p>
+</main>
+</body>
+</html>
