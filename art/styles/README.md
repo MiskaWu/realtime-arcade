@@ -14,11 +14,11 @@
 | `memory-rush/hero.png` | `style-memrush-hero` | v2 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-08 | 俯視電路板漁場、四個 I/O 埠砲台、五種目標物、漲價走線；v2 改回深藍綠板、降低背景對比、顯示卡改槍灰配銅色 | 已核准 |
 | `memory-rush/moodboard.png` | `style-memrush-moodboard` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-08 | art-direction §2 的八色與四座位色、像素與無襯線字體方向、防焊漆銅箔金手指材質、命中特效樣本 | 已核准 |
 | `memory-rush/components.png` | `style-memrush-components` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-08 | 記憶體目標物、I/O 埠砲台、HUD 底板 | 已核准 |
-| `baccarat/hero.png` | `bac-dir-a-felt` | v2 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 左右對決版面：閒藍、莊紅、和綠三塊絨布加黃銅鑲邊、暖色聚光、黃銅倒數環、黏土籌碼；v2 只把兩顆次要按鈕改成左右並排 | 已選定（v1） |
+| `baccarat/hero.png` | `bac-dir-a-felt` | v2 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 左右對決版面：閒藍、莊紅、和綠三塊絨布加黃銅鑲邊、暖色聚光、黃銅倒數環、黏土籌碼；v2 只把兩顆次要按鈕改成左右並排 | 已選定（擁有者選 v1；檔案是只改按鈕排列的 v2） |
 | `baccarat/moodboard.png` | `bac-style-moodboard` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 十格色票、絨布與黃銅材質、四枚籌碼、牌背與牌面、字體與倒數環 | 自動接受，待擁有者過目 |
 | `baccarat/components.png` | `bac-style-components` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 押注區三態（一般、贏、壓暗）、籌碼選中與停用、倒數環一般與快截止、按鈕四態 | 自動接受，待擁有者過目 |
 | `slots/hero.png` | `slots-dir-a-tubes-orchard` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 霓虹果園：深色磚牆、洋紅加青色雙霓虹管框、霓虹管描邊的水果符號、中獎連線、右欄三塊面板、藍色圓形主鈕 | 已選定 |
-| `slots/hero-quarry.png` | `slots-dir-a-tubes-quarry` | v2 | 1671×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 霓虹礦坑：岩壁坑道、青色加琥珀雙框、霓虹管寶石與 AKQJ；v2 把上列、右欄、主鈕改成與果園同款，背景壓暗 | 已選定（v1） |
+| `slots/hero-quarry.png` | `slots-dir-a-tubes-quarry` | v2 | 1671×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 霓虹礦坑：岩壁坑道、青色加琥珀雙框、霓虹管寶石與 AKQJ；v2 把上列、右欄、主鈕改成與果園同款，背景壓暗 | 已選定（擁有者選 v1；檔案是改成與果園同款的 v2） |
 | `slots/moodboard.png` | `slots-style-moodboard` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 兩款各一列色票、霓虹管材質（磚牆／岩壁）、符號樣本；共用的轉輪格與兩色主鈕 | 自動接受，待擁有者過目 |
 | `slots/components.png` | `slots-style-components` | v1 | 1672×941 | easel（官方 Codex，gpt-image，圖內嵌 C2PA 內容憑證） | 2026-12-09 | 轉輪格三態、兩款框角、主鈕各狀態、資訊面板與押注鍵 | 自動接受，待擁有者過目 |
 
