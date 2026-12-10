@@ -63,9 +63,10 @@ for i in "${!games[@]}"; do
   for a in "$addr" "$admin"; do
     if (exec 3<>"/dev/tcp/${a%:*}/${a##*:}") 2>/dev/null; then echo "$a 已被占用：換一個 PORT_OFFSET，或等上一輪的伺服器關完"; exit 1; fi
   done
-  # 每 IP 的訪客登入上限調高：所有 bot 都從本機連。關機等待調短（演練結束時手上的局都已打完），
+  # 每 IP 的訪客登入上限與每來源的連線上限調高：所有 bot 都從本機連，是同一個來源（platform/sourcelimit）。關機等待調短（演練結束時手上的局都已打完），
   # 但要大於搶記憶體留給落庫排空的 10 秒：等於或小於時，等房間的期限一開始就過了，0 間房也回逾時、結束碼 1。
   MR_ADDR=$addr MR_ADMIN_ADDR=$admin MR_TEST_MODE=1 MR_GUEST_PER_MIN=100000 MR_MAX_ROOMS=1000 MR_SHUTDOWN_TIMEOUT_MS=30000 \
+    MR_CONN_PER_SOURCE=16384 MR_CONN_PENDING=16384 MR_CONN_MAX_SOURCES=16384 MR_CONN_BLOCK_PENDING=16384 MR_CONN_BLOCK_SOURCES=16384 \
     "bin/gameday/bin/$g-server" >"$out/$g-server.log" 2>&1 &
   servers+=($!)
   addrs+=("$addr")

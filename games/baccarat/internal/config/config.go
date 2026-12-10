@@ -14,17 +14,28 @@ import (
 
 // Config 是伺服器的全部設定。
 type Config struct {
-	Addr            string // 公開埠
-	AdminAddr       string // 管理埠（/metrics、/debug/pprof），只綁本機或私有網段
-	JWTSecret       []byte // 至少 32 位元組
-	WebDir          string // 非空時由同一個伺服器提供前端靜態檔
-	TestMode        bool   // 公開埠綁本機時允許預設密鑰
-	GuestPerMin     int    // 每 IP 每分鐘的訪客登入上限
+	Addr            string     // 公開埠
+	AdminAddr       string     // 管理埠（/metrics、/debug/pprof），只綁本機或私有網段
+	JWTSecret       []byte     // 至少 32 位元組
+	WebDir          string     // 非空時由同一個伺服器提供前端靜態檔
+	TestMode        bool       // 公開埠綁本機時允許預設密鑰
+	GuestPerMin     int        // 每個來源每分鐘的訪客登入上限（來源：IPv4 單一位址、IPv6 一個 /64）
+	Conn            ConnLimits // 每來源的連線上限（protocol.md §5.3）
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	StatsAddr       string       // 營運統計的監聽埠；空 = 不開
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
+}
+
+// ConnLimits 是 /v1/ws 的每來源連線上限（protocol.md §5.3；欄位與順序同 platform/sourcelimit 的 ConnConfig，app 直接轉型）。
+// 區塊是 IPv4 /24、IPv6 /48。
+type ConnLimits struct {
+	PerSource    int // 同一個來源同時幾條連線（含還沒送 Hello 的）
+	Pending      int // 全站還沒完成握手的連線
+	MaxSources   int // 全站有完成握手的連線的來源數
+	BlockPending int // 同一個區塊還沒完成握手的連線
+	BlockSources int // 同一個區塊有完成握手的連線的來源數
 }
 
 // minKeyBytes 是營運金鑰最少的位元組數（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
@@ -60,6 +71,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
 		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
+	}
+	if c.Conn, err = loadConn(get); err != nil {
+		return c, err
 	}
 	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
 	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
@@ -120,6 +134,32 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收本機或私有網段的 IP 字面值，或 localhost: %w", c.StatsAddr, err)
 	}
 	return nil
+}
+
+// loadConn 讀每來源的連線上限。預設是正式值（protocol.md §5.3）；L3 與演練的用戶端都從同一個位址連，
+// 用環境變數調高（同 MR_GUEST_PER_MIN）。區塊的不得大於全站的。
+func loadConn(get func(k, def string) string) (ConnLimits, error) {
+	var l ConnLimits
+	for _, f := range []struct {
+		key, def string
+		dst      *int
+	}{
+		{"MR_CONN_PER_SOURCE", "4", &l.PerSource},
+		{"MR_CONN_PENDING", "1024", &l.Pending},
+		{"MR_CONN_MAX_SOURCES", "512", &l.MaxSources},
+		{"MR_CONN_BLOCK_PENDING", "128", &l.BlockPending},
+		{"MR_CONN_BLOCK_SOURCES", "64", &l.BlockSources},
+	} {
+		v, err := strconv.Atoi(get(f.key, f.def))
+		if err != nil || v < 1 {
+			return l, fmt.Errorf("%s 要是正整數: %w", f.key, ErrInvalid)
+		}
+		*f.dst = v
+	}
+	if l.BlockPending > l.Pending || l.BlockSources > l.MaxSources {
+		return l, fmt.Errorf("MR_CONN_BLOCK_PENDING、MR_CONN_BLOCK_SOURCES 不得大於全站的 MR_CONN_PENDING、MR_CONN_MAX_SOURCES: %w", ErrInvalid)
+	}
+	return l, nil
 }
 
 // isLoopback 回報 host:port 是否綁在本機（localhost、127.0.0.0/8、::1）。
@@ -201,6 +241,8 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
+		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
+		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
 	}
 }

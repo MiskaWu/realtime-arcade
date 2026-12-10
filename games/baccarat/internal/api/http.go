@@ -7,80 +7,34 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 )
-
-// limiter 是每個 key 一個權杖桶（容量 n，每 per 補滿）；表太大時清掉已補滿的項目。
-type limiter struct {
-	mu      sync.Mutex
-	n       float64
-	per     time.Duration
-	buckets map[string]*bucket
-}
-
-type bucket struct {
-	tokens float64
-	last   time.Time
-}
-
-func newLimiter(n int, per time.Duration) *limiter {
-	return &limiter{n: float64(n), per: per, buckets: map[string]*bucket{}}
-}
-
-func (l *limiter) allow(key string, now time.Time) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b, ok := l.buckets[key]
-	if !ok {
-		if len(l.buckets) >= 10_000 {
-			l.prune(now)
-		}
-		b = &bucket{tokens: l.n, last: now}
-		l.buckets[key] = b
-	}
-	b.tokens = min(l.n, b.tokens+l.n*now.Sub(b.last).Seconds()/l.per.Seconds())
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
-	return true
-}
-
-func (l *limiter) prune(now time.Time) {
-	for k, b := range l.buckets {
-		if now.Sub(b.last) >= l.per {
-			delete(l.buckets, k)
-		}
-	}
-}
 
 // realIPHeader 由 edge-caddy 一律覆寫成它算出的來源位址（部署包站台設定的 header_up）。
 const realIPHeader = "X-Real-IP"
 
-// clientIP 是限流用的來源位址：TCP 對端；對端是受信任的代理時，改用它覆寫的 X-Real-IP。
+// clientIP 是限流與連線上限用的來源位址：TCP 對端；對端是受信任的代理時，改用它覆寫的 X-Real-IP。
+// 位址怎麼歸成來源（IPv6 取 /64）由 platform/sourcelimit 決定；對端位址解不開時回零值，模組把它們歸成同一個來源。
 // 標頭缺少、重複或不是位址時退回對端：寧可把代理後面的人算成同一個來源，也不讓人自報位址。
 // X-Forwarded-For 一律不看（用戶端自己就能填；經 Cloudflare 時最右邊是 Cloudflare 的位址）。
-func (s *Server) clientIP(r *http.Request) string {
+func (s *Server) clientIP(r *http.Request) netip.Addr {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		return netip.Addr{}
 	}
 	peer := ap.Addr().Unmap().WithZone("")
 	if !slices.Contains(s.cfg.Proxies, peer) {
-		return peer.String()
+		return peer
 	}
 	vals := r.Header.Values(realIPHeader)
 	if len(vals) == 1 {
 		if fwd, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
-			return fwd.Unmap().WithZone("").String()
+			return fwd.Unmap().WithZone("")
 		}
 	}
 	// 多半是站台設定漏了 header_up：全站訪客會被算成同一個來源而互相擋掉，只看得到一堆 429，所以留警告。
 	// 只有受信任的代理走得到這裡，外部灌不了日誌。
 	s.cfg.Logger.WarnContext(r.Context(), "受信任的代理沒帶有效的 X-Real-IP，改用對端位址限流", "peer", peer.String(), "values", len(vals))
-	return peer.String()
+	return peer
 }
 
 func securityHeaders(next http.Handler) http.Handler {

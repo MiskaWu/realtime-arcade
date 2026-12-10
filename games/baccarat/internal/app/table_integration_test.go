@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -47,12 +48,26 @@ func newRig(t *testing.T) *rig {
 	return newRigWrapped(t, nil)
 }
 
+// looseConn 是 L3 的每來源連線上限：所有用戶端都從同一個位址連，放寬到不會擋（P-01 的測試另外收緊，見 TestSourceLimitWithLiveConnections）。
+var looseConn = config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}
+
+// rigConfig 是 L3 的伺服器設定。
+func rigConfig() config.Config {
+	return config.Config{
+		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
+	}
+}
+
 // newRigWrapped 同 newRig，公開埠的處理器先經過 wrap（nil 表示不包）。
 func newRigWrapped(t *testing.T, wrap func(http.Handler) http.Handler) *rig {
 	t.Helper()
-	a, err := New(t.Context(), config.Config{
-		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 40 * time.Second,
-	}, slog.New(slog.DiscardHandler), clock.Real{}, "l3")
+	return newRigWith(t, rigConfig(), wrap)
+}
+
+// newRigWith 同 newRigWrapped，設定用 cfg。
+func newRigWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler) *rig {
+	t.Helper()
+	a, err := New(t.Context(), cfg, slog.New(slog.DiscardHandler), clock.Real{}, "l3")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,8 +153,29 @@ func (r *rig) dial(l *pb.GuestLoginResponse) *client {
 // connect 只連上、不送 Hello。
 func (r *rig) connect(l *pb.GuestLoginResponse) *client {
 	r.t.Helper()
-	ws, _, err := websocket.Dial(r.t.Context(), strings.Replace(r.srv.URL, "http", "ws", 1)+prefix+"/"+l.GetWsUrl(), //nolint:bodyclose // 由 websocket 套件管理
-		&websocket.DialOptions{HTTPClient: r.srv.Client()})
+	return r.connectFrom(l, "")
+}
+
+// upgrade 升級成 WebSocket；realIP 非空時帶 X-Real-IP（只有受信任的代理送來的才採用）。被拒時回 HTTP 狀態碼。
+func (r *rig) upgrade(l *pb.GuestLoginResponse, realIP string) (*websocket.Conn, int, error) {
+	r.t.Helper()
+	h := http.Header{}
+	if realIP != "" {
+		h.Set("X-Real-IP", realIP)
+	}
+	ws, resp, err := websocket.Dial(r.t.Context(), strings.Replace(r.srv.URL, "http", "ws", 1)+prefix+"/"+l.GetWsUrl(), //nolint:bodyclose // 由 websocket 套件管理
+		&websocket.DialOptions{HTTPClient: r.srv.Client(), HTTPHeader: h})
+	code := 0
+	if resp != nil {
+		code = resp.StatusCode
+	}
+	return ws, code, err
+}
+
+// connectFrom 同 connect，帶 X-Real-IP（空字串表示不帶）。
+func (r *rig) connectFrom(l *pb.GuestLoginResponse, realIP string) *client {
+	r.t.Helper()
+	ws, _, err := r.upgrade(l, realIP)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -463,3 +499,87 @@ func TestShutdownFinishesTheRound(t *testing.T) {
 		}
 	})
 }
+
+// edge 是部署平台的 edge-caddy：受信任的代理，只有它送來的 X-Real-IP 才採用（驗收 E4）。
+const edge = "172.30.0.2"
+
+// dialFrom 同 dial，帶 X-Real-IP。
+func (r *rig) dialFrom(l *pb.GuestLoginResponse, realIP string) *client {
+	r.t.Helper()
+	c := r.connectFrom(l, realIP)
+	c.send(&pb.ClientMessage{Payload: &pb.ClientMessage_Hello{Hello: &pb.Hello{ProtocolVersion: 1, AccessToken: l.GetAccessToken()}}})
+	return c
+}
+
+// drain 讀到連線結束，回收到幾則下行訊息與關線碼。
+func (c *client) drain() (int, websocket.StatusCode) {
+	n := 0
+	for range c.msgs {
+		n++
+	}
+	return n, c.close
+}
+
+// 每來源的連線上限（protocol.md §5.3，#114 P-01；platform/sourcelimit）：經受信任的代理帶 X-Real-IP，
+// 在連線還活著的時候量。同一來源超過 PerSource 的那條在升級之前就被拒（429），別的來源照常入座；
+// 同一個區塊的未完成握手超過 BlockPending 時，最舊的那條被直接關掉，而且在那之前收不到任何下行；
+// 握手完成後不再算未完成握手，全部斷線後計數歸零（處理者等連線結束才回來，計數才不會提早歸零）。
+func TestSourceLimitWithLiveConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := rigConfig()
+		cfg.Conn = config.ConnLimits{PerSource: 2, Pending: 8, MaxSources: 8, BlockPending: 2, BlockSources: 8}
+		cfg.TrustedProxies = []netip.Addr{netip.MustParseAddr(edge)}
+		r := newRigWith(t, cfg, func(h http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				req.RemoteAddr = edge + ":40000" // 所有請求都經 edge 轉來
+				h.ServeHTTP(w, req)
+			})
+		})
+
+		// 同一來源：兩條完成握手、入座；第三條在升級之前就被拒，別的來源照常入座
+		seated := make([]*client, 0, 3)
+		for _, who := range []string{"甲一", "甲二"} {
+			c := r.dialFrom(r.login(who), "198.51.100.7")
+			wait(c, (*pb.ServerMessage).GetTableSnapshot)
+			seated = append(seated, c)
+		}
+		if _, code, err := r.upgrade(r.login("甲三"), "198.51.100.7"); err == nil || code != http.StatusTooManyRequests {
+			t.Fatalf("同一來源的第三條連線：狀態 %d、錯誤 %v，要在升級之前回 429", code, err)
+		}
+		b := r.dialFrom(r.login("乙"), "203.0.113.9")
+		wait(b, (*pb.ServerMessage).GetTableSnapshot)
+		seated = append(seated, b)
+		synctest.Wait()
+		if st := r.app.conns.Stats(); st.Sources != 2 || st.Pending != 0 || st.Conns != 3 || st.RejectedPerSource != 1 {
+			t.Fatalf("三條在座的連線：%+v，要 2 個來源、0 條未完成握手、3 條連線、同一來源被拒 1 次", st)
+		}
+
+		// 同一個區塊（192.0.2.0/24）的三個來源各開一條、都不送 Hello：第三條進來時擠掉最舊的那條
+		pending := make([]*client, 0, 3)
+		for _, ip := range []string{"192.0.2.1", "192.0.2.2", "192.0.2.3"} {
+			pending = append(pending, r.connectFrom(r.login("丙"+ip), ip))
+			synctest.Wait()
+		}
+		if n, code := pending[0].drain(); n != 0 || code == closeHelloTimeoutCode {
+			t.Fatalf("被擠掉的那條收到 %d 則下行、關線碼 %d：要在送出任何狀態之前就被直接關掉（不是等到握手逾時）", n, code)
+		}
+		if st := r.app.conns.Stats(); st.Pending != 2 || st.EvictedBlockPending != 1 {
+			t.Fatalf("區塊的未完成握手：%+v，要剩 2 條、擠掉 1 次", st)
+		}
+
+		// 全部斷線：沒送 Hello 的等握手逾時，在座的自己關；處理者都回來之後計數歸零
+		for _, c := range seated {
+			_ = c.ws.Close(websocket.StatusNormalClosure, "")
+		}
+		for _, c := range append(seated, pending[1:]...) {
+			c.drain()
+		}
+		synctest.Wait()
+		if st := r.app.conns.Stats(); st.Sources != 0 || st.Blocks != 0 || st.Conns != 0 || st.Pending != 0 {
+			t.Fatalf("全部斷線之後：%+v，要全部歸零", st)
+		}
+	})
+}
+
+// closeHelloTimeoutCode 是握手逾時的關線碼（protocol.md §6.2）：被擠掉的連線不該等到它。
+const closeHelloTimeoutCode websocket.StatusCode = 4002

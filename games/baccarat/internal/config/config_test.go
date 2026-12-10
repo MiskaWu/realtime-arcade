@@ -144,3 +144,63 @@ func TestTrustedProxies(t *testing.T) {
 		})
 	}
 }
+
+// 每來源的連線上限（protocol.md §5.3，platform/sourcelimit）：預設是正式值；L3 與演練的用戶端都從同一個位址連，
+// 要能調高（同 MR_GUEST_PER_MIN）；區塊的不得大於全站的。
+func TestConnLimits(t *testing.T) {
+	prod := ConnLimits{PerSource: 4, Pending: 1024, MaxSources: 512, BlockPending: 128, BlockSources: 64}
+	env := func(kv ...string) map[string]string {
+		m := map[string]string{"MR_TEST_MODE": "1"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	tests := []struct {
+		name string
+		env  map[string]string
+		want ConnLimits
+		err  error
+	}{
+		{"預設是正式值", env(), prod, nil},
+		{
+			"全部調高", env("MR_CONN_PER_SOURCE", "100000", "MR_CONN_PENDING", "90000", "MR_CONN_MAX_SOURCES", "80000",
+				"MR_CONN_BLOCK_PENDING", "70000", "MR_CONN_BLOCK_SOURCES", "60000"),
+			ConnLimits{PerSource: 100000, Pending: 90000, MaxSources: 80000, BlockPending: 70000, BlockSources: 60000},
+			nil,
+		},
+		{"零不合法", env("MR_CONN_PER_SOURCE", "0"), ConnLimits{}, ErrInvalid},
+		{"負數不合法", env("MR_CONN_PENDING", "-1"), ConnLimits{}, ErrInvalid},
+		{"非數字", env("MR_CONN_MAX_SOURCES", "x"), ConnLimits{}, ErrInvalid},
+		{"區塊的未完成握手大於全站的", env("MR_CONN_BLOCK_PENDING", "1025"), ConnLimits{}, ErrInvalid},
+		{"區塊的來源數大於全站的", env("MR_CONN_BLOCK_SOURCES", "513"), ConnLimits{}, ErrInvalid},
+		{
+			"區塊等於全站照收", env("MR_CONN_BLOCK_PENDING", "1024", "MR_CONN_BLOCK_SOURCES", "512"),
+			ConnLimits{PerSource: 4, Pending: 1024, MaxSources: 512, BlockPending: 1024, BlockSources: 512},
+			nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(lookup(tt.env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err == nil && c.Conn != tt.want {
+				t.Errorf("Conn = %+v，要 %+v", c.Conn, tt.want)
+			}
+		})
+	}
+	// 啟動日誌的設定摘要寫出實際的值，營運看得到正式環境用的是哪一組
+	c, err := Load(lookup(env()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := c.Masked()
+	for k, want := range map[string]int{"conn_per_source": 4, "conn_pending": 1024, "conn_max_sources": 512, "conn_block_pending": 128, "conn_block_sources": 64} {
+		i := slices.Index(m, any(k))
+		if i < 0 || i+1 >= len(m) || m[i+1] != any(want) {
+			t.Errorf("設定摘要的 %s 要是 %d：%v", k, want, m)
+		}
+	}
+}

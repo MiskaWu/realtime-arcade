@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,19 +18,33 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 const proxy = "172.30.0.2"
 
 func newServer() (*Server, chan struct{}) {
+	return newServerWS(http.NotFoundHandler(), sourcelimit.ConnConfig{PerSource: 4, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8})
+}
+
+// newServerWS 同 newServer，/v1/ws 交給 ws、連線上限用 conn。登入每個來源 2 次。
+func newServerWS(ws http.Handler, conn sourcelimit.ConnConfig) (*Server, chan struct{}) {
 	signer, err := session.New("baccarat", []byte(strings.Repeat("k", 32)))
+	if err != nil {
+		panic(err)
+	}
+	guests, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: 2, Per: time.Minute, MaxKeys: 100})
+	if err != nil {
+		panic(err)
+	}
+	conns, err := sourcelimit.NewConns(conn)
 	if err != nil {
 		panic(err)
 	}
 	down := make(chan struct{})
 	return New(Config{
-		Signer: signer, WS: http.NotFoundHandler(), Down: down, Clock: clock.Real{},
-		Logger: slog.New(slog.DiscardHandler), GuestCap: 2, Proxies: []netip.Addr{netip.MustParseAddr(proxy)},
+		Signer: signer, WS: ws, Down: down, Clock: clock.Real{}, Guests: guests, Conns: conns,
+		Logger: slog.New(slog.DiscardHandler), Proxies: []netip.Addr{netip.MustParseAddr(proxy)},
 		Web: fstest.MapFS{
 			"index.html":      {Data: []byte("首頁")},
 			"assets/app-1.js": {Data: []byte("程式")},
@@ -101,6 +116,9 @@ func TestGuestLimit(t *testing.T) {
 		{"代理後面的不同來源", func(int) string { return proxy }, ip, false},
 		{"代理後面的同一個來源", func(int) string { return proxy }, func(int) string { return "2.2.2.2" }, true},
 		{"代理沒帶來源就算同一個", func(int) string { return proxy }, func(int) string { return "" }, true},
+		// IPv6 以 /64 為一個來源（platform/sourcelimit）：同一個 /64 換位址不多拿額度，不同的 /64 各算各的
+		{"代理後面同一個 /64 的不同 IPv6 位址", func(int) string { return proxy }, func(i int) string { return "2001:db8:1:2::" + strconv.Itoa(i+1) }, true},
+		{"代理後面不同的 /64", func(int) string { return proxy }, func(i int) string { return "2001:db8:1:" + strconv.Itoa(i+10) + "::1" }, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -151,4 +169,59 @@ func TestStatic(t *testing.T) {
 			t.Errorf("%s 沒有安全標頭", path)
 		}
 	}
+}
+
+// /v1/ws 先經過每來源的連線上限（protocol.md §5.3）：票放在請求的 context 裡給處理者，來源照 clientIP
+// （只有受信任的代理送來的 X-Real-IP 才採用；IPv6 以 /64 為一個來源）。
+func TestWSGoesThroughSourceLimit(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, from, realIP, want string }{
+		{"直接連進來", "10.1.1.5", "", "10.1.1.5/32"},
+		{"直接連進來自報位址沒有用", "10.1.1.5", "1.2.3.4", "10.1.1.5/32"},
+		{"代理代報", proxy, "1.2.3.4", "1.2.3.4/32"},
+		{"代理代報的 IPv6 歸到 /64", proxy, "2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			ws := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if tk := sourcelimit.FromContext(r.Context()); tk != nil {
+					got = tk.Source().String()
+				}
+			})
+			s, _ := newServerWS(ws, sourcelimit.ConnConfig{PerSource: 4, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8})
+			do(t, s, http.MethodGet, "/v1/ws", "", c.from, c.realIP)
+			if got != c.want {
+				t.Errorf("處理者拿到的來源是 %q，要 %q（沒拿到票表示 /v1/ws 沒經過連線上限）", got, c.want)
+			}
+		})
+	}
+}
+
+// 同一個來源的同時連線超過 PerSource 時，在升級之前就回 429，處理者不會被呼叫；別的來源照常進得來。
+func TestWSPerSourceRejectedBeforeUpgrade(t *testing.T) {
+	t.Parallel()
+	hold, entered := make(chan struct{}), make(chan struct{}, 4)
+	ws := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
+		entered <- struct{}{}
+		<-hold // 處理者等連線結束才回來；這裡用 hold 代表連線還活著
+	})
+	s, _ := newServerWS(ws, sourcelimit.ConnConfig{PerSource: 1, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		do(t, s, http.MethodGet, "/v1/ws", "", proxy, "1.2.3.4")
+	}()
+	<-entered
+	if code := do(t, s, http.MethodGet, "/v1/ws", "", proxy, "1.2.3.4").Code; code != http.StatusTooManyRequests {
+		t.Errorf("同一個來源的第二條連線得到 %d，要 429", code)
+	}
+	go func() { do(t, s, http.MethodGet, "/v1/ws", "", proxy, "5.6.7.8") }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Error("別的來源進不來")
+	}
+	close(hold)
+	<-done
 }
