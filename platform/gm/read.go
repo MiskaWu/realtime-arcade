@@ -1,0 +1,143 @@
+package gm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// PlayerView 是查一位玩家看到的樣子：帳本的餘額，加上稽核紀錄裡生效了的 GM 調整。
+// 遊戲裡每一局的輸贏不在這裡：局紀錄要等遊戲提供唯讀的查詢（ADR-0005 決策 4 的局紀錄連接埠）。
+type PlayerView struct {
+	Game        GameID
+	Player      PlayerID
+	Balance     int64
+	Adjustments []Adjustment // 新的在前
+}
+
+// Adjustment 是一筆生效了的 GM 調整：直接生效的，或申請經核准套用的。
+type Adjustment struct {
+	At         time.Time  // 生效的時間（結果紀錄的時間）
+	Command    CommandID  // 直接生效的調整，或核准那一道指令
+	Request    RequestID  // 經過申請的才有
+	Amount     int64      // 正數補發、負數扣回
+	Reason     string     // 提出時寫的原因
+	By         OperatorID // 提出或直接調整的人
+	ApprovedBy OperatorID // 核准的人；直接生效的沒有
+	Demo       bool       // 生效那一筆是示範身分做的
+}
+
+// Player 查一位玩家在一款遊戲的餘額與生效了的 GM 調整。帳本不認得這位玩家時回 ErrNoPlayer。
+func (s *Service) Player(ctx context.Context, a Actor, g GameID, p PlayerID) (PlayerView, error) {
+	if err := authorize(a, ActionViewPlayer); err != nil {
+		return PlayerView{}, err
+	}
+	ledger, ok := s.ledgers[g]
+	if !ok {
+		return PlayerView{}, fmt.Errorf("不認得遊戲 %q：%w", g, ErrInvalid)
+	}
+	if a.Demo && slices.Contains(s.policy.NoDemo, g) {
+		return PlayerView{}, fmt.Errorf("查 %s：%w", g, ErrDemoGame)
+	}
+	wallet, err := PlayerAccount(p)
+	if err != nil {
+		return PlayerView{}, err
+	}
+	bal, err := ledger.Balance(ctx, wallet)
+	switch {
+	case errors.Is(err, ErrLedgerNoAccount):
+		return PlayerView{}, fmt.Errorf("查 %s 的 %s：%w", g, p, ErrNoPlayer)
+	case err != nil:
+		return PlayerView{}, fmt.Errorf("查 %s 的 %s 的餘額：%w", g, p, err)
+	}
+	rs, err := s.audit.List(ctx, Filter{})
+	if err != nil {
+		return PlayerView{}, fmt.Errorf("讀稽核紀錄：%w", err)
+	}
+	reqs, _, err := foldRequests(rs)
+	if err != nil {
+		return PlayerView{}, err
+	}
+	var out []Adjustment
+	for _, r := range slices.Backward(rs) {
+		if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p && visible(a, r) {
+			out = append(out, adj)
+		}
+	}
+	return PlayerView{Game: g, Player: p, Balance: bal, Adjustments: out}, nil
+}
+
+// effective 從一筆紀錄讀出它生效的調整與提出時的內容：直接生效的調整讀它自己，核准讀它套用的那筆申請。
+// 其他紀錄（被拒、成為申請、意圖、駁回）沒有生效的調整。
+func effective(r Record, reqs map[RequestID]*Request) (Input, Adjustment, bool) {
+	if r.Outcome != OutcomeDone {
+		return Input{}, Adjustment{}, false
+	}
+	if r.Action == ActionAdjust {
+		return r.Input, Adjustment{At: r.At, Command: r.Command, Amount: r.Input.Amount, Reason: r.Input.Reason, By: r.Actor, Demo: r.Demo}, true
+	}
+	req, ok := reqs[r.Request]
+	if r.Action != ActionApprove || !ok || req.Action != ActionAdjust {
+		return Input{}, Adjustment{}, false
+	}
+	return req.Input, Adjustment{
+		At: r.At, Command: r.Command, Request: req.ID, Amount: req.Input.Amount, Reason: req.Input.Reason,
+		By: req.Requester, ApprovedBy: r.Actor, Demo: r.Demo,
+	}, true
+}
+
+// AuditLog 依序列出 Seq 大於 after 的稽核紀錄，最多 limit 筆（0 是不限）。
+func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int) ([]Record, error) {
+	if err := authorize(a, ActionViewAudit); err != nil {
+		return nil, err
+	}
+	if limit < 0 {
+		return nil, fmt.Errorf("筆數 %d：%w", limit, ErrInvalid)
+	}
+	if !a.Demo {
+		rs, err := s.audit.List(ctx, Filter{After: after, Limit: limit})
+		if err != nil {
+			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+		}
+		return rs, nil
+	}
+	rs, err := s.audit.List(ctx, Filter{After: after}) // 示範身分：先濾掉正式帳號的紀錄，再取筆數
+	if err != nil {
+		return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+	}
+	rs = slices.DeleteFunc(rs, func(r Record) bool { return !visible(a, r) })
+	if limit > 0 && len(rs) > limit {
+		rs = rs[:limit]
+	}
+	return rs, nil
+}
+
+// visible：示範身分只看得到示範身分做的事（示範登入人人可用，不讓訪客看到正式帳號做過什麼、對哪些玩家）；正式帳號全部看得到。
+func visible(a Actor, r Record) bool { return !a.Demo || r.Demo }
+
+// Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷）。
+// 提出它的帳號用同一個編號重送就會完成；這裡只讀，不替任何人完成（審查 S-2）。
+func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
+	if err := authorize(a, ActionViewAudit); err != nil {
+		return nil, err
+	}
+	rs, err := s.audit.List(ctx, Filter{})
+	if err != nil {
+		return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+	}
+	done := map[CommandID]bool{}
+	for _, r := range rs {
+		if r.Outcome != OutcomeApplying {
+			done[r.Command] = true
+		}
+	}
+	var out []Record
+	for _, r := range rs {
+		if r.Outcome == OutcomeApplying && !done[r.Command] && visible(a, r) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}

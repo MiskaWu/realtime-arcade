@@ -89,6 +89,8 @@ func TestAdjustInputIsValidated(t *testing.T) {
 		{ID: "c", Game: game, Player: "p1", Amount: 10, Reason: strings.Repeat("字", gm.MaxText/3+1)},
 		{ID: "c", Game: game, Player: "p1", Amount: 10, Reason: "補償\u202e"},
 		{ID: "c", Game: game, Player: "p1", Amount: 10, Reason: "補\u200b償"},
+		{ID: "c", Game: game, Player: "p1", Amount: 10, Reason: "補償\u2028第二行"}, // 行分隔（Zl）：不是控制字元也不是格式字元，在 JSON 與日誌裡會換行
+		{ID: "c", Game: game, Player: "p1", Amount: 10, Reason: "補償\u2029第二段"}, // 段落分隔（Zp）
 		{ID: "c", Game: game, Player: "p1", Amount: 0, Reason: "補償"},
 		{ID: "c", Game: game, Player: "p1", Amount: limit + 1, Reason: "補償"},
 		{ID: "c", Game: game, Player: "p1", Amount: -limit - 1, Reason: "補償"},

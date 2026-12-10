@@ -199,8 +199,8 @@ func TestWritesDisabledHoldsDanglingIntent(t *testing.T) {
 			ledger.set(false, false)
 			before, n := e.balance(t, wallet("p1")), len(e.records(t))
 			for _, a := range []gm.Actor{who, {ID: who.ID, Roles: []gm.Role{gm.RoleViewer}}} {
-				if r, err := off.Do(t.Context(), a, cmd); !errors.Is(err, gm.ErrWritesDisabled) || r.Outcome != "" {
-					t.Errorf("寫入關閉時 %v 重送 %+v、%v，要回 ErrWritesDisabled、沒有結果", a.Roles, r, err)
+				if r, err := off.Do(t.Context(), a, cmd); !errors.Is(err, gm.ErrWritesDisabled) || !errors.Is(err, gm.ErrIntentHeld) || r.Outcome != "" {
+					t.Errorf("寫入關閉時 %v 重送 %+v、%v，要回 ErrWritesDisabled 並標成懸著的意圖（審查 G-2）、沒有結果", a.Roles, r, err)
 				}
 			}
 			if got := e.balance(t, wallet("p1")); got != before {

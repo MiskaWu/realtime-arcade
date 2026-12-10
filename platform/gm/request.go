@@ -45,6 +45,7 @@ type Request struct {
 	DecidedBy OperatorID // 核准、駁回或碰到期限的人
 	DecidedAt time.Time
 	Note      string // 核准或駁回時寫的話
+	Demo      bool   // 示範身分提出的
 }
 
 // foldRequests 依序套用稽核紀錄裡的事件，推出每一筆申請的樣子；沒有事件的紀錄略過。
@@ -68,7 +69,7 @@ func foldRequests(rs []Record) (map[RequestID]*Request, []RequestID, error) {
 			if !r.ExpiresAt.After(r.At) {
 				return nil, nil, fmt.Errorf("申請 %q 的有效期限 %s 不在提出時間之後（第 %d 筆）：%w", r.Request, r.ExpiresAt, r.Seq, ErrCorrupt)
 			}
-			*req = Request{ID: r.Request, Action: r.Action, Input: r.Input, Requester: r.Actor, CreatedAt: r.At, ExpiresAt: r.ExpiresAt}
+			*req = Request{ID: r.Request, Action: r.Action, Input: r.Input, Requester: r.Actor, CreatedAt: r.At, ExpiresAt: r.ExpiresAt, Demo: r.Demo}
 			out[r.Request] = req
 			order = append(order, r.Request)
 		} else {

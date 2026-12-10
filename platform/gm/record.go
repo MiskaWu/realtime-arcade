@@ -49,6 +49,7 @@ type Record struct {
 	At        time.Time  `json:"at"`
 	Actor     OperatorID `json:"actor"`
 	Roles     []Role     `json:"roles"`
+	Demo      bool       `json:"demo,omitempty"` // 示範身分做的（只在本機與預備環境）
 	Command   CommandID  `json:"command"`
 	Action    Action     `json:"action"`
 	Input     Input      `json:"input"`
@@ -105,6 +106,7 @@ func digest(r Record) string {
 	for _, role := range r.Roles {
 		put(string(role))
 	}
+	put(strconv.FormatBool(r.Demo))
 	put(string(r.Command))
 	put(string(r.Action))
 	put(string(r.Input.Game))

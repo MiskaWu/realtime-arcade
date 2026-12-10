@@ -22,6 +22,7 @@ type Policy struct {
 	AdjustLimit     int64         // 一筆調整的絕對值上限
 	RequestTTL      time.Duration // 申請多久沒人決定就失效
 	Writes          bool          // false 時一切寫入動作都拒絕（正式環境），帳本不會有新的寫入：連中斷時留下的意圖也不完成
+	NoDemo          []GameID      // 接上遊戲真帳本的遊戲：示範身分不能調整、核准、駁回，也查不到（ADR-0006 決策 6 的驗收）
 }
 
 // MaxAdjustLimit 是 AdjustLimit 能設的最大值：遠小於 int64 的範圍，加總不會溢位。
@@ -38,6 +39,7 @@ type Deps struct {
 type Actor struct {
 	ID    OperatorID
 	Roles []Role
+	Demo  bool // 示範身分：做的事在稽核紀錄裡標成示範。帳號的識別是 ID 加上它，同一個 ID 換了標記重送算衝突
 }
 
 // Result 是一道指令的結果；被拒時另外回錯誤。
@@ -78,7 +80,12 @@ func New(p Policy, d Deps) (*Service, error) {
 	if p.AdjustThreshold < 0 || p.AdjustLimit <= p.AdjustThreshold || p.AdjustLimit > MaxAdjustLimit || p.AdjustWindow <= 0 || p.RequestTTL <= 0 {
 		return nil, fmt.Errorf("門檻 %d、時間範圍 %s、上限 %d、有效期限 %s：%w", p.AdjustThreshold, p.AdjustWindow, p.AdjustLimit, p.RequestTTL, ErrInvalid)
 	}
-	p.Games = slices.Clone(p.Games)
+	for _, g := range p.NoDemo {
+		if !slices.Contains(p.Games, g) {
+			return nil, fmt.Errorf("示範身分不能動的遊戲 %q 不在遊戲清單裡：%w", g, ErrInvalid)
+		}
+	}
+	p.Games, p.NoDemo = slices.Clone(p.Games), slices.Clone(p.NoDemo)
 	return &Service{policy: p, ledgers: ledgers, audit: d.Audit, clock: d.Clock}, nil
 }
 
@@ -110,7 +117,7 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	}
 	x := &execution{Service: s, actor: a, now: s.clock.Now().UTC().Truncate(time.Microsecond)}
 	if len(prior) > 0 {
-		if p := prior[0]; p.Actor != a.ID || p.Action != action || p.Input != in {
+		if p := prior[0]; p.Actor != a.ID || p.Demo != a.Demo || p.Action != action || p.Input != in {
 			return Result{}, fmt.Errorf("指令 %q：%w", id, ErrKeyConflict)
 		}
 		if last := prior[len(prior)-1]; last.Outcome != OutcomeApplying {
@@ -145,7 +152,7 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 // 回 ErrWritesDisabled，意圖留著；寫入打開後重送才完成。所以寫入關閉的環境裡，帳本一定不會有新的寫入。
 func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
 	if !x.policy.Writes {
-		return Result{}, fmt.Errorf("指令 %q 的意圖留到寫入打開再完成：%w", intent.Command, ErrWritesDisabled)
+		return Result{}, fmt.Errorf("指令 %q 的意圖留到寫入打開再完成：%w：%w", intent.Command, ErrWritesDisabled, ErrIntentHeld)
 	}
 	effect, ok := effects[intent.Action]
 	if !ok {
@@ -165,7 +172,7 @@ func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
 // record 是這一次執行要寫的稽核紀錄。
 func (x *execution) record(id CommandID, action Action, in Input, v verdict) Record {
 	return Record{
-		At: x.now, Actor: x.actor.ID, Roles: slices.Clone(x.actor.Roles), Command: id, Action: action, Input: in,
+		At: x.now, Actor: x.actor.ID, Roles: slices.Clone(x.actor.Roles), Demo: x.actor.Demo, Command: id, Action: action, Input: in,
 		Outcome: v.outcome, Code: v.code, Request: v.request, Event: v.event, EffectKey: v.effect, Pin: v.pin, ExpiresAt: v.expires,
 	}
 }
@@ -209,6 +216,9 @@ func (s *Service) Requests(ctx context.Context, a Actor) ([]Request, error) {
 	out := make([]Request, 0, len(order))
 	for _, id := range order {
 		r := *all[id]
+		if a.Demo && !r.Demo {
+			continue // 示範身分只看得到示範身分提出的申請（同 visible）
+		}
 		r.State = r.StateAt(now)
 		out = append(out, r)
 	}
@@ -319,6 +329,11 @@ func (x *execution) decidable(ctx context.Context, id RequestID) (Request, verdi
 func withRequest(v verdict, id RequestID, e Event) verdict {
 	v.request, v.event = id, e
 	return v
+}
+
+// demoBlocked：示範身分不能動接上真帳本的遊戲（Policy.NoDemo）。
+func (x *execution) demoBlocked(g GameID) bool {
+	return x.actor.Demo && slices.Contains(x.policy.NoDemo, g)
 }
 
 // usedQuota 是這個帳號在 AdjustWindow 內，對這位玩家、這款遊戲決定直接生效的調整（取絕對值）合計，由稽核紀錄算。

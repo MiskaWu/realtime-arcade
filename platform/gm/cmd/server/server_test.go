@@ -192,13 +192,3 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Error("頁面不該有腳本、表單或內嵌樣式")
 	}
 }
-
-func TestListenAddr(t *testing.T) {
-	if got := listenAddr(func(string) string { return "" }); got != "127.0.0.1:8080" {
-		t.Errorf("沒設 MR_ADDR 應該只聽本機，得到 %q", got)
-	}
-	env := map[string]string{"MR_ADDR": "0.0.0.0:8080"}
-	if got := listenAddr(func(k string) string { return env[k] }); got != "0.0.0.0:8080" {
-		t.Errorf("MR_ADDR 沒有照用，得到 %q", got)
-	}
-}

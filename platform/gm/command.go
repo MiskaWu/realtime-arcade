@@ -72,6 +72,9 @@ func (c Adjust) check(p Policy) error {
 }
 
 func (c Adjust) run(ctx context.Context, x *execution) verdict {
+	if x.demoBlocked(c.Game) {
+		return refused(ErrDemoGame)
+	}
 	used, err := x.usedQuota(ctx, c.Game, c.Player)
 	if err != nil {
 		return verdict{err: err}
@@ -111,6 +114,9 @@ func (c Approve) run(ctx context.Context, x *execution) verdict {
 	if _, ok := x.ledgers[req.Input.Game]; !ok {
 		return withRequest(refused(ErrGameUnavailable), req.ID, "")
 	}
+	if x.demoBlocked(req.Input.Game) {
+		return withRequest(refused(ErrDemoGame), req.ID, "")
+	}
 	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(string(req.ID)), game: req.Input.Game}
 }
 
@@ -136,6 +142,9 @@ func (c Reject) run(ctx context.Context, x *execution) verdict {
 	req, v, ok := x.decidable(ctx, c.Request)
 	if !ok {
 		return v
+	}
+	if x.demoBlocked(req.Input.Game) {
+		return withRequest(refused(ErrDemoGame), req.ID, "")
 	}
 	return verdict{outcome: OutcomeDone, request: req.ID, event: EventRejected}
 }
@@ -196,4 +205,7 @@ func checkText(s string, required bool) error {
 }
 
 // invisible 是不該出現在原因與備註裡的字元：控制字元與格式字元（Cf，含方向控制與零寬字元）。
-func invisible(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+// 行分隔與段落分隔（Zl、Zp）不屬於前兩類，但在 JSON 與日誌裡會換行，一起擋。
+func invisible(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
+}
