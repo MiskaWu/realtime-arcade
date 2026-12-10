@@ -450,4 +450,29 @@ d=$(plat_repo pb1); commit_all "$d" fork
 mainline "$d" eval "printf 'session\tinternal/auth\t2026-12-11\t驗證也改用 platform/session\n' >>'$d/scripts/platform-modules.tsv'"
 expect 0 "基準：主線在分岔後加了一列平台清單、分支沒有（PR 頂端），不算刪列" plat "$d" 2026-12-01
 
+
+# 試營運（憲法第 14 條 2026-12-10 修正案，紀錄 D-2026-12-10-Z-01）：有待補項目的遊戲只能標 trial 上架，
+# 大廳產生器要會標「試營運」；規格階段一律不得上架；stage 只收 trial。
+trial_fixture() { # $1 目錄 $2 manifest 內容 $3 大廳產生器會不會標試營運（1／0）
+  conformance_fixture "$1"; mkdir -p "$1/release" "$1/web-lobby"
+  printf '%s\n' "$2" >"$1/release/manifest.json"
+  if [[ $3 == 1 ]]; then printf '#!/usr/bin/env bash\necho "<span data-testid=\\"lobby-trial-$id\\">試營運</span>"\n' >"$1/web-lobby/render.sh"
+  else printf '#!/usr/bin/env bash\necho "<span data-testid=\\"lobby-unlisted-$id\\">預覽版</span>"\n' >"$1/web-lobby/render.sh"; fi
+}
+d=$(newrepo t1) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1
+expect 0 "conformance：有待補項目的遊戲標 trial、大廳會標試營運，可以上架" env CHECK_ROOT="$d" "$here/check-game-conformance.sh"
+d=$(newrepo t2) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo"}]}' 1
+expect 0 "conformance：有待補項目的遊戲沒標 trial" conf_err "$d" "只能以試營運上架"
+d=$(newrepo t3) || exit 1; trial_fixture "$d" '{"games":["demo"]}' 1
+expect 0 "conformance：有待補項目的遊戲寫成字串（沒有 stage）" conf_err "$d" "只能以試營運上架"
+d=$(newrepo t4) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 0
+expect 0 "conformance：標了 trial 但大廳產生器還不會標試營運" conf_err "$d" "還不會標「試營運」"
+d=$(newrepo t5) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"beta"}]}' 1
+expect 0 "conformance：stage 寫了 trial 以外的值" conf_err "$d" "stage 只能是 trial 或不寫"
+d=$(newrepo t6) || exit 1; spec_fixture "$d" 1; mkdir -p "$d/release" "$d/web-lobby"
+echo '{"games":[{"id":"card-game","stage":"trial"}]}' >"$d/release/manifest.json"; printf 'echo lobby-trial-x\n' >"$d/web-lobby/render.sh"
+expect 0 "conformance：規格階段的遊戲標 trial 也不得上架" conf_err "$d" "還在規格階段"
+d=$(newrepo t7) || exit 1; trial_fixture "$d" '{"games":[{"id":"demo","stage":"trial"}]}' 1; fable_queue "$d" demo
+expect 0 "conformance：試營運不放寬 Fable 降級複核" conf_err "$d" "降級複核待 Fable 補做"
+
 finish check-game-conformance

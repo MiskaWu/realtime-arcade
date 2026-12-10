@@ -14,7 +14,7 @@
 #      bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間。
 #   5. 正式版前端沒有測試鉤子：各款腳本在頁面就緒後檢查，印出 testhook absent
 #   6. 純積分聲明（憲法第 12 條）：由各款的 Playwright 腳本檢查；該款在 scripts/conformance-pending.tsv
-#      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲本來就不得上架）
+#      還有 points-only-notice 這一列時記「待補」，不算失敗（列在待補清單的遊戲只能以試營運上架，大廳標「試營運」）
 #   7. 內容安全政策（#114 P-06，只在走 edge、給了 L6_LOBBY 時查：政策由 edge 的站台設定加，本機一款一個埠直連伺服器時沒有）：
 #      頁面恰好帶一個 Content-Security-Policy 或 -Report-Only，有 default-src 'self'、object-src 'none'、base-uri 'none'、
 #      frame-ancestors 'none'，沒放行 'unsafe-…；Playwright 那局收到的違規（deploy/smoke/csp.mjs，強制與只回報都算）是 0 則。
