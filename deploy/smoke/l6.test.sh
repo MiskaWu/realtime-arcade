@@ -170,10 +170,17 @@ FAKE_PW=hook run "前端還有測試鉤子：未通過" 1 -- memory-rush=http://
 expect=("memory-rush：Playwright 手機一局 | 未通過" "memory-rush：正式版前端 | 未通過")
 FAKE_PW=fail run "Playwright 失敗：未通過" 1 -- memory-rush=http://a.test
 # 大廳（L6_LOBBY 給了才查；本機一款一個埠的冒煙沒有大廳）：根目錄 200、列出每款、「開始」都連得到、略過的不列
-lobby_page() { # lobby_page <款式 id=網址…>：寫一份大廳頁，每張卡一行「開始」
+lobby_page() { # lobby_page <款式 id=網址…> [+<後台 id>=網址…]：寫一份大廳頁，每張卡一行「開始」，+ 開頭的是後台那一格的「開啟」
   {
     echo '<main data-testid="lobby">'
-    for kv in "$@"; do echo "<a class=\"btn\" data-testid=\"lobby-start-${kv%%=*}\" href=\"${kv#*=}\" aria-label=\"開始\">開始</a>"; done
+    for kv in "$@"; do
+      if [[ "$kv" == +* ]]; then
+        kv=${kv#+}
+        echo "<a class=\"btn\" data-testid=\"lobby-open-${kv%%=*}\" href=\"${kv#*=}\" aria-label=\"開啟\">開啟</a>"
+      else
+        echo "<a class=\"btn\" data-testid=\"lobby-start-${kv%%=*}\" href=\"${kv#*=}\" aria-label=\"開始\">開始</a>"
+      fi
+    done
     echo '</main>'
   } >"$work/lobby.html"
 }
@@ -234,6 +241,23 @@ expect=("memory-rush：內容安全政策的違規 | 未通過 | 1 則" "memory-
 FAKE_PW=csp FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：Playwright 那局有違規：未通過" 1 -- "${mr[@]}"
 expect=("memory-rush：內容安全政策的違規 | 未通過 | 沒有拿到")
 FAKE_PW=nocsp FAKE_CODES=$mr_codes L6_LOBBY=https://a.test/ run "走 edge：沒拿到違規統計：未通過" 1 -- "${mr[@]}"
+
+# 後台（平台服務）：大廳只列這個環境部署了的，每一格的「開啟」頁面與它底下的 /healthz 都要 200
+lobby_page memory-rush=/memory-rush/ +backoffice=/backoffice/
+bo_codes="$mr_codes https://a.test/backoffice/=200"
+expect=("大廳：「開啟」/backoffice/ 連得到 | 通過 | 回 200" "大廳：「開啟」/backoffice/ 的 healthz | 通過 | 回 200")
+FAKE_CODES=$bo_codes L6_LOBBY=https://a.test/ run "大廳的後台連得到、健康" 0 -- "${mr[@]}"
+if grep -qx 'https://a.test/backoffice/healthz' "$work/case$n/curl.log"; then echo "ok   後台的健康看的是 /<後台>/healthz"; else echo "FAIL 沒有打後台的 /healthz"; fail=1; fi
+expect=("大廳：「開啟」/backoffice/ 連得到 | 未通過 | 預期 200，得到 503")
+FAKE_CODES="$mr_codes https://a.test/backoffice/=503" L6_LOBBY=https://a.test/ run "大廳的後台打不開：未通過" 1 -- "${mr[@]}"
+expect=("大廳：「開啟」/backoffice/ 的 healthz | 未通過 | 預期 200，得到 404")
+FAKE_CODES="$bo_codes https://a.test/backoffice/healthz=404" L6_LOBBY=https://a.test/ run "大廳的後台不健康：未通過" 1 -- "${mr[@]}"
+lobby_page memory-rush=/memory-rush/ +backoffice=https://evil.test/backoffice/
+expect=("大廳：「開啟」https://evil.test/backoffice/ | 未通過 | 要連到本站的 /<後台>/")
+FAKE_CODES=$bo_codes L6_LOBBY=https://a.test/ run "大廳的後台連到站外：未通過" 1 -- "${mr[@]}"
+lobby_page memory-rush=/memory-rush/ +backoffice=/backoffice
+expect=("大廳：「開啟」/backoffice | 未通過 | 要連到本站的 /<後台>/")
+FAKE_CODES=$bo_codes L6_LOBBY=https://a.test/ run "大廳的後台連結少了結尾斜線：未通過" 1 -- "${mr[@]}"
 unset FAKE_LOBBY_HTML FAKE_LOBBY_URL
 
 printf 'memory-rush\tpoints-only-notice\t待補\n' >>"$tree/scripts/conformance-pending.tsv"
@@ -244,4 +268,4 @@ if ((fail)); then
   echo "deploy/smoke 測試：有失敗"
   exit 1
 fi
-echo "deploy/smoke 測試：全部通過（$n 案加 6 項額外檢查）"
+echo "deploy/smoke 測試：全部通過（$n 案加 7 項額外檢查）"

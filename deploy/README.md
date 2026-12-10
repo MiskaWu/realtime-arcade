@@ -74,7 +74,7 @@ Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local`
 
 bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間（交接 05 的 B 段只要求每款各一局）。
 
-新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會打它；網址由 `deploy/ci/services.sh <環境> urls` 產生，不用改 workflow（平台服務沒有 bot，不打）。要補齊的東西見「新遊戲的伺服器要配合什麼」。
+新遊戲在 `game.mk` 宣告 `server` 之後，L6 就會打它；網址由 `deploy/ci/services.sh <環境> urls` 產生，不用改 workflow（平台服務沒有 bot，不打；它們由大廳那一段查：每一格「開啟」的頁面與 `/<後台>/healthz` 都要 200）。要補齊的東西見「新遊戲的伺服器要配合什麼」。
 環境裡故意不放的遊戲用 `L6_SKIP="<遊戲> …"` 列出（workflow 填 `services.sh <環境> skipped`），報告記「略過」、不算失敗；列了沒宣告 `server` 的、或又給了網址的，記未通過。
 
 ### 多款遊戲的網址怎麼分
@@ -118,8 +118,8 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 加一張卡：`web-lobby/catalog.json` 的 `games` 加一筆（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有卡，產生部署包就失敗。
 - 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲卡後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
   那一格是「開啟」連到 `/<後台>/`，站台設定照遊戲接一段 `game/site.caddy`（剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`）。沒部署的不列、網址落到最後的 404；一格都沒有時整個後台區不出現。
-  `check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/ops/`、`/gm/` 是 404，另外起一份放了 GM 後台的站台設定驗轉送與連結。
-- L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
+  `check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/backoffice/`、`/gm/` 是 404，另外起一份放了 GM 後台與營運後台的站台設定驗轉送與連結。
+- L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列；後台每一格的「開啟」頁面與 `/<後台>/healthz` 都 200）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
 - 已知限制（#113 資安快審，低）：大廳的回應沒帶 `Strict-Transport-Security` 與 `Referrer-Policy`。頁面不用腳本、不載入外部資源、只連到同網域的 `/<id>/`，影響小；要加時在 `handle @lobby` 加 `header`，HSTS 也可以在網域層設，兩者現在都沒設。
 
 ### 每個環境放哪些服務
@@ -168,9 +168,9 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 壞掉的那款通常在 PR 就看得到：`image.yml` 的冒煙用同一組限制把每一款起起來。
 
-### 平台服務（GM 後台）
+### 平台服務（GM 後台、營運後台）
 
-不是遊戲、但跟遊戲一起部署的服務（第一個是 GM 後台 `platform/gm`），宣告在 `deploy/services.json`；`deploy/ci/services.sh` 讀它，各腳本不另寫特例：
+不是遊戲、但跟遊戲一起部署的服務（GM 後台 `platform/gm`、營運後台 `platform/backoffice`），宣告在 `deploy/services.json`；`deploy/ci/services.sh` 讀它，各腳本不另寫特例：
 
 | 欄位 | 意思 |
 |---|---|
@@ -181,9 +181,12 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 GM 後台現在是 `caps: []`（伺服器還沒合併），所以還不進映像與部署包；GM 線的 PR 把 `server`（之後 `web`）加上，下一次 `main` 部署就上預備環境。
 `image.yml` 的部署包檢查已經先用名字產生過放了 GM 的那一包。
+營運後台是 `caps: ["server"]`、`envs: ["next"]`：預備環境放示範版（契約替身與演練 bot 的數字，`platform/backoffice/README.md`），網址 `/backoffice/`；正式站跟著上架再加 `prod`。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：和別款遊戲一樣的兩個位子、健康檢查、停止等待與 128 MB；
-沒有 JWT 也不接資料庫；`MR_GM_ENV` 照專案填 `staging`（預備）或 `prod`。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+沒有 JWT 也不接資料庫；`MR_GM_ENV` 照專案填 `staging`（預備）或 `prod`。
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷（示範版的狀態在容器的暫存資料夾，重啟就重來）；
+環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
 這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。
@@ -227,6 +230,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
 | `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 45 秒；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-backoffice@.container` | 營運後台（平台服務，只在預備環境）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |

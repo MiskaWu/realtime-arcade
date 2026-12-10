@@ -32,16 +32,17 @@ fi
 if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/multi" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：三款的部署包產生不出來"; cat "$tmp/build.log"; exit 1
 fi
-# 放了平台服務 GM 後台（deploy/services.json 的 gm）：多一個 GM 自己的範本單元；gmsolo 是百家樂暫停（預備環境的暫停清單）時
-for b in "gm baccarat memory-rush slots gm" "gmsolo memory-rush gm"; do
+# 放了平台服務 GM 後台（deploy/services.json 的 gm）：多一個 GM 自己的範本單元；gmsolo 是百家樂暫停（預備環境的暫停清單）時；
+# plat 是兩個平台服務（GM 後台與營運後台）都放
+for b in "gm baccarat memory-rush slots gm" "gmsolo memory-rush gm" "plat baccarat memory-rush slots gm backoffice"; do
   read -r -a a <<<"$b"
   if ! PATH="$tmp/bin:$PATH" "$here/build.sh" "$project" "$image" "$domain" "$tmp/${a[0]}" "${a[@]:1}" >"$tmp/build.log" 2>&1; then
-    echo "失敗：放了 GM 後台的部署包（${a[0]}）產生不出來"; cat "$tmp/build.log"; exit 1
+    echo "失敗：放了平台服務的部署包（${a[0]}）產生不出來"; cat "$tmp/build.log"; exit 1
   fi
 done
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
-if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project" "$tmp/plat/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
 
 # 壓縮檔的版面要合平台的 tenant-deploy（aws-infra 的 infra/host/platform/tenant-deploy、docs/host-platform.md「專案的約定」）：
 # 根目錄只有 quadlet/、site.caddy、backup.sh（hourly.sh 選配，這裡沒有）；單元檔都在 quadlet/、以專案名稱開頭；沒有符號連結。
@@ -70,7 +71,7 @@ layout multi "$project-memory-rush@.container" "$project-x-baccarat@.container" 
 layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container"
 layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container"
 
-for b in good multi gm gmsolo; do
+for b in good multi gm gmsolo plat; do
   if "$here/check.sh" "$tmp/$b/$project" "$project" >"$tmp/good.log" 2>&1; then
     echo "通過：範本產生的部署包（$b）"
   else
@@ -116,7 +117,19 @@ fi
 s=$tmp/gm/$project/site.caddy
 if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$s"; then echo "通過：大廳的 GM 後台連到 /gm/"; else echo "失敗：大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 if grep -qE '^[[:space:]]*handle_path /gm/\*' "$s"; then echo "通過：/gm/ 轉送給 GM"; else echo "失敗：/gm/ 沒有轉送"; fail=1; fi
-if grep -qE 'lobby-tool-ops|/ops/|建置中|@building-' "$s"; then echo "失敗：沒部署的營運後台還列在大廳或站台設定"; fail=1; else echo "通過：沒部署的營運後台不列、不預留"; fi
+if grep -qE 'lobby-tool-backoffice|/backoffice/|建置中|@building-' "$s"; then echo "失敗：沒部署的營運後台還列在大廳或站台設定"; fail=1; else echo "通過：沒部署的營運後台不列、不預留"; fi
+# 營運後台（deploy/services.json 的 backoffice）：放了就是大廳的「開啟」連到 /backoffice/、站台照遊戲一樣轉送；單元只有它自己的一個
+s=$tmp/plat/$project/site.caddy
+if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$s"; then echo "通過：大廳的營運後台連到 /backoffice/"; else echo "失敗：大廳的營運後台沒連到 /backoffice/"; fail=1; fi
+if grep -qE '^[[:space:]]*handle_path /backoffice/\*' "$s"; then echo "通過：/backoffice/ 轉送給營運後台"; else echo "失敗：/backoffice/ 沒有轉送"; fail=1; fi
+bo_found=("$tmp/plat/$project/quadlet/"*backoffice*)
+bo_units=0
+for u in "${bo_found[@]}"; do [[ -e "$u" ]] && bo_units=$((bo_units + 1)); done
+if [[ "$bo_units" == 1 && -f "$tmp/plat/$project/quadlet/$project-x-backoffice@.container" ]]; then
+  echo "通過：營運後台只有自己的一個範本單元"
+else
+  echo "失敗：營運後台的單元應該恰好一個（$project-x-backoffice@.container），現在 $bo_units 個"; fail=1
+fi
 if grep -qE 'lobby-tools|lobby-tool-|建置中|@building-' "$tmp/multi/$project/site.caddy"; then echo "失敗：沒部署後台的部署包還有後台區或預留"; fail=1; else echo "通過：沒部署後台時大廳沒有後台區、站台沒有預留"; fi
 # 正式環境：GM 的 envs 沒有 prod，部署包不收它，也就沒有權杖（只在預備環境給）
 if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-gm" memory-rush gm >"$tmp/bad.log" 2>&1; then
@@ -125,6 +138,14 @@ elif ! grep -q 'envs' "$tmp/bad.log" || [[ -e "$tmp/prod-gm" ]]; then
   echo "失敗：正式環境收 GM 的訊息要提到 envs、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
 else
   echo "通過：正式環境的部署包不收 GM 後台"
+fi
+# 營運後台先只放預備環境（envs 只有 next；正式站跟著上架再加 prod）
+if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-bo" memory-rush backoffice >"$tmp/bad.log" 2>&1; then
+  echo "失敗：正式環境的部署包收了營運後台"; fail=1
+elif ! grep -q 'envs' "$tmp/bad.log" || [[ -e "$tmp/prod-bo" ]]; then
+  echo "失敗：正式環境收營運後台的訊息要提到 envs、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：正式環境的部署包還不收營運後台"
 fi
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
@@ -303,8 +324,8 @@ gm_cases=(
   "管理埠綁到容器名稱|sed -i.bak 's/^Environment=MR_ADMIN_ADDR=.*/Environment=MR_ADMIN_ADDR=$project-baccarat-%i:9090/' $u_bac|MR_ADMIN_ADDR"
   "NetworkAlias 和逐網路的別名並用|add_to Container $u_bac 'NetworkAlias=x'|NetworkAlias"
   "大廳沒連到放了的後台|sed -i.bak '/lobby-open-gm/d' site.caddy|沒有連到 /gm/"
-  "大廳列了沒部署的後台|sed -i.bak 's/data-testid=\"lobby-tool-gm\"/data-testid=\"lobby-tool-ops\"/' site.caddy|沒部署的後台 ops"
-  "大廳的後台連結指到沒部署的後台|sed -i.bak 's#data-testid=\"lobby-open-gm\" href=\"/gm/\"#data-testid=\"lobby-open-gm\" href=\"/ops/\"#' site.caddy|/ops/"
+  "大廳列了沒部署的後台|sed -i.bak 's/data-testid=\"lobby-tool-gm\"/data-testid=\"lobby-tool-backoffice\"/' site.caddy|沒部署的後台 backoffice"
+  "大廳的後台連結指到沒部署的後台|sed -i.bak 's#data-testid=\"lobby-open-gm\" href=\"/gm/\"#data-testid=\"lobby-open-gm\" href=\"/backoffice/\"#' site.caddy|/backoffice/"
   "鍵名前後加空白的秘密|printf '[Container]\nSecret = other_gm_token,type=env,target=X\n' >>quadlet/$project-x-slots@.container|podman secret"
   "鍵名前後加空白的管理埠|add_to Container $u_bac 'Environment = MR_ADMIN_ADDR=0.0.0.0:6060'|MR_ADMIN_ADDR"
   "一行 Environment 設兩個變數|add_to Container $u_bac 'Environment=MR_X=1 MR_ADMIN_ADDR=0.0.0.0:6060'|一行一個"
@@ -397,16 +418,32 @@ gm_cases=(
 )
 
 # 正式環境（專案 arcade）的部署包才看得出來的案例：預備環境的名稱（arcade-next-…）也以 arcade- 開頭
+# 營運後台（第二個平台服務）：規則照 deploy/services.json 的清單逐一套用，名單是它自己的那一張（plat_env 的 backoffice）
+u_bo="quadlet/$project-x-backoffice@.container"
+bo_cases=(
+  "營運後台拿了 GM 的變數|add_to Container $u_bo 'Environment=MR_GM_ENV=staging'|不給平台服務 gm 的變數"
+  "營運後台多了 GM 名單才有的變數|add_to Container $u_bo 'Environment=MR_WEB_DIR=/app/backoffice/web'|只收範本的環境變數"
+  "營運後台拿了自己的權杖|add_to Container $u_bo 'Secret=${project}_backoffice_token,type=env,target=MR_BACKOFFICE_TOKEN'|不給平台服務 backoffice 的權杖"
+  "營運後台拿了遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|平台服務的單元不收 Secret="
+  "營運後台拿了統計端點的網址|add_to Container $u_bo 'Environment=MR_BACKOFFICE_STATS_URL=http://$project-memory-rush-a:9100'|不給平台服務 backoffice 的變數"
+  "營運後台加入資料庫的網路|add_to Container $u_bo 'Network=$project.network'|平台服務的單元只加入 edge.network"
+  "營運後台掛了卷|add_to Container $u_bo 'Volume=$project-db.volume:/var/lib/backoffice'|平台服務的單元不收 Volume="
+  "營運後台帶了啟動參數|add_to Container $u_bo 'Exec=-listen 0.0.0.0:8090'|平台服務的單元不收 Exec="
+  "營運後台換了進入點|sed -i.bak 's#^Entrypoint=.*#Entrypoint=/app/gm/server#' $u_bo|Entrypoint=/app/gm/server"
+  "營運後台沒有信任代理的位址|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' $u_bo|MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址"
+  "營運後台的停止等待不夠|sed -i.bak 's/^StopTimeout=.*/StopTimeout=10/' $u_bo|StopTimeout（10）要大於伺服器的關機總期限 10 秒"
+)
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
   "正式包在 edge 多掛預備環境的名稱|sed -i.bak 's#^Network=edge.network:alias=arcade-slots-%i\$#&,alias=arcade-next-memory-rush-%i#' quadlet/arcade-x-slots@.container|別名"
   "正式包多一個預備環境名稱的單元檔|cp quadlet/arcade-migrate.container quadlet/arcade-next-zz.container|單元檔名要照固定格式"
   "正式包放了 GM 的單元|sed 's/$project/arcade/g; s/^Environment=MR_GM_ENV=.*/Environment=MR_GM_ENV=prod/' $tmp/gm/$project/quadlet/$project-x-gm@.container >quadlet/arcade-x-gm@.container|gm 不放進 prod 環境"
+  "正式包放了營運後台的單元|sed 's/$project/arcade/g' $tmp/plat/$project/quadlet/$project-x-backoffice@.container >quadlet/arcade-x-backoffice@.container|backoffice 不放進 prod 環境"
   # 只回報在正式環境等於沒有政策（沒有 report-uri，也沒人看玩家的主控台），只准在預備環境試（#114 P-06、#146 資安審查）
   "正式包的內容安全政策只回報|sed -i.bak \"s/header Content-Security-Policy \\\"default-src 'self'/header Content-Security-Policy-Report-Only \\\"default-src 'self'/\" site.caddy|要用強制的 header Content-Security-Policy"
 )
 
-for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${prod_cases[@]/#/prod|}"; do
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}"; do
   IFS='|' read -r b name mutate want <<<"$c"
   p=$project
   [[ "$b" == prod ]] && p=arcade
