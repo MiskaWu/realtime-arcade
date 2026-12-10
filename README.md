@@ -38,7 +38,7 @@
 | C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）；營運後台與 GM 後台的頁面進行中，進度看[交接文件](docs/handoff.md)；SinShot 進行中。 |
 | C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）已寫好，正式環境等擁有者核准，尚未用過；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
-| C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有；觀點文只有[大綱](docs/viewpoint.md)，正文進行中。 |
+| C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有；[觀點文](docs/viewpoint.md)已有草稿（擁有者還會改寫），帳本另兩個轉接器、新增一款的引擎改動量等數字還沒量到。 |
 
 ## 數字
 
