@@ -1,3 +1,4 @@
 module	own_impl	block_after	reason
 session	internal/token	2026-12-11	訪客登入與 token 改用 platform/session（ADR-0003 列出的模組）
 fairness	internal/sim/prf	2026-12-11	計數器式 PRF 改用 platform/fairness
+opsmetrics	internal/opsstats/http.go	2026-12-18	統計端點的 HTTP 外殼改用 platform/opsmetrics，經 platform/svclink 掛上統計監聽（ADR-0006）

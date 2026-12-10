@@ -7,6 +7,8 @@
 | 模組 | 做什麼 | 使用者 |
 |---|---|---|
 | [session](session/README.md) | 訪客 token 的簽發與驗證、訪客顯示名稱 | 搶記憶體（百家樂、老虎機待改用） |
+| [svclink](svclink/README.md) | 平台服務呼叫遊戲的內部監聽與呼叫端：專案自己的雙向憑證認人、每個監聽綁一個資料範圍、寫入的前置條件（ADR-0006） | 三款遊戲的統計監聽、百家樂的 GM 監聽、營運後台與 GM（各線接上中） |
+| [opsmetrics](opsmetrics/README.md) | 統計端點的 HTTP 外殼：營運金鑰、格式、本文上限、資料範圍、同時查詢名額（[SPEC](opsmetrics/SPEC.md) §2） | 三款遊戲（各線改用中，期限見 `scripts/platform-modules.tsv`） |
 
 其餘模組（ledger、wsconn、web/net、fairness、runtime）照 ADR-0003 的順序交付，交付時加進上表。`web/ui-kit/design/` 目前只有設計稿。
 每個模組的 README 寫介面、使用者、不做什麼；對外介面不超過五個方法（ADR-0003「模組的規矩」）。

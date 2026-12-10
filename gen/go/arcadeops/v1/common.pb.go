@@ -209,7 +209,8 @@ const (
 	ErrorCode_ERROR_CODE_UNAUTHENTICATED     ErrorCode = 6
 	ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION ErrorCode = 7
 	ErrorCode_ERROR_CODE_UNAVAILABLE         ErrorCode = 8
-	// 有效的 token，但這位玩家目前沒有進行中（或剛結束）的工作階段，不收回報（SPEC §5）。
+	// 用戶端回報：有效的 token，但這位玩家目前沒有進行中（或剛結束）的工作階段，不收回報（SPEC §5）。
+	// 統計端點：查詢的形狀不在監聽的資料範圍內，例如營運後台查真人的資料（SPEC §2）。
 	ErrorCode_ERROR_CODE_FORBIDDEN ErrorCode = 9
 )
 
