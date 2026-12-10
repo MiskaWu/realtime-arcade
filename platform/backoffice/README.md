@@ -14,11 +14,11 @@
 - 遊戲不是可公開的狀態時（尚未開放、介面版本不符、界線倒退、設定錯誤、暫時無法判斷、尚無已完成的資料），那款只顯示狀態與原因，沒有任何數字。
 - 頁首插圖與空狀態插圖先留位置（`.hero`、`.empty-art`，符記色的漸層）。平台美術線的素材到了，在樣式表換成背景圖；CSP 已經允許同源圖片（`img-src 'self'`），不用再改。
 
-畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800，資料來自 `cmd/backoffice-demo` 的替身）。
+畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800，資料來自 `cmd/server` 的示範資料）。
 
 ## 示範模式與正式模式
 
-- **示範模式**（`cmd/backoffice-demo`）：三款都接契約替身（`statsfake`），數字是寫好的。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
+- **示範模式**（`cmd/server`，示範資料在 `demo/`）：三款都接契約替身（`statsfake`），數字是寫好的。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
 - **正式模式**（`cmd/backoffice`）：只接設定檔裡各款的統計端點，沒有示範標示。統計端點還沒接上時：開關關著的款不連、不需要金鑰，顯示「檢查中」；開關打開的款要有營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，端點回界線 0 就顯示「等待資料」。三種都沒有任何數字。
 - 判斷跟著資料來源走，進入點不用另外打開：用戶端實作 `statsapi.Synthetic` 而且回 true（替身就是），這次刷新就是示範模式。只要有一款是替身，整頁都標示範，寧可把真數字也標成示範，不會把替身的數字當成實際營運數字。
 
@@ -33,6 +33,8 @@
 | `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
 | `statsapi/` | 後台呼叫統計端點的連接埠與 HTTP 轉接器 |
 | `statsfake/` | 契約替身：各遊戲的統計端點實作之前，用它做頁面、測試與展示 |
+| `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
+| `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200 |
 
 頁面由伺服器直接產生，沒有前端建置、沒有腳本（ADR-0002：不引入新的前端框架）；點開數字用 HTML 的 `<details>`。樣式只用平台設計符記，`TestStyleUsesPlatformTokens` 對照 `art/styles/platform/tokens.json`。
 ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck。
@@ -40,13 +42,15 @@ ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck
 本機看畫面：
 
 ```bash
-go run ./platform/backoffice/cmd/backoffice-demo -listen 127.0.0.1:18090
+MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 ```
 
-然後開 `http://127.0.0.1:18090/ops/`。
+然後開 `http://127.0.0.1:18090/backoffice/`。
 
 ## 部署需要（交 B 線）
 
+- **目前部署的是示範版 `cmd/server`**（協調線 2026-12-10：統計端點接上前先用示範資料上預備站與正式站）。部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`。不讀設定檔、不需要金鑰；資料在記憶體裡，重啟就以啟動時刻重造。限流不看 `X-Forwarded-For`，edge 後面所有訪客共用一個桶（每分鐘 600、突發 100）。
+- 下面是接上真的統計端點之後的正式版 `cmd/backoffice`：
 - **服務**：`backoffice`，執行檔 `go build ./platform/backoffice/cmd/backoffice`，`backoffice -config /etc/backoffice/config.yaml`。
 - **埠**：容器內 `8090`（設定檔 `listen`），只接反向代理；對外路徑 `https://arcade-next.miskawu.com/ops/` 原樣轉過來（不去掉 `/ops/` 前綴）。
 - **健康檢查**：`GET /ops/healthz` 回 200 與 `ok`，不受限流。第一次刷新完成前頁面回 503，健康檢查照常 200。

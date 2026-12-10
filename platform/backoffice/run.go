@@ -34,8 +34,9 @@ func Clients(c *Config, getenv func(string) string) (map[string]statsapi.Client,
 	return out, nil
 }
 
-// Run 啟動公開頁並每隔 refresh 刷新一次，直到 ctx 結束。
-func Run(ctx context.Context, log *slog.Logger, listen string, srv *Server, ref *Refresher, refresh time.Duration, now func() time.Time) error {
+// Run 在 listen 上提供 h，並每隔 refresh 刷新一次 srv 的資料，直到 ctx 結束。
+// h 通常就是 srv；部署在 edge 後面時是包住 srv 的 EdgeHandler。
+func Run(ctx context.Context, log *slog.Logger, listen string, h http.Handler, srv *Server, ref *Refresher, refresh time.Duration, now func() time.Time) error {
 	tick := func() {
 		rctx, cancel := context.WithTimeout(ctx, refresh)
 		defer cancel()
@@ -56,7 +57,7 @@ func Run(ctx context.Context, log *slog.Logger, listen string, srv *Server, ref 
 	}()
 	hs := &http.Server{
 		Addr:              listen,
-		Handler:           srv,
+		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -109,5 +110,5 @@ func Main(ctx context.Context, log *slog.Logger, configPath, clearGame string) e
 	srv.Logger = log
 	ref := NewRefresher(cfg.Games, clients, tracker)
 	ref.Logger = log
-	return Run(ctx, log, cfg.Listen, srv, ref, time.Duration(cfg.RefreshSecs)*time.Second, RealNow)
+	return Run(ctx, log, cfg.Listen, srv, srv, ref, time.Duration(cfg.RefreshSecs)*time.Second, RealNow)
 }

@@ -148,7 +148,7 @@ func (h *harness) build() *backoffice.View {
 	return h.buildWith(liveClient{h.fake})
 }
 
-// buildDemo 直接把替身交給後台，頁面走示範模式（cmd/backoffice-demo 的接法）。
+// buildDemo 直接把替身交給後台，頁面走示範模式（cmd/server 與 demo 套件的接法）。
 func (h *harness) buildDemo() *backoffice.View {
 	h.t.Helper()
 	return h.buildWith(h.fake)
