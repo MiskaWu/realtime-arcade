@@ -23,7 +23,12 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
+	StatsAddr       string       // 營運統計的監聽埠；空 = 不開
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
 }
+
+// minKeyBytes 是營運金鑰最少的位元組數（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
+const minKeyBytes = 32
 
 // 讀設定時的錯誤。
 var (
@@ -61,8 +66,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
 	}
-	if err := checkAdminAddr(c.AdminAddr); err != nil {
-		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段: %w", c.AdminAddr, err)
+	if err := checkInternalAddr(c.AdminAddr); err != nil {
+		return c, fmt.Errorf("MR_ADMIN_ADDR %q 的主機只收本機或私有網段的 IP 字面值，或 localhost: %w", c.AdminAddr, err)
+	}
+	if err := c.loadStats(get); err != nil {
+		return c, err
 	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
@@ -82,6 +90,38 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	return c, nil
 }
 
+// loadStats 讀營運統計的設定（RULES.md「營運統計」）。統計監聽埠只綁本機或私有網段，不與公開埠、管理埠共用；
+// 網路層的隔離不由本專案單獨掌控，所以金鑰一定要有。
+func (c *Config) loadStats(get func(k, def string) string) error {
+	cur, prev := get("MR_OPS_KEY", ""), get("MR_OPS_KEY_PREVIOUS", "")
+	if cur == "" && prev != "" {
+		return fmt.Errorf("給了 MR_OPS_KEY_PREVIOUS 卻沒有 MR_OPS_KEY: %w", ErrMissing)
+	}
+	for _, k := range []string{cur, prev} {
+		if k != "" {
+			if len(k) < minKeyBytes {
+				return fmt.Errorf("MR_OPS_KEY 與 MR_OPS_KEY_PREVIOUS 至少 %d 位元組: %w", minKeyBytes, ErrInvalid)
+			}
+			c.OpsKeys = append(c.OpsKeys, []byte(k))
+		}
+	}
+	c.StatsAddr = get("MR_STATS_ADDR", "")
+	switch {
+	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
+		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
+	case c.StatsAddr == "":
+		return nil
+	case len(c.OpsKeys) == 0:
+		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
+	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
+		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
+	}
+	if err := checkInternalAddr(c.StatsAddr); err != nil {
+		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收本機或私有網段的 IP 字面值，或 localhost: %w", c.StatsAddr, err)
+	}
+	return nil
+}
+
 // isLoopback 回報 host:port 是否綁在本機（localhost、127.0.0.0/8、::1）。
 func isLoopback(addr string) bool {
 	h, _, err := net.SplitHostPort(addr)
@@ -95,20 +135,31 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkAdminAddr：管理埠不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
-// 主機名在啟動時無法判斷位址範圍（例如部署平台的內網名稱），照用。
-func checkAdminAddr(addr string) error {
+// checkInternalAddr 檢查管理埠與統計監聽埠的位址：主機只收 IP 字面值或 localhost，而且要是本機或私有網段。
+// 名稱與「0」這類縮寫綁到哪裡由解析與作業系統決定，這裡驗不到，一律拒絕（看不懂的輸入不放行）；
+// 實際綁到的位址由 app.Serve 在開始服務前再驗一次（lessons L-805）。
+func checkInternalAddr(addr string) error {
 	h, _, err := net.SplitHostPort(addr)
 	if err != nil || h == "" {
 		return ErrInvalid
 	}
-	if ip, perr := netip.ParseAddr(h); perr == nil && !ip.IsLoopback() && !ip.IsPrivate() {
+	if h == "localhost" {
+		return nil
+	}
+	if ip, err := netip.ParseAddr(h); err != nil || !InternalHost(ip) {
 		return ErrInvalid
 	}
 	return nil
 }
 
-// parseProxies 解析受信任的反向代理：只收單一位址，而且要是本機或私有網段（跟 MR_ADMIN_ADDR 同一個判斷）。
+// InternalHost 是管理埠、統計監聽埠與受信任的反向代理可以用的位址：本機或私有網段（IPv4 對映的位址先還原）。
+// 設定檢查與開始服務前對實際位址的檢查（app.Serve）共用這一個判斷。
+func InternalHost(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
+// parseProxies 解析受信任的反向代理：只收單一位址，而且要是本機或私有網段（跟管理埠同一個判斷）。
 // 不收主機名與網段：部署平台的 edge 網路上還有別的專案的容器，名稱可以被它們用網路別名冒用，網段則會連它們一起信任；
 // 平台把 edge-caddy 固定在一個位址，照填即可（docs/backend.md §3）。
 func parseProxies(items []string) ([]netip.Addr, error) {
@@ -118,7 +169,7 @@ func parseProxies(items []string) ([]netip.Addr, error) {
 		if err != nil || a.Zone() != "" {
 			return nil, fmt.Errorf("%q 不是單一位址: %w", item, ErrInvalid)
 		}
-		if a = a.Unmap(); !a.IsLoopback() && !a.IsPrivate() {
+		if a = a.Unmap(); !InternalHost(a) {
 			return nil, fmt.Errorf("%q 不是本機或私有網段的位址: %w", item, ErrInvalid)
 		}
 		out = append(out, a)
@@ -150,6 +201,6 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
 	}
 }

@@ -58,6 +58,14 @@ type Memory struct {
 	forgotAt  int
 	bets      map[Ref]*betRecord
 	stats     Stats
+	journal   Journal // 營運統計的帳本分錄；nil 表示不記
+}
+
+// SetJournal 讓之後每一筆生效的交易都記一筆分錄（營運統計）。在開始使用帳本之前呼叫。
+func (m *Memory) SetJournal(j Journal) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journal = j
 }
 
 // Stats 是記憶體帳本碰到上界的次數，給營運看帳本是不是常常滿（指標由 app 註冊）。
@@ -447,6 +455,13 @@ func (m *Memory) post(b Bet, kind sim.Kind, entries []sim.Entry, win int64) {
 	t.Count++
 	t.Stake += b.Stake
 	t.Win += win
+	if m.journal != nil {
+		amount := b.Stake + win // 押注、和局退注、純退款是本金；派彩是本金加贏得的
+		if kind == sim.KindLose {
+			amount = 0
+		}
+		m.journal.Posted(Entry{Ref: b.Ref, Round: b.Round, Area: b.Area, Kind: kind, Amount: amount})
+	}
 }
 
 func (m *Memory) list(r RoundID, keep func(*betRecord) bool) []Bet {

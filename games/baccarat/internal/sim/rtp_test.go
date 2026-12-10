@@ -67,17 +67,32 @@ func TestRTPExhaustive(t *testing.T) {
 		rules.AreaBanker: "10732465128097/10847218479825",
 		rules.AreaTie:    "619306544887/723147898655",
 	} {
-		sum := new(big.Rat)
+		sum, sq := new(big.Rat), new(big.Rat) // E[R] 與 E[R²]，R 是每單位押注的回報
 		for o := rules.PlayerWins; o <= rules.Tie; o++ {
 			s, err := Settle(area, rules.Unit, o)
 			if err != nil {
 				t.Fatalf("結算區 %d 結果 %d：%v", area, o, err)
 			}
-			sum.Add(sum, new(big.Rat).Mul(big.NewRat(c.outcome[o], c.total), big.NewRat(s.Return(), rules.Unit)))
+			p, r := big.NewRat(c.outcome[o], c.total), big.NewRat(s.Return(), rules.Unit)
+			sum.Add(sum, new(big.Rat).Mul(p, r))
+			sq.Add(sq, new(big.Rat).Mul(p, new(big.Rat).Mul(r, r)))
 		}
 		if got := sum.RatString(); got != rtp {
 			t.Errorf("區 %d 的 RTP %s，應為 %s", area, got, rtp)
 		}
+		// rules 的理論值（營運統計的 Describe 引用）要等於 §7.3：RTP 是同一個既約分數；
+		// 變異數乘 10^12 四捨五入後的整數，和精確值差不到 0.5（全程用分數，不經浮點）。
+		th, ok := rules.TheoryOf(area)
+		if !ok || big.NewRat(th.RTPNum, th.RTPDen).RatString() != rtp {
+			t.Errorf("rules.TheoryOf(%d) 的 RTP %d/%d，應為 %s", area, th.RTPNum, th.RTPDen, rtp)
+		}
+		scaled := new(big.Rat).Mul(new(big.Rat).Sub(sq, new(big.Rat).Mul(sum, sum)), big.NewRat(1_000_000_000_000, 1))
+		if off := new(big.Rat).Sub(scaled, big.NewRat(th.VarianceE12, 1)); new(big.Rat).Abs(off).Cmp(big.NewRat(1, 2)) > 0 {
+			t.Errorf("區 %d 的變異數 ×10^12 是 %s，rules 寫 %d", area, scaled.FloatString(3), th.VarianceE12)
+		}
+	}
+	if _, ok := rules.TheoryOf(0); ok {
+		t.Error("不合法的區不該有理論值")
 	}
 }
 

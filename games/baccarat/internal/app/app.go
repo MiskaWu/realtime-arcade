@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/token"
@@ -41,6 +43,7 @@ type App struct {
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
 	admin   *http.Server
+	stats   *http.Server // 營運統計的監聽埠；nil = 沒設定營運金鑰，不開（RULES.md「營運統計」）
 
 	stopTable context.CancelFunc
 	tableErr  chan error // 容量 1：牌桌結束的原因
@@ -63,9 +66,23 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	signer := token.New(cfg.JWTSecret)
 	led := ledger.NewMemory()
 	registerLedger(reg, led)
+	// 營運統計：帳本與牌桌各寫自己那一份到同一份統計紀錄（opsstats）。沒設定統計埠就不記，不花那 12 MiB。
+	var stats table.Stats
+	if cfg.StatsAddr != "" {
+		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.Humans{})
+		led.SetJournal(journal)
+		stats = journal
+		// 讀完整個請求（含至多 4 KiB 的本文）的上限：慢慢送本文的連線不會一直占著；伺服器自己的錯誤（含處理時的 panic）走結構化日誌。
+		a.stats = &http.Server{
+			Handler:           opsstats.Handler(opsstats.NewService(journal, build, clk.Now()), opsstats.NewKeys(cfg.OpsKeys...), logger),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		}
+	}
 	a.table = table.New(table.Config{
 		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
-		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins,
+		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
 	})
 	a.api = api.New(api.Config{
 		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,
@@ -115,13 +132,47 @@ func (a *App) Start(ctx context.Context) {
 	go func() { a.tableErr <- a.table.Run(tctx) }()
 }
 
-// Serve 在兩個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
-func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
+// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
+func (a *App) StatsHandler() http.Handler {
+	if a.stats == nil {
+		return nil
+	}
+	return a.stats.Handler
+}
+
+// Listeners 是 Serve 要服務的埠。Stats 要和設定一致：有 MR_STATS_ADDR 才給，沒有就是 nil。
+type Listeners struct {
+	Public, Admin, Stats net.Listener
+}
+
+// ErrStatsListener 表示統計監聽埠與設定不一致（設定了卻沒給 listener，或反過來）。
+var ErrStatsListener = errors.New("統計監聽埠要和 MR_STATS_ADDR 一起給")
+
+// ErrBindAddr 表示管理埠或統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrBindAddr = errors.New("管理埠與統計監聽埠只能綁本機或私有網段")
+
+// Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
+func (a *App) Serve(ctx context.Context, l Listeners) error {
+	if (l.Stats == nil) != (a.stats == nil) {
+		return ErrStatsListener
+	}
+	for _, ln := range []net.Listener{l.Admin, l.Stats} {
+		if ln != nil {
+			if err := checkBound(ln.Addr()); err != nil {
+				return err
+			}
+		}
+	}
 	a.Start(ctx)
-	errc := make(chan error, 2)
-	go func() { errc <- serve(a.public, public) }()
-	go func() { errc <- serve(a.admin, admin) }()
-	a.logger.InfoContext(ctx, "伺服器啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
+	errc := make(chan error, 3)
+	go func() { errc <- serve(a.public, l.Public) }()
+	go func() { errc <- serve(a.admin, l.Admin) }()
+	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
+	if l.Stats != nil {
+		go func() { errc <- serve(a.stats, l.Stats) }()
+		attrs = append(attrs, "stats", l.Stats.Addr().String())
+	}
+	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 
 	var runErr error
 	select {
@@ -131,7 +182,7 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin))
+	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), closeHTTP(total, a.stats))
 	if a.webRoot != nil {
 		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
 	}
@@ -162,7 +213,24 @@ func (a *App) Shutdown(ctx context.Context) error {
 	return errors.Join(err, <-a.tableErr)
 }
 
+// checkBound 驗管理埠與統計監聽埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是第二道：
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（lessons L-805）。
+func checkBound(addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrBindAddr, addr)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.InternalHost(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrBindAddr, addr)
+	}
+	return nil
+}
+
 func closeHTTP(ctx context.Context, s *http.Server) error {
+	if s == nil {
+		return nil
+	}
 	if err := s.Shutdown(ctx); err != nil {
 		return errors.Join(fmt.Errorf("http shutdown: %w", err), s.Close())
 	}
