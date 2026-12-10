@@ -6,31 +6,61 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
-	"strings"
+	"net/netip"
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
-
-// minKeyBytes 是營運金鑰的最短長度（SPEC §2）。
-const minKeyBytes = 32
 
 // RealNow 是這個模組唯一碰真實時間的地方；其他地方一律注入。
 func RealNow() time.Time { return time.Now() } //nolint:forbidigo // 唯一的真實時鐘
 
-// Clients 依設定為每款打開公開開關的遊戲建立 HTTP 用戶端；金鑰從環境變數讀。開關關閉的遊戲不連。
-func Clients(c *Config, getenv func(string) string) (map[string]statsapi.Client, error) {
+// LinkEnv 是建用戶端要的外部東西：讀憑據檔、讀營運金鑰、時鐘（驗憑證有效期），以及把位子別名解析成位址（零值查 DNS）。
+type LinkEnv struct {
+	ReadFile func(name string) ([]byte, error)
+	Getenv   func(key string) string
+	Now      func() time.Time
+	Resolve  func(ctx context.Context, host string, port uint16) ([]netip.AddrPort, error)
+}
+
+// Clients 依設定為每款打開公開開關的遊戲建立經 svclink 的用戶端（ADR-0006）。開關關閉的遊戲不連；
+// 一款都沒打開時不讀憑據。憑據的身分不是 backoffice.<專案>.internal、營運金鑰沒設或太短時回錯誤，不啟動。
+func Clients(c *Config, env LinkEnv) (map[string]statsapi.Client, error) {
 	out := map[string]statsapi.Client{}
+	var bundle *svclink.Bundle
 	for _, g := range c.Games {
 		if !g.Public.Enabled {
 			continue
 		}
-		key := getenv(g.KeyEnv)
-		if len(key) < minKeyBytes {
-			return nil, fmt.Errorf("%w: %s 的營運金鑰（環境變數 %s）沒設或短於 %d 位元組", ErrConfig, g.ID, g.KeyEnv, minKeyBytes)
+		if bundle == nil {
+			pem, err := env.ReadFile(c.Link.BundleFile)
+			if err != nil {
+				return nil, fmt.Errorf("讀內部連線的憑據 %s: %w", c.Link.BundleFile, err)
+			}
+			bundle, err = svclink.LoadBundle(pem, svclink.Identity(selfIdentity(c.Link.Project)), svclink.RoleClient, env.Now())
+			if err != nil {
+				return nil, fmt.Errorf("載入內部連線的憑據: %w", err)
+			}
 		}
-		out[g.ID] = statsapi.NewHTTPClient(g.StatsURL, key)
+		key := env.Getenv(OpsKeyEnv(g.ID))
+		if len(key) < opsmetrics.MinKeyBytes {
+			return nil, fmt.Errorf("%w: %s 的營運金鑰（環境變數 %s）沒設或短於 %d 位元組", ErrConfig, g.ID, OpsKeyEnv(g.ID), opsmetrics.MinKeyBytes)
+		}
+		link, err := svclink.NewClient(svclink.ClientConfig{
+			Bundle:           bundle,
+			Server:           svclink.Identity(g.ID + "." + c.Link.Project + ".internal"),
+			Hosts:            []string{c.Link.Project + "-" + g.ID + "-a", c.Link.Project + "-" + g.ID + "-b"},
+			Port:             c.Link.Port,
+			Resolve:          env.Resolve,
+			MaxResponseBytes: statsapi.MaxResponseBytes,
+			Now:              env.Now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s 的內部連線: %w", g.ID, err)
+		}
+		out[g.ID] = statsapi.NewLinkClient(link, key)
 	}
 	return out, nil
 }
@@ -79,50 +109,4 @@ func Run(ctx context.Context, log *slog.Logger, listen string, h http.Handler, s
 		return fmt.Errorf("關閉: %w", err)
 	}
 	return nil
-}
-
-// Main 是 cmd/backoffice 的進入點：讀設定、建用戶端與狀態檔，然後執行。
-// clearGame 不是空字串時，只清除那款遊戲的「界線倒退」標記就結束。
-func Main(ctx context.Context, log *slog.Logger, configPath, clearGame string) error {
-	cfg, err := LoadConfig(configPath)
-	if err != nil {
-		return err
-	}
-	cfg.Defaults()
-	tracker, err := OpenTracker(cfg.StateFile)
-	if err != nil {
-		return err
-	}
-	if clearGame != "" {
-		if err = tracker.Clear(clearGame); err != nil {
-			return err
-		}
-		log.InfoContext(ctx, "已清除界線倒退標記", "game", clearGame)
-		return nil
-	}
-	srv, ref, err := app(cfg, tracker, os.Getenv, log)
-	if err != nil {
-		return err
-	}
-	return Run(ctx, log, cfg.Listen, srv, srv, ref, time.Duration(cfg.RefreshSecs)*time.Second, RealNow)
-}
-
-// app 依設定組出公開頁與刷新器：用戶端、受信任的代理、限流都從這裡接進去。Main 只負責讀設定與執行，接線由測試守（L-604）。
-func app(cfg *Config, tracker *Tracker, getenv func(string) string, log *slog.Logger) (*Server, *Refresher, error) {
-	clients, err := Clients(cfg, getenv)
-	if err != nil {
-		return nil, nil, err
-	}
-	trusted, err := ParseTrustedProxies(strings.Join(cfg.TrustedProxies, ","))
-	if err != nil {
-		return nil, nil, err
-	}
-	srv, err := NewServer(cfg.BasePath, cfg.RateLimit, trusted, RealNow)
-	if err != nil {
-		return nil, nil, err
-	}
-	srv.Logger = log
-	ref := NewRefresher(cfg.Games, clients, tracker)
-	ref.Logger = log
-	return srv, ref, nil
 }

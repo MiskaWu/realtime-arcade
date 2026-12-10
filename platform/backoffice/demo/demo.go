@@ -34,14 +34,14 @@ func Setup(now time.Time) ([]backoffice.GameConfig, map[string]statsapi.Client) 
 
 	games := []backoffice.GameConfig{
 		{
-			ID: "memory-rush", StatsURL: "demo", KeyEnv: "DEMO", LaunchDay: launch,
+			ID: "memory-rush", LaunchDay: launch,
 			Public: backoffice.PublicConfig{Enabled: true, OpenedAt: opened, AllowedBuilds: []string{"v0.9.2"}},
 		},
 		{
-			ID: "slots", StatsURL: "demo", KeyEnv: "DEMO", LaunchDay: launch,
+			ID: "slots", LaunchDay: launch,
 			Public: backoffice.PublicConfig{Enabled: true, OpenedAt: opened, AllowedBuilds: []string{"v0.3.0"}},
 		},
-		{ID: "baccarat", Name: "百家樂", StatsURL: "demo", KeyEnv: "DEMO", LaunchDay: launch},
+		{ID: "baccarat", Name: "百家樂", LaunchDay: launch},
 	}
 
 	b := builder{withOps: map[string]bool{}}

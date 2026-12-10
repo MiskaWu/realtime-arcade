@@ -60,7 +60,7 @@
 <a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Label}}</a>
 {{- end}}
 </nav>
-<p class="meta">{{if .RangeNote}}{{.RangeNote}}{{end}}資料更新於 {{.Generated}}（台北時間）。{{if .Demo}}示範數字在伺服器啟動時寫好，之後不會增加。{{else}}伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。{{end}}點任一個數字可以看它從哪裡來。</p>
+<p class="meta">{{if .RangeNote}}{{.RangeNote}}{{end}}資料更新於 {{.Generated}}（台北時間）。{{if .Demo}}示範數字在伺服器啟動時寫好，之後不會增加。{{else}}伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。{{end}}點任一個數字可以看它從哪裡來。{{if .Deployed}}{{.Deployed}}{{end}}</p>
 </div>
 </div>
 </header>

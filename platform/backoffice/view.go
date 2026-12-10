@@ -40,6 +40,8 @@ type View struct {
 	Games       []GameView
 	// Demo 是這次刷新至少有一款的資料來自示範用的用戶端（statsapi.Synthetic），頁面要標明不是實際營運數字。
 	Demo bool
+	// DeployedBuild 是預備環境用「本次部署的版本」當允許版本時的那個版本（SPEC §11 預備環境的寫法）；頁面照實寫明。手填清單時是空字串。
+	DeployedBuild string
 }
 
 // GameView 是一款遊戲。

@@ -29,13 +29,32 @@ func botFilter() *opsv1.DimensionFilter {
 	return &opsv1.DimensionFilter{PlayerKind: opsv1.PlayerKind_PLAYER_KIND_BOT}
 }
 
-func allQuery(from, to int64, groupBy ...opsv1.Dimension) *opsv1.QueryStatsRequest {
+// 查詢形狀的白名單（SPEC §11「查詢形狀用白名單」）：後台只送這幾種分組，過濾一律是 player_kind = BOT、分桶一律是 BUCKET_ALL，
+// 範圍只由開放時刻、上線日與 C 決定，不收訪客的輸入。新增形狀只能加在這裡；TestEveryQueryShapeInBackofficeScope 逐一跑 backoffice 範圍檢查。
+var (
+	groupByDrill    = []opsv1.Dimension{opsv1.Dimension_DIMENSION_DRILL_ID}                                          // 開放前、上線日自檢、營運數字
+	groupByVersions = []opsv1.Dimension{opsv1.Dimension_DIMENSION_DRILL_ID, opsv1.Dimension_DIMENSION_BUILD_VERSION} // 用過哪些版本
+	groupByEconomy  = []opsv1.Dimension{opsv1.Dimension_DIMENSION_DRILL_ID, opsv1.Dimension_DIMENSION_RTP_VERSION, opsv1.Dimension_DIMENSION_BET_TYPE}
+)
+
+// queryShapes 回傳白名單的每一種形狀（範圍取開頭的一分鐘），給測試逐一檢查。
+func queryShapes() map[string]*opsv1.QueryStatsRequest {
+	return map[string]*opsv1.QueryStatsRequest{
+		"開放前":    allQuery(0, minuteMs, groupByDrill),
+		"上線日自檢":  allQuery(0, minuteMs, groupByDrill),
+		"用過哪些版本": allQuery(0, minuteMs, groupByVersions),
+		"經濟數字":   allQuery(0, minuteMs, groupByEconomy),
+		"營運數字":   allQuery(0, minuteMs, groupByDrill),
+	}
+}
+
+func allQuery(from, to int64, groupBy []opsv1.Dimension) *opsv1.QueryStatsRequest {
 	return &opsv1.QueryStatsRequest{
 		InterfaceVersion: statsapi.InterfaceVersion,
 		FromUnixMs:       from,
 		ToUnixMs:         to,
 		Bucket:           opsv1.Bucket_BUCKET_ALL,
-		GroupBy:          groupBy,
+		GroupBy:          slices.Clone(groupBy),
 		Filter:           botFilter(),
 	}
 }
@@ -53,11 +72,11 @@ func rowDims(resp *opsv1.QueryStatsResponse) []*opsv1.Dimensions {
 }
 
 // queryChunks 把 [from, to) 切成不超過 366 天的段查詢，回傳各段的回應與最小的界線。
-func queryChunks(ctx context.Context, cl statsapi.Client, from, to int64, groupBy ...opsv1.Dimension) ([]*opsv1.QueryStatsResponse, int64, error) {
+func queryChunks(ctx context.Context, cl statsapi.Client, from, to int64, groupBy []opsv1.Dimension) ([]*opsv1.QueryStatsResponse, int64, error) {
 	var out []*opsv1.QueryStatsResponse
 	minCU := int64(-1)
 	for _, ch := range chunks(from, to, allRangeLimitMs) {
-		resp, err := cl.QueryStats(ctx, allQuery(ch[0], ch[1], groupBy...))
+		resp, err := cl.QueryStats(ctx, allQuery(ch[0], ch[1], groupBy))
 		if err != nil {
 			return nil, 0, fmt.Errorf("判斷查詢 %d～%d: %w", ch[0], ch[1], err)
 		}
@@ -83,14 +102,18 @@ func judge(ctx context.Context, cl statsapi.Client, g GameConfig, fixedC int64) 
 		return j, fmt.Errorf("%w: 上線日 %s 晚於開放時刻", errConfigState, g.LaunchDay)
 	}
 
-	// 上線日自檢：上線日之前 366 天有任何列，表示上線日設得太晚。
-	self, selfCU, err := queryChunks(ctx, cl, launch-allRangeLimitMs, launch)
+	// 上線日自檢：上線日之前 366 天有任何演練的列，表示上線日設得太晚。依演練編號分組查：
+	// 後台的身分只能查演練的資料（SPEC §2 的 backoffice 範圍），不分組的查詢會被遊戲拒絕；
+	// 補位 bot 沒有演練編號，本來就不在演練裡，不算（SPEC §11）。
+	self, selfCU, err := queryChunks(ctx, cl, launch-allRangeLimitMs, launch, groupByDrill)
 	if err != nil {
 		return j, err
 	}
 	for _, resp := range self {
-		if len(rowDims(resp)) > 0 {
-			return j, fmt.Errorf("%w: 上線日 %s 之前有資料", errConfigState, g.LaunchDay)
+		for _, d := range rowDims(resp) {
+			if d.GetDrillId() != "" {
+				return j, fmt.Errorf("%w: 上線日 %s 之前有資料（演練 %s）", errConfigState, g.LaunchDay, d.GetDrillId())
+			}
 		}
 	}
 
@@ -98,7 +121,7 @@ func judge(ctx context.Context, cl statsapi.Client, g GameConfig, fixedC int64) 
 	excluded := map[string]bool{}
 	c0 := selfCU
 	if launch < j.openAlign {
-		pre, preCU, perr := queryChunks(ctx, cl, launch, j.openAlign, opsv1.Dimension_DIMENSION_DRILL_ID)
+		pre, preCU, perr := queryChunks(ctx, cl, launch, j.openAlign, groupByDrill)
 		if perr != nil {
 			return j, perr
 		}
@@ -121,7 +144,7 @@ func judge(ctx context.Context, cl statsapi.Client, g GameConfig, fixedC int64) 
 	if end <= j.openAlign {
 		return j, errNotYet
 	}
-	ver, verCU, err := queryChunks(ctx, cl, j.openAlign, end, opsv1.Dimension_DIMENSION_DRILL_ID, opsv1.Dimension_DIMENSION_BUILD_VERSION)
+	ver, verCU, err := queryChunks(ctx, cl, j.openAlign, end, groupByVersions)
 	if err != nil {
 		return j, err
 	}
@@ -139,7 +162,7 @@ func judge(ctx context.Context, cl statsapi.Client, g GameConfig, fixedC int64) 
 	for _, resp := range ver {
 		for _, d := range rowDims(resp) {
 			id := d.GetDrillId()
-			if id == "" { // 補位 bot 等沒有演練編號的列一律不放
+			if !drillIDPattern.MatchString(id) { // 補位 bot 等沒有演練編號的列、不合 SPEC §3 格式的編號一律不放
 				continue
 			}
 			seen[id] = true

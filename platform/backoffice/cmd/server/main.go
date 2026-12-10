@@ -1,5 +1,11 @@
-// 營運後台的部署進入點（部署包編的是 platform/<id>/cmd/server）。各遊戲的統計端點接上之前，資料是示範資料
-// （platform/backoffice/demo），頁首標「示範資料」。網址前綴 /backoffice/：edge 剝掉前綴再轉進來，這裡補回去。
+// 營運後台的部署進入點（部署包編的是 platform/<id>/cmd/server），也是唯一的進入點。MR_STAGE 選模式：
+//   - next：讀內嵌的預備站設定（platform/backoffice/sites/next.yaml），經 platform/svclink 呼叫各遊戲的統計監聽，正式模式；
+//     允許的版本是 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01）。
+//   - 沒設或 prod：示範資料（platform/backoffice/demo），頁首標「示範資料」。正式環境在主機平台修好前沒有到遊戲的連線（ADR-0006 決策 5）。
+//   - 其他值：不啟動。
+//
+// 「界線倒退」的標記（SPEC §4）存在暫存資料夾，重啟就清掉；接上第一款遊戲的部署要同時給它一個卷（容器的根目錄唯讀）。
+// 網址前綴 /backoffice/：edge 剝掉前綴再轉進來，這裡補回去。
 // 監聽位址讀 MR_ADDR；健康檢查是根路徑的 /readyz、/healthz；限流按訪客分開算：只信 MR_TRUSTED_PROXIES 列的代理覆寫的 X-Real-IP。
 //
 //	MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
@@ -21,6 +27,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/demo"
+	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
 )
 
 const base = "/backoffice/"
@@ -73,13 +80,16 @@ type app struct {
 	ref *backoffice.Refresher
 }
 
-// newApp 讀環境變數組出服務：受信任的代理、限流、示範資料都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
+// newApp 讀環境變數組出服務：受信任的代理、限流、資料來源（MR_STAGE）都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
 func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (app, error) {
 	trusted, err := trustedProxies(getenv)
 	if err != nil {
 		return app{}, err
 	}
-	games, clients := demo.Setup(backoffice.RealNow())
+	games, clients, err := source(getenv)
+	if err != nil {
+		return app{}, err
+	}
 	tracker, err := backoffice.OpenTracker(filepath.Join(stateDir, "state.json"))
 	if err != nil {
 		return app{}, fmt.Errorf("狀態檔: %w", err)
@@ -92,4 +102,28 @@ func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (a
 	ref := backoffice.NewRefresher(games, clients, tracker)
 	ref.Logger = logger
 	return app{h: backoffice.EdgeHandler(base, srv), srv: srv, ref: ref}, nil
+}
+
+// source 依 MR_STAGE 決定資料來源：預備站接真的統計監聽，其他（沒設、prod）用示範資料。
+func source(getenv func(string) string) ([]backoffice.GameConfig, map[string]statsapi.Client, error) {
+	switch stage := getenv("MR_STAGE"); stage {
+	case "", "prod":
+		games, clients := demo.Setup(backoffice.RealNow())
+		return games, clients, nil
+	case backoffice.StageNext:
+		cfg, err := backoffice.Site(stage)
+		if err != nil {
+			return nil, nil, fmt.Errorf("預備站的設定: %w", err)
+		}
+		if err = cfg.ApplyDeployedBuild(getenv("MR_BUILD_VERSION")); err != nil {
+			return nil, nil, fmt.Errorf("預備站的允許版本: %w", err)
+		}
+		clients, err := backoffice.Clients(cfg, backoffice.LinkEnv{ReadFile: os.ReadFile, Getenv: getenv, Now: backoffice.RealNow})
+		if err != nil {
+			return nil, nil, fmt.Errorf("預備站的用戶端: %w", err)
+		}
+		return cfg.Games, clients, nil
+	default:
+		return nil, nil, fmt.Errorf("%w: MR_STAGE %q 不是認得的環境（next、prod 或不設）", backoffice.ErrConfig, stage)
+	}
 }

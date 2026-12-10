@@ -1,11 +1,9 @@
 package backoffice_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +21,6 @@ import (
 	opsv1 "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
-	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsfake"
 )
 
 func sprintf(f string, a ...any) string { return fmt.Sprintf(f, a...) }
@@ -570,55 +567,6 @@ func TestStyleUsesPlatformTokens(t *testing.T) {
 	}
 }
 
-// HTTP 用戶端照 SPEC §2 呼叫統計監聽埠：Bearer 金鑰、protobuf；錯誤照狀態碼與 arcadeops.v1.Error 解。
-func TestHTTPClientAgainstFakeHandler(t *testing.T) {
-	f := statsfake.New(describe())
-	f.SetCompleteUntil(defaultC)
-	f.Add(drillRec(at(10), "d1", 100, 90))
-	srv := httptest.NewServer(statsfake.Handler(f, "k-0123456789abcdef0123456789abcdef"))
-	defer srv.Close()
-
-	good := statsapi.NewHTTPClient(srv.URL, "k-0123456789abcdef0123456789abcdef")
-	d, err := good.Describe(context.Background(), &opsv1.DescribeRequest{InterfaceVersion: statsapi.InterfaceVersion})
-	if err != nil || d.GetGameId() != gameID {
-		t.Fatalf("Describe：%v、%v", d, err)
-	}
-	resp, err := good.QueryStats(context.Background(), &opsv1.QueryStatsRequest{
-		InterfaceVersion: statsapi.InterfaceVersion,
-		FromUnixMs:       openAlign, ToUnixMs: defaultC, Bucket: opsv1.Bucket_BUCKET_ALL,
-		GroupBy: []opsv1.Dimension{opsv1.Dimension_DIMENSION_DRILL_ID}, Filter: &opsv1.DimensionFilter{PlayerKind: opsv1.PlayerKind_PLAYER_KIND_BOT},
-	})
-	if err != nil || len(resp.GetEconomyRows()) != 1 || resp.GetCompleteUntilUnixMs() != defaultC {
-		t.Fatalf("QueryStats：%v、%v", resp, err)
-	}
-
-	_, err = statsapi.NewHTTPClient(srv.URL, "wrong").Describe(context.Background(), &opsv1.DescribeRequest{})
-	var se *statsapi.Error
-	if !errors.As(err, &se) || se.HTTPStatus != http.StatusUnauthorized || se.Code != opsv1.ErrorCode_ERROR_CODE_UNAUTHENTICATED {
-		t.Errorf("錯的金鑰應該得 401 UNAUTHENTICATED，得到 %v", err)
-	}
-	_, err = good.QueryStats(context.Background(), &opsv1.QueryStatsRequest{InterfaceVersion: 9, FromUnixMs: openAlign, ToUnixMs: defaultC, Bucket: opsv1.Bucket_BUCKET_ALL})
-	if !statsapi.IsVersionMismatch(err) {
-		t.Errorf("不支援的版本應該判成介面版本不符，得到 %v", err)
-	}
-}
-
-// 設定範例要一直讀得進來（README 指向它），而且每款的開關預設關閉。
-func TestConfigExampleParses(t *testing.T) {
-	c, err := backoffice.LoadConfig("config.example.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(c.Games) == 0 {
-		t.Fatal("範例沒有任何遊戲")
-	}
-	for _, g := range c.Games {
-		if g.Public.Enabled {
-			t.Errorf("%s：範例的開關應該是關閉", g.ID)
-		}
-	}
-}
-
 // 頁首先講結論：幾款公開、幾組 RTP 在帶內或超出；每款遊戲在頁首有一行摘要可以跳過去（介面審查 2026-12-09 第 2 條）。
 func TestPageSummaryFirst(t *testing.T) {
 	h := newHarness(t, true)
@@ -707,49 +655,4 @@ func TestLiveDataHasNoDemoLabel(t *testing.T) {
 	mustContain(t, body, "這一頁只放<strong>演練 bot</strong> 玩出來的數字", "<title>營運後台｜即時街機</title>")
 	mustNotContain(t, body, backoffice.DemoNotice, "示範資料", "契約替身", "示範：", `chip demo`, "aria-describedby")
 	mustContain(t, body, "重新整理頁面可以看到最新的")
-}
-
-// 正式版的設定檔：trusted_proxies 照同一套規則（取代原本數 X-Forwarded-For 層數的 trusted_proxy_hops）。
-func TestConfigTrustedProxies(t *testing.T) {
-	base := "listen: \":8090\"\nbase_path: /ops/\nstate_file: /var/lib/backoffice/state.json\ntrusted_proxies: [%s]\ngames: []\n"
-	c, err := backoffice.ParseConfig([]byte(sprintf(base, `"172.30.0.2"`)))
-	if err != nil || len(c.TrustedProxies) != 1 || c.TrustedProxies[0] != "172.30.0.2" {
-		t.Fatalf("合格的設定被拒收或解錯：%+v %v", c, err)
-	}
-	if _, err := backoffice.ParseConfig([]byte(sprintf(base, `"edge-caddy"`))); !errors.Is(err, backoffice.ErrConfig) {
-		t.Errorf("信任代理寫成名稱應該被拒收，得到 %v", err)
-	}
-	if _, err := backoffice.ParseConfig([]byte("listen: \":8090\"\nbase_path: /ops/\nstate_file: /x\ntrusted_proxy_hops: 1\ngames: []\n")); !errors.Is(err, backoffice.ErrConfig) {
-		t.Errorf("舊的 trusted_proxy_hops 應該被拒收（不認得的欄位），得到 %v", err)
-	}
-}
-
-// 正式版的接線（L-604）：Main 組出的公開頁真的用了設定檔的 trusted_proxies 與 rate_limit。
-// 讀了設定卻沒傳下去時，edge 帶來的所有訪客會共用一桶，第二位訪客跟著拿 429。
-func TestAppWiresTrustedProxiesAndRate(t *testing.T) {
-	cfg, err := backoffice.ParseConfig([]byte("listen: \":8090\"\nbase_path: /ops/\nstate_file: /x\ntrusted_proxies: [\"172.30.0.2\"]\nrate_limit:\n  per_minute: 60\n  burst: 2\ngames: []\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.Defaults()
-	tracker, err := backoffice.OpenTracker(filepath.Join(t.TempDir(), "state.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, _, err := backoffice.App(cfg, tracker, func(string) string { return "" }, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv.SetView(&backoffice.View{GeneratedAt: nowT})
-	viaEdge := func(ip string) int {
-		return rateGet(t, srv, "/ops/", "172.30.0.2:40000", map[string][]string{"X-Real-IP": {ip}})
-	}
-	viaEdge("203.0.113.7")
-	viaEdge("203.0.113.7")
-	if c := viaEdge("203.0.113.7"); c != http.StatusTooManyRequests {
-		t.Errorf("設定的突發 2：同一位訪客第 3 個應該是 429，得到 %d", c)
-	}
-	if c := viaEdge("203.0.113.8"); c != http.StatusOK {
-		t.Errorf("edge 帶來的另一位訪客要有自己的桶，得到 %d", c)
-	}
 }

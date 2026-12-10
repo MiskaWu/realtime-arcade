@@ -2,7 +2,7 @@
 # 產生一個專案的內部連線憑證（ADR-0006 決策 10），擁有者在自己的電腦上跑。
 #
 # 用法：scripts/svc-certs.sh [選項] <專案> <名稱>...
-#   <專案>   arcade-next 或 arcade（Parameter Store 的路徑 /<專案>/svc_<名稱>）
+#   <專案>   arcade-next 或 arcade（Parameter Store 的路徑 /<專案>/svc_<名稱>，名稱的連字號換成底線，例如 svc_memory_rush）
 #   <名稱>   遊戲的 id（伺服器憑證），或 backoffice、gm（用戶端憑證）；internal 只能用 --with-internal 產生
 # 選項：
 #   --with-internal   另外產生 internal 身分（用戶端）。平時不發，只在要查真人統計彙總的那一次用（SPEC §11）
@@ -119,7 +119,7 @@ for n in "${names[@]}"; do
   run "簽 $id" openssl x509 -req -in "$d/leaf.csr" -CA "$c/ca.pem" -CAkey "$c/ca.key" -sha256 -days 90 \
     -set_serial "0x$serial" -extfile "$d/leaf.cnf" -extensions ext -out "$d/leaf.pem"
   run "驗 $id 的憑證鏈" openssl verify -CAfile "$c/ca.pem" "$d/leaf.pem"
-  cat "$d/leaf.key" "$d/leaf.pem" "$c/ca.pem" >"$work/out/svc_$n.pem"
+  cat "$d/leaf.key" "$d/leaf.pem" "$c/ca.pem" >"$work/out/svc_${n//-/_}.pem"
   rm -rf "$d"
 done
 rm -f "$c/ca.key"
@@ -127,15 +127,16 @@ rm -f "$c/ca.key"
 # 第二階段：寫出去。寫到一半失敗時，前面的已經是新的 CA、後面的還是舊的，兩邊互相連不上，要整組重跑。
 written=''
 for n in "${names[@]}"; do
-  id="$n.$project.internal" f=$work/out/svc_$n.pem
+  # 參數與檔名只有英數與底線（平台同步秘密時名稱不合，整次部署失敗）：連字號換底線；身分照舊帶連字號。
+  key=svc_${n//-/_} id="$n.$project.internal" f=$work/out/svc_${n//-/_}.pem
   if [[ -n $out ]]; then
-    dest=$out/svc_$n.pem
+    dest=$out/$key.pem
     install -m 0600 "$f" "$dest" || dest=''
   else
-    dest=/$project/svc_$n
+    dest=/$project/$key
     aws ssm put-parameter --name "$dest" --type SecureString --overwrite --value "file://$f" >/dev/null || dest=''
   fi
-  [[ -n $dest ]] || die "寫 svc_$n 失敗。已經寫了：${written:-（沒有）}；這一組新舊 CA 混在一起，請整組重跑（同樣的名稱）。"
+  [[ -n $dest ]] || die "寫 $key 失敗。已經寫了：${written:-（沒有）}；這一組新舊 CA 混在一起，請整組重跑（同樣的名稱）。"
   written+="$dest "
   echo "已寫 $dest（$id，$(role "$n")）"
 done

@@ -34,7 +34,7 @@
 
 ## 憑證
 
-`scripts/svc-certs.sh <專案> <名稱>...` 由擁有者在自己的電腦上跑：每次產一把新的 CA（P-256、`pathlen:0`、90 天），簽每個名稱的葉憑證（恰好一個 DNS SAN `<名稱>.<專案>.internal`、EKU 依角色），寫進 Parameter Store 的 `/<專案>/svc_<名稱>`（SecureString，經檔案、不放指令參數），產完刪掉 CA 私鑰。`internal` 身分只在帶 `--with-internal` 時產生。`--out <目錄>` 是乾跑。
+`scripts/svc-certs.sh <專案> <名稱>...` 由擁有者在自己的電腦上跑：每次產一把新的 CA（P-256、`pathlen:0`、90 天），簽每個名稱的葉憑證（恰好一個 DNS SAN `<名稱>.<專案>.internal`、EKU 依角色），寫進 Parameter Store 的 `/<專案>/svc_<名稱>`（名稱的連字號換成底線，例如 `svc_memory_rush`：平台同步秘密只收英數與底線；SecureString，經檔案、不放指令參數），產完刪掉 CA 私鑰。`internal` 身分只在帶 `--with-internal` 時產生。`--out <目錄>` 是乾跑。
 
 換 CA 與撤銷是同一件事：整組重跑、同一次部署全部換。新舊兩組在部署的那幾分鐘互相連不上（雙向憑證的每一條連線兩邊都要驗對方，舊的一側不信新 CA）。每份憑據包只有一把 CA、信任是對稱的，所以跨 CA 的連線一律在呼叫端驗伺服器憑證時就失敗、歸 `ErrNotDelivered`：讀取換到同一把 CA 的位子，寫入確定沒送出去、可以安全重來（[D-2026-12-10-P-01](../../docs/decisions/2026-12-10-P-01.md)，`TestRotationMatrix`）。
 

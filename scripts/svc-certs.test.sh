@@ -169,6 +169,34 @@ EOF
 chmod +x "$work/bin-install/install"
 expect_out 1 "乾跑寫到一半失敗" "已經寫了：$work/inst-out/svc_baccarat.pem" env PATH="$work/bin-install:$PATH" TMPDIR="$tmp" "$s" --out "$work/inst-out" arcade-next baccarat gm backoffice
 
+
+# 寫進 Parameter Store 的名稱只有英數與底線：平台同步秘密時名稱不合，整次部署失敗（驗收 d-backoffice-real BR6）。
+# 名稱裡的連字號換成底線（/arcade-next/svc_memory_rush）；乾跑的檔名跟著一樣。憑證裡的身分照舊帶連字號。
+mkdir -p "$work/bin-record" "$work/hyphen-out" || exit 1
+cat >"$work/bin-record/aws" <<'EOF2'
+#!/usr/bin/env bash
+for ((i = 1; i <= $#; i++)); do [[ ${!i} == --name ]] && { j=$((i + 1)); echo "${!j}" >>"$AWS_NAMES"; }; done
+exit 0
+EOF2
+chmod +x "$work/bin-record/aws"
+expect 0 "名稱帶連字號" env PATH="$work/bin-record:$PATH" TMPDIR="$tmp" AWS_NAMES="$work/aws-names" "$s" arcade-next memory-rush backoffice
+names=$(tr '\n' ' ' <"$work/aws-names" 2>/dev/null)
+n=$((n + 1))
+if [[ $names == "/arcade-next/svc_memory_rush /arcade-next/svc_backoffice " ]]; then
+  echo "通過  參數名稱只有英數與底線"
+else
+  echo "失敗  參數名稱要把連字號換成底線：$names"
+  fail=1
+fi
+expect 0 "乾跑名稱帶連字號" env TMPDIR="$tmp" "$s" --out "$work/hyphen-out" arcade-next memory-rush
+n=$((n + 1))
+if [[ -e $work/hyphen-out/svc_memory_rush.pem ]] && nth "$work/hyphen-out/svc_memory_rush.pem" 1 | openssl x509 -noout -ext subjectAltName 2>&1 | grep -q 'DNS:memory-rush.arcade-next.internal'; then
+  echo "通過  乾跑檔名換底線、身分照舊"
+else
+  echo "失敗  乾跑要寫 svc_memory_rush.pem，憑證身分是 memory-rush.arcade-next.internal：$(ls -A "$work/hyphen-out")"
+  fail=1
+fi
+
 # 系統的 openssl 設定不影響產出：OPENSSL_CONF 指到一份會讓 openssl 失敗的設定也照常產出。
 mkdir -p "$work/conf-out" || exit 1
 printf 'openssl_conf = boom\n[boom]\nproviders = prov\n[prov]\nnosuch = nosuch_section\n[nosuch_section]\nactivate = 1\n' >"$work/bad.cnf"

@@ -1,0 +1,30 @@
+# 預備環境（arcade-next）的營運後台設定。部署的進入點在 MR_STAGE=next 時讀這份（內嵌在執行檔裡）。
+#
+# 打開一款的公開開關（enabled: true，並把 opened_at 設成打開的那一刻）之前，要先有：
+#   1. 那款的統計監聽改走 platform/svclink＋platform/opsmetrics，完整界線不是 0（SPEC §4）；
+#   2. 那款的 RULES.md 有指向測試的「演練與真人不同房」條目（SPEC §11；後台的 TestSiteOpenGamesHaveIsolationRule 擋）；
+#   3. 部署包把那款接上（內部連線憑證、營運金鑰 MR_OPS_KEY_<遊戲>），秘密已放進 Parameter Store。
+# 允許的版本用本次部署的版本（allow_deployed_build，裁決 D-2026-12-11-D-01）：部署單元給的 MR_BUILD_VERSION。
+link:
+  project: arcade-next
+  port: 9100
+  bundle_file: /run/secrets/svc
+games:
+  - id: memory-rush
+    name: 搶記憶體
+    launch_day: "2026-12-11"
+    public:
+      enabled: false
+      allow_deployed_build: true
+  - id: slots
+    name: 老虎機
+    launch_day: "2026-12-11"
+    public:
+      enabled: false
+      allow_deployed_build: true
+  - id: baccarat
+    name: 百家樂
+    launch_day: "2026-12-11"
+    public:
+      enabled: false
+      allow_deployed_build: true
