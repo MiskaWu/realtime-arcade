@@ -32,20 +32,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>營運後台｜即時街機</title>
+<title>營運後台{{if .Demo}}（示範資料）{{end}}｜即時街機</title>
 <link rel="stylesheet" href="{{.Base}}static/style.css">
 </head>
 <body>
 <header class="top">
 <div class="wrap">
-<div class="hero" aria-hidden="true"></div>
+{{if .Demo}}<p class="demo-banner" id="demo-note" role="note">{{.Demo}}</p>
+{{end}}<div class="hero" aria-hidden="true"></div>
 <div class="head">
 <div class="head-main">
 <p class="eyebrow">即時街機・營運後台</p>
-<h1>演練數據公開檢視</h1>
+<h1{{if .Demo}} aria-describedby="demo-note"{{end}}>演練數據公開檢視</h1>
 <p class="alert tone-{{.Alert.Tone}}">{{.Alert.Text}}{{if .Alert.Href}} <a href="{{.Alert.Href}}">看是哪一列 ›</a>{{end}}</p>
 <p class="summary">{{.Summary}}</p>
-<p class="lede">RTP 是派彩占押注的比例；容許帶是照數學報告算出、實際值正常會落在的範圍，落在外面就標「超出」。這一頁只放<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
+<p class="lede">RTP 是派彩占押注的比例；容許帶是照數學報告算出、實際值正常會落在的範圍，落在外面就標「超出」。{{if .Demo}}這一頁目前是<strong>示範</strong>：數字由契約替身寫好，用來展示遊戲的統計端點接上之後，演練 bot 的帳目會怎麼呈現。{{else}}這一頁只放<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。{{end}}不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
 </div>
 <div class="head-side">
 <nav class="seg" aria-label="時間範圍">
@@ -54,7 +55,7 @@
 {{- end}}
 </nav>
 {{if .RangeNote}}<p class="meta">{{.RangeNote}}</p>
-{{end}}<p class="meta">資料更新於 {{.Generated}}（台北時間）。伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。點任一個數字可以看它從哪裡來。</p>
+{{end}}<p class="meta">資料更新於 {{.Generated}}（台北時間）。{{if .Demo}}示範數字在伺服器啟動時寫好，之後不會增加。{{else}}伺服器每 30 秒更新一次資料，重新整理頁面可以看到最新的。{{end}}點任一個數字可以看它從哪裡來。</p>
 </div>
 </div>
 </div>
@@ -89,7 +90,8 @@
 <div class="game-head">
 <h3 id="g-{{.ID}}">{{.Name}}</h3>
 <span class="chip tone-{{.StatusTone}}">{{.StatusText}}</span>
-</div>
+{{if $.Demo}}<span class="chip demo">示範</span>
+{{end}}</div>
 {{- if .OK}}
 <p class="meta">{{if .From}}範圍 {{.From}} 到 {{.To}}。{{end}}資料完整到 {{.Complete}}，之後還可能變動的資料不顯示。</p>
 {{- if .Totals}}
@@ -145,7 +147,7 @@
 </section>
 </main>
 <footer class="notes wrap">
-<p class="declare">{{.Notice}}。<a href="#notes-h">說明</a></p>
+<p class="declare">{{if .Demo}}<span class="declare-demo">{{.Demo}}。</span>{{end}}{{.Notice}}。<a href="#notes-h">說明</a></p>
 <h2 id="notes-h">怎麼讀這一頁</h2>
 <ul>
 <li>實際 RTP＝派彩 ÷ 押注，依 RTP 版本與下注種類分開算；派彩含本金。</li>

@@ -1,5 +1,6 @@
 // 營運後台的本機展示：三款遊戲都用契約替身（statsfake），資料是寫死的演練數字，不連任何遊戲。
 // 用來看版面、截圖與審查；不是正式環境的進入點（那是 cmd/backoffice）。
+// 替身實作 statsapi.Synthetic，所以頁面自動走示範模式：頁首標「示範資料」（backoffice.DemoNotice）。
 //
 //	go run ./platform/backoffice/cmd/backoffice-demo -listen 127.0.0.1:18090
 //	然後開 http://127.0.0.1:18090/ops/

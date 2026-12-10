@@ -12,8 +12,12 @@ import (
 // 頁面資料：把 View 轉成樣板直接用的字串，樣板裡不做計算。
 // 版面是「三款並排」（擁有者 2026-12-10 拍板）：頁首大標、各款對照表、逐次演練的 RTP 帳目。
 
+// DemoNotice 是示範模式（資料來自契約替身）頁首的標示；正式模式不出現。
+const DemoNotice = "示範資料：以下數字由契約替身產生，不是實際營運數字"
+
 type pageData struct {
 	Base      string
+	Demo      string // 示範模式的標示；空字串是正式模式
 	Generated string
 	Range     RangeKey
 	Tabs      []tabData
@@ -251,6 +255,9 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 		Z: fmt.Sprint(zScore), MinN: formatInt(int64(minEffectiveSamples)),
 		Notice: PointsOnlyNotice,
 	}
+	if v.Demo {
+		p.Demo = DemoNotice
+	}
 	for _, k := range Ranges {
 		p.Tabs = append(p.Tabs, tabData{Href: base + "?range=" + string(k), Label: rangeLabels[k], Current: k == rk})
 	}
@@ -291,6 +298,9 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 		p.Summary = fmt.Sprintf("%d 款遊戲公開中；這段時間 %d 組 RTP 裡，%s。", len(open), all.total(), all.line())
 	}
 	p.Alert = alertOf(out, paused, open, firstOut, all.total())
+	if p.Demo != "" {
+		p.Alert.Text = "示範：" + p.Alert.Text // 全頁最大的字，單獨截圖轉傳時也要看得出是示範
+	}
 	p.CmpTitle = "各款對照"
 	if n := len(v.Games); n > 0 && n < len(cmpTitles) {
 		p.CmpTitle = cmpTitles[n] + "款對照"
@@ -517,7 +527,7 @@ func buildRTPRow(r RTPRow, mk metricMaker, id string) rtpRowData {
 		row.Note = fmt.Sprintf("偏離理論值超過 %s 個標準差；正常情況下約千分之三的機會，會列入檢查。", fmt.Sprint(zScore))
 	case VerdictInsufficient:
 		row.Band, row.Verdict, row.Tone = bandText(r.Band)+"（僅供參考）", "樣本不足", "muted"
-		row.Note = "有效樣本不到 1 萬筆，容許帶僅供參考，還不能判定。"
+		row.Note = fmt.Sprintf("有效樣本不到 %s 筆，容許帶僅供參考，還不能判定。", formatInt(int64(minEffectiveSamples)))
 	case VerdictNoBand:
 		row.Band, row.Verdict, row.Tone = "—", "不畫帶", "muted"
 		row.Note = "遊戲沒有提供算容許帶需要的數字。"
