@@ -43,6 +43,9 @@ const (
 	// taipeiMS 是台北時間（UTC+8，無日光節約）相對 UTC 的位移：日桶的邊界是台北的午夜。
 	taipeiMS = 8 * hourMS
 	maxRows  = 10_000
+	// maxUnixMS 是範圍兩端的上限 2^53 毫秒（約西元 287396 年；前端的 number 也能精確表示）。
+	// 兩端先限在 [0, maxUnixMS]，之後的相減、加時區位移與分桶都不會溢位（lessons L-806）。
+	maxUnixMS = int64(1) << 53
 )
 
 // maxRange 是各分桶的範圍上限。
@@ -114,6 +117,9 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 	limit, ok := maxRange[p.bucket]
 	if !ok {
 		return nil, invalid("bucket 不認得")
+	}
+	if p.from < 0 || p.to > maxUnixMS {
+		return nil, invalid("範圍兩端要在 0 到 2^53 毫秒之間")
 	}
 	if p.from >= p.to {
 		return nil, invalid("from_unix_ms 要早於 to_unix_ms")

@@ -82,7 +82,12 @@ func TestBindAddressGuards(t *testing.T) {
 		{"管理埠公網位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "8.8.8.8:9090"}, ErrInvalid},
 		{"管理埠私有位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "10.0.0.5:9090"}, nil},
 		{"管理埠 IPv6 私有位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "[fdaa::3]:9090"}, nil},
-		{"管理埠主機名（部署平台的內網名稱）", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "fly-local-6pn:9090"}, nil},
+		// 主機名與「0」綁到哪裡由解析與作業系統決定，設定檢查驗不到；部署一律給 IP 字面值（lessons L-805）。
+		{"管理埠主機名", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "fly-local-6pn:9090"}, ErrInvalid},
+		{"管理埠網域名稱", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "example.com:9090"}, ErrInvalid},
+		{"管理埠數字縮寫 0", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "0:9090"}, ErrInvalid},
+		{"管理埠對映的公網位址", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "[::ffff:8.8.8.8]:9090"}, ErrInvalid},
+		{"管理埠 localhost", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "localhost:9090"}, nil},
 		{"管理埠格式錯誤", map[string]string{"MR_JWT_SECRET": realSecret, "MR_ADMIN_ADDR": "9090"}, ErrInvalid},
 	}
 	for _, tt := range tests {

@@ -81,7 +81,7 @@
 | 完整界線 | 照 SPEC §4 過渡規則一律回 0：統計紀錄在記憶體，重啟就清空，「重跑相同」做不到。待遷移：換成落庫的帳本與局紀錄後改對落庫資料查 | `TestAmounts` |
 | 上界 | 統計紀錄整塊配置、整塊丟最舊的，上限 12 MiB；丟過時 `Describe` 的來源說明寫明 | `TestJournalBounded` |
 | 玩家維度 | 現在全部是真人：訪客登入沒有 bot 身分（SPEC §3）；玩家維度經一個小介面取，之後有演練憑證時只換它 | `TestAmounts` |
-| 存取 | 統計端點只在 `MR_STATS_ADDR` 這個獨立的監聽埠，要營運金鑰（目前與上一把）；公開埠、管理埠沒有這兩個路徑 | `TestStatsConfig`、`TestHandlerNeedsTheOpsKey`、`TestStatsRoutes` |
+| 存取 | 統計端點只在 `MR_STATS_ADDR` 這個獨立的監聽埠，要營運金鑰（目前與上一把）；公開埠、管理埠沒有這兩個路徑。統計埠與管理埠的主機只收本機或私有網段的 IP 字面值或 localhost，開始服務前再驗實際綁到的位址（lessons L-805）；查詢範圍兩端限在 0 到 2^53 毫秒（lessons L-806） | `TestStatsConfig`、`TestBindAddressGuards`、`TestServeChecksBoundAddrs`、`TestHandlerNeedsTheOpsKey`、`TestStatsRoutes`、`TestQueryShape` |
 | 沒提供的欄位 | 工作階段、在線取樣、排程延遲、下注確認延遲、用戶端回報：`SOURCE_KIND_NOT_PROVIDED`，每一列都不帶 | `TestDescribe`、`TestNotProvidedFieldsAreAbsent` |
 | 封閉環境對帳 | 只有 bot 的牌桌，bot 端記下的押注與派彩等於統計端點不分組的值，帳本那一側也相等、重複 0 | `TestStatsMatchBots` |
 

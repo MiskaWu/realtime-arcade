@@ -68,15 +68,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	format = mt
-	if r.URL.Path == StatsPath {
-		select {
-		case h.slots <- struct{}{}:
-			defer func() { <-h.slots }()
-		default:
-			h.fail(w, format, &Error{Status: http.StatusServiceUnavailable, Code: pb.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "同時處理的查詢已滿", RetryAfterMS: busyRetryMS})
-			return
-		}
-	}
+	// 先讀完本文（至多 4 KiB）才占同時查詢的名額：慢慢送本文的請求不占名額，卡不住別人。
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		var tooBig *http.MaxBytesError
@@ -94,6 +86,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		h.write(w, r, format, http.StatusOK, h.svc.Describe())
+		return
+	}
+	select {
+	case h.slots <- struct{}{}:
+		defer func() { <-h.slots }()
+	default:
+		h.fail(w, format, &Error{Status: http.StatusServiceUnavailable, Code: pb.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "同時處理的查詢已滿", RetryAfterMS: busyRetryMS})
 		return
 	}
 	var req pb.QueryStatsRequest

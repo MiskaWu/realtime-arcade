@@ -29,6 +29,17 @@ func TestStatsConfig(t *testing.T) {
 		{"綁全部介面", map[string]string{"MR_STATS_ADDR": ":9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
 		{"綁 0.0.0.0", map[string]string{"MR_STATS_ADDR": "0.0.0.0:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
 		{"綁公網", map[string]string{"MR_STATS_ADDR": "203.0.113.5:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		// 主機不是 IP 字面值就不知道會綁到哪裡：「0」由作業系統當成所有介面，名稱由解析決定（lessons L-805）。
+		{"主機是數字縮寫 0", map[string]string{"MR_STATS_ADDR": "0:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"主機是網域名稱", map[string]string{"MR_STATS_ADDR": "example.com:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"主機是單段名稱", map[string]string{"MR_STATS_ADDR": "myhost:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"綁 IPv6 全部介面", map[string]string{"MR_STATS_ADDR": "[::]:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"對映的公網位址", map[string]string{"MR_STATS_ADDR": "[::ffff:8.8.8.8]:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"鏈路本地位址", map[string]string{"MR_STATS_ADDR": "[fe80::1%en0]:9091", "MR_OPS_KEY": key}, 0, ErrInvalid},
+		{"localhost", map[string]string{"MR_STATS_ADDR": "localhost:9091", "MR_OPS_KEY": key}, 1, nil},
+		{"IPv6 本機", map[string]string{"MR_STATS_ADDR": "[::1]:9091", "MR_OPS_KEY": key}, 1, nil},
+		{"IPv6 私有網段", map[string]string{"MR_STATS_ADDR": "[fd00::5]:9091", "MR_OPS_KEY": key}, 1, nil},
+		{"對映的本機位址", map[string]string{"MR_STATS_ADDR": "[::ffff:127.0.0.1]:9091", "MR_OPS_KEY": key}, 1, nil},
 		{"和公開埠相同", map[string]string{"MR_STATS_ADDR": "127.0.0.1:8080", "MR_OPS_KEY": key}, 0, ErrInvalid},
 		{"和管理埠相同", map[string]string{"MR_STATS_ADDR": "127.0.0.1:9090", "MR_OPS_KEY": key}, 0, ErrInvalid},
 	}

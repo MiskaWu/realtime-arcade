@@ -119,6 +119,52 @@ func TestStatsRoutes(t *testing.T) {
 	}
 }
 
+// 驗收 S1：設定只收 IP 字面值或 localhost，但作業系統實際綁到的位址才算數。管理埠或統計埠實際綁在所有介面或公網位址，
+// 就在開始服務之前拒絕（lessons L-805）。「0」這類縮寫由設定檢查擋（TestStatsConfig），真的綁所有介面會隨解析器與防火牆而異，這裡用回報指定位址的 listener 模擬。
+func TestServeChecksBoundAddrs(t *testing.T) {
+	a, err := New(t.Context(), statsConfig(), slog.New(slog.DiscardHandler), clock.Real{}, "l3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := func() net.Listener {
+		var lc net.ListenConfig
+		ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln
+	}
+	wides := []net.Addr{
+		&net.TCPAddr{IP: net.IPv6unspecified, Port: 9091},
+		&net.TCPAddr{IP: net.IPv4zero, Port: 9091},
+		&net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 9091},
+		&net.TCPAddr{IP: net.ParseIP("::ffff:8.8.8.8"), Port: 9091},
+		&net.UnixAddr{Name: "/tmp/stats.sock", Net: "unix"},
+	}
+	for _, wide := range wides {
+		for _, port := range []string{"管理埠", "統計埠"} {
+			l := Listeners{Public: listen(), Admin: listen(), Stats: listen()}
+			if port == "管理埠" {
+				l.Admin = addrListener{l.Admin, wide}
+			} else {
+				l.Stats = addrListener{l.Stats, wide}
+			}
+			if err := a.Serve(t.Context(), l); !errors.Is(err, ErrBindAddr) {
+				t.Fatalf("%s實際綁在 %s，要拒絕啟動，得 %v", port, wide, err)
+			}
+		}
+	}
+}
+
+// addrListener 回報指定的位址：模擬設定檢查放行、實際卻綁到所有介面的情況。
+type addrListener struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l addrListener) Addr() net.Addr { return l.addr }
+
 // 驗收 S13：封閉環境對帳。只有 bot 的牌桌，bot 端記下的押注與派彩等於統計端點不分組的值，帳本那一側也相等、重複 0。
 func TestStatsMatchBots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

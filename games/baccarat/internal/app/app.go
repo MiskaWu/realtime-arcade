@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"net/netip"
 	"os"
 	"time"
 
@@ -71,9 +72,12 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.Humans{})
 		led.SetJournal(journal)
 		stats = journal
+		// 讀完整個請求（含至多 4 KiB 的本文）的上限：慢慢送本文的連線不會一直占著；伺服器自己的錯誤（含處理時的 panic）走結構化日誌。
 		a.stats = &http.Server{
 			Handler:           opsstats.Handler(opsstats.NewService(journal, build, clk.Now()), opsstats.NewKeys(cfg.OpsKeys...), logger),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		}
 	}
 	a.table = table.New(table.Config{
@@ -144,10 +148,20 @@ type Listeners struct {
 // ErrStatsListener 表示統計監聽埠與設定不一致（設定了卻沒給 listener，或反過來）。
 var ErrStatsListener = errors.New("統計監聽埠要和 MR_STATS_ADDR 一起給")
 
+// ErrBindAddr 表示管理埠或統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrBindAddr = errors.New("管理埠與統計監聽埠只能綁本機或私有網段")
+
 // Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
 func (a *App) Serve(ctx context.Context, l Listeners) error {
 	if (l.Stats == nil) != (a.stats == nil) {
 		return ErrStatsListener
+	}
+	for _, ln := range []net.Listener{l.Admin, l.Stats} {
+		if ln != nil {
+			if err := checkBound(ln.Addr()); err != nil {
+				return err
+			}
+		}
 	}
 	a.Start(ctx)
 	errc := make(chan error, 3)
@@ -197,6 +211,20 @@ func (a *App) Shutdown(ctx context.Context) error {
 		err = errors.Join(err, fmt.Errorf("連線沒在期限內送完: %w", ctx.Err()))
 	}
 	return errors.Join(err, <-a.tableErr)
+}
+
+// checkBound 驗管理埠與統計監聽埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是第二道：
+// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（lessons L-805）。
+func checkBound(addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrBindAddr, addr)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !config.InternalHost(ip) {
+		return fmt.Errorf("%w：實際綁在 %s", ErrBindAddr, addr)
+	}
+	return nil
 }
 
 func closeHTTP(ctx context.Context, s *http.Server) error {

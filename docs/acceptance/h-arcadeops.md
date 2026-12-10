@@ -6,10 +6,10 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| S1 | 統計監聽埠 `MR_STATS_ADDR` 與營運金鑰 `MR_OPS_KEY`（可另給上一把 `MR_OPS_KEY_PREVIOUS`）要一起給：都沒給就沒有統計埠；只給一個、位址綁全部介面或公網、和公開埠或管理埠相同、金鑰少於 32 位元組，都啟動失敗；日誌只寫有沒有給金鑰 | `TestStatsConfig`（config） |
+| S1 | 統計監聽埠 `MR_STATS_ADDR` 與營運金鑰 `MR_OPS_KEY`（可另給上一把 `MR_OPS_KEY_PREVIOUS`）要一起給：都沒給就沒有統計埠；只給一個、位址綁全部介面或公網、主機不是 IP 字面值或 localhost（名稱、「0」這類縮寫）、和公開埠或管理埠相同、金鑰少於 32 位元組，都啟動失敗；管理埠同一套位址規則；開始服務前再驗管理埠與統計埠實際綁到的位址，不是本機或私有網段就不啟動；日誌只寫有沒有給金鑰 | `TestStatsConfig`、`TestBindAddressGuards`（config）；`TestServeChecksBoundAddrs`（app，L3） |
 | S2 | 統計埠只有 `POST /arcadeops/v1/describe` 與 `/stats`：其他路徑 404；公開埠與管理埠打這兩個路徑 404 | `TestStatsRoutes`（app，L3 經真的 `Serve`） |
-| S3 | 金鑰缺少與不符都回 401、本文相同；上一把金鑰可用；驗證在讀本文與佔名額之前；同時第 3 個查詢回 503 帶 `retry_after_ms`；本文超過 4 KiB 回 413；protobuf 與 protojson 都收、回應用同一種 | `TestHandlerNeedsTheOpsKey`、`TestHandlerTransport`、`TestHandlerLimitsConcurrentQueries`（opsstats） |
-| S4 | 查詢形狀照 SPEC §4、§7：未對齊、範圍過大、列數過多（不截斷）、不認得或重複的維度、不認得的分桶、不合格式的維度字串、不支援的 interface_version 各有被拒的例子；不在 group_by 的維度是零值；營運列兩個經濟維度恆空；filter 指定 RTP 版本或下注種類時營運列為空；全零的列不回；每桶一筆 buckets；列照 §4 排序；分桶依台北時間 | `TestQueryShape`、`TestQueryRejectsTooManyRows`、`TestQueryShapes`（opsstats） |
+| S3 | 金鑰缺少與不符都回 401、本文相同；上一把金鑰可用；驗證在讀本文與佔名額之前；讀完本文才佔名額，本文還沒送完的請求不佔；同時第 3 個查詢回 503 帶 `retry_after_ms`；本文超過 4 KiB 回 413；protobuf 與 protojson 都收、回應用同一種 | `TestHandlerNeedsTheOpsKey`、`TestHandlerTransport`、`TestHandlerLimitsConcurrentQueries`、`TestHandlerSlowBodyHoldsNoSlot`（opsstats） |
+| S4 | 查詢形狀照 SPEC §4、§7：兩端不在 0 到 2^53 毫秒之間（含貼近 int64 極值、相減會溢位的範圍，四種分桶都不 panic）、未對齊、範圍過大、列數過多（不截斷）、不認得或重複的維度、不認得的分桶、不合格式的維度字串、不支援的 interface_version 各有被拒的例子；不在 group_by 的維度是零值；營運列兩個經濟維度恆空；filter 指定 RTP 版本或下注種類時營運列為空；全零的列不回；每桶一筆 buckets；列照 §4 排序；分桶依台北時間 | `TestQueryShape`、`TestQueryRejectsTooManyRows`、`TestQueryShapes`（opsstats） |
 | S5 | 金額：一組結算寫入後押注、派彩、筆數與寫入值相等；和局時閒、莊的注退回算派彩；同一個 `bet_id` 重送不多算；已扣款、還沒結算的注不進任何一側；作廢局的押注進純退款（帳本依局列出的押注分錄），不進筆數 | `TestAmounts`（opsstats）；`TestTableWritesStats`（table） |
 | S6 | 容許帶：同一手同一區的注先加總再平方；列不是單一（RTP 版本, 下注種類）時不帶；分鐘桶相加等於 `BUCKET_ALL`；下注與發完牌跨分鐘時注全部歸發完牌那一分鐘 | `TestEventWagerSquares`（opsstats） |
 | S7 | 局數：一手有押注開出結果才算 1，歸發完牌的時刻；作廢與沒人押的手不算；同一手多位玩家只算 1，分組後每列各算一次 | `TestRounds`（opsstats） |

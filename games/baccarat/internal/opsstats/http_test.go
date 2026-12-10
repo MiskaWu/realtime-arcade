@@ -3,6 +3,7 @@ package opsstats
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -214,4 +215,41 @@ func TestHandlerLimitsConcurrentQueries(t *testing.T) {
 	if w := post(h, StatsPath, typeProto, auth, body); w.Code != http.StatusOK {
 		t.Fatalf("名額放出來之後得 %d", w.Code)
 	}
+}
+
+// 驗收 S3：本文還沒送完的查詢不占名額。先讀完本文（至多 4 KiB）才占同時查詢的名額，有金鑰的人慢慢送本文卡不住別人。
+func TestHandlerSlowBodyHoldsNoSlot(t *testing.T) {
+	t.Parallel()
+	h := newHandler(&gatedBackend{}, nil)
+	auth := "Bearer " + currentKey
+	gate := make(chan struct{})
+	var wg sync.WaitGroup
+	for range maxConcurrent {
+		body := &stalledBody{reading: make(chan struct{}), gate: gate}
+		wg.Go(func() {
+			r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, StatsPath, body)
+			r.Header.Set("Content-Type", typeProto)
+			r.Header.Set("Authorization", auth)
+			h.ServeHTTP(httptest.NewRecorder(), r)
+		})
+		<-body.reading
+	}
+	if w := post(h, StatsPath, typeProto, auth, mustProto(t, request(nil))); w.Code != http.StatusOK {
+		t.Fatalf("%d 個請求的本文還沒送完，另一個查詢要照常回 200，得 %d", maxConcurrent, w.Code)
+	}
+	close(gate)
+	wg.Wait()
+}
+
+// stalledBody 第一次被讀時關掉 reading，之後停在 gate 上：模擬慢慢送本文的客戶端。
+type stalledBody struct {
+	reading chan struct{}
+	gate    chan struct{}
+	once    sync.Once
+}
+
+func (b *stalledBody) Read([]byte) (int, error) {
+	b.once.Do(func() { close(b.reading) })
+	<-b.gate
+	return 0, io.EOF
 }

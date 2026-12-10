@@ -8,10 +8,7 @@ import (
 	"strings"
 )
 
-// MinKeyBytes 是一把營運金鑰最少的位元組數（SPEC §2：至少 32 位元組的隨機值）。
-const MinKeyBytes = 32
-
-// Keys 是可接受的營運金鑰：目前與上一把，輪替時兩把並存（SPEC §2）。
+// Keys 是可接受的營運金鑰：目前與上一把，輪替時兩把並存（SPEC §2）。最短長度在讀設定時檢查（config.minKeyBytes）。
 // 比較前先把兩邊做成固定長度的 HMAC，再以固定時間比較，長度與內容都不會從耗時洩漏。零值不接受任何東西。
 type Keys struct {
 	mac  []byte // 每個行程各自的隨機 HMAC 金鑰：只用來把兩邊做成固定長度

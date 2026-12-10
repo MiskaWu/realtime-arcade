@@ -2,6 +2,7 @@ package opsstats
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"testing"
@@ -34,6 +35,12 @@ func TestQueryShape(t *testing.T) {
 		return func(r *pb.QueryStatsRequest) { r.Filter = f }
 	}
 	const invalid, tooLarge = pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE
+	// 兩端都對齊分鐘、差值超過 int64：相減之前就要擋下，否則差值溢位成負數而通過上限，分鐘桶接著配置時 panic（lessons L-806）。
+	const top = int64(1) << 53
+	ends := func(b pb.Bucket, from, to int64) func(*pb.QueryStatsRequest) {
+		return func(r *pb.QueryStatsRequest) { r.Bucket, r.FromUnixMs, r.ToUnixMs = b, from, to }
+	}
+	lo, hi := (math.MinInt64/minuteMS+1)*minuteMS, (math.MaxInt64/minuteMS-1)*minuteMS
 	cases := []struct {
 		name string
 		mod  func(*pb.QueryStatsRequest)
@@ -49,6 +56,16 @@ func TestQueryShape(t *testing.T) {
 		{"小時桶超過 31 天", span(pb.Bucket_BUCKET_HOUR, midnight, 31*day+time.Hour), tooLarge},
 		{"日桶超過 366 天", span(pb.Bucket_BUCKET_DAY, midnight, 367*day), tooLarge},
 		{"整段超過 366 天", span(pb.Bucket_BUCKET_ALL, midnight, 366*day+time.Minute), tooLarge},
+		{"兩端在 ±9×10^18（分鐘桶）", ends(pb.Bucket_BUCKET_MINUTE, -9e18, 9e18), invalid},
+		{"兩端在 ±9×10^18（小時桶）", ends(pb.Bucket_BUCKET_HOUR, -9e18, 9e18), invalid},
+		{"兩端在 ±9×10^18（日桶）", ends(pb.Bucket_BUCKET_DAY, -9e18, 9e18), invalid},
+		{"兩端在 ±9×10^18（整段）", ends(pb.Bucket_BUCKET_ALL, -9e18, 9e18), invalid},
+		{"兩端貼近 int64 極值（分鐘桶）", ends(pb.Bucket_BUCKET_MINUTE, lo, hi), invalid},
+		{"兩端貼近 int64 極值（小時桶）", ends(pb.Bucket_BUCKET_HOUR, lo, hi), invalid},
+		{"兩端貼近 int64 極值（日桶）", ends(pb.Bucket_BUCKET_DAY, lo, hi), invalid},
+		{"兩端貼近 int64 極值（整段）", ends(pb.Bucket_BUCKET_ALL, lo, hi), invalid},
+		{"起點是負的", ends(pb.Bucket_BUCKET_ALL, -minuteMS, minuteMS), invalid},
+		{"終點超過 2^53 毫秒", ends(pb.Bucket_BUCKET_ALL, top-top%minuteMS, top-top%minuteMS+minuteMS), invalid},
 		{"分桶沒指定", func(r *pb.QueryStatsRequest) { r.Bucket = pb.Bucket_BUCKET_UNSPECIFIED }, invalid},
 		{"不認得的分桶", func(r *pb.QueryStatsRequest) { r.Bucket = pb.Bucket(9) }, invalid},
 		{"不認得的維度", groupBy(pb.Dimension(8)), invalid},
@@ -80,6 +97,7 @@ func TestQueryShape(t *testing.T) {
 		span(pb.Bucket_BUCKET_HOUR, midnight, 31*day),
 		span(pb.Bucket_BUCKET_DAY, midnight, 366*day),
 		span(pb.Bucket_BUCKET_ALL, midnight.Add(time.Minute), 366*day),
+		ends(pb.Bucket_BUCKET_ALL, 0, minuteMS), // 起點 0 在範圍內
 		filter(&pb.DimensionFilter{DrillId: proto.String(""), BotCohort: proto.String(""), BetType: proto.String("")}),
 	} {
 		f.query(mod)
