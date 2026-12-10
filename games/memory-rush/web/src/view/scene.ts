@@ -44,6 +44,8 @@ import {
   shakeOffset,
 } from './feel';
 import { BOSS_FAN_POS } from './frames';
+import { shiftRightToClear } from './keepout';
+import type { ScreenRect } from './keepout';
 import { C, seatColor } from './palette';
 import { Pool } from './pool';
 import { GameTextures } from './textures';
@@ -137,6 +139,9 @@ interface Cannon {
   plateChips: number;
   plateName: string;
   plateFlags: number;
+  /** 名牌的預設位置（場地 px）；碰到保留區時實際位置往右讓（fitPlate）。 */
+  plateX: number;
+  plateY: number;
 }
 
 function defaultAngle(seat: number): number {
@@ -172,6 +177,8 @@ export class GameView {
   private flip = false;
   private lastW = 0;
   private lastH = 0;
+  /** 疊在畫面上、畫布的字要讓開的 DOM 元件（螢幕 px）；null 表示沒有。 */
+  private keepout: ScreenRect | null = null;
   private baseX = 0;
   private baseY = 0;
   private gallery = false;
@@ -323,10 +330,9 @@ export class GameView {
       c.self.visible = s === seat;
       const m = this.muzzleView(s);
       // 名牌放在砲台外側（不擋砲管）：左半場往左、右半場往右
-      c.plate.position.set(
-        m.x + (m.x < FIELD_W_PX / 2 ? -PLATE_DX : PLATE_DX),
-        m.y > FIELD_H_PX / 2 ? m.y - 18 : m.y + 18,
-      );
+      c.plateX = m.x + (m.x < FIELD_W_PX / 2 ? -PLATE_DX : PLATE_DX);
+      c.plateY = m.y > FIELD_H_PX / 2 ? m.y - 18 : m.y + 18;
+      this.fitPlate(c);
     }
   }
 
@@ -665,6 +671,8 @@ export class GameView {
       plateChips: -1,
       plateName: '',
       plateFlags: -1,
+      plateX: 0,
+      plateY: 0,
     };
   }
 
@@ -714,6 +722,7 @@ export class GameView {
         const tag = seat.isBot ? ' [bot]' : seat.connected ? '' : ' (斷線)';
         const name = seat.displayName === '' ? `座位 ${String(s + 1)}` : seat.displayName;
         c.plate.text = `${String(s + 1)}P ${name}${tag}\n${formatInt(chips)}`;
+        this.fitPlate(c); // 字變寬可能碰到保留區
       }
     }
   }
@@ -838,6 +847,34 @@ export class GameView {
 
   // ───────────── 版面 ─────────────
 
+  /** 疊在畫面上的 DOM 元件（左上角的回大廳膠囊）：名牌碰到時往右讓。 */
+  setKeepout(r: ScreenRect | null): void {
+    this.keepout = r;
+    for (const c of this.cannons) this.fitPlate(c);
+  }
+
+  /** 測試用：各座位名牌在螢幕上的外框（CSS px）。 */
+  plateRects(): { seat: number; x: number; y: number; w: number; h: number }[] {
+    return this.cannons.map((c, seat) => {
+      const b = c.plate.getBounds();
+      return { seat, x: b.x, y: b.y, w: b.width, h: b.height };
+    });
+  }
+
+  /** 名牌放回預設位置，碰到保留區就往右讓（keepout.ts）。在螢幕 px 算：膠囊大小不隨場地縮放。 */
+  private fitPlate(c: Cannon): void {
+    const k = this.root.scale.x;
+    const w = c.plate.width;
+    const h = c.plate.height;
+    const r = {
+      x: this.baseX + (c.plateX - w / 2) * k,
+      y: this.baseY + (c.plateY - h / 2) * k,
+      w: w * k,
+      h: h * k,
+    };
+    c.plate.position.set(c.plateX + shiftRightToClear(r, this.keepout) / k, c.plateY);
+  }
+
   /** letterbox：邏輯 1600×900 等比縮放置中；只在畫布大小改變時重算。 */
   private layout(): void {
     const w = this.app.screen.width;
@@ -850,6 +887,7 @@ export class GameView {
     this.baseX = (w - FIELD_W_PX * s) / 2;
     this.baseY = (h - FIELD_H_PX * s) / 2;
     this.root.position.set(this.baseX, this.baseY);
+    for (const c of this.cannons) this.fitPlate(c); // 場地縮放變了，名牌在螢幕上的位置跟著變
   }
 
   private releaseAll(): void {
@@ -888,6 +926,7 @@ export class GameView {
       const rad = c.angle * RAD_PER_UNIT;
       c.barrel.rotation = rad + Math.PI / 2;
       c.plate.text = `${String(s + 1)}P 示範\n${formatInt(1000)}`;
+      this.fitPlate(c);
       for (let i = 0; i < 3; i++) {
         const b = this.bulletPool.acquire();
         b.head.tint = seatColor(s);

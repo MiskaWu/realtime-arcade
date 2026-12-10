@@ -54,6 +54,8 @@ export interface MrTestHook {
   demoFx(what: string, kind: number): void;
   /** 換成 @0.5x 圖集（和低階裝置判定後一樣）。 */
   useLowRes(): void;
+  /** 各座位名牌在螢幕上的外框（CSS px）：畫布內容 uicheck 量不到，回大廳膠囊的讓位靠它檢查。 */
+  plateRects(): { seat: number; x: number; y: number; w: number; h: number }[];
 }
 
 declare global {
@@ -108,6 +110,7 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
     useLowRes: () => {
       game.useLowResAssets();
     },
+    plateRects: () => json(game.view?.plateRects() ?? []),
   };
   Object.defineProperty(window, '__MR_TEST__', { value: Object.freeze(hook), configurable: true });
 }

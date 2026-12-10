@@ -15,6 +15,8 @@
   --seat3: #aed581;
   --font: 'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', system-ui, sans-serif;
   --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  /* 左上角回大廳膠囊的下緣再加 8：除錯字與窄螢幕上的面板從這裡往下放 */
+  --top-reserve: calc(max(8px, env(safe-area-inset-top)) + 52px);
   color-scheme: dark;
 }
 
@@ -305,7 +307,8 @@ button.primary {
 
 .debug {
   position: absolute;
-  top: 8px;
+  /* 左上角讓給回大廳膠囊（44 高），除錯字放在它下面 */
+  top: var(--top-reserve);
   left: 12px;
   font-family: var(--mono);
   font-size: 12px;
@@ -329,6 +332,15 @@ button.primary {
   border-radius: 12px;
   padding: 20px 24px;
   backdrop-filter: blur(2px);
+}
+
+/* 面板左緣會碰到左上角膠囊的寬度（720 寬的面板置中、左緣小於膠囊右緣加間距；瀏海機橫放的安全區也算進去）：
+   面板不縮寬，改放在膠囊下方到底部 12 px 的帶狀區裡置中。縮寬會讓窄手機的結算表折行（667×375 只看得到 2 名）。 */
+@media (max-width: 999px) {
+  .panel {
+    top: calc(50% + (var(--top-reserve) - 12px) / 2);
+    max-height: calc(100vh - var(--top-reserve) - 12px);
+  }
 }
 
 .panel h1,
@@ -499,6 +511,150 @@ tr.me {
   75% {
     transform: translateX(4px);
   }
+}
+
+/* ───────────── 回大廳（lobby-link-spec） ─────────────
+   平台這一層的元件：三款同一套外觀，用平台色票（tokens.json），不跟電路板美術走。 */
+
+.lobby-link {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 20; /* 在場景、HUD 與「請轉橫向」之上 */
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #64748b; /* borderStrong */
+  background: rgba(17, 24, 33, 0.88); /* bg.1 */
+  color: #f1f5f9; /* text.1 */
+  font:
+    700 14px/1 Inter,
+    'Noto Sans TC',
+    'PingFang TC',
+    system-ui,
+    sans-serif;
+  text-decoration: none;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.lobby-link svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.lobby-link:hover {
+  border-color: #8695a7; /* text.3 */
+}
+
+.lobby-link:active {
+  background: #1a2430; /* bg.2 */
+  transform: translateY(1px);
+}
+
+.lobby-link:focus-visible,
+.leave-dialog :focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px #0a0f14,
+    0 0 0 4px #3b9eff;
+}
+
+/* 平台共用對話框（ui-kit design §6）：遮罩 scrim、底 bg.2、圓角 radius.md、陰影 shadow.overlay、寬 size.dialog（280–480）；
+   標題 lg、內文 sm text.2；動作列靠右，主要 primaryFill 在最右、次要外框按鈕在左。 */
+.leave-dialog {
+  pointer-events: auto;
+  width: min(480px, calc(100vw - 32px));
+  min-width: min(280px, calc(100vw - 32px));
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: #1a2430;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+  color: #f1f5f9;
+  font-family: Inter, 'Noto Sans TC', 'PingFang TC', system-ui, sans-serif;
+}
+
+.leave-dialog::backdrop {
+  background: rgba(10, 15, 20, 0.72);
+}
+
+.leave-box {
+  padding: 24px;
+}
+
+.leave-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.leave-msg {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #b6c2cf; /* text.2 */
+}
+
+.leave-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.leave-actions button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 6px; /* radius.sm，和大廳的按鈕同一套 */
+  font:
+    700 15px/1 Inter,
+    'Noto Sans TC',
+    'PingFang TC',
+    system-ui,
+    sans-serif;
+  cursor: pointer;
+}
+
+.leave-actions .btn-secondary {
+  border: 1px solid #64748b; /* borderStrong */
+  background: transparent;
+  color: #f1f5f9;
+}
+
+.leave-actions .btn-secondary:hover {
+  border-color: #8695a7;
+}
+
+.leave-actions .btn-secondary:active {
+  background: #111821;
+}
+
+.leave-actions .btn-primary {
+  border: 1px solid #1f6fd1;
+  background: #1f6fd1; /* primaryFill.rest，白字 4.94:1 */
+  color: #fff;
+}
+
+.leave-actions .btn-primary:hover {
+  border-color: #2575d6;
+  background: #2575d6;
+}
+
+.leave-actions .btn-primary:active {
+  border-color: #1a64c0;
+  background: #1a64c0;
+}
+
+.leave-actions button:active {
+  transform: translateY(1px);
 }
 
 @media (prefers-reduced-motion: reduce) {

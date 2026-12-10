@@ -206,6 +206,7 @@ u32  next_target_id, u32 next_bullet_id
 | `reconnectCount()`、`resumeCount()`、`connStatus()`、`dropConnection()` | 排過幾次重連（含沒接上的那幾次）、成功接回幾次（重連後收到第一份快照才算）、連線狀態；主動斷線並走重連流程 |
 | `checkpoints()` | 整局每個快照點的帳 `{points: [{tick, local, server}], gaps: [{from, to}]}`：本機在快照到達時自己算出的雜湊（整個載入的那一份是 `null`）、快照帶來的伺服器雜湊；斷線區間從斷線時鏡像的 tick 到補上的那份快照的 tick（lessons L-902） |
 | `triggerIdle()` | 扳機靜下來了：沒有按著，也沒有記住要補開的那一發 |
+| `plateRects()` | 各座位名牌在螢幕上的外框 `[{seat, x, y, w, h}]`（CSS px）：畫布內容 uicheck 量不到，回大廳膠囊的讓位靠它檢查 |
 | `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |
