@@ -5,10 +5,12 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"math"
 	"net"
 	"net/http"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,8 +19,17 @@ import (
 	"time"
 )
 
-//go:embed static/style.css templates/page.html
+//go:embed static/*.css static/*.webp templates/page.html
 var assets embed.FS
+
+// staticTypes 是公開頁送得出去的靜態檔種類：static/ 底下的檔照副檔名決定型別，都可以快取 5 分鐘。
+// 新增一種要在這裡加一列，CSP 也要放行（目前 style-src 'self'、img-src 'self'）。
+var staticTypes = map[string]string{".css": "text/css; charset=utf-8", ".webp": "image/webp"}
+
+type staticFile struct {
+	body  []byte
+	ctype string
+}
 
 // Server 是公開頁：只收 GET、HEAD，回應一律從快取（最近一次的 View）給，限流（驗收 F4）。
 // 訪客的輸入只有白名單裡的時間範圍，不會轉給遊戲（SPEC §11「查詢形狀用白名單」）。
@@ -27,7 +38,7 @@ type Server struct {
 	now     func() time.Time
 	view    atomic.Pointer[View]
 	tmpl    *template.Template
-	css     []byte
+	static  map[string]staticFile // 鍵是相對 base 的路徑，例如 static/style.css
 	limiter *limiter
 	hops    int
 	// Logger 預設丟掉所有紀錄；進入點換成真正的 logger。
@@ -46,14 +57,36 @@ func NewServer(basePath string, rate RateConfig, trustedHops int, now func() tim
 	if err != nil {
 		return nil, fmt.Errorf("解析樣板: %w", err)
 	}
-	css, err := assets.ReadFile("static/style.css")
+	static, err := loadStatic()
 	if err != nil {
-		return nil, fmt.Errorf("讀取樣式表: %w", err)
+		return nil, err
 	}
 	return &Server{
-		base: basePath, now: now, tmpl: tmpl, css: css, hops: trustedHops,
+		base: basePath, now: now, tmpl: tmpl, static: static, hops: trustedHops,
 		limiter: newLimiter(rate, now), Logger: slog.New(slog.DiscardHandler),
 	}, nil
+}
+
+// loadStatic 讀出嵌入的 static/ 底下每個檔；副檔名不在 staticTypes 的檔視為設定錯誤，啟動就失敗。
+func loadStatic() (map[string]staticFile, error) {
+	entries, err := fs.ReadDir(assets, "static")
+	if err != nil {
+		return nil, fmt.Errorf("列出靜態檔: %w", err)
+	}
+	out := make(map[string]staticFile, len(entries))
+	for _, e := range entries {
+		name := "static/" + e.Name()
+		ctype, ok := staticTypes[path.Ext(name)]
+		if !ok {
+			return nil, fmt.Errorf("%w: 靜態檔 %s 的種類沒有登記", ErrConfig, name)
+		}
+		body, err := assets.ReadFile(name)
+		if err != nil {
+			return nil, fmt.Errorf("讀取靜態檔 %s: %w", name, err)
+		}
+		out[name] = staticFile{body: body, ctype: ctype}
+	}
+	return out, nil
 }
 
 // SetView 換上新的刷新結果。
@@ -97,13 +130,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "請求太頻繁，請稍後再試", http.StatusTooManyRequests)
 		return
 	}
-	switch rel {
-	case "":
+	switch f, ok := s.static[rel]; {
+	case rel == "":
 		s.page(w, r)
-	case "static/style.css":
-		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	case ok:
+		w.Header().Set("Content-Type", f.ctype)
 		w.Header().Set("Cache-Control", "public, max-age=300")
-		_, _ = w.Write(s.css)
+		_, _ = w.Write(f.body)
 	default:
 		http.NotFound(w, r)
 	}

@@ -80,14 +80,14 @@ h4 { font-size: var(--font-size-sm); font-weight: var(--font-weight-bold); }
   font-weight: var(--font-weight-bold);
   line-height: var(--font-lineHeight-heading);
 }
-/* 頁首插圖的位置：平台美術線的素材到了，在這裡換成背景圖（CSP 已允許 img-src 'self'）；現在是符記色的漸層。 */
+/* 頁首插圖：平台素材 office-header.webp（3:1，左側 55% 是平整的暗藍，主體在右側中段），從右側對齊裁成這條長條。
+   垂直 58%：寬的長條只露出原圖約三成高，讓切線落在兩排螢幕之間（原圖 y≈260），露出下排螢幕、檯燈與桌面；
+   頁首改成 160 px 以上的整塊背景時再調。圖是 platform/web/ui-kit/assets/ 的複本，由公開頁自己送（同源，CSP 的 img-src 'self'）。 */
 .hero {
   height: 72px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: linear-gradient(120deg, var(--color-bg-2), var(--color-bg-1) 60%, var(--color-bg-0));
-  background-size: cover;
-  background-position: center;
+  background: url(office-header.webp) right 58% / cover no-repeat, var(--color-bg-0);
 }
 .head { display: grid; gap: var(--space-4); margin-top: var(--space-4); }
 .head-main { display: flex; flex-direction: column; gap: var(--space-2); }
@@ -208,17 +208,16 @@ a:focus-visible, summary:focus-visible { outline: 2px solid var(--color-primary)
 /* 示範模式：每款帳目標題旁的膠囊與頁尾聲明用和頁首標示同一個警示色。 */
 .chip.demo, .declare-demo { color: var(--color-warning); }
 
-/* 空狀態：插圖的位置先用符記色的圓角方塊，美術線的素材到了換成背景圖。 */
+/* 空狀態：左邊一張小插圖（.empty-art），右邊說明。 */
 .empty-row { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); padding: 0 var(--space-3); }
+/* 空狀態插圖：平台素材 office-empty.webp（4:3，透明），整張縮進方框，不裁。 */
 .empty-art {
   flex: 0 0 64px;
   width: 64px;
   height: 64px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  background: linear-gradient(135deg, var(--color-bg-2), var(--color-bg-1));
-  background-size: cover;
-  background-position: center;
+  background: url(office-empty.webp) center / contain no-repeat, var(--color-bg-1);
 }
 .reason, .empty { margin: 0; color: var(--color-text-1); }
 .detail { margin: var(--space-1) 0 0; color: var(--color-text-3); font-size: var(--font-size-sm); }
