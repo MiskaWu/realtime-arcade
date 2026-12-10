@@ -15,6 +15,14 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 here=$(cd "$(dirname "$0")" && pwd) || exit 1
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
+# 工作目錄移到暫存目錄，而且它不能落在任何 repo 裡：建暫存 repo 失敗、路徑變數變成空字串時，`git -C ""`、`cd ""`
+# 都會留在目前目錄。直接跑單支測試（不經 run-script-tests.sh 的誘餌）時，那就是工作中的 repo（lessons L-020 第二個症狀：
+# 實作前先紅的那一輪，誤做一顆 commit、刪掉共用的 origin/main）。移過來之後，那些指令只會因為不是 repo 而失敗。
+cd "$work" || exit 1
+if git rev-parse --git-dir >/dev/null 2>&1; then
+  echo "停止：暫存目錄 $work 落在某個 repo 裡，以免改到那個 repo" >&2
+  exit 1
+fi
 fail=0 n=0
 
 expect() {
