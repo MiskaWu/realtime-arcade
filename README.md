@@ -7,24 +7,24 @@
 
 ## 試玩
 
-預備環境每次 `main` 更新就自動部署，網址在 `arcade-next.miskawu.com`。「門檻」是 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv) 列出的、還沒補齊的必備項目；補齊且擁有者試玩核准之前，不進正式大廳、不計數（[驗收條件](docs/handoff/07-acceptance-criteria.md)）。整體的服務拓樸見 [docs/architecture.md](docs/architecture.md)。
+正式站在 `arcade.miskawu.com`（v1.0.1，2026-12-11 起），發布要擁有者核准；預備環境每次 `main` 更新就自動部署，網址在 `arcade-next.miskawu.com`，路徑相同。「門檻」是 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv) 列出的、還沒補齊的必備項目；補齊之前只能以試營運上正式站，大廳標「試營運」（[憲法](CONSTITUTION.md)第 14 條、[驗收條件](docs/handoff/07-acceptance-criteria.md)）。整體的服務拓樸見 [docs/architecture.md](docs/architecture.md)。
 
 | 入口 | 網址 | 狀態 |
 |---|---|---|
-| 大廳 | [arcade-next.miskawu.com](https://arcade-next.miskawu.com/) | 進行中：大廳還在部署線上，現在根目錄會轉到搶記憶體；這是目標網址 |
-| 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade-next.miskawu.com/memory-rush/) | 預備環境 |
-| 百家樂：共用牌桌、三區下注 | [試玩](https://arcade-next.miskawu.com/baccarat/) | 預備環境 |
-| 老虎機：四種線注、一局結算 | [試玩](https://arcade-next.miskawu.com/slots/) | 預備環境 |
-| 營運後台：只讀各款的統計 | [/backoffice/](https://arcade-next.miskawu.com/backoffice/) | 進行中：統計介面已合併（[ADR-0002](docs/adr/0002-ops-backoffice.md)），頁面還沒上線；這是目標網址 |
-| GM 後台：積分調整、稽核（示範身分） | [/gm/](https://arcade-next.miskawu.com/gm/) | 進行中：權限表與帳本調整已合併（[ADR-0005](docs/adr/0005-gm-backoffice.md)），頁面還沒上線；這是目標網址 |
+| 大廳 | [arcade.miskawu.com](https://arcade.miskawu.com/) | 正式站 |
+| 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade.miskawu.com/memory-rush/) | 正式站，試營運 |
+| 百家樂：共用牌桌、三區下注 | [試玩](https://arcade.miskawu.com/baccarat/) | 正式站，試營運 |
+| 老虎機：四種線注、一局結算 | [試玩](https://arcade.miskawu.com/slots/) | 正式站，試營運 |
+| 營運後台：只讀各款的統計 | [/backoffice/](https://arcade.miskawu.com/backoffice/) | 正式站，示範資料：數字由演練 bot 的契約替身產生，不是實際營運數字（[ADR-0002](docs/adr/0002-ops-backoffice.md)） |
+| GM 後台：權限表與稽核紀錄 | [/gm/](https://arcade.miskawu.com/gm/) | 正式站，唯讀示範：示範資料、免登入、沒有任何寫入（[ADR-0005](docs/adr/0005-gm-backoffice.md)） |
 
 各款還缺的門檻項目（來源 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv)）：
 
 | 遊戲 | 還缺哪些 |
 |---|---|
-| 搶記憶體 | 企劃書、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學複核、數學報告 |
-| 百家樂 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、重複結算測試、數學報告、玩家端驗算面板 |
-| 老虎機 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、統計介面、數學複核、數學報告、紀錄頁與驗算面板、未完成局的處理、用戶端回報 |
+| 搶記憶體 | 企劃書、弱網路測試、畫面檢查、純積分聲明檢查、重複結算測試、數學複核、數學報告 |
+| 百家樂 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、重複結算測試、數學報告、玩家端驗算面板 |
+| 老虎機 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、數學複核、紀錄頁與驗算面板、未完成局的處理、用戶端回報 |
 
 ## 七項主張與目前的證據
 
@@ -32,11 +32,11 @@
 
 | 主張 | 目前的證據 |
 |---|---|
-| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體（即時射擊）、百家樂（牌桌）、老虎機（單次請求）三種形狀都在預備環境，部署包用同一份映像收三款（[deploy/README.md](deploy/README.md)）。 |
+| C1 做得出博弈玩法的產品，不只一款 | 搶記憶體（即時射擊）、百家樂（牌桌）、老虎機（單次請求）三種形狀都在[正式站](https://arcade.miskawu.com/)以試營運上線，部署包用同一份映像收三款（[deploy/README.md](deploy/README.md)）。 |
 | C2 做得對 | 百家樂與老虎機各有[數學複核紀錄](games/baccarat/docs/math-review)（老虎機的在[這裡](games/slots/docs/math-review)）；搶記憶體的數學複核還缺。四種網路條件的[共用測試套件](tools/netsim)已合併，各款接上進行中；演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。重複結算測試與數學報告進行中，見[門檻進度](scripts/conformance-pending.tsv)。 |
 | C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
-| C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）；營運後台與 GM 後台的頁面進行中，進度看[交接文件](docs/handoff.md)；SinShot 進行中。 |
-| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）已寫好，正式環境等擁有者核准，尚未用過；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
+| C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）；營運後台與 GM 後台已上正式站，但目前是示範資料（營運後台的數字由契約替身產生、GM 是唯讀示範頁），接上各款的真實資料與寫入進行中，進度看[交接文件](docs/handoff.md)；SinShot 進行中。 |
+| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，2026-12-11 已用來上 v1.0.0、v1.0.1（第一次因正式環境缺三個秘密參數失敗，補上後重跑；打版本標籤那一步被 repo 規則擋下，處理中）；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
 | C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有；觀點文只有[大綱](docs/viewpoint.md)，正文進行中。 |
 
@@ -53,21 +53,21 @@
 
 ## 請試著弄斷它
 
-1. **搶記憶體**：開預備環境的[搶記憶體](https://arcade-next.miskawu.com/memory-rush/)打一局，局終按「我要驗牌」，看瀏覽器用公開種子自己重算的結果是否全部吻合。
-2. **百家樂**：開[百家樂](https://arcade-next.miskawu.com/baccarat/)，同一桌多開幾個分頁下注，看各分頁的牌面與結算是否一致；試著在發牌途中重新整理，看那一局的結果有沒有消失。
-3. **老虎機**：開[老虎機](https://arcade-next.miskawu.com/slots/)，轉幾局後重新整理，看餘額與上一局結果是否仍對得上；試著連點轉動，看同一局有沒有被結算兩次。
+1. **搶記憶體**：開[搶記憶體](https://arcade.miskawu.com/memory-rush/)打一局，局終按「我要驗牌」，看瀏覽器用公開種子自己重算的結果是否全部吻合。
+2. **百家樂**：開[百家樂](https://arcade.miskawu.com/baccarat/)，同一桌多開幾個分頁下注，看各分頁的牌面與結算是否一致；試著在發牌途中重新整理，看那一局的結果有沒有消失。
+3. **老虎機**：開[老虎機](https://arcade.miskawu.com/slots/)，轉幾局後重新整理，看餘額與上一局結果是否仍對得上；試著連點轉動，看同一局有沒有被結算兩次。
 4. 想找證據：被擋下的 PR 與審查結論在[被擋下的 PR 統計](docs/results/gate-stats.json)裡逐筆列出；各款的規格與規章在 `games/<遊戲>/docs/`。
 
 斷線重連目前只有約 5 秒的重試（見[同步設計](games/memory-rush/docs/spec/netcode.md)），不適合拿來測，這是已知限制。
 
 ## 已知限制
 
-- 三款都還有門檻項目沒補齊（見上面的門檻進度），所以還不進正式大廳、不計數。
+- 三款都還有門檻項目沒補齊（見上面的門檻進度），所以都以試營運上正式站，大廳標「試營運」、不計數。
 - 審查 workflow（[review.yml](.github/workflows/review.yml)）目前沒有一次成功啟動；實際的審查由協調線派獨立審查代理執行，結論貼在 PR 留言，所以「合併由審查把關」目前是手動流程。
 - AI 代理使用擁有者的 GitHub 身分；審查與上架核准是流程規則加減速帶，不是技術隔離。
-- 百家樂與老虎機的帳放在記憶體，預備環境每次部署都會清空；只有搶記憶體用 PostgreSQL。
+- 百家樂與老虎機的帳放在伺服器記憶體，伺服器重啟就清空：正式站每次發布新版本、預備環境每次部署、主機重開都會；只有搶記憶體用 PostgreSQL。
 - GM 的積分調整目前只接百家樂；正式環境的 GM 一律拒絕寫入，緊急停收走部署流程。
-- 營運後台與 GM 後台的頁面進行中，上面的 /backoffice/、/gm/ 是目標網址；已合併的是介面、權限表與帳本。大廳同理。
+- 營運後台與 GM 後台上線的是示範版：營運後台顯示演練 bot 的示範數字，GM 是免登入的唯讀示範頁；接上各款真實資料、登入與寫入還沒做。
 - 搶記憶體的場地、目標、砲台與打擊特效已換成第一批 AI 素材（等擁有者過目）；HUD、押注鈕、行情與新聞列、結算面板仍是 CSS 排版，下一批才換。手感調校需要真人在弱網路上試玩，尚未做。
 - 斷線重連只重試約 5 秒，重新整理頁面會丟座位。
 
@@ -130,7 +130,7 @@ flowchart TB
 
 ## 搶記憶體（Memory Rush）
 
-> 試玩：[預備環境](https://arcade-next.miskawu.com/memory-rush/)（服務拓樸見 [docs/architecture.md](docs/architecture.md)）。
+> 試玩：[正式站](https://arcade.miskawu.com/memory-rush/)（服務拓樸見 [docs/architecture.md](docs/architecture.md)）。
 
 > 2026 年，AI 伺服器把記憶體產能吃光：記憶卡、記憶體、SSD、顯示卡全面漲價。
 > 四個人搶同一批貨，行情每 50 毫秒跳一次。90 秒後，誰手上的庫存最值錢？
