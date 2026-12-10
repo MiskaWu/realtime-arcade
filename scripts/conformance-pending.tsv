@@ -19,5 +19,4 @@ slots	ui-check	前端已接上設計稿甲，沒有視覺回歸、無障礙、�
 slots	points-only-notice	主畫面、說明與停用畫面都有聲明（data-testid=points-only-notice），部署後檢查（deploy/smoke/games/slots.mjs）會看；合併前的 L4 還沒有	C	2026-12-11	docs/decisions/2026-12-09-C-02.md
 slots	math-review	沒有結論為通過的數學複核紀錄：FQ-002 的數字全部相符；種子期的兩項必須修（#29）照 PR #56 第三輪審查改在 s2/math-fix，待重跑複核（docs/fable-queue.md FQ-004），第一版用戶端照舊版核對（game-rules §2.4）；第二款純路數版（titles/neon-quarry.md 與 engine.md §5.4）待複核（D-2026-12-09-S2-01 決定 5）	C（修正）、協調線（派 math-reviewer）	2026-12-11	docs/decisions/2026-12-09-C-01.md
 slots	history	沒有紀錄頁、驗算面板與換種子介面（伺服器已存承諾、玩家種子、序號、線注）	C	2026-12-11	docs/decisions/2026-12-09-C-02.md
-slots	pending-round	重新整理後不記得待決的局（game-rules §2.1 的 sessionStorage 沒做，第一版的做法見 §2.4）：伺服器沒收到的那一局不重送、按下就沒發生；已結算的由 Welcome 帶回照常呈現，沒有送出的請求可比	C	2026-12-10	docs/decisions/2026-12-09-C-03.md
 slots	client-report	用戶端沒有回報 client_ignored_events（game-rules §2.1）與 seed_check_failures（§2.3 第 5 點）：platform/opsmetrics 不在 main，PR #75 的用戶端計數也沒有這兩個欄位	D（回報介面加計數）、C（接上）	2026-12-11	docs/decisions/2026-12-09-C-03.md

@@ -1,11 +1,14 @@
-// 瀏覽器裡記住的東西：訪客憑證、每一款最後看過的局、換種子紀錄與上次暫停的局。存不了（隱私模式）就只在這一頁有效。
+// 瀏覽器裡記住的東西：訪客憑證、換種子紀錄與上次暫停的局（localStorage），待決的局與最後看過的局（sessionStorage，每個分頁一份）。
+// 存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
 import type { SeedRecord, SeedRecordState } from '../shared/domain';
-import type { Mismatch, Settled } from '../state/game';
+import type { Inflight, Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
-/** 每一款一個：未確認的局是各款分開的（game-rules §7）。 */
+/** 每一款一個：未確認的局是各款分開的（game-rules §7）。存在 sessionStorage（§2.1）：關分頁之後由 Welcome 帶回、以上一局結果呈現。 */
 const PRESENTED = 'slots.presented';
+/** 款式 id 對待決的局（§2.1 sessionStorage；第一版連同送出時的種子期，§2.4）。 */
+const INFLIGHT = 'slots.inflight';
 /** 款式 id 對換種子紀錄（game-rules §2.1：以玩家與款式為鍵）；換訪客時清空，所以只存款式。 */
 const SEEDS = 'slots.seeds';
 /** 款式 id 對上次暫停的局。 */
@@ -13,20 +16,22 @@ const FLAGGED = 'slots.flagged';
 /** 快到期的憑證不用：Hello 之後才過期沒關係，連線不會因此中斷。 */
 const MARGIN_SEC = 60;
 
+type Area = 'local' | 'session';
 const memory = new Map<string, string>();
+const area = (a: Area): Storage => (a === 'local' ? localStorage : sessionStorage);
 
-function read(key: string): string | null {
+function read(key: string, a: Area = 'local'): string | null {
   try {
-    return localStorage.getItem(key);
+    return area(a).getItem(key);
   } catch {
-    return memory.get(key) ?? null;
+    return memory.get(`${a}:${key}`) ?? null;
   }
 }
 
-function write(key: string, value: string): void {
-  memory.set(key, value);
+function write(key: string, value: string, a: Area = 'local'): void {
+  memory.set(`${a}:${key}`, value);
   try {
-    localStorage.setItem(key, value);
+    area(a).setItem(key, value);
   } catch {
     // 存不了就只留在記憶體。
   }
@@ -43,10 +48,11 @@ export function loadLogin(nowSec: number): Login | null {
   }
 }
 
-/** 換一個訪客：上一個訪客看過的局、換種子紀錄與暫停的局也不算數了。 */
+/** 換一個訪客：上一個訪客看過的局、待決的局、換種子紀錄與暫停的局也不算數了。 */
 export function saveLogin(l: Login): void {
   write(SESSION, JSON.stringify(l));
-  write(PRESENTED, '');
+  write(PRESENTED, '', 'session');
+  write(INFLIGHT, '', 'session');
   write(SEEDS, '');
   write(FLAGGED, '');
 }
@@ -56,29 +62,65 @@ export function clearLogin(): void {
 }
 
 export function loadPresented(titleId: string): string {
-  const v = readMap(PRESENTED)[titleId];
+  const v = readMap(PRESENTED, 'session')[titleId];
   return typeof v === 'string' ? v : '';
 }
 
 export function savePresented(titleId: string, roundId: string): void {
-  writeEntry(PRESENTED, titleId, roundId);
+  writeEntry(PRESENTED, titleId, roundId, 'session');
 }
 
-function readMap(key: string): Record<string, unknown> {
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+
+/** 讀不懂的當成沒有：照關分頁處理（§7），不重送。 */
+export function loadInflight(title: string): Inflight | null {
+  const v = readMap(INFLIGHT, 'session')[title];
+  if (!isObj(v) || !isObj(v['request']) || !isObj(v['seed'])) return null;
+  const { type, roundId, lineBet, commit } = v['request'];
+  if (
+    type !== 'spin' ||
+    typeof roundId !== 'string' ||
+    !isNum(lineBet) ||
+    typeof commit !== 'string'
+  ) {
+    return null;
+  }
+  const s = v['seed'];
+  const { clientSeed, version, nextNonce } = s;
+  if (typeof s['commit'] !== 'string' || typeof clientSeed !== 'string') return null;
+  if (typeof version !== 'string' || !isNum(nextNonce)) return null;
+  const betUnits = v['betUnits'];
+  if (!isNum(betUnits) || betUnits <= 0) return null;
+  return {
+    request: { type: 'spin', roundId, lineBet, commit },
+    seed: { commit: s['commit'], clientSeed, version, nextNonce },
+    betUnits,
+  };
+}
+
+export function saveInflight(title: string, p: Inflight | null): void {
+  writeEntry(INFLIGHT, title, p, 'session');
+}
+
+function readMap(key: string, a: Area = 'local'): Record<string, unknown> {
   try {
-    const v: unknown = JSON.parse(read(key) ?? '{}');
+    const v: unknown = JSON.parse(read(key, a) ?? '{}');
     return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : {};
   } catch {
     return {};
   }
 }
 
-function writeEntry(key: string, title: string, value: unknown): void {
-  const rest = Object.entries(readMap(key)).filter(([k]) => k !== title);
-  write(key, JSON.stringify(Object.fromEntries(value === null ? rest : [...rest, [title, value]])));
+function writeEntry(key: string, title: string, value: unknown, a: Area = 'local'): void {
+  const rest = Object.entries(readMap(key, a)).filter(([k]) => k !== title);
+  write(
+    key,
+    JSON.stringify(Object.fromEntries(value === null ? rest : [...rest, [title, value]])),
+    a,
+  );
 }
-
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
 const RECORD_STATES: readonly SeedRecordState[] = ['sent', 'activated', 'diverted', 'closed'];
 const isRecordState = (v: unknown): v is SeedRecordState => RECORD_STATES.some((s) => s === v);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
-import { INITIAL, blocked, shownBalance, step } from './game';
-import type { Effect, Event, State } from './game';
+import { INITIAL, blocked, inflightChange, resume, shownBalance, step } from './game';
+import type { Effect, Event, Inflight, State } from './game';
 
 const V = 'h/1';
 const PENDING = { commit: 'p1', version: V };
@@ -698,5 +698,89 @@ describe('核對一局：玩家種子與序號（game-rules §2.3、§4）', () 
     expect(back.flagged).toMatchObject({ reason: 'settled', why: 'clientSeed' });
     expect(back.phase).toBe('idle');
     expect(run(back, { type: 'spin' }).s.flagged).toBeNull();
+  });
+});
+
+describe('重新整理時記得待決的局（game-rules §2.1 sessionStorage、§2.2 第 2、3 步、§2.4）', () => {
+  /** 送出一局後重新整理：記憶體只剩 localStorage 的兩樣與 sessionStorage 的待決局。 */
+  function sentThenReload(over: Partial<State> = {}): { s: State; p: Inflight; id: string } {
+    const before = run(ready(), { type: 'bet', lineBet: 5 });
+    const { s: sent1 } = run(before.s, { type: 'spin' });
+    const p = inflightChange(before.s, sent1);
+    if (p === undefined || p === null) throw new Error('送出時沒有存待決的局');
+    const req = p.request;
+    return { s: resume({ ...reload(sent1), ...over }, p), p, id: req.roundId };
+  }
+
+  test('送出時存下待決的局：請求本身、送出時的種子期與總押注倍數', () => {
+    const before = run(ready(), { type: 'bet', lineBet: 5 }).s;
+    const after = run(before, { type: 'spin' }).s;
+    const p = inflightChange(before, after);
+    expect(p).toEqual({ request: after.request, seed: ACTIVE, betUnits: 10 });
+  });
+
+  test('伺服器沒有這一局：以同一局號、同一線注重送，不產生新的局號', () => {
+    const { s, id } = sentThenReload();
+    expect(s.phase).toBe('loading');
+    expect(shownBalance(s)).toBe(0); // 還沒收到 Welcome：不顯示負的餘額
+    const { s: back, fx } = run(s, welcome());
+    expect(back.phase).toBe('waiting');
+    expect(sent(fx)).toEqual([{ type: 'spin', roundId: id, lineBet: 5, commit: 'p1' }]);
+    expect(shownBalance(back)).toBe(4950);
+  });
+
+  test('伺服器已結算這一局：照送出時的種子期核對後呈現，序號不和 Welcome 更新後的比', () => {
+    const { s, id } = sentThenReload();
+    const r = round(id, { lineBet: 5, totalBet: 50 });
+    const back = run(s, welcome({ unacked: r, active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', warning: null, round: r });
+  });
+
+  test('伺服器帶回的這一局被改寫（線注不同）：重新整理後一樣停在種子警示，不確認', () => {
+    const { s, id } = sentThenReload();
+    const bad = run(
+      s,
+      welcome({ unacked: round(id, { lineBet: 1, totalBet: 10 }), active: SETTLED }),
+    );
+    expect(bad.s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(bad.s.warning).toMatchObject({ reason: 'settled', why: 'lineBet' });
+    expect(sent(bad.fx)).toEqual([]);
+  });
+
+  test('伺服器說沒有種子期（測試版重設）：停在重設，不重送', () => {
+    const { s } = sentThenReload();
+    const { s: back, fx } = run(s, welcome({ active: null, pending: PENDING }));
+    expect(back.halt).toBe('reset');
+    expect(sent(fx)).toEqual([]);
+  });
+
+  test('什麼時候存、什麼時候清：重送與呈現中保留；停輪、被拒、停下就清掉', () => {
+    const idle = ready();
+    const waiting = run(idle, { type: 'spin' }).s;
+    const id = waiting.request?.type === 'spin' ? waiting.request.roundId : '';
+    expect(inflightChange(idle, waiting)).not.toBeNull();
+    // 重送同一個請求：不重存（送出時的種子期不被重連後的 Welcome 蓋掉）。
+    const resent = run(waiting, { type: 'timeout' }).s;
+    expect(inflightChange(waiting, resent)).toBeUndefined();
+    const reconnected = run(waiting, { type: 'down' }, welcome()).s;
+    expect(inflightChange(waiting, reconnected)).toBeUndefined();
+    // 有結果、還在停輪：保留，重新整理後 Welcome 帶回的局還能核對。
+    const landing = run(waiting, { type: 'spinResult', round: round(id) }).s;
+    expect(landing.phase).toBe('landing');
+    expect(inflightChange(waiting, landing)).toBeUndefined();
+    expect(inflightChange(landing, run(landing, { type: 'landed' }).s)).toBeNull();
+    const rejected = run(waiting, {
+      type: 'rejected',
+      roundId: id,
+      code: 'insufficient',
+      retryAfterMs: 0,
+      balance: 3,
+      unseen: null,
+    }).s;
+    expect(inflightChange(waiting, rejected)).toBeNull();
+    // 停下的路徑清掉：重新整理後不會一再重送同一個被拒的請求（D-2026-12-09-C-03 決定 2）。
+    expect(inflightChange(waiting, run(waiting, { type: 'versionChanged' }).s)).toBeNull();
+    // 沒有請求、也不在呈現：不動。
+    expect(inflightChange(idle, run(idle, { type: 'bet', lineBet: 5 }).s)).toBeUndefined();
   });
 });

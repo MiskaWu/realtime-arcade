@@ -260,11 +260,55 @@ export function blocked(s: State): 'busy' | 'loading' | 'offline' | 'insufficien
   return null;
 }
 
-/** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。 */
+/** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。重新整理後還沒收到 Welcome 時不扣（餘額還不知道）。 */
 export function shownBalance(s: State): number {
   if (s.phase === 'landing' && s.round !== null) return s.round.balanceBefore - s.round.totalBet;
-  if (s.request?.type === 'spin') return s.balance - s.request.lineBet * s.betUnits;
+  if (s.phase === 'waiting' && s.request?.type === 'spin') {
+    return s.balance - s.request.lineBet * s.betUnits;
+  }
   return s.balance;
+}
+
+/**
+ * 待決的局（§2.1 的 sessionStorage，第一版的做法見 §2.4）：送出的請求，連同送出時的種子期與總押注倍數。
+ * 重新整理後拿這兩個核對 Welcome 帶回的局（mismatch 用的就是它們），和同一頁重連時一樣。
+ */
+export interface Inflight {
+  readonly request: Spin;
+  readonly seed: ActiveSeed;
+  readonly betUnits: number;
+}
+
+/**
+ * 狀態從 before 變成 after 時，待決的局要怎麼改：送出新的請求就存，停輪、被拒、停下就清（null），其他不動（undefined）。
+ * 同一個請求的重送不重存：送出時的種子期不被重連後的 Welcome 蓋掉。有結果、還在停輪時保留：
+ * 重新整理後 Welcome 帶回的局還能核對。停下的路徑也清掉，重新整理後不會一再重送同一個被拒的請求（D-2026-12-09-C-03 決定 2）。
+ * 呼叫端在送出這一步的訊息之前寫進 sessionStorage。
+ */
+export function inflightChange(before: State, after: State): Inflight | null | undefined {
+  const req = after.request;
+  if (req?.type === 'spin') {
+    if (req === before.request || before.seed === null) return undefined;
+    return { request: req, seed: before.seed, betUnits: before.betUnits };
+  }
+  const had = before.request?.type === 'spin' || before.phase === 'landing';
+  return had && after.phase !== 'landing' ? null : undefined;
+}
+
+/**
+ * 重新整理後接回待決的局（§2.2 第 2、3 步）：收到 Welcome 之前先放回請求與送出時的種子期，
+ * Welcome 就照同一頁重連的路徑處理：伺服器帶回這一局就核對後呈現，沒有就以同一局號重送。
+ * 種子期因此也接著這一頁之前的：伺服器的種子期變了或不見了，和同一頁重連一樣停下（§2.4）。
+ */
+export function resume(s: State, p: Inflight): State {
+  return {
+    ...s,
+    request: p.request,
+    tries: 0,
+    seed: p.seed,
+    betUnits: p.betUnits,
+    lineBet: p.request.lineBet,
+  };
 }
 
 export function step(s: State, e: Event, fresh: Fresh): Next {
