@@ -288,9 +288,11 @@ verify-l0: check-sim-tests check-commit-msgs fmt-check lint-go lint-games lint-s
 # 每層只走訪宣告了對應能力的遊戲（GAMES_<能力>）；一個指令一行，失敗由 make 停下並回非 0。
 verify-l1: test-py $(addprefix l1-sim-,$(GAMES_sim)) $(addprefix l1-botai-,$(GAMES_botai)) $(addprefix l1-web-,$(GAMES_web)) $(addprefix l1-tool-,$(TOOLS_web)) ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試 + tools/* 的單元測試
 
+# 掛點：某款要在 L1 多跑的步驟寫在 games/<id>/game.mk 的 L1_EXTRA_<id>（例如老虎機的數學報告），沒寫就展開成空行、不執行。
 l1-sim-%:
 	$(GO) test -race -count=1 ./games/$*/internal/sim/...
 	$(GO) test -race -count=20 -run 'TestDeterminism' ./games/$*/internal/sim/
+	$(L1_EXTRA_$*)
 
 l1-botai-%:
 	$(GO) test -race -count=1 ./games/$*/internal/botai/...
