@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -204,7 +205,7 @@ func TestNoTitleSpecificCode(t *testing.T) {
 		ast.Inspect(f, func(n ast.Node) bool {
 			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
 				for id, what := range banned {
-					if strings.Contains(lit.Value, id) {
+					if containsWord(lit.Value, id) {
 						t.Errorf("%s：字串 %s 含有%s %s；款式的差異只能來自資料與機制參數", fset.Position(lit.Pos()), lit.Value, what, id)
 					}
 				}
@@ -218,5 +219,32 @@ func TestNoTitleSpecificCode(t *testing.T) {
 	}
 	if files < 5 || len(banned) < 10 {
 		t.Fatalf("只掃了 %d 個檔、%d 個 id，檢查本身可能壞了", files, len(banned))
+	}
+}
+
+// containsWord：s 裡有沒有完整的 id（前後不是英數字、底線或連字號）。只比子字串會把 SESSION_REPLACED 當成含有符號 ACE。
+func containsWord(s, id string) bool {
+	return regexp.MustCompile(`(^|[^A-Za-z0-9_-])` + regexp.QuoteMeta(id) + `($|[^A-Za-z0-9_-])`).MatchString(s)
+}
+
+// containsWord 要抓得到完整的 id，也不能把較長的詞裡的片段當成 id。
+func TestContainsWord(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		s, id string
+		want  bool
+	}{
+		{`"ACE"`, "ACE", true},
+		{`"pay=ACE,3"`, "ACE", true},
+		{`"neon-quarry"`, "neon-quarry", true},
+		{`"/slots/?title=neon-quarry&x=1"`, "neon-quarry", true},
+		{`"SESSION_REPLACED"`, "ACE", false},
+		{`"TRACE"`, "ACE", false},
+		{`"neon-quarry-2"`, "neon-quarry", false},
+		{`"xrtp96"`, "rtp96", false},
+	} {
+		if got := containsWord(tc.s, tc.id); got != tc.want {
+			t.Errorf("containsWord(%s, %q) = %v，應為 %v", tc.s, tc.id, got, tc.want)
+		}
 	}
 }

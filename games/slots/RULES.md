@@ -12,7 +12,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 ## 基本資料
 
 - 類型：**請求回應**。每局一個下注請求、一個結果；沒有房間、沒有 tick、玩家之間沒有互動。
-- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款之後加入，只加資料與機制。
+- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款「霓虹礦坑」`neon-quarry`（純路數，暫名，見 [企劃書](docs/design-brief-neon-quarry.md) §7），只加了資料與 `ways` 機制。
 - 規格：[docs/spec/game-rules.md](docs/spec/game-rules.md)（玩家規則、亂數、結算、斷線、前端）、[docs/spec/engine.md](docs/spec/engine.md)（資料格式、結構驗證、機制介面）、[docs/spec/titles/neon-orchard.md](docs/spec/titles/neon-orchard.md)（第一款數學）。
 - 企劃書：[docs/design-brief.md](docs/design-brief.md)　路線圖：[docs/roadmap.md](docs/roadmap.md)　設計產物：[docs/design/](docs/design/)（主畫面三個方向的稿，等擁有者挑）
 - 使用的 platform 模組（未就緒時用介面替身，PR 標記待遷移）：
@@ -86,7 +86,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 顯示的盤面就是停點算出的盤面 | 不得把輸的結果換成另一個輸的盤面（GLI-19 v4.0 §6.6.2(e)） | `TestWindowComesFromStops`：games/slots/internal/sim：盤面只由停點與輪帶算出（第 2 項）；L4 比對畫面盤面與伺服器紀錄（第 9 項） |
 | 停輪節奏與結果無關 | 不製造「差一格」的演出（GLI-19 v4.0 §6.7.1(a)(iii)） | `待建`（第 7 項）：games/slots/web：同一個到達時間下，不同結果的停輪時間完全相同 |
 | 贏分大於 0 但小於總押注時呈現為「回收」，不用中獎演出 | 不把淨輸呈現成贏 | `待建`（第 7 項）：games/slots/web：結果呈現的表格驅動測試 |
-| 引擎內沒有依款式名稱或 id 的分支 | 新款只加資料與機制 | `TestNoTitleSpecificCode`：腳本：在 games/slots/internal/ 的非測試檔搜尋各款式 id 字串，出現即失敗；建立後接進 L0 |
+| 引擎內沒有依款式名稱或 id 的分支 | 新款只加資料與機制 | `TestNoTitleSpecificCode`：腳本：在 games/slots/internal/ 的非測試檔搜尋各款式、版本與符號的 id（整個詞比對），出現即失敗；建立後接進 L0 |
 | 每個上架版本的版本雜湊都有對應的數學複核紀錄 | 改了資料沒複核不能上線 | `待建`（第 3 項）：conformance：docs/math-review/ 裡找得到每個上架版本的雜湊（本遊戲在第 3 項提出，專案擁有者接進 conformance） |
 | 已出現在局紀錄的版本資料不刪、不改 | 驗算要能取回當時的資料 | `待建`（第 4 項）：腳本：已發布版本的資料檔只能新增 |
 | 第一款每輪相鄰兩格（含頭尾）符號不同 | 同一輪的視窗裡同一符號最多兩次、Wild 最多一個 | `待建`（第 4 項）：第一款資料的測試 |

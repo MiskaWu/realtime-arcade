@@ -1,6 +1,7 @@
 // 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏與結果無關（game-rules §12.2）。
 import { stripIds } from '../shared/title';
 import type { Round, TitleView, Win } from '../shared/domain';
+import { lit } from './lit';
 import { hasSymbol, symbolImg } from './symbols';
 
 const MIN_SPIN_MS = 1000;
@@ -108,43 +109,28 @@ export class Reels {
     });
   }
 
-  /** 標出中獎的格子：固定線另外畫線；路數標出前 count 輪的該符號與百搭；scatter 標出盤面上全部。 */
+  /** 標出中獎的格子（哪些格子由 lit.ts 決定）；固定線另外畫線。 */
   light(wins: readonly Win[], window: readonly string[]): void {
     this.clear();
     if (wins.length === 0) return;
     this.el.classList.add('lit');
-    const ev = this.t.evaluation;
-    if (ev.kind === 'lines') {
-      this.overlay.innerHTML = wins
-        .map((w) => {
-          const rows = (ev.lines[w.line - 1] ?? []).slice(0, w.count);
-          rows.forEach((row, r) => this.cell(r, row)?.classList.add('on'));
-          const pts = rows.map((row, r) => `${r * 100 + 50},${row * 100 + 50}`).join(' ');
-          return `<polyline class="k" points="${pts}"/><polyline points="${pts}"/>`;
-        })
-        .join('');
-      if (!this.still()) {
-        this.overlay.animate(
-          { clipPath: ['inset(0 100% 0 0)', 'inset(0 0 0 0)'] },
-          {
-            duration: LINE_MS,
-            easing: 'cubic-bezier(0.2, 0, 0, 1)',
-          },
-        );
-      }
-      return;
-    }
-    const kind = new Map(this.t.symbols.map((s) => [s.id, s.kind]));
-    for (const w of wins) {
-      const scatter = kind.get(w.symbol) === 'scatter';
-      for (let reel = 0; reel < (scatter ? this.t.reels : w.count); reel++) {
-        for (let row = 0; row < this.t.rows; row++) {
-          const id = window[reel * this.t.rows + row] ?? '';
-          if (id === w.symbol || (!scatter && kind.get(id) === 'wild')) {
-            this.cell(reel, row)?.classList.add('on');
-          }
-        }
-      }
+    const { cells, lines } = lit(this.t, wins, window);
+    for (const [reel, row] of cells) this.cell(reel, row)?.classList.add('on');
+    if (lines.length === 0) return;
+    this.overlay.innerHTML = lines
+      .map((rows) => {
+        const pts = rows.map((row, r) => `${r * 100 + 50},${row * 100 + 50}`).join(' ');
+        return `<polyline class="k" points="${pts}"/><polyline points="${pts}"/>`;
+      })
+      .join('');
+    if (!this.still()) {
+      this.overlay.animate(
+        { clipPath: ['inset(0 100% 0 0)', 'inset(0 0 0 0)'] },
+        {
+          duration: LINE_MS,
+          easing: 'cubic-bezier(0.2, 0, 0, 1)',
+        },
+      );
     }
   }
 

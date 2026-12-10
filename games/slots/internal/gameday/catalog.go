@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 )
@@ -16,7 +16,7 @@ type catalog struct {
 }
 
 func newCatalog(p *Plan) (*catalog, error) {
-	reg, err := engine.NewRegistry(lines.New())
+	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		return nil, fmt.Errorf("註冊機制: %w", err)
 	}

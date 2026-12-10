@@ -44,38 +44,70 @@ func serial(n int, job func(i int)) {
 	}
 }
 
-// analyses 把每一款都分析一次（全窮舉加固定種子的蒙地卡羅）；幾個測試共用，只跑一次。
-var analyses = sync.OnceValues(func() ([]*mathreport.Report, error) {
-	reg, err := engine.NewRegistry(mechset.All()...)
-	if err != nil {
-		return nil, err
-	}
-	cat, err := engine.LoadAll(titles.FS, reg)
-	if err != nil {
-		return nil, err
-	}
-	var out []*mathreport.Report
-	for _, t := range cat.Titles() {
-		r, err := mathreport.Analyze(func() (*engine.Title, error) { return engine.Load(titles.FS, t.Model.ID, reg) }, parallel)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, nil
-})
+// heavyTitles 是蒙地卡羅每個種子超過 MinSpins 局的款式（變異數大，SpinsFor）：-race 下要好幾分鐘，
+// 所以 -race 與 -short 跳過，L1 另跑一次不開 -race 的完整測試（game.mk 的 l1-sim-slots）。
+// 沒列在這裡的款式要真的只跑 MinSpins 局，TestHeavyTitlesListed 檢查。
+var heavyTitles = map[string]bool{"neon-quarry": true}
 
-func neon(tb testing.TB) *mathreport.Report {
+// heavy 在 -race 或 -short 時跳過大款式的分析。
+func heavy(tb testing.TB, id string) {
 	tb.Helper()
-	reports, err := analyses()
+	if heavyTitles[id] && (raceEnabled || testing.Short()) {
+		tb.Skipf("%s 每個種子跑一千萬局以上，-race 與 -short 跳過；L1 會跑不開 -race 的完整測試", id)
+	}
+}
+
+// analyses 把每一款各分析一次（全窮舉加固定種子的蒙地卡羅）；幾個測試共用同一份。
+var (
+	analysesMu sync.Mutex
+	analyses   = map[string]func() (*mathreport.Report, error){}
+)
+
+func report(tb testing.TB, id string) *mathreport.Report {
+	tb.Helper()
+	heavy(tb, id)
+	analysesMu.Lock()
+	once, ok := analyses[id]
+	if !ok {
+		once = sync.OnceValues(func() (*mathreport.Report, error) {
+			reg, err := engine.NewRegistry(mechset.All()...)
+			if err != nil {
+				return nil, err
+			}
+			return mathreport.Analyze(func() (*engine.Title, error) { return engine.Load(titles.FS, id, reg) }, parallel)
+		})
+		analyses[id] = once
+	}
+	analysesMu.Unlock()
+	r, err := once()
 	if err != nil {
 		tb.Fatal(err)
 	}
-	i := slices.IndexFunc(reports, func(r *mathreport.Report) bool { return r.Title.Model.ID == "neon-orchard" })
-	if i < 0 {
-		tb.Fatal("沒有 neon-orchard 的報告")
+	return r
+}
+
+func neon(tb testing.TB) *mathreport.Report {
+	tb.Helper()
+	return report(tb, "neon-orchard")
+}
+
+// titleIDs 是全部款式的 id。
+func titleIDs(tb testing.TB) []string {
+	tb.Helper()
+	reg, err := engine.NewRegistry(mechset.All()...)
+	if err != nil {
+		tb.Fatal(err)
 	}
-	return reports[i]
+	cat, err := engine.LoadAll(titles.FS, reg)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	all := cat.Titles()
+	ids := make([]string, 0, len(all))
+	for _, t := range all {
+		ids = append(ids, t.Model.ID)
+	}
+	return ids
 }
 
 // shared 每次都交出同一份；小工作不在乎速度。
@@ -86,12 +118,18 @@ func shared(m *sim.Machine) mathreport.Machines {
 // reload 每次重新載入第一款的一個版本；大工作用，-race 之下快很多。
 func reload(tb testing.TB, version string) mathreport.Machines {
 	tb.Helper()
+	return reloadTitle(tb, "neon-orchard", version)
+}
+
+// reloadTitle 每次重新載入某一款的一個版本。
+func reloadTitle(tb testing.TB, id, version string) mathreport.Machines {
+	tb.Helper()
 	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		tb.Fatal(err)
 	}
 	return func() (*sim.Machine, error) {
-		t, err := engine.Load(titles.FS, "neon-orchard", reg)
+		t, err := engine.Load(titles.FS, id, reg)
 		if err != nil {
 			return nil, err
 		}
@@ -265,7 +303,7 @@ func TestRTPConvergence(t *testing.T) {
 	for _, v := range neon(t).Versions {
 		t.Run(v.ID, func(t *testing.T) {
 			t.Parallel()
-			extra, err := mathreport.Simulate(reload(t, v.ID), random, mathreport.Spins, parallel)
+			extra, err := mathreport.Simulate(reload(t, v.ID), random, mathreport.SpinsFor(v.Stats.Variance()), parallel)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -274,7 +312,7 @@ func TestRTPConvergence(t *testing.T) {
 				t.Errorf("只有 %d 個種子，應該至少兩個固定加一個隨機", len(samples))
 			}
 			for _, s := range samples {
-				if s.Spins != 1_000_000 {
+				if s.Spins != mathreport.MinSpins {
 					t.Errorf("種子 %s 只跑了 %d 局", s.Seed, s.Spins)
 				}
 				if rtp, hit := s.Check(v.Stats); !rtp || !hit {
@@ -336,20 +374,35 @@ func TestSimulateIsReproducible(t *testing.T) {
 // 報告檔進版控；資料或產生器改了卻沒重新產生，就在這裡失敗（engine.md §7）。
 func TestReportsUpToDate(t *testing.T) {
 	t.Parallel()
-	reports, err := analyses()
-	if err != nil {
-		t.Fatal(err)
+	for _, id := range titleIDs(t) {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			r := report(t, id)
+			path := filepath.Join("..", "..", "titles", r.Title.Model.ID, mathreport.FileName)
+			got, err := os.ReadFile(path) //nolint:gosec // 路徑由款式 id 組成
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, r.Markdown()) {
+				t.Errorf("%s 過期：跑 go run ./games/slots/cmd/mathreport 重新產生", path)
+			}
+		})
 	}
-	for _, r := range reports {
-		path := filepath.Join("..", "..", "titles", r.Title.Model.ID, mathreport.FileName)
-		got, err := os.ReadFile(path) //nolint:gosec // 路徑由款式 id 組成
-		if err != nil {
-			t.Error(err)
-			continue
-		}
-		if !bytes.Equal(got, r.Markdown()) {
-			t.Errorf("%s 過期：跑 go run ./games/slots/cmd/mathreport 重新產生", path)
-		}
+}
+
+// heavyTitles 的清單要對：沒列的款式只跑 MinSpins 局，列了的真的超過（列了卻不重，會讓 -race 白白跳過它）。
+func TestHeavyTitlesListed(t *testing.T) {
+	t.Parallel()
+	for _, id := range titleIDs(t) {
+		t.Run(id, func(t *testing.T) {
+			t.Parallel()
+			r := report(t, id)
+			for _, v := range r.Versions {
+				if n := mathreport.SpinsFor(v.Stats.Variance()); (n > mathreport.MinSpins) != heavyTitles[id] {
+					t.Errorf("%s 的 %s 每個種子 %d 局，heavyTitles 寫 %v", id, v.ID, n, heavyTitles[id])
+				}
+			}
+		})
 	}
 }
 
@@ -524,7 +577,6 @@ func TestCrossCheckBites(t *testing.T) {
 		{"解析式錯", func(m mech.Compiled) mech.Compiled { return wrongCombos{m} }, mathreport.ErrCrossCheck},
 		{"判獎錯", func(m mech.Compiled) mech.Compiled { return wrongApply{m} }, mathreport.ErrCrossCheck},
 		{"判獎機制另外抽樣", func(m mech.Compiled) mech.Compiled { return drawing{m} }, sim.ErrNoSource},
-		{"沒有賠付組合表", func(m mech.Compiled) mech.Compiled { return struct{ mech.Compiled }{m} }, mathreport.ErrUnsupported},
 	} {
 		title := small(t, strips, tc.wrap)
 		_, err := mathreport.Analyze(func() (*engine.Title, error) { return title, nil }, parallel)

@@ -23,6 +23,7 @@ type Stats struct {
 	Units int64           // 總押注是線注的幾倍
 	Wins  map[int64]int64 // 一局的贏分 → 組合數；含 0
 	Lines [][]int64       // [符號][連線數] → 付錢的筆數，全部線加總
+	Pays  [][]int64       // [符號][連線數] → 那些筆的倍數總和（線注）；路數的一筆是賠付 × 路數
 }
 
 // Exhaust 走過全部停輪組合，每一個都跑真正的判獎。還要抽樣的機制不能窮舉，會得到 sim.ErrNoSource。
@@ -45,9 +46,11 @@ func Exhaust(machines Machines, run Runner) (*Stats, error) {
 }
 
 func newStats(m *sim.Machine) *Stats {
-	s := &Stats{Units: m.Units(), Wins: make(map[int64]int64), Lines: make([][]int64, len(m.Title().Symbols))}
-	for i := range s.Lines {
+	n := len(m.Title().Symbols)
+	s := &Stats{Units: m.Units(), Wins: make(map[int64]int64), Lines: make([][]int64, n), Pays: make([][]int64, n)}
+	for i := range n {
 		s.Lines[i] = make([]int64, m.Title().Reels+1)
+		s.Pays[i] = make([]int64, m.Title().Reels+1)
 	}
 	return s
 }
@@ -73,6 +76,7 @@ func exhaustFrom(machines Machines, stop int) (*Stats, error) {
 		st.Wins[win]++
 		for _, w := range s.Wins() {
 			st.Lines[w.Symbol][w.Count]++
+			st.Pays[w.Symbol][w.Count] += w.Multiplier
 		}
 		reel := len(strips) - 1
 		for ; reel > 0; reel-- { // 進位
@@ -96,6 +100,7 @@ func (s *Stats) add(o *Stats) {
 	for i, row := range o.Lines {
 		for j, n := range row {
 			s.Lines[i][j] += n
+			s.Pays[i][j] += o.Pays[i][j]
 		}
 	}
 }

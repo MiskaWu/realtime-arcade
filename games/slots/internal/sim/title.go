@@ -9,6 +9,9 @@ const RulesVersion uint32 = 1
 const (
 	MaxLineBet = 1000          // engine.md §4 V5
 	MaxPay     = 1_000_000_000 // 單一組合的線注倍數
+	// MaxUnits 是總押注的單位數上限（engine.md §5.4 V8）：5^6，和 lines 的線數上限（盤面最大 6 輪 5 列、線兩兩不同）相同，
+	// 所以總押注 = 單位數 × 線注最多 5^6 × 10^3。
+	MaxUnits = 15_625
 )
 
 // Symbol 是符號在款式符號表裡的序號。

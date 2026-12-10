@@ -133,7 +133,7 @@ func (r *Report) volatility(w *writer) {
 
 func (r *Report) shares(w *writer) {
 	w.section("## 各符號對 RTP 的貢獻")
-	w.line("窮舉裡每一筆線贏分歸給付錢的符號。")
+	w.line("窮舉裡每一筆中獎的倍數歸給它的符號（路數的一筆是賠付 × 路數）。")
 	w.line("")
 	items := make([]item, 0, len(r.Title.Model.Symbols))
 	for i, s := range r.Title.Model.Symbols {
@@ -142,7 +142,11 @@ func (r *Report) shares(w *writer) {
 	r.rows(w, "符號", items)
 }
 
+// combos 只在判獎機制有賠付組合表時寫（固定線）；路數的各符號貢獻已在上一節。
 func (r *Report) combos(w *writer) {
+	if len(r.Versions[0].Combos) == 0 {
+		return
+	}
 	w.section("## 賠付組合表")
 	w.line("單一條線。組合數是贏分由該符號、該連線數決定的停輪組合；貢獻 = 組合數 × 倍數；貢獻的合計除以停輪組合數就是理論 RTP。")
 	w.line("窮舉裡每一格付錢的筆數都等於組合數 × 線數。")
@@ -166,7 +170,10 @@ func (r *Report) combos(w *writer) {
 
 func (r *Report) monteCarlo(w *writer) {
 	w.section("## 蒙地卡羅")
-	w.line("以真實的開獎路徑（含拒絕取樣）每個種子跑 %s 局，核對開獎與數學模型一致；RTP 的證明是上面的精確值，不是這裡。", comma(Spins))
+	w.line("以真實的開獎路徑（含拒絕取樣）每個種子跑 %s 局，核對開獎與數學模型一致；RTP 的證明是上面的精確值，不是這裡。", comma(r.spins()))
+	if r.spins() > MinSpins {
+		w.line("局數是讓 RTP 的容許半寬不超過 2 個百分點的最小 10 的次方（變異數越大要越多局，engine.md §7）。")
+	}
 	w.line("容許範圍是 5 個標準差。測試每次另外跑一個隨機種子，不列在這裡。")
 	w.line("")
 	w.header([]string{"版本", "種子", "RTP", "命中頻率", "結果"})
@@ -223,4 +230,15 @@ func group(s string) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// spins 是每個種子的局數：各版本取最多的那個（同一款的變異數相近，通常相同）。
+func (r *Report) spins() int64 {
+	var n int64
+	for i := range r.Versions {
+		for _, s := range r.Versions[i].Samples {
+			n = max(n, s.Spins)
+		}
+	}
+	return n
 }

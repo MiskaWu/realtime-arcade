@@ -1,28 +1,14 @@
 // 符號圖與每款主題（art-direction §2、§8、§11）：加一款就是加一個素材資料夾與一個主題檔，缺了任何一樣這裡會紅。
+// 要檢查的符號一律取自款式清單，不另外抄一份：款式資料改了，這裡跟著改。
 import { describe, expect, it } from 'vitest';
 import { TITLES } from '../shared/title';
 import { hasSymbol, symbolImg } from './symbols';
 import orchard from './themes/neon-orchard.css?raw';
 import quarry from './themes/neon-quarry.css?raw';
 
-/** 第二款的符號（spec/titles/neon-quarry.md §2）；它的呈現資料還沒進款式清單，先照規格列。 */
-const QUARRY = [
-  'WILD',
-  'CART',
-  'DIAMOND',
-  'RUBY',
-  'EMERALD',
-  'SAPPHIRE',
-  'ACE',
-  'KING',
-  'QUEEN',
-  'JACK',
-];
-const ORCHARD = ['WILD', 'SEVEN', 'BELL', 'MELON', 'GRAPE', 'PLUM', 'LEMON', 'CHERRY'];
-
-const THEMES: Readonly<Record<string, { css: string; symbols: readonly string[] }>> = {
-  'neon-orchard': { css: orchard, symbols: ORCHARD },
-  'neon-quarry': { css: quarry, symbols: QUARRY },
+const THEMES: Readonly<Record<string, string>> = {
+  'neon-orchard': orchard,
+  'neon-quarry': quarry,
 };
 
 /** 畫面要的每款顏色與背景（art-direction §2 的「每款」）。 */
@@ -42,10 +28,6 @@ describe('符號圖', () => {
     for (const t of TITLES) {
       for (const s of t.symbols) expect(hasSymbol(t.id, s.id), `${t.id} ${s.id}`).toBe(true);
     }
-  });
-
-  it('第二款的十個符號都有圖', () => {
-    for (const id of QUARRY) expect(hasSymbol('neon-quarry', id), id).toBe(true);
   });
 
   it('不認得的款式、不認得的符號、背景圖都不算符號', () => {
@@ -75,14 +57,15 @@ describe('每款主題', () => {
     for (const t of TITLES) expect(Object.keys(THEMES), t.id).toContain(t.id);
   });
 
-  for (const [id, { css, symbols }] of Object.entries(THEMES)) {
+  for (const { id, symbols } of TITLES) {
+    const css = THEMES[id] ?? '';
     it(`${id}：只在自己的 #app[data-title] 底下，畫面要的顏色與背景都有`, () => {
       expect(css).toContain(`#app[data-title='${id}'] {`);
       for (const v of VARS) expect(css, `${id} ${v}`).toMatch(new RegExp(`\\n  ${v}: `));
     });
 
     it(`${id}：每個符號都有自己的光暈色`, () => {
-      for (const s of symbols) {
+      for (const { id: s } of symbols) {
         expect(css, `${id} ${s}`).toMatch(
           new RegExp(`\\[data-s='${s}'\\] \\{\\n  --glow: #[0-9a-f]{6};`),
         );

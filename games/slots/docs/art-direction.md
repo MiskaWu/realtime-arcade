@@ -43,7 +43,7 @@
 | 霓虹果園 | 光暈 | 霓虹礦坑 | 光暈 |
 |---|---|---|---|
 | WILD 百搭星 | `#22D3C5` | WILD 礦燈 | `#F59E0B` |
-| SEVEN 七 | `#EF3E4A` | CART 礦車 | `#38BDF8` |
+| SEVEN 七 | `#EF3E4A` | CART 礦車（交件後的免費遊戲版才用） | `#38BDF8` |
 | BELL 鈴鐺 | `#FFD166` | DIAMOND 鑽石 | `#7DD3FC` |
 | MELON 西瓜 | `#5EE08F` | RUBY 紅寶石 | `#FF4D5E` |
 | GRAPE 葡萄 | `#B9A5FF` | EMERALD 祖母綠 | `#34E07A` |

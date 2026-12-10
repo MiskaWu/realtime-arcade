@@ -51,6 +51,8 @@ test('網址選款：沒有或不認得就是第一款', () => {
   expect(pickTitle('').id).toBe('neon-orchard');
   expect(pickTitle('?title=neon-orchard').id).toBe('neon-orchard');
   expect(pickTitle('?title=nope').id).toBe('neon-orchard');
+  expect(pickTitle('?title=neon-quarry').id).toBe('neon-quarry');
+  expect(symbolName(pickTitle('?title=neon-quarry'), 'WILD')).toBe('礦燈');
   expect(symbolName(pickTitle(''), 'WILD')).toBe('百搭星');
   expect(symbolName(pickTitle(''), 'X')).toBe('X');
 });
