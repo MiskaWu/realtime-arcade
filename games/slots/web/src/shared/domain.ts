@@ -119,3 +119,32 @@ export type ClientMsg =
   | { readonly type: 'ack'; readonly roundId: string }
   | { readonly type: 'activate'; readonly clientSeed: string; readonly commit: string }
   | { readonly type: 'ping' };
+
+/** 一款的一個符號。 */
+export interface SymbolInfo {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+  readonly kind: 'normal' | 'wild' | 'scatter';
+  /** 3、4、5 連（scatter 是 3、4、5 個）的線注倍數；沒有賠付是 0。 */
+  readonly pays: readonly [number, number, number];
+}
+
+/** 判獎方式：固定線（每條線在各輪取哪一列，0 = 上）或路數。 */
+export type Evaluation =
+  | { readonly kind: 'lines'; readonly lines: readonly (readonly number[])[] }
+  | { readonly kind: 'ways' };
+
+/** 一款的呈現資料（shared/titles/<id>.ts）。 */
+export interface TitleView {
+  readonly id: string;
+  readonly name: string;
+  readonly reels: number;
+  readonly rows: number;
+  readonly symbols: readonly SymbolInfo[];
+  readonly evaluation: Evaluation;
+  /** rtp96 的輪帶（符號代碼，以空白分隔）。 */
+  readonly strips: readonly string[];
+  /** 說明頁的玩法段落。 */
+  readonly rules: string;
+}
