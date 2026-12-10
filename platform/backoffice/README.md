@@ -30,7 +30,7 @@
 | `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
 | `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等 `-clear-regression` |
 | `rtp.go` | 容許帶與判定 |
-| `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
+| `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流（鍵與表用 `platform/sourcelimit` 的 `Rate`：IPv4 一個位址、IPv6 一段 /64 算一個來源）；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
 | `statsapi/` | 後台呼叫統計端點的連接埠與 HTTP 轉接器 |
 | `statsfake/` | 契約替身：各遊戲的統計端點實作之前，用它做頁面、測試與展示 |
 | `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |

@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 // 監聽位址讀 MR_ADDR（部署單元給 0.0.0.0:8080）；沒設時只聽本機，免得本機試跑時對外開埠。
 func TestListenAddr(t *testing.T) {
@@ -37,5 +42,40 @@ func TestTrustedProxies(t *testing.T) {
 	}
 	if _, err := trustedProxies(env("edge-caddy")); err == nil {
 		t.Error("寫成名稱應該拒收")
+	}
+}
+
+// 接線（L-604）：組好的服務真的把 MR_TRUSTED_PROXIES 交給限流。從 edge 連進來、帶不同 X-Real-IP 的訪客各自一桶；
+// 讀了變數卻沒傳下去時，所有人都算成 edge 一個來源，第二位訪客會跟著拿 429。
+func TestAppLimitsPerVisitorBehindEdge(t *testing.T) {
+	a, err := newApp(slog.New(slog.DiscardHandler), func(k string) string {
+		if k == "MR_TRUSTED_PROXIES" {
+			return "172.30.0.2"
+		}
+		return ""
+	}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := func(realIP string) int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, base, nil)
+		req.RemoteAddr = "172.30.0.2:40000"
+		req.Header.Set("X-Real-IP", realIP)
+		rec := httptest.NewRecorder()
+		a.h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	limited := false
+	for range 1000 {
+		if hit("203.0.113.7") == http.StatusTooManyRequests {
+			limited = true
+			break
+		}
+	}
+	if !limited {
+		t.Fatal("同一位訪客連打 1000 次都沒被限流")
+	}
+	if c := hit("203.0.113.8"); c == http.StatusTooManyRequests {
+		t.Errorf("edge 帶來的另一位訪客要有自己的桶，得到 %d", c)
 	}
 }

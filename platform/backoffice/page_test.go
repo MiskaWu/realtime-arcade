@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -416,9 +417,9 @@ func TestServerRateLimitPerVisitorBehindEdge(t *testing.T) {
 	if c := rateGet(t, s, "/ops/", edge, map[string][]string{"X-Real-IP": {"203.0.113.8"}}); c != http.StatusOK {
 		t.Errorf("edge 帶來的另一位訪客要有自己的桶，得到 %d", c)
 	}
-	// IPv4 對映的 IPv6 寫法也是 edge。
-	if c := rateGet(t, s, "/ops/", "[::ffff:172.30.0.2]:40001", map[string][]string{"X-Real-IP": {"203.0.113.9"}}); c != http.StatusOK {
-		t.Errorf("edge 以對映位址連進來時也要認得，得到 %d", c)
+	// IPv4 對映的 IPv6 寫法也是 edge：採用它帶的 X-Real-IP，所以和上面用完的訪客同一桶（認不得 edge 的話會落到 edge 自己的空桶而放行）。
+	if c := rateGet(t, s, "/ops/", "[::ffff:172.30.0.2]:40001", map[string][]string{"X-Real-IP": {"203.0.113.7"}}); c != http.StatusTooManyRequests {
+		t.Errorf("edge 以對映位址連進來時也要認得、採用 X-Real-IP，同一個訪客應該是 429，得到 %d", c)
 	}
 	if c := rateGet(t, s, "/ops/healthz", edge, map[string][]string{"X-Real-IP": {"203.0.113.7"}}); c != http.StatusOK {
 		t.Errorf("健康檢查不受限流，得到 %d", c)
@@ -472,10 +473,36 @@ func TestParseTrustedProxies(t *testing.T) {
 	if got, err := backoffice.ParseTrustedProxies(""); err != nil || len(got) != 0 {
 		t.Errorf("空字串是不在代理後面，得到 %v %v", got, err)
 	}
-	for _, bad := range []string{"edge-caddy", "172.30.0.0/24", "8.8.8.8", "fe80::1%eth0", "172.30.0.2,"} {
-		if _, err := backoffice.ParseTrustedProxies(bad); !errors.Is(err, backoffice.ErrConfig) && bad != "172.30.0.2," {
+	// 結尾多一個逗號只是空項，略過。
+	if got, err := backoffice.ParseTrustedProxies("172.30.0.2,"); err != nil || len(got) != 1 || got[0] != edgeIP {
+		t.Errorf("結尾的空項應該略過，得到 %v %v", got, err)
+	}
+	// 帶 zone 的用私有位址：拿掉 zone 的檢查時，它會因為是私有位址而被收下。
+	for _, bad := range []string{"edge-caddy", "172.30.0.0/24", "8.8.8.8", "fd00::1%eth0"} {
+		if _, err := backoffice.ParseTrustedProxies(bad); !errors.Is(err, backoffice.ErrConfig) {
 			t.Errorf("%q 應該被拒收，得到 %v", bad, err)
 		}
+	}
+}
+
+// IPv6 以 /64 算一個來源（和 platform/sourcelimit 同一套）：同一段 /64 共用一桶，別段各自一桶；edge 帶來的與直連的都一樣。
+func TestServerRateLimitIPv6Per64(t *testing.T) {
+	s := newTestServer(t, backoffice.RateConfig{PerMinute: 60, Burst: 2}, []netip.Addr{edgeIP})
+	viaEdge := func(ip string) int {
+		return rateGet(t, s, "/ops/", "172.30.0.2:40000", map[string][]string{"X-Real-IP": {ip}})
+	}
+	viaEdge("2001:db8:1:2::1")
+	viaEdge("2001:db8:1:2::2")
+	if c := viaEdge("2001:db8:1:2:ffff::9"); c != http.StatusTooManyRequests {
+		t.Errorf("edge 帶來的同一段 /64 應該共用一桶，第 3 個應該是 429，得到 %d", c)
+	}
+	if c := viaEdge("2001:db8:1:3::1"); c != http.StatusOK {
+		t.Errorf("edge 帶來的另一段 /64 要有自己的桶，得到 %d", c)
+	}
+	rateGet(t, s, "/ops/", "[2001:db8:9:9::1]:1", nil)
+	rateGet(t, s, "/ops/", "[2001:db8:9:9::2]:1", nil)
+	if c := rateGet(t, s, "/ops/", "[2001:db8:9:9::3]:1", nil); c != http.StatusTooManyRequests {
+		t.Errorf("直連的同一段 /64 應該共用一桶，第 3 個應該是 429，得到 %d", c)
 	}
 }
 
@@ -694,5 +721,35 @@ func TestConfigTrustedProxies(t *testing.T) {
 	}
 	if _, err := backoffice.ParseConfig([]byte("listen: \":8090\"\nbase_path: /ops/\nstate_file: /x\ntrusted_proxy_hops: 1\ngames: []\n")); !errors.Is(err, backoffice.ErrConfig) {
 		t.Errorf("舊的 trusted_proxy_hops 應該被拒收（不認得的欄位），得到 %v", err)
+	}
+}
+
+// 正式版的接線（L-604）：Main 組出的公開頁真的用了設定檔的 trusted_proxies 與 rate_limit。
+// 讀了設定卻沒傳下去時，edge 帶來的所有訪客會共用一桶，第二位訪客跟著拿 429。
+func TestAppWiresTrustedProxiesAndRate(t *testing.T) {
+	cfg, err := backoffice.ParseConfig([]byte("listen: \":8090\"\nbase_path: /ops/\nstate_file: /x\ntrusted_proxies: [\"172.30.0.2\"]\nrate_limit:\n  per_minute: 60\n  burst: 2\ngames: []\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Defaults()
+	tracker, err := backoffice.OpenTracker(filepath.Join(t.TempDir(), "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, _, err := backoffice.App(cfg, tracker, func(string) string { return "" }, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetView(&backoffice.View{GeneratedAt: nowT})
+	viaEdge := func(ip string) int {
+		return rateGet(t, srv, "/ops/", "172.30.0.2:40000", map[string][]string{"X-Real-IP": {ip}})
+	}
+	viaEdge("203.0.113.7")
+	viaEdge("203.0.113.7")
+	if c := viaEdge("203.0.113.7"); c != http.StatusTooManyRequests {
+		t.Errorf("設定的突發 2：同一位訪客第 3 個應該是 429，得到 %d", c)
+	}
+	if c := viaEdge("203.0.113.8"); c != http.StatusOK {
+		t.Errorf("edge 帶來的另一位訪客要有自己的桶，得到 %d", c)
 	}
 }

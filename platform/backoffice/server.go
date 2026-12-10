@@ -12,9 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 //go:embed static/style.css templates/page.html
@@ -28,7 +29,8 @@ type Server struct {
 	view    atomic.Pointer[View]
 	tmpl    *template.Template
 	css     []byte
-	limiter *limiter
+	rate    *sourcelimit.Rate
+	retry   string // 被擋時的 Retry-After（秒）：補回一個權杖最多要等的時間
 	trusted []netip.Addr
 	// Logger 預設丟掉所有紀錄；進入點換成真正的 logger。
 	Logger *slog.Logger
@@ -50,9 +52,17 @@ func NewServer(basePath string, rate RateConfig, trusted []netip.Addr, now func(
 	if err != nil {
 		return nil, fmt.Errorf("讀取樣式表: %w", err)
 	}
+	// 限流的鍵和 platform/sourcelimit 同一套：IPv4 一個位址、IPv6 一段 /64 算一個來源；表有筆數上限。
+	// 每分鐘 PerMinute 個 = 每 Burst×60/PerMinute 秒補滿 Burst 個。
+	rl, err := sourcelimit.NewRate(sourcelimit.RateConfig{
+		Burst: rate.Burst, Per: time.Minute * time.Duration(rate.Burst) / time.Duration(rate.PerMinute), MaxKeys: maxRateKeys,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: 限流: %w", ErrConfig, err)
+	}
 	return &Server{
 		base: basePath, now: now, tmpl: tmpl, css: css, trusted: trusted,
-		limiter: newLimiter(rate, now), Logger: slog.New(slog.DiscardHandler),
+		rate: rl, retry: strconv.Itoa(int(math.Ceil(60 / float64(rate.PerMinute)))), Logger: slog.New(slog.DiscardHandler),
 	}, nil
 }
 
@@ -92,8 +102,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 		return
 	}
-	if wait, ok := s.limiter.allow(s.clientKey(r)); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	if !s.rate.Allow(s.clientAddr(r), s.now()) {
+		w.Header().Set("Retry-After", s.retry)
 		http.Error(w, "請求太頻繁，請稍後再試", http.StatusTooManyRequests)
 		return
 	}
@@ -109,30 +119,34 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// maxRateKeys 是限流表的筆數上限（同時在用的來源數）；滿了由 sourcelimit 擠掉已經補滿或最久沒動的。
+const maxRateKeys = 10_000
+
 // realIPHeader 由 edge-caddy 一律覆寫成它算出的來源位址（部署包站台設定的 header_up X-Real-IP {client_ip}，check.sh 擋其他寫法）。
 const realIPHeader = "X-Real-IP"
 
-// clientKey 是限流用的來源：連線位址；連線來自受信任的代理時，改用它覆寫的 X-Real-IP。
+// clientAddr 是限流用的來源位址：連線位址；連線來自受信任的代理時，改用它覆寫的 X-Real-IP。
 // 標頭缺少、重複或不是單一位址時退回連線位址：寧可把代理後面的人算成同一個來源，也不讓人自報位址。
 // X-Forwarded-For 一律不看（訪客自己就能填；經 Cloudflare 時最右邊是 Cloudflare 的位址）。
+// 連線位址解不開時回零值，sourcelimit 把它們歸成同一個來源。位址怎麼歸成來源（IPv6 的 /64）由 sourcelimit.Key 決定。
 // 和搶記憶體 internal/api 的 clientIP 同一套規則（部署約定見 deploy/README.md）。
-func (s *Server) clientKey(r *http.Request) string {
+func (s *Server) clientAddr(r *http.Request) netip.Addr {
 	ap, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		return netip.Addr{}
 	}
 	peer := ap.Addr().Unmap().WithZone("")
 	if !slices.Contains(s.trusted, peer) {
-		return peer.String()
+		return peer
 	}
 	if vals := r.Header.Values(realIPHeader); len(vals) == 1 {
 		if a, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
-			return a.Unmap().WithZone("").String()
+			return a
 		}
 	}
 	// 多半是站台設定漏了 header_up：全站訪客會被算成同一個來源而互相擋掉，所以留警告。只有受信任的代理走得到這裡，外部灌不了日誌。
 	s.Logger.WarnContext(r.Context(), "受信任的代理沒帶有效的 X-Real-IP，改用連線位址限流", "peer", peer.String())
-	return peer.String()
+	return peer
 }
 
 // ParseTrustedProxies 解析逗號分隔的受信任代理（MR_TRUSTED_PROXIES 與設定檔的 trusted_proxies 共用）。
@@ -181,59 +195,6 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "public, max-age=15")
 	_, _ = w.Write(buf.Bytes())
-}
-
-// limiter 是每個來源一個權杖桶。
-type limiter struct {
-	mu      sync.Mutex
-	perSec  float64
-	burst   float64
-	now     func() time.Time
-	buckets map[string]*tokenBucket
-}
-
-type tokenBucket struct {
-	tokens float64
-	last   time.Time
-}
-
-const maxLimiterKeys = 10_000
-
-func newLimiter(rate RateConfig, now func() time.Time) *limiter {
-	return &limiter{perSec: float64(rate.PerMinute) / 60, burst: float64(rate.Burst), now: now, buckets: map[string]*tokenBucket{}}
-}
-
-func (l *limiter) allow(key string) (time.Duration, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	b := l.buckets[key]
-	if b == nil {
-		if len(l.buckets) >= maxLimiterKeys {
-			l.sweep(now)
-		}
-		b = &tokenBucket{tokens: l.burst, last: now}
-		l.buckets[key] = b
-	}
-	b.tokens = min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.perSec)
-	b.last = now
-	if b.tokens >= 1 {
-		b.tokens--
-		return 0, true
-	}
-	return time.Duration((1 - b.tokens) / l.perSec * float64(time.Second)), false
-}
-
-// sweep 丟掉已經回滿的桶；還是太多就全部清掉（寧可短暫放寬，也不讓記憶體無上限）。
-func (l *limiter) sweep(now time.Time) {
-	for k, b := range l.buckets {
-		if b.tokens+now.Sub(b.last).Seconds()*l.perSec >= l.burst {
-			delete(l.buckets, k)
-		}
-	}
-	if len(l.buckets) >= maxLimiterKeys {
-		clear(l.buckets)
-	}
 }
 
 // headWriter 照常送標頭與狀態碼，丟掉本文（HEAD）。

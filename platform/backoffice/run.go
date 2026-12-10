@@ -100,20 +100,29 @@ func Main(ctx context.Context, log *slog.Logger, configPath, clearGame string) e
 		log.InfoContext(ctx, "已清除界線倒退標記", "game", clearGame)
 		return nil
 	}
-	clients, err := Clients(cfg, os.Getenv)
+	srv, ref, err := app(cfg, tracker, os.Getenv, log)
 	if err != nil {
 		return err
+	}
+	return Run(ctx, log, cfg.Listen, srv, srv, ref, time.Duration(cfg.RefreshSecs)*time.Second, RealNow)
+}
+
+// app 依設定組出公開頁與刷新器：用戶端、受信任的代理、限流都從這裡接進去。Main 只負責讀設定與執行，接線由測試守（L-604）。
+func app(cfg *Config, tracker *Tracker, getenv func(string) string, log *slog.Logger) (*Server, *Refresher, error) {
+	clients, err := Clients(cfg, getenv)
+	if err != nil {
+		return nil, nil, err
 	}
 	trusted, err := ParseTrustedProxies(strings.Join(cfg.TrustedProxies, ","))
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	srv, err := NewServer(cfg.BasePath, cfg.RateLimit, trusted, RealNow)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	srv.Logger = log
 	ref := NewRefresher(cfg.Games, clients, tracker)
 	ref.Logger = log
-	return Run(ctx, log, cfg.Listen, srv, srv, ref, time.Duration(cfg.RefreshSecs)*time.Second, RealNow)
+	return srv, ref, nil
 }
