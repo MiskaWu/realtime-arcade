@@ -2,6 +2,8 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -250,6 +252,39 @@ func TestBuildVersion(t *testing.T) {
 			}
 			if err == nil && c.BuildVersion != tt.want {
 				t.Errorf("BuildVersion = %q，要 %q", c.BuildVersion, tt.want)
+			}
+		})
+	}
+}
+
+// 演練憑證（驗收 m-drill D1）：MR_DRILL_KEY 與輪替用的 MR_DRILL_KEY_PREVIOUS，每把至少 32 位元組；沒給就沒開演練登入。
+func TestDrillKey(t *testing.T) {
+	key, prev := strings.Repeat("k", 32), strings.Repeat("p", 32)
+	tests := []struct {
+		name string
+		env  map[string]string
+		want int
+		err  error
+	}{
+		{"沒給", nil, 0, nil},
+		{"一把", map[string]string{"MR_DRILL_KEY": key}, 1, nil},
+		{"輪替中兩把", map[string]string{"MR_DRILL_KEY": key, "MR_DRILL_KEY_PREVIOUS": prev}, 2, nil},
+		{"只有上一把", map[string]string{"MR_DRILL_KEY_PREVIOUS": prev}, 0, ErrMissing},
+		{"太短", map[string]string{"MR_DRILL_KEY": key[:31]}, 0, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"MR_TEST_MODE": "1"}
+			maps.Copy(env, tt.env)
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err == nil && len(c.DrillKeys) != tt.want {
+				t.Errorf("DrillKeys 有 %d 把，要 %d", len(c.DrillKeys), tt.want)
+			}
+			if err == nil && strings.Contains(fmt.Sprint(c.Masked()), key) {
+				t.Error("Masked 不得印出演練憑證")
 			}
 		})
 	}

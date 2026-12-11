@@ -48,6 +48,14 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
+// exhausted 回報 key 這一刻是不是已經沒有額度；只看，不扣。
+func (l *limiter) exhausted(key string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	return ok && min(l.n, b.tokens+l.n*now.Sub(b.last).Seconds()/l.per.Seconds()) < 1
+}
+
 func (l *limiter) prune(now time.Time) {
 	for k, b := range l.buckets {
 		if now.Sub(b.last) >= l.per {

@@ -11,21 +11,24 @@ import (
 // Memory 是記憶體版的儲存（未設定 MR_DATABASE_URL 時使用），行為與 Postgres 版一致。
 type Memory struct {
 	mu      sync.Mutex
-	players map[string]string // id → name
+	players map[string]Player // id → 玩家
 	matches []Match
 	replays map[string]Replay
 }
 
 // NewMemory 建立空的記憶體儲存。
 func NewMemory() *Memory {
-	return &Memory{players: map[string]string{}, replays: map[string]Replay{}}
+	return &Memory{players: map[string]Player{}, replays: map[string]Replay{}}
 }
 
 // CreatePlayer 新增玩家。
 func (m *Memory) CreatePlayer(_ context.Context, p Player) error {
+	if err := p.check(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.players[p.ID] = p.Name
+	m.players[p.ID] = p
 	return nil
 }
 
@@ -59,12 +62,12 @@ func (m *Memory) DailyLeaderboard(_ context.Context, day string, limit int) ([]L
 			continue
 		}
 		for _, p := range rec.Players {
-			if p.PlayerID == "" {
+			if p.PlayerID == "" || m.players[p.PlayerID].Drill != "" { // 補位 bot 與演練的 bot 不上排行榜
 				continue
 			}
 			row, ok := best[p.PlayerID]
 			if !ok {
-				row = &LeaderRow{PlayerID: p.PlayerID, Name: m.players[p.PlayerID]}
+				row = &LeaderRow{PlayerID: p.PlayerID, Name: m.players[p.PlayerID].Name}
 				best[p.PlayerID] = row
 			}
 			row.BestScore = max(row.BestScore, p.Score)
@@ -140,6 +143,9 @@ func (m *Memory) EachOpsMatch(_ context.Context, fromMS, toMS int64, fn func(*Op
 		om := OpsMatch{ID: rec.ID, RulesVersion: rec.RulesVersion, EndedAtMS: rec.EndedAt.UnixMilli(), Records: cloneRecords(&rec.Ops)}
 		for s := range rec.Players {
 			om.PlayerIDs[s] = rec.Players[s].PlayerID
+			if p, ok := m.players[rec.Players[s].PlayerID]; ok {
+				om.Drills[s] = DrillTag{Drill: p.Drill, Cohort: p.Cohort}
+			}
 		}
 		if om.touches(fromMS, toMS) {
 			out = append(out, om)
@@ -152,4 +158,23 @@ func (m *Memory) EachOpsMatch(_ context.Context, fromMS, toMS int64, fn func(*Op
 		}
 	}
 	return nil
+}
+
+// Player 回傳一位玩家（測試用）。
+func (m *Memory) Player(id string) (Player, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.players[id]
+	return p, ok
+}
+
+// Players 回傳全部玩家（測試用），順序不固定。
+func (m *Memory) Players() []Player {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Player, 0, len(m.players))
+	for _, p := range m.players {
+		out = append(out, p)
+	}
+	return out
 }

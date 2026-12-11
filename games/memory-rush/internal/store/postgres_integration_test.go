@@ -14,4 +14,5 @@ func TestPostgresContract(t *testing.T) {
 
 func TestPostgresOpsContract(t *testing.T) {
 	storetest.RunOpsContract(t, func(t *testing.T) storetest.Store { return storetest.OpenIsolated(t) })
+	storetest.RunDrillContract(t, func(t *testing.T) storetest.Store { return storetest.OpenIsolated(t) })
 }

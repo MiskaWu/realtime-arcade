@@ -67,6 +67,8 @@ type Player struct {
 	ID        pgtype.UUID
 	Name      string
 	CreatedAt pgtype.Timestamptz
+	DrillID   pgtype.Text
+	BotCohort pgtype.Text
 }
 
 type Replay struct {

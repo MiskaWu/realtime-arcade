@@ -23,7 +23,10 @@ UNION SELECT l.match_id FROM mr_ledger_entries l WHERE l.at_ms >= sqlc.arg(from_
 SELECT id, rules_version, ended_at FROM matches WHERE id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY id;
 
 -- name: OpsSeatsByMatch :many
-SELECT match_id, seat, player_id FROM match_players WHERE match_id = ANY(sqlc.arg(ids)::uuid[]);
+-- 座位連同玩家的演練身分（補位 bot 沒有玩家，三欄都是 NULL）。
+SELECT mp.match_id, mp.seat, mp.player_id, p.drill_id, p.bot_cohort
+FROM match_players mp LEFT JOIN players p ON p.id = mp.player_id
+WHERE mp.match_id = ANY(sqlc.arg(ids)::uuid[]);
 
 -- name: OpsSettlementsByMatch :many
 SELECT match_id, seat, client_seq, at_ms, bet, payout, target, build_version

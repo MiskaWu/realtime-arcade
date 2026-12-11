@@ -196,15 +196,20 @@ func (q *Queries) OpsRefundsByMatch(ctx context.Context, ids []pgtype.UUID) ([]O
 }
 
 const opsSeatsByMatch = `-- name: OpsSeatsByMatch :many
-SELECT match_id, seat, player_id FROM match_players WHERE match_id = ANY($1::uuid[])
+SELECT mp.match_id, mp.seat, mp.player_id, p.drill_id, p.bot_cohort
+FROM match_players mp LEFT JOIN players p ON p.id = mp.player_id
+WHERE mp.match_id = ANY($1::uuid[])
 `
 
 type OpsSeatsByMatchRow struct {
-	MatchID  pgtype.UUID
-	Seat     int16
-	PlayerID pgtype.UUID
+	MatchID   pgtype.UUID
+	Seat      int16
+	PlayerID  pgtype.UUID
+	DrillID   pgtype.Text
+	BotCohort pgtype.Text
 }
 
+// 座位連同玩家的演練身分（補位 bot 沒有玩家，三欄都是 NULL）。
 func (q *Queries) OpsSeatsByMatch(ctx context.Context, ids []pgtype.UUID) ([]OpsSeatsByMatchRow, error) {
 	rows, err := q.db.Query(ctx, opsSeatsByMatch, ids)
 	if err != nil {
@@ -214,7 +219,13 @@ func (q *Queries) OpsSeatsByMatch(ctx context.Context, ids []pgtype.UUID) ([]Ops
 	var items []OpsSeatsByMatchRow
 	for rows.Next() {
 		var i OpsSeatsByMatchRow
-		if err := rows.Scan(&i.MatchID, &i.Seat, &i.PlayerID); err != nil {
+		if err := rows.Scan(
+			&i.MatchID,
+			&i.Seat,
+			&i.PlayerID,
+			&i.DrillID,
+			&i.BotCohort,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

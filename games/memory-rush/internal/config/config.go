@@ -34,6 +34,7 @@ type Config struct {
 	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
 	BuildVersion    string       // 部署版本（映像標籤）；空 = 進入點退回 git 版本
+	DrillKeys       [][]byte     // 演練憑證：目前與上一把（輪替）；空 = 沒開演練登入
 }
 
 // 讀設定時的錯誤。
@@ -90,6 +91,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadStats(get); err != nil {
 		return c, err
 	}
+	// 演練憑證（platform/opsmetrics/SPEC.md §3）：比較方式與營運金鑰相同，所以規則也相同。
+	drillKeys, keyErr := keyPair(get, "MR_DRILL_KEY")
+	if keyErr != nil {
+		return c, keyErr
+	}
+	c.DrillKeys = drillKeys
 	// 部署版本（D 線 2026-12-11、裁決 D-2026-12-11-D-01）：統計的 build_version、Describe、Welcome.server_build 與重播檔共用這一個值。
 	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
 		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
@@ -195,7 +202,7 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "database", db, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
 	}
 }
 

@@ -12,9 +12,13 @@ type OpsMatch struct {
 	ID           string
 	RulesVersion int
 	EndedAtMS    int64
-	PlayerIDs    [4]string // bot 為空
+	PlayerIDs    [4]string   // bot 為空
+	Drills       [4]DrillTag // 座位玩家的演練身分；真人與補位 bot 是空的
 	opsrec.Records
 }
+
+// DrillTag 是一位玩家的演練身分（platform/opsmetrics/SPEC.md §3）。
+type DrillTag struct{ Drill, Cohort string }
 
 // OpsReader 讀營運統計要的紀錄（opsstats 使用；裁決 D-2026-12-10-M-01 第 6 點）。
 // 找出「有任何一筆紀錄的時刻、或結束時刻落在 [fromMS, toMS) 內」的每一場，依場次編號排序，一次一場連同那一場的全部紀錄交給 fn：

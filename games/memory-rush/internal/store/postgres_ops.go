@@ -114,6 +114,7 @@ func readOps(ctx context.Context, q *sqlc.Queries, ids []pgtype.UUID) ([]OpsMatc
 	for _, s := range seats {
 		if m := at[s.MatchID.Bytes]; m != nil && s.PlayerID.Valid && s.Seat >= 0 && int(s.Seat) < len(m.PlayerIDs) {
 			m.PlayerIDs[s.Seat] = s.PlayerID.String()
+			m.Drills[s.Seat] = DrillTag{Drill: s.DrillID.String, Cohort: s.BotCohort.String}
 		}
 	}
 	settlements, err := q.OpsSettlementsByMatch(ctx, ids)

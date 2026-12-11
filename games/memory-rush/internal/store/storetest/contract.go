@@ -249,6 +249,63 @@ func RunOpsContract(t *testing.T, open func(t *testing.T) Store) {
 	})
 }
 
+// RunDrillContract 是演練身分的契約（驗收 m-drill D4；platform/opsmetrics/SPEC.md §3）：演練登入建立的玩家記著演練與族群，
+// 統計讀場時跟著座位讀回；兩個只給一個的玩家建不起來。
+func RunDrillContract(t *testing.T, open func(t *testing.T) Store) {
+	t.Helper()
+	t.Run("演練玩家的身分跟著座位讀回；真人與補位 bot 是空的", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		drill, human := ids.UUID(), ids.UUID()
+		if err := s.CreatePlayer(ctx, store.Player{ID: drill, Name: "bot", Drill: "d1", Cohort: "a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreatePlayer(ctx, store.Player{ID: human, Name: "Alice"}); err != nil {
+			t.Fatal(err)
+		}
+		end := time.Date(2026, 12, 11, 4, 1, 30, 0, time.UTC)
+		m := opsMatch(end, human)
+		m.Players[0].PlayerID = drill
+		if err := s.SaveMatch(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+		got, err := collectOps(ctx, s, end.Add(-time.Hour).UnixMilli(), end.Add(time.Hour).UnixMilli())
+		if err != nil || len(got) != 1 {
+			t.Fatalf("應讀回 1 場：%v %+v", err, got)
+		}
+		want := [4]store.DrillTag{{Drill: "d1", Cohort: "a"}}
+		if got[0].PlayerIDs != [4]string{drill, human, "", ""} || got[0].Drills != want {
+			t.Errorf("座位的演練身分不符：玩家 %v 演練 %+v", got[0].PlayerIDs, got[0].Drills)
+		}
+	})
+	t.Run("演練的 bot 不上排行榜：排行榜只有真人", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		drill, human := ids.UUID(), ids.UUID()
+		for _, p := range []store.Player{{ID: drill, Name: "bot", Drill: "d1", Cohort: "a"}, {ID: human, Name: "Alice"}} {
+			if err := s.CreatePlayer(ctx, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		day := time.Date(2026, 12, 10, 16, 0, 0, 0, time.UTC) // 台北 12-11 00:00
+		if err := s.SaveMatch(ctx, newMatch(day.Add(time.Hour), [4]string{drill, human, "", ""}, [4]uint64{9000, 100, 0, 0}, true)); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.DailyLeaderboard(ctx, "2026-12-11", 10)
+		if err != nil || len(rows) != 1 || rows[0].PlayerID != human {
+			t.Errorf("排行榜應只有真人 Alice：%v %+v", err, rows)
+		}
+	})
+	t.Run("演練與族群只給一個的玩家建不起來", func(t *testing.T) {
+		s := open(t)
+		for _, p := range []store.Player{{ID: ids.UUID(), Name: "x", Drill: "d1"}, {ID: ids.UUID(), Name: "y", Cohort: "a"}} {
+			if err := s.CreatePlayer(t.Context(), p); !errors.Is(err, store.ErrInvalidPlayer) {
+				t.Errorf("%+v 應回 store.ErrInvalidPlayer，得 %v", p, err)
+			}
+		}
+	})
+}
+
 // errUnsorted：EachOpsMatch 交出的場沒有依場次編號排序。
 var errUnsorted = errors.New("沒有依場次編號排序")
 

@@ -22,6 +22,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botclient"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/loadtest"
+	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
 )
 
 var errUsage = errors.New("用法：bot play|loadtest|gameday [旗標]")
@@ -56,10 +57,16 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	base := fs.String("base", "http://127.0.0.1:8080", "服務根：伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/memory-rush）")
 	count := fs.Int("count", 1, "同時配對的 bot 數")
 	name := fs.String("name", "Bot", "顯示名稱前綴")
+	drillID := fs.String("drill-id", "", "演練編號；給了就用演練憑證登入（環境變數 MR_DRILL_KEY），統計算成這個演練的 bot、只和同一個演練同房")
+	cohort := fs.String("cohort", "", "bot 族群（和 --drill-id 一起給）")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("play: %w", err)
 	}
 	cli := &botclient.Client{Base: *base}
+	login, err := loginFunc(cli, *drillID, *cohort, os.Getenv("MR_DRILL_KEY"))
+	if err != nil {
+		return fmt.Errorf("play: %w", err)
+	}
 	var (
 		wg   sync.WaitGroup
 		mu   sync.Mutex
@@ -68,7 +75,7 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	for i := range *count {
 		wg.Go(func() {
 			n := fmt.Sprintf("%s-%d", *name, i+1)
-			st, err := playOne(ctx, cli, n, uint64(i+1))
+			st, err := playOne(ctx, cli, login, n, uint64(i+1))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -87,8 +94,24 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	return errors.Join(errs...)
 }
 
-func playOne(ctx context.Context, cli *botclient.Client, name string, seed uint64) (*botclient.Stats, error) {
-	login, err := cli.Login(ctx, name)
+// errDrillFlags：--drill-id、--cohort 要一起給，而且要有 MR_DRILL_KEY。
+var errDrillFlags = errors.New("--drill-id 與 --cohort 要一起給，演練憑證放在環境變數 MR_DRILL_KEY")
+
+// loginFunc 選登入方式：沒給演練就是訪客（真人），給了就用演練憑證（憑證不放在命令列，免得出現在行程清單）。
+func loginFunc(cli *botclient.Client, drillID, cohort, key string) (func(context.Context, string) (*pb.GuestLoginResponse, error), error) {
+	switch {
+	case drillID == "" && cohort == "":
+		return cli.Login, nil
+	case drillID == "" || cohort == "" || key == "":
+		return nil, errDrillFlags
+	}
+	return func(ctx context.Context, name string) (*pb.GuestLoginResponse, error) {
+		return cli.DrillLogin(ctx, name, drillID, cohort, key)
+	}, nil
+}
+
+func playOne(ctx context.Context, cli *botclient.Client, loginAs func(context.Context, string) (*pb.GuestLoginResponse, error), name string, seed uint64) (*botclient.Stats, error) {
+	login, err := loginAs(ctx, name)
 	if err != nil {
 		return nil, fmt.Errorf("login: %w", err)
 	}

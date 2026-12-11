@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -27,6 +28,7 @@ var (
 // Player 是配對者的身分（由 api 從 access_token 取出）。
 type Player struct {
 	ID, Name string
+	Drill    string // 演練編號（演練登入才有）；空 = 真人。同一組（真人一組、每個演練各一組）才會同房
 }
 
 // Ticket 是配對結果；api 依此簽 room_token。
@@ -68,6 +70,13 @@ type joinReq struct {
 	reply chan result // 容量 1：manager 送出時不阻塞
 }
 
+// lobby 是同一組排隊中的人：drill 為空是真人，否則是那個演練。同一組才會同房。
+type lobby struct {
+	drill    string
+	reqs     []*joinReq
+	deadline time.Time // 第一位抵達 + Wait；到了就用 bot 補滿開房
+}
+
 // Manager 是單一 goroutine 的配對器；房間的建立也在這個 goroutine。
 type Manager struct {
 	cfg      Config
@@ -79,9 +88,9 @@ type Manager struct {
 	done     chan struct{}
 	rejected prometheus.Counter
 
-	lobby  []*joinReq
-	timer  *time.Timer
-	seated map[string]Ticket // player_id → 已分到的座位（房間結束後在開新房時清掉）
+	lobbies []*lobby          // 依開組順序；每組的到期時刻 = 開組時刻 + Wait，所以最前面的最早到期
+	timer   *time.Timer       // 對準最早到期的那一組
+	seated  map[string]Ticket // player_id → 已分到的座位（房間結束後在開新房時清掉）
 }
 
 // New 建立配對器；reg 為 nil 時不註冊指標。
@@ -166,7 +175,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case req := <-m.cancels:
 			m.remove(req)
 		case <-fire:
-			m.startRoom(ctx)
+			m.expire(ctx)
 		}
 	}
 }
@@ -185,37 +194,83 @@ func (m *Manager) admit(ctx context.Context, req *joinReq) {
 		}
 		delete(m.seated, req.p.ID)
 	}
-	for i, q := range m.lobby {
-		if q.p.ID == req.p.ID {
-			q.reply <- result{err: ErrSuperseded}
-			m.lobby[i] = req
-			return
+	// 玩家編號與演練一一對應（演練身分在伺服器簽的 token 裡），所以同一位玩家只會出現在自己那一組。
+	l := m.lobbyOf(req.p.Drill)
+	if l != nil {
+		for i, q := range l.reqs {
+			if q.p.ID == req.p.ID {
+				q.reply <- result{err: ErrSuperseded}
+				l.reqs[i] = req
+				return
+			}
 		}
 	}
-	if len(m.lobby) == 0 && m.cfg.Rooms.Count() >= m.cfg.MaxRooms {
+	// 每一組排隊中的人都會開一間房：開新的一組之前，連排隊中的組一起算上限。
+	if l == nil && m.cfg.Rooms.Count()+len(m.lobbies) >= m.cfg.MaxRooms {
 		m.rejected.Inc()
 		req.reply <- result{err: ErrBusy}
 		return
 	}
-	m.lobby = append(m.lobby, req)
-	if len(m.lobby) == 1 {
-		m.timer = m.cfg.Clock.NewTimer(m.cfg.Wait)
+	if l == nil {
+		l = &lobby{drill: req.p.Drill, deadline: m.cfg.Clock.Now().Add(m.cfg.Wait)}
+		m.lobbies = append(m.lobbies, l)
+		m.rearm()
 	}
-	if len(m.lobby) == rules.Seats {
-		m.startRoom(ctx)
+	l.reqs = append(l.reqs, req)
+	if len(l.reqs) == rules.Seats {
+		m.startRoom(ctx, l)
+		m.rearm()
 	}
 }
 
+func (m *Manager) lobbyOf(drill string) *lobby {
+	for _, l := range m.lobbies {
+		if l.drill == drill {
+			return l
+		}
+	}
+	return nil
+}
+
+// expire 把到期的組用 bot 補滿開房。
+func (m *Manager) expire(ctx context.Context) {
+	now := m.cfg.Clock.Now()
+	for _, l := range slices.Clone(m.lobbies) {
+		if !now.Before(l.deadline) {
+			m.startRoom(ctx, l)
+		}
+	}
+	m.rearm()
+}
+
+// rearm 把計時器對準最早到期的那一組；沒有人排隊就停掉。
+func (m *Manager) rearm() {
+	m.stopTimer()
+	if len(m.lobbies) > 0 {
+		m.timer = m.cfg.Clock.NewTimer(max(m.lobbies[0].deadline.Sub(m.cfg.Clock.Now()), 0))
+	}
+}
+
+// drop 拿掉一組（開房了或空了）。
+func (m *Manager) drop(l *lobby) {
+	m.lobbies = slices.DeleteFunc(m.lobbies, func(x *lobby) bool { return x == l })
+}
+
 func (m *Manager) remove(req *joinReq) {
-	for i, q := range m.lobby {
+	l := m.lobbyOf(req.p.Drill)
+	if l == nil {
+		return
+	}
+	for i, q := range l.reqs {
 		if q == req {
-			m.lobby = append(m.lobby[:i], m.lobby[i+1:]...)
+			l.reqs = slices.Delete(l.reqs, i, i+1)
 			req.reply <- result{err: context.Canceled}
 			break
 		}
 	}
-	if len(m.lobby) == 0 {
-		m.stopTimer()
+	if len(l.reqs) == 0 {
+		m.drop(l)
+		m.rearm()
 	}
 }
 
@@ -227,24 +282,27 @@ func (m *Manager) stopTimer() {
 }
 
 func (m *Manager) rejectAll(err error) {
-	for _, q := range m.lobby {
-		m.rejected.Inc()
-		q.reply <- result{err: err}
+	for _, l := range m.lobbies {
+		for _, q := range l.reqs {
+			m.rejected.Inc()
+			q.reply <- result{err: err}
+		}
 	}
-	m.lobby = m.lobby[:0]
+	m.lobbies = nil
 	m.stopTimer()
 }
 
-// startRoom 用目前排隊的真人（依抵達順序坐 0、1、…）加 bot 補滿，建立並啟動房間。
-func (m *Manager) startRoom(ctx context.Context) {
-	m.stopTimer()
-	if len(m.lobby) == 0 {
+// startRoom 用 l 這一組排隊的人（依抵達順序坐 0、1、…）加 bot 補滿，建立並啟動房間；這一組就此拿掉。
+// 計時器由呼叫端重新對準。
+func (m *Manager) startRoom(ctx context.Context, l *lobby) {
+	m.drop(l)
+	if len(l.reqs) == 0 {
 		return
 	}
 	var seats [rules.Seats]room.Seat
 	for i := range seats {
-		if i < len(m.lobby) {
-			seats[i] = room.Seat{PlayerID: m.lobby[i].p.ID, Name: m.lobby[i].p.Name}
+		if i < len(l.reqs) {
+			seats[i] = room.Seat{PlayerID: l.reqs[i].p.ID, Name: l.reqs[i].p.Name}
 		} else {
 			seats[i] = room.Seat{Name: fmt.Sprintf("Bot %d", i+1), IsBot: true}
 		}
@@ -256,16 +314,15 @@ func (m *Manager) startRoom(ctx context.Context) {
 		Logger: m.cfg.Logger, ServerBuild: m.cfg.ServerBuild,
 	})
 	m.cfg.Rooms.Start(ctx, r)
-	m.cfg.Logger.InfoContext(ctx, "房間建立", "room_id", roomID, "match_id", matchID, "humans", len(m.lobby))
+	m.cfg.Logger.InfoContext(ctx, "房間建立", "room_id", roomID, "match_id", matchID, "humans", len(l.reqs), "drill", l.drill)
 	for id, t := range m.seated {
 		if !m.cfg.Rooms.Active(t.RoomID) {
 			delete(m.seated, id) // 房間已結束的座位
 		}
 	}
-	for i, q := range m.lobby {
+	for i, q := range l.reqs {
 		t := Ticket{RoomID: roomID, MatchID: matchID, Seat: uint8(i)}
 		m.seated[q.p.ID] = t
 		q.reply <- result{t: t}
 	}
-	m.lobby = m.lobby[:0]
 }
