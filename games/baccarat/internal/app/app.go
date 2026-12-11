@@ -27,8 +27,10 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 // tokenIssuer 是登入憑證的簽發者（platform/session）：各款遊戲可能共用同一把密鑰，靠它分開，別款簽的憑證在這裡驗不過。
@@ -50,16 +52,25 @@ type App struct {
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
 	admin   *http.Server
-	stats   *http.Server       // 營運統計的監聽埠；nil = 沒設定營運金鑰，不開（RULES.md「營運統計」）
 	conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5.3）
+	clock   clock.Clock
+
+	// 營運統計（RULES.md「營運統計」）：statsSvc 是監聽背後的查詢，nil = 沒設定 MR_STATS_PORT，不開；
+	// statsLink 是 svclink 監聽，Serve 開始服務前才開（startStats）。
+	statsSvc   *opsstats.Service
+	statsLink  *svclink.Server
+	edgeLookup EdgeLookup
 
 	stopTable context.CancelFunc
 	tableErr  chan error // 容量 1：牌桌結束的原因
 }
 
 // New 組裝伺服器。
-func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string) (*App, error) {
-	a := &App{cfg: cfg, logger: logger, tableErr: make(chan error, 1)}
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string, opts ...Option) (*App, error) {
+	a := &App{cfg: cfg, logger: logger, clock: clk, edgeLookup: svclink.EdgeAddr, tableErr: make(chan error, 1)}
+	for _, o := range opts {
+		o(a)
+	}
 	// 前端目錄以 os.Root 開：「..」與指到目錄外的符號連結都打不開。開不了就啟動失敗，不默默回 404。
 	var web fs.FS
 	if cfg.WebDir != "" {
@@ -92,19 +103,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	}
 	led := ledger.NewMemory()
 	registerLedger(reg, led)
-	// 營運統計：帳本與牌桌各寫自己那一份到同一份統計紀錄（opsstats）。沒設定統計埠就不記，不花那 12 MiB。
+	// 營運統計：帳本與牌桌各寫自己那一份到同一份統計紀錄（opsstats）。沒設定 MR_STATS_PORT 就不記，不花那 12 MiB。
+	// 監聽（svclink＋opsmetrics 外殼：營運金鑰、範圍、同時查詢的名額）在 Serve 開始服務前才開。
 	var stats table.Stats
-	if cfg.StatsAddr != "" {
+	if cfg.StatsPort != 0 {
 		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.Humans{})
 		led.SetJournal(journal)
 		stats = journal
-		// 讀完整個請求（含至多 4 KiB 的本文）的上限：慢慢送本文的連線不會一直占著；伺服器自己的錯誤（含處理時的 panic）走結構化日誌。
-		a.stats = &http.Server{
-			Handler:           opsstats.Handler(opsstats.NewService(journal, build, clk.Now()), opsstats.NewKeys(cfg.OpsKeys...), logger),
-			ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout:       10 * time.Second,
-			ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-		}
+		a.statsSvc = opsstats.NewService(journal, build, clk.Now())
+	} else {
+		logger.WarnContext(ctx, "沒有設定 MR_STATS_PORT，統計監聽不開")
 	}
 	a.table = table.New(table.Config{
 		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
@@ -190,46 +198,40 @@ func (a *App) Start(ctx context.Context) {
 	go func() { a.tableErr <- a.table.Run(tctx) }()
 }
 
-// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
-func (a *App) StatsHandler() http.Handler {
-	if a.stats == nil {
+// StatsBackend 是統計監聽背後的查詢；沒設定 MR_STATS_PORT 時是 nil。L3 在 synctest 裡不能開真的監聽，直接呼叫它。
+func (a *App) StatsBackend() opsmetrics.Backend {
+	if a.statsSvc == nil {
 		return nil
 	}
-	return a.stats.Handler
+	return a.statsSvc
 }
 
-// Listeners 是 Serve 要服務的埠。Stats 要和設定一致：有 MR_STATS_ADDR 才給，沒有就是 nil。
+// Listeners 是 Serve 要服務的埠：公開埠與管理埠。統計監聽由 svclink 自己開（綁在 edge 網段裡自己的位址）。
 type Listeners struct {
-	Public, Admin, Stats net.Listener
+	Public, Admin net.Listener
 }
 
-// ErrStatsListener 表示統計監聽埠與設定不一致（設定了卻沒給 listener，或反過來）。
-var ErrStatsListener = errors.New("統計監聽埠要和 MR_STATS_ADDR 一起給")
-
-// ErrBindAddr 表示管理埠或統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
-var ErrBindAddr = errors.New("管理埠與統計監聽埠只能綁本機或私有網段")
+// ErrBindAddr 表示管理埠實際綁到的位址不是本機或私有網段（例如所有介面）。
+var ErrBindAddr = errors.New("管理埠只能綁本機或私有網段")
 
 // Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
+// 有設定統計時先開統計監聽：開不起來就不開始服務（不帶著打不通的統計跑）；中途停了只記日誌，後台顯示連不上。
 func (a *App) Serve(ctx context.Context, l Listeners) error {
-	if (l.Stats == nil) != (a.stats == nil) {
-		return ErrStatsListener
+	if err := checkBound(l.Admin.Addr()); err != nil {
+		return err
 	}
-	for _, ln := range []net.Listener{l.Admin, l.Stats} {
-		if ln != nil {
-			if err := checkBound(ln.Addr()); err != nil {
-				return err
-			}
-		}
+	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
+	stats, err := a.startStats() //nolint:contextcheck // svclink 的監聽不收 context：生命週期由關機時的 closeStats 結束
+	if err != nil {
+		return err
+	}
+	if stats != "" {
+		attrs = append(attrs, "stats", stats)
 	}
 	a.Start(ctx)
-	errc := make(chan error, 3)
+	errc := make(chan error, 2)
 	go func() { errc <- serve(a.public, l.Public) }()
 	go func() { errc <- serve(a.admin, l.Admin) }()
-	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
-	if l.Stats != nil {
-		go func() { errc <- serve(a.stats, l.Stats) }()
-		attrs = append(attrs, "stats", l.Stats.Addr().String())
-	}
 	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 
 	var runErr error
@@ -240,7 +242,7 @@ func (a *App) Serve(ctx context.Context, l Listeners) error {
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), closeHTTP(total, a.stats))
+	err = errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), a.closeStats(total))
 	if a.webRoot != nil {
 		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
 	}
@@ -271,7 +273,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	return errors.Join(err, <-a.tableErr)
 }
 
-// checkBound 驗管理埠與統計監聽埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是第二道：
+// checkBound 驗管理埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是第二道：
 // localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（lessons L-805）。
 func checkBound(addr net.Addr) error {
 	tcp, ok := addr.(*net.TCPAddr)
@@ -281,6 +283,17 @@ func checkBound(addr net.Addr) error {
 	ip, ok := netip.AddrFromSlice(tcp.IP)
 	if !ok || !config.InternalHost(ip) {
 		return fmt.Errorf("%w：實際綁在 %s", ErrBindAddr, addr)
+	}
+	return nil
+}
+
+// closeStats 關統計監聽（沒開就什麼都不做）。
+func (a *App) closeStats(ctx context.Context) error {
+	if a.statsLink == nil {
+		return nil
+	}
+	if err := a.statsLink.Shutdown(ctx); err != nil {
+		return fmt.Errorf("關統計監聽: %w", err)
 	}
 	return nil
 }

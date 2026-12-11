@@ -12,6 +12,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 var taipei = time.FixedZone("Asia/Taipei", 8*3600)
@@ -122,19 +123,19 @@ func request(mod func(*pb.QueryStatsRequest)) *pb.QueryStatsRequest {
 
 func (f *fixture) query(mod func(*pb.QueryStatsRequest)) *pb.QueryStatsResponse {
 	f.t.Helper()
-	res, err := NewService(f.j, "b1", noon).Query(request(mod))
+	res, err := NewService(f.j, "b1", noon).Query(f.t.Context(), request(mod), opsmetrics.Exclusion{})
 	if err != nil {
 		f.t.Fatalf("查詢被拒：%v", err)
 	}
 	return res
 }
 
-func (f *fixture) queryErr(mod func(*pb.QueryStatsRequest)) *Error {
+func (f *fixture) queryErr(mod func(*pb.QueryStatsRequest)) *opsmetrics.Error {
 	f.t.Helper()
-	res, err := NewService(f.j, "b1", noon).Query(request(mod))
-	var e *Error
+	res, err := NewService(f.j, "b1", noon).Query(f.t.Context(), request(mod), opsmetrics.Exclusion{})
+	var e *opsmetrics.Error
 	if !errors.As(err, &e) {
-		f.t.Fatalf("應該被拒（*Error），得回應 %v、錯誤 %v", res, err)
+		f.t.Fatalf("應該被拒（*opsmetrics.Error），得回應 %v、錯誤 %v", res, err)
 	}
 	if res != nil {
 		f.t.Fatalf("被拒時不得帶部分結果，得 %v", res)

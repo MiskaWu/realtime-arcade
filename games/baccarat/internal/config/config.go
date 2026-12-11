@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 // Config 是伺服器的全部設定。
@@ -24,8 +27,13 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
-	StatsAddr       string       // 營運統計的監聽埠；空 = 不開
-	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
+	StatsPort       uint16       // 營運統計監聽的埠（platform/svclink）；0 = 不開
+	EdgeNet         netip.Prefix // edge 網段：svclink 監聽綁在自己在這裡的位址，也只收這個網段的來源
+	Project         string       // 專案名稱：自己的身分 baccarat.<專案>.internal、呼叫端 backoffice.<專案>.internal
+	Slot            string       // 部署的位子（a 或 b）
+	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
+	BuildVersion    string       // 部署版本（映像標籤，MR_BUILD_VERSION）；空 = 進入點退回 git 版本
 }
 
 // ConnLimits 是 /v1/ws 的每來源連線上限（protocol.md §5.3；欄位與順序同 platform/sourcelimit 的 ConnConfig，app 直接轉型）。
@@ -37,6 +45,9 @@ type ConnLimits struct {
 	BlockPending int // 同一個區塊還沒完成握手的連線
 	BlockSources int // 同一個區塊有完成握手的連線的來源數
 }
+
+// ServiceName 是本遊戲在服務連線裡的名稱（等於 games/<id>）：身分是 <ServiceName>.<專案>.internal。
+const ServiceName = "baccarat"
 
 // minKeyBytes 是營運金鑰最少的位元組數（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
 const minKeyBytes = 32
@@ -86,6 +97,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadStats(get); err != nil {
 		return c, err
 	}
+	// 部署版本（營運後台 D 線 2026-12-11）：統計的 build_version、Describe 與 Welcome.server_build 共用這一個值。
+	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
+		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
+	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
 		// 預設密鑰寫在公開的原始碼裡：綁到對外介面時，任何人都能簽 token。
@@ -104,8 +119,18 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	return c, nil
 }
 
-// loadStats 讀營運統計的設定（RULES.md「營運統計」）。統計監聽埠只綁本機或私有網段，不與公開埠、管理埠共用；
-// 網路層的隔離不由本專案單獨掌控，所以金鑰一定要有。
+// SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
+const SvcBundleFile = "/run/secrets/svc"
+
+// slots 是部署的兩個位子（單元的 %i）。
+var slots = map[string]bool{"a": true, "b": true}
+
+// buildPattern 是部署版本的格式（platform/opsmetrics/SPEC.md §3 的 build_version）。
+var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// loadStats 讀營運統計的監聽（RULES.md「營運統計」、platform/opsmetrics/SPEC.md §2、ADR-0006）：沒有 MR_STATS_PORT 就不開。
+// 有的話監聽走 platform/svclink 的雙向憑證，綁在自己在 edge 網段的位址；營運金鑰、edge 網段、專案與位子都要給，
+// 憑據固定讀 SvcBundleFile。埠不和公開埠、管理埠相同；營運金鑰收目前與上一把（輪替）。
 func (c *Config) loadStats(get func(k, def string) string) error {
 	cur, prev := get("MR_OPS_KEY", ""), get("MR_OPS_KEY_PREVIOUS", "")
 	if cur == "" && prev != "" {
@@ -119,20 +144,41 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 			c.OpsKeys = append(c.OpsKeys, []byte(k))
 		}
 	}
-	c.StatsAddr = get("MR_STATS_ADDR", "")
-	switch {
-	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
-		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
-	case c.StatsAddr == "":
+	port := get("MR_STATS_PORT", "")
+	if port == "" {
+		if len(c.OpsKeys) > 0 {
+			return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_PORT: %w", ErrMissing)
+		}
 		return nil
-	case len(c.OpsKeys) == 0:
-		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
-	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
-		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
 	}
-	if err := checkInternalAddr(c.StatsAddr); err != nil {
-		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收本機或私有網段的 IP 字面值，或 localhost: %w", c.StatsAddr, err)
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("MR_STATS_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
 	}
+	c.StatsPort = uint16(n)
+	if len(c.OpsKeys) == 0 {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
+	}
+	for _, a := range []string{c.Addr, c.AdminAddr} {
+		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && p == port {
+			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
+		}
+	}
+	edge := get("MR_EDGE_NET", "")
+	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
+		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
+	}
+	if c.Project = get("MR_PROJECT", ""); c.Project == "" {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+	}
+	// 專案名稱要能組成服務身分 <服務>.<專案>.internal（自己與營運後台都是）；在這裡驗，不等到讀憑據時才失敗。
+	if _, err := svclink.ParseIdentity(ServiceName + "." + c.Project + ".internal"); err != nil {
+		return fmt.Errorf("MR_PROJECT %q 組不成服務身分: %w", c.Project, ErrInvalid)
+	}
+	if c.Slot = get("MR_SLOT", ""); !slots[c.Slot] {
+		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
+	}
+	c.SvcBundle = SvcBundleFile
 	return nil
 }
 
@@ -175,7 +221,7 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkInternalAddr 檢查管理埠與統計監聽埠的位址：主機只收 IP 字面值或 localhost，而且要是本機或私有網段。
+// checkInternalAddr 檢查管理埠的位址：主機只收 IP 字面值或 localhost，而且要是本機或私有網段。
 // 名稱與「0」這類縮寫綁到哪裡由解析與作業系統決定，這裡驗不到，一律拒絕（看不懂的輸入不放行）；
 // 實際綁到的位址由 app.Serve 在開始服務前再驗一次（lessons L-805）。
 func checkInternalAddr(addr string) error {
@@ -192,7 +238,7 @@ func checkInternalAddr(addr string) error {
 	return nil
 }
 
-// InternalHost 是管理埠、統計監聽埠與受信任的反向代理可以用的位址：本機或私有網段（IPv4 對映的位址先還原）。
+// InternalHost 是管理埠與受信任的反向代理可以用的位址：本機或私有網段（IPv4 對映的位址先還原）。
 // 設定檢查與開始服務前對實際位址的檢查（app.Serve）共用這一個判斷。
 func InternalHost(ip netip.Addr) bool {
 	ip = ip.Unmap()
@@ -243,6 +289,7 @@ func (c Config) Masked() []any {
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot,
+		"ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
 	}
 }
