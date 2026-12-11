@@ -28,8 +28,11 @@ func clip(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// clipDescribe 回傳限好長度的複本，原本的不動。
+// clipDescribe 回傳限好長度的複本，原本的不動。nil 照樣回 nil（呼叫端先擋，見 errEmptyDescribe）。
 func clipDescribe(d *opsv1.DescribeResponse) *opsv1.DescribeResponse {
+	if d == nil {
+		return nil
+	}
 	c := proto.Clone(d).(*opsv1.DescribeResponse)
 	c.DisplayName = clip(c.GetDisplayName(), maxNameRunes)
 	for _, s := range c.GetMetricSources() {

@@ -29,13 +29,20 @@ var opsKey = strings.Repeat("k", opsmetrics.MinKeyBytes)
 // listen 把替身掛在真的 svclink 監聽（backoffice 範圍）＋opsmetrics 外殼上，回傳監聽的位址。
 func listen(t *testing.T, ca *svclinktest.CA, f *statsfake.Fake, self svclink.Identity) netip.AddrPort {
 	t.Helper()
+	ap, _ := listenAt(t, ca, f, self, "a")
+	return ap
+}
+
+// listenAt 同 listen，位子由呼叫端給，另外回傳監聽（取它的開機編號）。
+func listenAt(t *testing.T, ca *svclinktest.CA, f *statsfake.Fake, self svclink.Identity, slot string) (netip.AddrPort, *svclink.Server) {
+	t.Helper()
 	keys, err := opsmetrics.NewKeys([]byte(opsKey))
 	if err != nil {
 		t.Fatal(err)
 	}
 	s, err := svclink.NewServer(svclink.ServerConfig{
 		Bundle: ca.Bundle(t, self, svclink.RoleServer), Addr: netip.MustParseAddrPort("127.0.0.1:0"), Edge: netip.MustParsePrefix("127.0.0.0/24"),
-		Caller: backoffice, Scope: svclink.ScopeBackoffice(), Slot: "a", PerSource: 8, Now: svclinktest.Now,
+		Caller: backoffice, Scope: svclink.ScopeBackoffice(), Slot: slot, PerSource: 8, Now: svclinktest.Now,
 	}, opsmetrics.NewShell(f.Backend(), slog.New(slog.DiscardHandler)).Routes(keys)...)
 	if err != nil {
 		t.Fatal(err)
@@ -49,7 +56,7 @@ func listen(t *testing.T, ca *svclinktest.CA, f *statsfake.Fake, self svclink.Id
 		defer cancel()
 		_ = s.Shutdown(ctx)
 	})
-	return netip.MustParseAddrPort(addr.String())
+	return netip.MustParseAddrPort(addr.String()), s
 }
 
 func dial(t *testing.T, ca *svclinktest.CA, ap netip.AddrPort, key string) *statsapi.LinkClient {
@@ -152,5 +159,36 @@ func TestLinkClientRejectsOtherGame(t *testing.T) {
 	var e *statsapi.Error
 	if errors.As(err, &e) {
 		t.Errorf("沒送到不是遊戲回的錯誤，不該解成狀態碼：%v", e)
+	}
+}
+
+// 驗收 BR9：用戶端把每個回應的位子與開機編號交給要的呼叫端（記憶體儲存的遊戲靠它分出是哪一次啟動，SPEC §4）；
+// 遊戲回錯誤時也記下；沒要的呼叫照常。
+func TestLinkClientReportsOrigin(t *testing.T) {
+	t.Parallel()
+	ca := svclinktest.NewCA(t)
+	ap, srv := listenAt(t, ca, fake(), gameID, "b")
+	cl := dial(t, ca, ap, opsKey)
+
+	ctx, o := statsapi.WithOrigin(t.Context())
+	if _, err := cl.Describe(ctx, &opsv1.DescribeRequest{InterfaceVersion: statsapi.InterfaceVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if o.Slot != "b" || o.Boot == "" || o.Boot != srv.Target().Boot {
+		t.Errorf("回應者應該是位子 b、開機編號 %q，得到 %+v", srv.Target().Boot, *o)
+	}
+
+	ctx, o = statsapi.WithOrigin(t.Context())
+	noFilter := drillQuery()
+	noFilter.Filter = nil
+	if _, err := cl.QueryStats(ctx, noFilter); err == nil {
+		t.Fatal("範圍外的查詢應該失敗")
+	}
+	if o.Boot != srv.Target().Boot {
+		t.Errorf("遊戲回錯誤時也要記下回應者，得到 %+v", *o)
+	}
+
+	if _, err := cl.QueryStats(t.Context(), drillQuery()); err != nil {
+		t.Errorf("沒要回應者的呼叫照常：%v", err)
 	}
 }

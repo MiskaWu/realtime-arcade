@@ -66,7 +66,7 @@ func (r *Refresher) buildGame(ctx context.Context, g GameConfig) GameView {
 		gv.Status = StatusUnavailable
 		return gv
 	}
-	cl := r.tracker.Track(g.ID, raw)
+	cl := r.tracker.Track(g.ID, g.MemoryStore, raw)
 	fail := func(err error) GameView {
 		gv.Status = r.classify(g.ID, err)
 		if gv.Status == StatusUnavailable {
@@ -83,6 +83,11 @@ func (r *Refresher) buildGame(ctx context.Context, g GameConfig) GameView {
 	if err != nil {
 		return fail(err)
 	}
+	if desc == nil {
+		return fail(errEmptyDescribe)
+	}
+	// 記憶體儲存的遊戲：Describe 之後、最後一個查詢之前開機編號換了，這次的回應來自不同的啟動（SPEC §4）。
+	epoch := r.tracker.Epoch(g.ID)
 	desc = clipDescribe(desc)
 	if desc.GetDisplayName() != "" {
 		gv.Name = desc.GetDisplayName()
@@ -118,7 +123,13 @@ func (r *Refresher) buildGame(ctx context.Context, g GameConfig) GameView {
 		gv.Status = StatusRegressed
 		return gv
 	}
+	if r.tracker.Epoch(g.ID) != epoch {
+		r.Logger.WarnContext(ctx, "這次刷新的回應來自不同的啟動，這次不顯示", "game", g.ID)
+		gv.Status = StatusUnavailable
+		return gv
+	}
 	gv.Status = StatusOK
+	gv.MemoryStore = g.MemoryStore
 	gv.CompleteUntil = j.c
 	gv.Sources = map[string]*opsv1.MetricSource{}
 	for _, s := range desc.GetMetricSources() {

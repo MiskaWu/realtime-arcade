@@ -97,7 +97,7 @@
 {{if $.Demo}}<span class="chip demo">示範</span>
 {{end}}</div>
 {{- if .OK}}
-<p class="meta">{{if .From}}範圍 {{.From}} 到 {{.To}}。{{end}}資料完整到 {{.Complete}}，之後還可能變動的資料不顯示。</p>
+<p class="meta">{{if .From}}範圍 {{.From}} 到 {{.To}}。{{end}}資料完整到 {{.Complete}}，之後還可能變動的資料不顯示。{{if .Memory}}這款的統計只存在伺服器記憶體裡：伺服器重啟後從零重算，數字從這次啟動起。{{end}}</p>
 {{- if .Totals}}
 <div class="totals">
 <p class="tot-head">{{.TotHead}}</p>
