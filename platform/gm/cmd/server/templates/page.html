@@ -4,8 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>GM 後台（示範資料）｜即時街機</title>
+<title>GM 後台{{if not .Console}}（示範資料）{{end}}｜即時街機</title>
 <link rel="stylesheet" href="{{.Base}}static/style.css">
+{{if .Console}}<script src="{{.Base}}static/console.js" defer></script>
+{{end}}
 </head>
 <body>
 <header class="top">
@@ -17,13 +19,49 @@
   <div class="stage">
   <div class="hero" aria-hidden="true"></div>
   <div class="wrap">
-    <h1>權限與稽核紀錄 <span class="badge">示範資料</span></h1>
+    {{if .Console}}<h1>GM 後台</h1>
+    <p class="headline" id="headline">用帳號與金鑰登入</p>
+    <p class="lead">這一頁接的是這個環境的 GM 服務，每一次登入與操作都寫進稽核紀錄。登入區塊下面的權限表與稽核紀錄是示範資料，不是這個服務的紀錄。</p>
+    {{else}}<h1>權限與稽核紀錄 <span class="badge">示範資料</span></h1>
     <p class="headline{{if not .ChainOK}} tone-danger{{end}}">{{if .ChainOK}}唯讀示範：稽核紀錄&nbsp;{{len .Records}}&nbsp;筆，雜湊鏈驗證通過{{else}}雜湊鏈驗證失敗{{end}}</p>
-    <p class="lead">這是給訪客看的唯讀示範頁。下面的稽核紀錄是預先放好的示範資料，玩家與帳號都是虛構的；這一版沒有接任何遊戲的帳本，也沒有任何修改功能。</p>
+    <p class="lead">這是給訪客看的唯讀示範頁。下面的稽核紀錄是預先放好的示範資料，玩家與帳號都是虛構的；這一版沒有接任何遊戲的帳本，也沒有任何修改功能。</p>{{end}}
   </div>
   </div>
 </header>
 <main class="wrap">
+  {{if .Console}}<section aria-labelledby="signin-title" id="console" data-api="{{.Base}}v1/" data-roles="{{.RoleNames}}" data-actions="{{.ActionNames}}">
+    <h2 id="signin-title">登入</h2>
+    <p class="note" id="signin-note">用管理者發給你的帳號與金鑰登入。這一頁不會把金鑰存起來；登入狀態只留在這個分頁，關掉就要重新登入。</p>
+    <div class="panel">
+      <form id="signin" method="post" novalidate>
+        <div class="fields">
+          <p class="field">
+            <label for="account">帳號</label>
+            <input id="account" name="account" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="63" required aria-describedby="account-hint">
+            <span class="hint" id="account-hint">小寫英數與連字號，例如 ops-ming</span>
+          </p>
+          <p class="field">
+            <label for="key">金鑰</label>
+            <input id="key" name="key" type="password" autocomplete="current-password" maxlength="64" required aria-describedby="key-hint">
+            <span class="hint" id="key-hint">43 個字元，管理者另外交給你</span>
+          </p>
+        </div>
+        <p class="msg" id="signin-msg" role="alert" hidden></p>
+        <noscript><p class="msg">這個表單要開啟 JavaScript 才能送出。</p></noscript>
+        <div class="actions"><button type="submit" class="btn primary">登入</button></div>
+      </form>
+      <div id="signed-in" hidden>
+        <p class="who"><span id="who-name"></span> <span class="tag" id="who-id"></span></p>
+        <dl class="facts">
+          <div><dt>角色</dt><dd id="who-roles"></dd></div>
+          <div><dt>登入到</dt><dd id="who-until"></dd></div>
+          <div><dt>可以做</dt><dd id="who-can"></dd></div>
+        </dl>
+        <div class="actions"><button type="button" class="btn secondary" id="signout">登出</button></div>
+      </div>
+    </div>
+  </section>
+  {{end}}
   <section aria-labelledby="perm-title">
     <h2 id="perm-title">權限表</h2>
     <p class="note">四種角色對九個動作的權限，直接由後台程式的權限表產生。標「寫入」的動作會改變狀態；這個示範頁沒有開放任何寫入。</p>

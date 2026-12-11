@@ -3,7 +3,8 @@
 //   - 正式環境（沒設，或 prod）：給訪客看的唯讀示範頁。權限表直接由 platform/gm 的權限表產生，稽核紀錄是啟動時
 //     用記憶體替身跑一段示範操作寫出來的；沒有登入、沒有 API、沒有任何寫入的路徑，不連遊戲（G5：正式站維持關閉寫入）。
 //   - 本機與預備環境（local、staging）：GM 服務（platform/gm/internal/app）：API 在 /v1/、示範登入、寫入打開；
-//     設定了百家樂的 GM 監聽就經 svclink 接它的真帳（示範身分不能動它）。示範頁掛在同一個埠。
+//     設定了百家樂的 GM 監聽就經 svclink 接它的真帳（示範身分不能動它）。示範頁掛在同一個埠，最上面多一塊
+//     帳號＋金鑰登入（主控台腳本 static/console.js，只有這種頁面送）。
 //
 // 網址前綴 /gm/：edge 剝掉前綴再轉進來。健康檢查是根路徑的 /readyz、/healthz。
 // 設定一律從 MR_ 前綴的環境變數讀（internal/app.Load），任何一項不合規定就起不來。
@@ -83,7 +84,7 @@ func newService(ctx context.Context, logger *slog.Logger, lookup func(string) (s
 	if err != nil {
 		return service{}, fmt.Errorf("示範資料：%w", err)
 	}
-	p, err := renderPage(v)
+	p, err := renderPage(v, cfg.Env != api.EnvProd)
 	if err != nil {
 		return service{}, fmt.Errorf("頁面：%w", err)
 	}

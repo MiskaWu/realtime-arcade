@@ -19,7 +19,7 @@ func testHandler(t *testing.T) (http.Handler, *demoView) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := renderPage(v)
+	p, err := renderPage(v, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestPageShowsDemoAuditChain(t *testing.T) {
 	bad := *v
 	bad.records = append([]gm.Record(nil), v.records...)
 	bad.records[2].Input.Amount++
-	p, err := renderPage(&bad)
+	p, err := renderPage(&bad, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,10 @@
   --color-text-2: #B6C2CF;
   --color-text-3: #8695A7;
   --color-primary: #3B9EFF;
+  --color-primaryFill-rest: #1F6FD1;
+  --color-primaryFill-hover: #2575D6;
+  --color-primaryFill-pressed: #1A64C0;
+  --color-onPrimaryFill: #FFFFFF;
   --color-secondary: #7A8CA5;
   --color-accent: #22D3C5;
   --color-success: #34D399;
@@ -166,6 +170,50 @@ tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); fon
 .out.refused { color: var(--color-danger); }
 .out.applying { color: var(--color-text-2); }
 
+/* 登入區塊（本機與預備環境才有）：和表格同一種大卡片；按鈕照平台元件稿（platform/web/ui-kit/design/drafts/Kit.dc.html）：
+   高 44、主要是實心的 primaryFill、次要是外框；動作列靠右，主要動作在最右（screens-and-states.md「主要動作在右下」）。
+   輸入框的邊框用 --border-strong（對卡片底色 3:1 以上，符記檔：border 只當裝飾分隔）。 */
+[hidden] { display: none !important; }
+.panel {
+  margin-top: var(--space-4);
+  padding: var(--space-6);
+  background: var(--color-bg-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-panel);
+}
+.fields { display: grid; gap: var(--space-4); }
+.field { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; min-width: 0; }
+.field label { color: var(--color-text-1); font-size: var(--font-size-sm); font-weight: 700; }
+.field input {
+  width: 100%; min-height: 44px; padding: 0 var(--space-3);
+  background: var(--color-bg-0); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  color: var(--color-text-1); font: inherit; font-family: var(--font-family-mono); font-size: var(--font-size-md);
+}
+.field input:hover { border-color: var(--color-text-3); }
+.field input:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; border-color: var(--color-primary); }
+.field input[aria-invalid="true"] { border-color: var(--color-danger); }
+.field input:disabled { opacity: 0.6; cursor: not-allowed; }
+.hint { color: var(--color-text-3); font-size: var(--font-size-xs); }
+.hint.bad { color: var(--color-danger); }
+.msg { margin: var(--space-4) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--danger-soft); border: 1px solid var(--danger-line); color: var(--color-danger); font-size: var(--font-size-sm); }
+.msg.info { background: var(--primary-soft); border-color: var(--border-strong); color: var(--color-text-2); }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-4); }
+.btn { min-height: 44px; padding: 0 18px; border-radius: var(--radius-sm); font: inherit; font-size: var(--font-size-sm); font-weight: 700; cursor: pointer; }
+.btn:focus-visible { outline: none; box-shadow: var(--ring-lobby); }
+.btn:disabled { opacity: 0.6; cursor: progress; }
+.btn.primary { border: 0; background: var(--color-primaryFill-rest); color: var(--color-onPrimaryFill); }
+.btn.primary:hover { background: var(--color-primaryFill-hover); }
+.btn.primary:active { background: var(--color-primaryFill-pressed); }
+.btn.secondary { border: 1px solid var(--border-strong); background: transparent; color: var(--color-text-1); font-weight: 400; }
+.btn.secondary:hover { border-color: var(--color-text-3); }
+.btn.secondary:active { background: var(--color-bg-2); }
+.who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--font-size-lg); font-weight: 800; }
+.facts { display: grid; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--font-size-sm); }
+.facts div { display: flex; gap: var(--space-3); }
+.facts dt { flex: none; min-width: 4em; color: var(--color-text-3); }
+.facts dd { margin: 0; color: var(--color-text-2); }
+
 /* 之後會補的功能：虛線框，和營運後台的空狀態同一種外觀 */
 .later { margin: var(--space-8) 0; padding: var(--space-3) var(--space-4); border: 1px dashed var(--color-border); border-radius: var(--radius-md); color: var(--color-text-3); font-size: var(--font-size-sm); }
 
@@ -205,8 +253,12 @@ tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); fon
   .audit tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-6); padding: var(--space-3) 0; }
   .audit td { width: auto; }
 }
+@media (max-width: 719px) {
+  .panel { padding: var(--space-4); }
+}
 @media (min-width: 720px) {
   .wrap { padding: 0 var(--space-6); }
+  .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   h1 { font-size: 18px; }
   h2 { font-size: var(--font-size-xl); }
   .headline { font-size: 28px; }
