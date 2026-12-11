@@ -33,7 +33,7 @@
 | 主張 | 目前的證據 |
 |---|---|
 | C1 做得出博弈玩法的產品，不只一款 | 搶記憶體（即時射擊）、百家樂（牌桌）、老虎機（單次請求）三種形狀都在[正式站](https://arcade.miskawu.com/)以試營運上線，部署包用同一份映像收三款（[deploy/README.md](deploy/README.md)）。 |
-| C2 做得對 | 百家樂與老虎機各有[數學複核紀錄](games/baccarat/docs/math-review)（老虎機的在[這裡](games/slots/docs/math-review)）；搶記憶體的數學複核還缺。四種網路條件的[共用測試套件](tools/netsim)已合併，各款接上進行中；演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。重複結算測試與數學報告進行中，見[門檻進度](scripts/conformance-pending.tsv)。 |
+| C2 做得對 | 百家樂的[數學複核](games/baccarat/docs/math-review)結論是通過；老虎機上線的第一款還沒有通過的複核（種子期的兩項必須修已在規格改好，待重新複核，見 [fable-queue.md](docs/fable-queue.md) FQ-004），[這裡](games/slots/docs/math-review)目前只有第二款規格的紀錄；搶記憶體的數學複核還缺。四種網路條件的[共用測試套件](tools/netsim)已合併，各款接上進行中；演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。重複結算測試與數學報告進行中，見[門檻進度](scripts/conformance-pending.tsv)。 |
 | C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
 | C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）；營運後台與 GM 後台已上正式站，但目前是示範資料（營運後台的數字由契約替身產生、GM 是唯讀示範頁），接上各款的真實資料與寫入進行中，進度看[交接文件](docs/handoff.md)；SinShot 進行中。 |
 | C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，2026-12-11 已用來上 v1.0.0、v1.0.1（第一次因正式環境缺三個秘密參數失敗，補上後重跑；打版本標籤那一步被 repo 規則擋下，處理中）；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
