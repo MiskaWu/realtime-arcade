@@ -28,6 +28,8 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 // memoryLimit 是記憶體儲存的上限（局紀錄加玩家數）。一局連同分錄約 1 KB（實測 10 萬局約 89 MB）；
@@ -37,20 +39,25 @@ const memoryLimit = 30_000
 
 // App 是組裝好的伺服器。
 type App struct {
-	cfg      config.Config
-	logger   *slog.Logger
-	services []*settle.Service
-	stores   []*settle.Memory
-	hub      *wsconn.Hub
-	api      *api.Server
-	webRoot  *os.Root
-	public   *http.Server
-	stats    *http.Server // 統計監聽埠；nil = 沒設定營運金鑰，不開
+	cfg        config.Config
+	logger     *slog.Logger
+	services   []*settle.Service
+	stores     []*settle.Memory
+	hub        *wsconn.Hub
+	api        *api.Server
+	webRoot    *os.Root
+	public     *http.Server
+	statsSvc   *opsstats.Service // 統計的查詢：紀錄一直在記，查詢一直在（L3 直接呼叫它對帳）
+	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；nil = 沒設定 MR_STATS_PORT，不開
+	edgeLookup EdgeLookup
 }
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
-func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) {
-	a := &App{cfg: cfg, logger: logger}
+func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option) (*App, error) {
+	a := &App{cfg: cfg, logger: logger, edgeLookup: svclink.EdgeAddr}
+	for _, o := range opts {
+		o(a)
+	}
 	// 簽發器最先建：密鑰不合格就直接回錯誤，不先載款式、開前端目錄。
 	signer, err := newAccess(cfg.JWTSecret)
 	if err != nil {
@@ -68,6 +75,18 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) 
 	// 統計紀錄全部款式共用一份：結算在記憶體儲存的同一個操作內寫進去，不跟著儲存修剪與移除（opsstats）。
 	build := cmp.Or(cfg.Build, "dev") // 直接組 Config 的測試沒給
 	journal := opsstats.NewJournal(build, 0)
+	// 統計（platform/opsmetrics/SPEC.md §2、ADR-0006）：查詢一直在；監聽有 MR_STATS_PORT 才開（預備站接上了的那款），沒有就不開、啟動照常。
+	// 在建結算與開前端目錄之前組：監聽組不起來就直接回錯誤，沒有東西要收。
+	a.statsSvc = opsstats.NewService(journal, build, clk.Now(), variants(cat))
+	if cfg.StatsPort != 0 {
+		edge, err := a.edgeLookup(cfg.EdgeNet)
+		if err != nil {
+			return nil, fmt.Errorf("找 edge 網段裡自己的位址: %w", err)
+		}
+		if a.statsLink, err = newStatsLink(cfg, a.statsSvc, netip.AddrPortFrom(edge, cfg.StatsPort), clk.Now, logger); err != nil {
+			return nil, err
+		}
+	}
 	for _, t := range cat.Titles() {
 		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
 		store.SetJournal(journal)
@@ -96,13 +115,6 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock) (*App, error) 
 		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, GuestPerMin: cfg.GuestPerMin, Proxies: cfg.TrustedProxies, Drill: drills,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
-	if len(cfg.OpsKeys) > 0 {
-		svc := opsstats.NewService(journal, build, clk.Now(), variants(cat))
-		a.stats = &http.Server{
-			Handler: opsstats.Handler(svc, keyring.New(cfg.OpsKeys...), logger), ReadHeaderTimeout: 5 * time.Second,
-			ReadTimeout: 10 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second,
-		}
-	}
 	return a, nil
 }
 
@@ -147,36 +159,19 @@ func (fairness) Source(seed [32]byte, clientSeed string, nonce uint64) (sim.Sour
 // Handler 是公開埠的路由。
 func (a *App) Handler() http.Handler { return a.public.Handler }
 
-// ErrStatsListener 表示統計監聽埠與營運金鑰只設了一邊（有金鑰沒給 listener，或反過來）。
-var ErrStatsListener = errors.New("統計監聽埠與營運金鑰要一起設定")
-
-// ErrStatsAddr 表示統計監聽埠實際綁到的位址不是本機或私有網段（例如所有介面）。
-var ErrStatsAddr = errors.New("統計監聽埠只能綁本機或私有網段")
-
-// Serve 服務到 ctx 取消（收到訊號），然後優雅關機。stats 是統計監聽埠；沒設定營運金鑰時傳 nil。
-// 任一個 listener 結束都開始關機：統計埠掛了就重啟整個行程，不留一個查不到統計的伺服器。
-func (a *App) Serve(ctx context.Context, ln, stats net.Listener) error {
-	if (stats == nil) != (a.stats == nil) {
-		return ErrStatsListener
-	}
-	if stats != nil {
-		if err := checkStatsAddr(stats.Addr()); err != nil {
-			return err
-		}
-	}
-	servers := []*http.Server{a.public}
-	listeners := []net.Listener{ln}
-	if stats != nil {
-		servers, listeners = append(servers, a.stats), append(listeners, stats)
-	}
-	errc := make(chan error, len(servers))
-	for i, s := range servers {
-		go func() { errc <- fmt.Errorf("serve %s: %w", listeners[i].Addr(), s.Serve(listeners[i])) }()
-	}
+// Serve 在公開埠上服務，有設定統計監聽時也開它，直到 ctx 取消（收到訊號），然後優雅關機。
+// 統計監聽由 svclink 自己服務：開不起來就不啟動，中途停了只記日誌（後台顯示連不上），不拖垮公開埠。
+func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	attrs := append(a.cfg.Masked(), "listen", ln.Addr().String())
-	if stats != nil {
-		attrs = append(attrs, "stats_listen", stats.Addr().String())
+	if a.statsLink != nil {
+		addr, err := a.statsLink.Start() //nolint:contextcheck // svclink 的監聽不收 context：生命週期由下面的 Shutdown 結束
+		if err != nil {
+			return fmt.Errorf("開統計監聽: %w", err)
+		}
+		attrs = append(attrs, "stats_listen", addr.String())
 	}
+	errc := make(chan error, 1)
+	go func() { errc <- fmt.Errorf("serve %s: %w", ln.Addr(), a.public.Serve(ln)) }()
 	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 	var serveErr error
 	select {
@@ -188,9 +183,12 @@ func (a *App) Serve(ctx context.Context, ln, stats net.Listener) error {
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
 	err := errors.Join(serveErr, a.Shutdown(stop))
-	for _, s := range servers {
-		if herr := s.Shutdown(stop); herr != nil {
-			err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), s.Close())
+	if herr := a.public.Shutdown(stop); herr != nil {
+		err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), a.public.Close())
+	}
+	if a.statsLink != nil {
+		if serr := a.statsLink.Shutdown(stop); serr != nil {
+			err = errors.Join(err, fmt.Errorf("關統計監聽: %w", serr))
 		}
 	}
 	a.logger.InfoContext(ctx, "關機完成")
@@ -233,24 +231,8 @@ func variants(cat *engine.Catalog) []opsstats.Variant {
 	return out
 }
 
-// StatsHandler 是統計監聽埠的路由；沒設定營運金鑰時是 nil。
-func (a *App) StatsHandler() http.Handler {
-	if a.stats == nil {
-		return nil
-	}
-	return a.stats.Handler
-}
+// StatsBackend 是統計監聽背後的查詢。L3 不經監聽、直接呼叫它對帳（零值的 Exclusion，不受營運後台範圍的限制）。
+func (a *App) StatsBackend() opsmetrics.Backend { return a.statsSvc }
 
-// checkStatsAddr 驗統計監聽埠實際綁到的位址：設定只收 IP 字面值或 localhost，這裡是雙保險，
-// localhost 解析到別處、或日後有別的開埠路徑，都在開始服務之前擋下（game-rules §17）。
-func checkStatsAddr(a net.Addr) error {
-	tcp, ok := a.(*net.TCPAddr)
-	if !ok {
-		return fmt.Errorf("%w：%s 不是 TCP 位址", ErrStatsAddr, a)
-	}
-	ip, ok := netip.AddrFromSlice(tcp.IP)
-	if !ok || !config.StatsHostAllowed(ip) {
-		return fmt.Errorf("%w：實際綁在 %s", ErrStatsAddr, a)
-	}
-	return nil
-}
+// StatsLinkOpen 回報統計監聽有沒有組起來（有 MR_STATS_PORT 才有）。
+func (a *App) StatsLinkOpen() bool { return a.statsLink != nil }

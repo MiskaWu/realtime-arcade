@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +61,9 @@ func TestLoadDeployEnv(t *testing.T) {
 	}
 }
 
-// 統計監聽埠、營運金鑰、演練憑證與部署版本（platform/opsmetrics/SPEC.md §2、§3）。
-// 金鑰與憑證至少 32 位元組；上一把只在輪替時給，不能單獨給；統計埠只綁本機或私有網段、不與公開埠共用，一定要有營運金鑰。
+// 統計監聽、營運金鑰、演練憑證與部署版本（platform/opsmetrics/SPEC.md §2、§3；ADR-0006）。
+// 金鑰與憑證至少 32 位元組；上一把只在輪替時給，不能單獨給。統計監聽有 MR_STATS_PORT 才開，一定要有營運金鑰、edge 網段、專案與位子；
+// 埠不與公開埠相同；edge 網段是 /24 或更窄的 IPv4 網段起點。
 func TestLoadStatsAndDrill(t *testing.T) {
 	t.Parallel()
 	secret, ops, old, drill := strings.Repeat("s", 32), strings.Repeat("o", 32), strings.Repeat("q", 32), strings.Repeat("d", 32)
@@ -72,40 +74,49 @@ func TestLoadStatsAndDrill(t *testing.T) {
 		}
 		return env
 	}
+	// stats 是預備站接上這款時部署給的統計設定（D 線 2026-12-11 的說明第 1 項）；kv 覆寫，值是空字串就拿掉那個變數。
+	stats := func(kv ...string) map[string]string {
+		env := base("MR_STATS_PORT", "9100", "MR_OPS_KEY", ops, "MR_EDGE_NET", "172.30.0.0/24", "MR_PROJECT", "arcade-next", "MR_SLOT", "a")
+		for i := 0; i+1 < len(kv); i += 2 {
+			if kv[i+1] == "" {
+				delete(env, kv[i])
+			} else {
+				env[kv[i]] = kv[i+1]
+			}
+		}
+		return env
+	}
 	for name, c := range map[string]struct {
 		env  map[string]string
 		want error
 	}{
-		"都沒給：統計埠與演練登入關閉": {base(), nil},
-		"統計埠與金鑰":         {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops), nil},
-		"統計埠綁私有網段":       {base("MR_STATS_ADDR", "10.0.0.5:9100", "MR_OPS_KEY", ops), nil},
-		"統計埠與兩把金鑰":       {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops, "MR_OPS_KEY_PREVIOUS", old), nil},
-		"統計埠沒有金鑰":        {base("MR_STATS_ADDR", "127.0.0.1:9100"), ErrMissing},
-		"金鑰沒有統計埠":        {base("MR_OPS_KEY", ops), ErrMissing},
-		"營運金鑰太短":         {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", "short"), ErrInvalid},
-		"上一把營運金鑰太短":      {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY", ops, "MR_OPS_KEY_PREVIOUS", "short"), ErrInvalid},
-		"只給上一把營運金鑰":      {base("MR_STATS_ADDR", "127.0.0.1:9100", "MR_OPS_KEY_PREVIOUS", old), ErrMissing},
-		"統計埠綁所有介面":       {base("MR_STATS_ADDR", "0.0.0.0:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠綁公網位址":       {base("MR_STATS_ADDR", "8.8.8.8:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠省略主機":        {base("MR_STATS_ADDR", ":9100", "MR_OPS_KEY", ops), ErrInvalid},
-		// 主機不是 IP 字面值就不知道會綁到哪裡：「0」由作業系統當成所有介面，名稱由解析決定。
-		"統計埠的主機是數字縮寫":    {base("MR_STATS_ADDR", "0:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠的主機是網域名稱":    {base("MR_STATS_ADDR", "example.com:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠的主機是單段名稱":    {base("MR_STATS_ADDR", "myhost:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠綁 IPv6 所有介面": {base("MR_STATS_ADDR", "[::]:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠是對映的公網位址":    {base("MR_STATS_ADDR", "[::ffff:8.8.8.8]:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠是鏈路本地位址":     {base("MR_STATS_ADDR", "[fe80::1%en0]:9100", "MR_OPS_KEY", ops), ErrInvalid},
-		"統計埠綁 localhost": {base("MR_STATS_ADDR", "localhost:9100", "MR_OPS_KEY", ops), nil},
-		"統計埠綁 IPv6 本機":   {base("MR_STATS_ADDR", "[::1]:9100", "MR_OPS_KEY", ops), nil},
-		"統計埠綁 IPv6 私有網段": {base("MR_STATS_ADDR", "[fd00::5]:9100", "MR_OPS_KEY", ops), nil},
-		"統計埠與公開埠相同":      {base("MR_ADDR", "127.0.0.1:8080", "MR_STATS_ADDR", "127.0.0.1:8080", "MR_OPS_KEY", ops), ErrInvalid},
-		"演練憑證":           {base("MR_DRILL_KEY", drill), nil},
-		"演練憑證兩把":         {base("MR_DRILL_KEY", drill, "MR_DRILL_KEY_PREVIOUS", old), nil},
-		"演練憑證太短":         {base("MR_DRILL_KEY", "short"), ErrInvalid},
-		"只給上一把演練憑證":      {base("MR_DRILL_KEY_PREVIOUS", old), ErrMissing},
-		"部署版本":           {base("MR_BUILD_VERSION", "v0.4.1-3-gabc123"), nil},
-		"部署版本有空白":        {base("MR_BUILD_VERSION", "v 1"), ErrInvalid},
-		"部署版本超過 64 字":    {base("MR_BUILD_VERSION", strings.Repeat("v", 65)), ErrInvalid},
+		"都沒給：統計監聽與演練登入關閉": {base(), nil},
+		"統計監聽設定齊全":        {stats(), nil},
+		"位子 b":            {stats("MR_SLOT", "b"), nil},
+		"兩把營運金鑰":          {stats("MR_OPS_KEY_PREVIOUS", old), nil},
+		"統計埠沒有金鑰":         {stats("MR_OPS_KEY", ""), ErrMissing},
+		"金鑰沒有統計埠":         {base("MR_OPS_KEY", ops), ErrMissing},
+		"營運金鑰太短":          {stats("MR_OPS_KEY", "short"), ErrInvalid},
+		"上一把營運金鑰太短":       {stats("MR_OPS_KEY_PREVIOUS", "short"), ErrInvalid},
+		"只給上一把營運金鑰":       {stats("MR_OPS_KEY", "", "MR_OPS_KEY_PREVIOUS", old), ErrMissing},
+		"埠不是數字":           {stats("MR_STATS_PORT", "stats"), ErrInvalid},
+		"埠是 0":            {stats("MR_STATS_PORT", "0"), ErrInvalid},
+		"埠超過 65535":       {stats("MR_STATS_PORT", "65536"), ErrInvalid},
+		"埠和公開埠相同":         {stats("MR_ADDR", "127.0.0.1:9100"), ErrInvalid},
+		"沒有 edge 網段":      {stats("MR_EDGE_NET", ""), ErrInvalid},
+		"edge 網段是 IPv6":   {stats("MR_EDGE_NET", "fd00::/64"), ErrInvalid},
+		"edge 網段比 /24 寬":  {stats("MR_EDGE_NET", "172.30.0.0/16"), ErrInvalid},
+		"edge 網段不是網段起點":   {stats("MR_EDGE_NET", "172.30.0.5/24"), ErrInvalid},
+		"沒有專案":            {stats("MR_PROJECT", ""), ErrMissing},
+		"位子不是 a 或 b":      {stats("MR_SLOT", "c"), ErrInvalid},
+		"沒有位子":            {stats("MR_SLOT", ""), ErrInvalid},
+		"演練憑證":            {base("MR_DRILL_KEY", drill), nil},
+		"演練憑證兩把":          {base("MR_DRILL_KEY", drill, "MR_DRILL_KEY_PREVIOUS", old), nil},
+		"演練憑證太短":          {base("MR_DRILL_KEY", "short"), ErrInvalid},
+		"只給上一把演練憑證":       {base("MR_DRILL_KEY_PREVIOUS", old), ErrMissing},
+		"部署版本":            {base("MR_BUILD_VERSION", "v0.4.1-3-gabc123"), nil},
+		"部署版本有空白":         {base("MR_BUILD_VERSION", "v 1"), ErrInvalid},
+		"部署版本超過 64 字":     {base("MR_BUILD_VERSION", strings.Repeat("v", 65)), ErrInvalid},
 	} {
 		got, err := Load(func(k string) (string, bool) { v, ok := c.env[k]; return v, ok })
 		if !errors.Is(err, c.want) {
@@ -118,8 +129,15 @@ func TestLoadStatsAndDrill(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		if got.StatsAddr != c.env["MR_STATS_ADDR"] {
-			t.Errorf("%s：統計埠 %q", name, got.StatsAddr)
+		if port := c.env["MR_STATS_PORT"]; strconv.FormatUint(uint64(got.StatsPort), 10) != cmp.Or(port, "0") {
+			t.Errorf("%s：統計埠 %d", name, got.StatsPort)
+		}
+		if c.env["MR_STATS_PORT"] != "" {
+			if got.EdgeNet.String() != c.env["MR_EDGE_NET"] || got.Project != c.env["MR_PROJECT"] || got.Slot != c.env["MR_SLOT"] || got.SvcBundle != SvcBundleFile {
+				t.Errorf("%s：edge %s、專案 %q、位子 %q、憑據 %q", name, got.EdgeNet, got.Project, got.Slot, got.SvcBundle)
+			}
+		} else if got.SvcBundle != "" {
+			t.Errorf("%s：沒開統計監聽卻有憑據路徑 %q", name, got.SvcBundle)
 		}
 		if want := keys(c.env["MR_OPS_KEY"], c.env["MR_OPS_KEY_PREVIOUS"]); fmt.Sprint(got.OpsKeys) != fmt.Sprint(want) {
 			t.Errorf("%s：營運金鑰 %q，應該是 %q", name, got.OpsKeys, want)
