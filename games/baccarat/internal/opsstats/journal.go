@@ -39,7 +39,7 @@ type rec struct {
 	round  uint64 // 局號的雜湊
 	amount int64  // 結算紀錄：本金；分錄：金額（ledger.Entry.Amount）
 	ret    int64  // 結算紀錄：拿回的積分（含本金）
-	tag    uint32 // tags 的索引：玩家種類、演練、族群
+	tag    uint32 // tags 的索引：玩家種類、演練、族群；作廢紀錄沒有玩家，這欄是零值、不能拿去查（L-807）
 	build  uint16 // builds 的索引：寫下這筆紀錄的行程的部署版本
 	kind   kind
 	entry  sim.Kind   // 結算紀錄：輸、和局退注、派彩；分錄：押注、輸、和局退注、派彩、純退款

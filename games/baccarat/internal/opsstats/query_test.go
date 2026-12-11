@@ -544,3 +544,17 @@ func TestHumans(t *testing.T) {
 	var _ table.Stats = (*Journal)(nil)
 	var _ ledger.Journal = (*Journal)(nil)
 }
+
+// L-807：這次開機還沒人下過注就排空，統計紀錄裡只有作廢紀錄（沒有玩家）時，查詢不 panic、沒有列。
+func TestQueryVoidOnly(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.now = hms(1, 0)
+	f.j.Voided("r1", f.now)
+	for _, mod := range []func(*pb.QueryStatsRequest){nil, minutes, groupBy(pb.Dimension_DIMENSION_PLAYER_KIND)} {
+		res := f.query(mod)
+		if n := len(res.GetEconomyRows()) + len(res.GetOperationsRows()); n != 0 {
+			t.Fatalf("只有作廢紀錄時不該有列，得 %d 列", n)
+		}
+	}
+}
