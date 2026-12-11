@@ -391,8 +391,8 @@ func run(v view, p *plan) (*pb.QueryStatsResponse, *opsmetrics.Error) {
 	}
 	return &pb.QueryStatsResponse{
 		EconomyRows: economyRows(p, econ), OperationsRows: operationsRows(ops), Buckets: p.buckets(),
-		// 不提供界線（SPEC §4 過渡規則）：記憶體儲存重啟就清空，「重跑相同」做不到。
-		CompleteUntilUnixMs: 0,
+		// 記憶體儲存的過渡規則（SPEC §4）：界線和資料在同一個快照裡（Journal.snapshot）。
+		CompleteUntilUnixMs: v.complete,
 	}, nil
 }
 

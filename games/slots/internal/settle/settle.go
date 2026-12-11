@@ -44,6 +44,9 @@ type Config struct {
 	Fair      Fair
 	Store     Store
 	Now       func() time.Time
+	// Stamp 給一局的時刻，並占住它直到回傳的函式被呼叫（這一局寫完或被拒之後）：
+	// 統計的完整界線停在占住的最早時刻之前（platform/opsmetrics/SPEC.md §4；opsstats.Journal.Stamp）。
+	Stamp func() (time.Time, func())
 }
 
 // Service 結算一款老虎機。
@@ -59,7 +62,7 @@ var ErrConfig = errors.New("結算的設定不完整")
 
 // New 建立結算服務。
 func New(c Config) (*Service, error) {
-	if len(c.Machines) == 0 || len(c.Machines) != len(c.Versions) || len(c.LineBets) == 0 || c.Fair == nil || c.Store == nil || c.Now == nil {
+	if len(c.Machines) == 0 || len(c.Machines) != len(c.Versions) || len(c.LineBets) == 0 || c.Fair == nil || c.Store == nil || c.Now == nil || c.Stamp == nil {
 		return nil, ErrConfig
 	}
 	i := slices.IndexFunc(c.Versions, func(v Version) bool { return v.ID == c.Effective })
@@ -126,6 +129,8 @@ func (s *Service) Spin(ctx context.Context, player string, req SpinRequest) (Rou
 	if !roundIDPattern.MatchString(req.RoundID) || req.Title != s.Title() || !slices.Contains(s.cfg.LineBets, req.LineBet) {
 		return Round{}, &Rejection{Code: InvalidRequest}
 	}
+	at, release := s.cfg.Stamp()
+	defer release()
 	var out Round
 	err := s.update(ctx, player, req.RoundID, func(snap Snapshot) (Change, *Rejection, error) {
 		// 1. 已結算的局號：參數相同就回原結果，維護、承諾、版本、餘額都不影響。
@@ -147,7 +152,7 @@ func (s *Service) Spin(ctx context.Context, player string, req SpinRequest) (Rou
 			return keep(acc, changed), &Rejection{Code: code, Account: &acc, Round: ifUnseen(code, snap.Unacked)}, nil
 		}
 		// 9. 開獎並寫入。
-		round, err := s.play(acc, req)
+		round, err := s.play(acc, req, at)
 		if err != nil {
 			return Change{}, nil, err
 		}
@@ -189,8 +194,8 @@ func ifUnseen(code Code, r *Round) *Round {
 	return nil
 }
 
-// play 以已啟用種子期的下一個序號開獎，產生局紀錄。
-func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
+// play 以已啟用種子期的下一個序號開獎，產生局紀錄；at 是 Stamp 給的局的時刻。
+func (s *Service) play(acc Account, req SpinRequest, at time.Time) (Round, error) {
 	e := acc.Active
 	m, err := s.machine(e.Version)
 	if err != nil {
@@ -208,7 +213,7 @@ func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
 		ID: req.RoundID, Title: req.Title, Version: e.Version, LineBet: res.LineBet, TotalBet: res.TotalBet,
 		EpochID: e.ID, Commit: e.Commit, ClientSeed: e.ClientSeed, Nonce: e.NextNonce,
 		Stops: res.Stops, TotalWin: res.TotalWin,
-		BalanceBefore: acc.Balance, BalanceAfter: acc.Balance - res.TotalBet + res.TotalWin, At: s.cfg.Now(),
+		BalanceBefore: acc.Balance, BalanceAfter: acc.Balance - res.TotalBet + res.TotalWin, At: at,
 	}
 	syms := m.Title().Symbols
 	r.Window, r.Wins = symbolIDs(syms, res.Window), wins(syms, res.Wins)

@@ -46,7 +46,7 @@ func TestDescribe(t *testing.T) {
 		{Title: "neon-quarry", Version: "rtp94", RTP: big.NewRat(47, 50), Report: "games/slots/titles/neon-quarry/math-report.md"},
 	}
 	started := noon.Add(-time.Hour)
-	d := NewService(NewJournal("b7", 0), "b7", started, variants).Describe()
+	d := NewService(newJournal("b7", 0), "b7", started, variants).Describe()
 	if d.GetGameId() != "slots" || d.GetDisplayName() == "" || d.GetBuildVersion() != "b7" || d.GetStartedAtUnixMs() != ms(started) ||
 		d.GetInterfaceVersion() != 1 || d.GetSettlementScope() != pb.SettlementScope_SETTLEMENT_SCOPE_PER_WAGER {
 		t.Fatalf("遊戲本身的欄位不對：%v", d)
@@ -108,7 +108,7 @@ func TestDescribe(t *testing.T) {
 
 // 驗收 S9：標了沒提供的欄位在每一列都不帶值（後台顯示「無資料」而不是 0）。
 func TestNotProvidedFieldsAreAbsent(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	recordAll(j, amountData())
 	fields := valueFields()
 	var absent []protoreflect.FieldDescriptor
@@ -175,7 +175,7 @@ func TestVariancesComeFromTheMathReport(t *testing.T) {
 
 // 驗收 S10：回應與 Describe 裡沒有玩家編號、局號。
 func TestResponsesCarryNoPlayerOrRoundIDs(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	spins := amountData()
 	recordAll(j, spins)
 	svc := NewService(j, "b1", noon, nil)
@@ -214,7 +214,7 @@ const journalBudget = 13 << 20
 // 驗收 S11：寫到上限的兩倍（中間丟掉最舊的塊），每局都是新玩家（最壞情況：玩家很多也不能讓紀錄長出上限以外的東西）。
 func TestJournalFitsItsBudget(t *testing.T) {
 	base := liveHeap()
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	for n := 0; n < 2*DefaultLimit/3; n++ {
 		p := "6f1c2a3b-0000-4000-8000-" + strings.Repeat("0", 4) + big.NewInt(int64(n)).Text(16)
 		spin{player: p, title: "neon-orchard", version: "rtp96", id: rid(n), at: hms(0, 0), bet: 1, win: 1}.record(j)
@@ -232,7 +232,7 @@ func TestJournalFitsItsBudget(t *testing.T) {
 
 // 超過上限時整塊丟掉最舊的紀錄，留下的照舊查得到；Describe 寫明丟了幾筆。
 func TestJournalDropsTheOldestChunk(t *testing.T) {
-	j := NewJournal("b1", 2*chunkSize)
+	j := newJournal("b1", 2*chunkSize)
 	for n := range 3 * chunkSize {
 		s := spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(n), at: hms(0, 0).Add(time.Duration(n) * 100 * time.Millisecond), bet: 1} // 共約 20 分鐘
 		j.Record(s.player, s.round(), nil)
@@ -256,7 +256,7 @@ func TestJournalDropsTheOldestChunk(t *testing.T) {
 
 	// 丟塊不拆開同一局：一次寫入（一局與它的分錄）一定在同一塊，丟掉時一起丟，對帳不出現假差額（SPEC §6.3）。
 	// 第 0 局有贏分（3 筆），其餘沒有（每局 2 筆）：第 2,047 局的結算紀錄剛好落在第一塊的最後一格。
-	j = NewJournal("b1", chunkSize)
+	j = newJournal("b1", chunkSize)
 	for n := range chunkSize {
 		s := spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(n), at: hms(0, 0).Add(time.Duration(n) * 100 * time.Millisecond), bet: 10}
 		if n == 0 {

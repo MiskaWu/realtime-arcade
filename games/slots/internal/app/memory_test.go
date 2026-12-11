@@ -50,7 +50,8 @@ func TestMemoryStoreFitsTheContainer(t *testing.T) {
 		t.Fatal(err)
 	}
 	title := cat.Titles()[0]
-	svc, err := service(title, "", settle.NewMemory(memoryLimit), &steppingClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)})
+	clk := &steppingClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	svc, err := service(title, "", settle.NewMemory(memoryLimit), clk, func() (time.Time, func()) { return clk.Now(), func() {} })
 	if err != nil {
 		t.Fatal(err)
 	}

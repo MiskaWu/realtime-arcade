@@ -29,11 +29,12 @@ type Service struct {
 	build    string
 	started  time.Time
 	variants []Variant
+	step     func() // 讀完快照之後、算回應之前呼叫：測試在這個間隙寫入（SPEC §9 的步驟鉤子），平常什麼都不做
 }
 
 // NewService 建立統計服務；variants 是這次載入的每一款的每一個版本。
 func NewService(j *Journal, build string, started time.Time, variants []Variant) *Service {
-	return &Service{journal: j, build: build, started: started, variants: variants}
+	return &Service{journal: j, build: build, started: started, variants: variants, step: func() {}}
 }
 
 // Describe 回報遊戲本身、理論 RTP 與每個欄位的來源（SPEC §9 第 2 項）。
@@ -69,7 +70,9 @@ func (s *Service) query(req *pb.QueryStatsRequest, emptyDrill bool) (*pb.QuerySt
 		return nil, err
 	}
 	p.emptyDrill = emptyDrill
-	res, err := run(s.journal.snapshot(), p)
+	v := s.journal.snapshot()
+	s.step()
+	res, err := run(v, p)
 	if err != nil {
 		return nil, err
 	}

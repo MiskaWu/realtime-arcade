@@ -13,7 +13,7 @@ import (
 // 驗收 c-slots-ops-svclink S2：backoffice 範圍（外殼給的 Exclusion）在累加之前排除 drill_id 為空的紀錄。
 // 老虎機沒有補位 bot，drill_id 為空的就是真人；不排除時同一個查詢有真人的列，證明列是被排除掉的，不是本來就沒有。
 func TestBackofficeExcludesEmptyDrill(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(1), at: hms(1, 0), bet: 10, win: 5}.record(j)
 	spin{player: botD1A, title: "neon-orchard", version: "rtp96", id: rid(2), at: hms(2, 0), bet: 10, win: 0}.record(j)
 	svc := NewService(j, "b1", noon, nil)
@@ -52,7 +52,7 @@ func TestBackofficeExcludesEmptyDrill(t *testing.T) {
 // 不排除時是 TOO_MANY_ROWS；backoffice 範圍全部排除，回 0 列而不是 400。
 func TestBackofficeExclusionComesBeforeRowLimit(t *testing.T) {
 	midnight := time.Date(2026, 12, 9, 0, 0, 0, 0, taipei)
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	n := 0
 	for m := range 1440 {
 		for k := range 8 {
