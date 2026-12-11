@@ -83,6 +83,7 @@ sequenceDiagram
 | 方法與路徑 | 請求 → 回應 | 認證 | 備註 |
 |---|---|---|---|
 | `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每 IP 每分鐘 10 次（權杖桶，超過回 429 + `Retry-After: 60`） |
+| `POST /v1/auth/drill?drill_id=&bot_cohort=` | `GuestLoginRequest` → `GuestLoginResponse` | Bearer（演練憑證） | 演練的 bot 登入（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §3）：簽出的 access token 帶演練與族群，配對時只和同一個演練同房，統計算成那個演練的 bot。憑證缺少、錯誤、不是 POST、或伺服器沒開演練登入，回應都和 `/v1/` 底下不存在的路徑一樣（404 `NOT_FOUND`），並計入失敗上限（每個來源每分鐘 10 次）；到了上限連正確的憑證也是 404。憑證對了才看格式：`drill_id`、`bot_cohort` 都要符合 `[a-z0-9-]{1,40}`，不合回 400 `INVALID_ARGUMENT`。用戶端只把憑證送到 https 或本機 |
 | `POST /v1/match/join` | `JoinMatchRequest` → `JoinMatchResponse` | Bearer | 長輪詢，伺服器端上限 5 秒；容量不足或逾時回 503 `SERVER_BUSY` + `Retry-After: 2`；同一位玩家在排隊中再送一次時，前一個請求回 409 `REPLACED`；已坐在進行中（尚未關線）的房間時，立即回原座位（新簽的 `room_token`），不排隊、不開新房（2026-12-05，防止同一個帳號反覆配對佔滿房間） |
 | `GET /v1/leaderboard/daily?day=&limit=` | → `GetDailyLeaderboardResponse` | 無 | `day` 預設台北時區的今天（`YYYY-MM-DD`）；`limit` 預設 20、範圍 1–100；伺服器端快取 5 秒；同分依 `player_id` 排序 |
 | `GET /v1/replays/{match_id}` | → `GetReplayResponse` | 無 | `match_id` 為不可猜的 UUID；內容不含個資 |
