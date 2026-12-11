@@ -35,6 +35,7 @@
 - READ COMMITTED 下，`SELECT … FOR SHARE` 遇到正被更新的列會等對方結束，對方提交時用更新後的版本**重新評估 `WHERE`**：仍符合才鎖住並回傳更新後的版本，不符合就跳過、不回傳（同頁 13.2.1 的原文與 `DELETE` 例子）。所以守門要把「查不到自己的登記列」當成拒絕。同頁 13.2.1
 - `lock_timeout`：任何陳述式等鎖超過設定值就中止，明寫涵蓋列鎖與隱含取得的鎖，每次取鎖分開計時，只在等鎖時觸發。<https://www.postgresql.org/docs/18/runtime-config-client.html>。`SET LOCAL` 對執行期設定只在目前交易內生效，<https://www.postgresql.org/docs/18/sql-set.html>；兩頁都沒有點名「`SET LOCAL lock_timeout`」，這個組合是從通則推的【推論】。逾時報哪個錯誤碼，官方文件沒有寫；錯誤碼表有 `55P03 lock_not_available`，但沒寫和 `lock_timeout` 的關係，實作時以實測為準。
 - `idle_in_transaction_session_timeout`：連線在開著的交易裡閒置（等用戶端送查詢）超過設定值，資料庫就結束那條連線；文件說用途是不讓閒置的連線佔著鎖太久（runtime-config-client，同頁）。結束連線時交易回滾、鎖放掉，文件沒有逐字寫出，是從「結束連線」推的【推論】；能不能用 `SET` 逐連線設定，文件沒有點名這個參數（`SET` 頁只寫多數執行期設定可以），實作時實測。
+- 搶記憶體的完整界線（`games/memory-rush/RULES.md`「營運統計」，2026-12-11）照本節的事實實作，是 ADR-0004 草稿機制在單一遊戲裡的版本；`idle_in_transaction_session_timeout` 用連線參數逐連線設定（L3 的 `TestPoolSetsIdleInTransactionTimeout` 實測連線讀得到 30s），L3 的 `TestCompleteUntilWriteStalledInsideGuard` 實測了守門的共享鎖擋住標成下線、等鎖逾時只讓界線停住。
 - 等鎖的公平性：官方文件只寫「沒有死結就會一直等」（13.3），沒有寫等待者的順序。持續有新的 `FOR SHARE` 時，排隊中的 `UPDATE` 可能一直拿不到鎖【推論】；規格靠 `lock_timeout` 接住，只讓界線停住。13.3.4 建議交易對同一個物件第一次就取最嚴的鎖，否則可能死結，所以規格不在持有共享鎖的交易裡更新同一列。<https://www.postgresql.org/docs/18/explicit-locking.html>
 
 

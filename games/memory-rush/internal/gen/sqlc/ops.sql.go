@@ -85,10 +85,12 @@ func (q *Queries) OpsLedgerEntriesByMatch(ctx context.Context, ids []pgtype.UUID
 }
 
 const opsMatchIDs = `-- name: OpsMatchIDs :many
-SELECT m.id FROM matches m WHERE m.ended_at >= $1::timestamptz AND m.ended_at < $2::timestamptz
-UNION SELECT s.match_id FROM mr_settlements s WHERE s.at_ms >= $3::bigint AND s.at_ms < $4::bigint
-UNION SELECT r.match_id FROM mr_refunds r WHERE r.at_ms >= $3::bigint AND r.at_ms < $4::bigint
-UNION SELECT l.match_id FROM mr_ledger_entries l WHERE l.at_ms >= $3::bigint AND l.at_ms < $4::bigint
+SELECT u.id::uuid AS id FROM (
+  SELECT m.id FROM matches m WHERE m.ended_at >= $1::timestamptz AND m.ended_at < $2::timestamptz
+  UNION SELECT s.match_id FROM mr_settlements s WHERE s.at_ms >= $3::bigint AND s.at_ms < $4::bigint
+  UNION SELECT r.match_id FROM mr_refunds r WHERE r.at_ms >= $3::bigint AND r.at_ms < $4::bigint
+  UNION SELECT l.match_id FROM mr_ledger_entries l WHERE l.at_ms >= $3::bigint AND l.at_ms < $4::bigint
+) u JOIN matches f ON f.id = u.id WHERE NOT f.ops_fenced
 `
 
 type OpsMatchIDsParams struct {
@@ -99,6 +101,7 @@ type OpsMatchIDsParams struct {
 }
 
 // 碰到範圍的場：任何一筆紀錄的時刻、或結束時刻落在 [from, to) 內。同一個結算鍵的紀錄都屬於同一場（store.OpsReader）。
+// 沒過寫入守門的場（ops_fenced）整場不讀（RULES.md「完整界線」）。
 func (q *Queries) OpsMatchIDs(ctx context.Context, arg OpsMatchIDsParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, opsMatchIDs,
 		arg.FromAt,

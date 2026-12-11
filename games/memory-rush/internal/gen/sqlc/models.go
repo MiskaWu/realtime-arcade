@@ -17,6 +17,7 @@ type Match struct {
 	StartedAt    pgtype.Timestamptz
 	EndedAt      pgtype.Timestamptz
 	Day          pgtype.Date
+	OpsFenced    bool
 }
 
 type MatchPlayer struct {
@@ -39,6 +40,20 @@ type MrLedgerEntry struct {
 	Kind         int16
 	Amount       int64
 	BuildVersion string
+}
+
+type MrOpsBoundary struct {
+	ID            int16
+	Published     pgtype.Timestamptz
+	Registrations int64
+}
+
+type MrOpsWriter struct {
+	ID           pgtype.UUID
+	Watermark    pgtype.Timestamptz
+	LeaseUntil   pgtype.Timestamptz
+	Down         bool
+	RegisteredAt pgtype.Timestamptz
 }
 
 type MrRefund struct {

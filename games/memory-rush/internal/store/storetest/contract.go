@@ -22,7 +22,7 @@ type Store interface {
 	DailyLeaderboard(ctx context.Context, day string, limit int) ([]store.LeaderRow, error)
 	GetReplay(ctx context.Context, matchID string) (store.Replay, error)
 	SeatsByPlayers(ctx context.Context, playerIDs []string) ([]store.PlayerSeat, error)
-	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*store.OpsMatch) error) error
+	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*store.OpsMatch) error) (int64, error)
 }
 
 // newMatch 組一局：scores[i] 為 0 且 who[i] 為空表示 bot。
@@ -317,7 +317,7 @@ func equalOps(a, b opsrec.Records) bool {
 // collectOps 把 EachOpsMatch 交出的每一場收成切片（複製一份：交出的場只在呼叫期間有效），並檢查依場次編號排序。
 func collectOps(ctx context.Context, s Store, fromMS, toMS int64) ([]store.OpsMatch, error) {
 	var out []store.OpsMatch
-	err := s.EachOpsMatch(ctx, fromMS, toMS, func(m *store.OpsMatch) error {
+	_, err := s.EachOpsMatch(ctx, fromMS, toMS, func(m *store.OpsMatch) error {
 		cp := *m
 		cp.Settlements, cp.Refunds, cp.Ledger = slices.Clone(m.Settlements), slices.Clone(m.Refunds), slices.Clone(m.Ledger)
 		if n := len(out); n > 0 && out[n-1].ID >= cp.ID {

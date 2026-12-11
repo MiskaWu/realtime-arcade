@@ -325,24 +325,31 @@ func (a *acc) countDuplicates(keys map[key]*[3][]placed) {
 	}
 }
 
+// boundaryRetryMS 是等不到完整界線時建議的重試間隔（SPEC §7 的 503，和外殼名額滿時相同）。
+const boundaryRetryMS = 1000
+
 // Reader 是統計要的落庫資料（*store.Postgres 與 *store.Memory 實作 store.OpsReader）。
 type Reader interface {
-	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*store.OpsMatch) error) error
+	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*store.OpsMatch) error) (int64, error)
 }
 
-// run 一場一場讀、一場一場算。同一個回應裡的資料來自同一個讀取點（Reader 的保證）。
+// run 一場一場讀、一場一場算。同一個回應裡的資料與完整界線來自同一個讀取點（Reader 的保證，SPEC §4 性質 3）。
 func run(ctx context.Context, r Reader, p *plan) (*pb.QueryStatsResponse, error) {
 	a := &acc{p: p, econ: map[gkey]*econAcc{}, ops: map[gkey]*opsAcc{}}
-	if err := r.EachOpsMatch(ctx, p.from, p.to, a.addMatch); err != nil {
+	completeUntil, err := r.EachOpsMatch(ctx, p.from, p.to, a.addMatch)
+	if err != nil {
 		if errors.Is(err, errTooManyRows) {
 			return nil, errTooManyRows
+		}
+		if errors.Is(err, store.ErrBusy) {
+			return nil, &opsmetrics.Error{Status: http.StatusServiceUnavailable, Code: pb.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "完整界線忙碌中", RetryAfterMS: boundaryRetryMS}
 		}
 		return nil, err //nolint:wrapcheck // 呼叫端（Service.Query）包裝
 	}
 	return &pb.QueryStatsResponse{
 		EconomyRows: economyRows(p, a.econ), OperationsRows: operationsRows(a.ops), Buckets: p.buckets(),
-		// 不提供完整界線（SPEC §4 過渡規則）：落庫是整場結束才寫，還在打的場會晚到，「之後重跑相同」做不到。
-		CompleteUntilUnixMs: 0,
+		// 完整界線（SPEC §4）：落庫版照 RULES.md「完整界線」的做法產生；記憶體儲存回 0（不提供界線）。
+		CompleteUntilUnixMs: completeUntil,
 	}, nil
 }
 

@@ -244,8 +244,8 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 		}
 	}
 	edge := get("MR_EDGE_NET", "")
-	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
-		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
+	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet || !c.EdgeNet.Addr().IsPrivate() {
+		return fmt.Errorf("MR_EDGE_NET %q 要是私有位址的 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
 	c.Project = get("MR_PROJECT", "")
 	if c.Project == "" {

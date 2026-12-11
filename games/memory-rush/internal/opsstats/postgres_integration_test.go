@@ -61,4 +61,9 @@ func TestDuplicatesInPostgres(t *testing.T) {
 	}
 }
 
-func equalRows(a, b *pb.QueryStatsResponse) bool { return proto.Equal(a, b) }
+// equalRows 比較兩個回應的列與桶；完整界線只有落庫版提供，不比（落庫版的界線由 store 的完整界線測試檢查）。
+func equalRows(a, b *pb.QueryStatsResponse) bool {
+	a, b = proto.CloneOf(a), proto.CloneOf(b)
+	a.CompleteUntilUnixMs, b.CompleteUntilUnixMs = 0, 0
+	return proto.Equal(a, b)
+}

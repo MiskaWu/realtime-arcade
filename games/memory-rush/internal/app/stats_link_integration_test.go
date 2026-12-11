@@ -276,3 +276,38 @@ func (h onMessage) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h onMessage) Enabled(context.Context, slog.Level) bool { return true }
+
+// closeCountingStore 記下 Close 被呼叫幾次。
+type closeCountingStore struct {
+	*store.Memory
+	closed int
+}
+
+func (s *closeCountingStore) Close() { s.closed++ }
+
+// 統計監聽在 Serve 開不起來（埠被占用）：回錯誤，並和 New 失敗時一樣收掉連線池與前端目錄（#190 審查建議）。
+func TestServeClosesWhenStatsLinkCannotStart(t *testing.T) {
+	ca := svclinktest.NewCA(t)
+	var lc net.ListenConfig
+	listen := func() net.Listener {
+		ln, err := lc.Listen(t.Context(), "tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln
+	}
+	taken := listen() // 一直占著：統計監聽綁不上
+	defer func() { _ = taken.Close() }()
+	port := uint16(taken.Addr().(*net.TCPAddr).Port)
+	st := &closeCountingStore{Memory: store.NewMemory()}
+	a, err := New(t.Context(), linkConfig(t, ca, port), discardLogger(), fixedClock{}, "l3", WithEdgeLookup(loopbackEdge), WithStore(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Serve(t.Context(), listen(), listen()); err == nil {
+		t.Fatal("統計監聽的埠被占用時 Serve 應回錯誤")
+	}
+	if st.closed != 1 {
+		t.Errorf("Serve 開不起統計監聽時應收掉儲存一次，得 %d 次", st.closed)
+	}
+}

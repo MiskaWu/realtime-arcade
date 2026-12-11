@@ -105,8 +105,8 @@ func (q *Queries) GetReplay(ctx context.Context, matchID pgtype.UUID) (GetReplay
 }
 
 const insertMatch = `-- name: InsertMatch :exec
-INSERT INTO matches (id, rules_version, seed, seed_commit, final_hash, started_at, ended_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO matches (id, rules_version, seed, seed_commit, final_hash, started_at, ended_at, ops_fenced)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertMatchParams struct {
@@ -117,8 +117,10 @@ type InsertMatchParams struct {
 	FinalHash    int64
 	StartedAt    pgtype.Timestamptz
 	EndedAt      pgtype.Timestamptz
+	OpsFenced    bool
 }
 
+// ops_fenced 照寫入守門的結果明寫（欄位預設是 true，沒照守門寫的場不進統計）。
 func (q *Queries) InsertMatch(ctx context.Context, arg InsertMatchParams) error {
 	_, err := q.db.Exec(ctx, insertMatch,
 		arg.ID,
@@ -128,6 +130,7 @@ func (q *Queries) InsertMatch(ctx context.Context, arg InsertMatchParams) error 
 		arg.FinalHash,
 		arg.StartedAt,
 		arg.EndedAt,
+		arg.OpsFenced,
 	)
 	return err
 }

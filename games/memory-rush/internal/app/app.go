@@ -59,6 +59,9 @@ type App struct {
 	store      Store
 	writer     *store.Writer
 	Hub        *room.Hub
+	rooms      *trackedRooms // 開房時刻（完整界線的水位）
+	fencer     fencer        // 完整界線的寫入登記；nil = 記憶體儲存，不提供界線
+	fence      *store.Fence
 	match      *match.Manager
 	api        *api.Server
 	webRoot    *os.Root // 前端目錄；nil 表示不提供靜態檔
@@ -69,9 +72,16 @@ type App struct {
 	edgeLookup EdgeLookup
 
 	killRooms             context.CancelFunc // 強制結束所有房間（只在關機逾時或排空完成後）
+	stopFence             context.CancelFunc // 停掉續約（落庫排空之後，接著把自己標成下線）
 	matchDone, writerDone chan struct{}
 	shutdownOnce          sync.Once
 	shutdownErr           error
+}
+
+// fencer 是有完整界線的持久層（*store.Postgres）：登記、續約、下線，以及被守門擋下的場數。
+type fencer interface {
+	store.Fencer
+	Fenced() int64
 }
 
 // Option 調整組裝（測試用）。
@@ -114,11 +124,26 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		}
 		a.store = pg
 	}
+	// 完整界線（RULES.md）：落庫版在開房與寫場之前先登記；登記不了就不啟動。
+	if f, ok := a.store.(fencer); ok {
+		if err := f.Register(ctx); err != nil {
+			a.Close()
+			return nil, fmt.Errorf("完整界線的寫入登記: %w", err)
+		}
+		a.fencer = f
+		a.Registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "mr_ops_fenced_total", Help: "沒過完整界線的寫入守門、統計不讀的場數（RULES.md 完整界線）",
+		}, func() float64 { return float64(f.Fenced()) }))
+	}
 	roomMetrics := room.NewMetrics(a.Registry)
 	a.writer = store.NewWriter(a.store, clk, logger, a.Registry)
 	a.Hub = room.NewHub(signer, clk, roomMetrics, logger, cfg.AllowedOrigins)
+	a.rooms = newTrackedRooms(a.Hub, clk)
+	if a.fencer != nil {
+		a.fence = store.NewFence(a.fencer, a.opsFloor, clk, logger)
+	}
 	a.match = match.New(match.Config{
-		Wait: cfg.MatchWait, HelloWait: cfg.HelloWait, MaxRooms: cfg.MaxRooms, Clock: clk, Rooms: a.Hub,
+		Wait: cfg.MatchWait, HelloWait: cfg.HelloWait, MaxRooms: cfg.MaxRooms, Clock: clk, Rooms: a.rooms,
 		Persister: persister{w: a.writer, logger: logger}, RoomMetrics: roomMetrics, Logger: logger, ServerBuild: build,
 		NewID: ids.UUID, NewSeed: func() prf.Seed { return ids.Seed32() }, NewBotSeed: ids.Uint64,
 	}, a.Registry)
@@ -228,6 +253,21 @@ func (a *App) Start(ctx context.Context) {
 		defer close(a.writerDone)
 		a.writer.Run(roomsCtx)
 	}()
+	fenceCtx, stopFence := context.WithCancel(context.WithoutCancel(ctx))
+	a.stopFence = stopFence
+	if a.fence != nil {
+		go a.fence.Run(fenceCtx)
+	}
+}
+
+// opsFloor 是這個行程還在打或還沒寫完的場最早的歸屬時刻，和「現在」較早的一個（毫秒）。
+// 先問房間、再問落庫器：房間離開登錄表之前已把結果交給落庫器（trackedRooms.floor）。
+func (a *App) opsFloor() int64 {
+	f := a.rooms.floor()
+	if w, ok := a.writer.Floor(); ok {
+		f = min(f, w)
+	}
+	return f
 }
 
 // Serve 在公開埠與管理埠上服務，有設定統計監聽時也開它，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
@@ -240,6 +280,7 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	if a.statsLink != nil {
 		addr, err := a.statsLink.Start() //nolint:contextcheck // svclink 的監聽不收 context：生命週期由下面的 Shutdown 結束
 		if err != nil {
+			a.Close() // 和 New 失敗時一樣收掉連線池與前端目錄：呼叫端拿到錯誤就結束，不會再呼叫 Shutdown
 			return fmt.Errorf("開統計監聽: %w", err)
 		}
 		attrs = append(attrs, "stats", addr.String())
@@ -328,6 +369,15 @@ func (a *App) shutdown(ctx context.Context) error {
 	if err := a.writer.Wait(drain); err != nil {
 		a.logger.ErrorContext(ctx, "落庫佇列未在期限內排空", "unpersisted", a.writer.Pending())
 		errs = append(errs, err)
+	}
+	// 落庫排空之後把自己標成下線：界線不必等租約過期（沒寫完的場本來就不會再寫）。
+	if a.stopFence != nil {
+		a.stopFence()
+	}
+	if a.fencer != nil {
+		if err := a.fencer.Retire(context.WithoutCancel(ctx)); err != nil {
+			a.logger.WarnContext(ctx, "寫入登記標成下線失敗，界線等租約過期", "err", err)
+		}
 	}
 	a.killRooms()
 	select {

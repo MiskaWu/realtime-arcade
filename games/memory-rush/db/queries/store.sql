@@ -2,8 +2,9 @@
 INSERT INTO players (id, name, drill_id, bot_cohort) VALUES ($1, $2, sqlc.narg(drill_id), sqlc.narg(bot_cohort));
 
 -- name: InsertMatch :exec
-INSERT INTO matches (id, rules_version, seed, seed_commit, final_hash, started_at, ended_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+-- ops_fenced 照寫入守門的結果明寫（欄位預設是 true，沒照守門寫的場不進統計）。
+INSERT INTO matches (id, rules_version, seed, seed_commit, final_hash, started_at, ended_at, ops_fenced)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: InsertMatchPlayer :exec
 -- day 取自同一交易先寫入的 matches 列（日期只有一個定義）；局不存在時 day 為 NULL，違反 NOT NULL 而失敗。

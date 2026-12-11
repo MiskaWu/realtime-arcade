@@ -60,12 +60,40 @@ func saveOps(ctx context.Context, q *sqlc.Queries, id pgtype.UUID, ops *opsrec.R
 	return nil
 }
 
-// EachOpsMatch 實作 OpsReader。找場與讀場在同一個 REPEATABLE READ 的唯讀交易裡：同一次呼叫的資料來自同一個快照。
-// 場依編號排序，每次讀 opsBatch 場。
-func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error {
+// EachOpsMatch 實作 OpsReader。先把租約過期的行程標成下線，再在同一個 REPEATABLE READ 交易裡算完整界線、寫回已發布界線、
+// 找場與讀場（fence.go）：界線與資料來自同一個快照。場依編號排序，每次讀 opsBatch 場。
+// 並行的登記或另一個統計請求先改了已發布界線時整個交易重試；等鎖逾時回 ErrBusy。
+func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, opsQueryTimeout)
 	defer cancel()
-	err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	if err := p.markExpired(ctx); err != nil {
+		return 0, fmt.Errorf("each ops match: %w", err)
+	}
+	p.fence.hook("marked")
+	for attempt := 1; ; attempt++ {
+		c, err := p.eachOpsMatch(ctx, fromMS, toMS, fn)
+		switch {
+		case err == nil:
+			return c, nil
+		case pgCode(err) == lockNotAvailable:
+			return 0, fmt.Errorf("each ops match: %w", ErrBusy)
+		case pgCode(err) == serializationFailure && attempt < boundaryRetries:
+			continue
+		case pgCode(err) == serializationFailure:
+			return 0, fmt.Errorf("each ops match: %w: %w", ErrBusy, err)
+		default:
+			return 0, fmt.Errorf("each ops match: %w", err)
+		}
+	}
+}
+
+func (p *Postgres) eachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) (int64, error) {
+	var c int64
+	err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		var berr error
+		if c, berr = p.boundary(ctx, tx); berr != nil {
+			return berr
+		}
 		q := p.q.WithTx(tx)
 		ids, err := q.OpsMatchIDs(ctx, sqlc.OpsMatchIDsParams{
 			FromAt: pgtype.Timestamptz{Time: time.UnixMilli(fromMS), Valid: true},
@@ -89,10 +117,7 @@ func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("each ops match: %w", err)
-	}
-	return nil
+	return c, err //nolint:wrapcheck // 呼叫端（EachOpsMatch）依 SQLSTATE 分類後包裝
 }
 
 // readOps 讀一批場的全部紀錄，依場次編號排序；每張表的列依寫入順序（id）。
