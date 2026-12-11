@@ -81,8 +81,12 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 	if err != nil {
 		return nil, fmt.Errorf("組服務：%w", err)
 	}
+	accounts, err := readAccounts(cfg.Accounts)
+	if err != nil {
+		return nil, err
+	}
 	h, err := api.New(api.Config{
-		Service: svc, Games: games, Env: cfg.Env, Proxies: cfg.TrustedProxies, Clock: clock, Log: log,
+		Service: svc, Games: games, Env: cfg.Env, Proxies: cfg.TrustedProxies, Clock: clock, Log: log, Accounts: accounts,
 		Limits: api.Limits{Threshold: p.AdjustThreshold, Limit: p.AdjustLimit, Window: p.AdjustWindow, TTL: p.RequestTTL},
 	})
 	if err != nil {

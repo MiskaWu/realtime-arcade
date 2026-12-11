@@ -62,7 +62,7 @@ func (s *Service) Player(ctx context.Context, a Actor, g GameID, p PlayerID) (Pl
 	}
 	var out []Adjustment
 	for _, r := range slices.Backward(rs) {
-		if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p && visible(a, r) {
+		if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p && visible(a, r.Demo) {
 			out = append(out, adj)
 		}
 	}
@@ -107,7 +107,7 @@ func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int
 	if err != nil {
 		return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 	}
-	rs = slices.DeleteFunc(rs, func(r Record) bool { return !visible(a, r) })
+	rs = slices.DeleteFunc(rs, func(r Record) bool { return !visible(a, r.Demo) })
 	if limit > 0 && len(rs) > limit {
 		rs = rs[:limit]
 	}
@@ -115,7 +115,8 @@ func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int
 }
 
 // visible：示範身分只看得到示範身分做的事（示範登入人人可用，不讓訪客看到正式帳號做過什麼、對哪些玩家）；正式帳號全部看得到。
-func visible(a Actor, r Record) bool { return !a.Demo || r.Demo }
+// 讀取（稽核紀錄、懸著的意圖、玩家明細）、列出申請、決定申請都用這一條，demo 是紀錄或申請是不是示範身分做的。
+func visible(a Actor, demo bool) bool { return !a.Demo || demo }
 
 // Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷）。
 // 提出它的帳號用同一個編號重送就會完成；這裡只讀，不替任何人完成（審查 S-2）。
@@ -135,7 +136,7 @@ func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
 	}
 	var out []Record
 	for _, r := range rs {
-		if r.Outcome == OutcomeApplying && !done[r.Command] && visible(a, r) {
+		if r.Outcome == OutcomeApplying && !done[r.Command] && visible(a, r.Demo) {
 			out = append(out, r)
 		}
 	}
