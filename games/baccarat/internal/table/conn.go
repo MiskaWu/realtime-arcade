@@ -15,6 +15,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // 待遷移：platform/wsconn 還不存在，連線這一層從搶記憶體的 internal/room/conn.go 複製後改成單一牌桌（遊戲之間不得 import，憲法第 13 條）。
@@ -269,6 +270,11 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var claims session.Claims
 	if err := t.cfg.Signer.Verify(hello.GetAccessToken(), session.KindAccess, t.cfg.Clock.Now(), &claims); err != nil {
 		t.refuse(ctx, ws, closeUnauthenticated)
+		return
+	}
+	// 握手完成（protocol.md §5.3，platform/sourcelimit）：歸還未完成握手的名額、把來源算進來源數。這條連線在驗憑證的同時
+	// 被擠掉，或這時完成握手的來源數已滿，就回錯誤；底層連線已經被關掉，照斷線收尾：不入座、不佔帳本。
+	if err := sourcelimit.FromContext(ctx).Established(); err != nil {
 		return
 	}
 	c := newConn(ws, ledger.PlayerID(claims.Sub), claims.Name)

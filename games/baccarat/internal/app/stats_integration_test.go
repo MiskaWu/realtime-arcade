@@ -31,7 +31,7 @@ var opsKey = strings.Repeat("o", 32)
 
 func statsConfig() config.Config {
 	return config.Config{
-		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second,
+		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
 		StatsAddr: "127.0.0.1:1", OpsKeys: [][]byte{[]byte(opsKey)},
 	}
 }
@@ -106,7 +106,7 @@ func TestStatsRoutes(t *testing.T) {
 		t.Fatalf("關機：%v", err)
 	}
 
-	b, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second},
+	b, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second, Conn: looseConn},
 		slog.New(slog.DiscardHandler), clock.Real{}, "l3")
 	if err != nil {
 		t.Fatal(err)

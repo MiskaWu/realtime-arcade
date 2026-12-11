@@ -1,11 +1,16 @@
 package app
 
 import (
+	"errors"
+	"net/netip"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // 記憶體帳本碰到上界的次數出現在指標上：玩家數上界 1 位、三位玩家輪流進來，就移除了兩位。
@@ -43,5 +48,71 @@ func TestLedgerMetrics(t *testing.T) {
 		if g, ok := got[name]; !ok || g != v {
 			t.Errorf("%s 應為 %v，得到 %v（有沒有這個指標：%v）", name, v, g, ok)
 		}
+	}
+}
+
+// 每來源上限的計數出現在指標上（protocol.md §5.3）：拒絕依原因、擠掉依範圍分開，登入被擋的次數與表裡的來源數也看得到。
+func TestSourceLimitMetrics(t *testing.T) {
+	t.Parallel()
+	conns, err := sourcelimit.NewConns(sourcelimit.ConnConfig{PerSource: 1, Pending: 4, MaxSources: 4, BlockPending: 4, BlockSources: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := netip.MustParseAddr("198.51.100.7")
+	tk, err := conns.Acquire(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tk.Release()
+	if _, err = conns.Acquire(src); !errors.Is(err, sourcelimit.ErrPerSource) {
+		t.Fatalf("同一來源的第二條：%v，要 ErrPerSource", err)
+	}
+	guests, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: 1, Per: time.Minute, MaxKeys: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	guests.Allow(src, now)
+	guests.Allow(src, now)
+
+	reg := prometheus.NewRegistry()
+	registerSourceLimit(reg, conns, guests)
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, mf := range mfs {
+		for _, m := range mf.GetMetric() {
+			var name strings.Builder
+			name.WriteString(mf.GetName())
+			for _, l := range m.GetLabel() {
+				name.WriteString("{" + l.GetName() + "=" + l.GetValue() + "}")
+			}
+			got[name.String()] = m.GetGauge().GetValue() + m.GetCounter().GetValue()
+		}
+	}
+	want := map[string]float64{
+		"baccarat_sourcelimit_sources":                              0,
+		"baccarat_sourcelimit_blocks":                               1,
+		"baccarat_sourcelimit_conns":                                1,
+		"baccarat_sourcelimit_pending":                              1,
+		"baccarat_sourcelimit_rejected_total{reason=per_source}":    1,
+		"baccarat_sourcelimit_rejected_total{reason=block_sources}": 0,
+		"baccarat_sourcelimit_rejected_total{reason=sources}":       0,
+		"baccarat_sourcelimit_rejected_total{reason=conns}":         0,
+		"baccarat_sourcelimit_evicted_total{scope=block}":           0,
+		"baccarat_sourcelimit_evicted_total{scope=global}":          0,
+		"baccarat_guest_login_sources":                              1,
+		"baccarat_guest_login_limited_total":                        1,
+		"baccarat_guest_login_dropped_total":                        0,
+	}
+	for k, v := range want {
+		if g, ok := got[k]; !ok || g != v {
+			t.Errorf("%s = %v（有沒有：%v），要 %v", k, g, ok, v)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("指標有 %d 個，要 %d 個：%v", len(got), len(want), got)
 	}
 }

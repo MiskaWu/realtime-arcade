@@ -28,10 +28,14 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // tokenIssuer 是登入憑證的簽發者（platform/session）：各款遊戲可能共用同一把密鑰，靠它分開，別款簽的憑證在這裡驗不過。
 const tokenIssuer = "baccarat"
+
+// guestSources 是訪客登入限流表最多記幾個來源（protocol.md §5.3；量過 1 萬筆約 2 MiB）。
+const guestSources = 10_000
 
 // tableID 是唯一的一張牌桌。局號由它加流水號組成，前面加上啟動時的隨機碼：
 // 帳本在記憶體裡，重啟後流水號從頭算，局號仍不能和上一次的重複。
@@ -46,14 +50,15 @@ type App struct {
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
 	admin   *http.Server
-	stats   *http.Server // 營運統計的監聽埠；nil = 沒設定營運金鑰，不開（RULES.md「營運統計」）
+	stats   *http.Server       // 營運統計的監聽埠；nil = 沒設定營運金鑰，不開（RULES.md「營運統計」）
+	conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5.3）
 
 	stopTable context.CancelFunc
 	tableErr  chan error // 容量 1：牌桌結束的原因
 }
 
 // New 組裝伺服器。
-func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string) (*App, error) {
+func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string) (*App, error) {
 	a := &App{cfg: cfg, logger: logger, tableErr: make(chan error, 1)}
 	// 前端目錄以 os.Root 開：「..」與指到目錄外的符號連結都打不開。開不了就啟動失敗，不默默回 404。
 	var web fs.FS
@@ -69,6 +74,21 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	signer, err := session.New(tokenIssuer, cfg.JWTSecret)
 	if err != nil {
 		return nil, fmt.Errorf("建立登入憑證的簽發器: %w", err)
+	}
+	// 每來源上限（protocol.md §5.3，#114 P-01）：連線在升級之前就擋，登入限流以同一種來源為鍵（IPv6 一個 /64）、表有上界
+	conns, err := sourcelimit.NewConns(sourcelimit.ConnConfig(cfg.Conn))
+	if err != nil {
+		return nil, fmt.Errorf("建立每來源的連線上限: %w", err)
+	}
+	guests, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: cfg.GuestPerMin, Per: time.Minute, MaxKeys: guestSources})
+	if err != nil {
+		return nil, fmt.Errorf("建立訪客登入的限流: %w", err)
+	}
+	a.conns = conns
+	registerSourceLimit(reg, conns, guests)
+	if len(cfg.TrustedProxies) == 0 && !cfg.TestMode {
+		// 部署在 edge-caddy 後面卻沒設：全站訪客都算成 edge 一個來源，連線上限會讓全站只剩 PerSource 條連線
+		logger.WarnContext(ctx, "沒有設定受信任的代理（MR_TRUSTED_PROXIES）：來源一律是 TCP 對端；在 edge 後面時全站會算成同一個來源")
 	}
 	led := ledger.NewMemory()
 	registerLedger(reg, led)
@@ -92,7 +112,7 @@ func New(_ context.Context, cfg config.Config, logger *slog.Logger, clk clock.Cl
 	})
 	a.api = api.New(api.Config{
 		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,
-		GuestCap: cfg.GuestPerMin, Proxies: cfg.TrustedProxies,
+		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: adminHandler(reg), ReadHeaderTimeout: 5 * time.Second}
@@ -113,6 +133,38 @@ func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
 			func(s ledger.Stats) int64 { return s.FullBets }),
 		counter("baccarat_ledger_full_players_total", "沒有可以移除的玩家而拒絕的新帳戶數（玩家進桌收到坐不下）",
 			func(s ledger.Stats) int64 { return s.FullPlayers }),
+	)
+}
+
+// registerSourceLimit 把每來源上限的計數接成指標（protocol.md §5.3）：拒絕依原因、擠掉依範圍分開。
+// rejected_total{reason="block_sources"} 變多表示有人灌，或某個區塊（/24、/48）的人多到該調高上限。
+func registerSourceLimit(reg prometheus.Registerer, conns *sourcelimit.Conns, guests *sourcelimit.Rate) {
+	gauge := func(name, help string, get func(sourcelimit.ConnStats) int) prometheus.Collector {
+		return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, func() float64 { return float64(get(conns.Stats())) })
+	}
+	count := func(name, help string, labels prometheus.Labels, get func(sourcelimit.ConnStats) uint64) prometheus.Collector {
+		return prometheus.NewCounterFunc(prometheus.CounterOpts{Name: name, Help: help, ConstLabels: labels},
+			func() float64 { return float64(get(conns.Stats())) })
+	}
+	const rejected, evicted = "baccarat_sourcelimit_rejected_total", "baccarat_sourcelimit_evicted_total"
+	const rejectedHelp, evictedHelp = "每來源上限拒絕的連線（升級之前或握手完成時）", "還沒完成握手就被擠掉的連線"
+	reg.MustRegister(
+		gauge("baccarat_sourcelimit_sources", "有完成握手的連線的來源數", func(s sourcelimit.ConnStats) int { return s.Sources }),
+		gauge("baccarat_sourcelimit_blocks", "有連線的區塊數", func(s sourcelimit.ConnStats) int { return s.Blocks }),
+		gauge("baccarat_sourcelimit_conns", "連線數（含被擠掉或被拒、還沒釋放的）", func(s sourcelimit.ConnStats) int { return s.Conns }),
+		gauge("baccarat_sourcelimit_pending", "還沒完成握手的連線數", func(s sourcelimit.ConnStats) int { return s.Pending }),
+		count(rejected, rejectedHelp, prometheus.Labels{"reason": "per_source"}, func(s sourcelimit.ConnStats) uint64 { return s.RejectedPerSource }),
+		count(rejected, rejectedHelp, prometheus.Labels{"reason": "block_sources"}, func(s sourcelimit.ConnStats) uint64 { return s.RejectedBlockSources }),
+		count(rejected, rejectedHelp, prometheus.Labels{"reason": "sources"}, func(s sourcelimit.ConnStats) uint64 { return s.RejectedSources }),
+		count(rejected, rejectedHelp, prometheus.Labels{"reason": "conns"}, func(s sourcelimit.ConnStats) uint64 { return s.RejectedConns }),
+		count(evicted, evictedHelp, prometheus.Labels{"scope": "block"}, func(s sourcelimit.ConnStats) uint64 { return s.EvictedBlockPending }),
+		count(evicted, evictedHelp, prometheus.Labels{"scope": "global"}, func(s sourcelimit.ConnStats) uint64 { return s.EvictedPending }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "baccarat_guest_login_sources", Help: "訪客登入限流表裡的來源數"},
+			func() float64 { return float64(guests.Stats().Keys) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "baccarat_guest_login_limited_total", Help: "訪客登入被限流擋下的次數"},
+			func() float64 { return float64(guests.Stats().Limited) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "baccarat_guest_login_dropped_total", Help: "限流表滿了、擠掉還沒補滿的來源的次數"},
+			func() float64 { return float64(guests.Stats().Dropped) }),
 	)
 }
 

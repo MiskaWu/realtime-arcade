@@ -67,6 +67,8 @@ func TestGamedayReconcilesAgainstServer(t *testing.T) {
 		logs := &logBuf{}
 		a, err := app.New(t.Context(), config.Config{
 			JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second,
+			// bot 都從同一個位址連：每來源的連線上限放寬到不會擋（protocol.md §5.3）
+			Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14},
 		}, slog.New(slog.NewJSONHandler(logs, nil)), clock.Real{}, "l3")
 		if err != nil {
 			t.Fatal(err)
