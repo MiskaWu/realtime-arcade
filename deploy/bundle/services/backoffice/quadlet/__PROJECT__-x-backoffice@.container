@@ -1,7 +1,8 @@
 # 營運後台的伺服器（平台服務，deploy/services.json 的 backoffice）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
-# 由 deploy/bundle/build.sh 產生：只在 backoffice 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__ 會換成實際值。
+# 由 deploy/bundle/build.sh 產生：只在 backoffice 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__、__BUILD__ 會換成實際值。
 # 檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，check.sh 擋）。
-# 這一版是示範資料（契約替身與演練 bot 的數字，platform/backoffice/README.md）：不連遊戲、不連資料庫、不拿秘密，狀態放容器的暫存資料夾，重啟就重來。
+# 模式看 MR_STAGE（platform/backoffice/README.md）：prod 是示範資料（契約替身與演練 bot 的數字）；next 讀內嵌的預備站設定、跑正式模式，
+# 開關打開的遊戲才經 svclink 去問（這一版三款都關，所以不連遊戲、不拿秘密）。兩種都不連資料庫，狀態放容器的暫存資料夾，重啟就重來。
 [Unit]
 Description=realtime-arcade 營運後台（__PROJECT__，位子 %i）
 
@@ -12,11 +13,15 @@ Entrypoint=/app/backoffice/server
 # 對外只經 edge-caddy（/backoffice/）；別名寫在 Network= 後面，理由同遊戲的單元
 Network=edge.network:alias=__PROJECT__-backoffice-%i
 # 變數名稱照遊戲的慣例（deploy/README.md「新遊戲的伺服器要配合什麼」）：映像的健康檢查打容器內 8080 的 /readyz。
-# 示範版的進入點讀 MR_ADDR；關機期限是程式裡的 10 秒（platform/backoffice/run.go），這裡照實寫，check.sh 拿它比 StopTimeout；
+# 進入點讀 MR_ADDR；關機期限是程式裡的 10 秒（platform/backoffice/run.go），這裡照實寫，check.sh 拿它比 StopTimeout；
 # MR_TRUSTED_PROXIES 是對外服務都要的（驗收 E4）：程式只在連線來自這個位址時採用 edge 覆寫的 X-Real-IP，限流按訪客分開算；格式不對就不啟動。
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_SHUTDOWN_TIMEOUT_MS=10000
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
+# 環境（next 或 prod，check.sh 比對專案）與部署版本（映像的標籤，check.sh 比對 Image）：預備站把部署版本當成唯一允許的版本，
+# 遊戲的單元給同一個值（裁決 D-2026-12-11-D-01）
+Environment=MR_STAGE=__STAGE__
+Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s

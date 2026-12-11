@@ -31,6 +31,8 @@
 #     也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
 #     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
 #     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
+#   - 環境與部署版本（裁決 D-2026-12-11-D-01）：遊戲與營運後台的範本單元帶 MR_BUILD_VERSION，等於自己映像的標籤；
+#     營運後台的單元帶 MR_STAGE，等於這個專案的環境（next 或 prod）；其他單元兩個都不帶
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -504,7 +506,7 @@ done
 #     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
 declare -A plat_env=(
   [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
-  [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
+  [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION"
 )
 plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
@@ -552,6 +554,43 @@ for pc in $pids; do
   [[ -n "$ref" && "$img" == "$ref" ]] || err "$own" "Image=$img：平台服務的單元用專案的映像（和 $FIRST_UNIT 的 Image 一樣，範本就是這樣）"
   ep=$(vals "$f" Container Entrypoint | tail -n 1)
   [[ "$ep" == "/app/$pc/server" ]] || err "$own" "Entrypoint=$ep：平台服務的單元要是 /app/$pc/server（範本就是這樣）"
+done
+
+# 環境與部署版本（裁決 D-2026-12-11-D-01：預備站的營運後台把部署版本當成唯一允許的版本，遊戲回報同一個值）：
+#   - 遊戲的範本單元與 build_units 列的平台服務的單元帶 MR_BUILD_VERSION，值是自己 Image 的標籤（build.sh 的 __BUILD__）；其他單元不帶
+#   - stage_units 列的平台服務的單元帶 MR_STAGE，值是這個專案的環境（services.sh env-of：next 或 prod）；其他單元不帶。
+#     營運後台靠它選模式：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲，預備環境漏寫就一直是示範資料
+build_units=" backoffice " stage_units=" backoffice "
+for f in "$dir"/quadlet/*.container; do
+  n=${f##*/}
+  id=${n#"$project"-}
+  id=${id#x-}
+  id=${id%@.container}
+  want_build='' want_stage=''
+  if [[ "$n" == *@.container ]]; then
+    kind=$(svc kind "$id" 2>&1) || kind=''
+    [[ "$kind" == game || ("$kind" == platform && "$build_units" == *" $id "*) ]] && want_build=1
+    [[ "$kind" == platform && "$stage_units" == *" $id "* ]] && want_stage=1
+  fi
+  img=$(vals "$f" Container Image | tail -n 1) tag=''
+  last=${img##*/}
+  ref=${last%%@*}
+  [[ "$ref" == *:* ]] && tag=${ref##*:}
+  envs=$(vals "$f" Container Environment)
+  bv=$(sed -n 's/^MR_BUILD_VERSION=//p' <<<"$envs")
+  if [[ -n "$want_build" ]]; then
+    [[ -n "$tag" && "$bv" == "$tag" ]] ||
+      err "$n" "MR_BUILD_VERSION=${bv:-（沒設）}：要等於映像的標籤「${tag:-（映像沒有標籤）}」（服務回報的部署版本，營運後台拿它當允許的版本）"
+  elif [[ -n "$bv" ]]; then
+    err "$n" "MR_BUILD_VERSION=$bv：範本只給遊戲與${build_units}的範本單元"
+  fi
+  st=$(sed -n 's/^MR_STAGE=//p' <<<"$envs")
+  if [[ -n "$want_stage" ]]; then
+    [[ -n "$env_now" && "$st" == "$env_now" ]] ||
+      err "$n" "MR_STAGE=${st:-（沒設）}：要是這個專案的環境「${env_now:-（不知道）}」（營運後台靠它選示範或正式模式）"
+  elif [[ -n "$st" ]]; then
+    err "$n" "MR_STAGE=$st：範本只給${stage_units}的單元"
+  fi
 done
 
 caddy=()
