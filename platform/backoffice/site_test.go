@@ -106,6 +106,10 @@ func TestSiteConfigs(t *testing.T) {
 		if !g.Public.AllowDeployedBuild || len(g.Public.AllowedBuilds) != 0 {
 			t.Errorf("預備站的 %s 應該用本次部署的版本、不手填清單：%+v", g.ID, g.Public)
 		}
+		// 老虎機、百家樂的統計只在記憶體裡（裁決 D-2026-12-11-D-02）；搶記憶體落庫
+		if want := g.ID != "memory-rush"; g.MemoryStore != want {
+			t.Errorf("預備站的 %s 的 memory_store 應該是 %v", g.ID, want)
+		}
 	}
 	if !slices.Equal(ids, []string{"memory-rush", "slots", "baccarat"}) {
 		t.Errorf("預備站應該列三款，得到 %v", ids)
@@ -160,6 +164,10 @@ func TestSiteOpenGamesHaveIsolationRule(t *testing.T) {
 			}
 			if !hasIsolationRule(string(raw)) {
 				t.Errorf("站台 %s 打開了 %s 的公開開關，但它的 RULES.md 沒有指向測試的「演練與真人不同房」條目（SPEC §11）", stage, g.ID)
+			}
+			// 裁決 D-2026-12-11-D-02 條件 1：記憶體儲存的遊戲要在規章寫明
+			if g.MemoryStore && !strings.Contains(string(raw), "記憶體儲存") {
+				t.Errorf("站台 %s 打開了 %s 的公開開關、設定標記憶體儲存，但它的 RULES.md 沒寫「記憶體儲存」與界線的做法（SPEC §4）", stage, g.ID)
 			}
 		}
 	}

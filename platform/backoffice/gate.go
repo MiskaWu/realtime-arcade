@@ -16,6 +16,8 @@ var (
 	errConfigState = errors.New("設定錯誤")
 	errNotYet      = errors.New("完整界線不晚於開放時刻")
 	errRecheck     = errors.New("第二次判斷的界線早於這次刷新的 C")
+	// errEmptyDescribe 是用戶端的 Describe 回了 (nil, nil)：用戶端的錯，這次暫時無法判斷。
+	errEmptyDescribe = errors.New("遊戲的自述是空的")
 )
 
 // judgment 是一次開放判斷的結果。

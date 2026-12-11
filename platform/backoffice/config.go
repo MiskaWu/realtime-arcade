@@ -51,6 +51,9 @@ type GameConfig struct {
 	Name      string       `yaml:"name"`       // 顯示名稱；遊戲的 Describe 有回報時以它為準
 	LaunchDay string       `yaml:"launch_day"` // 上線日（台北時間，YYYY-MM-DD；SPEC §11 開放前判斷的起點）
 	Public    PublicConfig `yaml:"public"`
+	// MemoryStore 標這款的統計只在伺服器記憶體裡（SPEC §4 記憶體儲存的遊戲，裁決 D-2026-12-11-D-02）：
+	// 換了開機編號界線從零重記，一次刷新混到兩個開機編號就這次不顯示，頁面寫明「伺服器重啟後從零重算」。
+	MemoryStore bool `yaml:"memory_store"`
 }
 
 // PublicConfig 是「公開演練列」的開關（SPEC §11）：預設關閉。
