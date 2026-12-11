@@ -1,4 +1,4 @@
-// Package api 是 GM 後台的 HTTP API：示範登入、玩家查詢、申請、稽核紀錄，以及積分調整、核准、駁回三道寫入指令。
+// Package api 是 GM 後台的 HTTP API：正式帳號與示範登入、玩家查詢、申請、稽核紀錄，以及積分調整、核准、駁回三道寫入指令。
 //
 // 規則都在 gm.Service：這一層只做身分（權杖換成 gm.Actor）、限流、讀寫 JSON、把錯誤換成代碼。
 // 路由、回應與錯誤代碼見 platform/gm/README.md 的「HTTP API」。
@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -54,6 +55,8 @@ type Config struct {
 	Clock   gm.Clock
 	Rand    io.Reader    // nil 用 crypto/rand
 	Log     *slog.Logger // nil 用 slog.Default()
+	// Accounts 是部署注入的正式帳號（ADR-0005 決策 6）。只在本機與預備環境收；正式環境的登入方式另開 ADR。
+	Accounts []Account
 }
 
 // ErrConfig 是設定不合規定。
@@ -65,6 +68,7 @@ type API struct {
 	log      *slog.Logger
 	mux      *http.ServeMux
 	sessions *sessions
+	accounts map[gm.OperatorID]Account
 	reads    *limiter // 每個來源的全部請求
 	logins   *limiter // 每個來源的示範登入
 	writes   *limiter // 每個來源的寫入
@@ -85,9 +89,13 @@ func New(cfg Config) (*API, error) {
 		log = slog.Default()
 	}
 	a := &API{
-		cfg: cfg, log: log, sessions: newSessions(),
+		cfg: cfg, log: log, sessions: newSessions(), accounts: make(map[gm.OperatorID]Account, len(cfg.Accounts)),
 		reads: newLimiter(ReadsPerMinute), logins: newLimiter(SessionsPerMinute),
 		writes: newLimiter(WritesPerMinute), global: newLimiter(WritesGlobalPerMinute),
+	}
+	for _, acc := range cfg.Accounts {
+		acc.Roles = slices.Clone(acc.Roles)
+		a.accounts[acc.ID] = acc
 	}
 	a.mux = a.routes()
 	return a, nil
@@ -107,7 +115,7 @@ func check(cfg Config) error {
 		}
 		seen[g.ID] = true
 	}
-	return nil
+	return checkAccounts(cfg.Env, cfg.Accounts)
 }
 
 func (a *API) routes() *http.ServeMux {
@@ -117,6 +125,7 @@ func (a *API) routes() *http.ServeMux {
 	m.HandleFunc("GET /v1/info", a.open(a.info))
 	m.HandleFunc("GET /v1/demo/personas", a.open(a.demoOnly(a.personas)))
 	m.HandleFunc("POST /v1/demo/sessions", a.open(a.demoOnly(a.login)))
+	m.HandleFunc("POST /v1/sessions", a.open(a.signIn))
 	m.HandleFunc("GET /v1/me", a.authed(a.me))
 	m.HandleFunc("DELETE /v1/session", a.authed(a.logout))
 	m.HandleFunc("GET /v1/players/{game}/{player}", a.authed(a.player))

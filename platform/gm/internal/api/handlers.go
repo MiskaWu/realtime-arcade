@@ -24,16 +24,17 @@ type infoBody struct {
 	Env    Env        `json:"env"`
 	Writes bool       `json:"writes"`
 	Demo   bool       `json:"demo"`
+	SignIn bool       `json:"sign_in"` // 有沒有正式帳號的登入（POST /v1/sessions）
 	Games  []gameBody `json:"games"`
 }
 
-// info 是登入前就能看的：環境、能不能寫、有沒有示範登入、有哪些遊戲。不含任何玩家或帳號資料。
+// info 是登入前就能看的：環境、能不能寫、有沒有示範登入與正式帳號登入、有哪些遊戲。不含任何玩家或帳號資料。
 func (a *API) info(w http.ResponseWriter, _ *http.Request, _ caller) {
 	games := make([]gameBody, 0, len(a.cfg.Games))
 	for _, g := range a.cfg.Games {
 		games = append(games, gameBody(g))
 	}
-	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, Writes: a.cfg.Env.Writes(), Demo: a.cfg.Env.Demo(), Games: games})
+	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, Writes: a.cfg.Env.Writes(), Demo: a.cfg.Env.Demo(), SignIn: len(a.accounts) > 0, Games: games})
 }
 
 type personaBody struct {
@@ -113,20 +114,27 @@ func (a *API) login(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid")
 		return
 	}
+	if a.issue(w, r, session{actor: gm.Actor{ID: p.id, Roles: []gm.Role{p.role}, Demo: true}, name: p.name}) {
+		a.log.InfoContext(r.Context(), "示範登入", "persona", p.key)
+	}
+}
+
+// issue 發一個 SessionTTL 的權杖給 sess 的身分，回 201 與權杖；發不出來時回錯誤並回 false。
+func (a *API) issue(w http.ResponseWriter, r *http.Request, sess session) bool {
 	now := a.cfg.Clock.Now()
-	sess := session{actor: gm.Actor{ID: p.id, Roles: []gm.Role{p.role}, Demo: true}, name: p.name, expires: now.Add(SessionTTL)}
+	sess.expires = now.Add(SessionTTL)
 	tok, err := a.sessions.issue(a.cfg.Rand, sess, now)
 	switch {
 	case errors.Is(err, errBusy):
 		failRetry(w, http.StatusServiceUnavailable, "busy", true)
-		return
+		return false
 	case err != nil:
 		a.log.ErrorContext(r.Context(), "發不出權杖", "err", err)
 		fail(w, http.StatusInternalServerError, "internal")
-		return
+		return false
 	}
-	a.log.InfoContext(r.Context(), "示範登入", "persona", p.key)
 	writeJSON(w, http.StatusCreated, sessionBody{Token: tok, ExpiresAt: sess.expires, Me: a.meOf(sess)})
+	return true
 }
 
 func (a *API) logout(w http.ResponseWriter, _ *http.Request, c caller) {
@@ -152,7 +160,7 @@ func (a *API) player(w http.ResponseWriter, r *http.Request, c caller) {
 		a.readFailed(w, r, c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, playerOf(v, *game))
+	writeJSON(w, http.StatusOK, a.playerOf(v, *game))
 }
 
 func (a *API) requests(w http.ResponseWriter, r *http.Request, c caller) {
@@ -163,7 +171,7 @@ func (a *API) requests(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	out := make([]requestBody, 0, len(rs))
 	for _, q := range rs {
-		out = append(out, requestOf(q))
+		out = append(out, a.requestOf(q))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"requests": out})
 }
@@ -192,7 +200,7 @@ func (a *API) audit(w http.ResponseWriter, r *http.Request, c caller) {
 	if len(rs) > 0 {
 		next = rs[len(rs)-1].Seq
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"records": recordsOf(rs), "next": next})
+	writeJSON(w, http.StatusOK, map[string]any{"records": a.recordsOf(rs), "next": next})
 }
 
 func (a *API) dangling(w http.ResponseWriter, r *http.Request, c caller) {
@@ -201,7 +209,7 @@ func (a *API) dangling(w http.ResponseWriter, r *http.Request, c caller) {
 		a.readFailed(w, r, c, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"records": recordsOf(rs)})
+	writeJSON(w, http.StatusOK, map[string]any{"records": a.recordsOf(rs)})
 }
 
 // readFailed 回讀取的錯誤代碼；讀取不寫稽核紀錄，被拒的讀取記在日誌。

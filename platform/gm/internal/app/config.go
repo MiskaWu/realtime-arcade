@@ -24,6 +24,8 @@ type Config struct {
 	Env             api.Env       // MR_GM_ENV；沒設是正式：寫入關閉、沒有示範登入
 	LedgerTimeout   time.Duration // 等遊戲帳本回應的上限
 	ChainCheck      time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
+	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在本機與預備環境收（ADR-0005 決策 6）。
+	Accounts string
 
 	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。沒設 BaccaratPort 時百家樂也記在替身；正式環境不接（ADR-0006 決策 5）。
 	BaccaratPort uint16       // MR_GM_BACCARAT_PORT：百家樂 GM 監聽的埠
@@ -47,11 +49,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c := Config{
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), AdminAddr: get("MR_ADMIN_ADDR", "127.0.0.1:9090"),
-		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"),
+		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"), Accounts: get("MR_GM_ACCOUNTS", ""),
 	}
 	var err error
 	if c.Env, err = api.ParseEnv(get("MR_GM_ENV", "")); err != nil {
 		return c, fmt.Errorf("MR_GM_ENV：%w：%w", ErrConfig, err)
+	}
+	if c.Accounts != "" && (!c.Env.Demo() || !filepath.IsAbs(c.Accounts)) {
+		return c, fmt.Errorf("MR_GM_ACCOUNTS 只在本機與預備環境收、要是絕對路徑：%w", ErrConfig)
 	}
 	if c.ShutdownTimeout, err = ms(get("MR_SHUTDOWN_TIMEOUT_MS", "30000")); err != nil {
 		return c, fmt.Errorf("MR_SHUTDOWN_TIMEOUT_MS：%w", err)
@@ -93,7 +98,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "trusted_proxies", fmt.Sprint(c.TrustedProxies),
-		"project", c.Project, "baccarat_port", c.BaccaratPort, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle,
+		"project", c.Project, "baccarat_port", c.BaccaratPort, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle, "accounts", c.Accounts,
 	}
 }
 

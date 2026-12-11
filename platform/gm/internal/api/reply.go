@@ -92,12 +92,12 @@ type playerBody struct {
 	Adjustments []adjustmentBody `json:"adjustments"`
 }
 
-func playerOf(v gm.PlayerView, g Game) playerBody {
+func (a *API) playerOf(v gm.PlayerView, g Game) playerBody {
 	out := playerBody{Game: v.Game, GameName: g.Name, Connected: g.Connected, Player: v.Player, Balance: v.Balance, Adjustments: []adjustmentBody{}}
-	for _, a := range v.Adjustments {
+	for _, adj := range v.Adjustments {
 		out.Adjustments = append(out.Adjustments, adjustmentBody{
-			At: a.At, Command: string(a.Command), Request: string(a.Request), Amount: a.Amount, Reason: a.Reason,
-			By: string(a.By), ByName: nameOf(a.By), ApprovedBy: string(a.ApprovedBy), ApprovedByName: nameOf(a.ApprovedBy), Demo: a.Demo,
+			At: adj.At, Command: string(adj.Command), Request: string(adj.Request), Amount: adj.Amount, Reason: adj.Reason,
+			By: string(adj.By), ByName: a.nameOf(adj.By), ApprovedBy: string(adj.ApprovedBy), ApprovedByName: a.nameOf(adj.ApprovedBy), Demo: adj.Demo,
 		})
 	}
 	return out
@@ -121,11 +121,11 @@ type requestBody struct {
 	Note          string    `json:"note,omitempty"`
 }
 
-func requestOf(r gm.Request) requestBody {
+func (a *API) requestOf(r gm.Request) requestBody {
 	return requestBody{
 		ID: string(r.ID), Action: string(r.Action), Game: r.Input.Game, Player: string(r.Input.Player), Amount: r.Input.Amount, Reason: r.Input.Reason,
-		Requester: string(r.Requester), RequesterName: nameOf(r.Requester), CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, State: string(r.State),
-		DecidedBy: string(r.DecidedBy), DecidedByName: nameOf(r.DecidedBy), DecidedAt: r.DecidedAt, Note: r.Note,
+		Requester: string(r.Requester), RequesterName: a.nameOf(r.Requester), CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, State: string(r.State),
+		DecidedBy: string(r.DecidedBy), DecidedByName: a.nameOf(r.DecidedBy), DecidedAt: r.DecidedAt, Note: r.Note,
 	}
 }
 
@@ -148,7 +148,7 @@ type recordBody struct {
 	Event     string    `json:"event,omitempty"`
 }
 
-func recordsOf(rs []gm.Record) []recordBody {
+func (a *API) recordsOf(rs []gm.Record) []recordBody {
 	out := make([]recordBody, 0, len(rs))
 	for _, r := range rs {
 		req := r.Request
@@ -156,7 +156,7 @@ func recordsOf(rs []gm.Record) []recordBody {
 			req = r.Input.Request
 		}
 		out = append(out, recordBody{
-			Seq: r.Seq, At: r.At, Actor: string(r.Actor), ActorName: nameOf(r.Actor), Roles: r.Roles, Demo: r.Demo,
+			Seq: r.Seq, At: r.At, Actor: string(r.Actor), ActorName: a.nameOf(r.Actor), Roles: r.Roles, Demo: r.Demo,
 			Command: string(r.Command), Action: string(r.Action), Game: r.Input.Game, Player: string(r.Input.Player),
 			Amount: r.Input.Amount, Reason: r.Input.Reason, Outcome: string(r.Outcome), Code: string(r.Code),
 			Request: string(req), Event: string(r.Event),
