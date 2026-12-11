@@ -70,7 +70,7 @@ Go 模組化單體的結構、慣例與強制手段。版本見 [references.md](
 - 祕密（`MR_JWT_SECRET`、`MR_DATABASE_URL`）只從環境變數來，`.env` 不進版控、受 Claude Code deny 規則保護。
 - 連資料庫只接受 SCRAM 驗證（pgx 的 `require_auth=scram-sha-256`，寫死在 `store.OpenPostgres`）：資料庫要求明文密碼或 MD5、或不驗證就放行時，連線在送出密碼之前中止。共用主機上別的容器能登記同名的網路別名冒充資料庫；連線字串與 `PGREQUIREAUTH` 都放寬不了這條。驗收 [m-db-no-cleartext.md](acceptance/m-db-no-cleartext.md)，查證見 [references.md](references.md)。【強制：`games/memory-rush/internal/store/postgres_auth_test.go:TestOpenPostgresRefusesWeakAuth`、`postgres_auth_integration_test.go:TestOpenPostgresUsesSCRAM`】
 - 綁定位址：`MR_ADMIN_ADDR`（`/metrics`、pprof）只能綁本機或私有網段，省略主機、`0.0.0.0`、`::` 與公網位址都在啟動時拒絕；主機只收 IP 字面值或 `localhost`（主機名與 `0`、`0x0` 這類縮寫綁到哪裡由解析器與作業系統決定，系統解析器會把 `0:9090` 綁到所有介面），開埠之後再驗作業系統實際綁到的位址，不是本機或私有網段就不啟動；`MR_TEST_MODE=1` 沒給 `MR_JWT_SECRET` 時用原始碼裡的公開預設密鑰，這時 `MR_ADDR` 必須綁本機，要在區網用手機實測就自己給密鑰。【強制：`games/memory-rush/internal/config/config_test.go:TestBindAddressGuards`、`games/memory-rush/internal/app/stats_integration_test.go:TestServeChecksBoundAddresses`】
-- 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）：有 `MR_STATS_PORT` 才開，沒有就不開、啟動照常並記一行警告（正式站不給）。開的時候走 `platform/svclink` 的雙向憑證：憑據讀 `/run/secrets/svc`（podman secret），自己是 `memory-rush.<MR_PROJECT>.internal`、只收 `backoffice.<MR_PROJECT>.internal`；監聽綁在 `MR_EDGE_NET`（/24 或更窄的 IPv4）裡自己的位址、只收那個網段的來源；`MR_SLOT` 是位子（a、b）；營運金鑰 `MR_OPS_KEY`（輪替時另給 `MR_OPS_KEY_PREVIOUS`）至少 32 位元組。埠不得與 `MR_ADDR`、`MR_ADMIN_ADDR` 的埠相同；憑據讀不到或是別款的、找不到 edge 位址都不啟動。【強制：`games/memory-rush/internal/config/config_test.go:TestStatsListener`、`games/memory-rush/internal/app/stats_link_integration_test.go:TestStatsLinkFailsFast`】
+- 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）：有 `MR_STATS_PORT` 才開，沒有就不開、啟動照常並記一行警告（正式站不給）。開的時候走 `platform/svclink` 的雙向憑證：憑據讀 `/run/secrets/svc`（podman secret），自己是 `memory-rush.<MR_PROJECT>.internal`、只收 `backoffice.<MR_PROJECT>.internal`；監聽綁在 `MR_EDGE_NET`（私有位址的 /24 或更窄的 IPv4）裡自己的位址、只收那個網段的來源；`MR_SLOT` 是位子（a、b）；營運金鑰 `MR_OPS_KEY`（輪替時另給 `MR_OPS_KEY_PREVIOUS`）至少 32 位元組。埠不得與 `MR_ADDR`、`MR_ADMIN_ADDR` 的埠相同；憑據讀不到或是別款的、找不到 edge 位址、埠被占用都不啟動（`Serve` 回錯誤前收掉連線池）。開起來之後監聽中途停掉只記一行錯誤，不重開也不關機：遊戲照常，後台那款顯示連不上，這是預期行為（統計是輔助，不拖著遊戲停）。【強制：`games/memory-rush/internal/config/config_test.go:TestStatsListener`、`games/memory-rush/internal/app/stats_link_integration_test.go:TestStatsLinkFailsFast`、`games/memory-rush/internal/app/stats_link_integration_test.go:TestServeClosesWhenStatsLinkCannotStart`】
 - 部署版本：`MR_BUILD_VERSION` 是映像標籤（預備站 `sha-` 加 7 位十六進位），寫進 `Welcome.server_build`、重播檔與營運統計的 `build_version`；格式 `[A-Za-z0-9._-]{1,64}`，不合就不啟動；沒給時用 git 版本（`vcs.revision` 前 12 碼，沒有就是 `dev`）。【強制：`games/memory-rush/internal/config/config_test.go:TestBuildVersion`】
 - 演練登入：`MR_DRILL_KEY` 是演練憑證（輪替時上一把放 `MR_DRILL_KEY_PREVIOUS`，每把至少 32 位元組），沒給就沒開演練登入（`POST /v1/auth/drill` 一律 404）。bot 的 `play --drill-id <演練> --cohort <族群>` 從同名環境變數讀憑證，不放在命令列。【強制：`games/memory-rush/internal/config/config_test.go:TestDrillKey`】
 - `MR_GUEST_PER_MIN`（預設 10）是訪客登入的每 IP 上限（[protocol.md](../games/memory-rush/docs/spec/protocol.md) §4 的權杖桶）。只有 L5 壓測調高：所有 bot 都從本機連線，維持預設會讓九成 bot 登入失敗（lessons L-006）。
@@ -215,6 +215,7 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 | `mr_persist_duration_seconds` | histogram | — | 落庫延遲 |
 | `mr_persist_dropped_total` | counter | — | 背壓 |
 | `mr_persist_failed_total` | counter | — | 重試後仍落庫失敗 |
+| `mr_ops_fenced_total` | counter | — | 被完整界線的守門擋下、統計不讀的場（行程凍住超過租約之後才寫；應長期為 0） |
 | `mr_match_rejected_total` | counter | — | 配對被拒（容量或關機） |
 | `mr_ws_slow_consumer_total`、`mr_ws_write_timeout_total`、`mr_ws_rate_limited_total`、`mr_room_input_dropped_total` | counter | — | 背壓（§4.1） |
 | `mr_rtp_ratio` | gauge | — | 全服累計派彩／已結算押注，長期應趨近 0.96 |
@@ -224,6 +225,8 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 去同步只在用戶端偵測（測試掛鉤的 `desyncCount()`，L4 斷言為 0）；協定沒有上報管道，所以伺服器沒有去同步指標。
 
 營運統計（arcadeops v1）在統計監聽（§3 的 `MR_STATS_PORT`，svclink 雙向憑證），和 `/metrics`、`/debug` 分開：`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，要營運金鑰；傳輸、金鑰、範圍檢查與同時查詢的名額在 `platform/opsmetrics` 的外殼。數字從落庫的逐筆紀錄算：局終和局紀錄同一個交易寫入 `mr_settlements`（每發命中）、`mr_refunds`（每顆退款）、`mr_ledger_entries`（籌碼帳每一筆分錄），遷移 `0002_ops_records.sql`。對應與限制見 game-rules §15。【強制：`games/memory-rush/internal/app/stats_integration_test.go:TestStatsEndToEnd`】
+
+完整界線（SPEC §4）：每個行程在 `mr_ops_writers` 登記水位與租約，寫一場時在同一個交易守門，統計請求在同一個可重複讀交易裡發布界線（`mr_ops_boundary`）並讀資料；遷移 `0004_ops_fence.sql`，做法與參數見規章「營運統計」。連線池替每條連線設 `idle_in_transaction_session_timeout` 30 秒：卡在交易裡的連線由資料庫結束、鎖放掉，界線不會被它一直擋住。統計請求因此也會寫資料庫（標成下線、發布界線），用同一個連線池。【強制：`games/memory-rush/internal/store/fence_integration_test.go:TestCompleteUntilProperties`】
 
 ## 8. 優雅關機
 

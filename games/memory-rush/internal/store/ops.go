@@ -24,8 +24,9 @@ type DrillTag struct{ Drill, Cohort string }
 // 找出「有任何一筆紀錄的時刻、或結束時刻落在 [fromMS, toMS) 內」的每一場，依場次編號排序，一次一場連同那一場的全部紀錄交給 fn：
 // 同一個結算鍵的紀錄都屬於同一場，所以歸屬到範圍內的資料一定都讀得到；找場與讀場不套維度過濾，也不用場的起訖裁剪。
 // 同一次呼叫的資料來自同一個讀取點；fn 回錯誤就停下並原樣（包裝後）回傳。fn 拿到的 OpsMatch 只在呼叫期間有效。
+// 回傳的是和資料同一個讀取點的完整界線（毫秒，SPEC §4；0 = 不提供界線）。
 type OpsReader interface {
-	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error
+	EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) (int64, error)
 }
 
 // touches 回報這一場有沒有任何一筆紀錄的時刻、或結束時刻落在 [fromMS, toMS) 內。

@@ -144,6 +144,11 @@ func TestStatsEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 落庫版有完整界線（沒有登記的行程時就是資料庫的現在），記憶體版不提供（0）；其餘逐位元相同。
+	if fromPG.GetCompleteUntilUnixMs() == 0 || res.GetCompleteUntilUnixMs() != 0 {
+		t.Errorf("完整界線：落庫版應非 0、記憶體版應為 0，得 %d、%d", fromPG.GetCompleteUntilUnixMs(), res.GetCompleteUntilUnixMs())
+	}
+	fromPG.CompleteUntilUnixMs = 0
 	if !proto.Equal(fromPG, &res) {
 		t.Errorf("PostgreSQL 與記憶體版的回應不同：\nPG  %v\nmem %v", fromPG, &res)
 	}

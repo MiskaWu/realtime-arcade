@@ -158,6 +158,6 @@ func dups(v *pb.OperationsValues) uint64 { return v.GetDuplicateSettlements() }
 // failingReader 模擬資料庫掛掉。
 type failingReader struct{}
 
-func (failingReader) EachOpsMatch(context.Context, int64, int64, func(*store.OpsMatch) error) error {
-	return errors.New("資料庫掛了")
+func (failingReader) EachOpsMatch(context.Context, int64, int64, func(*store.OpsMatch) error) (int64, error) {
+	return 0, errors.New("資料庫掛了")
 }

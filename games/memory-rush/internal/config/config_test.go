@@ -200,6 +200,7 @@ func TestStatsListener(t *testing.T) {
 		{"edge 網段是 IPv6", full("MR_EDGE_NET", "fd00::/120"), 0, 0, ErrInvalid},
 		{"edge 網段沒對齊", full("MR_EDGE_NET", "172.30.0.5/24"), 0, 0, ErrInvalid},
 		{"edge 是單一位址", full("MR_EDGE_NET", "172.30.0.5"), 0, 0, ErrInvalid},
+		{"edge 網段不是私有位址（雙保險：統計監聽不綁到公開網段）", full("MR_EDGE_NET", "203.0.113.0/24"), 0, 0, ErrInvalid},
 		{"沒有專案", full("MR_PROJECT", ""), 0, 0, ErrMissing},
 		{"沒有位子", full("MR_SLOT", ""), 0, 0, ErrInvalid},
 		{"位子不認得", full("MR_SLOT", "c"), 0, 0, ErrInvalid},

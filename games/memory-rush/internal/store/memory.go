@@ -133,8 +133,12 @@ func (m *Memory) Ping(context.Context) error { return nil }
 // Close 不做事。
 func (m *Memory) Close() {}
 
-// EachOpsMatch 實作 OpsReader（依場次編號排序）。
-func (m *Memory) EachOpsMatch(_ context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error {
+// EachOpsMatch 實作 OpsReader（依場次編號排序）。記憶體儲存不提供完整界線（回 0，SPEC §4 過渡規則）：只用在測試與本機。
+func (m *Memory) EachOpsMatch(_ context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) (int64, error) {
+	return 0, m.eachOpsMatch(fromMS, toMS, fn)
+}
+
+func (m *Memory) eachOpsMatch(fromMS, toMS int64, fn func(*OpsMatch) error) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []OpsMatch

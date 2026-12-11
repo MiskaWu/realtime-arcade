@@ -14,10 +14,13 @@ VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: OpsMatchIDs :many
 -- 碰到範圍的場：任何一筆紀錄的時刻、或結束時刻落在 [from, to) 內。同一個結算鍵的紀錄都屬於同一場（store.OpsReader）。
-SELECT m.id FROM matches m WHERE m.ended_at >= sqlc.arg(from_at)::timestamptz AND m.ended_at < sqlc.arg(to_at)::timestamptz
-UNION SELECT s.match_id FROM mr_settlements s WHERE s.at_ms >= sqlc.arg(from_ms)::bigint AND s.at_ms < sqlc.arg(to_ms)::bigint
-UNION SELECT r.match_id FROM mr_refunds r WHERE r.at_ms >= sqlc.arg(from_ms)::bigint AND r.at_ms < sqlc.arg(to_ms)::bigint
-UNION SELECT l.match_id FROM mr_ledger_entries l WHERE l.at_ms >= sqlc.arg(from_ms)::bigint AND l.at_ms < sqlc.arg(to_ms)::bigint;
+-- 沒過寫入守門的場（ops_fenced）整場不讀（RULES.md「完整界線」）。
+SELECT u.id::uuid AS id FROM (
+  SELECT m.id FROM matches m WHERE m.ended_at >= sqlc.arg(from_at)::timestamptz AND m.ended_at < sqlc.arg(to_at)::timestamptz
+  UNION SELECT s.match_id FROM mr_settlements s WHERE s.at_ms >= sqlc.arg(from_ms)::bigint AND s.at_ms < sqlc.arg(to_ms)::bigint
+  UNION SELECT r.match_id FROM mr_refunds r WHERE r.at_ms >= sqlc.arg(from_ms)::bigint AND r.at_ms < sqlc.arg(to_ms)::bigint
+  UNION SELECT l.match_id FROM mr_ledger_entries l WHERE l.at_ms >= sqlc.arg(from_ms)::bigint AND l.at_ms < sqlc.arg(to_ms)::bigint
+) u JOIN matches f ON f.id = u.id WHERE NOT f.ops_fenced;
 
 -- name: OpsMatchesByID :many
 SELECT id, rules_version, ended_at FROM matches WHERE id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY id;

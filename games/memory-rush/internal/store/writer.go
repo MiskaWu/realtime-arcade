@@ -40,6 +40,10 @@ type Writer struct {
 	mu      sync.RWMutex // 保護 closed 與關閉 queue
 	closed  bool
 	pending atomic.Int64 // 已排入、還沒寫完（成功或放棄）的局數
+
+	fmu      sync.Mutex
+	floors   map[*Match]int64 // 還沒寫完的場最早的歸屬時刻（水位停在它們之前，fence.go）
+	released func(*Match)     // 測試用：下限放開之後呼叫（export_test.go）
 }
 
 // NewWriter 建立落庫器；reg 為 nil 時不註冊指標。
@@ -47,6 +51,7 @@ func NewWriter(saver Saver, clk clock.Clock, logger *slog.Logger, reg prometheus
 	w := &Writer{
 		saver: saver, clock: clk, logger: logger,
 		queue:    make(chan *Match, WriterQueueCap),
+		floors:   make(map[*Match]int64),
 		done:     make(chan struct{}),
 		duration: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "mr_persist_duration_seconds", Help: "一局落庫的耗時", Buckets: prometheus.ExponentialBuckets(0.001, 2, 14)}),
 		dropped:  prometheus.NewCounter(prometheus.CounterOpts{Name: "mr_persist_dropped_total", Help: "落庫佇列滿而丟棄重播的局數"}),
@@ -65,10 +70,12 @@ func (w *Writer) Enqueue(rec *Match) bool {
 	defer w.mu.RUnlock()
 	if !w.closed {
 		w.pending.Add(1)
+		w.hold(rec)
 		select {
 		case w.queue <- rec:
 			return true
 		default:
+			w.release(rec)
 			w.pending.Add(-1)
 		}
 	}
@@ -82,7 +89,39 @@ func (w *Writer) Pending() int64 { return w.pending.Load() }
 // SaveNow 同步寫入一局（佇列滿時的局終結果路徑），規則與非同步路徑相同（見 persist）。
 // ctx 結束時不再重試；呼叫端要寫完才算數就傳 context.WithoutCancel。
 func (w *Writer) SaveNow(ctx context.Context, rec *Match) error {
+	w.hold(rec)
+	defer w.release(rec)
 	return w.persist(ctx, rec)
+}
+
+// Floor 是還沒寫完（排隊中或正在寫）的場最早的歸屬時刻；沒有就回 false。
+// 房間在結束之前就把結果交進來（Enqueue 或 SaveNow），所以房間離開登錄表之前，它的結果已經算在這裡。
+func (w *Writer) Floor() (int64, bool) {
+	w.fmu.Lock()
+	defer w.fmu.Unlock()
+	f, ok := int64(0), false
+	for _, v := range w.floors {
+		if !ok || v < f {
+			f, ok = v, true
+		}
+	}
+	return f, ok
+}
+
+func (w *Writer) hold(rec *Match) {
+	w.fmu.Lock()
+	w.floors[rec] = rec.OpsFloorMS()
+	w.fmu.Unlock()
+}
+
+// release 在這一場寫完（成功或放棄）之後才呼叫：水位只在資料提交之後越過它。
+func (w *Writer) release(rec *Match) {
+	w.fmu.Lock()
+	delete(w.floors, rec)
+	w.fmu.Unlock()
+	if w.released != nil {
+		w.released(rec)
+	}
 }
 
 // Run 逐局寫入；Close 後排空佇列才回傳。關機不打斷正在寫的局（排空的期限由 Wait 決定）。
@@ -90,6 +129,7 @@ func (w *Writer) Run(ctx context.Context) {
 	defer close(w.done)
 	for rec := range w.queue {
 		_ = w.persist(context.WithoutCancel(ctx), rec) // 失敗已在 persist 計數與記錄
+		w.release(rec)
 		w.pending.Add(-1)
 	}
 }
