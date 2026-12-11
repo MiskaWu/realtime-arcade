@@ -5,7 +5,7 @@
 //   - 帳本那一側：記憶體帳本在每筆交易生效的同一個操作內寫的分錄（ledger.Journal）。
 //
 // 百家樂沒有資料庫：帳本與局紀錄都在記憶體，重啟就清空。統計紀錄只增不改、有上界，重啟一樣清空，
-// 所以完整界線回 0（SPEC §4 過渡規則）。待遷移：落庫的帳本與局紀錄接上之後，查詢改對落庫資料下。
+// 所以完整界線只對這次開機成立、重啟從零重算（SPEC §4 記憶體儲存的過渡規則，boundary.go）。待遷移：落庫的帳本與局紀錄接上之後，查詢改對落庫資料下。
 package opsstats
 
 import (
@@ -193,15 +193,17 @@ func (j *Journal) add(r rec) {
 
 // view 是某一刻的一致快照：之後的寫入不影響它（只增不改；最後一塊只看當時的長度）。
 type view struct {
-	recs   [][]rec
-	tags   []PlayerDims
-	builds []string
+	recs    [][]rec
+	tags    []PlayerDims
+	builds  []string
+	now     int64 // 讀取點的時刻（Unix 毫秒）：和快照在同一把鎖裡取
+	dropped int64 // 讀取點之前因為上限丟掉的筆數
 }
 
 func (j *Journal) snapshot() view {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	v := view{recs: make([][]rec, len(j.chunks)), tags: j.tags, builds: j.builds.list}
+	v := view{recs: make([][]rec, len(j.chunks)), tags: j.tags, builds: j.builds.list, now: j.now().UnixMilli(), dropped: j.dropped}
 	for i, c := range j.chunks {
 		v.recs[i] = c[:len(c):len(c)]
 	}

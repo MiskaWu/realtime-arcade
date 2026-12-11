@@ -22,11 +22,13 @@ type Service struct {
 	journal *Journal
 	build   string
 	started time.Time
+	bound   bounder // 完整界線的做法（boundary.go）；性質測試換成錯誤的做法
+	step    func()  // 只有測試設：取完快照、算界線之前呼叫，在讀取點與回應之間插入寫入與別的查詢
 }
 
 // NewService 建立統計服務。
 func NewService(j *Journal, build string, started time.Time) *Service {
-	return &Service{journal: j, build: build, started: started}
+	return &Service{journal: j, build: build, started: started, bound: &memBound{}}
 }
 
 // Describe 回報遊戲本身、三區的理論 RTP 與 σ²、每個欄位的來源（SPEC §9 第 2 項）。
@@ -59,9 +61,16 @@ func (s *Service) query(req *pb.QueryStatsRequest, emptyDrill bool) (*pb.QuerySt
 		return nil, err
 	}
 	p.emptyDrill = emptyDrill
-	res, err := run(s.journal.snapshot(), p)
+	// 回報過的最大界線在取快照之前讀（memBound 的說明）；資料與界線出自同一份快照（SPEC §4 性質 3）。
+	prior := s.bound.before()
+	v := s.journal.snapshot()
+	if s.step != nil {
+		s.step()
+	}
+	res, err := run(v, p)
 	if err != nil {
 		return nil, err
 	}
+	res.CompleteUntilUnixMs = s.bound.bound(s.journal, &v, prior)
 	return res, nil
 }
