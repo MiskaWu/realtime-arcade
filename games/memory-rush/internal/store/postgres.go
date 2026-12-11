@@ -57,13 +57,16 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 
 // CreatePlayer 新增玩家。
 func (p *Postgres) CreatePlayer(ctx context.Context, pl Player) error {
+	if err := pl.check(); err != nil {
+		return err
+	}
 	id, err := parseUUID(pl.ID)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	if err := p.q.CreatePlayer(ctx, sqlc.CreatePlayerParams{ID: id, Name: pl.Name}); err != nil {
+	if err := p.q.CreatePlayer(ctx, sqlc.CreatePlayerParams{ID: id, Name: pl.Name, DrillID: optText(pl.Drill), BotCohort: optText(pl.Cohort)}); err != nil {
 		return fmt.Errorf("create player: %w", err)
 	}
 	return nil
@@ -236,3 +239,6 @@ func toInt64(v uint64) int64 {
 	}
 	return int64(v)
 }
+
+// optText 把空字串存成 NULL（訪客沒有演練身分）。
+func optText(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }

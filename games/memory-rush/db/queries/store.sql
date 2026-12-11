@@ -1,5 +1,5 @@
 -- name: CreatePlayer :exec
-INSERT INTO players (id, name) VALUES ($1, $2);
+INSERT INTO players (id, name, drill_id, bot_cohort) VALUES ($1, $2, sqlc.narg(drill_id), sqlc.narg(bot_cohort));
 
 -- name: InsertMatch :exec
 INSERT INTO matches (id, rules_version, seed, seed_commit, final_hash, started_at, ended_at)
@@ -20,6 +20,8 @@ WITH best AS (
   SELECT mp.player_id, max(mp.score) AS best_score, count(*) AS matches_played
   FROM match_players mp
   WHERE mp.day = $1 AND mp.player_id IS NOT NULL
+    -- 演練的 bot 不上排行榜（只有真人）：逐列查玩家主鍵，成本仍只跟當天的座位數有關。
+    AND NOT EXISTS (SELECT 1 FROM players d WHERE d.id = mp.player_id AND d.drill_id IS NOT NULL)
   GROUP BY mp.player_id
   ORDER BY best_score DESC, mp.player_id
   LIMIT $2

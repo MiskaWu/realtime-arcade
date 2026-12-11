@@ -17,7 +17,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
-// fillCohort 是補位 bot 的族群（SPEC §3 bot_cohort）。演練 bot 還沒有：演練憑證帶出種類之前，演練的帳號會算成真人。
+// fillCohort 是補位 bot 的族群（SPEC §3 bot_cohort）。演練 bot 的族群照演練登入時給的（玩家的演練身分）。
 const fillCohort = "fill"
 
 // recKind 是一筆紀錄的種類。
@@ -154,8 +154,11 @@ func (a *acc) addMatch(m *store.OpsMatch) error {
 	}
 	dimsOf := func(r *rec, bet string) dims {
 		d := dims{game: GameID, kind: pb.PlayerKind_PLAYER_KIND_HUMAN, rtp: rtp, build: r.build, bet: bet}
-		if int(r.k.seat) >= len(m.PlayerIDs) || m.PlayerIDs[r.k.seat] == "" {
+		switch {
+		case int(r.k.seat) >= len(m.PlayerIDs) || m.PlayerIDs[r.k.seat] == "":
 			d.kind, d.cohort = pb.PlayerKind_PLAYER_KIND_BOT, fillCohort
+		case m.Drills[r.k.seat].Drill != "": // 演練登入的玩家：那個演練的 bot
+			d.kind, d.drill, d.cohort = pb.PlayerKind_PLAYER_KIND_BOT, m.Drills[r.k.seat].Drill, m.Drills[r.k.seat].Cohort
 		}
 		return d
 	}

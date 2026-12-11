@@ -136,10 +136,22 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 			return r.HashAt(ctx, tick)
 		}
 	}
+	// 演練憑證：長度已在設定檢查過，這裡只會因為那條規則改了才失敗。
+	drill, keyErr := opsmetrics.NewKeys(cfg.DrillKeys...)
+	if keyErr != nil {
+		a.Close()
+		return nil, fmt.Errorf("演練憑證: %w", keyErr)
+	}
+	// 演練登入的失敗上限：設定是常數，這裡只會因為那幾個常數改成非正數才失敗。
+	drillFails, limitErr := api.NewDrillFails()
+	if limitErr != nil {
+		a.Close()
+		return nil, fmt.Errorf("演練登入: %w", limitErr)
+	}
 	a.api = api.New(api.Config{
 		Signer: signer, Matcher: a.match, Store: a.store, WS: http.HandlerFunc(a.Hub.ServeWS), Hash: hash,
 		Web: web, Guests: guests, Conns: conns, Clock: clk, Logger: logger,
-		Proxies: cfg.TrustedProxies,
+		Proxies: cfg.TrustedProxies, Drill: drill, DrillFails: drillFails,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: a.adminHandler(), ReadHeaderTimeout: 5 * time.Second}

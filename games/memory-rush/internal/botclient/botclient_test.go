@@ -2,6 +2,7 @@ package botclient
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -212,3 +213,33 @@ func TestLoginUnderPrefix(t *testing.T) {
 		t.Errorf("請求路徑 %q，應為 %q", paths, want)
 	}
 }
+
+// 驗收 m-drill D5：演練憑證只送 https 或本機；其他服務根連請求都不發。
+func TestDrillLoginOnlyOverSafeTransport(t *testing.T) {
+	for _, base := range []string{"http://example.com", "http://10.0.0.5:8080", "ftp://127.0.0.1", "http://127.0.0.1.example.com"} {
+		hit := false
+		cli := &Client{Base: base, HTTP: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			hit = true
+			return nil, errors.New("不該送出")
+		})}}
+		if _, err := cli.DrillLogin(t.Context(), "b", "d1", "a", "secret"); !errors.Is(err, ErrInsecureDrill) || hit {
+			t.Errorf("%s：應回 ErrInsecureDrill 且不送出，得 %v（送出 %v）", base, err, hit)
+		}
+	}
+	for _, base := range []string{"https://example.com/memory-rush", "http://127.0.0.1:8080", "http://localhost:8080", "http://[::1]:8080"} {
+		var got *http.Request
+		cli := &Client{Base: base, HTTP: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			got = r
+			return nil, errors.New("停在這裡")
+		})}}
+		_, _ = cli.DrillLogin(t.Context(), "b", "d1", "a", "secret")
+		if got == nil || got.Header.Get("Authorization") != "Bearer secret" || got.URL.Query().Get("drill_id") != "d1" || got.URL.Query().Get("bot_cohort") != "a" ||
+			!strings.HasSuffix(got.URL.Path, "/v1/auth/drill") {
+			t.Errorf("%s：應送出演練登入，得 %v", base, got)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
