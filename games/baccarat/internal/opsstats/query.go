@@ -14,6 +14,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // GameID 是百家樂在營運統計裡的遊戲代號（等於 games/<id>）。
@@ -63,18 +64,8 @@ var (
 	versionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 
-// Error 是統計端點的錯誤：HTTP 狀態碼與 arcadeops.v1.Error（SPEC §7）。Message 只給人看，不含玩家資訊與內部細節。
-type Error struct {
-	Status       int
-	Code         pb.ErrorCode
-	Message      string
-	RetryAfterMS uint32
-}
-
-func (e *Error) Error() string { return fmt.Sprintf("%d %s: %s", e.Status, e.Code, e.Message) }
-
-func invalid(format string, args ...any) *Error {
-	return &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf(format, args...)}
+func invalid(format string, args ...any) *opsmetrics.Error {
+	return &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf(format, args...)}
 }
 
 // dims 是一列的維度值；不在 group_by 裡的維度是零值（全部加總）。
@@ -106,12 +97,15 @@ type plan struct {
 	single bool
 	// noOps：filter 指定了 RTP 版本或下注種類，operations_rows 是空的（SPEC §4「過濾」）。
 	noOps bool
+	// emptyDrill：外殼要排除演練編號為空的紀錄（營運後台範圍，platform/opsmetrics/SPEC.md §2）。放在 match 裡，
+	// 累加、重複計數與列數上限都先經過它。
+	emptyDrill bool
 }
 
 // validate 依 SPEC §4、§7 檢查請求；不認得的值一律拒絕，不回部分結果。
-func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
+func validate(req *pb.QueryStatsRequest) (*plan, *opsmetrics.Error) {
 	if req.GetInterfaceVersion() != InterfaceVersion {
-		return nil, &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, Message: fmt.Sprintf("interface_version 只支援 %d", InterfaceVersion)}
+		return nil, &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION, Message: fmt.Sprintf("interface_version 只支援 %d", InterfaceVersion)}
 	}
 	p := &plan{from: req.GetFromUnixMs(), to: req.GetToUnixMs(), bucket: req.GetBucket(), group: map[pb.Dimension]bool{}, filter: req.GetFilter()}
 	limit, ok := maxRange[p.bucket]
@@ -128,7 +122,7 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 		return nil, invalid("範圍兩端要對齊分桶的邊界（台北時間）")
 	}
 	if p.to-p.from > limit {
-		return nil, &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE, Message: "範圍超過這種分桶的上限"}
+		return nil, &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_RANGE_TOO_LARGE, Message: "範圍超過這種分桶的上限"}
 	}
 	for _, d := range req.GetGroupBy() {
 		if d <= pb.Dimension_DIMENSION_UNSPECIFIED || d > pb.Dimension_DIMENSION_BET_TYPE {
@@ -151,7 +145,7 @@ func validate(req *pb.QueryStatsRequest) (*plan, *Error) {
 	return p, nil
 }
 
-func checkFilter(f *pb.DimensionFilter) *Error {
+func checkFilter(f *pb.DimensionFilter) *opsmetrics.Error {
 	switch f.GetPlayerKind() {
 	case pb.PlayerKind_PLAYER_KIND_UNSPECIFIED, pb.PlayerKind_PLAYER_KIND_HUMAN, pb.PlayerKind_PLAYER_KIND_BOT:
 	default:
@@ -224,9 +218,12 @@ func (p *plan) buckets() []*pb.BucketInfo {
 
 func (p *plan) in(at int64) bool { return at >= p.from && at < p.to }
 
-// match 依 filter 判斷；ops 為真時不看 RTP 版本與下注種類（營運列沒有這兩個維度）。
+// match 依排除條件與 filter 判斷；ops 為真時不看 RTP 版本與下注種類（營運列沒有這兩個維度）。
 func (p *plan) match(d dims, ops bool) bool {
 	f := p.filter
+	if p.emptyDrill && d.drill == "" {
+		return false
+	}
 	eq := func(want *string, got string) bool { return want == nil || *want == got }
 	if k := f.GetPlayerKind(); k != pb.PlayerKind_PLAYER_KIND_UNSPECIFIED && k != d.kind {
 		return false
@@ -398,7 +395,7 @@ type opsAcc struct {
 }
 
 // run 對一個快照算出回應。只讀快照，所以同一個回應裡的資料來自同一個讀取點。
-func run(v view, p *plan) (*pb.QueryStatsResponse, *Error) {
+func run(v view, p *plan) (*pb.QueryStatsResponse, *opsmetrics.Error) {
 	ix := indexOf(&v)
 	econ := map[gkey]*econAcc{}
 	ops := map[gkey]*opsAcc{}
@@ -472,7 +469,7 @@ func run(v view, p *plan) (*pb.QueryStatsResponse, *Error) {
 		countDuplicates(p, dupSources, opsAt)
 	}
 	if len(econ) > maxRows || len(ops) > maxRows {
-		return nil, &Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_TOO_MANY_ROWS, Message: "列數超過上限，請縮小範圍或減少分組"}
+		return nil, &opsmetrics.Error{Status: http.StatusBadRequest, Code: pb.ErrorCode_ERROR_CODE_TOO_MANY_ROWS, Message: "列數超過上限，請縮小範圍或減少分組"}
 	}
 	return &pb.QueryStatsResponse{
 		EconomyRows: economyRows(p, econ), OperationsRows: operationsRows(ops), Buckets: p.buckets(),

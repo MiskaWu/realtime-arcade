@@ -1,12 +1,14 @@
 package opsstats
 
 import (
+	"context"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // displayName 是給人看的遊戲名稱。
@@ -44,12 +46,19 @@ func (s *Service) Describe() *pb.DescribeResponse {
 	return out
 }
 
-// Query 回答 QueryStats；錯誤一律是 *Error。
-func (s *Service) Query(req *pb.QueryStatsRequest) (*pb.QueryStatsResponse, error) {
+// Query 回答 QueryStats（opsmetrics.Backend）；錯誤一律是 *opsmetrics.Error。外殼已經驗過金鑰、本文與範圍，
+// 這裡照 SPEC §3、§4 驗欄位，並在累加與列數上限之前套用排除條件。
+func (s *Service) Query(_ context.Context, req *pb.QueryStatsRequest, ex opsmetrics.Exclusion) (*pb.QueryStatsResponse, error) {
+	return s.query(req, ex.EmptyDrill())
+}
+
+// query 是 Query 的本體；emptyDrill 為真時排除演練編號為空的紀錄（真人與補位 bot）。
+func (s *Service) query(req *pb.QueryStatsRequest, emptyDrill bool) (*pb.QueryStatsResponse, error) {
 	p, err := validate(req)
 	if err != nil {
 		return nil, err
 	}
+	p.emptyDrill = emptyDrill
 	res, err := run(s.journal.snapshot(), p)
 	if err != nil {
 		return nil, err

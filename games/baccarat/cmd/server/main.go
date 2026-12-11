@@ -1,7 +1,8 @@
-// Command server 是百家樂伺服器：讀設定、開兩個 listener、收到 SIGTERM／SIGINT 後打完這一局再關。
+// Command server 是百家樂伺服器：讀設定、開公開埠與管理埠、收到 SIGTERM／SIGINT 後打完這一局再關。
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -31,7 +32,7 @@ func run(logger *slog.Logger) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	a, err := app.New(ctx, cfg, logger, clock.Real{}, build())
+	a, err := app.New(ctx, cfg, logger, clock.Real{}, cmp.Or(cfg.BuildVersion, gitBuild()))
 	if err != nil {
 		return fmt.Errorf("assemble: %w", err)
 	}
@@ -45,21 +46,16 @@ func run(logger *slog.Logger) error {
 		_ = pub.Close()
 		return fmt.Errorf("listen admin: %w", err)
 	}
-	l := app.Listeners{Public: pub, Admin: adm}
-	if cfg.StatsAddr != "" { // 營運統計的監聽埠：設定了營運金鑰才開（config 檢查過兩者一起給）
-		if l.Stats, err = lc.Listen(ctx, "tcp", cfg.StatsAddr); err != nil {
-			_, _ = pub.Close(), adm.Close()
-			return fmt.Errorf("listen stats: %w", err)
-		}
-	}
-	if err := a.Serve(ctx, l); err != nil {
+	// 營運統計的監聽（有 MR_STATS_PORT 才開）由 app 在 Serve 裡經 svclink 開，綁在 edge 網段裡自己的位址。
+	if err := a.Serve(ctx, app.Listeners{Public: pub, Admin: adm}); err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
 }
 
-// build 是 git 版本（vcs.revision 前 12 碼，有未提交變更時加 -dirty）；寫進 Welcome.server_build 與重播檔。
-func build() string {
+// gitBuild 是沒給 MR_BUILD_VERSION 時的部署版本：git 版本（vcs.revision 前 12 碼，有未提交變更時加 -dirty），沒有就是 dev。
+// 部署版本寫進 Welcome.server_build、統計的 build_version 與 Describe。
+func gitBuild() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"
