@@ -39,7 +39,8 @@ die() { echo "site.test.sh：$*"; exit 1; }
 site() {
   local to=$1
   shift
-  "$here/build.sh" "$project" localhost/realtime-arcade:site-test "$domain" "$to.d" "$@" >"$tmp/build.log" 2>&1 ||
+  # 標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，check.sh 就擋
+  "$here/build.sh" "$project" localhost/realtime-arcade:sha-5173e57 "$domain" "$to.d" "$@" >"$tmp/build.log" 2>&1 ||
     { cat "$tmp/build.log"; die "範本產生不出部署包（$*）"; }
   sed "s#^$domain {#http://$domain:8080 {#" "$to.d/$project/site.caddy" >"$to"
   grep -q "^http://$domain:8080 {" "$to" || die "站台設定裡找不到「$domain {」這一行"
