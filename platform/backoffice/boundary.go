@@ -128,7 +128,7 @@ func (t *Tracker) Regressed(game string) bool {
 	return s != nil && s.Regressed
 }
 
-// Clear 是人工確認後清除「界線倒退」標記（cmd/backoffice 的 -clear-regression）。M 保留。
+// Clear 是人工確認後清除「界線倒退」標記。M 保留。部署的進入點還沒有接清除指令：狀態目前放在暫存資料夾，重啟就清掉；放進卷時一起接。
 func (t *Tracker) Clear(game string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()

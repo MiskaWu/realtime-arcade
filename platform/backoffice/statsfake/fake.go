@@ -19,6 +19,8 @@ import (
 
 	opsv1 "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 const (
@@ -120,7 +122,9 @@ func (f *Fake) Describe(_ context.Context, _ *opsv1.DescribeRequest) (*opsv1.Des
 	return proto.Clone(f.describe).(*opsv1.DescribeResponse), nil
 }
 
-// QueryStats 實作 statsapi.Client。
+// QueryStats 實作 statsapi.Client，照營運後台的身分會碰到的樣子回答：遊戲的統計監聽掛在 backoffice 範圍
+// （SPEC §2；ADR-0006 決策 3），範圍外的請求形狀回 403 FORBIDDEN，合的請求在累加之前排除 drill_id 為空的紀錄
+// （補位 bot 與真人）。後台送出不合範圍的查詢，在替身上就會失敗，不會等接上真的遊戲才發現。
 func (f *Fake) QueryStats(_ context.Context, req *opsv1.QueryStatsRequest) (*opsv1.QueryStatsResponse, error) {
 	f.mu.Lock()
 	n := len(f.requests)
@@ -135,12 +139,20 @@ func (f *Fake) QueryStats(_ context.Context, req *opsv1.QueryStatsRequest) (*ops
 			return nil, err
 		}
 	}
+	if err := opsmetrics.CheckScope(svclink.ScopeBackoffice(), req); err != nil {
+		return nil, &statsapi.Error{HTTPStatus: http.StatusForbidden, Code: opsv1.ErrorCode_ERROR_CODE_FORBIDDEN, Message: err.Error()}
+	}
+	return f.query(req, true)
+}
+
+// query 驗請求並回答；excludeEmptyDrill 是外殼交來的排除條件（opsmetrics.Exclusion.EmptyDrill）。
+func (f *Fake) query(req *opsv1.QueryStatsRequest, excludeEmptyDrill bool) (*opsv1.QueryStatsResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := validate(req); err != nil {
 		return nil, err
 	}
-	return f.answer(req), nil
+	return f.answer(req, excludeEmptyDrill), nil
 }
 
 func badRequest(code opsv1.ErrorCode, msg string) error {
@@ -229,7 +241,7 @@ func compareDims(a, b *opsv1.Dimensions) int {
 	)
 }
 
-func (f *Fake) answer(req *opsv1.QueryStatsRequest) *opsv1.QueryStatsResponse {
+func (f *Fake) answer(req *opsv1.QueryStatsRequest, excludeEmptyDrill bool) *opsv1.QueryStatsResponse {
 	from, to := req.GetFromUnixMs(), req.GetToUnixMs()
 	flt := req.GetFilter()
 	single := f.singleCombo(req)
@@ -239,6 +251,9 @@ func (f *Fake) answer(req *opsv1.QueryStatsRequest) *opsv1.QueryStatsResponse {
 	ops := map[string]*opsv1.OperationsRow{}
 	for _, r := range f.records {
 		if r.AtUnixMs < from || r.AtUnixMs >= to || !matches(flt, r.Dims) {
+			continue
+		}
+		if excludeEmptyDrill && r.Dims.GetDrillId() == "" {
 			continue
 		}
 		if r.Econ != nil {

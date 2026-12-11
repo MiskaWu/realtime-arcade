@@ -27,6 +27,7 @@ type pageData struct {
 	Summary   string
 	RangeNote string
 	Notice    string
+	Deployed  string // 預備環境用本次部署的版本時，說明只顯示這一版上的演練
 	Alert     alertData
 	CmpTitle  string
 	CmpGames  []navData    // 對照表的欄（寬螢幕）與清單（窄螢幕）
@@ -257,6 +258,9 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 	}
 	if v.Demo {
 		p.Demo = DemoNotice
+	}
+	if v.DeployedBuild != "" {
+		p.Deployed = fmt.Sprintf("只顯示整次都跑在目前部署版本（%s）上的演練；main 每次合併就會換版。", v.DeployedBuild)
 	}
 	for _, k := range Ranges {
 		p.Tabs = append(p.Tabs, tabData{Href: base + "?range=" + string(k), Label: rangeLabels[k], Current: k == rk})

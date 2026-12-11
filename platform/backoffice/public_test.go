@@ -7,12 +7,17 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	opsv1 "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsfake"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 func at(minutesAfterOpen int64) int64 { return openAlign + minutesAfterOpen*minuteMs }
@@ -215,35 +220,104 @@ func TestPublicJudgmentErrors(t *testing.T) {
 	}
 }
 
-// 允許清單填入不合 SPEC §3 格式的版本時，設定被拒收。
+// 允許清單填入不合 SPEC §3 格式的版本、dev 或 unknown 時，設定被拒收；連線與遊戲的欄位不合也拒收。
 func TestConfigRejectsBadValues(t *testing.T) {
-	base := "listen: \":8090\"\nbase_path: /ops/\nstate_file: /var/lib/backoffice/state.json\ngames:\n" +
-		"  - id: memory-rush\n    stats_url: http://memory-rush:9100\n    key_env: OPS_KEY_MEMORY_RUSH\n    launch_day: \"2026-12-01\"\n" +
+	base := "link:\n  project: arcade-next\n  port: 9100\n  bundle_file: /run/secrets/svc\ngames:\n" +
+		"  - id: memory-rush\n    launch_day: \"2026-12-01\"\n" +
 		"    public:\n      enabled: true\n      opened_at: 2026-12-05T10:00:30+08:00\n      allowed_builds: [%s]\n"
-	if _, err := backoffice.ParseConfig([]byte(sprintf(base, `"v1.2.3"`))); err != nil {
+	if _, err := backoffice.ParseConfig([]byte(sprintf(base, `"v1.2.3"`)), "prod"); err != nil {
 		t.Fatalf("合格的設定被拒收：%v", err)
 	}
-	for _, bad := range []string{`"v 1"`, `"b/1"`, `""`, `"` + longString(65) + `"`, `"版本一"`} {
-		if _, err := backoffice.ParseConfig([]byte(sprintf(base, bad))); !errors.Is(err, backoffice.ErrConfig) {
+	for _, bad := range []string{`"v 1"`, `"b/1"`, `""`, `"` + longString(65) + `"`, `"版本一"`, `"dev"`, `"unknown"`} {
+		if _, err := backoffice.ParseConfig([]byte(sprintf(base, bad)), "prod"); !errors.Is(err, backoffice.ErrConfig) {
 			t.Errorf("允許清單 %s 應該被拒收，得到 %v", bad, err)
 		}
 	}
-	others := map[string]string{
-		"遊戲代號不合格式":         `id: memory-rush` + "\n",
-		"開了開關卻沒有開放時刻":      "opened_at: 2026-12-05T10:00:30+08:00\n",
-		"base_path 沒有斜線結尾": "base_path: /ops/\n",
+	others := map[string][2]string{
+		"遊戲代號不合格式":         {"id: memory-rush\n", "id: Memory_Rush\n"},
+		"開了開關卻沒有開放時刻":      {"opened_at: 2026-12-05T10:00:30+08:00\n", ""},
+		"專案名稱不合格式":         {"project: arcade-next\n", "project: Arcade_Next\n"},
+		"沒有埠":              {"port: 9100\n", "port: 0\n"},
+		"憑據不是絕對路徑":         {"bundle_file: /run/secrets/svc\n", "bundle_file: secrets/svc\n"},
+		"舊的明文位址欄位（不認得的欄位）": {"launch_day:", "stats_url: http://memory-rush:9100\n    launch_day:"},
 	}
-	replace := map[string]string{
-		"遊戲代號不合格式":         "id: Memory_Rush\n",
-		"開了開關卻沒有開放時刻":      "",
-		"base_path 沒有斜線結尾": "base_path: /ops\n",
-	}
-	for name, from := range others {
-		cfg := replaceOnce(sprintf(base, `"v1"`), from, replace[name])
-		if _, err := backoffice.ParseConfig([]byte(cfg)); !errors.Is(err, backoffice.ErrConfig) {
+	for name, r := range others {
+		cfg := replaceOnce(sprintf(base, `"v1"`), r[0], r[1])
+		if _, err := backoffice.ParseConfig([]byte(cfg), "prod"); !errors.Is(err, backoffice.ErrConfig) {
 			t.Errorf("%s：應該被拒收，得到 %v", name, err)
 		}
 	}
+}
+
+// 驗收 BR3：上線日自檢只看演練的列（SPEC §11）：上線日之前只有補位 bot 與真人的資料時照常判斷；有演練列時是設定錯誤。
+func TestPublicSelfCheckIgnoresFillBots(t *testing.T) {
+	h := newHarness(t, true)
+	h.fake.Add(fillRec(launchMs-3*dayMs, 10, 9), humanRec(launchMs-2*dayMs, 10, 9), drillRec(at(10), "d1", 100, 90))
+	v := h.build()
+	if g := gameOf(t, v); g.Status != backoffice.StatusOK {
+		t.Fatalf("上線日之前只有補位 bot 與真人時照常判斷，得到 %v", g.Status)
+	}
+	if got := drillsOf(v); !slices.Equal(got, []string{"d1"}) {
+		t.Errorf("應該公開 d1，得到 %v", got)
+	}
+}
+
+// 驗收 BR2：後台白名單的每一個查詢形狀（判斷與顯示）都通過 opsmetrics 的 backoffice 範圍檢查（SPEC §11 L3：直接拿白名單逐一
+// 呼叫範圍檢查，不靠遊戲替身）；而且一次刷新實際送出的查詢，分組都在白名單裡。
+func TestEveryQueryShapeInBackofficeScope(t *testing.T) {
+	shapes := backoffice.QueryShapes()
+	if len(shapes) < 4 {
+		t.Fatalf("白名單至少有開放前、自檢、版本、經濟、營運幾種形狀，得到 %d 種", len(shapes))
+	}
+	for name, req := range shapes {
+		if err := opsmetrics.CheckScope(svclink.ScopeBackoffice(), req); err != nil {
+			t.Errorf("白名單的形狀 %s 不在 backoffice 範圍內：%v", name, err)
+		}
+	}
+	h := newHarness(t, true)
+	h.fake.Add(drillRec(launchMs+dayMs, "d0", 1, 1), drillRec(at(10), "d1", 100, 90))
+	h.build()
+	for _, r := range h.fake.Requests() {
+		if err := opsmetrics.CheckScope(svclink.ScopeBackoffice(), r); err != nil {
+			t.Errorf("送出的查詢不在 backoffice 範圍內：%v（%v）", err, r)
+		}
+		found := false
+		for _, s := range shapes {
+			if slices.Equal(s.GetGroupBy(), r.GetGroupBy()) && proto.Equal(s.GetFilter(), r.GetFilter()) && s.GetBucket() == r.GetBucket() {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("送出的查詢形狀不在白名單裡：%v", r)
+		}
+	}
+}
+
+// 驗收 BR5（裁決 D-2026-12-11-D-01 條件 8）：用本次部署的版本時，頁面照實寫明只顯示整次都跑在這一版上的演練；
+// 一次演練有任何資料來自別的版本就整次不公開。手填清單的頁面不出現這句。
+func TestPublicDeployedBuildOnly(t *testing.T) {
+	h := newHarness(t, true)
+	h.cfg.Public.AllowedBuilds = []string{"sha-1a2b3c4"}
+	h.cfg.Public.AllowDeployedBuild = true
+	mixed := drillRec(at(12), "d2", 5, 5)
+	mixed.Dims.BuildVersion = "sha-0000000"
+	h.fake.Add(redeploy(drillRec(at(10), "d1", 100, 90)), redeploy(drillRec(at(11), "d2", 100, 90)), mixed)
+	v := h.build()
+	if got := drillsOf(v); !slices.Equal(got, []string{"d1"}) {
+		t.Fatalf("只公開整次都在本次部署版本上的 d1，得到 %v", got)
+	}
+	_, _, body := render(t, v, "/ops/?range=all")
+	mustContain(t, body, "只顯示整次都跑在目前部署版本（sha-1a2b3c4）上的演練；main 每次合併就會換版。")
+
+	manual := newHarness(t, true)
+	manual.fake.Add(drillRec(at(10), "d1", 100, 90))
+	_, _, body = render(t, manual.build(), "/ops/?range=all")
+	mustNotContain(t, body, "目前部署版本")
+}
+
+func redeploy(r statsfake.Record) statsfake.Record {
+	r.Dims.BuildVersion = "sha-1a2b3c4"
+	return r
 }
 
 // 縱深防禦：已經上公開頁面的演練 d4，補寫一筆早於開放時刻的資料後，下一次重算就沒有 d4。
@@ -351,5 +425,30 @@ func TestPublicCTakesVersionQueryBoundary(t *testing.T) {
 		if slices.Contains(r.GetGroupBy(), opsv1.Dimension_DIMENSION_RTP_VERSION) || isOpsDisplay(r) {
 			t.Fatalf("C 是 0 時不應該送顯示查詢，卻送了 %v", r)
 		}
+	}
+}
+
+// 遊戲給的文字一律限長度再顯示（SPEC §10 D 列；ADR-0006「類 B 的影響範圍」：冒充遊戲的一方能回任意文字），跳脫由範本做。
+// 演練編號不合 SPEC §3 格式（[a-z0-9-]{1,40}）的列不公開。
+func TestGameTextLimited(t *testing.T) {
+	page := func(n int) string {
+		h := newHarness(t, true)
+		huge := strings.Repeat("長", n)
+		d := describe()
+		d.DisplayName = huge
+		d.MetricSources[0].Description, d.MetricSources[0].Query = huge, huge
+		d.TheoreticalRtps[0].MathReportPath = huge
+		h.fake.SetDescribe(d)
+		h.fake.Add(drillRec(at(10), "d1", 100, 90), drillRec(at(10), strings.Repeat("x", 41), 100, 90), drillRec(at(10), "D_UP", 100, 90))
+		v := h.build()
+		if got := drillsOf(v); !slices.Equal(got, []string{"d1"}) {
+			t.Fatalf("只公開格式合規則的 d1，得到 %v", got)
+		}
+		_, _, body := render(t, v, "/ops/?range=all")
+		return body
+	}
+	// 長度有上限：遊戲回五萬字和回剛好超過上限的字，頁面一樣長。
+	if a, b := strings.Count(page(50_000), "長"), strings.Count(page(2001), "長"); a != b || a == 0 {
+		t.Errorf("遊戲給的長文字沒有限長度：五萬字時頁面有 %d 個字，2001 字時 %d 個", a, b)
 	}
 }

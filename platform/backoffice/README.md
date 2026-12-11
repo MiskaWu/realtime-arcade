@@ -1,6 +1,6 @@
 # platform/backoffice：營運後台（公開唯讀頁）
 
-決策在 [ADR-0002](../../docs/adr/0002-ops-backoffice.md)，介面在 [platform/opsmetrics/SPEC.md](../opsmetrics/SPEC.md)，驗收條件在 [docs/acceptance/d-backoffice-v1.md](../../docs/acceptance/d-backoffice-v1.md)。
+決策在 [ADR-0002](../../docs/adr/0002-ops-backoffice.md)，介面在 [platform/opsmetrics/SPEC.md](../opsmetrics/SPEC.md)，驗收條件在 [docs/acceptance/d-backoffice-v1.md](../../docs/acceptance/d-backoffice-v1.md) 與 [d-backoffice-real.md](../../docs/acceptance/d-backoffice-real.md)（接真資料）。
 
 ## 這一版放什麼
 
@@ -19,9 +19,11 @@
 
 ## 示範模式與正式模式
 
-- **示範模式**（`cmd/server`，示範資料在 `demo/`）：三款都接契約替身（`statsfake`），數字是寫好的。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
-- **正式模式**（`cmd/backoffice`）：只接設定檔裡各款的統計端點，沒有示範標示。統計端點還沒接上時：開關關著的款不連、不需要金鑰，顯示「檢查中」；開關打開的款要有營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，端點回界線 0 就顯示「等待資料」。三種都沒有任何數字。
-- 判斷跟著資料來源走，進入點不用另外打開：用戶端實作 `statsapi.Synthetic` 而且回 true（替身就是），這次刷新就是示範模式。只要有一款是替身，整頁都標示範，寧可把真數字也標成示範，不會把替身的數字當成實際營運數字。
+只有一個進入點 `cmd/server`，部署單元的 `MR_STAGE` 選模式（驗收 [d-backoffice-real.md](../../docs/acceptance/d-backoffice-real.md) BR4）：
+
+- **示範模式**（`MR_STAGE` 沒設或 `prod`；示範資料在 `demo/`）：三款都接契約替身（`statsfake`），數字是寫好的。正式環境在主機平台修好前沒有到遊戲的連線（ADR-0006 決策 5），所以正式站是這個模式。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
+- **正式模式**（`MR_STAGE=next`，預備站）：讀內嵌的 [sites/next.yaml](sites/next.yaml)，經 `platform/svclink` 呼叫各款的統計監聽，沒有示範標示。開關關著的款不連、不需要金鑰與憑據，顯示「檢查中」；開關打開的款要有憑據與營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，遊戲回界線 0 就顯示「等待資料」。三種都沒有任何數字。允許的版本是部署單元給的 `MR_BUILD_VERSION`（SPEC §11 預備環境的寫法，裁決 [D-2026-12-11-D-01](../../docs/decisions/2026-12-11-D-01.md)），頁面照實寫明只顯示整次都跑在這一版上的演練；它沒給或不是 `sha-` 加 7 位十六進位就不啟動。其他 `MR_STAGE` 值不啟動。
+- 頁面標不標示範跟著資料來源走：用戶端實作 `statsapi.Synthetic` 而且回 true（替身就是），這次刷新就是示範模式。只要有一款是替身，整頁都標示範，寧可把真數字也標成示範，不會把替身的數字當成實際營運數字。
 
 ## 怎麼做的
 
@@ -29,11 +31,12 @@
 |---|---|
 | `gate.go` | SPEC §11 的開放判斷：上線日自檢、開放前的演練、用過的版本、C 的順序、超過 366 天分段查 |
 | `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
-| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等 `-clear-regression` |
+| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等人工清除（`Tracker.Clear`；進入點的清除指令等狀態放進卷時再接） |
 | `rtp.go` | 容許帶與判定 |
 | `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流（鍵與表用 `platform/sourcelimit` 的 `Rate`：IPv4 一個位址、IPv6 一段 /64 算一個來源）；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
-| `statsapi/` | 後台呼叫統計端點的連接埠與 HTTP 轉接器 |
-| `statsfake/` | 契約替身：各遊戲的統計端點實作之前，用它做頁面、測試與展示 |
+| `statsapi/` | 後台呼叫統計端點的連接埠，與經 `platform/svclink` 的轉接器（`LinkClient`） |
+| `config.go`、`sites/` | 各環境的設定（內嵌；目前只有預備站）：連線、每款的上線日與公開開關；營運金鑰與憑據不在設定裡 |
+| `statsfake/` | 契約替身：照 `backoffice` 範圍回答（範圍外 403、排除沒有演練編號的紀錄），用它做頁面、測試與展示；`Backend()` 把它掛到 `opsmetrics` 外殼與真的 `svclink` 監聽上測用戶端 |
 | `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
 | `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200 |
 
@@ -50,33 +53,28 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 
 ## 部署需要（交 B 線）
 
-- **目前部署的是示範版 `cmd/server`**（協調線 2026-12-10：統計端點接上前先用示範資料上預備站與正式站）。部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`。不讀設定檔、不需要金鑰；資料在記憶體裡，重啟就以啟動時刻重造。限流每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；`MR_TRUSTED_PROXIES` 格式不對就不啟動。
-- 下面是接上真的統計端點之後的正式版 `cmd/backoffice`：
-- **服務**：`backoffice`，執行檔 `go build ./platform/backoffice/cmd/backoffice`，`backoffice -config /etc/backoffice/config.yaml`。
-- **埠**：容器內 `8090`（設定檔 `listen`），只接反向代理；對外路徑 `https://arcade-next.miskawu.com/ops/` 原樣轉過來（不去掉 `/ops/` 前綴）。
-- **健康檢查**：`GET /ops/healthz` 回 200 與 `ok`，不受限流。第一次刷新完成前頁面回 503，健康檢查照常 200。
-- **連到遊戲**：每款遊戲的統計監聽埠走本專案的內部網路（`stats_url`，例如 `http://memory-rush:9100`）；後台不需要對外連線、不連任何資料庫。
-- **秘密**：每款一把營運金鑰，放在 `key_env` 指名的環境變數，至少 32 位元組；開關關閉的遊戲不需要。
-- **狀態檔**：`state_file` 要放在持久的磁碟區（例如 `/var/lib/backoffice/state.json`）：界線倒退的標記要在重啟後仍在。
-- **反向代理**：`trusted_proxies` 列 edge-caddy 的固定位址（單一的本機或私有位址，名稱與網段拒收）。只有從它連進來的請求才採用它覆寫的 `X-Real-IP`，限流才按訪客分開算；其他來源一律用連線位址，`X-Forwarded-For` 不看。設定檔裡不認得的欄位（例如舊的 `trusted_proxy_hops`）直接拒收。
-- 設定範例：[config.example.yaml](config.example.yaml)。
+- **進入點**：部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`，不受限流。第一次刷新完成前頁面回 503。
+- **限流**：每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；格式不對就不啟動。
+- **環境**：`MR_STAGE`（預備站 `next`、正式站 `prod`）與 `MR_BUILD_VERSION`（映像標籤，和遊戲的單元同一個值）。
+- **連到遊戲**（預備站、開關打開的款才需要）：遊戲的統計監聽走 `edge` 網路上的雙向憑證（ADR-0006）。設定只寫專案與埠（`link.project`、`link.port`）：後台出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`，依序試位子別名 `<專案>-<遊戲>-a`、`-b`。憑據是 podman secret `<專案>_svc_backoffice` 以檔案掛在 `link.bundle_file`（`/run/secrets/svc`）；每款一把營運金鑰，環境變數 `MR_OPS_KEY_<遊戲代號轉大寫、連字號換底線>`（例如 `MR_OPS_KEY_SLOTS`），至少 32 位元組。後台不連任何資料庫。
+- **狀態檔**：界線倒退的標記（SPEC §4）目前寫在暫存資料夾，重啟就清掉；接上第一款遊戲時，部署要同時給後台一個卷（容器的根目錄唯讀），進入點改讀它並補上人工清除標記的指令。
 
 ## 每款遊戲要實作的最小端點（交協調線分派）
 
 公開頁第一版只用到下面這些；完整介面見 SPEC，這裡是「讓這一頁有數字」的最小集。
 
-1. **統計監聽埠**：獨立的內部監聽位址，`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，`application/x-protobuf`，`Authorization: Bearer <營運金鑰>`（SPEC §2；比較方式與錯誤碼照 §2、§7）。
+1. **統計監聽**：用 `platform/svclink` 開一個 `backoffice` 範圍的監聽，路由交給 `platform/opsmetrics` 的外殼（`NewShell(...).Routes(keys)`），不自己寫 HTTP 處理與金鑰比較。部署給的變數與秘密見 ADR-0006 與部署包；`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，`application/x-protobuf`，`Authorization: Bearer <營運金鑰>`（SPEC §2）。
 2. **`Describe`**：`game_id`、`display_name`、`build_version`、`interface_version = 1`、`settlement_scope`；`theoretical_rtps` 列出每個（RTP 版本, 下注種類）的 `rtp`、`payout_variance_per_unit`、`math_report_path`；`metric_sources` 至少列出 `wager_total`、`payout_total`、`refund_total`、`settlements`、`event_wager_sq_sum`、`rounds`、`online_peak`、`online_sample_sum`（沒做的標 `SOURCE_KIND_NOT_PROVIDED`，頁面顯示「無資料」）。
    **`metric_sources` 的 `description`、`query` 與 `math_report_path` 會原樣放上公開頁**（點開數字就看得到），所以只能寫給訪客看也無妨的內容：不放內部主機名稱或位址、資料庫或服務帳號、連線字串、金鑰與內部網址。查詢原文寫表與欄位就好，參數用 `$1` 之類的佔位。
 3. **`QueryStats`**，第一版只需要：
    - `bucket = BUCKET_ALL`，範圍對齊分鐘、最長 366 天（後台會分段）。
    - `filter.player_kind = PLAYER_KIND_BOT`。
-   - `group_by` 這四種：不分組、`[drill_id]`、`[drill_id, build_version]`、`[drill_id, rtp_version, bet_type]`。
+   - `group_by` 這三種（白名單在 `gate.go`，全部合 `backoffice` 範圍）：`[drill_id]`、`[drill_id, build_version]`、`[drill_id, rtp_version, bet_type]`。
    - 經濟列：`wager_total`、`payout_total`、`settlements`、`refund_total`、`event_wager_sq_sum`（列是單一組合時）。
    - 營運列：`rounds`、`online_peak`、`online_sample_sum`；`buckets[].online_sample_count`。
    - `complete_until_unix_ms`：通過 SPEC §9「完整界線」四條性質測試之前回 0（後台那款就顯示「尚無已完成的資料」）。
 4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。
-5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，正式環境部署了通過測試的版本，之後由後台設定打開開關、填入允許的版本。
+5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，並寫進該款 `RULES.md`（一行裡有「演練與真人不同房」與反引號的測試名；預備站的設定打開開關時，`TestSiteOpenGamesHaveIsolationRule` 讀這一行，沒有就紅）。之後由後台設定打開開關：正式環境填入允許的版本；預備站用本次部署的版本，遊戲要讀部署單元給的 `MR_BUILD_VERSION` 當 `build_version`，對不上的演練不公開。
 
 各款要注意的地方：
 

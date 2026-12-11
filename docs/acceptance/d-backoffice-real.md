@@ -1,0 +1,18 @@
+# D 營運後台接真資料（預備站）：驗收條件
+
+來源：協調線 2026-12-11 指派（擁有者：「不太可能用演的，缺的功能都要趕快補上」），[ADR-0002](../adr/0002-ops-backoffice.md) 決策 2、8，[ADR-0006](../adr/0006-platform-to-game-link.md) 決策 2、3、5、7，
+統計介面規格 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §2、§4、§10 D 列、§11，裁決 [D-2026-12-11-D-01](../decisions/2026-12-11-D-01.md)（預備站的允許版本）。
+
+分三顆交：A 後台程式（BR1–BR6、BR8）；B 部署包讓預備站的後台跑正式模式（BR7）；C 接上第一款遊戲（等遊戲線與擁有者的秘密，另寫）。
+不在這裡：各遊戲的統計監聽改用 `svclink`＋`opsmetrics` 外殼、完整界線、演練登入與不同房契約測試（各遊戲線）；ADR-0006 決策 4 的整棵比對。
+
+| # | 條件 | 檢查方式 |
+|---|---|---|
+| BR1 | 營運後台經 `platform/svclink` 呼叫遊戲的統計監聽：出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`、依序試位子別名 `<專案>-<遊戲>-a`、`-b`，帶營運金鑰（`MR_OPS_KEY_<遊戲>`）；遊戲的錯誤照狀態碼與 `arcadeops.v1.Error` 解（401、403、介面版本不符、503）；對方身分不對時不送出。明文 HTTP 的用戶端與 `stats_url` 拆掉 | `TestLinkClientOverShell`、`TestLinkClientRejectsOtherGame`（真的 `svclink` 監聽＋`opsmetrics` 外殼＋測試 CA）、`TestLinkClientsFromConfig` |
+| BR2 | 開放判斷與顯示送出的每一個查詢形狀都在 `backoffice` 範圍內（SPEC §11 L3：直接拿白名單逐一呼叫範圍檢查）；契約替身照 `backoffice` 範圍回答（範圍外 403、排除 `drill_id` 為空的紀錄） | `TestEveryQueryShapeInBackofficeScope`；替身改了之後 `public_test.go` 的開放判斷測試照常通過 |
+| BR3 | 上線日自檢依 `drill_id` 分組、只看演練列（SPEC §11）：上線日之前只有補位 bot 與真人的資料時照常判斷，有演練列時標「設定錯誤」 | `TestPublicJudgmentErrors`、`TestPublicSelfCheckIgnoresFillBots` |
+| BR4 | 部署的進入點（`cmd/server`）依 `MR_STAGE` 選模式：`next` 讀內嵌的預備站設定、跑正式模式（頁首沒有示範標示，未開放的款顯示「檢查中」）；沒設或 `prod` 是示範模式（ADR-0006 決策 5）；其他值不啟動。只剩這一個進入點 | `cmd/server` 的 `TestStageSelectsMode`、`TestLiveModeHasNoDemoLabel`；`TestSiteConfigs` |
+| BR5 | 預備站的允許版本（裁決 D-2026-12-11-D-01）：`allow_deployed_build: true` 的遊戲把 `MR_BUILD_VERSION` 當成唯一允許的版本，它不是 `sha-` 加 7 位十六進位就不啟動；只有預備站的設定能寫、不能和手填清單並用；手填清單拒收 `dev`、`unknown`；頁面寫明只顯示目前部署版本上的演練；預備站打開開關的遊戲，`RULES.md` 要有指向測試的「演練與真人不同房」條目 | `TestDeployedBuild`、`TestSiteConfigs`、`TestConfigRejectsBadValues`、`TestPublicDeployedBuildOnly`、`TestSiteOpenGamesHaveIsolationRule` |
+| BR6 | 憑證產生腳本寫進 Parameter Store 的名稱只有英數與底線（`/<專案>/svc_memory_rush`）：平台同步秘密時名稱不合會讓整次部署失敗；憑證的身分照舊帶連字號 | `scripts/svc-certs.test.sh`（`make test-scripts`） |
+| BR7 | 預備站的營運後台單元帶 `MR_STAGE`（照專案代入 `next`）與 `MR_BUILD_VERSION`（映像標籤）；遊戲單元也帶同一個 `MR_BUILD_VERSION`；正式環境的後台是 `prod`，照舊示範；兩邊都不拿秘密 | `deploy/bundle/check.test.sh`（B 顆） |
+| BR8 | 遊戲給的文字一律限長度再顯示（SPEC §10 D 列；跳脫由範本做）；演練編號不合 SPEC §3 格式的列不公開 | `TestGameTextLimited` |

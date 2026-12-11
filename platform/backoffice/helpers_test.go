@@ -63,7 +63,7 @@ func describe() *opsv1.DescribeResponse {
 
 func gameCfg(enabled bool) backoffice.GameConfig {
 	return backoffice.GameConfig{
-		ID: gameID, StatsURL: "http://memory-rush:9100", KeyEnv: "OPS_KEY_MEMORY_RUSH", LaunchDay: "2026-12-01",
+		ID: gameID, LaunchDay: "2026-12-01",
 		Public: backoffice.PublicConfig{Enabled: enabled, OpenedAt: openedAt, AllowedBuilds: []string{"b1"}},
 	}
 }

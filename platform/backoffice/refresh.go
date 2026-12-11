@@ -43,6 +43,9 @@ func (r *Refresher) Build(ctx context.Context, now time.Time) *View {
 		if s, ok := r.clients[g.ID].(statsapi.Synthetic); ok && s.Synthetic() {
 			v.Demo = true
 		}
+		if g.Public.AllowDeployedBuild && len(g.Public.AllowedBuilds) == 1 {
+			v.DeployedBuild = g.Public.AllowedBuilds[0]
+		}
 		gv := r.buildGame(ctx, g)
 		if gv.Status != StatusOK {
 			gv.Ranges, gv.CompleteUntil = nil, 0 // 不是 OK 的遊戲沒有任何數字
@@ -80,6 +83,7 @@ func (r *Refresher) buildGame(ctx context.Context, g GameConfig) GameView {
 	if err != nil {
 		return fail(err)
 	}
+	desc = clipDescribe(desc)
 	if desc.GetDisplayName() != "" {
 		gv.Name = desc.GetDisplayName()
 	}
@@ -150,8 +154,8 @@ func (r *Refresher) buildRange(ctx context.Context, cl statsapi.Client, j judgme
 	if from >= to {
 		return rv, nil
 	}
-	econReq := allQuery(from, to, opsv1.Dimension_DIMENSION_DRILL_ID, opsv1.Dimension_DIMENSION_RTP_VERSION, opsv1.Dimension_DIMENSION_BET_TYPE)
-	opsReq := allQuery(from, to, opsv1.Dimension_DIMENSION_DRILL_ID)
+	econReq := allQuery(from, to, groupByEconomy)
+	opsReq := allQuery(from, to, groupByDrill)
 	rv.EconQuery, rv.OpsQuery = queryJSON.Format(econReq), queryJSON.Format(opsReq)
 	econ, err := cl.QueryStats(ctx, econReq)
 	if err != nil {
@@ -188,7 +192,7 @@ func (r *Refresher) buildRange(ctx context.Context, cl statsapi.Client, j judgme
 			continue // 只有純退款的列（bet_type 空字串）不進 RTP 表
 		}
 		row := RTPRow{
-			RTPVersion: dim.GetRtpVersion(), BetType: dim.GetBetType(),
+			RTPVersion: clip(dim.GetRtpVersion(), maxCodeRunes), BetType: clip(dim.GetBetType(), maxCodeRunes),
 			WagerTotal: val.GetWagerTotal(), PayoutTotal: val.GetPayoutTotal(), Settlements: val.GetSettlements(),
 		}
 		if t := theo[[2]string{row.RTPVersion, row.BetType}]; t != nil {
