@@ -26,6 +26,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
 const title = "neon-orchard"
@@ -33,10 +34,14 @@ const title = "neon-orchard"
 // l3Secret 是整合測試的登入密鑰；三款遊戲在部署時共用同一把，所以別款簽的憑證簽章驗得過。
 const l3Secret = "l3-integration-secret-0123456789abcdef"
 
-// signAs 用 l3Secret 簽一張發行者是 iss 的憑證，模擬別款遊戲的伺服器簽的。
-func signAs(iss string) string {
+// signAs 用 l3Secret 簽一張發行者是 iss、用途是 kind 的憑證，模擬別款遊戲的伺服器簽的；kind 空字串是不寫用途（改用 platform/session 之前的格式）。
+func signAs(iss, kind string) string {
 	h := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
-	body := fmt.Sprintf(`{"sub":%q,"iss":%q,"exp":%d}`, ids.UUID(), iss, time.Now().Add(time.Hour).Unix())
+	knd := ""
+	if kind != "" {
+		knd = fmt.Sprintf(`"knd":%q,`, kind)
+	}
+	body := fmt.Sprintf(`{%s"sub":%q,"iss":%q,"exp":%d}`, knd, ids.UUID(), iss, time.Now().Add(time.Hour).Unix())
 	p := h + "." + base64.RawURLEncoding.EncodeToString([]byte(body))
 	m := hmac.New(sha256.New, []byte(l3Secret))
 	m.Write([]byte(p))
@@ -69,6 +74,12 @@ func start(t *testing.T) *server {
 
 func (s *server) login(t *testing.T) string {
 	t.Helper()
+	return s.guest(t).GetAccessToken()
+}
+
+// guest 以訪客登入，回傳整個回應。
+func (s *server) guest(t *testing.T) *pb.GuestLoginResponse {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.base+"/v1/auth/guest", bytes.NewReader(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +94,7 @@ func (s *server) login(t *testing.T) string {
 	if err != nil || res.StatusCode != http.StatusOK || proto.Unmarshal(b, &out) != nil {
 		t.Fatalf("登入 %d %v", res.StatusCode, err)
 	}
-	return out.GetAccessToken()
+	return &out
 }
 
 type client struct {
@@ -321,8 +332,10 @@ func TestHelloIsRequiredAndVerified(t *testing.T) {
 		"沒有憑證":        {hello(1, "", title), wsconn.CloseUnauthenticated},
 		"版本不同":        {hello(2, tok, title), wsconn.CloseVersion},
 		"沒有這一款":       {hello(1, tok, "other"), wsconn.CloseTitle},
-		"搶記憶體簽的憑證":    {hello(1, signAs("memoryrush"), title), wsconn.CloseUnauthenticated},
-		"百家樂簽的憑證":     {hello(1, signAs("baccarat"), title), wsconn.CloseUnauthenticated},
+		"搶記憶體簽的憑證":    {hello(1, signAs("memoryrush", session.KindAccess), title), wsconn.CloseUnauthenticated},
+		"百家樂簽的憑證":     {hello(1, signAs("baccarat", session.KindAccess), title), wsconn.CloseUnauthenticated},
+		"用途不是登入的憑證":   {hello(1, signAs("slots", "room"), title), wsconn.CloseUnauthenticated},
+		"沒寫用途的舊格式憑證":  {hello(1, signAs("slots", ""), title), wsconn.CloseUnauthenticated},
 	} {
 		c := s.dial(t)
 		c.send(tc.m)
@@ -330,8 +343,8 @@ func TestHelloIsRequiredAndVerified(t *testing.T) {
 			t.Errorf("%s：關線碼 %d，要 %d", name, got, tc.code)
 		}
 	}
-	// 對照：同樣的簽法、發行者寫 slots 就進得去，上面兩格被拒才確定是因為發行者。
-	if s.enter(t, signAs("slots"), "").welcome == nil {
+	// 對照：同樣的簽法、發行者寫 slots、用途寫 access 就進得去，上面四格被拒才確定是因為發行者或用途。
+	if s.enter(t, signAs("slots", session.KindAccess), "").welcome == nil {
 		t.Fatal("對照組進不去")
 	}
 	if got := s.dial(t).closed(); got != wsconn.CloseUnauthenticated && got != -1 {
@@ -386,5 +399,33 @@ func TestShutdown(t *testing.T) {
 	}
 	if res == nil || res.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("關機之後的連線：%v", res)
+	}
+}
+
+// 訪客登入簽的是 platform/session 的登入憑證：簽發者 slots、用途 access，玩家 id 與到期時間和回應一致（ADR-0003）。
+func TestGuestLoginSignsPlatformSession(t *testing.T) {
+	s := start(t)
+	res := s.guest(t)
+	v, err := session.New("slots", []byte(l3Secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c session.Claims
+	if err := v.Verify(res.GetAccessToken(), session.KindAccess, time.Now(), &c); err != nil {
+		t.Fatalf("platform/session 驗不過登入憑證：%v", err)
+	}
+	if c.Sub != res.GetPlayerId() || c.Exp != res.GetExpiresAt() {
+		t.Errorf("憑證的玩家 %q、到期 %d；回應是 %q、%d", c.Sub, c.Exp, res.GetPlayerId(), res.GetExpiresAt())
+	}
+	if got := time.Duration(c.Exp-c.Iat) * time.Second; got != session.AccessTTL {
+		t.Errorf("效期 %s，要 %s", got, session.AccessTTL)
+	}
+	// 別款遊戲用同一把密鑰也驗不過老虎機的憑證。
+	other, err := session.New("baccarat", []byte(l3Secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.Verify(res.GetAccessToken(), session.KindAccess, time.Now(), &c); err == nil {
+		t.Error("百家樂的簽發器驗得過老虎機的憑證")
 	}
 }

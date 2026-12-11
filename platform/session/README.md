@@ -33,7 +33,7 @@ type TokenClaims struct { // 搶記憶體的房間 token（games/memory-rush/int
 ### 線上格式
 
 header 固定 `{"alg":"HS256","typ":"JWT"}`；本文欄位名由 `session_test.go` 的線上格式測試釘住。搶記憶體改用前簽出的 token 仍驗得過（同檔的舊格式測試），部署當下線上的玩家不必重新登入。
-老虎機目前的 token 沒有 `knd`，改用本模組後舊 token 驗不過（`ErrKind`），玩家要重新登入一次。百家樂改用時已在正式站試營運，但帳本在記憶體裡、重新部署積分本來就歸零；舊 token 在握手時得到 4001，前端照協定自動換新訪客（protocol §6.2），玩家不用做任何事。
+老虎機、百家樂原本的 token 沒有 `knd`，改用本模組後舊 token 驗不過（`ErrKind`）。兩款改用時已在正式站試營運，但帳本在記憶體裡、重新部署積分本來就歸零；舊 token 在握手時得到 4001：百家樂前端照協定自動換新訪客（protocol §6.2），玩家不用做任何事；老虎機前端還沒玩過就自動換新訪客，玩過的顯示「測試版更新了，積分已經重設」，重新整理就換新訪客。
 
 ## 使用者
 
@@ -41,7 +41,7 @@ header 固定 `{"alg":"HS256","typ":"JWT"}`；本文欄位名由 `session_test.g
 |---|---|
 | 搶記憶體 | 已改用：訪客登入、配對簽房間 token、WebSocket 握手驗房間 token |
 | 百家樂 | 已改用：訪客登入簽 access token（`iss` 是 baccarat）、WebSocket 握手驗 access token、取名規則 |
-| 老虎機 | 還留著自己的 `internal/token`（`iss` 是 slots），另開小 PR 改用 |
+| 老虎機 | 已改用：訪客登入與演練登入簽 access token（`iss` 是 slots）、WebSocket 握手驗 access token |
 
 期限記在 `scripts/platform-modules.tsv`，由 `scripts/check-game-conformance.sh` 檢查。
 
