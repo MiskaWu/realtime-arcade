@@ -101,12 +101,14 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 }
 
 // withPage 讓 API 與頁面共用公開埠：/v1/ 與健康檢查是 API（停止時就緒檢查轉 503），其他路徑是頁面。
+// 頁面在 /gm/，它的主控台腳本打相對路徑 v1/：經 edge 時 /gm 前綴已剝掉，直接連服務（本機）時打到 /gm/v1/，這裡剝掉再交給 API。
 func withPage(h, page http.Handler) http.Handler {
 	if page == nil {
 		return h
 	}
 	m := http.NewServeMux()
 	m.Handle("/v1/", h)
+	m.Handle("/gm/v1/", http.StripPrefix("/gm", h))
 	m.Handle("/healthz", h)
 	m.Handle("/readyz", h)
 	m.Handle("/", page)

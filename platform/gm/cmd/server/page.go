@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"strconv"
@@ -22,8 +23,16 @@ var styleCSS []byte
 //go:embed static/office-header.webp
 var headerWebp []byte
 
-// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。
-type page struct{ html []byte }
+// consoleJS 是主控台腳本：只有本機與預備環境的頁面載入它（正式環境的處理者沒有這條路徑）。
+//
+//go:embed static/console.js
+var consoleJS []byte
+
+// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。console 是有登入區塊與主控台腳本的版本。
+type page struct {
+	html    []byte
+	console bool
+}
 
 // label 是一個動作在頁面上的名稱與說明（說明照 platform/gm/README.md 的權限表）。允許與拒絕一律由 gm.Allowed 決定，這裡不抄。
 type label struct{ name, desc string }
@@ -91,13 +100,37 @@ type pageData struct {
 	Records    []recordRow
 	ChainOK    bool
 	ChainError string
+	// Console 是本機與預備環境的頁面：多一個登入區塊與主控台腳本。RoleNames、ActionNames 是給腳本的名稱對照（JSON，
+	// 放在 data-* 屬性），和權限表用同一份 roleLabels、actionLabels，腳本裡不另抄。
+	Console     bool
+	RoleNames   string
+	ActionNames string
 }
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
 
 // renderPage 把示範資料畫成頁面。權限表逐格問 gm.Allowed；鏈由 gm.VerifyChain 驗，驗不過時頁面照實寫失敗。
-func renderPage(v *demoView) (*page, error) {
-	d := pageData{Base: base}
+// console 為真時多畫登入區塊（本機與預備環境）。
+func renderPage(v *demoView, console bool) (*page, error) {
+	d := pageData{Base: base, Console: console}
+	if console {
+		roles, actions := map[gm.Role]string{}, map[gm.Action]string{}
+		for _, r := range gm.Roles() {
+			roles[r] = roleLabels[r]
+		}
+		for _, a := range gm.Actions() {
+			actions[a] = actionLabels[a].name
+		}
+		rj, err := json.Marshal(roles)
+		if err != nil {
+			return nil, fmt.Errorf("角色名稱: %w", err)
+		}
+		aj, err := json.Marshal(actions)
+		if err != nil {
+			return nil, fmt.Errorf("動作名稱: %w", err)
+		}
+		d.RoleNames, d.ActionNames = string(rj), string(aj)
+	}
 	for _, r := range gm.Roles() {
 		d.Roles = append(d.Roles, roleLabels[r])
 	}
@@ -126,7 +159,7 @@ func renderPage(v *demoView) (*page, error) {
 	if err := tmpl.Execute(&b, d); err != nil {
 		return nil, fmt.Errorf("產生頁面: %w", err)
 	}
-	return &page{html: b.Bytes()}, nil
+	return &page{html: b.Bytes(), console: console}, nil
 }
 
 func recordRowOf(r gm.Record, names map[gm.OperatorID]string) recordRow {
