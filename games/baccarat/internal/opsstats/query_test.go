@@ -258,8 +258,8 @@ func TestAmounts(t *testing.T) {
 	f.refund(w6)
 
 	res := f.query(nil)
-	if res.GetCompleteUntilUnixMs() != 0 {
-		t.Fatalf("完整界線照過渡規則恆為 0，得 %d", res.GetCompleteUntilUnixMs())
+	if c := res.GetCompleteUntilUnixMs(); c != ms(hms(2, 0)) { // 驗收 C4：查詢時是 12:03:30，r3 那注還沒開出結果
+		t.Fatalf("完整界線應停在未決那注收下的 12:02:00，得 %s", clock(c))
 	}
 	v := only(t, res)
 	if v.GetWagerTotal() != 420 || v.GetPayoutTotal() != 670 || v.GetSettlements() != 4 || v.GetRefundTotal() != 60 || v.GetDistinctPlayers() != 2 {
