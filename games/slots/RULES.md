@@ -111,6 +111,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 演練身分只由伺服器簽發：演練登入要演練憑證，失敗不分原因一律 404 並計入上限，到了上限也是 404；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | 真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestPlayWithDrillLogin`、`TestGuestsAreHuman`、`TestRingAcceptsCurrentAndPrevious` |
 | 理論 RTP 取款式資料，σ² 取已提交的數學報告，以版本雜湊對到版本 | 數值只有一個來源（憲法第 5 條） | `TestVariancesComeFromTheMathReport`、`TestDescribeMatchesTitleData` |
 | 統計紀錄在上限內，到了整塊丟掉最舊的，並在來源說明寫明；一次寫入（一局與它的分錄）一定在同一塊 | 記憶體預算（容器 GOMEMLIMIT 96 MiB，紀錄占 13 MiB 以內）；丟塊拆開一局會讓對帳出現假差額 | `TestJournalFitsItsBudget`、`TestJournalDropsTheOldestChunk` |
+| 完整界線：記憶體儲存，界線只對單一執行個體成立，重啟從零重算（SPEC §4 記憶體儲存的過渡規則）。結算一局前向統計紀錄取時刻並占住到寫完；界線停在最早還沒寫完的局之前、和資料同一個讀取點、同一次啟動不倒退，局的時刻不早於回報過的界線；丟過紀錄就回 0。待遷移：落庫之後跨重啟成立 | 後台把界線之前的桶當成不會再變的數字；記憶體儲存重啟就沒有資料，只能在一次啟動之內保證 | `TestCompleteUntil`、`TestCompleteUntilStopsAtTheEarliestHeldSpin`、`TestNoCompleteUntilAfterDrop`、`TestSpinStampsAndHoldsUntilWritten`：四條性質各附一個會被抓到的錯誤實作；L3 `TestBotTotalsMatchTheStats` 查得到非 0 的界線 |
 
 ## 弱網路門檻
 

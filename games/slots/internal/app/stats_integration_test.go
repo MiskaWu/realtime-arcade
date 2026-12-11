@@ -225,6 +225,10 @@ func TestBotTotalsMatchTheStats(t *testing.T) {
 		got[k] = acc
 	}
 	to := time.Now()
+	// 驗收 c-slots-complete-until C8：組起來的伺服器（局的時刻取自統計紀錄）轉完之後，界線不是 0、不晚於現在。
+	if cu := query(t, s, from, to, nil).GetCompleteUntilUnixMs(); cu <= 0 || cu > time.Now().UnixMilli() {
+		t.Errorf("bot 轉完之後要有非 0、不晚於現在的完整界線，得 %d", cu)
+	}
 	sum := func(keys ...string) botclient.Result {
 		var out botclient.Result
 		for _, k := range keys {
@@ -315,7 +319,7 @@ func linkJournal(t *testing.T, at time.Time) *opsstats.Journal {
 	if err != nil {
 		t.Fatal(err)
 	}
-	j := opsstats.NewJournal("l3", 0)
+	j := opsstats.NewJournal("l3", 0, svclinktest.Now)
 	for i, player := range []string{bot, "6f1c2a3b-0000-4000-8000-000000000001"} {
 		id := "00000000-0000-4000-8000-00000000000" + string(rune('1'+i))
 		r := &settle.Round{ID: id, Title: title, Version: settle.Version{ID: "rtp96"}, TotalBet: 20, At: at}

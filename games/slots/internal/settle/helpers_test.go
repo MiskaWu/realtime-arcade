@@ -104,7 +104,7 @@ func newWorld(t *testing.T, effective string, store *Memory) *world {
 	s, err := New(Config{
 		Versions:  []Version{testVersion("v1", 1), testVersion("v2", 2)},
 		Machines:  []*sim.Machine{testMachine(t, "v1", 1), testMachine(t, "v2", 2)},
-		Effective: effective, LineBets: []int64{1, 2, 5, 10}, Fair: &fakeFair{}, Store: store, Now: w.clock,
+		Effective: effective, LineBets: []int64{1, 2, 5, 10}, Fair: &fakeFair{}, Store: store, Now: w.clock, Stamp: unheld(w.clock),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -196,4 +196,12 @@ func (p *prngState) intn(n int) int {
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
 	return int((z ^ (z >> 31)) % uint64(n))
+}
+
+// dec9 是固定的時鐘：2026-12-09 00:00 UTC。
+func dec9() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) }
+
+// unheld 給局的時刻但不占住任何東西：結算本身的測試不需要統計的完整界線（占住的行為在 stamp_test）。
+func unheld(now func() time.Time) func() (time.Time, func()) {
+	return func() (time.Time, func()) { return now(), func() {} }
 }
