@@ -347,6 +347,9 @@ func indexOf(v *view) index {
 //   - 輸、和局退注、派彩分錄：結算紀錄的種類要相同，否則是孤兒。
 //   - 純退款分錄：局要作廢、同一個鍵要有押注分錄，否則是孤兒。
 func (ix *index) place(v *view, seq int, r *rec) (placed, how) {
+	if r.kind == kindVoided { // 作廢紀錄沒有玩家（tag 是零值、不是索引），不進任何列，也不查玩家維度（L-807）
+		return placed{at: r.at, seq: seq}, ownTime
+	}
 	own := placed{at: r.at, seq: seq, d: v.dimsOf(r.tag, r.build, r.area)}
 	if r.kind != kindEntry {
 		return own, ownTime
