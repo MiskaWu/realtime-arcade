@@ -57,8 +57,8 @@ sequenceDiagram
 ```
 
 1. **登入**：`POST /v1/auth/guest` 拿到訪客憑證（24 小時）。積分在第一次進桌時才發（[game-rules.md](game-rules.md) §6），只登入不進桌的不佔帳本。用戶端把憑證存在 `localStorage`（讀寫失敗就只放記憶體），剩不到 60 秒就過期的不用、重新登入。
-2. **升級**：連 `ws_url`（對服務根解析的相對參照，伺服器給 `v1/ws`；以 `/` 開頭會讓掛在前綴底下的用戶端連到網站根目錄）。伺服器檢查 `Origin`：沒設定白名單時只允許同源。升級之前先過每來源的連線上限（§5.3）：同一來源或同一區塊超量回 429、全站滿了回 503，瀏覽器只看到連線失敗；還沒送 `Hello` 就被擠掉的連線直接斷線、不附關線碼。用戶端兩種都照斷線處理（1006）：保留憑證、退避後重連。
-3. **握手**：升級成功後 **3 秒內**必須送出第一則訊息，而且必須是 `Hello`。逾時以 4002 關線（不是 4001：憑證沒有問題，用戶端要保留憑證重連）；第一則不是 `Hello` 或解不開以 4003 關線；版本不符 4004；憑證驗不過 4001。憑證只經由 `Hello` 傳送，不放在網址（會進存取日誌）。
+2. **升級**：連 `ws_url`（對服務根解析的相對參照，伺服器給 `v1/ws`，演練登入給演練桌 `v1/ws/drill`；以 `/` 開頭會讓掛在前綴底下的用戶端連到網站根目錄）。伺服器檢查 `Origin`：沒設定白名單時只允許同源。升級之前先過每來源的連線上限（§5.3）：同一來源或同一區塊超量回 429、全站滿了回 503，瀏覽器只看到連線失敗；還沒送 `Hello` 就被擠掉的連線直接斷線、不附關線碼。用戶端兩種都照斷線處理（1006）：保留憑證、退避後重連。
+3. **握手**：升級成功後 **3 秒內**必須送出第一則訊息，而且必須是 `Hello`。逾時以 4002 關線（不是 4001：憑證沒有問題，用戶端要保留憑證重連）；第一則不是 `Hello` 或解不開以 4003 關線；版本不符 4004；憑證驗不過 4001，憑證是真的但不屬於這張桌（演練 bot 的憑證拿到真人桌，或訪客的憑證拿到演練桌）也是 4001、不入座。憑證只經由 `Hello` 傳送，不放在網址（會進存取日誌）。
 4. **進桌**：`Hello` 通過後伺服器讓玩家入座（帳本也記為在座，table §5「全桌額度」與 game-rules §6），送出第一則 `TableSnapshot`。重連也一樣：快照是重連後唯一的對時依據（table §9）。坐不下以 4005 關線。
 5. **同一位玩家的新連線**：新連線通過 `Hello` 並入座後，舊連線以 4009 關線（舊分頁顯示「在別的分頁開著」，等玩家按「在這裡繼續」，不自動重連，否則兩個分頁會互踢）。
 6. **進行中**：用戶端送 `PlaceBet`、`Ping`；伺服器送廣播與給本人的回覆（§5）。
@@ -71,8 +71,9 @@ sequenceDiagram
 | 方法與路徑 | 請求 → 回應 | 說明 |
 |---|---|---|
 | `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 顯示名稱 1..16 個字元，去掉控制字元與前後空白；空的由伺服器產生 `Guest-NNNN`。本文上限 4 KiB、5 秒內要讀完。同一個來源位址每分鐘最多 10 次（`MR_GUEST_PER_MIN`），超過回 429 與 `Retry-After: 60` |
-| `POST /v1/auth/drill?drill_id=<演練>&bot_cohort=<族群>` | `GuestLoginRequest` → `GuestLoginResponse` | 演練 bot 的登入（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §3），帶 `Authorization: Bearer <演練憑證>`；本文、名稱規則與回應同訪客登入，玩家編號帶演練身分（`bot.<演練>.<族群>.<UUID>`）。憑證缺少、錯誤或伺服器沒開演練登入，一律回和「其他 `/v1/…`」相同的 404，並計入每個來源每分鐘 10 次的失敗上限；到了上限連正確的憑證也回同樣的 404（不回 429，看不出這個端點存在）。憑證對了，演練編號或族群不合 `^[a-z0-9-]{1,40}$` 回 400。成功不計入，也不受訪客登入的次數上限 |
-| `GET /v1/ws` | WebSocket 升級 | 見 §3 |
+| `POST /v1/auth/drill?drill_id=<演練>&bot_cohort=<族群>` | `GuestLoginRequest` → `GuestLoginResponse` | 演練 bot 的登入（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §3），帶 `Authorization: Bearer <演練憑證>`；本文、名稱規則與回應同訪客登入，玩家編號帶演練身分（`bot.<演練>.<族群>.<UUID>`）。憑證缺少、錯誤或伺服器沒開演練登入，一律回和「其他 `/v1/…`」相同的 404，並計入每個來源每分鐘 10 次的失敗上限；到了上限連正確的憑證也回同樣的 404（不回 429，看不出這個端點存在）。憑證對了，演練編號或族群不合 `^[a-z0-9-]{1,40}$` 回 400。成功不計入，也不受訪客登入的次數上限。回應的 `ws_url` 是演練桌 `v1/ws/drill`；伺服器沒有演練桌（沒給演練憑證）時演練登入也不開 |
+| `GET /v1/ws` | WebSocket 升級 | 真人桌，見 §3；只收訪客的憑證，演練 bot 的憑證以 4001 關線 |
+| `GET /v1/ws/drill` | WebSocket 升級 | 演練桌（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §9「演練與真人不同房」）：規則同 §3、和真人桌共用每來源的連線上限，只收演練登入的憑證，訪客的憑證以 4001 關線。伺服器沒有演練桌時和「其他 `/v1/…`」一樣 404 |
 | `GET /healthz` | 純文字 `ok` | 程序活著 |
 | `GET /readyz` | 純文字 | 可以接新玩家時 200；排空中或牌桌停了 503（新玩家不再分到這個程序） |
 | 其他 `/v1/…` | `Error{NOT_FOUND}` | 404 |
@@ -134,7 +135,7 @@ sequenceDiagram
 
 | 錯誤碼 | HTTPS | WSS | 意思 |
 |---|---|---|---|
-| `ERROR_CODE_UNAUTHENTICATED` | — | 4001 | 憑證驗不過（過期、簽章不對、伺服器換了密鑰） |
+| `ERROR_CODE_UNAUTHENTICATED` | — | 4001 | 憑證驗不過（過期、簽章不對、伺服器換了密鑰），或不屬於這張桌（§3 第 3 步） |
 | `ERROR_CODE_INVALID_ARGUMENT` | 400 | 4003 | 請求或訊息不合法 |
 | `ERROR_CODE_UNSUPPORTED_VERSION` | — | 4004 | `protocol_version` 不是 1 |
 | `ERROR_CODE_TABLE_FULL` | — | 4005 | 坐不下 |
@@ -158,7 +159,7 @@ sequenceDiagram
 | 1001 | — | 否 | 閒置：伺服器 15 秒沒收到任何訊息 | `retry` |
 | 1001 | `ERROR_CODE_SHUTTING_DOWN` | 是 | 排空關機（§3 第 8 步），或牌桌已經停止之後才進桌 | `retry` |
 | 1011 | `ERROR_CODE_INTERNAL` | 否 | 牌桌 panic 而停止（程序跟著結束、由平台重啟），或進桌時發生意外的錯誤 | `retry` |
-| 4001 | `ERROR_CODE_UNAUTHENTICATED` | 否 | `Hello` 的憑證驗不過 | `renew` |
+| 4001 | `ERROR_CODE_UNAUTHENTICATED` | 否 | `Hello` 的憑證驗不過，或不屬於這張桌 | `renew` |
 | 4002 | — | 否 | 握手逾時：連上之後 3 秒內沒收到 `Hello`。憑證沒有問題，弱網或剛連上就切到背景都會發生 | `retry` |
 | 4003 | `ERROR_CODE_INVALID_ARGUMENT` | 否 | 第一則不是 `Hello`、解不開、text frame、未知的種類、重複的 `Hello`、`bet_id` 長度不對 | `retry` |
 | 4004 | `ERROR_CODE_UNSUPPORTED_VERSION` | 否 | `protocol_version` 不符 | `outdated` |

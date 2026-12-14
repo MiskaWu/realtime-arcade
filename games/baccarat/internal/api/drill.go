@@ -51,11 +51,11 @@ func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
-	s.issue(w, r, id, session.DisplayName(req.GetDisplayName(), ids.Uint64()), now)
+	s.issue(w, r, id, session.DisplayName(req.GetDisplayName(), ids.Uint64()), drillWSURL, now)
 }
 
-// issue 簽發登入憑證並寫出登入回應；訪客與演練登入共用。積分在連上牌桌時才發（table.join）：只登入不進桌的不佔帳本。
-func (s *Server) issue(w http.ResponseWriter, r *http.Request, id, name string, now time.Time) {
+// issue 簽發登入憑證並寫出登入回應；訪客與演練登入共用，ws 是要進的那張桌（真人桌或演練桌）。積分在連上牌桌時才發（table.join）：只登入不進桌的不佔帳本。
+func (s *Server) issue(w http.ResponseWriter, r *http.Request, id, name, ws string, now time.Time) {
 	claims := session.Claims{Kind: session.KindAccess, Sub: id, Name: name}
 	tok, err := s.cfg.Signer.Sign(&claims, now, session.AccessTTL)
 	if err != nil {
@@ -64,7 +64,7 @@ func (s *Server) issue(w http.ResponseWriter, r *http.Request, id, name string, 
 	}
 	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
 		PlayerId: id, DisplayName: name, AccessToken: tok, ExpiresAt: claims.Exp,
-		WsUrl: wsURL, Balance: ledger.NewPlayerGrant,
+		WsUrl: ws, Balance: ledger.NewPlayerGrant,
 	})
 }
 

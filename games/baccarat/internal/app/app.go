@@ -13,6 +13,7 @@ import (
 	"net/http/pprof"
 	"net/netip"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -22,6 +23,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/api"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/drill"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
@@ -39,15 +41,24 @@ const tokenIssuer = "baccarat"
 // guestSources 是訪客登入限流表最多記幾個來源（protocol.md §5.3；量過 1 萬筆約 2 MiB）。
 const guestSources = 10_000
 
-// tableID 是唯一的一張牌桌。局號由它加流水號組成，前面加上啟動時的隨機碼：
-// 帳本在記憶體裡，重啟後流水號從頭算，局號仍不能和上一次的重複。
-func tableID() string { return "t1-" + ids.UUID()[:8] }
+// tableID 是一張牌桌的桌號：種類（t1 真人桌、d1 演練桌）加啟動時的隨機碼。局號由桌號加流水號組成：
+// 帳本在記憶體裡，重啟後流水號從頭算，局號仍不能和上一次的重複；兩張桌共用帳本，局號也不能互撞。
+func tableID(kind string) string { return kind + "-" + ids.UUID()[:8] }
+
+// room 是一張牌桌與它結束的原因。
+type room struct {
+	name  string // 指標與日誌的 room 標籤：human、drill
+	table *table.Table
+	err   chan error // 容量 1：牌桌結束的原因
+}
 
 // App 是組裝好的伺服器。
 type App struct {
-	cfg     config.Config
-	logger  *slog.Logger
-	table   *table.Table
+	cfg    config.Config
+	logger *slog.Logger
+	// rooms 是牌桌：真人桌一定有，有演練憑證時另有演練桌（演練與真人不同房，platform/opsmetrics/SPEC.md §9）。
+	// 兩張桌共用帳本與統計紀錄，座位各算各的。
+	rooms   []*room
 	api     *api.Server
 	webRoot *os.Root // 前端目錄；nil 表示不提供靜態檔
 	public  *http.Server
@@ -61,13 +72,14 @@ type App struct {
 	statsLink  *svclink.Server
 	edgeLookup EdgeLookup
 
-	stopTable context.CancelFunc
-	tableErr  chan error // 容量 1：牌桌結束的原因
+	stopTables context.CancelFunc
+	down       chan struct{} // 任何一張桌結束就關閉（只會是 panic）：/readyz 從此回 503，Serve 跟著關機
+	downOnce   sync.Once
 }
 
 // New 組裝伺服器。
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string, opts ...Option) (*App, error) {
-	a := &App{cfg: cfg, logger: logger, clock: clk, edgeLookup: svclink.EdgeAddr, tableErr: make(chan error, 1)}
+	a := &App{cfg: cfg, logger: logger, clock: clk, edgeLookup: svclink.EdgeAddr, down: make(chan struct{})}
 	for _, o := range opts {
 		o(a)
 	}
@@ -114,19 +126,30 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	} else {
 		logger.WarnContext(ctx, "沒有設定 MR_STATS_PORT，統計監聽不開")
 	}
-	a.table = table.New(table.Config{
-		ID: tableID(), Ledger: led, NewSeed: func() fairness.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
-		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
-	})
-	// 演練登入（platform/opsmetrics/SPEC.md §3）：有演練憑證才開；比對方式與營運金鑰相同。
-	var drillKeys *opsmetrics.Keys
+	// 每張桌的指標帶 room 標籤（同名指標不能註冊兩次）；收不收一位玩家看玩家編號：演練 bot 只進演練桌、其他人只進真人桌。
+	open := func(name, kind string, admit func(ledger.PlayerID) bool) *table.Table {
+		r := &room{name: name, err: make(chan error, 1), table: table.New(table.Config{
+			ID: tableID(kind), Ledger: led, NewSeed: func() fairness.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
+			Metrics: table.NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"room": name}, reg)),
+			Logger:  logger.With("room", name), ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats, Admit: admit,
+		})}
+		a.rooms = append(a.rooms, r)
+		return r.table
+	}
+	humans := open("human", "t1", func(p ledger.PlayerID) bool { return !drill.Of(string(p)).Bot })
+	// 演練登入（platform/opsmetrics/SPEC.md §3）：有演練憑證才開，比對方式與營運金鑰相同；開了就有演練桌（§9）。
+	var (
+		drillKeys *opsmetrics.Keys
+		drillWS   http.Handler
+	)
 	if len(cfg.DrillKeys) > 0 {
 		if drillKeys, err = opsmetrics.NewKeys(cfg.DrillKeys...); err != nil {
 			return nil, fmt.Errorf("演練憑證: %w", err)
 		}
+		drillWS = open("drill", "d1", func(p ledger.PlayerID) bool { return drill.Of(string(p)).Bot })
 	}
 	a.api = api.New(api.Config{
-		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,
+		Signer: signer, WS: humans, DrillWS: drillWS, Down: a.down, Web: web, Clock: clk, Logger: logger,
 		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies, Drill: drillKeys,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
@@ -197,12 +220,19 @@ func adminHandler(reg *prometheus.Registry) http.Handler {
 // Handler 是公開埠的路由。
 func (a *App) Handler() http.Handler { return a.public.Handler }
 
-// Start 啟動牌桌。之後必須呼叫 Shutdown。
+// Start 啟動每張牌桌。之後必須呼叫 Shutdown。
 func (a *App) Start(ctx context.Context) {
 	// 牌桌不跟著 ctx 結束：收到訊號只是開始排空，要先打完這一局。
 	tctx, stop := context.WithCancel(context.WithoutCancel(ctx))
-	a.stopTable = stop
-	go func() { a.tableErr <- a.table.Run(tctx) }()
+	a.stopTables = stop
+	for _, r := range a.rooms {
+		go func() { r.err <- r.table.Run(tctx) }()
+		// 在這裡才等：沒有 Start 的 App（單元測試）不留下等不完的 goroutine。關機時每張桌都會結束，這個也跟著結束。
+		go func() {
+			<-r.table.Done()
+			a.downOnce.Do(func() { close(a.down) })
+		}()
+	}
 }
 
 // StatsBackend 是統計監聽背後的查詢；沒設定 MR_STATS_PORT 時是 nil。L3 在 synctest 裡不能開真的監聽，直接呼叫它。
@@ -245,7 +275,7 @@ func (a *App) Serve(ctx context.Context, l Listeners) error {
 	select {
 	case <-ctx.Done():
 	case runErr = <-errc:
-	case <-a.table.Done(): // 牌桌只會因為 panic 提早結束：整個程序跟著結束，由平台重啟
+	case <-a.down: // 牌桌只會因為 panic 提早結束：任何一張桌結束，整個程序跟著結束，由平台重啟
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
@@ -261,23 +291,34 @@ func (a *App) Serve(ctx context.Context, l Listeners) error {
 // 公開埠在這段期間保持開著，讓斷線的玩家能重連看到結果。返回之後程序就會結束（protocol.md §3 第 8 步）。
 func (a *App) Shutdown(ctx context.Context) error {
 	a.api.Drain()
-	a.table.Drain()
+	for _, r := range a.rooms { // 每張桌同時開始排空，共用同一個期限
+		r.table.Drain()
+	}
 	var err error
-	select {
-	case <-a.table.Drained():
-	case <-a.table.Done():
-	case <-ctx.Done():
-		err = fmt.Errorf("牌桌沒在期限內打完: %w", ctx.Err())
+	for _, r := range a.rooms {
+		select {
+		case <-r.table.Drained():
+		case <-r.table.Done():
+		case <-ctx.Done():
+			err = errors.Join(err, fmt.Errorf("%s 桌沒在期限內打完: %w", r.name, ctx.Err()))
+		}
 	}
-	a.stopTable()
-	<-a.table.Done()
+	a.stopTables()
+	for _, r := range a.rooms {
+		<-r.table.Done()
+	}
 	// 牌桌停了，各連線還在送最後一局的結果與關線；不等就返回，程序結束時那些結果跟著消失（lessons L-804）。
-	select {
-	case <-a.table.Idle():
-	case <-ctx.Done():
-		err = errors.Join(err, fmt.Errorf("連線沒在期限內送完: %w", ctx.Err()))
+	for _, r := range a.rooms {
+		select {
+		case <-r.table.Idle():
+		case <-ctx.Done():
+			err = errors.Join(err, fmt.Errorf("%s 桌的連線沒在期限內送完: %w", r.name, ctx.Err()))
+		}
 	}
-	return errors.Join(err, <-a.tableErr)
+	for _, r := range a.rooms {
+		err = errors.Join(err, <-r.err)
+	}
+	return err
 }
 
 // checkBound 驗管理埠實際綁到的位址。設定只收 IP 字面值或 localhost，這裡是第二道：
