@@ -32,3 +32,7 @@ func edgeAddrFrom(edge netip.Prefix, addrs []net.Addr) (netip.Addr, error) {
 	}
 	return found[0], nil
 }
+
+// internal 是本機或私有網段（127/8、RFC 1918）的位址。edge 網段最寬 /24 而且已對齊，網段位址在這些範圍裡，
+// 整個網段就在裡面（私有範圍最窄是 /16）。各遊戲原本各自檢查統計埠「只綁本機或私有網段」，改走本模組後由這裡統一（L-103）。
+func internal(ip netip.Addr) bool { return ip.IsLoopback() || ip.IsPrivate() }
