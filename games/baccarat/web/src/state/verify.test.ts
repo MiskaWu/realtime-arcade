@@ -186,6 +186,25 @@ describe('驗算一局（game-rules §5.4）', () => {
     const c = r.items.find((i) => i.key === 'commit');
     expect(c?.ok).toBe(true);
     expect(c?.details.join('')).toContain('發牌之後');
+    // 結論句是玩家第一眼讀到的：不能比證據多說（L-816）。
+    expect(c?.summary).not.toContain('收注之前就固定了');
+    expect(c?.summary).toContain('進桌時收到的承諾');
+    expect(c?.summary).toContain('證明不了');
+  });
+
+  it('押注前就拿到承諾的局才說牌在收注之前就固定了', async () => {
+    const good = await goodRecord();
+    const c = (await verifyRound(good)).items.find((i) => i.key === 'commit');
+    expect(c?.summary).toContain('收注之前就固定了');
+  });
+
+  it('中途加入、承諾又不符：說的是進桌時收到的承諾', async () => {
+    const good = await goodRecord();
+    const r = await verifyRound({ ...good, commitEarly: false, commit: '00'.repeat(32) });
+    const c = r.items.find((i) => i.key === 'commit');
+    expect(c?.ok).toBe(false);
+    expect(c?.summary).toContain('進桌時收到的承諾不同');
+    expect(c?.summary).not.toContain('開局時');
   });
 
   it('作廢的局：驗承諾並列出本來會發的牌', async () => {

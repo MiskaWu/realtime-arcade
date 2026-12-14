@@ -168,17 +168,18 @@ function checkCommit(seedOk: boolean, gotCommit: string, r: RoundRecord): Verify
   if (!r.commitEarly) {
     details.push('你是在發牌之後才進桌的：承諾不是押注前拿到的，這一項只能證明種子和承諾一致。');
   }
-  return {
-    key: 'commit',
-    title: '種子和承諾一致',
-    ok,
-    summary: ok
-      ? 'SHA-256(公開的種子) 等於開局時收到的承諾：這局的牌在收注之前就固定了。'
-      : seedOk
-        ? 'SHA-256(公開的種子) 和開局時收到的承諾不同：伺服器在這局中途換過種子。'
-        : '公開的種子不是 32 位元組，無法驗算。',
-    details,
-  };
+  // 結論只說證據撐得住的：發牌後才進桌時，承諾是發牌後才拿到的，證明不了收注之前就固定（L-816）。
+  const when = r.commitEarly ? '開局時' : '進桌時';
+  let summary = '公開的種子不是 32 位元組，無法驗算。';
+  if (ok && r.commitEarly) {
+    summary = 'SHA-256(公開的種子) 等於開局時收到的承諾：這局的牌在收注之前就固定了。';
+  } else if (ok) {
+    summary =
+      'SHA-256(公開的種子) 等於你進桌時收到的承諾：種子沒有被換過。但你是發牌後才進桌的，承諾不是押注前拿到的，證明不了這局的牌在押注前就定好。';
+  } else if (seedOk) {
+    summary = `SHA-256(公開的種子) 和${when}收到的承諾不同：伺服器在這局中途換過種子。`;
+  }
+  return { key: 'commit', title: '種子和承諾一致', ok, summary, details };
 }
 
 function checkDeal(cards: readonly number[], hand: Hand, r: RoundRecord): VerifyItem {
