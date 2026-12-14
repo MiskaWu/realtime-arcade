@@ -19,7 +19,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
-	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
@@ -48,8 +47,13 @@ type Config struct {
 	Guests  *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §5.3）
 	Conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5.3）：升級之前就擋
 	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
-	Drill   *opsmetrics.Keys   // 演練憑證（目前與上一把）；nil 表示不開演練登入（platform/opsmetrics/SPEC.md §3）
+	Drill   KeyMatcher         // 演練憑證（opsmetrics.Keys，目前與上一把）；nil 表示不開演練登入（platform/opsmetrics/SPEC.md §3）
 	DrillWS http.Handler       // GET /v1/ws/drill（演練桌）；nil 表示沒有演練桌，演練登入也不開
+}
+
+// KeyMatcher 比對請求帶來的憑證（opsmetrics.Keys 的 Match：常數時間、空的一律不符）。定義在使用端，測試可以換成會停住的替身。
+type KeyMatcher interface {
+	Match(presented string) bool
 }
 
 // Server 是 HTTP 處理器。

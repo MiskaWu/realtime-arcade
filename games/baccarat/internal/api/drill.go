@@ -29,18 +29,19 @@ const (
 // 憑證缺少、錯誤、或沒開演練登入，回應都和不存在的路徑一樣（404），並計入失敗上限；失敗到上限的來源連正確的憑證也擋，
 // 回應同樣是 404（回 429 就等於說這個路徑存在）。憑證對了才看演練編號與族群的格式，沒有憑證的人探不出這個端點。
 // 成功不計入：一台機器開很多 bot 不會被擋。日誌不記 Authorization。
+// 計次是先扣一次再比對、對了才退回：先看額度、錯了才扣的話，同時送來的請求都會在扣次之前通過檢查（L-809）。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
-	if s.drillFails.exhausted(ip, now) {
+	if !s.drillFails.take(ip, now) {
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND)
 		return
 	}
 	tok, ok := bearer(r.Header.Get("Authorization"))
-	if !ok || !s.cfg.Drill.Match(tok) { // Match 對 nil（沒開演練登入）回 false
-		s.drillFails.fail(ip, now)
+	if !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND)
 		return
 	}
+	s.drillFails.refund(ip)
 	q := r.URL.Query()
 	id, err := drill.NewPlayer(q.Get("drill_id"), q.Get("bot_cohort"))
 	if err != nil {
@@ -77,9 +78,10 @@ func bearer(header string) (string, bool) {
 	return header[len(prefix):], true
 }
 
-// failures 是每個來源一個權杖桶（容量 n、每 per 回滿），只有失敗才扣，exhausted 只看不扣。
+// failures 是每個來源一個權杖桶（容量 n、每 per 回滿），只算失敗：take 在同一次取鎖裡檢查並扣一次，成功的再 refund 退回。
+// 沒有「只看不扣」的查詢：看與扣分兩次取鎖，同時送來的請求會一起通過檢查（L-809）。
 // 來源照 platform/sourcelimit 歸類（IPv4 位址、IPv6 的 /64）。表滿時擠掉最接近回滿的一筆：被擋的來源不會因為別人灌表而解封。
-// 待遷移：platform/sourcelimit 的 Rate 有了只看不扣的查詢後改用它（老虎機的演練登入同一件事）。
+// 待遷移：platform/sourcelimit 的 Rate 有了退回（先扣、對了退回）之後改用它（老虎機、搶記憶體的演練登入同一件事）。
 type failures struct {
 	mu      sync.Mutex
 	n, per  float64 // 容量；回滿要幾秒
@@ -103,16 +105,8 @@ func (f *failures) left(b bucket, now time.Time) float64 {
 	return b.tokens
 }
 
-// exhausted 回報這個來源現在是不是沒有額度了；不扣。
-func (f *failures) exhausted(addr netip.Addr, now time.Time) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	b, ok := f.buckets[sourcelimit.Key(addr)]
-	return ok && f.left(b, now) < 1
-}
-
-// fail 記一次失敗。
-func (f *failures) fail(addr netip.Addr, now time.Time) {
+// take 先當成一次失敗扣掉：還有額度就扣一次、回 true；沒有額度回 false、不扣。檢查與扣次在同一次取鎖裡。
+func (f *failures) take(addr netip.Addr, now time.Time) bool {
 	key := sourcelimit.Key(addr)
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -123,11 +117,27 @@ func (f *failures) fail(addr netip.Addr, now time.Time) {
 		}
 		b = bucket{tokens: f.n, last: now}
 	}
-	b.tokens = max(0, f.left(b, now)-1)
+	left := f.left(b, now)
+	if left < 1 {
+		return false
+	}
+	b.tokens = left - 1
 	if now.After(b.last) {
 		b.last = now
 	}
 	f.buckets[key] = b
+	return true
+}
+
+// refund 退回 take 扣掉的一次（憑證對了）。紀錄已被擠掉就不用退：沒有紀錄等於額度全滿。
+func (f *failures) refund(addr netip.Addr) {
+	key := sourcelimit.Key(addr)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b, ok := f.buckets[key]; ok {
+		b.tokens = min(f.n, b.tokens+1)
+		f.buckets[key] = b
+	}
 }
 
 // evict 擠掉剩下額度最多的一筆（回滿的等於沒有紀錄）。只在表滿、又有新來源失敗時才走一遍。

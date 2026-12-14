@@ -3,6 +3,7 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -124,7 +125,23 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
+	// 演練憑證和營運金鑰、登入密鑰互不相同：同一把外洩時，演練登入、統計查詢與簽登入憑證會一起被打開。
+	if sharesKey(c.DrillKeys, append(append([][]byte{}, c.OpsKeys...), c.JWTSecret)) {
+		return c, fmt.Errorf("MR_DRILL_KEY、MR_DRILL_KEY_PREVIOUS 不得與 MR_OPS_KEY、MR_OPS_KEY_PREVIOUS、MR_JWT_SECRET 相同: %w", ErrInvalid)
+	}
 	return c, nil
+}
+
+// sharesKey 回報 a 裡有沒有一把和 b 裡的某一把相同。
+func sharesKey(a, b [][]byte) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if bytes.Equal(x, y) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。

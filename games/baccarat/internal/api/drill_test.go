@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -149,24 +152,26 @@ func TestDrillFailsBounded(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	blocked := netip.MustParseAddr("198.51.100.1")
 	for range drillFailsPerMin {
-		f.fail(blocked, now)
+		if !f.take(blocked, now) {
+			t.Fatal("上限內要放行")
+		}
 	}
-	if !f.exhausted(blocked, now) {
+	if f.take(blocked, now) {
 		t.Fatal("失敗 10 次要擋")
 	}
 	for i := range 100 {
-		f.fail(netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i)}), now.Add(time.Second))
+		f.take(netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i)}), now.Add(time.Second))
 		if n := f.len(); n > 4 {
 			t.Fatalf("表有 %d 筆，上限 4", n)
 		}
 	}
-	if !f.exhausted(blocked, now.Add(time.Second)) {
+	if f.take(blocked, now.Add(time.Second)) {
 		t.Fatal("別的來源灌滿表之後，被擋的來源解封了")
 	}
-	if f.exhausted(blocked, now.Add(time.Minute)) {
+	if !f.take(blocked, now.Add(time.Minute)) {
 		t.Fatal("一分鐘後應該回滿")
 	}
-	if f.exhausted(netip.MustParseAddr("198.51.100.2"), now) {
+	if !f.take(netip.MustParseAddr("198.51.100.2"), now) {
 		t.Fatal("沒失敗過的來源不擋")
 	}
 }
@@ -193,4 +198,42 @@ func TestDrillWSRoute(t *testing.T) {
 			t.Errorf("%s：/v1/ws/drill 得 %d %q，要和不存在的路徑一樣", name, w.Code, w.Body.String())
 		}
 	}
+}
+
+// countingKeys 數憑證比對被呼叫幾次；每次先停 1 毫秒（synctest 的假時鐘），讓同時送出的請求都有機會走到比對。
+type countingKeys struct {
+	n  atomic.Int32
+	ok string
+}
+
+func (c *countingKeys) Match(presented string) bool {
+	c.n.Add(1)
+	time.Sleep(time.Millisecond)
+	return presented == c.ok
+}
+
+// 驗收 D5（L-809）：失敗上限在同時送來的請求下也成立。同一個來源同時送 50 個錯的憑證，一分鐘內真正拿去比對的
+// 不超過上限；憑證對了不扣次（連續兩倍上限次正確的登入都成功）。
+func TestDrillLoginLimitHoldsUnderConcurrency(t *testing.T) {
+	const from = "203.0.113.20"
+	synctest.Test(t, func(t *testing.T) {
+		keys := &countingKeys{ok: drillKey}
+		s, _ := newServer(withDrill, func(c *Config) { c.Drill = keys })
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Go(func() { drillLogin(t, s, from, "Bearer wrong", "drill_id=d1&bot_cohort=a") })
+		}
+		wg.Wait()
+		if n := keys.n.Load(); n > drillFailsPerMin {
+			t.Errorf("同時送 50 個錯的憑證：拿去比對的應不超過 %d 次，得 %d 次", drillFailsPerMin, n)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newServer(withDrill, func(c *Config) { c.Drill = &countingKeys{ok: drillKey} })
+		for k := range 2 * drillFailsPerMin {
+			if w := drillLogin(t, s, from, "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusOK {
+				t.Fatalf("第 %d 次正確的演練登入應成功（對了不扣次），得 %d", k+1, w.Code)
+			}
+		}
+	})
 }
