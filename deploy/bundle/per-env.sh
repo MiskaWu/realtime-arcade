@@ -10,7 +10,8 @@
 #       per-env.sh check                            只驗表
 # 表可用 SECRETS_TABLE、VARS_TABLE 換成別的檔（測試用）。服務認不認得問 deploy/ci/services.sh kind。
 # 表本身的規則（每一條都在這裡擋，build.sh 不產生）：
-#   - 正式環境不拿內部連線憑據（svc_ 開頭的秘密）、不開內部監聽（_PORT 結尾的變數）：ADR-0006 決策 5，平台修好前只有預備環境有這條連線
+#   - 正式環境的列一律不收，兩張表都一樣（ADR-0006 決策 5：平台修好前正式站沒有到遊戲的連線；要給正式站任何依環境的秘密或變數，先另開決策）。
+#     不用名稱判斷（svc_ 開頭、_PORT 結尾）：改名、掛到同一個檔或給別的變數（MR_STAGE、MR_EDGE_NET、MR_SLOT）就繞過去
 #   - 內部連線憑據每個服務只掛自己那一份（svc_<服務>，連字號換成底線），掛成檔案（ADR-0006 決策 10）
 #   - 有 _PORT 變數（自己開內部監聽，或連別人的監聽）的服務，在同一個環境要掛自己的內部連線憑據
 #   - GM 連一款遊戲的埠（gm 的 MR_GM_<遊戲>_PORT）和那款的 GM 監聽（<遊戲> 的 MR_GM_PORT）在同一個環境成對、值相同
@@ -25,6 +26,7 @@ word_re='^[a-z0-9]+(_[a-z0-9]+)*$' # 秘密名稱與檔名：小寫英數，以�
 var_re='^[A-Z][A-Z0-9_]*$'
 mr_re='^MR_[A-Z0-9_]+$'
 val_re='^([A-Za-z0-9./-]|%i|__PROJECT__)+$' # 變數的值：不加引號、沒有空白與 $、% 只收 %i（位子），__PROJECT__ 是唯一的佔位
+prod_refused='正式環境不收依環境的設定（ADR-0006 決策 5：平台修好前正式站沒有到遊戲的連線；要給正式站任何秘密或變數，先另開決策）'
 for t in "$stable" "$vtable"; do [[ -f "$t" ]] || die "找不到 ${t#"$root/"}"; done
 
 srows=() vrows=()
@@ -52,6 +54,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   ((${#tabs} == 5)) || die "$at：要恰好 6 欄、以 tab 分隔（環境、服務、秘密名稱、掛法、目標、路徑變數），現在 $((${#tabs} + 1)) 欄"
   IFS=$'\t' read -r env svc name mode target var <<<"$line"
   [[ "$env" == next || "$env" == prod ]] || die "$at：環境只能是 next 或 prod，現在是「$env」"
+  [[ "$env" != prod ]] || die "$at：$prod_refused"
   known "$at" "$svc"
   [[ "$name" =~ $word_re ]] || die "$at：秘密名稱只收小寫英數、以單一底線分隔（平台建的 podman secret 是 <專案>_<名稱>）：$name"
   case $mode in
@@ -62,7 +65,6 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     *) die "$at：掛法只能是 env 或 mount，現在是「$mode」" ;;
   esac
   if [[ "$name" == svc_* ]]; then
-    [[ "$env" != prod ]] || die "$at：正式環境不拿內部連線憑據（svc_ 開頭；ADR-0006 決策 5：平台修好前只有預備環境有這條連線）"
     [[ "$name" == "svc_${svc//-/_}" ]] || die "$at：內部連線憑據每個服務只掛自己那一份（$svc 的是 svc_${svc//-/_}，ADR-0006 決策 10）：$name"
     [[ "$mode" == mount ]] || die "$at：內部連線憑據掛成檔案（mount，ADR-0006 決策 10），不放進環境變數"
   fi
@@ -87,10 +89,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   ((${#tabs} == 3)) || die "$at：要恰好 4 欄、以 tab 分隔（環境、服務、變數、值），現在 $((${#tabs} + 1)) 欄"
   IFS=$'\t' read -r env svc var value <<<"$line"
   [[ "$env" == next || "$env" == prod ]] || die "$at：環境只能是 next 或 prod，現在是「$env」"
+  [[ "$env" != prod ]] || die "$at：$prod_refused"
   known "$at" "$svc"
   [[ "$var" =~ $mr_re ]] || die "$at：變數名要是 MR_ 開頭、大寫英數與底線：$var"
   [[ "$value" =~ $val_re ]] || die "$at：值只收英數、. / -、%i（位子）與 __PROJECT__（專案名稱），不加引號、沒有空白與網址：$value"
-  [[ "$env" != prod || "$var" != *_PORT ]] || die "$at：正式環境不開內部監聽、不連別人的監聽（_PORT 結尾；ADR-0006 決策 5）：$var"
   own_var "$at" "$env" "$svc" "$var"
   vals[$env/$svc/$var]=$value
   vrows+=("$env"$'\t'"$svc"$'\t'"$var"$'\t'"$value")

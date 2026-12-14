@@ -639,7 +639,7 @@ done
 #   - 表上給這個單元的每一行（Secret=、Environment=）恰好一次
 #   - 表上列給這個服務、但不是這個環境的秘密與變數不在（正式包拿不到只給預備的秘密，也不開只給預備的監聽）
 #   - 掛成檔案（type=mount）的秘密只來自 secrets.tsv、_PORT 結尾的變數（內部監聽與連別人的監聽）只來自 vars.tsv：
-#     哪個單元都一樣，連資料庫與遷移的單元也是；表本身不收正式環境的這兩種（per-env.sh，ADR-0006 決策 5）
+#     哪個單元都一樣，連資料庫與遷移的單元也是；表本身不收正式環境的任何列（per-env.sh，ADR-0006 決策 5）
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   id=${unit_of[$n]-}
