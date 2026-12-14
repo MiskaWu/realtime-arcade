@@ -54,6 +54,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), WebDir: get("MR_WEB_DIR", ""),
 		Version: get("MR_SLOTS_RTP_VERSION", ""), AllowedOrigins: list(get("MR_ALLOWED_ORIGINS", "")),
 	}
+	if _, ok := addrPort(c.Addr); !ok {
+		return c, fmt.Errorf("MR_ADDR %q 要是「主機:埠」，埠寫 0 到 65535 的數字，不收服務名稱: %w", c.Addr, ErrInvalid)
+	}
 	timeout, err := strconv.Atoi(get("MR_SHUTDOWN_TIMEOUT_MS", "30000"))
 	if err != nil || timeout < 0 {
 		return c, fmt.Errorf("MR_SHUTDOWN_TIMEOUT_MS: %w", ErrInvalid)
@@ -97,7 +100,8 @@ const SvcBundleFile = "/run/secrets/svc"
 // slots 是部署的兩個位子（單元的 %i）。
 var slots = map[string]bool{"a": true, "b": true}
 
-// addrPort 取位址的埠號；比數字不比字串（「09100」和「9100」是同一個埠，L-500）。
+// addrPort 取位址的埠號，只收數字：比數字不比字串（「09100」和「9100」是同一個埠），
+// 服務名稱（「http」）要到綁定時才換成埠號，在這裡比不出撞埠，Load 一開始就拒收（L-500）。
 func addrPort(addr string) (uint16, bool) {
 	_, p, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -137,7 +141,7 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
-	if p, ok := addrPort(c.Addr); ok && p == c.StatsPort {
+	if p, _ := addrPort(c.Addr); p == c.StatsPort { // Load 已確認 MR_ADDR 的埠是數字
 		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR 的埠相同: %w", ErrInvalid)
 	}
 	edge := get("MR_EDGE_NET", "")

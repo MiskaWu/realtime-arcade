@@ -20,12 +20,23 @@ func (s *watchedStore) Update(ctx context.Context, player, roundID string, fn fu
 	return s.Memory.Update(ctx, player, roundID, fn)
 }
 
+// heldJournal 記下統計紀錄每次收下寫入時占著幾個時刻：寫進統計紀錄那一刻還沒放開，完整界線才不會越過這一局
+// （SPEC §4 性質 2）。只在寫入的入口檢查抓不到「放開提早到寫入之前」（#197 之後的快審）。
+type heldJournal struct {
+	held *int
+	seen []int
+}
+
+func (j *heldJournal) Record(string, *Round, []Entry) { j.seen = append(j.seen, *j.held) }
+
 // 驗收 c-slots-complete-until C7：一局的時刻取自 Stamp，寫入時一定占著；回傳前一定放開，被拒與重送也一樣
 // （統計的完整界線停在占住的最早時刻之前，platform/opsmetrics/SPEC.md §4）。
 func TestSpinStampsAndHoldsUntilWritten(t *testing.T) {
 	stamped := time.Date(2026, 12, 9, 0, 0, 42, 0, time.UTC) // 和 Now 不同，分得出局的時刻從哪裡來
 	held := 0
 	store := &watchedStore{Memory: NewMemory(1 << 20), held: &held}
+	journal := &heldJournal{held: &held}
+	store.SetJournal(journal)
 	s, err := New(Config{
 		Versions: []Version{testVersion("v1", 1)}, Machines: []*sim.Machine{testMachine(t, "v1", 1)},
 		Effective: "v1", LineBets: []int64{1, 2}, Fair: &fakeFair{}, Store: store,
@@ -38,7 +49,7 @@ func TestSpinStampsAndHoldsUntilWritten(t *testing.T) {
 	w := &world{Service: s, store: store.Memory}
 	w.enter(t, "p")
 	commit := w.state(t, "p").Account.Active.Commit
-	store.seen = nil
+	store.seen, journal.seen = nil, nil
 	r, err := s.Spin(t.Context(), "p", SpinRequest{RoundID: rid(1), Title: "test", LineBet: 1, Commit: commit})
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +59,9 @@ func TestSpinStampsAndHoldsUntilWritten(t *testing.T) {
 	}
 	if len(store.seen) != 1 || store.seen[0] != 1 {
 		t.Fatalf("寫入時要占著一個時刻，得 %v", store.seen)
+	}
+	if len(journal.seen) != 1 || journal.seen[0] != 1 {
+		t.Fatalf("統計紀錄收下這一局的那一刻要還占著一個時刻，得 %v", journal.seen)
 	}
 	if held != 0 {
 		t.Fatalf("回傳後要放開，還占著 %d 個", held)
