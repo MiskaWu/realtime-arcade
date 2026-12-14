@@ -195,6 +195,10 @@ func TestStatsListener(t *testing.T) {
 		{"埠超過 65535", full("MR_STATS_PORT", "65536"), 0, 0, ErrInvalid},
 		{"和公開埠相同", full("MR_STATS_PORT", "8080"), 0, 0, ErrInvalid},
 		{"和管理埠相同", full("MR_STATS_PORT", "9090"), 0, 0, ErrInvalid},
+		// 比埠號、不比字串（L-912）：作業系統綁的是同一個埠，啟動到一半才撞。
+		{"埠號前面帶 0 也和公開埠相同", full("MR_STATS_PORT", "08080"), 0, 0, ErrInvalid},
+		{"埠號前面帶 0 也和管理埠相同", full("MR_STATS_PORT", "09090"), 0, 0, ErrInvalid},
+		{"公開埠寫成服務名稱", full("MR_ADDR", "127.0.0.1:http", "MR_STATS_PORT", "80"), 0, 0, ErrInvalid},
 		{"沒有 edge 網段", full("MR_EDGE_NET", ""), 0, 0, ErrInvalid},
 		{"edge 網段太寬", full("MR_EDGE_NET", "172.30.0.0/16"), 0, 0, ErrInvalid},
 		{"edge 網段是 IPv6", full("MR_EDGE_NET", "fd00::/120"), 0, 0, ErrInvalid},

@@ -3,6 +3,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -247,8 +248,9 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
+	// 比埠號、不比字串（L-912）：「08080」與「8080」、服務名稱「http」與「80」是同一個埠。
 	for _, a := range []string{c.Addr, c.AdminAddr} {
-		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && p == port {
+		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && portOf(p) == int(n) {
 			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
 		}
 	}
@@ -287,4 +289,14 @@ func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// portOf 是位址裡的埠號：數字（含前導零）或服務名稱（http 之類）都換成數字；認不得回 -1。
+// 服務名稱查的是本機的服務表（沒有就用標準函式庫內建的那份），不連網路；讀設定還沒有 context，用 Background。
+func portOf(p string) int {
+	n, err := net.DefaultResolver.LookupPort(context.Background(), "tcp", p)
+	if err != nil {
+		return -1
+	}
+	return n
 }
