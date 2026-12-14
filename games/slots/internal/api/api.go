@@ -17,7 +17,6 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
-	"github.com/MiskaWu/realtime-arcade/games/slots/internal/keyring"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -38,9 +37,14 @@ type Config struct {
 	Web         fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好
 	Clock       clock.Clock
 	Logger      *slog.Logger
-	GuestPerMin int           // 每個來源位址每分鐘的訪客登入次數
-	Proxies     []netip.Addr  // 受信任的反向代理；空表示不在代理後面，來源一律是 TCP 對端
-	Drill       *keyring.Ring // 演練憑證；nil 或空 = 演練登入關閉
+	GuestPerMin int          // 每個來源位址每分鐘的訪客登入次數
+	Proxies     []netip.Addr // 受信任的反向代理；空表示不在代理後面，來源一律是 TCP 對端
+	Drill       KeyMatcher   // 演練憑證（keyring.Ring）；nil、nil 的 Ring 或空的 Ring = 演練登入關閉
+}
+
+// KeyMatcher 比對請求帶來的演練憑證（keyring.Ring 的 Match：常數時間、空的與 nil 的一律不符）。
+type KeyMatcher interface {
+	Match(presented string) bool
 }
 
 // Server 是 HTTP 處理器。
