@@ -97,6 +97,16 @@ const SvcBundleFile = "/run/secrets/svc"
 // slots 是部署的兩個位子（單元的 %i）。
 var slots = map[string]bool{"a": true, "b": true}
 
+// addrPort 取位址的埠號；比數字不比字串（「09100」和「9100」是同一個埠，L-500）。
+func addrPort(addr string) (uint16, bool) {
+	_, p, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	return uint16(n), err == nil
+}
+
 // loadOps 讀統計與演練的設定。營運金鑰與演練憑證各收目前與上一把（輪替）。
 // 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）沒有 MR_STATS_PORT 就不開；有的話走 platform/svclink 的雙向憑證，
 // 綁在自己在 edge 網段的位址，營運金鑰、edge 網段、專案與位子都要給，憑據固定讀 SvcBundleFile；埠不和公開埠相同。
@@ -127,7 +137,7 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
-	if _, p, splitErr := net.SplitHostPort(c.Addr); splitErr == nil && p == port {
+	if p, ok := addrPort(c.Addr); ok && p == c.StatsPort {
 		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR 的埠相同: %w", ErrInvalid)
 	}
 	edge := get("MR_EDGE_NET", "")

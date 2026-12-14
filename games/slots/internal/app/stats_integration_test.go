@@ -42,13 +42,14 @@ var (
 	l3OldDrillKey = strings.Repeat("e", 32)
 )
 
-// statsServer 起完整的伺服器：公開埠掛在 /slots/ 前綴底下；統計直接呼叫背後的查詢（不經監聽，不受營運後台範圍的限制）。
+// statsServer 起完整的伺服器，但不開統計監聽（startWithoutStatsLink）：公開埠掛在 /slots/ 前綴底下；
+// 統計直接呼叫背後的查詢（不經 svclink，不受營運後台範圍的限制）。統計監聽本身的測試另外起（TestStatsLink…）。
 type statsServer struct {
 	public string // 公開埠的服務根（含前綴）
 	app    *App
 }
 
-func startWithStats(t *testing.T) *statsServer {
+func startWithoutStatsLink(t *testing.T) *statsServer {
 	t.Helper()
 	cfg := config.Config{
 		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build",
@@ -99,7 +100,7 @@ func call(t *testing.T, url, auth string, m proto.Message) (int, []byte) {
 
 // 驗收 S1：公開埠沒有統計端點（含用戶端回報），不管什麼方法都 404。
 func TestStatsEndpointsAreNotOnThePublicPort(t *testing.T) {
-	s := startWithStats(t)
+	s := startWithoutStatsLink(t)
 	for _, p := range []string{opsmetrics.DescribePath, opsmetrics.StatsPath, "/arcadeops/v1/client-reports"} {
 		if code, _ := call(t, s.public+p, "Bearer "+l3OpsKey, &ops.DescribeRequest{}); code != http.StatusNotFound {
 			t.Errorf("公開埠 POST %s：%d，要 404", p, code)
@@ -120,7 +121,7 @@ func TestStatsEndpointsAreNotOnThePublicPort(t *testing.T) {
 
 // 驗收 S9：Describe 的部署版本是設定給的，理論 RTP 就是款式資料的，每一款的每一個版本都在、都有變異數。
 func TestDescribeMatchesTitleData(t *testing.T) {
-	s := startWithStats(t)
+	s := startWithoutStatsLink(t)
 	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +192,7 @@ func totals(res *ops.QueryStatsResponse) (tally, uint64, uint64) {
 // 驗收 S8（07 F2）、S7：bot 以演練登入轉 N 局，自己記的押注與派彩總額，等於統計依（BOT, 演練, 族群, BUCKET_ALL）查到的，逐位相等；
 // 同時有別的演練、同族群跨演練的 bot 與真人在玩，過濾接錯就對不上。帳本那一側也相等、沒有重複結算。演練憑證錯就登入不了。
 func TestBotTotalsMatchTheStats(t *testing.T) {
-	s := startWithStats(t)
+	s := startWithoutStatsLink(t)
 	from := time.Now()
 	type player struct {
 		drill  *botclient.Drill

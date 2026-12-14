@@ -103,6 +103,7 @@ func TestLoadStatsAndDrill(t *testing.T) {
 		"埠是 0":            {stats("MR_STATS_PORT", "0"), ErrInvalid},
 		"埠超過 65535":       {stats("MR_STATS_PORT", "65536"), ErrInvalid},
 		"埠和公開埠相同":         {stats("MR_ADDR", "127.0.0.1:9100"), ErrInvalid},
+		"埠號前面帶 0 也和公開埠相同": {stats("MR_STATS_PORT", "09100", "MR_ADDR", "127.0.0.1:9100"), ErrInvalid},
 		"沒有 edge 網段":      {stats("MR_EDGE_NET", ""), ErrInvalid},
 		"edge 網段是 IPv6":   {stats("MR_EDGE_NET", "fd00::/64"), ErrInvalid},
 		"edge 網段比 /24 寬":  {stats("MR_EDGE_NET", "172.30.0.0/16"), ErrInvalid},
