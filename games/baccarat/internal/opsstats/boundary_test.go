@@ -249,7 +249,7 @@ func TestBoundaryCatchesWrongRules(t *testing.T) {
 func TestBoundaryAfterDrop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.j = NewJournal("b1", chunkSize, func() time.Time { return f.now }, testPlayers{})
+	f.j = NewJournal("b1", chunkSize, func() time.Time { return f.now }, FromPlayerID{})
 	s := NewService(f.j, "b1", noon)
 	f.now = hms(1, 0)
 	if c := f.queryOn(s).GetCompleteUntilUnixMs(); c != ms(hms(1, 0)) {

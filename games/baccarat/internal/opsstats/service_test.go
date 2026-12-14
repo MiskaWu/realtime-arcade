@@ -28,7 +28,7 @@ func valueFields() map[string]protoreflect.FieldDescriptor {
 func TestDescribe(t *testing.T) {
 	t.Parallel()
 	started := noon.Add(-time.Hour)
-	d := NewService(NewJournal("b7", 0, time.Now, Humans{}), "b7", started).Describe()
+	d := NewService(NewJournal("b7", 0, time.Now, FromPlayerID{}), "b7", started).Describe()
 	if d.GetGameId() != "baccarat" || d.GetDisplayName() == "" || d.GetBuildVersion() != "b7" || d.GetStartedAtUnixMs() != ms(started) ||
 		d.GetInterfaceVersion() != 1 || d.GetSettlementScope() != pb.SettlementScope_SETTLEMENT_SCOPE_SHARED_ROUND {
 		t.Fatalf("遊戲本身的欄位不對：%v", d)

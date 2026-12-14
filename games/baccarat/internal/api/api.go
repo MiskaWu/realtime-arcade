@@ -18,8 +18,8 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
@@ -45,17 +45,19 @@ type Config struct {
 	Guests  *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §5.3）
 	Conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5.3）：升級之前就擋
 	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
+	Drill   *opsmetrics.Keys   // 演練憑證（目前與上一把）；nil 表示不開演練登入（platform/opsmetrics/SPEC.md §3）
 }
 
 // Server 是 HTTP 處理器。
 type Server struct {
-	cfg      Config
-	draining atomic.Bool
+	cfg        Config
+	draining   atomic.Bool
+	drillFails *failures // 演練登入的失敗次數（每個來源）
 }
 
 // New 建立處理器。
 func New(cfg Config) *Server {
-	return &Server{cfg: cfg}
+	return &Server{cfg: cfg, drillFails: newFailures(drillFailsPerMin, time.Minute, drillFailSources)}
 }
 
 // Drain 讓 /readyz 回 503。
@@ -65,6 +67,7 @@ func (s *Server) Drain() { s.draining.Store(true) }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/guest", s.guestLogin)
+	mux.HandleFunc("POST /v1/auth/drill", s.drillLogin)
 	// 每來源的連線上限在升級之前就擋（429、503），放行的連線帶著票交給牌桌，握手完成時由牌桌回報（platform/sourcelimit）
 	mux.Handle("GET /v1/ws", s.cfg.Conns.Middleware(s.clientIP, s.cfg.WS))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeText(w, http.StatusOK, "ok") })
@@ -85,20 +88,8 @@ func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.decode(w, r, &req) {
 		return
 	}
-	// 取名規則（去控制與格式字元、截到 16 字、空的給 Guest-NNNN）由 platform/session 統一。
-	name := session.DisplayName(req.GetDisplayName(), ids.Uint64())
-	// 積分在連上牌桌時才發（table.join）：只登入不進桌的不佔帳本。
-	id, now := ids.UUID(), s.cfg.Clock.Now()
-	claims := session.Claims{Kind: session.KindAccess, Sub: id, Name: name}
-	tok, err := s.cfg.Signer.Sign(&claims, now, session.AccessTTL)
-	if err != nil {
-		s.internal(w, r, "簽發 access token 失敗", err)
-		return
-	}
-	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
-		PlayerId: id, DisplayName: name, AccessToken: tok, ExpiresAt: claims.Exp,
-		WsUrl: wsURL, Balance: ledger.NewPlayerGrant,
-	})
+	// 取名規則（去控制與格式字元、截到 16 字、空的給 Guest-NNNN）由 platform/session 統一；訪客的玩家編號是 UUID，永遠是真人（internal/drill）。
+	s.issue(w, r, ids.UUID(), session.DisplayName(req.GetDisplayName(), ids.Uint64()), s.cfg.Clock.Now())
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {

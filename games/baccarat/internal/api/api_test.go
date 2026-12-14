@@ -23,12 +23,12 @@ import (
 
 const proxy = "172.30.0.2"
 
-func newServer() (*Server, chan struct{}) {
-	return newServerWS(http.NotFoundHandler(), sourcelimit.ConnConfig{PerSource: 4, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8})
+func newServer(opts ...func(*Config)) (*Server, chan struct{}) {
+	return newServerWS(http.NotFoundHandler(), sourcelimit.ConnConfig{PerSource: 4, Pending: 8, MaxSources: 8, BlockPending: 8, BlockSources: 8}, opts...)
 }
 
-// newServerWS 同 newServer，/v1/ws 交給 ws、連線上限用 conn。登入每個來源 2 次。
-func newServerWS(ws http.Handler, conn sourcelimit.ConnConfig) (*Server, chan struct{}) {
+// newServerWS 同 newServer，/v1/ws 交給 ws、連線上限用 conn。登入每個來源 2 次；opts 在建立之前改設定。
+func newServerWS(ws http.Handler, conn sourcelimit.ConnConfig, opts ...func(*Config)) (*Server, chan struct{}) {
 	signer, err := session.New("baccarat", []byte(strings.Repeat("k", 32)))
 	if err != nil {
 		panic(err)
@@ -42,14 +42,18 @@ func newServerWS(ws http.Handler, conn sourcelimit.ConnConfig) (*Server, chan st
 		panic(err)
 	}
 	down := make(chan struct{})
-	return New(Config{
+	cfg := Config{
 		Signer: signer, WS: ws, Down: down, Clock: clock.Real{}, Guests: guests, Conns: conns,
 		Logger: slog.New(slog.DiscardHandler), Proxies: []netip.Addr{netip.MustParseAddr(proxy)},
 		Web: fstest.MapFS{
 			"index.html":      {Data: []byte("首頁")},
 			"assets/app-1.js": {Data: []byte("程式")},
 		},
-	}), down
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	return New(cfg), down
 }
 
 func do(t *testing.T, s *Server, method, path, body, from, realIP string) *httptest.ResponseRecorder {

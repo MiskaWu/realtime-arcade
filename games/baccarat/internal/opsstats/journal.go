@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/drill"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
@@ -59,16 +60,19 @@ type PlayerDims struct {
 	Drill, Cohort string
 }
 
-// Players 取玩家維度。介面定義在使用端：之後有演練憑證時只換它。
+// Players 取玩家維度。介面定義在使用端：正式實作是 FromPlayerID。
 type Players interface {
 	Dims(p ledger.PlayerID) PlayerDims
 }
 
-// Humans 把每一位玩家都當真人：訪客登入永遠是真人（SPEC §3），百家樂現在只有訪客登入。
-type Humans struct{}
+// FromPlayerID 從玩家編號讀玩家維度（internal/drill）：演練登入簽出的編號帶演練與族群，訪客的編號一律是真人（SPEC §3）。
+type FromPlayerID struct{}
 
 // Dims 實作 Players。
-func (Humans) Dims(ledger.PlayerID) PlayerDims { return PlayerDims{} }
+func (FromPlayerID) Dims(p ledger.PlayerID) PlayerDims {
+	t := drill.Of(string(p))
+	return PlayerDims{Bot: t.Bot, Drill: t.Drill, Cohort: t.Cohort}
+}
 
 // Journal 是只增不改的統計紀錄。超過上限時整塊丟掉最舊的紀錄（Describe 的來源說明寫明），重啟清空。
 // 帳本在持有自己的鎖時呼叫 Posted，牌桌在自己的 goroutine 呼叫另外三個；Journal 不回呼任何一方。

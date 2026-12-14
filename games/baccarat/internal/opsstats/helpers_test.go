@@ -3,7 +3,6 @@ package opsstats
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,18 +33,6 @@ const (
 	botD2A            ledger.PlayerID = "bot.d2.a.3"
 )
 
-// testPlayers：「bot.<演練>.<族群>.<編號>」是 bot，其餘是真人。正式的玩家維度現在全部是真人（Humans），
-// 測試要有 bot 才分得出列。
-type testPlayers struct{}
-
-func (testPlayers) Dims(p ledger.PlayerID) PlayerDims {
-	parts := strings.SplitN(string(p), ".", 4)
-	if len(parts) == 4 && parts[0] == "bot" {
-		return PlayerDims{Bot: true, Drill: parts[1], Cohort: parts[2]}
-	}
-	return PlayerDims{}
-}
-
 // fixture 是一份統計紀錄加上它的時鐘；寫入的順序照正式路徑：帳本先寫分錄，牌桌後寫紀錄。
 type fixture struct {
 	t   *testing.T
@@ -57,7 +44,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{t: t, now: noon}
-	f.j = NewJournal("b1", 0, func() time.Time { return f.now }, testPlayers{})
+	f.j = NewJournal("b1", 0, func() time.Time { return f.now }, FromPlayerID{})
 	return f
 }
 
