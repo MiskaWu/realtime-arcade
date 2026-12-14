@@ -99,15 +99,33 @@ has_line() {
   if [[ -f "$2" ]] && grep -qxF -- "$3" "$2"; then echo "通過：$1"; else echo "失敗：$1：${2#"$tmp/"} 沒有「$3」"; fail=1; fi
 }
 q=$tmp/gm/$project/quadlet
-# GM 單元只帶伺服器真的讀的變數（這一版只讀 MR_ADDR）與對外服務都要的兩個：沒讀的變數會讓人以為保護已經做了（GM 合併分支的資安審查）。
-# 關機期限照程式裡實際的 10 秒寫（platform/gm/cmd/server/main.go），check.sh 拿它比停止等待
+# GM 單元只帶伺服器真的讀的變數：沒讀的變數會讓人以為保護已經做了（GM 合併分支的資安審查）。預備包另有環境（MR_STAGE，選跑法），
+# 以及依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）給的正式帳號設定檔的路徑、接百家樂的專案名、edge 網段與埠。關機期限照實寫 10 秒，check.sh 拿它比停止等待
 gm_keys=$(sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$q/$project-x-gm@.container" | sort | tr '\n' ' ')
-if [[ "$gm_keys" == "GOMEMLIMIT MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES " ]]; then echo "通過：GM 單元只帶伺服器讀的與對外服務都要的變數"; else echo "失敗：GM 單元的變數應該只有 GOMEMLIMIT MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES，現在是：$gm_keys"; fail=1; fi
+want_keys="GOMEMLIMIT MR_ADDR MR_EDGE_NET MR_GM_ACCOUNTS MR_GM_BACCARAT_PORT MR_PROJECT MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_TRUSTED_PROXIES "
+if [[ "$gm_keys" == "$want_keys" ]]; then echo "通過：預備包的 GM 單元只帶伺服器讀的變數"; else echo "失敗：預備包的 GM 單元的變數應該是 $want_keys，現在是：$gm_keys"; fail=1; fi
+# 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv，build.sh 換掉範本的佔位行）：預備站的 GM 掛正式帳號的設定檔、把路徑告訴伺服器；
+# 經 svclink 呼叫百家樂的 GM 監聽（ADR-0006）：兩邊各掛自己的內部連線憑據，GM 連的埠就是百家樂開的那個
+has_line "預備包的 GM：環境是 next（GM 服務：寫入、示範登入、正式帳號）" "$q/$project-x-gm@.container" "Environment=MR_STAGE=next"
+has_line "預備包的 GM 掛正式帳號的設定檔" "$q/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
+has_line "預備包的 GM 知道帳號檔在哪" "$q/$project-x-gm@.container" "Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts"
+has_line "預備包的 GM 掛自己的內部連線憑據" "$q/$project-x-gm@.container" "Secret=${project}_svc_gm,type=mount,target=svc"
+if [[ "$(grep -c '^Secret=' "$q/$project-x-gm@.container")" == 2 ]]; then echo "通過：預備包的 GM 只掛帳號檔與內部連線憑據兩個秘密"; else echo "失敗：預備包的 GM 應該只掛帳號檔與內部連線憑據兩個秘密"; fail=1; fi
+has_line "預備包的 GM 知道專案名（憑據的身分 gm.<專案>.internal、百家樂的位子別名）" "$q/$project-x-gm@.container" "Environment=MR_PROJECT=$project"
+has_line "預備包的 GM 只連 edge 網段裡的位址" "$q/$project-x-gm@.container" "Environment=MR_EDGE_NET=172.30.0.0/24"
+has_line "預備包的 GM 連百家樂的 GM 監聽" "$q/$project-x-gm@.container" "Environment=MR_GM_BACCARAT_PORT=9200"
+qb="$q/$project-x-baccarat@.container"
+has_line "預備包的百家樂掛自己的內部連線憑據" "$qb" "Secret=${project}_svc_baccarat,type=mount,target=svc"
+has_line "預備包的百家樂：環境是 next（才開 GM 監聽）" "$qb" "Environment=MR_STAGE=next"
+has_line "預備包的百家樂開 GM 監聽，埠和 GM 連的同一個" "$qb" "Environment=MR_GM_PORT=9200"
+has_line "預備包的百家樂知道專案名（憑據的身分）" "$qb" "Environment=MR_PROJECT=$project"
+has_line "預備包的百家樂的監聽綁在 edge 網段" "$qb" "Environment=MR_EDGE_NET=172.30.0.0/24"
+has_line "預備包的百家樂知道自己是哪個位子" "$qb" "Environment=MR_SLOT=%i"
 has_line "GM 單元：關機期限照程式實際的 10 秒" "$q/$project-x-gm@.container" "Environment=MR_SHUTDOWN_TIMEOUT_MS=10000"
 has_line "GM 單元：edge 網路上每個位子一個別名" "$q/$project-x-gm@.container" "Network=edge.network:alias=$project-gm-%i"
 has_line "GM 單元：執行檔在 /app/gm/" "$q/$project-x-gm@.container" "Entrypoint=/app/gm/server"
 if grep -q 'jwt_secret' "$q/$project-x-gm@.container"; then echo "失敗：GM 單元拿到遊戲的 JWT 密鑰"; fail=1; else echo "通過：GM 單元不拿遊戲的 JWT 密鑰"; fi
-# 不呼叫遊戲：放了 GM 的部署包也沒有權杖、網址、網段、內部端點、私有網路與 drop-in（GM 顯示百家樂沒部署）
+# 舊的接法（權杖、網址、私有網路的網段、內部端點、私有網路與 drop-in）都不在：GM 經 svclink 接百家樂（ADR-0006 決策 1、2）
 for b in gm gmsolo; do
   if grep -rqE 'gm_token|MR_GM_(TOKEN|BACCARAT_URL|PEER_NET|ADDR)|gm-net' "$tmp/$b/$project" || [[ -n "$(find "$tmp/$b/$project" -mindepth 2 -type d)" ]]; then
     echo "失敗：放了 GM 的部署包（$b）有權杖、網址、網段、私有網路或 drop-in"; fail=1
@@ -119,11 +137,11 @@ done
 for f in "$tmp/multi/$project"/quadlet/*; do
   cmp -s "$f" "$tmp/gm/$project/quadlet/${f##*/}" || { echo "失敗：放了 GM 之後 ${f##*/} 不一樣了"; fail=1; }
 done
-# 沒放 GM 就沒有權杖、私有網路與 drop-in
-if grep -rqE 'gm_token|MR_GM|gm-net' "$tmp/multi/$project" || [[ -n "$(find "$tmp/multi/$project" -name '*.d')" ]]; then
-  echo "失敗：沒放 GM 的部署包有 GM 的權杖、網路或 drop-in"; fail=1
+# 沒放 GM 就沒有它的權杖、帳號檔、憑據、私有網路與 drop-in；百家樂的 GM 監聽照依環境的設定開（設定只看環境，不看放了哪些服務）
+if grep -rqE 'gm_token|MR_GM_(TOKEN|ACCOUNTS|BACCARAT)|svc_gm|gm-net' "$tmp/multi/$project" || [[ -n "$(find "$tmp/multi/$project" -name '*.d')" ]]; then
+  echo "失敗：沒放 GM 的部署包有 GM 的權杖、帳號檔、憑據、網路或 drop-in"; fail=1
 else
-  echo "通過：沒放 GM 時沒有它的權杖、私有網路與 drop-in"
+  echo "通過：沒放 GM 時沒有它的權杖、帳號檔、憑據、私有網路與 drop-in"
 fi
 # 大廳：部署了的後台是「開啟」連到 /gm/、站台照遊戲一樣轉送；沒部署的營運後台不列、也不預留
 s=$tmp/gm/$project/site.caddy
@@ -153,8 +171,16 @@ else
   pu=("$pg/quadlet/"*-x-gm@*)
   if [[ ${#pu[@]} == 1 && -f "$pg/quadlet/arcade-x-gm@.container" ]]; then echo "通過：正式包有 GM 的單元，恰好一個"; else echo "失敗：正式包的 GM 單元應該恰好一個（arcade-x-gm@.container）：${pu[*]}"; fail=1; fi
   has_line "正式包的 GM 帶 edge 的固定位址" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_TRUSTED_PROXIES=172.30.0.2"
+  has_line "正式包的 GM：環境是 prod（唯讀示範頁）" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_STAGE=prod"
   if grep -q '^Secret=' "$pg/quadlet/arcade-x-gm@.container"; then echo "失敗：正式包的 GM 單元拿了秘密"; fail=1; else echo "通過：正式包的 GM 單元不拿秘密"; fi
   if grep -rqE 'gm_token|MR_GM' "$pg/quadlet"; then echo "失敗：正式包放了 GM 之後有 GM 的權杖或變數"; fail=1; else echo "通過：正式包放了 GM 也沒有 GM 的權杖與變數"; fi
+  # ADR-0006 決策 5：平台修好前只有預備環境有這條連線。正式包沒有內部連線憑據、內部監聽的埠、edge 網段與位子（三款與 GM 都是）
+  if grep -rqE 'svc_|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet"; then
+    echo "失敗：正式包有內部連線的憑據或設定："; grep -rnE 'svc_|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet" | sed "s/^/  /"; fail=1
+  else
+    echo "通過：正式包沒有內部連線的憑據、監聽的埠、edge 網段與位子"
+  fi
+  if grep -q 'MR_STAGE' "$pg/quadlet/arcade-x-baccarat@.container"; then echo "失敗：正式包的百家樂帶了環境（表上只給預備）"; fail=1; else echo "通過：正式包的百家樂不帶環境"; fi
   if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$pg/site.caddy"; then echo "通過：正式大廳的 GM 後台連到 /gm/"; else echo "失敗：正式大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 fi
 # 宣告沒列 prod 的平台服務照舊進不了正式包：換一份 gm 只有 next 的宣告（deploy/ci/services.sh 讀 DEPLOY_SERVICES），build.sh 與 check.sh 兩道都擋
@@ -191,17 +217,139 @@ else
   has_line "正式包的營運後台：環境是 prod（示範資料）" "$pb/quadlet/arcade-x-backoffice@.container" "Environment=MR_STAGE=prod"
 fi
 # 環境與部署版本（驗收 d-backoffice-real BR7、裁決 D-2026-12-11-D-01）：預備站的營運後台跑正式模式，把部署版本當成唯一允許的版本；
-# 遊戲的單元給同一個值（映像的標籤）。GM 不讀它，所以不給（上面的 GM 變數名單照舊）
+# 遊戲的單元給同一個值（映像的標籤）。GM 不讀部署版本，所以不給（上面的 GM 變數名單）；環境兩個後台都讀（GM 靠它選跑法）
 tag=${image##*:}
 qp=$tmp/plat/$project/quadlet
 has_line "預備包的營運後台：環境是 next（正式模式）" "$qp/$project-x-backoffice@.container" "Environment=MR_STAGE=next"
+has_line "兩個後台都放時 GM 的環境也是 next" "$qp/$project-x-gm@.container" "Environment=MR_STAGE=next"
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
 done
-if grep -q 'MR_STAGE' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container" "$qp/$project-x-gm@.container"; then
-  echo "失敗：營運後台以外的單元帶了 MR_STAGE"; fail=1
+if grep -q 'MR_STAGE' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container"; then
+  echo "失敗：老虎機或搶記憶體的單元帶了 MR_STAGE（範本只給兩個後台，遊戲只帶依環境的設定給的）"; fail=1
 else
-  echo "通過：只有營運後台的單元帶 MR_STAGE"
+  echo "通過：老虎機、搶記憶體不帶 MR_STAGE（範本只給兩個後台）"
+fi
+if [[ "$(grep -c '^Environment=MR_STAGE=' "$qp/$project-x-baccarat@.container")" == 1 ]]; then
+  echo "通過：預備包的百家樂只帶依環境的設定給的一個 MR_STAGE"
+else
+  echo "失敗：預備包的百家樂應該恰好一個 MR_STAGE（依環境的設定給的 next）"; fail=1
+fi
+# 依環境掛的秘密是通用的查表（deploy/bundle/secrets.tsv）：遊戲也能列，D 線接老虎機時照這個加列。換一份表（per-env.sh 讀 SECRETS_TABLE），
+# 預備包的老虎機多掛兩個秘密、別款與正式包都不動；表上沒有的服務什麼都不掛
+{ cat "$here/secrets.tsv"; printf 'next\tslots\tops_key_slots\tenv\tMR_OPS_KEY\t-\nnext\tslots\tsvc_slots\tmount\tsvc\t-\n'; } >"$tmp/secrets-slots.tsv"
+if SECRETS_TABLE=$tmp/secrets-slots.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/sec-slots" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
+  qs=$tmp/sec-slots/$project/quadlet
+  has_line "表上列的遊戲：老虎機掛營運金鑰（環境變數）" "$qs/$project-x-slots@.container" "Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY"
+  has_line "表上列的遊戲：老虎機掛內部連線憑據（檔案）" "$qs/$project-x-slots@.container" "Secret=${project}_svc_slots,type=mount,target=svc"
+  has_line "表上列的遊戲：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
+  for u in "$project-x-baccarat@.container" "$project-memory-rush@.container"; do
+    cmp -s "$qs/$u" "$tmp/gm/$project/quadlet/$u" || { echo "失敗：表上只列老虎機，$u 卻變了"; fail=1; }
+  done
+else
+  echo "失敗：表上列了老虎機時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
+fi
+if SECRETS_TABLE=$tmp/secrets-slots.tsv "$here/build.sh" arcade "$image" arcade.example.com "$tmp/sec-slots-prod" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
+  if grep -rq '^Secret=.*type=mount' "$tmp/sec-slots-prod/arcade/quadlet" || grep -rq 'ops_key' "$tmp/sec-slots-prod/arcade/quadlet"; then
+    echo "失敗：表上只給預備的秘密進了正式包"; fail=1
+  else
+    echo "通過：表上只給預備的秘密不進正式包"
+  fi
+else
+  echo "失敗：表上列了老虎機時，正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
+fi
+# 沒有列的服務，範本的佔位那一行整行拿掉、不留痕跡：兩張表都換成只有說明的空表產生一次，表上沒有列的單元和用真的表產生的一個位元組都不差；
+# 表上有列的百家樂與 GM 拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
+printf '# 空表\n' >"$tmp/empty.tsv"
+if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
+  for u in "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-backoffice@.container"; do
+    if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
+      echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
+    else
+      echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
+    fi
+  done
+  for id in baccarat gm; do
+    u="$project-x-$id@.container"
+    if extra=$("$here/per-env.sh" lines next "$id" "$project" 2>&1) && diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" >/dev/null; then
+      echo "通過：$id 的單元拿掉表上的行，和沒有表時一樣"
+    else
+      echo "失敗：$id 的單元除了表上的行還有別的差異"; diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" | sed 's/^/  /'; fail=1
+    fi
+  done
+else
+  echo "失敗：兩張表都是空的時候，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
+fi
+# 表本身寫錯就不產生（per-env.sh 先驗兩張表，任何一列不合就失敗，不猜），也不留下輸出目錄
+# bad_table <名稱> <訊息要含> <多加的一列（欄位以 \t 分隔，可以空）> [先拿掉含這段字的列]
+bad_table() {
+  { if [[ -n "${4-}" ]]; then grep -vF -- "$4" "$here/secrets.tsv"; else cat "$here/secrets.tsv"; fi; printf '%b\n' "$3"; } >"$tmp/secrets-bad.tsv"
+  if SECRETS_TABLE=$tmp/secrets-bad.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/bad" memory-rush gm >"$tmp/bad.log" 2>&1; then
+    echo "失敗：秘密表「$1」沒被擋下"; fail=1
+    rm -rf "$tmp/bad" # 後面的案例要靠「不留下輸出目錄」判斷
+  elif ! grep -q -- "$2" "$tmp/bad.log" || [[ -e "$tmp/bad" ]]; then
+    echo "失敗：秘密表「$1」的訊息要含「$2」、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+  else
+    echo "通過：秘密表擋下「$1」"
+  fi
+}
+bad_table "環境不是 next 或 prod" "環境只能是" 'staging\tgm\tx_key\tenv\tMR_X\t-'
+bad_table "不認得的服務" "既不是" 'next\tnope\tx_key\tenv\tMR_X\t-'
+bad_table "秘密名稱有連字號（平台建的是 <專案>_<名稱>）" "秘密名稱" 'next\tgm\tx-key\tenv\tMR_X\t-'
+bad_table "秘密名稱有兩個連續底線（範本的佔位符）" "秘密名稱" 'next\tgm\tx__key\tenv\tMR_X\t-'
+bad_table "掛法不是 env 或 mount" "掛法" 'next\tgm\tx_key\tfile\tx_key\t-'
+bad_table "env 的目標不是變數名" "目標" 'next\tgm\tx_key\tenv\tmr_x\t-'
+bad_table "mount 的目標是路徑" "目標" 'next\tgm\tx_key\tmount\t/etc/x\t-'
+bad_table "env 也給路徑變數" "路徑變數" 'next\tgm\tx_key\tenv\tMR_X\tMR_X_FILE'
+bad_table "路徑變數不是 MR_ 開頭" "路徑變數" 'next\tgm\tx_key\tmount\tx_key\tPATH'
+bad_table "同一列寫兩次" "兩次" 'next\tgm\tgm_accounts\tmount\tgm_accounts\tMR_GM_ACCOUNTS'
+bad_table "兩個秘密掛到同一個檔" "目標" 'next\tgm\tother_accounts\tmount\tgm_accounts\t-'
+bad_table "兩個秘密給同一個變數" "變數" 'next\tgm\tother_accounts\tmount\tother_accounts\tMR_GM_ACCOUNTS'
+bad_table "少一欄" "欄" 'next\tgm\tx_key\tenv\tMR_X'
+bad_table "欄位有空白" "秘密名稱" 'next\tgm\tx key\tenv\tMR_X\t-'
+# 內部連線憑據（ADR-0006 決策 5、10）：只在預備、每個服務只掛自己那一份、掛成檔案
+bad_table "正式環境掛內部連線憑據" "正式環境不拿內部連線憑據" 'prod\tgm\tsvc_gm\tmount\tsvc\t-'
+bad_table "掛了別的服務的內部連線憑據" "只掛自己那一份" 'next\tgm\tsvc_baccarat\tmount\tsvc_b\t-'
+bad_table "內部連線憑據放進環境變數" "掛成檔案" 'next\tslots\tsvc_slots\tenv\tMR_SVC\t-'
+bad_table "百家樂少了內部連線憑據卻開 GM 監聽" "內部連線憑據 svc_baccarat" '' 'svc_baccarat'
+# bad_vars <名稱> <訊息要含> <多加的一列（欄位以 \t 分隔）> [先拿掉含這段字的列]：依環境的變數表（vars.tsv）寫錯也不產生
+bad_vars() {
+  { if [[ -n "${4-}" ]]; then grep -vF -- "$4" "$here/vars.tsv"; else cat "$here/vars.tsv"; fi; printf '%b\n' "$3"; } >"$tmp/vars-bad.tsv"
+  if VARS_TABLE=$tmp/vars-bad.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/bad" memory-rush gm >"$tmp/bad.log" 2>&1; then
+    echo "失敗：變數表「$1」沒被擋下"; fail=1
+    rm -rf "$tmp/bad"
+  elif ! grep -q -- "$2" "$tmp/bad.log" || [[ -e "$tmp/bad" ]]; then
+    echo "失敗：變數表「$1」的訊息要含「$2」、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+  else
+    echo "通過：變數表擋下「$1」"
+  fi
+}
+bad_vars "少一欄" "欄" 'next\tgm\tMR_X'
+bad_vars "環境不是 next 或 prod" "環境只能是" 'staging\tgm\tMR_X\t1'
+bad_vars "不認得的服務" "既不是" 'next\tnope\tMR_X\t1'
+bad_vars "變數不是 MR_ 開頭" "變數名" 'next\tgm\tPATH\t/bin'
+bad_vars "值是網址" "值只收" 'next\tgm\tMR_X\thttp://x'
+bad_vars "值有空白" "值只收" 'next\tgm\tMR_X\ta b'
+bad_vars "值帶 \$" "值只收" 'next\tgm\tMR_X\t$HOME'
+bad_vars "值用 %i 以外的展開符號" "值只收" 'next\tgm\tMR_X\t%h'
+bad_vars "同一個變數寫兩次" "兩個來源" 'next\tgm\tMR_PROJECT\tother'
+bad_vars "變數和秘密的路徑變數撞名" "兩個來源" 'next\tgm\tMR_GM_ACCOUNTS\t/tmp/x'
+bad_vars "正式環境開內部監聽" "正式環境不開內部監聽" 'prod\tbaccarat\tMR_GM_PORT\t9200'
+bad_vars "開了監聽卻沒有內部連線憑據" "內部連線憑據 svc_slots" 'next\tslots\tMR_STATS_PORT\t9100'
+bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 slots 的 GM 監聽" 'next\tgm\tMR_GM_SLOTS_PORT\t9200'
+bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
+# 不認得的專案：不知道是哪個環境，依環境的檢查（部署版本的格式、MR_STAGE、依環境的設定）無從核對，要擋下而不是略過（B 顆快審）。
+# 拿搶記憶體的部署包把專案名稱整個換掉，其他每一條都還成立，只剩環境不知道
+d=$tmp/case-unknown-env
+rm -rf "$d"; cp -R "$tmp/good/$project" "$d"
+for f in "$d"/quadlet/*; do mv "$f" "${f//$project/arcade-dev}"; done
+LC_ALL=C find "$d" -type f -exec perl -pi -e "s/\Q$project\E/arcade-dev/g" {} +
+if "$here/check.sh" "$d" arcade-dev >"$tmp/case.log" 2>&1; then
+  echo "失敗：不認得的專案（不知道是哪個環境）照樣通過"; fail=1
+elif ! grep -q '不知道這個專案是哪個環境' "$tmp/case.log"; then
+  echo "失敗：不認得的專案被擋下了，但訊息沒講不知道是哪個環境："; sed 's/^/  /' "$tmp/case.log"; fail=1
+else
+  echo "通過：不認得的專案（不知道是哪個環境）擋下，不略過依環境的檢查"
 fi
 # 部署版本取自標籤：只有摘要、沒有標籤的映像不收（不然遊戲回報的版本與後台允許的版本對不起來）
 digest_only="${image%:*}@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -477,7 +625,7 @@ gm_cases=(
   "環境變數的值帶 % 展開|add_to Container $u_bac 'Environment=MR_X=%h'|不是範本產生的寫法"
   "同一個環境變數設兩次|add_to Container $u_bac 'Environment=MR_ADMIN_ADDR=127.0.0.1:9090'|只能設一次"
   "只能一個的鍵寫兩次|add_to Container $u_bac 'Image=registry.example.com/other:1'|只能有一個"
-  "秘密帶範本沒用到的選項|sed -i.bak 's/,type=env,target=MR_JWT_SECRET/,type=mount,target=x/' quadlet/$project-x-slots@.container|不是範本產生的寫法"
+  "秘密帶範本沒用到的選項（掛成檔案又改權限）|sed -i.bak 's/,type=env,target=MR_JWT_SECRET/,type=mount,target=jwt,mode=0444/' quadlet/$project-x-slots@.container|不是範本產生的寫法"
   "唯讀根目錄關掉|sed -i.bak 's/^ReadOnly=true/ReadOnly=false/' quadlet/$project-x-slots@.container|ReadOnly=false"
   "只丟部分權限|sed -i.bak 's/^DropCapability=ALL/DropCapability=NET_RAW/' quadlet/$project-x-slots@.container|DropCapability=NET_RAW"
   "重啟策略換成範本沒用的|sed -i.bak 's/^Restart=on-failure/Restart=always/' quadlet/$project-x-slots@.container|Restart=always"
@@ -507,10 +655,36 @@ gm_cases=(
   "GM 拿了只有一段的網址變數|add_to Container $u_gm 'Environment=MR_GM_URL=http://$project-baccarat-a:8080'|不給平台服務 gm 的變數"
   "GM 拿了遊戲的網址|add_to Container $u_gm 'Environment=MR_BACCARAT_URL=http://$project-baccarat-a:8080'|平台服務的單元不帶網址"
   "GM 拿了自己名下的別的變數|add_to Container $u_gm 'Environment=MR_GM_SECRET=abc'|不給平台服務 gm 的變數"
-  "GM 拿了遊戲的秘密|add_to Container $u_gm 'Secret=${project}_baccarat_admin,type=env,target=MR_BACCARAT_KEY'|平台服務的單元不收 Secret="
+  "GM 拿了遊戲的秘密|add_to Container $u_gm 'Secret=${project}_baccarat_admin,type=env,target=MR_BACCARAT_KEY'|平台服務的單元只掛 deploy/bundle/secrets.tsv 列給它的秘密"
   "遊戲單元拿了大小寫不同的 GM 權杖|add_to Container $u_bac 'Secret=${project}_GM_token,type=env,target=MR_X'|不給平台服務 gm 的權杖"
-  "遊戲單元寫了 GM 的環境|add_to Container $u_bac 'Environment=MR_GM_ENV=staging'|不給平台服務 gm 的變數"
-  "GM 單元寫了 GM 的環境（伺服器沒讀，不留）|add_to Container $u_gm 'Environment=MR_GM_ENV=staging'|不給平台服務 gm 的變數"
+  "遊戲單元拿了 GM 帳號檔的路徑（表上只給 GM）|add_to Container $u_bac 'Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts'|不給平台服務 gm 的變數"
+  "GM 單元留著舊的環境變數（伺服器改讀 MR_STAGE）|add_to Container $u_gm 'Environment=MR_GM_ENV=next'|不給平台服務 gm 的變數"
+  # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）：表上列給這個服務在這個環境的行恰好一次；掛成檔案的秘密只來自 secrets.tsv
+  "預備包的 GM 少了帳號檔的秘密|sed -i.bak '/^Secret=${project}_gm_accounts,/d' $u_gm|Secret=${project}_gm_accounts,type=mount,target=gm_accounts：依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）列給 gm 在 next"
+  "預備包的 GM 少了帳號檔的路徑|sed -i.bak '/^Environment=MR_GM_ACCOUNTS=/d' $u_gm|Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts：依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）列給 gm 在 next"
+  "預備包的 GM 帳號檔路徑指到別處|sed -i.bak 's#^Environment=MR_GM_ACCOUNTS=.*#Environment=MR_GM_ACCOUNTS=/run/secrets/svc#' $u_gm|Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts：依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）列給 gm 在 next"
+  "預備包的 GM 帳號檔掛兩次|add_to Container $u_gm 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|要恰好一次"
+  "GM 掛了百家樂的內部連線憑據|add_to Container $u_gm 'Secret=${project}_svc_baccarat,type=mount,target=svc_b'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
+  # GM 經 svclink 呼叫百家樂的 GM 監聽（ADR-0006）：兩邊的行都照依環境的設定，_PORT 結尾的變數只來自 vars.tsv
+  "預備包的 GM 少了內部連線憑據|sed -i.bak '/^Secret=${project}_svc_gm,/d' $u_gm|Secret=${project}_svc_gm,type=mount,target=svc：依環境的設定"
+  "GM 連百家樂的埠換了|sed -i.bak 's/^Environment=MR_GM_BACCARAT_PORT=.*/Environment=MR_GM_BACCARAT_PORT=9300/' $u_gm|MR_GM_BACCARAT_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "GM 少了 edge 網段（不限制連到哪）|sed -i.bak '/^Environment=MR_EDGE_NET=/d' $u_gm|Environment=MR_EDGE_NET=172.30.0.0/24：依環境的設定"
+  "GM 的專案名換成正式站|sed -i.bak 's/^Environment=MR_PROJECT=.*/Environment=MR_PROJECT=arcade/' $u_gm|Environment=MR_PROJECT=$project：依環境的設定"
+  "預備包的百家樂少了 GM 監聽|sed -i.bak '/^Environment=MR_GM_PORT=/d' $u_bac|Environment=MR_GM_PORT=9200：依環境的設定"
+  "預備包的百家樂 GM 監聽換了埠|sed -i.bak 's/^Environment=MR_GM_PORT=.*/Environment=MR_GM_PORT=9300/' $u_bac|MR_GM_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "預備包的百家樂少了內部連線憑據|sed -i.bak '/^Secret=${project}_svc_baccarat,/d' $u_bac|Secret=${project}_svc_baccarat,type=mount,target=svc：依環境的設定"
+  "預備包的百家樂環境寫成 prod（不開 GM 監聽）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_bac|MR_STAGE=prod：範本只給"
+  "預備包的百家樂位子寫死|sed -i.bak 's/^Environment=MR_SLOT=.*/Environment=MR_SLOT=a/' $u_bac|Environment=MR_SLOT=%i：依環境的設定"
+  "老虎機開了表上沒有的 GM 監聽|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_GM_PORT=9200'|埠只來自 deploy/bundle/vars.tsv"
+  "搶記憶體開了表上沒有的統計監聽|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_STATS_PORT=9100'|MR_STATS_PORT=9100：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "老虎機掛了百家樂的內部連線憑據|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc_baccarat,type=mount,target=svc'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
+  "GM 的帳號檔改掛成環境變數|sed -i.bak 's#^Secret=${project}_gm_accounts,.*#Secret=${project}_gm_accounts,type=env,target=MR_GM_KEYS#' $u_gm|平台服務的單元只掛 deploy/bundle/secrets.tsv 列給它的秘密"
+  "遊戲單元掛了 GM 的帳號檔|add_to Container $u_bac 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
+  "資料庫掛了檔案秘密|add_to Container quadlet/$project-db.container 'Secret=${project}_db_password,type=mount,target=db_password'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
+  "掛成檔案的目標是路徑|add_to Container $u_bac 'Secret=${project}_x,type=mount,target=/etc/x'|一行一個秘密"
+  # GM 靠 MR_STAGE 選跑法（platform/gm/cmd/server）：預備站寫成 prod 就沒有寫入與登入
+  "GM 的環境寫成 prod（預備站只剩唯讀頁）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_gm|MR_STAGE=prod"
+  "GM 少了環境|sed -i.bak '/^Environment=MR_STAGE=/d' $u_gm|MR_STAGE=（沒設）"
   "GM 加入專案的網路|add_to Container $u_gm 'Network=$project.network'|平台服務的單元只加入 edge.network"
   "GM 掛資料庫的卷|add_to Container $u_gm 'Volume=$project-db.volume:/data'|平台服務的單元不收 Volume="
   "GM 拉資料庫|add_to Unit $u_gm 'Requires=$project-db.service'|平台服務的單元不收 Requires="
@@ -534,10 +708,11 @@ gm_cases=(
 # 營運後台（第二個平台服務）：規則照 deploy/services.json 的清單逐一套用，名單是它自己的那一張（plat_env 的 backoffice）
 u_bo="quadlet/$project-x-backoffice@.container"
 bo_cases=(
-  "營運後台拿了 GM 的變數|add_to Container $u_bo 'Environment=MR_GM_ENV=staging'|不給平台服務 gm 的變數"
+  "營運後台拿了 GM 帳號檔的路徑|add_to Container $u_bo 'Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts'|不給平台服務 gm 的變數"
   "營運後台多了範本沒有的變數|add_to Container $u_bo 'Environment=MR_WEB_DIR=/app/backoffice/web'|只收範本的環境變數"
   "營運後台拿了自己的權杖|add_to Container $u_bo 'Secret=${project}_backoffice_token,type=env,target=MR_BACKOFFICE_TOKEN'|不給平台服務 backoffice 的權杖"
-  "營運後台拿了遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|平台服務的單元不收 Secret="
+  "營運後台拿了遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|平台服務的單元只掛 deploy/bundle/secrets.tsv 列給它的秘密"
+  "營運後台掛了 GM 的帳號檔|add_to Container $u_bo 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
   "營運後台拿了統計端點的網址|add_to Container $u_bo 'Environment=MR_BACKOFFICE_STATS_URL=http://$project-memory-rush-a:9100'|不給平台服務 backoffice 的變數"
   "營運後台加入資料庫的網路|add_to Container $u_bo 'Network=$project.network'|平台服務的單元只加入 edge.network"
   "營運後台掛了卷|add_to Container $u_bo 'Volume=$project-db.volume:/var/lib/backoffice'|平台服務的單元不收 Volume="
@@ -562,12 +737,24 @@ prod_cases=(
   # 只回報在正式環境等於沒有政策（沒有 report-uri，也沒人看玩家的主控台），只准在預備環境試（#114 P-06、#146 資安審查）
   "正式包的內容安全政策只回報|sed -i.bak \"s/header Content-Security-Policy \\\"default-src 'self'/header Content-Security-Policy-Report-Only \\\"default-src 'self'/\" site.caddy|要用強制的 header Content-Security-Policy"
 )
+# 放了 GM 的正式包才看得出來的案例：正式站維持關閉寫入（G5），表上只給預備的秘密與變數進不來（ADR-0006 決策 5：正式站沒有內部連線）
+prod_gm_cases=(
+  "正式包的 GM 掛了預備的帳號檔|add_to Container quadlet/arcade-x-gm@.container 'Secret=arcade_gm_accounts,type=mount,target=gm_accounts'|表上只給 gm 在 next 掛"
+  "正式包的 GM 拿了帳號檔的路徑|add_to Container quadlet/arcade-x-gm@.container 'Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts'|MR_GM_ACCOUNTS"
+  "正式包的 GM 跑預備的寫入模式|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=next/' quadlet/arcade-x-gm@.container|MR_STAGE=next"
+  "正式包的 GM 掛了內部連線憑據|add_to Container quadlet/arcade-x-gm@.container 'Secret=arcade_svc_gm,type=mount,target=svc'|表上只給 gm 在 next 掛"
+  "正式包的 GM 連百家樂|add_to Container quadlet/arcade-x-gm@.container 'Environment=MR_GM_BACCARAT_PORT=9200'|MR_GM_BACCARAT_PORT 是表上只給 gm 在 next 的變數"
+  "正式包的 GM 帶 edge 網段|add_to Container quadlet/arcade-x-gm@.container 'Environment=MR_EDGE_NET=172.30.0.0/24'|MR_EDGE_NET 是表上只給 gm 在 next 的變數"
+  "正式包的百家樂開 GM 監聽|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_GM_PORT=9200'|MR_GM_PORT 是表上只給 baccarat 在 next 的變數"
+  "正式包的百家樂掛了內部連線憑據|add_to Container quadlet/arcade-x-baccarat@.container 'Secret=arcade_svc_baccarat,type=mount,target=svc'|表上只給 baccarat 在 next 掛"
+  "正式包的百家樂帶了預備的環境|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_STAGE=next'|MR_STAGE 是表上只給 baccarat 在 next 的變數"
+)
 # 放了營運後台的正式包才看得出來的案例：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲
 prod_bo_cases=(
   "正式包的營運後台跑預備的正式模式|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=next/' quadlet/arcade-x-backoffice@.container|MR_STAGE=next"
 )
 
-for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}" "${prod_bo_cases[@]/#/prod-bo|}"; do
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}" "${prod_gm_cases[@]/#/prod-gm|}" "${prod_bo_cases[@]/#/prod-bo|}"; do
   IFS='|' read -r b name mutate want <<<"$c"
   p=$project
   [[ "$b" == prod* ]] && p=arcade

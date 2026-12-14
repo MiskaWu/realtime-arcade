@@ -23,6 +23,7 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 Environment=MR_STAGE=__STAGE__
 Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
+__PER_ENV__
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s
 HealthTimeout=4s
