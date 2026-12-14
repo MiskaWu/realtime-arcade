@@ -53,15 +53,33 @@ type server struct {
 	base string // 服務根（含前綴）
 }
 
+// looseConn 是 L3 的每來源連線上限：所有用戶端都從同一個位址連，放寬到不會擋（P-01 的測試另外收緊，見 TestSourceLimitWithLiveConnections）。
+var looseConn = config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}
+
+// l3Config 是 L3 的伺服器設定。
+func l3Config() config.Config {
+	return config.Config{JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Conn: looseConn}
+}
+
 // start 起完整的伺服器，掛在 /slots/ 前綴底下（和部署時剝掉前綴再轉來的反向代理相同）。
 func start(t *testing.T) *server {
 	t.Helper()
-	a, err := New(config.Config{JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second}, slog.New(slog.DiscardHandler), clock.Real{})
+	return startWith(t, l3Config(), nil)
+}
+
+// startWith 同 start，設定用 cfg；wrap 非 nil 時公開埠的處理器先經過它。
+func startWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler) *server {
+	t.Helper()
+	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	var h http.Handler = a.Handler()
+	if wrap != nil {
+		h = wrap(h)
+	}
 	mux := http.NewServeMux()
-	mux.Handle("/slots/", http.StripPrefix("/slots", a.Handler()))
+	mux.Handle("/slots/", http.StripPrefix("/slots", h))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		if err := a.Shutdown(context.Background()); err != nil {

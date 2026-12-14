@@ -20,6 +20,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 模組 | 用途 |
 |---|---|
 | `platform/session` | 訪客登入與 token |
+| `platform/sourcelimit` | 每來源上限：`/v1/ws` 的連線、訪客登入限流、演練登入的失敗次數（[game-rules §7、§16](docs/spec/game-rules.md)） |
 | `platform/wsconn` | 伺服器連線：有界讀寫、限流、慢用戶端踢除 |
 | `platform/web/net` | 用戶端連線：重連、連線狀態（正常、不穩、重連中、離線） |
 | `platform/ledger` | 積分帳本與冪等結算；儲存用 MongoDB 轉接器 |
@@ -83,6 +84,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 局紀錄寫入後位元組不變；確認另記為 Ack 紀錄 | 只增不改；驗算要依紀錄的 `rules_version` 取規則（[game-rules §9](docs/spec/game-rules.md)） | `待建`（第 5 項）：結算套件：Ack 前後局紀錄相同 |
 | 用戶端局的狀態機：事件是封閉清單，每個（狀態、事件）都有唯一的下一個狀態，未列出的忽略並計數 | [game-rules §2](docs/spec/game-rules.md) | `待建`（第 7 項）：games/slots/web 狀態層：全部狀態 × 全部事件的表格測試，每格斷言唯一的下一個狀態，未列出的組合斷言為不改狀態且計數；另有明確案例：SEED_EXHAUSTED 一律進入種子警示、UNAVAILABLE 與 RATE_LIMITED 用完次數後要求重建連線、換種子中逾時與 UNAVAILABLE 都有出口、UNSEEN_RESULTS 帶回已呈現的局時只送 Ack、冷卻結束計時到不改狀態；VersionChanged 附帶的資料一致時版本更新提示出現、旋轉照常可按，不一致時照「種子資料不一致」那一列 |
 | 同一玩家、同一款式同時只有一條連線 | 避免兩個分頁各自補看與換種子（[game-rules §7](docs/spec/game-rules.md)） | `TestSessionReplaced`：L3：第二條連線建立後，第一條以 SESSION_REPLACED 關閉；`待建`（第 6 項）：第一條還沒開始處理的 Spin 與 ActivateSeed 不生效，已經開始的原子操作做完之後 Welcome 才讀狀態 |
+| 同一來源同時開太多連線，或一個區塊灌大量不送 Hello 的連線 | 每個來源的連線、完成握手的來源數與還沒完成握手的連線都有上限，超量在升級之前回 429／503，還沒完成握手的滿了擠掉最舊的；訪客登入與演練登入的失敗次數以同一種來源為鍵，IPv6 換位址繞不過（[game-rules §7、§16](docs/spec/game-rules.md)，`platform/sourcelimit`，#114 P-01） | `TestConnLimits`、`TestWSGoesThroughSourceLimit`、`TestWSPerSourceRejectedBeforeUpgrade`、`TestGuestLimitIPv6Keyed64`、`TestDrillFailsIPv6Keyed64`、`TestSourceLimitsRejectBadConfig`、`TestSourceLimitsReport`、`TestSourceLimitWithLiveConnections`：設定的表格測試；api 單元測試；L3 經受信任的代理、在連線還活著時量 |
 | 局號以玩家為範圍 | 別人送出同一個局號只會開自己的新局，拿不到別人的結果 | `TestRoundIDIsScopedToPlayer`：結算套件：兩個玩家用同一個局號各得一筆紀錄 |
 | 結果與網路無關 | 同一局號重送只會拿到同一個結果（GLI-19 v4.0 §6.7.2） | `TestRetriedSpinSettlesOnce`：L3：結算後斷線、重連、重送同一局號，結果與餘額不變 |
 | 顯示的盤面就是停點算出的盤面 | 不得把輸的結果換成另一個輸的盤面（GLI-19 v4.0 §6.6.2(e)） | `TestWindowComesFromStops`：games/slots/internal/sim：盤面只由停點與輪帶算出（第 2 項）；L4 比對畫面盤面與伺服器紀錄（第 9 項） |

@@ -30,9 +30,13 @@ func (f fakeSigner) Sign(player string, now time.Time) (string, time.Time, error
 	return "token-" + player, now.Add(time.Hour), f.err
 }
 
+// drillFailsPerMin 是測試伺服器的演練登入失敗上限，同 game-rules §16 每分鐘 10 次（正式的值由 app 建立）。
+const drillFailsPerMin = 10
+
 func newServer(edit func(*Config)) *Server {
 	c := Config{
-		Signer: fakeSigner{}, WS: http.NotFoundHandler(), Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler), GuestPerMin: 1,
+		Signer: fakeSigner{}, WS: http.NotFoundHandler(), Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler),
+		Guests: mustRate(1), DrillFails: mustRate(drillFailsPerMin), Conns: mustConns(looseConns), // 訪客每分鐘 1 次；演練失敗照 game-rules §16 每分鐘 10 次
 		Web: fstest.MapFS{"index.html": {Data: []byte("home")}, "assets/a.js": {Data: []byte("js")}},
 	}
 	if edit != nil {
