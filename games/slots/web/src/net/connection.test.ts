@@ -4,6 +4,7 @@ import { ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import type { ServerMsg } from '../shared/domain';
 import { Connection } from './connection';
 import type { FatalReason, LinkStatus, SocketLike } from './connection';
+import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 
 class FakeSocket implements SocketLike {
   binaryType: BinaryType = 'blob';
@@ -43,7 +44,7 @@ function setup() {
   let downs = 0;
   const links: LinkStatus[] = [];
   const conn = new Connection({
-    title: { id: 'neon-orchard', reels: 5, rows: 3 },
+    title: NEON_ORCHARD,
     factory: () => {
       const s = new FakeSocket();
       sockets.push(s);

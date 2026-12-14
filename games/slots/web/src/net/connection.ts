@@ -27,7 +27,7 @@ export type LinkStatus = 'ok' | 'unstable' | 'offline';
 
 export interface ConnectionOptions {
   /** 這一頁玩的款式：Hello、Spin 帶它的 id，盤面照它的大小檢查。 */
-  readonly title: Pick<TitleView, 'id' | 'reels' | 'rows'>;
+  readonly title: Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols'>;
   readonly factory: () => SocketLike;
   readonly sched: Scheduler;
   readonly hello: () => ClientMsg;

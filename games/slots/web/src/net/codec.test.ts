@@ -2,9 +2,8 @@ import { create, toBinary } from '@bufbuild/protobuf';
 import { expect, test } from 'vitest';
 import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import { fromBinary } from '@bufbuild/protobuf';
+import { NEON_QUARRY as T } from '../shared/titles/neon-quarry';
 import { decode, encode } from './codec';
-
-const T = { id: 'neon-quarry', reels: 5, rows: 3 };
 
 const wire = (payload: Parameters<typeof create<typeof ServerMessageSchema>>[1]) =>
   toBinary(ServerMessageSchema, create(ServerMessageSchema, payload));
@@ -43,13 +42,13 @@ test('拒絕碼轉成前端的分類', () => {
 });
 
 test('盤面格數不對、整數超出安全範圍都是錯', () => {
-  const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('C') };
+  const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('ACE') };
   expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     type: 'spinResult',
   });
   expect(() =>
     decode(
-      wire({ payload: { case: 'spinResult', value: { round: { ...round, window: ['C'] } } } }),
+      wire({ payload: { case: 'spinResult', value: { round: { ...round, window: ['ACE'] } } } }),
       T,
     ),
   ).toThrow();
@@ -70,7 +69,7 @@ test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
     clientSeed: 'x',
     nonce: 7n,
     stops: [0, 0, 0, 0, 0],
-    window: Array<string>(15).fill('C'),
+    window: Array<string>(15).fill('ACE'),
   };
   expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     round: { clientSeed: 'x', nonce: 7 },
@@ -145,8 +144,39 @@ test('紀錄頁：每一局帶驗算要的欄位、是否確認與揭露的伺�
   });
 });
 
+// 盤面與中獎的符號會變成畫面上的圖（ui/symbols.ts 的 symbolImg 寫進 HTML）：不是這一款的符號在這裡就擋下，
+// 之後的狀態層與畫面拿到的一定是款式資料裡的符號（#192 之後紀錄頁的快審）。
+test('盤面或中獎有這一款沒有的符號是錯：主畫面與紀錄頁都一樣', () => {
+  const window = Array<string>(15).fill('ACE');
+  const ok = { roundId: 'r', stops: [0, 0, 0, 0, 0], window };
+  const bad = (over: object) => ({ ...ok, ...over });
+  const cases: Record<string, object> = {
+    另一款的符號: { window: ['CHERRY', ...window.slice(1)] },
+    大小寫不同: { window: ['Ace', ...window.slice(1)] },
+    '帶 HTML 的字串': { window: [`"><img src=x onerror=alert(1)>`, ...window.slice(1)] },
+    空字串: { window: ['', ...window.slice(1)] },
+    中獎的符號不認得: {
+      wins: [{ line: 0, symbol: 'CHERRY', count: 5, multiplier: 40n, amount: 80n }],
+    },
+  };
+  expect(decode(wire({ payload: { case: 'spinResult', value: { round: ok } } }), T)).toMatchObject({
+    type: 'spinResult',
+  });
+  for (const [name, over] of Object.entries(cases)) {
+    const round = bad(over);
+    expect(
+      () => decode(wire({ payload: { case: 'spinResult', value: { round } } }), T),
+      name,
+    ).toThrow(/符號/);
+    expect(
+      () => decode(wire({ payload: { case: 'historyPage', value: { entries: [{ round }] } } }), T),
+      `紀錄頁：${name}`,
+    ).toThrow(/符號/);
+  }
+});
+
 test('紀錄頁的局盤面格數不對也是錯', () => {
-  const bad = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: ['C'] };
+  const bad = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: ['ACE'] };
   expect(() =>
     decode(wire({ payload: { case: 'historyPage', value: { entries: [{ round: bad }] } } }), T),
   ).toThrow();
