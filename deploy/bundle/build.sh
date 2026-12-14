@@ -9,6 +9,7 @@
 #   quadlet/<專案>-*.container|.volume、quadlet/<專案>.network、site.caddy、backup.sh。
 # 每個檔的路徑與內容把 __PROJECT__、__IMAGE__、__DOMAIN__ 換成實際值，寫到 <輸出目錄>/<專案>/，
 #   另有 __STAGE__（這個專案的環境，next 或 prod）與 __BUILD__（映像的標籤，服務回報的部署版本 MR_BUILD_VERSION）；
+#   服務的範本單元裡單獨一行的 __PER_ENV__ 換成這個服務在這個環境的依環境設定（秘密 secrets.tsv、變數 vars.tsv，讀表是 per-env.sh；沒有就整行拿掉）；
 # game/ 是每個對外服務各產生一份的範本（__GAME__ 換成服務名稱）：
 #   game/site.caddy   每個服務一段轉送（遊戲與平台服務都掛在 /<id>/ 底下），接進站台設定的 __GAME_BLOCKS__
 #   game/quadlet/     遊戲伺服器的單元；templates/quadlet/ 已有自己的單元的遊戲（搶記憶體，要接資料庫）不用它
@@ -68,6 +69,9 @@ lobby=$("$root/web-lobby/render.sh" "$released" "$trial" "${services[@]}") || di
 # 站台設定把整頁放在 respond <<LOBBY_HTML … LOBBY_HTML 200 裡：頁面自己有一行以標記開頭，heredoc 就會提早結束
 ! grep -qE '^[[:space:]]*LOBBY_HTML' <<<"$lobby" || die "大廳頁有一行以 LOBBY_HTML 開頭，會提早結束站台設定裡的 heredoc"
 
+# 依環境的設定（secrets.tsv、vars.tsv）：先驗兩張表，表寫錯就不產生
+"$here/per-env.sh" check || die "依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）不合規定"
+
 dest="$out/$project"
 # 不清除既有目錄：給一個新的輸出目錄，避免舊檔混進部署包，也不會誤刪別的東西。
 [[ ! -e "$dest" && ! -e "$out/bundle.tar.gz" ]] || die "$dest 或 $out/bundle.tar.gz 已存在，請給新的輸出目錄"
@@ -99,12 +103,30 @@ write() {
   if [[ -n "${3-}" ]]; then chmod +x "$dest/$2"; fi
   n=$((n + 1))
 }
+# unit_id <部署包裡的路徑>：服務的範本單元（quadlet/<專案>-[x-]<服務>@.container）印出服務名稱，其他的失敗（同 check.sh 認單元的方式）
+unit_id() {
+  local n=${1#quadlet/}
+  n=${n#"$project"-}
+  n=${n#x-}
+  [[ "$1" == quadlet/"$project"-*@.container && "$n" =~ ^[a-z0-9]+(-[a-z0-9]+)*@\.container$ ]] || return 1
+  echo "${n%@.container}"
+}
 # place <範本檔> <部署包裡的路徑，可含佔位> [服務]
 place() {
-  local src=$1 rel
+  local src=$1 rel id extra
   fill "$2" "${3-}"
   rel=$filled
   fill "$(<"$src")" "${3-}"
+  if [[ "$filled" == *__PER_ENV__* ]]; then
+    id=$(unit_id "$rel") || die "$rel 有 __PER_ENV__，但不是服務的範本單元（quadlet/<專案>-[x-]<服務>@.container）"
+    extra=$("$here/per-env.sh" lines "$env" "$id" "$project") || die "讀不到 $id 在 $env 的依環境設定（deploy/bundle/per-env.sh）"
+    if [[ -n "$extra" ]]; then
+      filled=${filled//$'\n'__PER_ENV__$'\n'/$'\n'"$extra"$'\n'}
+    else
+      filled=${filled//$'\n'__PER_ENV__$'\n'/$'\n'}
+    fi
+    [[ "$filled" != *__PER_ENV__* ]] || die "${src#"$here/"} 的 __PER_ENV__ 要單獨一行（前後都換行）"
+  fi
   write "$filled" "$rel" "$([[ -x "$src" ]] && echo x)"
 }
 
