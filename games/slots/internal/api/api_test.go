@@ -7,8 +7,11 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -206,6 +209,44 @@ func TestDrillLogin(t *testing.T) {
 			t.Fatalf("成功的登入不該被擋，得 %d", w.Code)
 		}
 	}
+}
+
+// countingKeys 數演練憑證被比對幾次；每次先停 1 毫秒（synctest 的假時鐘），讓同時送出的請求都有機會走到比對。
+type countingKeys struct {
+	n  atomic.Int32
+	ok string
+}
+
+func (c *countingKeys) Match(presented string) bool {
+	c.n.Add(1)
+	time.Sleep(time.Millisecond)
+	return presented == c.ok
+}
+
+// 驗收 c-slots-drill-limit L1（L-504）：失敗上限在同時送來的請求下也成立。同一個來源同時送 50 個錯的憑證，
+// 一分鐘內真正拿去比對的不超過上限；憑證對了不扣次（連續成功超過上限也照常登入）。
+func TestDrillLoginLimitHoldsUnderConcurrency(t *testing.T) {
+	const peer = "203.0.113.90:1"
+	synctest.Test(t, func(t *testing.T) {
+		keys := &countingKeys{ok: drillKey}
+		h := newServer(func(c *Config) { c.Drill = keys }).Handler()
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Go(func() { drillLogin(t, h, peer, "Bearer wrong", "drill_id=d1&bot_cohort=a") })
+		}
+		wg.Wait()
+		if n := keys.n.Load(); n > drillFailsPerMin {
+			t.Errorf("同時送 50 個錯的憑證：拿去比對的應不超過 %d 次，得 %d 次", drillFailsPerMin, n)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		h := newServer(func(c *Config) { c.Drill = &countingKeys{ok: drillKey} }).Handler()
+		for k := range 2 * drillFailsPerMin {
+			if w := drillLogin(t, h, peer, "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusOK {
+				t.Fatalf("第 %d 次正確的演練登入應成功（對了不扣次），得 %d", k+1, w.Code)
+			}
+		}
+	})
 }
 
 // 驗收 S1：統計端點不在公開埠；不管什麼方法，/arcadeops/ 底下（含用戶端回報，platform/opsmetrics 就緒前）一律 404，不退回首頁。

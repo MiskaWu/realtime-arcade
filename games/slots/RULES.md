@@ -107,7 +107,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 統計紀錄不跟著儲存修剪舊局、移除玩家 | 記憶體儲存會修剪，統計不能因此少算 | `TestStatsSurviveTrimAndEviction`、`TestMemoryHandsEveryWriteToTheJournal`、`TestMemoryHandsNothingWhenTheWriteFails` |
 | 重複結算與帳本對帳照 SPEC §6.2、§6.3 計算 | 後台靠這兩組數字發現重複派彩與漏寫分錄 | `TestDuplicateSettlements`、`TestLedgerReconciliation` |
 | 回應不帶玩家編號、局號或任何可回推玩家的資料；統計紀錄只存玩家編號的雜湊 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesCarryNoPlayerOrRoundIDs` |
-| 演練身分只由伺服器簽發：演練登入要演練憑證，失敗不分原因一律 404 並計入上限，到了上限也是 404；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | 真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestPlayWithDrillLogin`、`TestGuestsAreHuman`、`TestRingAcceptsCurrentAndPrevious` |
+| 演練身分只由伺服器簽發：演練登入要演練憑證，失敗不分原因一律 404 並計入上限，到了上限也是 404；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | 真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestDrillLoginLimitHoldsUnderConcurrency`（同時送來的錯憑證也不超過上限）、`TestPlayWithDrillLogin`、`TestGuestsAreHuman`、`TestRingAcceptsCurrentAndPrevious` |
 | 理論 RTP 取款式資料，σ² 取已提交的數學報告，以版本雜湊對到版本 | 數值只有一個來源（憲法第 5 條） | `TestVariancesComeFromTheMathReport`、`TestStatsPortNeedsTheOpsKey` |
 | 統計紀錄在上限內，到了整塊丟掉最舊的，並在來源說明寫明；一次寫入（一局與它的分錄）一定在同一塊 | 記憶體預算（容器 GOMEMLIMIT 96 MiB，紀錄占 13 MiB 以內）；丟塊拆開一局會讓對帳出現假差額 | `TestJournalFitsItsBudget`、`TestJournalDropsTheOldestChunk` |
 
