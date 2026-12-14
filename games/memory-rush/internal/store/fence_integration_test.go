@@ -725,3 +725,92 @@ func TestPoolSetsIdleInTransactionTimeout(t *testing.T) {
 		t.Errorf("idle_in_transaction_session_timeout 應為 30s，得 %q", got)
 	}
 }
+
+// 快審（第 3 項那張）：統計請求讀資料時不拿著已發布界線那一列的鎖。後台跑長查詢時換版，新行程的登記照樣幾毫秒完成；
+// 原本整段讀資料都鎖著（最長 30 秒），登記只等 10 秒，新行程會起不來。
+func TestRegisterNotBlockedByLongStatsQuery(t *testing.T) {
+	ctx := t.Context()
+	a, url := storetest.OpenIsolatedURL(t)
+	if err := a.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	inside, release := make(chan struct{}), make(chan struct{})
+	store.SetStepHook(a, func(step string) {
+		if step == "read" {
+			close(inside)
+			<-release
+		}
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.EachOpsMatch(context.WithoutCancel(ctx), 0, 60_000, func(*store.OpsMatch) error { return nil })
+		done <- err
+	}()
+	<-inside // 統計請求停在讀資料
+	b, err := store.OpenPostgres(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rerr := b.Register(rctx)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if rerr != nil {
+		t.Errorf("統計請求讀資料期間，新行程的登記應不必等它：%v", rerr)
+	}
+}
+
+// 快審（第 3 項那張）：被擋下的場在交易提交之後才計數；同一場寫到一半失敗（落庫器會重試）不多算。
+func TestFencedCountedAfterCommit(t *testing.T) {
+	ctx := t.Context()
+	pg := storetest.OpenIsolated(t)
+	if err := pg.Register(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.Retire(ctx); err != nil { // 標成下線之後的寫入都被擋下
+		t.Fatal(err)
+	}
+	m := &store.Match{ID: ids.UUID(), RulesVersion: 1, StartedAt: fenceBase, EndedAt: fenceBase.Add(90 * time.Second), Replay: []byte{1}}
+	m.Seed[0], m.Commit[0] = 1, 2
+	for s := range m.Players {
+		m.Players[s] = store.MatchPlayer{Seat: uint8(s)}
+	}
+	if err := pg.SaveMatch(ctx, m); err == nil { // 重播的結果欄是 NULL：寫完場次之後才失敗
+		t.Fatal("重播缺結果時應寫入失敗")
+	}
+	if n := pg.Fenced(); n != 0 {
+		t.Errorf("交易失敗時不應計數，得 %d", n)
+	}
+	m.Result = []byte{2}
+	if err := pg.SaveMatch(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if n := pg.Fenced(); n != 1 {
+		t.Errorf("重試成功之後應恰好計 1，得 %d", n)
+	}
+}
+
+// 時鐘偏差（RULES.md「完整界線」）：行程比資料庫慢 5 秒時，登記之後約 5 秒內開的場被擋下（照寫、統計不讀），之後開的照常。
+func TestSlowClockFencesOnlyFirstSeconds(t *testing.T) {
+	h := newHarness(t, correctImpl)
+	b := h.start("B", -5*time.Second)
+	early := b.open()
+	h.advance(2 * time.Second)
+	b.finish(early, time.Second, false)
+	if n := b.pg.Fenced(); n != 1 {
+		t.Errorf("登記後馬上開的場（行程時間早於登記時資料庫的現在）應被擋下，擋下 %d 場", n)
+	}
+	h.advance(5 * time.Second)
+	b.tick()
+	late := b.open()
+	h.advance(2 * time.Second)
+	b.finish(late, time.Second, false)
+	b.tick()
+	if n := b.pg.Fenced(); n != 1 {
+		t.Errorf("偏差的秒數過了之後開的場不應被擋下，共擋下 %d 場", n)
+	}
+}

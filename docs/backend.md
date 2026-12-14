@@ -226,7 +226,7 @@ CREATE INDEX match_players_day_idx ON match_players (day, player_id, score) WHER
 
 營運統計（arcadeops v1）在統計監聽（§3 的 `MR_STATS_PORT`，svclink 雙向憑證），和 `/metrics`、`/debug` 分開：`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，要營運金鑰；傳輸、金鑰、範圍檢查與同時查詢的名額在 `platform/opsmetrics` 的外殼。數字從落庫的逐筆紀錄算：局終和局紀錄同一個交易寫入 `mr_settlements`（每發命中）、`mr_refunds`（每顆退款）、`mr_ledger_entries`（籌碼帳每一筆分錄），遷移 `0002_ops_records.sql`。對應與限制見 game-rules §15。【強制：`games/memory-rush/internal/app/stats_integration_test.go:TestStatsEndToEnd`】
 
-完整界線（SPEC §4）：每個行程在 `mr_ops_writers` 登記水位與租約，寫一場時在同一個交易守門，統計請求在同一個可重複讀交易裡發布界線（`mr_ops_boundary`）並讀資料；遷移 `0004_ops_fence.sql`，做法與參數見規章「營運統計」。連線池替每條連線設 `idle_in_transaction_session_timeout` 30 秒：卡在交易裡的連線由資料庫結束、鎖放掉，界線不會被它一直擋住。統計請求因此也會寫資料庫（標成下線、發布界線），用同一個連線池。【強制：`games/memory-rush/internal/store/fence_integration_test.go:TestCompleteUntilProperties`】
+完整界線（SPEC §4）：每個行程在 `mr_ops_writers` 登記水位與租約，寫一場時在同一個交易守門，統計請求先用一個短的可重複讀交易發布界線（`mr_ops_boundary`，那一列只鎖幾毫秒），再另開唯讀交易讀資料，所以後台跑長查詢時新行程的登記不用等；遷移 `0004_ops_fence.sql`，做法與參數見規章「營運統計」。連線池替每條連線設 `idle_in_transaction_session_timeout` 30 秒：卡在交易裡的連線由資料庫結束、鎖放掉，界線不會被它一直擋住。統計請求因此也會寫資料庫（標成下線、發布界線），用同一個連線池。【強制：`games/memory-rush/internal/store/fence_integration_test.go:TestCompleteUntilProperties`】
 
 ## 8. 優雅關機
 

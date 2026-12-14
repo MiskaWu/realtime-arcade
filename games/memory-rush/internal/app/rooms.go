@@ -33,8 +33,18 @@ func newTrackedRooms(hub roomHub, clk clock.Clock) *trackedRooms {
 func (t *trackedRooms) Start(ctx context.Context, r *room.Room) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.pruneLocked() // 記憶體儲存不跑續約、不呼叫 floor：開房時也清，記錄不會一直長大
 	t.live[r.ID()] = t.clock.Now().UnixMilli()
 	t.hub.Start(ctx, r)
+}
+
+// pruneLocked 刪掉已離開登錄表的房間（呼叫端拿著鎖）。
+func (t *trackedRooms) pruneLocked() {
+	for id := range t.live {
+		if _, ok := t.hub.Get(id); !ok {
+			delete(t.live, id)
+		}
+	}
 }
 
 // Count 實作 match.Rooms。
@@ -49,12 +59,9 @@ func (t *trackedRooms) Active(id string) bool { return t.hub.Active(id) }
 func (t *trackedRooms) floor() int64 {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.pruneLocked()
 	f := t.clock.Now().UnixMilli()
-	for id, at := range t.live {
-		if _, ok := t.hub.Get(id); !ok {
-			delete(t.live, id)
-			continue
-		}
+	for _, at := range t.live {
 		f = min(f, at)
 	}
 	return f

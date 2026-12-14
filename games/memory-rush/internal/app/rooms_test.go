@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -53,5 +54,20 @@ func TestTrackedRoomsFloor(t *testing.T) {
 	}
 	if hub.Count() != tr.Count() || tr.Active("r1") {
 		t.Error("Count 與 Active 應照登錄表")
+	}
+}
+
+// 快審（第 3 項那張）：記憶體儲存不跑續約、不會呼叫 floor，開房時也要清掉已離開登錄表的房間，記錄不會一直長大。
+func TestTrackedRoomsPruneOnStart(t *testing.T) {
+	clk := &stepClock{now: time.UnixMilli(1_000_000)}
+	hub := &fakeHub{rooms: map[string]*room.Room{}}
+	tr := newTrackedRooms(hub, clk)
+	for k := range 100 {
+		id := "r" + strconv.Itoa(k)
+		tr.Start(t.Context(), room.New(room.Config{ID: id}))
+		hub.end(id)
+	}
+	if n := len(tr.live); n > 1 {
+		t.Errorf("100 間房開完都結束、從沒呼叫 floor：記錄應只剩最後一間以內，得 %d 間", n)
 	}
 }
