@@ -112,6 +112,8 @@ func TestLoadRejects(t *testing.T) {
 		"不認得的環境":        {"MR_STAGE": "dev"},
 		"舊的預備環境值":       {"MR_STAGE": "staging"},
 		"舊的本機環境值":       {"MR_STAGE": "local"},
+		"留著改名前的環境變數":    {"MR_GM_ENV": "staging"},
+		"新舊環境變數都給":      {"MR_STAGE": "next", "MR_GM_ENV": "next"},
 		"正式環境接遊戲":       with("MR_STAGE", "prod"),
 		"沒設環境就接遊戲":      with("MR_STAGE", ""),
 		"接遊戲沒給專案":       with("MR_PROJECT", ""),
