@@ -95,6 +95,7 @@ func newFixture(t *testing.T, webDir string) *fixture {
 	f.srv = New(Config{
 		Signer: f.signer, Matcher: f.matcher, Store: f.store, Web: web, Clock: clock.Real{},
 		Logger: slog.New(slog.DiscardHandler),
+		Guests: testGuests(t, 10), Conns: testConns(t, looseConns),
 		Hash: func(_ context.Context, room string, tick uint32) (uint64, bool) {
 			return 0xabc, room == "room-1" && tick == 20
 		},

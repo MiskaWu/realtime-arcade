@@ -64,6 +64,8 @@ export default defineConfig({
         MR_WEB_DIR: 'games/memory-rush/web/dist-test',
         MR_TEST_MODE: '1',
         MR_MATCH_WAIT_MS: '3000',
+        // 四個瀏覽器都從本機連，是同一個來源（protocol.md §5 每來源上限 4 條）；換線重連時新舊連線會短暫重疊
+        MR_CONN_PER_SOURCE: '64',
         // 空值 = 記憶體儲存；Makefile 預設會 export 一個 Postgres 位址，這裡要清掉
         MR_DATABASE_URL: '',
       },

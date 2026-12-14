@@ -24,7 +24,8 @@ go build -o bin/server ./games/$G/cmd/server || exit 1
 go build -o bin/bot ./games/$G/cmd/bot || exit 1
 mkdir -p games/$G/perf/results games/$G/perf/profiles bin/logs || exit 1
 
-MR_ADDR=$ADDR MR_ADMIN_ADDR=$ADMIN MR_TEST_MODE=1 MR_MAX_ROOMS=5000 MR_GUEST_PER_MIN=100000 bin/server >"bin/logs/l5-server.log" 2>&1 &
+MR_ADDR=$ADDR MR_ADMIN_ADDR=$ADMIN MR_TEST_MODE=1 MR_MAX_ROOMS=5000 MR_GUEST_PER_MIN=100000 \
+  MR_CONN_PER_SOURCE=100000 MR_CONN_PENDING=100000 MR_CONN_MAX_SOURCES=100000 MR_CONN_BLOCK_PENDING=100000 MR_CONN_BLOCK_SOURCES=100000 bin/server >"bin/logs/l5-server.log" 2>&1 &
 server=$!
 trap 'kill -TERM $server 2>/dev/null; wait $server 2>/dev/null' EXIT
 

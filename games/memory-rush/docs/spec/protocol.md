@@ -72,6 +72,7 @@ sequenceDiagram
 
 規則：
 
+- 升級之前先過每來源的連線上限（§5）：同一來源或同一區塊超量回 429、全站滿了回 503，本文是純文字；瀏覽器只看到連線失敗（1006），照斷線退避重連。還沒送 `Hello` 的連線被擠掉時直接斷線、不送 `Error`，同樣是 1006。
 - 握手成功後 3 秒內沒收到合法 `Hello` → 關線（4001）。
 - 同一座位的新連線通過 `Hello` 後，舊連線以 4009 關閉。
 - 伺服器超過 15 秒沒收到該連線的任何訊息 → 關線（1001）。用戶端的 `Ping` 同時是保活。
@@ -82,11 +83,11 @@ sequenceDiagram
 
 | 方法與路徑 | 請求 → 回應 | 認證 | 備註 |
 |---|---|---|---|
-| `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每 IP 每分鐘 10 次（權杖桶，超過回 429 + `Retry-After: 60`） |
+| `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 無 | 每個來源（IPv4 單一位址、IPv6 一個 /64，§5）每分鐘 10 次（權杖桶，超過回 429 + `Retry-After: 60`；限流表最多記 10,000 個來源） |
 | `POST /v1/match/join` | `JoinMatchRequest` → `JoinMatchResponse` | Bearer | 長輪詢，伺服器端上限 5 秒；容量不足或逾時回 503 `SERVER_BUSY` + `Retry-After: 2`；同一位玩家在排隊中再送一次時，前一個請求回 409 `REPLACED`；已坐在進行中（尚未關線）的房間時，立即回原座位（新簽的 `room_token`），不排隊、不開新房（2026-12-05，防止同一個帳號反覆配對佔滿房間） |
 | `GET /v1/leaderboard/daily?day=&limit=` | → `GetDailyLeaderboardResponse` | 無 | `day` 預設台北時區的今天（`YYYY-MM-DD`）；`limit` 預設 20、範圍 1–100；伺服器端快取 5 秒；同分依 `player_id` 排序 |
 | `GET /v1/replays/{match_id}` | → `GetReplayResponse` | 無 | `match_id` 為不可猜的 UUID；內容不含個資 |
-| `GET /v1/ws` | WebSocket 升級 | `Hello.room_token` | 檢查 `Origin` |
+| `GET /v1/ws` | WebSocket 升級 | `Hello.room_token` | 檢查 `Origin`；升級之前過每來源的連線上限（§5） |
 | `GET /healthz`、`GET /readyz` | 純文字 | 無 | 存活／就緒；關機排空期間 `/readyz` 回 503 |
 
 管理埠（另一個只綁內部介面的 listener）：`/metrics`、`/debug/pprof/*`（含 `goroutineleak`）。細節見 [docs/backend.md](../../../../docs/backend.md) §7。
@@ -141,6 +142,11 @@ Token 不放在 URL（會進存取日誌），`room_token` 只經由 `Hello` 傳
 | 用戶端訊息速率 | 每連線每秒 30 則（權杖桶，容量 30） | 4006 |
 | 無法解碼、未知 `oneof`、`Hello` 重複 | — | 4003 |
 | 伺服器單則訊息大小（設計上界） | 8 KiB（最壞情況的 `Snapshot` 約 4.8 KiB） | 視為程式錯誤，測試斷言 |
+| 每個來源的同時連線 | 4 條（含還沒送 `Hello` 的） | 升級之前回 429 |
+| 有完成握手的連線的來源數 | 全站 2,048；同一個區塊 256 | 升級之前回 503（全站）、429（區塊）；送 `Hello` 時才滿的，驗完 `room_token` 後直接斷線、不進房 |
+| 還沒完成握手的連線 | 全站 2,048；同一個區塊 256 | 不拒絕新的：區塊滿了擠掉這個區塊最舊的那條，全站滿了擠掉未完成握手最多的區塊裡最舊的那條，直接斷線 |
+
+每來源上限（#114 P-01、P-02，`platform/sourcelimit`）：來源是 IPv4 的單一位址、IPv6 的一個 /64，區塊是 IPv4 /24、IPv6 /48；位址照驗收 E4 取（連線的對端，對端是受信任的代理時才改用它覆寫的 `X-Real-IP`）。「完成握手」是 `Hello` 的 `room_token` 驗過、房間與座位也對得上。表上的連線數值是啟動設定 `MR_CONN_PER_SOURCE`、`MR_CONN_MAX_SOURCES`、`MR_CONN_BLOCK_SOURCES`、`MR_CONN_PENDING`、`MR_CONN_BLOCK_PENDING` 的預設值（正式值）；區塊的不得大於全站的。只有測試、壓測與演練（用戶端都從同一個位址連）才調高。連線總數的上界是 `MR_CONN_PENDING + MR_CONN_MAX_SOURCES × MR_CONN_PER_SOURCE`（2,048 + 8,192 = 10,240 條）。
 
 ## 6. 錯誤碼
 
@@ -159,7 +165,7 @@ Token 不放在 URL（會進存取日誌），`room_token` 只經由 `Hello` 傳
 | `NOT_FOUND` | 404 | — | 顯示找不到 |
 | `INTERNAL` | 500 | 1011 | 回報錯誤；可重試一次 |
 
-HTTP 非 2xx 的回應本文一律是 `Error`。WebSocket 在關線前先送一則 `ServerMessage{error}`，再以對應關線碼關閉；關線原因字串只放列舉名稱。
+HTTP 非 2xx 的回應本文一律是 `Error`（`/v1/ws` 在升級之前被每來源上限擋下的 429、503 除外，本文是純文字；§3）。WebSocket 在關線前先送一則 `ServerMessage{error}`，再以對應關線碼關閉；關線原因字串只放列舉名稱。
 `Error.message` 不得包含個資、token、SQL 或堆疊。
 
 `RejectReason`（`FireRejected`）不屬於錯誤：它是正常對局的一部分，用戶端回滾預測即可（[netcode.md](netcode.md) §6）。

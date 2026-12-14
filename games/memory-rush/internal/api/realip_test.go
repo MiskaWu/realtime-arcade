@@ -175,13 +175,13 @@ func (g guestReq) request(t *testing.T) *http.Request {
 	return req
 }
 
-// guestLogin 回傳送訪客登入的函式（回狀態碼）；每個來源的訪客登入上限是 1 次。
+// guestLogin 回傳送訪客登入的函式（回狀態碼）；每個來源的訪客登入上限是 1 次（來源：IPv4 單一位址、IPv6 一個 /64）。
 func guestLogin(t *testing.T, trust []netip.Addr, logger *slog.Logger) func(*http.Request) int {
 	t.Helper()
 	h := New(Config{
 		Signer: testSigner(t), Matcher: &fakeMatcher{ticket: match.Ticket{RoomID: "room-1", MatchID: "match-1"}},
 		Store: &countingStore{Memory: store.NewMemory()}, Clock: clock.Real{}, Logger: logger,
-		GuestCap: 1, Proxies: trust,
+		Guests: testGuests(t, 1), Conns: testConns(t, looseConns), Proxies: trust,
 	}).Handler()
 	return func(req *http.Request) int {
 		rec := httptest.NewRecorder()

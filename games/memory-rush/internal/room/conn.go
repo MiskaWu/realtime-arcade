@@ -17,6 +17,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // 連線參數（protocol.md §3、§5，netcode §13）。
@@ -239,6 +240,11 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	room, ok := h.Get(claims.Room)
 	if !ok || claims.Seat >= 4 || claims.Match != room.cfg.MatchID {
 		h.reject(ctx, ws, pb.ErrorCode_ERROR_CODE_ROOM_NOT_FOUND, 4005)
+		return
+	}
+	// 握手完成（protocol.md §5，platform/sourcelimit）：歸還未完成握手的名額、把來源算進來源數。這條連線在驗憑證的同時
+	// 被擠掉，或這時完成握手的來源數已滿，就回錯誤；底層連線已經被關掉，照斷線收尾：不入座、不頂掉同座位的舊連線。
+	if err := sourcelimit.FromContext(ctx).Established(); err != nil {
 		return
 	}
 	c := newConn(ws, uint8(claims.Seat))

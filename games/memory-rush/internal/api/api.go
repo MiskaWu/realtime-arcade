@@ -27,6 +27,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // 參數。
@@ -62,22 +63,22 @@ type HashLookup func(ctx context.Context, roomID string, tick uint32) (uint64, b
 
 // Config 是 api 的依賴。
 type Config struct {
-	Signer   *session.Signer
-	Matcher  Matcher
-	Store    Store
-	WS       http.Handler // GET /v1/ws（room.Hub）
-	Hash     HashLookup   // nil 表示不掛 /debug/hash
-	Web      fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
-	Clock    clock.Clock
-	Logger   *slog.Logger
-	GuestCap int          // 每 IP 每分鐘的訪客登入次數（預設 10）
-	Proxies  []netip.Addr // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
+	Signer  *session.Signer
+	Matcher Matcher
+	Store   Store
+	WS      http.Handler // GET /v1/ws（room.Hub）
+	Hash    HashLookup   // nil 表示不掛 /debug/hash
+	Web     fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
+	Clock   clock.Clock
+	Logger  *slog.Logger
+	Guests  *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §4）
+	Conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5）：升級之前就擋
+	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
 }
 
 // Server 是 HTTP 處理器。
 type Server struct {
 	cfg      Config
-	guests   *limiter
 	draining atomic.Bool
 
 	lbMu    sync.Mutex
@@ -91,10 +92,7 @@ type lbEntry struct {
 
 // New 建立處理器。
 func New(cfg Config) *Server {
-	if cfg.GuestCap == 0 {
-		cfg.GuestCap = 10
-	}
-	return &Server{cfg: cfg, guests: newLimiter(cfg.GuestCap, time.Minute), lbCache: map[string]lbEntry{}}
+	return &Server{cfg: cfg, lbCache: map[string]lbEntry{}}
 }
 
 // Drain 讓 /readyz 回 503（backend.md §8 第 1 步）。
@@ -108,7 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/leaderboard/daily", s.leaderboard)
 	mux.HandleFunc("GET /v1/replays/{match_id}", s.getReplay)
 	if s.cfg.WS != nil {
-		mux.Handle("GET /v1/ws", s.cfg.WS)
+		mux.Handle("GET /v1/ws", s.cfg.Conns.Middleware(s.clientIP, s.cfg.WS))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeText(w, http.StatusOK, "ok") })
 	mux.HandleFunc("GET /readyz", s.readyz)
@@ -122,7 +120,7 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.guests.allow(s.clientIP(r), s.cfg.Clock.Now()) {
+	if !s.cfg.Guests.Allow(s.clientIP(r), s.cfg.Clock.Now()) {
 		w.Header().Set("Retry-After", "60")
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_RATE_LIMITED)
 		return

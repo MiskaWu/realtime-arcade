@@ -160,7 +160,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 ## L5 壓測與 profile
 
 - `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`games/memory-rush/internal/loadtest` 的 `judge`，lessons L-006）。
-- 所有 bot 從本機連線，伺服器以 `MR_GUEST_PER_MIN=100000` 啟動（預設每 IP 每分鐘 10 次）。
+- 所有 bot 從本機連線，是同一個來源：伺服器以 `MR_GUEST_PER_MIN=100000`（預設每個來源每分鐘 10 次）與五個 `MR_CONN_*=100000`（預設同一來源同時 4 條連線，protocol.md §5）啟動。
 - 訪客登入的錯誤照 protocol.md §6 處理：伺服器內部錯誤（500）等 0.5 秒重試一次；伺服器忙（503）照 Retry-After 等完再試，最多 4 次；每階的重試次數記在 `login_retries`，README 指標表的房數一列會列出。限流（429）刻意不重試、直接算錯誤：同一個來源打到上限代表壓測設定錯了（`TestLoginRetriesServerErrors`，lessons L-015）。
 - 第二階中段抓 30 秒 CPU profile 與 heap，存 `games/memory-rush/perf/profiles/<commit>-{cpu,heap}.pb.gz`。
 - 輸出 `games/memory-rush/perf/results/<時間>-<commit>.json`，含環境欄位（硬體、OS、Go 版本、commit、指令、參數、時間；憲法第 8 條）。
