@@ -23,12 +23,17 @@ func TestLoad(t *testing.T) {
 		"開發模式綁本機":    {map[string]string{"MR_TEST_MODE": "1"}, nil},
 		"開發模式不得對外":   {map[string]string{"MR_TEST_MODE": "1", "MR_ADDR": "0.0.0.0:8080"}, ErrInvalid},
 		"開發模式不得省略主機": {map[string]string{"MR_TEST_MODE": "1", "MR_ADDR": ":8080"}, ErrInvalid},
-		"代理是位址":      {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "172.30.0.2"}, nil},
-		"代理是網段":      {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "172.30.0.0/24"}, ErrInvalid},
-		"代理是名稱":      {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "edge"}, ErrInvalid},
-		"代理在公網":      {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "8.8.8.8"}, ErrInvalid},
-		"登入上限不是數字":   {map[string]string{"MR_JWT_SECRET": secret, "MR_GUEST_PER_MIN": "x"}, ErrInvalid},
-		"關機期限是負的":    {map[string]string{"MR_JWT_SECRET": secret, "MR_SHUTDOWN_TIMEOUT_MS": "-1"}, ErrInvalid},
+		// 公開埠只收數字：服務名稱（「:http」）在綁定時才換成 80，統計埠的撞埠檢查會被跳過（L-500）。
+		"公開位址省略主機":    {map[string]string{"MR_JWT_SECRET": secret, "MR_ADDR": ":8080"}, nil},
+		"公開埠是服務名稱":    {map[string]string{"MR_JWT_SECRET": secret, "MR_ADDR": ":http"}, ErrInvalid},
+		"公開位址沒有埠":     {map[string]string{"MR_JWT_SECRET": secret, "MR_ADDR": "127.0.0.1"}, ErrInvalid},
+		"公開埠超過 65535": {map[string]string{"MR_JWT_SECRET": secret, "MR_ADDR": "127.0.0.1:65536"}, ErrInvalid},
+		"代理是位址":       {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "172.30.0.2"}, nil},
+		"代理是網段":       {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "172.30.0.0/24"}, ErrInvalid},
+		"代理是名稱":       {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "edge"}, ErrInvalid},
+		"代理在公網":       {map[string]string{"MR_JWT_SECRET": secret, "MR_TRUSTED_PROXIES": "8.8.8.8"}, ErrInvalid},
+		"登入上限不是數字":    {map[string]string{"MR_JWT_SECRET": secret, "MR_GUEST_PER_MIN": "x"}, ErrInvalid},
+		"關機期限是負的":     {map[string]string{"MR_JWT_SECRET": secret, "MR_SHUTDOWN_TIMEOUT_MS": "-1"}, ErrInvalid},
 	} {
 		got, err := Load(func(k string) (string, bool) { v, ok := c.env[k]; return v, ok })
 		if !errors.Is(err, c.want) {
@@ -104,6 +109,7 @@ func TestLoadStatsAndDrill(t *testing.T) {
 		"埠超過 65535":       {stats("MR_STATS_PORT", "65536"), ErrInvalid},
 		"埠和公開埠相同":         {stats("MR_ADDR", "127.0.0.1:9100"), ErrInvalid},
 		"埠號前面帶 0 也和公開埠相同": {stats("MR_STATS_PORT", "09100", "MR_ADDR", "127.0.0.1:9100"), ErrInvalid},
+		"公開埠用服務名稱寫成統計埠":   {stats("MR_STATS_PORT", "80", "MR_ADDR", "127.0.0.1:http"), ErrInvalid},
 		"沒有 edge 網段":      {stats("MR_EDGE_NET", ""), ErrInvalid},
 		"edge 網段是 IPv6":   {stats("MR_EDGE_NET", "fd00::/64"), ErrInvalid},
 		"edge 網段比 /24 寬":  {stats("MR_EDGE_NET", "172.30.0.0/16"), ErrInvalid},
