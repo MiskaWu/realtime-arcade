@@ -1,6 +1,15 @@
 import { describe, expect, test } from 'vitest';
 import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
-import { INITIAL, blocked, inflightChange, resume, shownBalance, step } from './game';
+import {
+  INITIAL,
+  REPLAY_HOLD_MS,
+  blocked,
+  holdAfterLanding,
+  inflightChange,
+  resume,
+  shownBalance,
+  step,
+} from './game';
 import type { Effect, Event, Inflight, State } from './game';
 
 const V = 'h/1';
@@ -846,6 +855,23 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     expect(back).toMatchObject({ phase: 'landing', replay: false });
   });
 
+  // #192 審查：補看完還有待決的局要重送時，補看的局先停 1.5 秒再轉下一局（補看的演出）。
+  test('停多久：補看完要重送待決的局才停 1.5 秒；沒有待決的局、或不是補看，演出完馬上往下', () => {
+    expect(REPLAY_HOLD_MS).toBe(1500);
+    const { s, fx } = run(ready(), { type: 'spin' });
+    const back = run(s, unseen(spinId(fx), round('other'))).s;
+    expect(back.replay).toBe(true);
+    expect(back.held).not.toBeNull();
+    expect(holdAfterLanding(back)).toBe(REPLAY_HOLD_MS);
+    const alone = run(INITIAL, welcome({ unacked: round('old'), active: SETTLED })).s;
+    expect(alone).toMatchObject({ replay: true, held: null });
+    expect(holdAfterLanding(alone)).toBe(0);
+    const first = run(ready(), { type: 'spin' });
+    const live = run(first.s, { type: 'spinResult', round: round(spinId(first.fx)) }).s;
+    expect(live).toMatchObject({ phase: 'landing', replay: false });
+    expect(holdAfterLanding(live)).toBe(0);
+  });
+
   test('補看途中停下：待決的局一起放棄，不重送', () => {
     const { s, fx } = run(ready(), { type: 'spin' });
     const back = run(s, unseen(spinId(fx), round('other'))).s;
@@ -884,11 +910,24 @@ describe('伺服器忙碌與限流的退避（game-rules §16、舊版 §2.1；#
   test('限流照附帶的時間，和忙碌共用次數', () => {
     let { s, fx } = run(ready(), { type: 'spin' });
     const id = spinId(fx);
-    ({ s, fx } = run(s, busy(id, 'limited', 700)));
-    expect(fx).toEqual([{ type: 'timeoutIn', ms: 700 }]);
+    ({ s, fx } = run(s, busy(id, 'limited', 2500)));
+    expect(fx).toEqual([{ type: 'timeoutIn', ms: 2500 }]);
     ({ s } = run(s, { type: 'timeout' }));
     ({ fx } = run(s, busy(id)));
     expect(fx).toEqual([{ type: 'timeoutIn', ms: 2000 }]);
+  });
+
+  // #192 審查：伺服器帶 0 時不能連續重送三次；伺服器的限流來自換種子，最長 60 秒，再長就是錯的值，不讓玩家乾等。
+  test.each([
+    [0, 1000],
+    [-5, 1000],
+    [700, 1000],
+    [2500, 2500],
+    [60_000, 60_000],
+    [120_000, 60_000],
+  ])('限流附帶 %i 毫秒：等 %i 毫秒（夾在 1 到 60 秒）', (got, want) => {
+    const { s, fx } = run(ready(), { type: 'spin' });
+    expect(run(s, busy(spinId(fx), 'limited', got)).fx).toEqual([{ type: 'timeoutIn', ms: want }]);
   });
 
   test('限流也算進三次：用完之後再被限流就重建連線，不再等', () => {

@@ -159,6 +159,12 @@ const NEXT_TIMEOUT_MS = 5000;
 const MAX_TRIES = 3;
 /** 伺服器忙碌（UNAVAILABLE）時第 1、2、3 次退避等多久；限流照附帶的時間。兩者共用次數，用完就重建連線（§16）。 */
 const BACKOFF_MS = [1000, 2000, 4000] as const;
+/** 限流附帶的等待夾在 1 到 60 秒（§16）：伺服器帶 0 時不連續重送三次；伺服器的限流來自換種子，最長 60 秒，再長就是錯的值。 */
+const LIMITED_MS = { min: 1000, max: 60_000 } as const;
+/**
+ * 補看完還有待決的局要重送時，補看的局在畫面上停多久才轉下一局：玩家要看得到「斷線期間完成的局」（#85 U3、game-rules §2.4）。
+ */
+export const REPLAY_HOLD_MS = 1500;
 
 export interface Next {
   readonly state: State;
@@ -243,6 +249,11 @@ const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
 /**
  * 呈現一局；同一期的局把下一個序號推到它之後。replay 是補看（斷線期間完成的局），held 是補看完要重送的待決的局。
  */
+/** 這一局停輪之後要停多久才往下（毫秒）：只有補看完還有待決的局要重送時停 REPLAY_HOLD_MS，其他馬上往下。 */
+export function holdAfterLanding(s: State): number {
+  return s.replay && s.held !== null ? REPLAY_HOLD_MS : 0;
+}
+
 const present = (s: State, round: Round, replay = false, held: Spin | null = null): Next =>
   to({
     ...s,
@@ -544,7 +555,10 @@ function rejected(s: State, m: ServerMsg & { type: 'rejected' }): Next {
     if (nth === undefined) {
       return to({ ...s, tries: 0, backoffs: 0, backoff: false }, { type: 'reconnect' });
     }
-    const wait = m.code === 'limited' ? m.retryAfterMs : nth;
+    const wait =
+      m.code === 'limited'
+        ? Math.min(Math.max(m.retryAfterMs, LIMITED_MS.min), LIMITED_MS.max)
+        : nth;
     return to({ ...s, backoffs: s.backoffs + 1, backoff: true }, retryTimer(wait));
   }
   if (m.code === 'version') return halt(s, 'outdated');

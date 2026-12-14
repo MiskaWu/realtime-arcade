@@ -5,6 +5,7 @@ import type { Settled, State, Warning } from '../state/game';
 import {
   LINK_BLOCKED,
   LOGIN_FAILED,
+  confirmingText,
   flaggedText,
   linkText,
   replayText,
@@ -262,5 +263,24 @@ describe('連線狀態與登入失敗的文字（game-rules §12.1 條件 2；#8
   test('登入失敗說原因，不停在「連線中」', () => {
     expect(Object.keys(LOGIN_FAILED).sort()).toEqual(['limited', 'network', 'server']);
     for (const t of Object.values(LOGIN_FAILED)) expect(t).toMatch(/自動/);
+  });
+});
+
+// game-rules §12.2；#192 審查：伺服器一直忙碌時，玩家不該只看到「正在確認」而不知道在等什麼。
+describe('確認中的說明', () => {
+  const waiting = (over: Partial<State>): State => ({ ...INITIAL, phase: 'waiting', ...over });
+  test('剛送出、沒重送也沒退避：還不是確認中', () => {
+    expect(confirmingText(waiting({}))).toBe('');
+  });
+  test('沒有回應而重送過：正在確認', () => {
+    expect(confirmingText(waiting({ tries: 1 }))).toBe('正在確認這一局的結果，不會重複扣分');
+  });
+  test('伺服器忙碌而退避過（含同時重送過）：說明自動重試', () => {
+    const busy = '伺服器忙碌，正在自動重試這一局，不會重複扣分';
+    expect(confirmingText(waiting({ backoffs: 1 }))).toBe(busy);
+    expect(confirmingText(waiting({ backoffs: 2, tries: 1 }))).toBe(busy);
+  });
+  test('不是等待結果：沒有確認中的說明', () => {
+    expect(confirmingText({ ...INITIAL, phase: 'idle', tries: 3, backoffs: 1 })).toBe('');
   });
 });

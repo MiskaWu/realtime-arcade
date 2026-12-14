@@ -168,6 +168,16 @@ export function replayText(r: Round): string {
 }
 
 /** 連線膠囊的文字（§12.1 條件 2 的四級）；還沒進場時的重連中說「連線中」。 */
+/** 送出後重送過、或伺服器忙碌而退避過，就算「確認中」（§2.1、§12.2）。 */
+const CONFIRMING_TRIES = 1;
+
+/** 確認中的說明；不是確認中回空字串。伺服器忙碌（退避過）時說明在自動重試，玩家才知道在等什麼（#192 審查）。 */
+export function confirmingText(s: State): string {
+  if (s.phase !== 'waiting') return '';
+  if (s.backoffs > 0) return '伺服器忙碌，正在自動重試這一局，不會重複扣分';
+  return s.tries >= CONFIRMING_TRIES ? '正在確認這一局的結果，不會重複扣分' : '';
+}
+
 export function linkText(s: State): string {
   const text: Record<Link, string> = {
     ok: '連線正常',

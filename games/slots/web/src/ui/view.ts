@@ -1,11 +1,12 @@
 // 主畫面（設計稿甲「霓虹夜街」）：把狀態畫出來，把玩家的操作交出去。
-import { blocked, broke, shownBalance, totalBet } from '../state/game';
+import { blocked, broke, holdAfterLanding, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { symbolName } from '../shared/title';
 import {
   LINK_BLOCKED,
   LOGIN_FAILED,
+  confirmingText,
   flaggedText,
   linkText,
   replayText,
@@ -32,12 +33,6 @@ const COUNT_UP_MS = 500;
 const CYCLE_MS = 1300;
 /** 贏分是總押注的幾倍以上，數字會跳動。 */
 const BIG_WIN = 10;
-/**
- * 補看完還有待決的局要重送時，補看的局在畫面上停多久才轉下一局：玩家要看得到「斷線期間完成的局」（#85 U3、game-rules §2.4）。
- */
-const REPLAY_HOLD_MS = 1500;
-/** 送出後重送過、或伺服器忙碌而退避過，就算「確認中」（§2.1）。 */
-const CONFIRMING_TRIES = 1;
 
 /** 離線時旋轉鍵換成「重新連線」（§12.1 條件 2：「已離線」與重新連線按鈕）。 */
 const canReconnect = (s: State): boolean => s.link === 'offline' && s.phase !== 'halted';
@@ -191,15 +186,15 @@ export class View {
     if (s.phase === 'landing' && round !== null && this.landing !== round.roundId) {
       this.landing = round.roundId;
       this.reels.land(round, () => {
-        const now = this.state;
-        if (now?.replay !== true || now.held === null) {
+        const hold = this.state === null ? 0 : holdAfterLanding(this.state);
+        if (hold === 0) {
           this.act.landed();
           return;
         }
         this.showResult(round);
         window.setTimeout(() => {
           this.act.landed();
-        }, REPLAY_HOLD_MS);
+        }, hold);
       });
     }
   }
@@ -271,9 +266,8 @@ export class View {
 
   private message(s: State, why: ReturnType<typeof blocked>, restart: boolean): string {
     if (restart) return restartText(s);
-    if (s.phase === 'waiting' && (s.tries >= CONFIRMING_TRIES || s.backoffs > 0)) {
-      return '正在確認這一局，不會重複扣分';
-    }
+    const confirming = confirmingText(s);
+    if (confirming !== '') return confirming;
     if (s.link === 'offline') return LINK_BLOCKED.offline;
     if (why === 'loading') return s.loginError === '' ? '準備中' : LOGIN_FAILED[s.loginError];
     if (why === 'unstable' || why === 'reconnecting') return LINK_BLOCKED[why];
