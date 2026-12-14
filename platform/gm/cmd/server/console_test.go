@@ -162,7 +162,7 @@ func actionsOf() []string {
 
 // 預備環境的服務：頁面帶登入區塊；直接連服務（本機）時頁面在 /gm/，腳本打的 /gm/v1/ 也要到得了 API。
 func TestStagingPageSignsIn(t *testing.T) {
-	s, err := newService(t.Context(), slog.Default(), lookupOf(map[string]string{"MR_GM_ENV": "staging"}))
+	s, err := newService(t.Context(), slog.Default(), lookupOf(map[string]string{"MR_STAGE": "next"}))
 	if err != nil {
 		t.Fatal(err)
 	}

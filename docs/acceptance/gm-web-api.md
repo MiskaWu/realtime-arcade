@@ -1,6 +1,6 @@
 # GM 後台第一版：HTTP API、示範登入、經 svclink 接上百家樂的帳本
 
-來源：協調線分派的 GM 網頁第一版（`gm/web-1`），擁有者決定「開放示範帳號」：預備環境的登入頁不用密碼，每個角色一顆「以○○身分進入」；W19–W23 是之後分派的正式帳號（「真登入與調整」）。設計見 [ADR-0005](../adr/0005-gm-backoffice.md) 決策 6、9、10；路由與錯誤代碼見 [platform/gm/README.md](../../platform/gm/README.md)「HTTP API」。頁面另開一個 PR，驗收條件另寫。
+來源：協調線分派的 GM 網頁第一版（`gm/web-1`），擁有者決定「開放示範帳號」：預備環境的登入頁不用密碼，每個角色一顆「以○○身分進入」；W19–W23 是之後分派的正式帳號（「真登入與調整」），W24 是合併分支資安快審的補強，W25 是改讀營運後台同一個環境變數。設計見 [ADR-0005](../adr/0005-gm-backoffice.md) 決策 6、9、10；路由與錯誤代碼見 [platform/gm/README.md](../../platform/gm/README.md)「HTTP API」。頁面另開一個 PR，驗收條件另寫。
 
 檢查方式寫測試檔與測試在驗的事；測試函式名寫在 PR 的證據欄（`scripts/check-doc-tests.sh` 目前只認 `games/` 底下的測試函式）。
 
@@ -29,3 +29,5 @@
 | W21 | 停用的帳號什麼都送不進來，連重送自己懸著的意圖也不行：改設定重新部署後登入失敗、舊的權杖失效、帳不動，懸著的意圖核准人看得到 | `accounts_test.go`：停用的帳號不能重送 |
 | W22 | 預備環境接上百家樂，正式帳號登入後的調整送到百家樂的 GM 監聽（冪等鍵是帳號加上呼叫端的編號）、查玩家讀百家樂的帳；稽核紀錄不是示範、帶設定裡的名字 | `app/accounts_test.go`：預備環境正式帳號調整百家樂；`accounts_test.go`：經 HTTP 的正式帳號調整與核准 |
 | W23 | 示範身分不能決定正式帳號的申請（任何遊戲）：核准、駁回都是 `no_request`，回應與稽核紀錄和決定不存在的申請一樣，申請照舊等著；示範身分自己的申請照常決定 | `platform/gm/demogame_test.go`：示範身分不能決定正式申請、不能動接上的遊戲 |
+| W24 | 正式帳號不能決定示範身分提出的申請（替身帳本與接上真帳本的遊戲都一樣）：核准、駁回都是 `demo_request`，寫進稽核紀錄、申請照舊等著；正式帳號的申請清單照樣看得到它，示範核准人照常決定 | `platform/gm/demogame_test.go`：正式帳號不能決定示範申請 |
+| W25 | 環境讀部署單元的 `MR_STAGE`（和營運後台同一個變數）：`next` 是預備站、寫入與示範登入打開，`/v1/info` 的 `env` 是 `next`；沒設或 `prod` 是正式；舊的 `staging`、`local` 與其他值啟動失敗 | `platform/gm/internal/app/app_test.go`：讀設定的拒絕；`platform/gm/internal/api/api_test.go`：正式環境；`platform/gm/cmd/server/env_test.go`：預備環境起 API 與頁面 |

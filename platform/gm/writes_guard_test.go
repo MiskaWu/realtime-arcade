@@ -16,7 +16,7 @@ import (
 var writesOpen = map[string]string{
 	"cmd/server/demo.go": "唯讀示範頁：服務只在啟動時對程序內的記憶體替身（memstore）跑固定的示範操作，產生示範稽核紀錄；" +
 		"服務不離開 seedDemo、不接任何遊戲的帳本，頁面沒有任何寫入路徑",
-	"internal/app/app.go": "GM 服務讀環境決定寫入的那一處：寫入開關取自 api.Env.Writes，只有本機與預備回真" +
+	"internal/app/app.go": "GM 服務讀環境決定寫入的那一處：寫入開關取自 api.Env.Writes，只有預備環境（MR_STAGE=next，本機開發也用它）回真" +
 		"（正式環境關閉由 internal/app 的 TestProductionHasNoDemoAndNoWrites 釘住）；正式環境的 cmd/server 也不組 GM 服務，只跑唯讀示範頁",
 }
 

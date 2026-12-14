@@ -308,6 +308,8 @@ func (x *execution) post(ctx context.Context, key string, in Input, at time.Time
 // decidable 找出一筆可以決定（核准或駁回）的申請；不行時回寫進紀錄的拒絕。決定的人不能是提出的人：
 // 角色設定已經讓同一個帳號不能同時提出與決定（CheckRoles），這裡擋的是同一個帳號後來換了角色。
 // 示範身分看不到正式帳號的申請（和 Requests 的過濾同一條）：決定它和決定不存在的申請一樣，回應與紀錄都分不出來。
+// 反過來，正式帳號看得到示範的申請、但不能決定（demo_request）：示範提出者人人可登，正式核准人一旦能核准它，
+// 一個人就湊得出雙人核准；接上真帳本之前提出的示範申請（換上持久儲存後會留下來）也就進了真帳本。
 func (x *execution) decidable(ctx context.Context, id RequestID) (Request, verdict, bool) {
 	all, _, err := x.requests(ctx)
 	if err != nil {
@@ -317,6 +319,8 @@ func (x *execution) decidable(ctx context.Context, id RequestID) (Request, verdi
 	switch {
 	case !ok || !visible(x.actor, req.Demo):
 		return Request{}, withRequest(refused(ErrNoRequest), id, ""), false
+	case req.Demo && !x.actor.Demo:
+		return *req, withRequest(refused(ErrDemoRequest), id, ""), false
 	case req.Requester == x.actor.ID:
 		return *req, withRequest(refused(ErrSelfApproval), id, ""), false
 	case req.State != StatePending:

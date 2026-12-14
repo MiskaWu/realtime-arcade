@@ -196,6 +196,51 @@ func TestDemoCannotDecideRealRequests(t *testing.T) {
 	e.mustDo(t, approver, gm.Approve{ID: "a-ok", Request: "real-big", Note: "看過工單"})
 }
 
+// 正式帳號不決定示範身分提出的申請（demo_request），任何遊戲都一樣：示範登入人人可用，正式核准人一旦能核准示範的申請，
+// 一個人就能用「人人可登的示範提出者＋自己的正式核准帳號」湊出雙人核准；接上真帳本之前提出的示範申請，換上持久儲存後
+// 會留到接上之後，被正式核准就進了真帳本。正式帳號照樣看得到它（申請清單不藏），被拒寫進紀錄、申請照舊等著，示範核准人照常決定。
+func TestRealCannotDecideDemoRequests(t *testing.T) {
+	t.Parallel()
+	for name, noDemo := range map[string]bool{"替身帳本": false, "接上真帳本之後": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			e.grant(t, "p1", 500)
+			e.mustDo(t, demoOperator, adjust("demo-big", "p1", 2*threshold))
+			live := e.svc
+			if noDemo {
+				p := policy()
+				p.NoDemo = []gm.GameID{game}
+				live = e.sameAs(t, p)
+			}
+			for _, c := range []gm.Command{
+				gm.Approve{ID: "a-real", Request: "demo-big", Note: "正式核准"},
+				gm.Reject{ID: "r-real", Request: "demo-big", Note: "正式駁回"},
+			} {
+				if _, err := live.Do(t.Context(), approver, c); !errors.Is(err, gm.ErrDemoRequest) {
+					t.Errorf("%+v：%v，要 ErrDemoRequest", c, err)
+				}
+			}
+			// e.request 是用正式核准人列申請：找得到就表示清單沒藏
+			if st := e.request(t, "demo-big").State; st != gm.StatePending {
+				t.Fatalf("正式帳號被拒之後示範申請是 %v，要還在等", st)
+			}
+			codes := map[gm.CommandID]gm.Code{}
+			for _, r := range e.records(t) {
+				codes[r.Command] = r.Code
+			}
+			for _, id := range []gm.CommandID{"a-real", "r-real"} {
+				if codes[id] != "demo_request" {
+					t.Errorf("%s 的紀錄代碼是 %q，要 demo_request", id, codes[id])
+				}
+			}
+			if !noDemo {
+				e.mustDo(t, demoApprover, gm.Approve{ID: "a-demo", Request: "demo-big", Note: "示範核准"})
+			}
+		})
+	}
+}
+
 // 示範身分在遊戲接上真帳本之前提出的申請，接上之後示範身分也不能核准、駁回（demo_game）：設定改了、紀錄還留著
 // （換上持久儲存之後會發生；記憶體版本重新部署就清空）。申請照舊等著。
 func TestDemoCannotDecideAfterGameConnected(t *testing.T) {

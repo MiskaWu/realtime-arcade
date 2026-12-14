@@ -68,7 +68,7 @@ func send(t *testing.T, h http.Handler, method, path, token string, body any) (i
 // 正式設定（沒設環境，或明寫 prod）：示範入口回 404、寫入關閉。部署包忘了給環境時落在這裡。
 func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
 	t.Parallel()
-	for _, kv := range []map[string]string{{}, {"MR_GM_ENV": "prod"}} {
+	for _, kv := range []map[string]string{{}, {"MR_STAGE": "prod"}} {
 		cfg, err := app.Load(env(kv))
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
 // 讀設定：不認得的值一律報錯，不猜。
 func TestLoadRejects(t *testing.T) {
 	t.Parallel()
-	link := map[string]string{"MR_GM_ENV": "staging", "MR_PROJECT": "arcade-next", "MR_GM_BACCARAT_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24"}
+	link := map[string]string{"MR_STAGE": "next", "MR_PROJECT": "arcade-next", "MR_GM_BACCARAT_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24"}
 	with := func(k, v string) map[string]string {
 		m := maps.Clone(link)
 		if v == "" {
@@ -109,9 +109,11 @@ func TestLoadRejects(t *testing.T) {
 		t.Fatalf("合格的接遊戲設定被拒：%v", err)
 	}
 	for name, kv := range map[string]map[string]string{
-		"不認得的環境":        {"MR_GM_ENV": "dev"},
-		"正式環境接遊戲":       with("MR_GM_ENV", "prod"),
-		"沒設環境就接遊戲":      with("MR_GM_ENV", ""),
+		"不認得的環境":        {"MR_STAGE": "dev"},
+		"舊的預備環境值":       {"MR_STAGE": "staging"},
+		"舊的本機環境值":       {"MR_STAGE": "local"},
+		"正式環境接遊戲":       with("MR_STAGE", "prod"),
+		"沒設環境就接遊戲":      with("MR_STAGE", ""),
 		"接遊戲沒給專案":       with("MR_PROJECT", ""),
 		"專案名稱不合格式":      with("MR_PROJECT", "Arcade_Next"),
 		"埠不是數字":         with("MR_GM_BACCARAT_PORT", "http"),
@@ -140,7 +142,7 @@ func TestLoadRejects(t *testing.T) {
 // 本機沒接遊戲：三款都是替身，照樣能登入、能寫。
 func TestLocalUsesStandIns(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_GM_ENV": "local"})
+	a := build(t, map[string]string{"MR_STAGE": "next"})
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
 	if info["writes"] != true || info["demo"] != true || strings.Contains(mustJSON(t, info["games"]), `"connected":true`) {
 		t.Fatalf("本機 info %v", info)
@@ -159,7 +161,7 @@ func mustJSON(t *testing.T, v any) string {
 // 收到停止訊號：就緒檢查轉成 503，進行中的請求做完才關，然後 Serve 返回。
 func TestServeDrains(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_GM_ENV": "local", "MR_SHUTDOWN_TIMEOUT_MS": "2000", "MR_GM_LEDGER_TIMEOUT_MS": "500"})
+	a := build(t, map[string]string{"MR_STAGE": "next", "MR_SHUTDOWN_TIMEOUT_MS": "2000", "MR_GM_LEDGER_TIMEOUT_MS": "500"})
 	var lc net.ListenConfig
 	pub, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
