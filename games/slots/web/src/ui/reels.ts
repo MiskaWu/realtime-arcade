@@ -2,7 +2,7 @@
 import { stripIds } from '../shared/title';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { lit } from './lit';
-import { hasSymbol, symbolImg } from './symbols';
+import { symbolImg } from './symbols';
 
 const MIN_SPIN_MS = 1000;
 const STAGGER_MS = 150;
@@ -201,7 +201,7 @@ export class Reels {
     for (let row = 0; row < this.t.rows; row++) {
       const id = round.window[reel * this.t.rows + row] ?? '';
       const c = r.cells[top + row];
-      if (c !== undefined && hasSymbol(this.t.id, id)) c.innerHTML = symbolImg(this.t.id, id);
+      if (c !== undefined) c.innerHTML = symbolImg(this.t.id, id);
     }
   }
 }

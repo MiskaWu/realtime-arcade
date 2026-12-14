@@ -2,6 +2,7 @@
 // 和伺服器的 internal/fair 用同一組；這裡對不上，代表瀏覽器和伺服器算的不是同一件事。
 import { describe, expect, test } from 'vitest';
 import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
+import { TITLES } from '../shared/title';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
 import { accept, commitOf, keyOf, replay, verify, versionHash } from './verify';
@@ -464,4 +465,15 @@ describe('整局驗算', () => {
       });
     });
   });
+});
+
+// 驗算的判獎（judge）只算連線與 ways 的一般符號與百搭，不算 scatter 與免費遊戲（game-rules §2.4）。
+// 加這類款式時這裡先紅：要一起改 judge 與它的規格測試向量，再改這條。
+test('現有款式都沒有 scatter：驗算還不會算 scatter 與免費遊戲', () => {
+  for (const t of TITLES) {
+    expect(
+      t.symbols.filter((s) => s.kind === 'scatter').map((s) => s.id),
+      t.id,
+    ).toEqual([]);
+  }
 });

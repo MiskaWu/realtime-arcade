@@ -1,4 +1,6 @@
 // proto 編解碼：全前端唯一的 fromBinary／toBinary 呼叫點。解碼後立刻轉成 shared/domain 的純物件，proto 型別不離開 net。
+// 盤面與中獎的符號 id 在這裡核對是這一款的符號，不是就丟 CodecError：之後的狀態層與畫面（ui/symbols.ts 把 id 寫進 HTML）
+// 拿到的符號一定來自款式資料，不再各自檢查。
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { GuestLoginResponseSchema } from '../gen/slots/v1/api_pb';
 import {
@@ -33,8 +35,8 @@ export function decodeLogin(b: Uint8Array): Login {
   return { token: m.accessToken, expiresAt: num(m.expiresAt) };
 }
 
-/** 盤面大小與 Hello、Spin 帶的款式。 */
-type Title = Pick<TitleView, 'id' | 'reels' | 'rows'>;
+/** 盤面大小、核對符號用的符號清單與 Hello、Spin 帶的款式。 */
+type Title = Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols'>;
 
 export function encode(m: ClientMsg, t: Title): Uint8Array<ArrayBuffer> {
   return toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload: payload(m, t.id) }));
@@ -173,6 +175,11 @@ function pending(s: pb.SeedState | undefined): (ServerMsg & { type: 'welcome' })
 function round(r: pb.Round, t: Title): Round {
   if (r.window.length !== t.reels * t.rows || r.stops.length !== t.reels) {
     throw new CodecError(`盤面 ${r.window.length} 格、停點 ${r.stops.length} 個`);
+  }
+  for (const id of [...r.window, ...r.wins.map((w) => w.symbol)]) {
+    if (!t.symbols.some((s) => s.id === id)) {
+      throw new CodecError(`${t.id} 沒有這個符號：${JSON.stringify(id)}`);
+    }
   }
   return {
     roundId: r.roundId,
