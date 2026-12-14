@@ -308,7 +308,6 @@ bad_table "兩個秘密給同一個變數" "變數" 'next\tgm\tother_accounts\tm
 bad_table "少一欄" "欄" 'next\tgm\tx_key\tenv\tMR_X'
 bad_table "欄位有空白" "秘密名稱" 'next\tgm\tx key\tenv\tMR_X\t-'
 # 內部連線憑據（ADR-0006 決策 5、10）：只在預備、每個服務只掛自己那一份、掛成檔案
-bad_table "正式環境掛內部連線憑據" "正式環境不拿內部連線憑據" 'prod\tgm\tsvc_gm\tmount\tsvc\t-'
 bad_table "掛了別的服務的內部連線憑據" "只掛自己那一份" 'next\tgm\tsvc_baccarat\tmount\tsvc_b\t-'
 bad_table "內部連線憑據放進環境變數" "掛成檔案" 'next\tslots\tsvc_slots\tenv\tMR_SVC\t-'
 bad_table "百家樂少了內部連線憑據卻開 GM 監聽" "內部連線憑據 svc_baccarat" '' 'svc_baccarat'
@@ -334,10 +333,42 @@ bad_vars "值帶 \$" "值只收" 'next\tgm\tMR_X\t$HOME'
 bad_vars "值用 %i 以外的展開符號" "值只收" 'next\tgm\tMR_X\t%h'
 bad_vars "同一個變數寫兩次" "兩個來源" 'next\tgm\tMR_PROJECT\tother'
 bad_vars "變數和秘密的路徑變數撞名" "兩個來源" 'next\tgm\tMR_GM_ACCOUNTS\t/tmp/x'
-bad_vars "正式環境開內部監聽" "正式環境不開內部監聽" 'prod\tbaccarat\tMR_GM_PORT\t9200'
 bad_vars "開了監聽卻沒有內部連線憑據" "內部連線憑據 svc_slots" 'next\tslots\tMR_STATS_PORT\t9100'
 bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 slots 的 GM 監聽" 'next\tgm\tMR_GM_SLOTS_PORT\t9200'
 bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
+# 正式環境的列一律不收（ADR-0006 決策 5：要給正式站任何依環境的秘密或變數，先另開決策）。原本只擋 svc_ 開頭的秘密與 _PORT 結尾的變數，
+# 改名、掛到同一個檔或給別的變數就繞過去，正式單元真的帶上（g/gm-deploy-next 資安快審）。每一列單獨加進表、產生正式包，都要擋下、不留輸出目錄
+prod_rows=(
+  'secrets|prod\tgm\tsvc_gm\tmount\tsvc\t-'
+  'secrets|prod\tgm\tgm_accounts\tmount\tgm_accounts\tMR_GM_ACCOUNTS'
+  'secrets|prod\tbaccarat\tgm_link\tmount\tsvc\t-'
+  'secrets|prod\tgm\tlink_cert\tmount\tsvc\t-'
+  'secrets|prod\tslots\tops_key_slots\tenv\tMR_OPS_KEY\t-'
+  'vars|prod\tbaccarat\tMR_GM_PORT\t9200'
+  'vars|prod\tbaccarat\tMR_STAGE\tnext'
+  'vars|prod\tbaccarat\tMR_EDGE_NET\t172.30.0.0/24'
+  'vars|prod\tbaccarat\tMR_SLOT\t%i'
+  'vars|prod\tgm\tMR_PROJECT\t__PROJECT__'
+)
+for c in "${prod_rows[@]}"; do
+  kind=${c%%|*} row=${c#*|}
+  if [[ "$kind" == secrets ]]; then
+    { cat "$here/secrets.tsv"; printf '%b\n' "$row"; } >"$tmp/prod-secrets.tsv"
+    tables=(SECRETS_TABLE="$tmp/prod-secrets.tsv")
+  else
+    { cat "$here/vars.tsv"; printf '%b\n' "$row"; } >"$tmp/prod-vars.tsv"
+    tables=(VARS_TABLE="$tmp/prod-vars.tsv")
+  fi
+  show=$(printf '%b' "$row" | tr '\t' ' ')
+  rm -rf "$tmp/bad-prod"
+  if env "${tables[@]}" "$here/build.sh" arcade "$image" arcade.example.com "$tmp/bad-prod" baccarat memory-rush slots gm backoffice >"$tmp/bad.log" 2>&1; then
+    echo "失敗：正式環境的列「$show」沒被擋下"; fail=1
+  elif ! grep -q -- "正式環境不收" "$tmp/bad.log" || [[ -e "$tmp/bad-prod" ]]; then
+    echo "失敗：正式環境的列「$show」的訊息要含「正式環境不收」、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+  else
+    echo "通過：正式環境的列「$show」擋下"
+  fi
+done
 # 不認得的專案：不知道是哪個環境，依環境的檢查（部署版本的格式、MR_STAGE、依環境的設定）無從核對，要擋下而不是略過（B 顆快審）。
 # 拿搶記憶體的部署包把專案名稱整個換掉，其他每一條都還成立，只剩環境不知道
 d=$tmp/case-unknown-env
