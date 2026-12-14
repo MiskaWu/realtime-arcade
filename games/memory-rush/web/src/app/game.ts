@@ -20,6 +20,7 @@ import {
   ROUND_TICKS,
   RULES_VERSION,
   RejectReason,
+  SEATS,
   TICK_MS,
   isPlayingPhase,
 } from '../shared/rules';
@@ -143,7 +144,7 @@ export class Game {
       dtMs: 0,
       mySeat: 0,
       aimAngle: this.aimAngle,
-      displayChips: 0,
+      plateChips: [0, 0, 0, 0],
     };
     this.hud = new Hud(
       overlay,
@@ -509,8 +510,18 @@ export class Game {
     return this.input.idle;
   }
 
-  displayChips(): number {
+  /** 能花的籌碼：權威籌碼 − 未確認押注（netcode §6）。本地預檢與押注鈕能不能按都看這個。 */
+  spendableChips(): number {
     return this.chips() - this.predictor.pendingBets();
+  }
+
+  /**
+   * 畫面時刻 rt 的籌碼，給 HUD 與名牌：派彩、退還等畫面演到才算進去，和特效同一條時間線（lessons L-907）。
+   * 自己的開火照預測立刻扣。
+   */
+  private shownChips(seat: number, rt: number): number {
+    const v = this.mirror.chipsAt(seat, rt, this.seat);
+    return seat === this.seat ? v - this.predictor.pendingBets() : v;
   }
 
   /**
@@ -525,7 +536,7 @@ export class Game {
         seat: this.seat,
         angle,
         bet,
-        displayChips: this.displayChips(),
+        spendableChips: this.spendableChips(),
         now,
       });
       if (r !== 0) return -r;
@@ -701,7 +712,7 @@ export class Game {
     f.dtMs = dtMs;
     f.mySeat = this.seat;
     f.aimAngle = this.aimAngle;
-    f.displayChips = this.displayChips();
+    for (let seat = 0; seat < SEATS; seat++) f.plateChips[seat] = this.shownChips(seat, rt);
     view.render(f);
 
     this.updateHud(rt);
@@ -722,12 +733,13 @@ export class Game {
       m.prices[k] = p;
       m.pricesBefore[k] = haveB ? (log.prices[tb * NUM_KINDS + k] ?? p) : p;
     }
-    const me = s.seats[this.seat];
+    // 籌碼、庫存、分數和行情一樣取畫面時刻 rt 的值（lessons L-907）
     m.renderTick = rt;
     m.phase = s.phase;
-    m.displayChips = this.displayChips();
-    for (let k = 0; k < NUM_KINDS; k++) m.inventory[k] = me?.inventory[k] ?? 0;
-    m.score = (me?.chips ?? 0) + inventoryValue(m.inventory, m.prices);
+    m.shownChips = this.shownChips(this.seat, rt);
+    m.spendableChips = this.spendableChips();
+    this.mirror.inventoryAt(this.seat, rt, m.inventory);
+    m.score = this.mirror.chipsAt(this.seat, rt, this.seat) + inventoryValue(m.inventory, m.prices);
     m.bet = this.bet;
     m.rttMs = this.clockSync.rttMs;
     m.desync = this.mirror.desyncCount;

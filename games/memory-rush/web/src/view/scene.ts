@@ -80,8 +80,8 @@ export interface FrameInput {
   dtMs: number;
   mySeat: number;
   aimAngle: number;
-  /** 自己的顯示用籌碼（權威籌碼 − 未確認押注）。 */
-  displayChips: number;
+  /** 長度 4，各座位名牌上的籌碼：renderTick 當下的值，和特效同一條時間線（自己的另扣未確認押注）。 */
+  readonly plateChips: number[];
 }
 
 export interface ViewHandlers {
@@ -716,7 +716,7 @@ export class GameView {
       }
       const seat = seats[s];
       if (seat === undefined) continue;
-      const chips = s === f.mySeat ? f.displayChips : seat.chips;
+      const chips = f.plateChips[s] ?? 0;
       const flags = (seat.isBot ? 1 : 0) | (seat.connected ? 2 : 0);
       if (chips !== c.plateChips || flags !== c.plateFlags || seat.displayName !== c.plateName) {
         c.plateChips = chips;

@@ -18,9 +18,13 @@ import { NumberSlot, TextSlot, el, replayAnimation, setClass } from './dom';
 export interface HudModel {
   renderTick: number;
   phase: number;
-  displayChips: number;
+  /** renderTick 當下的籌碼（派彩、退還等畫面演到才算；自己的開火立刻扣）。 */
+  shownChips: number;
+  /** 能花的籌碼（權威 − 未確認押注）：押注鈕能不能按看這個，和本地預檢一致。 */
+  spendableChips: number;
+  /** renderTick 當下的分數。 */
   score: number;
-  /** 長度 5，單位數。 */
+  /** 長度 5，renderTick 當下的單位數。 */
   readonly inventory: number[];
   /** 長度 5，renderTick 當下的行情。 */
   readonly prices: number[];
@@ -38,7 +42,8 @@ export function newHudModel(): HudModel {
   return {
     renderTick: 0,
     phase: Phase.Unspecified,
-    displayChips: 0,
+    shownChips: 0,
+    spendableChips: 0,
     score: 0,
     inventory: [0, 0, 0, 0, 0],
     prices: [PRICE_ONE, PRICE_ONE, PRICE_ONE, PRICE_ONE, PRICE_ONE],
@@ -301,7 +306,7 @@ export class Hud {
     this.hotKind = hot;
 
     // 籌碼、分數、庫存
-    this.chips.set(m.displayChips);
+    this.chips.set(m.shownChips);
     this.score.set(m.score);
     for (let k = 0; k < NUM_KINDS; k++) {
       const c = this.inv[k];
@@ -316,7 +321,7 @@ export class Hud {
     for (let i = 0; i < this.betButtons.length; i++) {
       const b = this.betButtons[i];
       if (b === undefined) continue;
-      const look = betLook(m.phase, m.displayChips, BETS[i] ?? 0);
+      const look = betLook(m.phase, m.spendableChips, BETS[i] ?? 0);
       if (b.dataset['look'] === look) continue;
       b.dataset['look'] = look;
       b.disabled = look === 'off';

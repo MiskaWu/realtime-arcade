@@ -17,7 +17,7 @@ test('開火：立即預測、確認後綁定、顯示籌碼與權威一致', as
   const seq = seqs[0] ?? 0;
   expect(seq).toBeGreaterThan(0);
   expect(after.chips).toBe(before.chips);
-  expect(after.displayChips).toBe(before.displayChips - 5);
+  expect(after.spendableChips).toBe(before.spendableChips - 5);
   expect(after.predictions.at(-1)).toMatchObject({ clientSeq: seq, status: 'pending' });
 
   // 1 秒 ack 逾時之內綁定到伺服器的 bullet_id
@@ -47,5 +47,5 @@ test('開火：立即預測、確認後綁定、顯示籌碼與權威一致', as
   expect(end.desync).toBe(0);
   // 全部綁定、沒有未確認押注：顯示籌碼等於同一瞬間的權威籌碼
   expect(end.predictions.every((p) => p.status === 'bound')).toBe(true);
-  expect(end.displayChips).toBe(end.chips);
+  expect(end.spendableChips).toBe(end.chips);
 });

@@ -288,6 +288,121 @@ describe('顯示時間軸', () => {
   });
 });
 
+// HUD 與名牌的數字要和畫面同一條時間線（#32）：派彩、退還、別人的開火扣款等畫面演到才算進去，
+// 權威鏡像照舊在收到 Frame 時立刻更新（預檢與雜湊用它）。
+describe('畫面時刻的籌碼與庫存', () => {
+  const NOBODY = -1;
+
+  it('擊殺派彩與入庫在擊殺特效的時刻才算進畫面的值', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 0, 5, 1), spawned(1, Kind.SSD, 0)]));
+    m.applyFrame(frame(10, [hit(1, 1, true, 50)]));
+    expect(m.state.seats[0]?.chips).toBe(1045);
+    const inv = [9, 9, 9, 9, 9];
+    // 擊殺特效排在 9.5（事件 tick − 0.5）；畫面還在 9 時看不到派彩
+    expect(m.chipsAt(0, 9, NOBODY)).toBe(995);
+    m.inventoryAt(0, 9, inv);
+    expect(inv).toEqual([0, 0, 0, 0, 0]);
+    expect(m.chipsAt(0, 9.5, NOBODY)).toBe(1045);
+    m.inventoryAt(0, 9.5, inv);
+    expect(inv).toEqual([0, 0, 5, 0, 0]);
+    // 特效時刻和擊殺特效是同一個
+    const fx = m.fx.get(m.fx.next - 1);
+    expect(fx?.type).toBe(FxType.Kill);
+    expect(fx?.tick).toBe(9.5);
+  });
+
+  it('別人的開火扣款在子彈出現的時刻；自己的開火照預測立刻扣', () => {
+    const m = playing();
+    m.applyFrame(frame(5, [fired(1, 1, 5, 5), fired(2, 0, 2, 5)]));
+    expect(m.chipsAt(1, 4, 0)).toBe(1000);
+    expect(m.chipsAt(1, 5, 0)).toBe(995);
+    // 座位 0 是自己：開火在按下時已由預測扣掉，確認後不能先加回來再扣一次
+    expect(m.chipsAt(0, 4, 0)).toBe(998);
+    // 同一發在別人的畫面（自己不是座位 0）照時間線扣
+    expect(m.chipsAt(0, 4, 1)).toBe(1000);
+  });
+
+  it('逾時退還在子彈消失的時刻', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 3, 5, 1)]));
+    m.applyFrame(frame(161, [{ type: 'bulletExpired', bulletId: 1 }]));
+    expect(m.state.seats[3]?.chips).toBe(1000);
+    expect(m.chipsAt(3, 160, NOBODY)).toBe(995);
+    expect(m.chipsAt(3, 161, NOBODY)).toBe(1000);
+  });
+
+  it('畫面追上之後就是權威值；裁掉舊紀錄不影響還沒演到的', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 2, 5, 1), spawned(1, Kind.MemoryCard, 0)]));
+    m.applyFrame(frame(3, [hit(1, 1, true, 10)]));
+    m.applyFrame(frame(4, [fired(2, 2, 1, 4)]));
+    m.pruneDisplay(1);
+    expect(m.chipsAt(2, 2, NOBODY)).toBe(995);
+    expect(m.chipsAt(2, 2.5, NOBODY)).toBe(1005);
+    m.pruneDisplay(3);
+    expect(m.chipsAt(2, 3, NOBODY)).toBe(1005);
+    expect(m.chipsAt(2, 4, NOBODY)).toBe(1004);
+    expect(m.chipsAt(2, 1e9, NOBODY)).toBe(m.state.seats[2]?.chips);
+  });
+
+  it('快照取代後從快照的值開始，還沒演到的舊變動作廢', () => {
+    const v = vectors[1];
+    if (v === undefined) throw new Error('向量不足');
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 0, 5, 1), spawned(1, Kind.SSD, 0)]));
+    m.applyFrame(frame(2, [hit(1, 1, true, 50)]));
+    m.loadSnapshot(snapshotOf(v));
+    const inv = [9, 9, 9, 9, 9];
+    for (let seat = 0; seat < 4; seat++) {
+      expect(m.chipsAt(seat, 0, NOBODY)).toBe(m.state.seats[seat]?.chips);
+      m.inventoryAt(seat, 0, inv);
+      expect(inv).toEqual(m.state.seats[seat]?.inventory);
+    }
+  });
+
+  it('任意事件序列：畫面追上最後一個 tick 時等於權威值', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.tuple(
+            fc.integer({ min: 0, max: 3 }),
+            fc.constantFrom(1, 2, 5),
+            fc.integer({ min: 0, max: 2 }),
+          ),
+          {
+            maxLength: 40,
+          },
+        ),
+        (ops) => {
+          const m = playing();
+          let tick = 1;
+          let id = 1;
+          for (const [seat, bet, outcome] of ops) {
+            m.applyFrame(
+              frame(tick, [fired(id, seat, bet, tick), spawned(id, Kind.MemoryModule, tick)]),
+            );
+            tick++;
+            const ev: GameEvent =
+              outcome === 0
+                ? { type: 'bulletExpired', bulletId: id }
+                : hit(id, id, outcome === 2, bet * 5);
+            m.applyFrame(frame(tick, [ev]));
+            tick++;
+            id++;
+          }
+          const inv = [0, 0, 0, 0, 0];
+          for (let seat = 0; seat < 4; seat++) {
+            expect(m.chipsAt(seat, tick, NOBODY)).toBe(m.state.seats[seat]?.chips);
+            m.inventoryAt(seat, tick, inv);
+            expect(inv).toEqual(m.state.seats[seat]?.inventory);
+          }
+        },
+      ),
+    );
+  });
+});
+
 describe('快照', () => {
   it('雜湊一致時不取代；不一致時計數並整個取代', () => {
     const v = vectors[1];

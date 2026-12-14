@@ -54,6 +54,18 @@ export interface DesyncInfo {
 /** 命中在 [T−1, T] 之間發生；顯示上取區間中點。 */
 const HIT_DISPLAY_OFFSET = 0.5;
 
+/** 一筆籌碼或庫存的變動，記在畫面上演出它的時刻：開火是子彈出現、派彩是擊殺特效、退還是子彈消失。 */
+interface SeatChange {
+  readonly tick: number;
+  readonly seat: number;
+  readonly chips: number;
+  /** 入庫的零件種類（1–5）；0 表示這筆不動庫存。 */
+  readonly kind: number;
+  readonly units: number;
+  /** 開火扣款。自己的開火在按下時已由預測扣掉（netcode §6），不跟著時間線延後。 */
+  readonly fire: boolean;
+}
+
 export class Mirror {
   state: MirrorState = newMirrorState();
   readonly displayTargets: DisplayTarget[] = [];
@@ -67,12 +79,15 @@ export class Mirror {
   staleFrames = 0;
   frameGaps = 0;
   inconsistencies = 0;
+  /** 畫面還可能沒演到的籌碼與庫存變動，依套用順序；pruneDisplay 裁掉已演過的。 */
+  private readonly changes: SeatChange[] = [];
 
   /** 新的一局：清空一切。 */
   reset(): void {
     this.state = newMirrorState();
     this.displayTargets.length = 0;
     this.displayBullets.length = 0;
+    this.changes.length = 0;
     this.log.clear();
     this.lastNews = null;
     this.desyncCount = 0;
@@ -162,6 +177,31 @@ export class Mirror {
     this.displayBullets.length = 0;
     for (const b of s.bullets) this.displayBullets.push(displayBullet(b));
     this.fx.next += this.fx.capacity; // 舊特效全部作廢
+    this.changes.length = 0; // 數字從快照的值開始，和特效一樣不補演
+  }
+
+  /**
+   * 座位在畫面時刻 rt 的籌碼：權威值減去畫面還沒演到（時刻 > rt）的變動。
+   * HUD 與名牌一律讀這個，數字和特效走同一條時間線，不會比擊殺特效先跳。
+   * mySeat 的開火扣款不延後：按下時已由預測扣掉，確認後不能先加回來再扣一次。
+   */
+  chipsAt(seat: number, rt: number, mySeat: number): number {
+    let v = this.state.seats[seat]?.chips ?? 0;
+    for (const c of this.changes) {
+      if (c.seat !== seat || c.tick <= rt || (c.fire && seat === mySeat)) continue;
+      v -= c.chips;
+    }
+    return v;
+  }
+
+  /** 座位在畫面時刻 rt 的庫存（單位數），寫進長度 5 的 out。 */
+  inventoryAt(seat: number, rt: number, out: number[]): void {
+    const inv = this.state.seats[seat]?.inventory;
+    for (let k = 0; k < NUM_KINDS; k++) out[k] = inv?.[k] ?? 0;
+    for (const c of this.changes) {
+      if (c.seat !== seat || c.tick <= rt || c.kind === 0) continue;
+      out[c.kind - 1] = (out[c.kind - 1] ?? 0) - c.units;
+    }
   }
 
   /** 丟掉在 beforeTick 之前就已消失的顯示紀錄（原地壓縮，不配置）。 */
@@ -178,6 +218,12 @@ export class Mirror {
       if (b.despawnTick > beforeTick) bs[w++] = b;
     }
     bs.length = w;
+    w = 0;
+    const cs = this.changes;
+    for (const c of cs) {
+      if (c.tick > beforeTick) cs[w++] = c;
+    }
+    cs.length = w;
   }
 
   hash(): string {
@@ -194,6 +240,14 @@ export class Mirror {
           return;
         }
         seat.chips -= ev.bet;
+        this.changes.push({
+          tick: ev.fireTick,
+          seat: ev.seat,
+          chips: -ev.bet,
+          kind: 0,
+          units: 0,
+          fire: true,
+        });
         seat.nextFireTick = ev.fireTick + FIRE_COOLDOWN;
         if (ev.clientSeq > seat.lastClientSeq) seat.lastClientSeq = ev.clientSeq;
         const b: BulletState = {
@@ -242,7 +296,10 @@ export class Mirror {
         }
         s.bullets.splice(i, 1);
         const seat = s.seats[b.seat];
-        if (seat !== undefined) seat.chips += b.bet;
+        if (seat !== undefined) {
+          seat.chips += b.bet;
+          this.changes.push({ tick, seat: b.seat, chips: b.bet, kind: 0, units: 0, fire: false });
+        }
         this.setBulletDespawn(b.id, tick);
         return;
       }
@@ -284,6 +341,7 @@ export class Mirror {
     const seatNo = b?.seat ?? info?.[0] ?? -1;
     const bet = b?.bet ?? info?.[1] ?? 0;
     if (b !== undefined) s.bullets.splice(bi, 1);
+    const at = tick - HIT_DISPLAY_OFFSET;
     const seat = s.seats[seatNo];
     if (seat !== undefined) {
       seat.wagered += bet;
@@ -291,11 +349,20 @@ export class Mirror {
         seat.chips += payout;
         seat.paidOut += payout;
         if (isKind(kind)) seat.inventory[kind - 1] = (seat.inventory[kind - 1] ?? 0) + bet;
+        // 和擊殺特效同一個時刻（下面的 fx.push）
+        const k = isKind(kind) ? kind : 0;
+        this.changes.push({
+          tick: at,
+          seat: seatNo,
+          chips: payout,
+          kind: k,
+          units: k === 0 ? 0 : bet,
+          fire: false,
+        });
       }
     }
     if (killed && t !== undefined) s.targets.splice(ti, 1);
 
-    const at = tick - HIT_DISPLAY_OFFSET;
     this.setBulletDespawn(bulletId, at);
     const dt = findById(this.displayTargets, targetId);
     if (dt !== undefined) {

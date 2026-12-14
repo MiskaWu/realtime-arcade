@@ -38,7 +38,7 @@ class Rig {
       seat: SEAT,
       angle: ANGLE,
       bet: this.bet,
-      displayChips: this.chips - this.predictor.pendingBets(),
+      spendableChips: this.chips - this.predictor.pendingBets(),
       now: this.now,
     });
     if (pre !== 0) return -pre;

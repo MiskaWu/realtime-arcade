@@ -18,7 +18,7 @@ describe('預檢', () => {
     seat: SEAT,
     angle: ANGLE,
     bet: 2,
-    displayChips: 10,
+    spendableChips: 10,
     now: 1000,
   };
 
@@ -30,7 +30,7 @@ describe('預檢', () => {
     ['開局前', { phase: Phase.Countdown }, RejectReason.NotPlaying],
     ['押注 3', { bet: 3 }, RejectReason.InvalidBet],
     ['角度超出', { angle: 100 }, RejectReason.InvalidAngle],
-    ['籌碼不足', { displayChips: 1 }, RejectReason.InsufficientChips],
+    ['籌碼不足', { spendableChips: 1 }, RejectReason.InsufficientChips],
   ] as const)('%s', (_name, patch, want) => {
     expect(new Predictor().precheck({ ...base, ...patch })).toBe(want);
   });
