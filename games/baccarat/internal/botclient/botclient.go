@@ -133,10 +133,15 @@ func (c *Client) Login(ctx context.Context, base *url.URL, name string) (*pb.Gue
 		return nil, fmt.Errorf("建立登入請求: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
+	hc := c.httpClient()
 	if c.Drill != nil {
 		req.Header.Set("Authorization", "Bearer "+c.Drill.Key)
+		// 不跟轉址：Go 轉到同一台主機時照樣帶 Authorization（https 轉成 http 也是），收到轉址就當登入失敗。
+		noRedirect := *hc
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		hc = &noRedirect
 	}
-	resp, err := c.httpClient().Do(req)
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrLogin, err)
 	}
