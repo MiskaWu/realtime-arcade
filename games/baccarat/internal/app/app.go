@@ -107,7 +107,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	// 監聽（svclink＋opsmetrics 外殼：營運金鑰、範圍、同時查詢的名額）在 Serve 開始服務前才開。
 	var stats table.Stats
 	if cfg.StatsPort != 0 {
-		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.Humans{})
+		journal := opsstats.NewJournal(build, 0, clk.Now, opsstats.FromPlayerID{})
 		led.SetJournal(journal)
 		stats = journal
 		a.statsSvc = opsstats.NewService(journal, build, clk.Now())
@@ -118,9 +118,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		ID: tableID(), Ledger: led, NewSeed: func() prf.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
 		Metrics: table.NewMetrics(reg), Logger: logger, ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats,
 	})
+	// 演練登入（platform/opsmetrics/SPEC.md §3）：有演練憑證才開；比對方式與營運金鑰相同。
+	var drillKeys *opsmetrics.Keys
+	if len(cfg.DrillKeys) > 0 {
+		if drillKeys, err = opsmetrics.NewKeys(cfg.DrillKeys...); err != nil {
+			return nil, fmt.Errorf("演練憑證: %w", err)
+		}
+	}
 	a.api = api.New(api.Config{
 		Signer: signer, WS: a.table, Down: a.table.Done(), Web: web, Clock: clk, Logger: logger,
-		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies,
+		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies, Drill: drillKeys,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: adminHandler(reg), ReadHeaderTimeout: 5 * time.Second}

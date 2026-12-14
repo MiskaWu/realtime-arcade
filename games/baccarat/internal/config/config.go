@@ -35,6 +35,7 @@ type Config struct {
 	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
 	BuildVersion    string       // 部署版本（映像標籤，MR_BUILD_VERSION）；空 = 進入點退回 git 版本
+	DrillKeys       [][]byte     // 演練憑證：目前與上一把（輪替）；空 = 不開演練登入（SPEC §3）
 }
 
 // ConnLimits 是 /v1/ws 的每來源連線上限（protocol.md §5.3；欄位與順序同 platform/sourcelimit 的 ConnConfig，app 直接轉型）。
@@ -98,6 +99,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadStats(get); err != nil {
 		return c, err
 	}
+	// 演練憑證（platform/opsmetrics/SPEC.md §3）：有才開演練登入，和統計監聽無關。
+	drillKeys, drillErr := keyPair(get, "MR_DRILL_KEY")
+	if drillErr != nil {
+		return c, drillErr
+	}
+	c.DrillKeys = drillKeys
 	// 部署版本（營運後台 D 線 2026-12-11）：統計的 build_version、Describe 與 Welcome.server_build 共用這一個值。
 	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
 		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
@@ -133,17 +140,9 @@ var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // 有的話監聽走 platform/svclink 的雙向憑證，綁在自己在 edge 網段的位址；營運金鑰、edge 網段、專案與位子都要給，
 // 憑據固定讀 SvcBundleFile。埠不和公開埠、管理埠相同；營運金鑰收目前與上一把（輪替）。
 func (c *Config) loadStats(get func(k, def string) string) error {
-	cur, prev := get("MR_OPS_KEY", ""), get("MR_OPS_KEY_PREVIOUS", "")
-	if cur == "" && prev != "" {
-		return fmt.Errorf("給了 MR_OPS_KEY_PREVIOUS 卻沒有 MR_OPS_KEY: %w", ErrMissing)
-	}
-	for _, k := range []string{cur, prev} {
-		if k != "" {
-			if len(k) < minKeyBytes {
-				return fmt.Errorf("MR_OPS_KEY 與 MR_OPS_KEY_PREVIOUS 至少 %d 位元組: %w", minKeyBytes, ErrInvalid)
-			}
-			c.OpsKeys = append(c.OpsKeys, []byte(k))
-		}
+	var err error
+	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
+		return err
 	}
 	port := get("MR_STATS_PORT", "")
 	if port == "" {
@@ -152,8 +151,8 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 		}
 		return nil
 	}
-	n, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || n == 0 {
+	n, perr := strconv.ParseUint(port, 10, 16)
+	if perr != nil || n == 0 {
 		return fmt.Errorf("MR_STATS_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
 	}
 	c.StatsPort = uint16(n)
@@ -292,7 +291,7 @@ func (c Config) Masked() []any {
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot,
-		"ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
+		"ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
 	}
 }
 
@@ -304,4 +303,23 @@ func portOf(p string) int {
 		return -1
 	}
 	return n
+}
+
+// keyPair 讀一組可以輪替的金鑰：name 是目前那把，name_PREVIOUS 是上一把；每把至少 minKeyBytes 位元組。
+// 只給上一把是設定錯誤。錯誤訊息只寫變數名稱，不帶金鑰。
+func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
+	cur, prev := get(name, ""), get(name+"_PREVIOUS", "")
+	if cur == "" && prev != "" {
+		return nil, fmt.Errorf("給了 %s_PREVIOUS 卻沒有 %s: %w", name, name, ErrMissing)
+	}
+	var out [][]byte
+	for _, k := range []string{cur, prev} {
+		if k != "" {
+			if len(k) < minKeyBytes {
+				return nil, fmt.Errorf("%s 與 %s_PREVIOUS 至少 %d 位元組: %w", name, name, minKeyBytes, ErrInvalid)
+			}
+			out = append(out, []byte(k))
+		}
+	}
+	return out, nil
 }

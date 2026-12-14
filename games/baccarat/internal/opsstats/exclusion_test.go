@@ -16,6 +16,7 @@ func TestBackofficeExcludesEmptyDrill(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	const fill ledger.PlayerID = "bot..fill.9" // 補位 bot：演練編號是空的
+	f.j.players = withFill{fill}               // 百家樂沒有補位 bot（演練登入一定帶演練編號），外殼的排除條件只能用測試的維度驗
 	ws := []wager{
 		f.bet("r1", alice, rules.AreaPlayer, 100),
 		f.bet("r1", botD1A, rules.AreaBanker, 200),
@@ -65,4 +66,14 @@ func TestBackofficeExcludesEmptyDrill(t *testing.T) {
 	}
 	check("零值的排除條件", read(res), []string{"", "d1"}, 500)
 	var _ opsmetrics.Backend = svc
+}
+
+// withFill 是正式的玩家維度，外加一位演練編號為空的 bot（補位 bot 的形狀；SPEC §2 的排除條件要排的就是它）。
+type withFill struct{ fill ledger.PlayerID }
+
+func (w withFill) Dims(p ledger.PlayerID) PlayerDims {
+	if p == w.fill {
+		return PlayerDims{Bot: true, Cohort: "fill"}
+	}
+	return FromPlayerID{}.Dims(p)
 }

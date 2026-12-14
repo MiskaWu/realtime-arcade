@@ -71,6 +71,7 @@ sequenceDiagram
 | 方法與路徑 | 請求 → 回應 | 說明 |
 |---|---|---|
 | `POST /v1/auth/guest` | `GuestLoginRequest` → `GuestLoginResponse` | 顯示名稱 1..16 個字元，去掉控制字元與前後空白；空的由伺服器產生 `Guest-NNNN`。本文上限 4 KiB、5 秒內要讀完。同一個來源位址每分鐘最多 10 次（`MR_GUEST_PER_MIN`），超過回 429 與 `Retry-After: 60` |
+| `POST /v1/auth/drill?drill_id=<演練>&bot_cohort=<族群>` | `GuestLoginRequest` → `GuestLoginResponse` | 演練 bot 的登入（[platform/opsmetrics/SPEC.md](../../../../platform/opsmetrics/SPEC.md) §3），帶 `Authorization: Bearer <演練憑證>`；本文、名稱規則與回應同訪客登入，玩家編號帶演練身分（`bot.<演練>.<族群>.<UUID>`）。憑證缺少、錯誤或伺服器沒開演練登入，一律回和「其他 `/v1/…`」相同的 404，並計入每個來源每分鐘 10 次的失敗上限；到了上限連正確的憑證也回同樣的 404（不回 429，看不出這個端點存在）。憑證對了，演練編號或族群不合 `^[a-z0-9-]{1,40}$` 回 400。成功不計入，也不受訪客登入的次數上限 |
 | `GET /v1/ws` | WebSocket 升級 | 見 §3 |
 | `GET /healthz` | 純文字 `ok` | 程序活著 |
 | `GET /readyz` | 純文字 | 可以接新玩家時 200；排空中或牌桌停了 503（新玩家不再分到這個程序） |

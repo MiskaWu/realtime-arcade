@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/drill"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
@@ -519,7 +520,7 @@ func TestJournalBounded(t *testing.T) {
 	if size := unsafe.Sizeof(rec{}); size != 64 || DefaultLimit*size != 12<<20 {
 		t.Fatalf("一筆 %d 位元組、上限 %d 位元組，應為 64 與 12 MiB", size, DefaultLimit*size)
 	}
-	j := NewJournal("b1", 2*chunkSize, time.Now, Humans{})
+	j := NewJournal("b1", 2*chunkSize, time.Now, FromPlayerID{})
 	for i := range 3*chunkSize + 1 {
 		j.Voided(fmt.Sprintf("r%d", i), noon)
 	}
@@ -535,11 +536,20 @@ func TestJournalBounded(t *testing.T) {
 	}
 }
 
-// 真人的玩家維度：訪客登入沒有 bot 身分。
-func TestHumans(t *testing.T) {
+// 驗收 D4：統計的玩家維度從玩家編號讀（internal/drill）：演練登入簽出的帶演練與族群，訪客的 UUID 一律是真人。
+func TestPlayersFromID(t *testing.T) {
 	t.Parallel()
-	if d := (Humans{}).Dims("bot.d1.a.1"); d != (PlayerDims{}) {
-		t.Fatalf("Humans 一律是真人，得 %+v", d)
+	p, err := drill.NewPlayer("d1", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := (FromPlayerID{}).Dims(ledger.PlayerID(p)); d != (PlayerDims{Bot: true, Drill: "d1", Cohort: "a"}) {
+		t.Fatalf("演練 bot 的維度 %+v", d)
+	}
+	for _, h := range []ledger.PlayerID{"0f8fad5b-d9cb-469f-a165-70867728950e", "bot.d1.a", "bot..fill.9"} {
+		if d := (FromPlayerID{}).Dims(h); d != (PlayerDims{}) {
+			t.Fatalf("%q 應該是真人，得 %+v", h, d)
+		}
 	}
 	var _ table.Stats = (*Journal)(nil)
 	var _ ledger.Journal = (*Journal)(nil)
