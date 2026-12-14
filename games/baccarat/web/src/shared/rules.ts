@@ -70,3 +70,15 @@ export function pointOf(card: number): number {
 export function handPoint(cards: readonly number[]): number {
   return cards.reduce((sum, card) => sum + pointOf(card), 0) % POINT_MODULO;
 }
+
+/** 花色符號，依 suitOf 的編號。 */
+const SUITS: readonly string[] = ['♠', '♥', '♦', '♣'];
+/** 牌面文字，依 rankOf − 1。 */
+const RANKS: readonly string[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+/** 接在花色後面，要求用文字樣式畫：少了它，手機會把花色畫成彩色表情符號。 */
+const TEXT_STYLE = '︎';
+
+/** 一張牌的文字，例如「♠A」「♥10」。 */
+export function cardName(card: number): string {
+  return `${SUITS[suitOf(card)] ?? ''}${TEXT_STYLE}${RANKS[rankOf(card) - 1] ?? ''}`;
+}

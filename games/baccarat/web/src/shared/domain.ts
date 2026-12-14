@@ -39,9 +39,14 @@ export interface Dealt {
   /** 依翻牌順序。 */
   readonly cards: readonly DealtCard[];
   readonly winner: Area;
+  /** 伺服器公布的最終點數（驗算時對照）。 */
+  readonly playerPoints: number;
+  readonly bankerPoints: number;
 }
 
 export interface BetReturn {
+  /** 注單編號（十六進位）。 */
+  readonly betId: string;
   readonly area: Area;
   readonly amount: number;
   /** 拿回的積分（含本金）。 */
@@ -53,6 +58,8 @@ export interface MyResult {
   readonly returns: readonly BetReturn[];
   readonly balance: number;
   readonly voided: boolean;
+  /** 公開的種子（十六進位，32 位元組）。 */
+  readonly seed: string;
 }
 
 export interface AreaTotal {
@@ -67,6 +74,8 @@ export interface SnapshotMsg {
   readonly serverTimeMs: number;
   readonly phase: Phase;
   readonly roundId: string;
+  /** 本局的承諾 sha256(seed)（十六進位）；停桌時是空字串。 */
+  readonly seedCommit: string;
   readonly closesAtMs: number;
   readonly resultUntilMs: number;
   readonly myBets: readonly BetSnap[];
@@ -80,7 +89,13 @@ export interface SnapshotMsg {
 
 export type ServerMsg =
   | SnapshotMsg
-  | { readonly type: 'opened'; readonly roundId: string; readonly closesAtMs: number }
+  | {
+      readonly type: 'opened';
+      readonly roundId: string;
+      /** 收注之前的承諾 sha256(seed)（十六進位）。 */
+      readonly seedCommit: string;
+      readonly closesAtMs: number;
+    }
   | {
       readonly type: 'accepted';
       readonly roundId: string;
@@ -99,11 +114,13 @@ export type ServerMsg =
   | {
       readonly type: 'result';
       readonly roundId: string;
+      /** 公開的種子（十六進位）。 */
+      readonly seed: string;
       readonly winner: Area;
       readonly resultUntilMs: number;
     }
   | { readonly type: 'my-result'; readonly result: MyResult }
-  | { readonly type: 'voided'; readonly roundId: string }
+  | { readonly type: 'voided'; readonly roundId: string; readonly seed: string }
   | { readonly type: 'paused'; readonly reason: PauseReason }
   | { readonly type: 'pong'; readonly clientTimeMs: number; readonly serverTimeMs: number }
   | { readonly type: 'error'; readonly code: number };
