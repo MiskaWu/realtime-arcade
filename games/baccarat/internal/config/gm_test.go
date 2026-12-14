@@ -1,0 +1,99 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/gmapi"
+)
+
+// 驗收 G5（ADR-0006 決策 2、5、6）：GM 監聽走 svclink 的控制範圍。有 MR_GM_PORT 才開，要配 edge 網段、專案與位子
+// （和統計監聽同一份），憑據固定讀 /run/secrets/svc；MR_STAGE 是 prod 時不開（三道各自擋的其中一道），連其他設定都不看。
+// 上限有預設值，設定超過寫死的天花板就不啟動；埠不和公開埠、管理埠、統計埠相同（比埠號）。
+func TestGMConfig(t *testing.T) {
+	t.Parallel()
+	link := map[string]string{"MR_GM_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24", "MR_PROJECT": "arcade-next", "MR_SLOT": "b"}
+	with := func(kv ...string) map[string]string {
+		env := map[string]string{}
+		for k, v := range link {
+			env[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			if kv[i+1] == "" {
+				delete(env, kv[i])
+			} else {
+				env[kv[i]] = kv[i+1]
+			}
+		}
+		return env
+	}
+	stats := []string{"MR_STATS_PORT", "9100", "MR_OPS_KEY", strings.Repeat("k", 32)}
+	tests := []struct {
+		name                 string
+		env                  map[string]string
+		port                 uint16
+		perAdjust, perWindow int64
+		skipped              bool
+		err                  error
+	}{
+		{"都沒給：不開 GM 監聽", map[string]string{}, 0, 0, 0, false, nil},
+		{"開，上限用預設", with(), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
+		{"預備站", with("MR_STAGE", "next"), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
+		{"和統計監聽一起開", with(stats...), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
+		{"自訂上限", with("MR_GM_CAP_PER_ADJUST", "50000", "MR_GM_CAP_PER_HOUR", "60000"), 9200, 50_000, 60_000, false, nil},
+		{"上限剛好是天花板", with("MR_GM_CAP_PER_ADJUST", "1000000", "MR_GM_CAP_PER_HOUR", "10000000"), 9200, 1_000_000, 10_000_000, false, nil},
+		// 正式環境：給了埠也不開，其他 GM 與連線設定都不看（正式範本一個都沒有）
+		{"正式環境不開", with("MR_STAGE", "prod"), 0, 0, 0, true, nil},
+		{"正式環境不開，連線設定缺也照常啟動", map[string]string{"MR_STAGE": "prod", "MR_GM_PORT": "9200"}, 0, 0, 0, true, nil},
+		{"正式環境不開，上限寫錯也照常啟動", with("MR_STAGE", "prod", "MR_GM_CAP_PER_ADJUST", "x"), 0, 0, 0, true, nil},
+		{"環境不認得", with("MR_STAGE", "staging"), 0, 0, 0, false, ErrInvalid},
+		{"環境大寫", with("MR_STAGE", "PROD"), 0, 0, 0, false, ErrInvalid},
+		{"缺 edge 網段", with("MR_EDGE_NET", ""), 0, 0, 0, false, ErrInvalid},
+		{"缺專案", with("MR_PROJECT", ""), 0, 0, 0, false, ErrMissing},
+		{"缺位子", with("MR_SLOT", ""), 0, 0, 0, false, ErrInvalid},
+		{"埠是 0", with("MR_GM_PORT", "0"), 0, 0, 0, false, ErrInvalid},
+		{"埠超過範圍", with("MR_GM_PORT", "65536"), 0, 0, 0, false, ErrInvalid},
+		{"埠不是數字", with("MR_GM_PORT", "gm"), 0, 0, 0, false, ErrInvalid},
+		{"和公開埠同一個埠", with("MR_GM_PORT", "8080"), 0, 0, 0, false, ErrInvalid},
+		{"和管理埠同一個埠", with("MR_GM_PORT", "9090"), 0, 0, 0, false, ErrInvalid},
+		{"和統計埠同一個埠", with(append(stats, "MR_GM_PORT", "9100")...), 0, 0, 0, false, ErrInvalid},
+		{"寫成前導零撞統計埠", with(append(stats, "MR_GM_PORT", "09100")...), 0, 0, 0, false, ErrInvalid},
+		{"單筆上限超過天花板", with("MR_GM_CAP_PER_ADJUST", "1000001"), 0, 0, 0, false, ErrInvalid},
+		{"每小時上限超過天花板", with("MR_GM_CAP_PER_HOUR", "10000001"), 0, 0, 0, false, ErrInvalid},
+		{"單筆大於每小時", with("MR_GM_CAP_PER_ADJUST", "70000", "MR_GM_CAP_PER_HOUR", "60000"), 0, 0, 0, false, ErrInvalid},
+		{"上限是 0", with("MR_GM_CAP_PER_ADJUST", "0"), 0, 0, 0, false, ErrInvalid},
+		{"上限是負數", with("MR_GM_CAP_PER_HOUR", "-1"), 0, 0, 0, false, ErrInvalid},
+		{"上限不是數字", with("MR_GM_CAP_PER_ADJUST", "十萬"), 0, 0, 0, false, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			env := map[string]string{"MR_JWT_SECRET": realSecret}
+			for k, v := range tt.env {
+				env[k] = v
+			}
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			if c.GMPort != tt.port || c.GMCapPerAdjust != tt.perAdjust || c.GMCapPerWindow != tt.perWindow || (c.GMSkipped != "") != tt.skipped {
+				t.Fatalf("GM 監聽：埠 %d、上限 %d／%d、不開的原因 %q；要埠 %d、上限 %d／%d、%v",
+					c.GMPort, c.GMCapPerAdjust, c.GMCapPerWindow, c.GMSkipped, tt.port, tt.perAdjust, tt.perWindow, tt.skipped)
+			}
+			if tt.port != 0 {
+				if c.EdgeNet != netip.MustParsePrefix("172.30.0.0/24") || c.Project != "arcade-next" || c.Slot != "b" || c.SvcBundle != SvcBundleFile {
+					t.Fatalf("GM 監聽的連線設定：edge %s、專案 %q、位子 %q、憑據 %q", c.EdgeNet, c.Project, c.Slot, c.SvcBundle)
+				}
+				if logged := fmt.Sprintln(c.Masked()...); !strings.Contains(logged, fmt.Sprintf("gm_port %d", tt.port)) {
+					t.Fatalf("日誌要寫 GM 監聽的埠：%s", logged)
+				}
+			}
+		})
+	}
+}
