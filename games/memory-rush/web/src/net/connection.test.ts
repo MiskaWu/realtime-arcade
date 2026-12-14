@@ -177,6 +177,27 @@ describe('Connection', () => {
     expect(statuses[statuses.length - 1]?.[0]).toBe('failed');
   });
 
+  it('升級之前就被拒（429／503，瀏覽器只看到 error 與 1006、沒有 open）：照樣退避 250、500、1000、2000 ms，同一局最多 5 次', () => {
+    const { sched, sockets, statuses, last } = setup();
+    const waits: number[] = [];
+    for (let i = 0; i < MAX_RECONNECTS; i++) {
+      const before = sockets.length;
+      last().onerror?.({} as Event);
+      last().serverClose(1006);
+      let waited = 0;
+      while (sockets.length === before) {
+        sched.advance(10);
+        waited += 10;
+      }
+      waits.push(waited);
+    }
+    expect(waits).toEqual([250, 500, 1000, 2000, 2000].map((ms) => Math.ceil(ms / 10) * 10));
+    expect(sockets.every((s) => s.sent.length === 0)).toBe(true);
+    last().onerror?.({} as Event);
+    last().serverClose(1006);
+    expect(statuses[statuses.length - 1]?.[0]).toBe('failed');
+  });
+
   it('已經在重連時再說連線可疑：不多用一次額度、不跳過退避', () => {
     const { conn, sched, sockets, last } = setup();
     last().open();
