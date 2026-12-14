@@ -14,3 +14,4 @@
 | B6 | 開機就登記，關機排空落庫之後標成下線；水位取還在登錄表的房間最早的開房時刻與落庫器還沒寫完的場最早的歸屬時刻 | `TestAppRegistersAndRetiresWriter`、`TestTrackedRoomsFloor`、`TestWriterFloorHoldsUntilSaved` |
 | B7 | 不適用的 §9 情境寫明原因：帳本另外寫（本遊戲和局同一個交易）、作廢後退款一直重試（退款在局終和局一起寫）、在線取樣與重連寬限（不提供） | 規章 `RULES.md`「營運統計」 |
 | B8 | #190 審查的三點：`MR_EDGE_NET` 要是私有位址；`Serve` 開不起統計監聽時收掉連線池；統計監聽中途停掉時後台顯示連不上是預期行為（寫在 backend.md） | `TestStatsListener`、`TestServeClosesWhenStatsLinkCannotStart` |
+| B9 | 快審（第 3 項那張）的四點：被擋下的場在交易提交後才計數，寫到一半失敗、落庫器重試時不多算；統計請求只在發布界線的短交易拿鎖，讀資料期間新行程的登記照樣完成；規章寫明時鐘偏差造成的擋下範圍；記憶體儲存不取水位時，房間記錄也不會一直長大 | `TestFencedCountedAfterCommit`、`TestRegisterNotBlockedByLongStatsQuery`、`TestSlowClockFencesOnlyFirstSeconds`、`TestTrackedRoomsPruneOnStart` |

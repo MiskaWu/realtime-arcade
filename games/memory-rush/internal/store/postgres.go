@@ -85,9 +85,11 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
+	var fenced bool // 計數在提交之後：交易失敗、落庫器重試時不多算
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		q := p.q.WithTx(tx)
-		fenced, gerr := p.guard(ctx, q, rec)
+		var gerr error
+		fenced, gerr = p.guard(ctx, q, rec)
 		if gerr != nil {
 			return gerr
 		}
@@ -116,10 +118,10 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 				return fmt.Errorf("insert match player %d: %w", mp.Seat, ierr)
 			}
 		}
-		if fenced {
-			p.fence.fenced.Add(1)
-		} else if oerr := saveOps(ctx, q, id, &rec.Ops); oerr != nil {
-			return oerr
+		if !fenced {
+			if oerr := saveOps(ctx, q, id, &rec.Ops); oerr != nil {
+				return oerr
+			}
 		}
 		if rec.Replay != nil {
 			if ierr := q.InsertReplay(ctx, sqlc.InsertReplayParams{MatchID: id, Log: rec.Replay, Result: rec.Result}); ierr != nil {
@@ -133,6 +135,9 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 	}
 	if err != nil {
 		return fmt.Errorf("save match: %w", err)
+	}
+	if fenced {
+		p.fence.fenced.Add(1)
 	}
 	return nil
 }
