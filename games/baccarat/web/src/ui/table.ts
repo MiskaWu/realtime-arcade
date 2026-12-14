@@ -3,6 +3,7 @@ import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
 import { AREA_NAME, AREAS, CHIPS, rankOf, suitOf } from '../shared/rules';
 import type { AreaView, ChipTag, ShownCard, View } from '../state/view';
+import { layoutOf } from './layout';
 import { LEAVE_DIALOG, LOBBY_LINK, leaveNeedsConfirm } from './lobby';
 import { balanceGlows, chipFlies, draftAmount, flyingChip } from './motion';
 import { NOTICE } from './notice';
@@ -120,15 +121,19 @@ function tagNode(t: ChipTag): HTMLElement {
   return e;
 }
 
-/** 桌機（1280×720）或手機（844×390）的邏輯尺寸，整塊縮放；手機直拿時轉 90 度。 */
+/** 桌機（1280×720）或手機（844×390）的邏輯尺寸，整塊縮放；觸控為主的裝置直拿時轉 90 度（layoutOf）。 */
 const SIZE = { phone: [844, 390], desk: [1280, 720] } as const;
-const DESK_MIN_PX = 560;
 /** 頂列原本的高度（舞台座標）；回大廳的膠囊比它高時，頂列跟著加高。 */
 const TOP_MIN = { phone: 44, desk: 64 } as const;
 /** 膠囊和頂列內容之間留的空隙（螢幕上的 px）。 */
 const LOBBY_GAP = 10;
 /** 押注時籌碼飛過去的時間（art/styles/baccarat/tokens.json 的 motion.slow）。 */
 const FLY_MS = 320;
+
+/** 主要的指標是手指（不是滑鼠或觸控筆）。 */
+function touchFirst(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+}
 
 /** 玩家要求減少動態時，動效一律不播（CSS 那邊同一條件關掉 animation）。 */
 function still(): boolean {
@@ -413,10 +418,9 @@ export class TableUi {
     const w = this.frame.clientWidth;
     const h = this.frame.clientHeight;
     if (w === 0 || h === 0) return;
-    const desk = Math.min(w, h) >= DESK_MIN_PX;
+    const { desk, upright } = layoutOf(w, h, touchFirst());
     this.frame.classList.toggle('desk', desk);
     const [W, H] = SIZE[desk ? 'desk' : 'phone'];
-    const upright = h > w;
     const s = upright ? Math.min(h / W, w / H) : Math.min(w / W, h / H);
     this.stage.style.transform = upright
       ? `translate(${px((w + H * s) / 2)}, ${px((h - W * s) / 2)}) rotate(90deg) scale(${String(s)})`

@@ -93,8 +93,10 @@ body {
   display: none !important;
 }
 
-/* 上列：霧面深色底條。 */
+/* 上列：霧面深色底條。疊在遮罩之上：純積分聲明在每個畫面都要看得到（憲法第 12 條、L-814），這一列沒有可以按的東西。 */
 .top {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 14px;
