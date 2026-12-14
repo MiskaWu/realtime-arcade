@@ -29,20 +29,21 @@ type accessClaims struct {
 //
 // 憑證缺少、錯誤、不是 POST、或沒開演練登入，回應都和 /v1/ 底下不存在的路徑一樣（404），並計入失敗上限；
 // 失敗到上限的來源連正確的憑證也擋，回應同樣是 404（回 429 就等於說這個路徑存在）。憑證對了才看演練編號與族群的格式。
+// 計次是先扣一次再比對、對了才退回：先看額度、錯了才扣的話，同時送來的請求都會在扣次之前通過檢查（L-908）。
 // 憑證的比較方式與營運金鑰相同（opsmetrics.Keys）。日誌不記 Authorization。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
 	notFound := func() { s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND) }
-	if s.drillFails.exhausted(ip, now) {
+	if !s.drillFails.allow(ip, now) {
 		notFound()
 		return
 	}
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if r.Method != http.MethodPost || !ok || !s.cfg.Drill.Match(tok) {
-		s.drillFails.allow(ip, now)
+	if r.Method != http.MethodPost || !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
 		notFound()
 		return
 	}
+	s.drillFails.refund(ip)
 	q := r.URL.Query()
 	drill, cohort := q.Get("drill_id"), q.Get("bot_cohort")
 	if !drillLabel.MatchString(drill) || !drillLabel.MatchString(cohort) {

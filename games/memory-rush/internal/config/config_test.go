@@ -261,6 +261,14 @@ func TestBuildVersion(t *testing.T) {
 // 演練憑證（驗收 m-drill D1）：MR_DRILL_KEY 與輪替用的 MR_DRILL_KEY_PREVIOUS，每把至少 32 位元組；沒給就沒開演練登入。
 func TestDrillKey(t *testing.T) {
 	key, prev := strings.Repeat("k", 32), strings.Repeat("p", 32)
+	// withStats 是開了統計監聽的一整組（營運金鑰要和統計埠一起給），再加上 kv。
+	withStats := func(kv ...string) map[string]string {
+		m := map[string]string{"MR_STATS_PORT": "9100", "MR_EDGE_NET": "172.30.0.0/24", "MR_PROJECT": "arcade-next", "MR_SLOT": "a"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -272,6 +280,11 @@ func TestDrillKey(t *testing.T) {
 		{"輪替中兩把", map[string]string{"MR_DRILL_KEY": key, "MR_DRILL_KEY_PREVIOUS": prev}, 2, nil},
 		{"只有上一把", map[string]string{"MR_DRILL_KEY_PREVIOUS": prev}, 0, ErrMissing},
 		{"太短", map[string]string{"MR_DRILL_KEY": key[:31]}, 0, ErrInvalid},
+		// 資安快審（演練那張）：同一把同時是營運金鑰與演練憑證，外洩一處兩扇門一起開。
+		{"和營運金鑰相同", withStats("MR_DRILL_KEY", key, "MR_OPS_KEY", key), 0, ErrInvalid},
+		{"和上一把營運金鑰相同", withStats("MR_DRILL_KEY", key, "MR_OPS_KEY", prev+"x", "MR_OPS_KEY_PREVIOUS", key), 0, ErrInvalid},
+		{"上一把演練憑證和營運金鑰相同", withStats("MR_DRILL_KEY", key, "MR_DRILL_KEY_PREVIOUS", prev, "MR_OPS_KEY", prev), 0, ErrInvalid},
+		{"和營運金鑰不同", withStats("MR_DRILL_KEY", key, "MR_OPS_KEY", prev), 1, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -48,12 +48,13 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// exhausted 回報 key 這一刻是不是已經沒有額度；只看，不扣。
-func (l *limiter) exhausted(key string, now time.Time) bool {
+// refund 退回 allow 扣掉的一次（只計失敗的路徑：先扣、成功再退，檢查與扣次之間沒有空檔，L-908）。
+func (l *limiter) refund(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b, ok := l.buckets[key]
-	return ok && min(l.n, b.tokens+l.n*now.Sub(b.last).Seconds()/l.per.Seconds()) < 1
+	if b, ok := l.buckets[key]; ok {
+		b.tokens = min(l.n, b.tokens+1)
+	}
 }
 
 func (l *limiter) prune(now time.Time) {

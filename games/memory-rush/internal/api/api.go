@@ -26,7 +26,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
-	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 )
 
@@ -71,9 +70,14 @@ type Config struct {
 	Web      fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
 	Clock    clock.Clock
 	Logger   *slog.Logger
-	GuestCap int              // 每 IP 每分鐘的訪客登入次數（預設 10）
-	Proxies  []netip.Addr     // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
-	Drill    *opsmetrics.Keys // 演練憑證（MR_DRILL_KEY）；nil 或空表示沒開演練登入，一律 404
+	GuestCap int          // 每 IP 每分鐘的訪客登入次數（預設 10）
+	Proxies  []netip.Addr // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
+	Drill    KeyMatcher   // 演練憑證（MR_DRILL_KEY，opsmetrics.Keys）；nil 或空表示沒開演練登入，一律 404
+}
+
+// KeyMatcher 比對請求帶來的憑證（opsmetrics.Keys 的 Match：常數時間、空的一律不符）。
+type KeyMatcher interface {
+	Match(presented string) bool
 }
 
 // Server 是 HTTP 處理器。

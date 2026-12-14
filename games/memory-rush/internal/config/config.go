@@ -2,6 +2,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -97,6 +98,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, keyErr
 	}
 	c.DrillKeys = drillKeys
+	// 同一把不能同時是營運金鑰與演練憑證：外洩一處，統計與演練身分兩扇門一起開。
+	for _, d := range c.DrillKeys {
+		for _, o := range c.OpsKeys {
+			if bytes.Equal(d, o) {
+				return c, fmt.Errorf("MR_DRILL_KEY（含上一把）不得和 MR_OPS_KEY（含上一把）相同: %w", ErrInvalid)
+			}
+		}
+	}
 	// 部署版本（D 線 2026-12-11、裁決 D-2026-12-11-D-01）：統計的 build_version、Describe、Welcome.server_build 與重播檔共用這一個值。
 	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
 		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
