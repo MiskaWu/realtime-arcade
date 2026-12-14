@@ -44,6 +44,7 @@ func TestLedgerMetrics(t *testing.T) {
 		"baccarat_ledger_full_bets_total":              0,
 		"baccarat_ledger_full_players_total":           1,
 		"baccarat_ledger_full_adjust_keys_total":       0,
+		"baccarat_ledger_busy_adjust_keys_total":       0,
 	}
 	for name, v := range want {
 		if g, ok := got[name]; !ok || g != v {

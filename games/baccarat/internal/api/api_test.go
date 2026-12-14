@@ -165,6 +165,8 @@ func TestStatic(t *testing.T) {
 		"/": 200, "/table": 200, "/assets/app-1.js": 200,
 		"/assets/none.js": 404, "/v1/none": 404, "/metrics": 404, "/debug/pprof/": 404,
 		"/gm/v1/balance": 404, "/gm/v1/adjust": 404, // GM 監聽的路徑（protocol §8）在公開埠不退回首頁
+		// 保留的第一段不論有沒有結尾斜線、後面接什麼都不退回首頁；只是開頭相同的前端路徑照舊
+		"/gm": 404, "/gm/": 404, "/debug": 404, "/debug/": 404, "/metrics/": 404, "/metrics/x": 404, "/gmail": 200, "/debugger": 200,
 	} {
 		w := do(t, s, http.MethodGet, path, "", "1.1.1.1", "")
 		if w.Code != want {

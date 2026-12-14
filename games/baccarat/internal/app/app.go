@@ -190,6 +190,8 @@ func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
 			func(s ledger.Stats) int64 { return s.FullPlayers }),
 		counter("baccarat_ledger_full_adjust_keys_total", "GM 鍵的紀錄滿了而拒絕的 GM 調整數（GM 收到結果不明）",
 			func(s ledger.Stats) int64 { return s.FullAdjustKeys }),
+		counter("baccarat_ledger_busy_adjust_keys_total", "一小時內的新 GM 鍵到了上限而拒絕的 GM 調整數（GM 收到結果不明，稍後重送）",
+			func(s ledger.Stats) int64 { return s.BusyAdjustKeys }),
 	)
 }
 

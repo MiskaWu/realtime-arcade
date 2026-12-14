@@ -12,6 +12,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,6 +167,32 @@ func TestCapsWindow(t *testing.T) {
 	}
 }
 
+// 驗收 G3：一小時內記下的新鍵數有上限（KeysPerWindow），到了就不給；過了一小時，先前的不再算。
+func TestCapsKeyWindow(t *testing.T) {
+	t.Parallel()
+	clk := &fixedClock{at: time.Unix(1_700_000_000, 0)}
+	caps, err := gmapi.NewCaps(gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, clk.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range gmapi.KeysPerWindow {
+		if !caps.TakeKey() {
+			t.Fatalf("一小時內第 %d 把新鍵要給", i+1)
+		}
+		clk.at = clk.at.Add(time.Second)
+	}
+	if caps.TakeKey() {
+		t.Fatalf("一小時內第 %d 把新鍵要擋", gmapi.KeysPerWindow+1)
+	}
+	clk.at = clk.at.Add(time.Hour - time.Duration(gmapi.KeysPerWindow)*time.Second) // 第一把剛好滿一小時
+	if !caps.TakeKey() {
+		t.Fatal("第一把過了一小時，要再給一把")
+	}
+	if caps.TakeKey() {
+		t.Fatal("只空出一把")
+	}
+}
+
 // 驗收 G3（決策 6）：上限要是正數、單筆不大於時段合計，而且都不超過寫死的天花板；設定寫錯就建立失敗（啟動失敗）。
 func TestCapsConfig(t *testing.T) {
 	t.Parallel()
@@ -233,6 +260,7 @@ func TestAdjustResponses(t *testing.T) {
 		{fmt.Errorf("包一層 %q：%w", player, ledger.ErrLimit), 409, `{"result":"limit"}`},
 		{fmt.Errorf("包一層 %q：%w", player, ledger.ErrInvalid), 400, `{"result":"invalid"}`},
 		{fmt.Errorf("包一層 %q：%w", player, ledger.ErrFull), 503, `{"result":"unavailable"}`},
+		{fmt.Errorf("包一層 %q：%w", player, ledger.ErrBusy), 503, `{"result":"unavailable"}`},
 		{fmt.Errorf("資料庫 %q 斷線", player), 503, `{"result":"unavailable"}`},
 	} {
 		f := &fake{err: c.err}
@@ -303,5 +331,45 @@ func TestMalformed(t *testing.T) {
 		if w := do(t, h, http.MethodGet, gmapi.BalancePath+q, "", nil); w.Code != http.StatusBadRequest {
 			t.Errorf("查餘額 %q：得到 %d", q, w.Code)
 		}
+	}
+}
+
+// 驗收 G3、G9（快審的探針寫成測試）：真的帳本與真的上限，同時送 50 筆單筆上限的調整，生效的合計剛好是每小時上限、不超過；
+// 其餘回 409 cap。上限照預設：單筆 100,000、每小時 1,000,000。
+func TestConcurrentCapThroughHandler(t *testing.T) {
+	t.Parallel()
+	led := ledger.NewMemory()
+	if err := led.Grant(t.Context(), "p1"); err != nil {
+		t.Fatal(err)
+	}
+	clk := &fixedClock{at: time.Unix(1_700_000_000, 0)}
+	caps, err := gmapi.NewCaps(gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, clk.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := gmapi.New(led, caps, slog.New(slog.DiscardHandler))
+	codes := make([]int, 50)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Go(func() {
+			body := fmt.Appendf(nil, `{"player":"p1","amount":%d,"note":"並行"}`, gmapi.DefaultPerAdjust)
+			codes[i] = do(t, h, http.MethodPost, gmapi.AdjustPath, fmt.Sprint("req-", i), body).Code
+		})
+	}
+	wg.Wait()
+	count := map[int]int{}
+	for _, c := range codes {
+		count[c]++
+	}
+	want := int(gmapi.DefaultPerWindow / gmapi.DefaultPerAdjust)
+	if count[http.StatusOK] != want || count[http.StatusConflict] != len(codes)-want {
+		t.Fatalf("狀態碼 %v，應為 %d 個 200、%d 個 409", count, want, len(codes)-want)
+	}
+	b, err := led.Balance(t.Context(), "p1")
+	if err != nil || b != ledger.NewPlayerGrant+gmapi.DefaultPerWindow {
+		t.Fatalf("餘額 %d %v，應為 %d", b, err, ledger.NewPlayerGrant+gmapi.DefaultPerWindow)
+	}
+	if caps.Allow(1) {
+		t.Fatal("合計已到每小時上限，再一筆也要擋")
 	}
 }

@@ -41,6 +41,10 @@ const (
 	CeilingPerWindow = 10_000_000
 	// Window 是時段合計的長度：過去一小時內生效的調整。
 	Window = time.Hour
+	// KeysPerWindow 是一小時內最多記下幾把新的 GM 鍵（生效的與被拒的都算；重送已有的鍵不算）。帳本的 GM 鍵有上界
+	// （ledger.MaxAdjustKeys，一萬把）而且不釋放：持 GM 憑證的一方就算一直送，也要十小時以上才灌得滿。
+	// 到了上限回 503 不明、不留紀錄，GM 的意圖紀錄稍後用同一個鍵重送。寫死、不給設定：放寬它就是縮短灌滿的時間。
+	KeysPerWindow = 1_000
 )
 
 // ErrCaps 是上限的設定不合規定。
@@ -52,15 +56,17 @@ type Ledger interface {
 	Balance(ctx context.Context, p ledger.PlayerID) (int64, error)
 }
 
-// Caps 是 GM 調整的上限：單筆的絕對值，與過去 Window 內生效的絕對值合計。每個行程一份（每個位子各自的行程）。
-// 帳本在同一筆交易裡呼叫 Allow 與 Spend（ledger.AdjustBudget）；自己另有一把鎖，不靠帳本的鎖。
+// Caps 是 GM 調整的上限：單筆的絕對值、過去 Window 內生效的絕對值合計，以及過去 Window 內記下的新鍵數（KeysPerWindow）。
+// 每個行程一份（每個位子各自的行程）。帳本在同一筆交易裡呼叫 TakeKey、Allow 與 Spend（ledger.AdjustBudget）；
+// 自己另有一把鎖，不靠帳本的鎖。
 type Caps struct {
 	perAdjust, perWindow int64
 	now                  func() time.Time
 
 	mu    sync.Mutex
-	spent []spend // 依時間排序；只留 Window 內的
-	sum   int64
+	spent []spend     // 依時間排序；只留 Window 內的
+	sum   int64       // spent 的合計
+	keys  []time.Time // 記下新鍵的時間，依時間排序；只留 Window 內的
 }
 
 type spend struct {
@@ -105,7 +111,19 @@ func (c *Caps) Spend(abs int64) {
 	c.sum += abs
 }
 
-// expire 丟掉 Window 以前的紀錄。筆數不超過一小時內生效的 GM 調整數（帳本的 GM 鍵數有上界）。
+// TakeKey 見 ledger.AdjustBudget。
+func (c *Caps) TakeKey() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.expire()
+	if len(c.keys) >= KeysPerWindow {
+		return false
+	}
+	c.keys = append(c.keys, c.now())
+	return true
+}
+
+// expire 丟掉 Window 以前的紀錄。兩份紀錄的筆數都不超過 KeysPerWindow：生效的調整一定先拿到新鍵。
 func (c *Caps) expire() {
 	cut := c.now().Add(-Window)
 	i := 0
@@ -114,6 +132,11 @@ func (c *Caps) expire() {
 		i++
 	}
 	c.spent = slices.Delete(c.spent, 0, i)
+	j := 0
+	for j < len(c.keys) && !c.keys[j].After(cut) {
+		j++
+	}
+	c.keys = slices.Delete(c.keys, 0, j)
 }
 
 // Handler 是兩個端點。

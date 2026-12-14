@@ -10,12 +10,12 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/gmapi"
 )
 
-// 驗收 G5（ADR-0006 決策 2、5、6）：GM 監聽走 svclink 的控制範圍。有 MR_GM_PORT 才開，要配 edge 網段、專案與位子
-// （和統計監聽同一份），憑據固定讀 /run/secrets/svc；MR_STAGE 是 prod 時不開（三道各自擋的其中一道），連其他設定都不看。
+// 驗收 G5（ADR-0006 決策 2、5、6）：GM 監聽走 svclink 的控制範圍。有 MR_GM_PORT、而且 MR_STAGE=next 才開，要配 edge 網段、專案與位子
+// （和統計監聽同一份），憑據固定讀 /run/secrets/svc；MR_STAGE 是 prod 或沒設時不開（三道各自擋的其中一道；沒設當正式，和 GM 服務一致），連其他設定都不看。
 // 上限有預設值，設定超過寫死的天花板就不啟動；埠不和公開埠、管理埠、統計埠相同（比埠號）。
 func TestGMConfig(t *testing.T) {
 	t.Parallel()
-	link := map[string]string{"MR_GM_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24", "MR_PROJECT": "arcade-next", "MR_SLOT": "b"}
+	link := map[string]string{"MR_STAGE": "next", "MR_GM_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24", "MR_PROJECT": "arcade-next", "MR_SLOT": "b"}
 	with := func(kv ...string) map[string]string {
 		env := map[string]string{}
 		for k, v := range link {
@@ -41,10 +41,13 @@ func TestGMConfig(t *testing.T) {
 	}{
 		{"都沒給：不開 GM 監聽", map[string]string{}, 0, 0, 0, false, nil},
 		{"開，上限用預設", with(), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
-		{"預備站", with("MR_STAGE", "next"), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
 		{"和統計監聽一起開", with(stats...), 9200, gmapi.DefaultPerAdjust, gmapi.DefaultPerWindow, false, nil},
 		{"自訂上限", with("MR_GM_CAP_PER_ADJUST", "50000", "MR_GM_CAP_PER_HOUR", "60000"), 9200, 50_000, 60_000, false, nil},
 		{"上限剛好是天花板", with("MR_GM_CAP_PER_ADJUST", "1000000", "MR_GM_CAP_PER_HOUR", "10000000"), 9200, 1_000_000, 10_000_000, false, nil},
+		// 沒設 MR_STAGE 當成正式環境（和 GM 服務同一個預設）：只有 next 才開
+		{"沒設環境不開", with("MR_STAGE", ""), 0, 0, 0, true, nil},
+		{"沒設環境不開，連線設定缺也照常啟動", map[string]string{"MR_GM_PORT": "9200"}, 0, 0, 0, true, nil},
+		{"沒設環境不開，上限寫錯也照常啟動", with("MR_STAGE", "", "MR_GM_CAP_PER_ADJUST", "x"), 0, 0, 0, true, nil},
 		// 正式環境：給了埠也不開，其他 GM 與連線設定都不看（正式範本一個都沒有）
 		{"正式環境不開", with("MR_STAGE", "prod"), 0, 0, 0, true, nil},
 		{"正式環境不開，連線設定缺也照常啟動", map[string]string{"MR_STAGE": "prod", "MR_GM_PORT": "9200"}, 0, 0, 0, true, nil},

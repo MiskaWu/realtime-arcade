@@ -29,7 +29,7 @@ const (
 	MaxAdjustKeyBytes = 128
 )
 
-// 帳本的拒絕。除了 ErrInvalid、ErrUnknownBet 與 ErrFull，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
+// 帳本的拒絕。除了 ErrInvalid、ErrUnknownBet、ErrFull 與 ErrBusy，都是這個交易鍵的確定結果：同樣的內容重送，回同一個結果。
 var (
 	ErrInsufficient = errors.New("餘額不足")
 	ErrEscrowClosed = errors.New("這局的託管已關閉")
@@ -40,6 +40,7 @@ var (
 	ErrUnknownBet   = errors.New("沒有這筆已生效的注")   // 沒有記錄：注之後生效了，可以用同一個鍵再送
 	ErrInvalid      = errors.New("交易的內容不合規定")   // 沒有記錄：呼叫端寫錯
 	ErrFull         = errors.New("帳本已滿")        // 沒有記錄：記憶體帳本到了上界，稍後可以用同一個鍵再送
+	ErrBusy         = errors.New("GM 調整太頻繁")    // 沒有記錄：這段時間記下的新 GM 鍵到了上限（AdjustBudget.TakeKey），稍後可以用同一個鍵再送
 )
 
 // PlayerID 是玩家。三種識別字都不得是空字串或含「/」（交易鍵用「/」分段）。
@@ -162,6 +163,9 @@ type AdjustBudget interface {
 	Allow(abs int64) bool
 	// Spend 記下一筆生效的調整（絕對值 abs）。被拒的、重送的不記。
 	Spend(abs int64)
+	// TakeKey 記一把新的 GM 鍵：這段時間記下的新鍵到了上限就回 false。帳本在留下紀錄之前呼叫，重送已有的鍵不呼叫；
+	// 被拒的鍵（沒有帳戶、超過上限…）也留紀錄，所以也算。拿不到就不留紀錄、回 ErrBusy。
+	TakeKey() bool
 }
 
 // Adjuster 是 GM 調整的寫入（game-rules §6「GM 調整」），牌桌不需要。
@@ -169,7 +173,7 @@ type Adjuster interface {
 	// Adjust 記一筆 GM 調整，回傳這筆生效之後的 W[p]（重送回同一個值）。caps 是上限，nil 表示不看。
 	// 判斷順序：ErrInvalid、同鍵重送或 ErrKeyConflict、ErrNoAccount、ErrCap、ErrInsufficient、ErrLimit。
 	// 確定的拒絕（同內容重送回同一個）：ErrNoAccount、ErrCap、ErrInsufficient、ErrLimit；內容不同回 ErrKeyConflict。
-	// 不留紀錄：ErrInvalid、ErrFull。其他錯誤代表結果不明，以同一個鍵重送。
+	// 不留紀錄：ErrInvalid、ErrFull、ErrBusy（新鍵在 ErrFull 之後、其他判斷之前拿名額）。其他錯誤代表結果不明，以同一個鍵重送。
 	Adjust(ctx context.Context, a Adjustment, caps AdjustBudget) (int64, error)
 }
 

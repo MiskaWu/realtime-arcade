@@ -30,12 +30,12 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
-	Stage           string       // 環境階段（MR_STAGE，和營運後台同一組）：next、prod 或不設（本機開發）
+	Stage           string       // 環境階段（MR_STAGE，和營運後台同一組）：next、prod 或不設（GM 當成正式）
 	StatsPort       uint16       // 營運統計監聽的埠（platform/svclink）；0 = 不開
 	GMPort          uint16       // GM 監聽的埠（platform/svclink 的控制範圍）；0 = 不開
 	GMCapPerAdjust  int64        // GM 調整的單筆上限（gmapi.Caps）；和 GMPort 一起給
 	GMCapPerWindow  int64        // GM 調整每小時的合計上限
-	GMSkipped       string       // 給了 MR_GM_PORT 卻不開的原因（正式環境）；啟動時記一筆警告
+	GMSkipped       string       // 給了 MR_GM_PORT 卻不開的原因（正式環境或沒設 MR_STAGE）；啟動時記一筆警告
 	EdgeNet         netip.Prefix // edge 網段：svclink 監聽綁在自己在這裡的位址，也只收這個網段的來源
 	Project         string       // 專案名稱：自己的身分 baccarat.<專案>.internal、呼叫端 backoffice.<專案>.internal 與 gm.<專案>.internal
 	Slot            string       // 部署的位子（a 或 b）
@@ -164,11 +164,20 @@ func sharesKey(a, b [][]byte) bool {
 // SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
 const SvcBundleFile = "/run/secrets/svc"
 
-// stages 是認得的環境階段（MR_STAGE；和營運後台同一組）。不設是本機開發。
-var stages = map[string]bool{"": true, "next": true, StageProd: true}
+// stages 是認得的環境階段（MR_STAGE；和營運後台同一組）。不設時 GM 當成正式環境。
+var stages = map[string]bool{"": true, StageNext: true, StageProd: true}
 
-// StageProd 是正式環境：不開 GM 監聽（ADR-0006 決策 5）。
-const StageProd = "prod"
+// 環境階段：只有預備站開 GM 監聽（ADR-0006 決策 5）。
+const (
+	StageNext = "next"
+	StageProd = "prod"
+)
+
+// gmSkipped 是給了 MR_GM_PORT 卻不開的原因（啟動時記一筆警告）。
+var gmSkipped = map[string]string{
+	"":        "沒設 MR_STAGE：當成正式環境，不開 GM 監聽（只有 MR_STAGE=next 才開）",
+	StageProd: "MR_STAGE=prod：正式環境不開 GM 監聽",
+}
 
 // slots 是部署的兩個位子（單元的 %i）。
 var slots = map[string]bool{"a": true, "b": true}
@@ -204,16 +213,17 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 	return nil
 }
 
-// loadGM 讀 GM 監聽（RULES.md「GM 調整」、ADR-0006 決策 2、5、6）：沒有 MR_GM_PORT 不開；正式環境（MR_STAGE=prod）
-// 給了也不開，其他 GM 設定都不看（決策 5：三道各自擋的其中一道，正式範本本來就沒有這些變數）。
+// loadGM 讀 GM 監聽（RULES.md「GM 調整」、ADR-0006 決策 2、5、6）：沒有 MR_GM_PORT 不開；只有預備站（MR_STAGE=next）才開，
+// 正式環境與沒設 MR_STAGE 給了也不開，其他 GM 設定都不看（決策 5：三道各自擋的其中一道，正式範本本來就沒有這些變數）。
+// 沒設當正式，和 GM 服務的預設一致：漏設環境時是關，不是開。
 // 上限有預設值，設定超過寫死的天花板就啟動失敗（決策 6）；埠不和公開埠、管理埠、統計埠相同。連線設定見 loadLink。
 func (c *Config) loadGM(get func(k, def string) string) error {
 	port := get("MR_GM_PORT", "")
 	if port == "" {
 		return nil
 	}
-	if c.Stage == StageProd {
-		c.GMSkipped = "MR_STAGE=prod：正式環境不開 GM 監聽"
+	if c.Stage != StageNext {
+		c.GMSkipped = gmSkipped[c.Stage]
 		return nil
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
