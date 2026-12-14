@@ -21,10 +21,10 @@ type Config struct {
 	AdminAddr       string // 管理埠：/metrics，只綁本機或私有網段
 	ShutdownTimeout time.Duration
 	TrustedProxies  []netip.Addr
-	Env             api.Env       // MR_GM_ENV；沒設是正式：寫入關閉、沒有示範登入
+	Env             api.Env       // MR_STAGE（和營運後台同一個變數）：next 是預備站；沒設是正式：寫入關閉、沒有示範登入
 	LedgerTimeout   time.Duration // 等遊戲帳本回應的上限
 	ChainCheck      time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
-	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在本機與預備環境收（ADR-0005 決策 6）。
+	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在預備環境收（ADR-0005 決策 6）。
 	Accounts string
 
 	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。沒設 BaccaratPort 時百家樂也記在替身；正式環境不接（ADR-0006 決策 5）。
@@ -52,8 +52,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"), Accounts: get("MR_GM_ACCOUNTS", ""),
 	}
 	var err error
-	if c.Env, err = api.ParseEnv(get("MR_GM_ENV", "")); err != nil {
-		return c, fmt.Errorf("MR_GM_ENV：%w：%w", ErrConfig, err)
+	if c.Env, err = api.ParseEnv(get("MR_STAGE", "")); err != nil {
+		return c, fmt.Errorf("MR_STAGE：%w：%w", ErrConfig, err)
 	}
 	if c.Accounts != "" && (!c.Env.Demo() || !filepath.IsAbs(c.Accounts)) {
 		return c, fmt.Errorf("MR_GM_ACCOUNTS 只在本機與預備環境收、要是絕對路徑：%w", ErrConfig)

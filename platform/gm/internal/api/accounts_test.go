@@ -62,7 +62,7 @@ func (h *harness) mustSignIn(id, k string) string {
 // 金鑰錯、帳號不存在、帳號停用、金鑰格式不對，一律 401 不分原因；本文不合規定 400。
 func TestAccountSignIn(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging, withAccounts)
+	h := newHarness(t, api.EnvNext, withAccounts)
 	r := h.signIn("ops-ming", key(1))
 	if r.status != http.StatusCreated {
 		t.Fatalf("登入 %d %s", r.status, r.raw)
@@ -104,7 +104,7 @@ func TestAccountSignIn(t *testing.T) {
 // 正式帳號的登入也限流（和示範登入同一個每個來源的額度）：金鑰再怎麼試也只有每分鐘那幾次。
 func TestAccountSignInIsRateLimited(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging, withAccounts)
+	h := newHarness(t, api.EnvNext, withAccounts)
 	limited := false
 	for range api.SessionsPerMinute + 1 {
 		if r := h.signIn("ops-ming", key(9)); r.status == http.StatusTooManyRequests {
@@ -119,7 +119,7 @@ func TestAccountSignInIsRateLimited(t *testing.T) {
 // 正式帳號經 HTTP 調整與核准：稽核紀錄不是示範、帶設定裡的名字；接上真帳本的遊戲（Policy.NoDemo）正式帳號照常能動。
 func TestAccountAdjustApproveOverHTTP(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging, withAccounts)
+	h := newHarness(t, api.EnvNext, withAccounts)
 	ops, ap := h.mustSignIn("ops-ming", key(1)), h.mustSignIn("ap-fang", key(2))
 	r := h.call(http.MethodPost, "/v1/adjust", ops, map[string]any{"id": "c0ffee00c0ffee00", "game": "baccarat", "player": "p1", "amount": 5_000, "reason": "斷線補償"})
 	if r.status != http.StatusOK || r.body["outcome"] != "pending" {
@@ -158,14 +158,14 @@ func TestAccountsAreChecked(t *testing.T) {
 		env  api.Env
 		list []api.Account
 	}{
-		"同一個帳號兩次":   {api.EnvStaging, []api.Account{accounts[0], dup}},
-		"兩個帳號同一把金鑰": {api.EnvStaging, []api.Account{accounts[0], sameKey}},
-		"示範前綴":      {api.EnvStaging, []api.Account{account("demo-ops", "冒充", gm.RoleOperator, 6)}},
-		"帳號格式不對":    {api.EnvStaging, []api.Account{account("ops ming", "阿明", gm.RoleOperator, 6)}},
-		"角色衝突":      {api.EnvStaging, []api.Account{conflict}},
-		"沒有角色":      {api.EnvStaging, []api.Account{{ID: "ops-none", Name: "無", KeySHA256: sha256.Sum256([]byte(key(7)))}}},
-		"沒有名字":      {api.EnvStaging, []api.Account{account("ops-noname", "", gm.RoleOperator, 8)}},
-		"名字有控制字元":   {api.EnvStaging, []api.Account{account("ops-ctl", "阿\n明", gm.RoleOperator, 8)}},
+		"同一個帳號兩次":   {api.EnvNext, []api.Account{accounts[0], dup}},
+		"兩個帳號同一把金鑰": {api.EnvNext, []api.Account{accounts[0], sameKey}},
+		"示範前綴":      {api.EnvNext, []api.Account{account("demo-ops", "冒充", gm.RoleOperator, 6)}},
+		"帳號格式不對":    {api.EnvNext, []api.Account{account("ops ming", "阿明", gm.RoleOperator, 6)}},
+		"角色衝突":      {api.EnvNext, []api.Account{conflict}},
+		"沒有角色":      {api.EnvNext, []api.Account{{ID: "ops-none", Name: "無", KeySHA256: sha256.Sum256([]byte(key(7)))}}},
+		"沒有名字":      {api.EnvNext, []api.Account{account("ops-noname", "", gm.RoleOperator, 8)}},
+		"名字有控制字元":   {api.EnvNext, []api.Account{account("ops-ctl", "阿\n明", gm.RoleOperator, 8)}},
 		"正式環境":      {api.EnvProd, accounts[:1]},
 	} {
 		cfg := api.Config{
@@ -216,7 +216,7 @@ func TestDisabledAccountCannotRetry(t *testing.T) {
 	build := func(list []api.Account) *harness {
 		a, err := api.New(api.Config{
 			Service: svc, Games: []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機"}},
-			Env: api.EnvStaging, Clock: c, Accounts: list, Log: slog.New(slog.DiscardHandler),
+			Env: api.EnvNext, Clock: c, Accounts: list, Log: slog.New(slog.DiscardHandler),
 			Limits: api.Limits{Threshold: 1_000, Limit: 100_000, Window: time.Hour, TTL: time.Hour},
 		})
 		if err != nil {

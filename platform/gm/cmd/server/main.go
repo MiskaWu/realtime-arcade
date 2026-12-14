@@ -1,14 +1,14 @@
-// GM 後台的部署進入點（部署包編的是 platform/<id>/cmd/server）。依 MR_GM_ENV 選跑法（ADR-0005 決策 5）：
+// GM 後台的部署進入點（部署包編的是 platform/<id>/cmd/server）。依 MR_STAGE 選跑法（ADR-0005 決策 5；和營運後台同一個變數）：
 //
 //   - 正式環境（沒設，或 prod）：給訪客看的唯讀示範頁。權限表直接由 platform/gm 的權限表產生，稽核紀錄是啟動時
 //     用記憶體替身跑一段示範操作寫出來的；沒有登入、沒有 API、沒有任何寫入的路徑，不連遊戲（G5：正式站維持關閉寫入）。
-//   - 本機與預備環境（local、staging）：GM 服務（platform/gm/internal/app）：API 在 /v1/、示範登入、寫入打開；
+//   - 預備環境（next；本機開發也用它）：GM 服務（platform/gm/internal/app）：API 在 /v1/、示範登入、寫入打開；
 //     設定了百家樂的 GM 監聽就經 svclink 接它的真帳（示範身分不能動它）。示範頁掛在同一個埠。
 //
 // 網址前綴 /gm/：edge 剝掉前綴再轉進來。健康檢查是根路徑的 /readyz、/healthz。
 // 設定一律從 MR_ 前綴的環境變數讀（internal/app.Load），任何一項不合規定就起不來。
 //
-//	MR_GM_ENV=local MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server
+//	MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server
 //	然後開 http://127.0.0.1:18091/gm/ ；API 是 http://127.0.0.1:18091/v1/info
 package main
 
