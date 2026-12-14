@@ -84,7 +84,7 @@
 | 上界 | 統計紀錄整塊配置、整塊丟最舊的，上限 12 MiB；丟過時 `Describe` 的來源說明寫明 | `TestJournalBounded` |
 | 玩家維度 | 現在全部是真人：訪客登入沒有 bot 身分（SPEC §3）；玩家維度經一個小介面取，之後有演練憑證時只換它 | `TestAmounts` |
 | 存取 | 統計端點只在統計監聽：`platform/svclink` 的雙向憑證監聽（有 `MR_STATS_PORT` 才開，綁在 edge 網段裡自己的位址、只收那個網段的來源；ADR-0006），只收 `backoffice.<專案>.internal`、backoffice 範圍。路由、營運金鑰（目前與上一把）、範圍檢查與同時查詢的名額交給 `platform/opsmetrics` 外殼；營運後台範圍排除演練編號為空的紀錄，放在累加與列數上限之前。設定不齊、憑據讀不到或不是本款、找不到 edge 位址就不開始服務。公開埠、管理埠沒有這兩個路徑；管理埠的主機只收本機或私有網段的 IP 字面值或 localhost，開始服務前再驗實際綁到的位址（lessons L-805）；查詢範圍兩端限在 0 到 2^53 毫秒（lessons L-806） | `TestStatsConfig`、`TestBindAddressGuards`、`TestServeChecksBoundAddrs`、`TestStatsLink`、`TestServeOpensStatsLink`、`TestStatsLinkFailsFast`、`TestStatsListenerIsOptional`、`TestBackofficeExcludesEmptyDrill`、`TestQueryShape` |
-| 部署版本 | 統計的 `build_version` 維度、`Describe.build_version` 與 `Welcome.server_build` 共用 `MR_BUILD_VERSION`（映像標籤）；格式 `[A-Za-z0-9._-]{1,64}`，不合就不啟動；沒給時用 git 版本，沒有就是 `dev` | `TestBuildVersion`、`TestServeOpensStatsLink` |
+| 部署版本 | 統計的 `build_version` 維度、`Describe.build_version` 與 `Welcome.server_build` 共用 `MR_BUILD_VERSION`（映像標籤）；格式 `[A-Za-z0-9._-]{1,64}`，不合就整個服務不啟動（不只統計監聽，部署說明「一款起不來」）；沒給時用 git 版本，沒有就是 `dev`。對得回 commit：映像標籤是 `sha-` 加 commit 前 7 碼（正式另有 `vX.Y.Z`），倉庫設定不可覆寫、推之前核對 revision（`deploy/ci/push-image.sh`）。百家樂不寫重播檔，伺服器版本只出現在進桌快照與統計 | `TestBuildVersion`、`TestServeOpensStatsLink` |
 | 沒提供的欄位 | 工作階段、在線取樣、排程延遲、下注確認延遲、用戶端回報：`SOURCE_KIND_NOT_PROVIDED`，每一列都不帶 | `TestDescribe`、`TestNotProvidedFieldsAreAbsent` |
 | 封閉環境對帳 | 只有 bot 的牌桌，bot 端記下的押注與派彩等於統計端點不分組的值，帳本那一側也相等、重複 0 | `TestStatsMatchBots` |
 

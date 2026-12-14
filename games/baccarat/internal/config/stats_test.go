@@ -63,6 +63,11 @@ func TestStatsConfig(t *testing.T) {
 		{"埠不是數字", with("MR_STATS_PORT", "stats"), 0, ErrInvalid},
 		{"和公開埠同一個埠", with("MR_STATS_PORT", "8080"), 0, ErrInvalid},
 		{"和管理埠同一個埠", with("MR_STATS_PORT", "9090"), 0, ErrInvalid},
+		// 撞號比的是埠號，不是字串（#195 快審）：前導零、服務名稱寫法都要認得出來
+		{"統計埠寫成前導零撞公開埠", with("MR_STATS_PORT", "08080"), 0, ErrInvalid},
+		{"管理埠寫成前導零撞統計埠", with("MR_ADMIN_ADDR", "127.0.0.1:09100"), 0, ErrInvalid},
+		{"公開埠寫服務名稱撞統計埠", with("MR_ADDR", ":http", "MR_STATS_PORT", "80"), 0, ErrInvalid},
+		{"公開埠寫服務名稱、不同埠", with("MR_ADDR", ":http"), 1, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -216,27 +216,30 @@ func (b *lateMax) bound(j *Journal, v *view, _ int64) int64 {
 	return b.memBound.bound(j, v, b.memBound.before())
 }
 
-// 驗收 C5：每個錯誤做法都至少讓它要抓的那條性質紅。
+// 驗收 C5：每個錯誤做法都讓它要抓的那幾條性質紅；四條性質各至少有一個錯誤做法接住（SPEC §9）。
 func TestBoundaryCatchesWrongRules(t *testing.T) {
 	t.Parallel()
 	floor := func(v *view) int64 { return v.now - v.now%minuteMs }
 	cases := []struct {
 		name string
 		b    bounder
-		want string
+		want []string
 	}{
-		{"對齊到分鐘、不看還沒了結的注", rule(func(_ *Journal, v *view) int64 { return floor(v) }), "性質 2"},
-		{"固定往前退一分鐘", rule(func(_ *Journal, v *view) int64 { return floor(v) - minuteMs }), "性質 2"},
-		{"資料與界線各取一次快照", rule(func(j *Journal, _ *view) int64 { v := j.snapshot(); return v.complete() }), "性質 3"},
-		{"最大值在快照之後才讀", &lateMax{}, "性質 3"},
-		{"不記回報過的最大值", rule(func(_ *Journal, v *view) int64 { return v.complete() }), "性質 4"},
+		{"對齊到分鐘、不看還沒了結的注", rule(func(_ *Journal, v *view) int64 { return floor(v) }), []string{"性質 2"}},
+		// 卡住的那一手落定時，回報過「完整」的桶變了：重跑不同、晚到的資料
+		{"固定往前退一分鐘", rule(func(_ *Journal, v *view) int64 { return floor(v) - minuteMs }), []string{"性質 1", "性質 2"}},
+		{"資料與界線各取一次快照", rule(func(j *Journal, _ *view) int64 { v := j.snapshot(); return v.complete() }), []string{"性質 3"}},
+		{"最大值在快照之後才讀", &lateMax{}, []string{"性質 3"}},
+		{"不記回報過的最大值", rule(func(_ *Journal, v *view) int64 { return v.complete() }), []string{"性質 4"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			v := boundaryScenario(t, c.b).violations()
-			if !slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, c.want) }) {
-				t.Fatalf("錯誤做法應該違反%s，得 %q", c.want, v)
+			for _, want := range c.want {
+				if !slices.ContainsFunc(v, func(s string) bool { return strings.HasPrefix(s, want) }) {
+					t.Errorf("錯誤做法應該違反%s，得 %q", want, v)
+				}
 			}
 		})
 	}
