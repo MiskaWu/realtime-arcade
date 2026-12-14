@@ -29,7 +29,8 @@ func (f fakeSigner) Sign(player string, now time.Time) (string, time.Time, error
 
 func newServer(edit func(*Config)) *Server {
 	c := Config{
-		Signer: fakeSigner{}, WS: http.NotFoundHandler(), Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler), GuestPerMin: 1,
+		Signer: fakeSigner{}, WS: http.NotFoundHandler(), Clock: clock.Real{}, Logger: slog.New(slog.DiscardHandler),
+		Guests: mustRate(1), DrillFails: mustRate(10), Conns: mustConns(looseConns), // 訪客每分鐘 1 次；演練失敗照 game-rules §16 每分鐘 10 次
 		Web: fstest.MapFS{"index.html": {Data: []byte("home")}, "assets/a.js": {Data: []byte("js")}},
 	}
 	if edit != nil {

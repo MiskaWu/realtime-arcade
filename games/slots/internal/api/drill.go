@@ -9,9 +9,6 @@ import (
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
-// drillFailsPerMin 是每個來源位址每分鐘可以失敗幾次演練登入（platform/opsmetrics/SPEC.md §3）。
-const drillFailsPerMin = 10
-
 // drillLogin 是 bot 的演練登入：POST /v1/auth/drill?drill_id=<演練>&bot_cohort=<族群>，`Authorization: Bearer <演練憑證>`。
 // 回應和訪客登入相同，玩家編號帶演練身分（drill.NewPlayer），統計才分得出 bot、演練與族群；公開的訪客登入永遠是真人。
 //
@@ -20,13 +17,13 @@ const drillFailsPerMin = 10
 // 日誌不記 Authorization。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
-	if s.drillFails.exhausted(ip, now) {
+	if s.cfg.DrillFails.Exhausted(ip, now) {
 		s.fail(w, r, http.StatusNotFound, pb.ApiErrorCode_API_ERROR_CODE_NOT_FOUND)
 		return
 	}
 	tok, ok := keyring.Bearer(r.Header.Get("Authorization"))
 	if !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
-		s.drillFails.allow(ip, now)
+		s.cfg.DrillFails.Allow(ip, now) // 失敗才扣；同時有別的失敗先用掉額度時扣不到，一樣回 404
 		s.fail(w, r, http.StatusNotFound, pb.ApiErrorCode_API_ERROR_CODE_NOT_FOUND)
 		return
 	}

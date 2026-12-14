@@ -43,7 +43,7 @@ type statsServer struct {
 func startWithStats(t *testing.T) *statsServer {
 	t.Helper()
 	cfg := config.Config{
-		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build",
+		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build", Conn: looseConn,
 		OpsKeys: [][]byte{[]byte(l3OpsKey), []byte(l3OldOpsKey)}, DrillKeys: [][]byte{[]byte(l3DrillKey), []byte(l3OldDrillKey)},
 	}
 	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
@@ -268,7 +268,7 @@ func TestBotTotalsMatchTheStats(t *testing.T) {
 
 // 伺服器進入點的形狀：統計監聽埠和公開埠是兩個 listener，一起開、一起關；有營運金鑰卻沒給統計 listener 就拒絕啟動。
 func TestServeRunsTheStatsListener(t *testing.T) {
-	cfg := config.Config{JWTSecret: []byte(l3Secret), GuestPerMin: 10, ShutdownTimeout: 5 * time.Second, OpsKeys: [][]byte{[]byte(l3OpsKey)}}
+	cfg := config.Config{JWTSecret: []byte(l3Secret), GuestPerMin: 10, ShutdownTimeout: 5 * time.Second, Conn: looseConn, OpsKeys: [][]byte{[]byte(l3OpsKey)}}
 	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@ type Config struct {
 	Addr            string // 公開埠
 	JWTSecret       []byte // 至少 32 位元組
 	WebDir          string // 非空時由同一個伺服器提供前端靜態檔
-	GuestPerMin     int    // 每個來源位址每分鐘的訪客登入上限
+	GuestPerMin     int    // 每個來源每分鐘的訪客登入上限（來源：IPv4 單一位址、IPv6 一個 /64）
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
@@ -27,6 +27,7 @@ type Config struct {
 	StatsAddr       string       // 統計監聽埠；空 = 不開
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
 	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
+	Conn            ConnLimits   // 每來源的連線上限（game-rules §16）
 }
 
 // 讀設定時的錯誤。
@@ -57,6 +58,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c.ShutdownTimeout = time.Duration(timeout) * time.Millisecond
 	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
 		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
+	}
+	if c.Conn, err = loadConn(get); err != nil {
+		return c, err
 	}
 	if c.TrustedProxies, err = proxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
@@ -199,5 +203,7 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
 		"build", c.Build, "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
+		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
+		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 	}
 }
