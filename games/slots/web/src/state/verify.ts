@@ -242,6 +242,8 @@ export interface Step {
 export interface Verdict {
   readonly ok: boolean;
   readonly steps: readonly Step[];
+  /** 這個瀏覽器記得這一期送出的玩家種子（第 6 步核對到了）；沒有這一期的紀錄時，總結論要說這一點驗不到。 */
+  readonly sentSeedKnown: boolean;
 }
 
 class Diffs {
@@ -296,7 +298,11 @@ export function verify(
   // 依 §9 的順序排：承諾、亂數、款式資料、結果、序號、玩家種子、餘額
   const order: StepKey[] = ['commit', 'draw', 'data', 'result', 'nonce', 'seed', 'balance'];
   steps.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-  return { ok: steps.every((s) => s.ok), steps };
+  return {
+    ok: steps.every((s) => s.ok),
+    steps,
+    sentSeedKnown: known.some((k) => k.commit === r.commit),
+  };
 }
 
 /** 第 1 步：揭露的伺服器種子算出的承諾等於紀錄的；同一期每一局的版本雜湊與 rules_version 都相同。 */
