@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百家樂驗算面板稿</title>
+<meta name="claude:search" content="百家樂玩家端驗算面板的三種可點設計稿：逐項清單、牌面對照、自動驗只標異常。每一版並排兩局，一局全部相符、一局被改了一張牌，可以開關面板、看算式、點路單的珠，也能切手機橫放與桌機尺寸。純積分，無儲值、無兌換。">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* VOICE   app mock-up：三個做好的驗算面板，頁面本身退到後面
+   IDEA    同一個驗算結果的三種給法；每一版都拿同兩局比
+   PICTURE 牌桌上打開的面板
+   COLOUR  頁面中性；面板照「深夜絨布」的符記，相符用黃銅、不符用橘
+   TYPE    全域字型規則：系統字、Inter、Noto Sans TC；雜湊與數字 JetBrains Mono */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1317);--ink:light-dark(#14181d,#eef2f6);--sub:light-dark(#4d5763,#a9b4c0);--line:light-dark(#d5dae0,#2c353f);--fill:light-dark(#eef1f4,#1a2027);--acc:light-dark(#b45309,#fb923c)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang TC",Inter,"Noto Sans TC",sans-serif;overflow-x:clip}
+button,select{font:inherit;color:inherit}
+header,main{max-width:1180px;margin-inline:auto;padding-inline:max(16px,3vw)}
+header{padding-top:28px}
+h1{margin:0;font-size:clamp(30px,4.4vw,42px);line-height:1.1;font-weight:800;letter-spacing:-.02em}
+header p{margin:10px 0 0;max-width:68ch;color:var(--sub)}
+header p.fine{font-size:14px}
+.tools{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:1px solid var(--line);margin-top:16px}
+.tools>div{max-width:1180px;margin-inline:auto;padding:8px max(16px,3vw);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:none;min-height:44px;padding:0 16px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.tools label{display:inline-flex;gap:8px;align-items:center}
+.tools select{min-height:44px;font-size:16px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+section{padding-block:28px 8px}
+h2{margin:0 0 6px;font-size:clamp(22px,3vw,28px);line-height:1.2}
+.lead{display:grid;gap:4px;max-width:76ch;margin-bottom:14px;color:var(--sub)}
+.lead b{color:var(--ink)}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:18px}
+body.is-dk .pair{grid-template-columns:minmax(0,1fr)}
+figure{margin:0}
+figcaption{margin:0 0 6px;font-size:15px;font-weight:600}
+.frame{position:relative;overflow:hidden;border-radius:12px;background:#0a0f14;border:1px solid var(--line)}
+.full{margin-top:8px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--fill);cursor:pointer;font-weight:600}
+footer{max-width:1180px;margin:24px auto 0;padding:28px max(16px,3vw) 56px;border-top:1px solid var(--line)}
+footer h2{margin-bottom:14px}
+.q{display:grid;gap:6px;padding:16px 0;border-bottom:1px solid var(--line);max-width:80ch}
+.q h3{margin:0;font-size:19px;line-height:1.35}
+.q p{margin:0}
+.q ul{margin:0;padding-left:20px;display:grid;gap:4px}
+.q .rec{padding:8px 12px;border-radius:10px;background:var(--fill)}
+.q .rec b{color:var(--acc)}
+footer .end{margin-top:16px;max-width:80ch}
+footer .fine{font-size:14px;color:var(--sub)}
+button:focus-visible,select:focus-visible{outline:3px solid #3b9eff;outline-offset:2px}
+
+/* ── 牌桌與面板（照 games/baccarat/web/src/ui/style.css 的符記） ── */
+.stage{position:absolute;left:0;top:0;transform-origin:0 0;display:flex;flex-direction:column;background:#0a0f14;color:#f1f5f9;font:14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang TC",Inter,"Noto Sans TC",sans-serif;overflow:hidden}
+.ph>.stage{width:760px;height:352px}
+.dk>.stage{width:1280px;height:720px;font-size:16px}
+.stage button{font:inherit;color:inherit;cursor:pointer}
+.stage button:focus-visible{outline:2px solid #3b9eff;outline-offset:2px}
+.stage b{font-weight:700}
+.bar{flex:none;display:flex;align-items:center;gap:12px;height:44px;padding:0 12px;background:#111821;border-bottom:1px solid #2a3746;white-space:nowrap}
+.dk .bar{height:56px;padding:0 20px}
+.bar b{font-family:"JetBrains Mono",ui-monospace,monospace}
+.bar .sp{flex:1}
+.tb,.chip{min-height:32px;padding:0 12px;border:1px solid #2a3746;border-radius:8px;background:#10151b}
+.chip.ng{background:#fb923c;border-color:#fb923c;color:#10151b;font-weight:700}
+.felt{flex:1;position:relative;display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:10px;opacity:.55}
+.z{display:grid;place-content:center;justify-items:center;border-radius:14px;border:1px solid rgb(201 163 90 / 45%)}
+.z b{font-size:28px;line-height:1.2}
+.z span{font-size:13px;opacity:.85}
+.z.p{background:#1d56b8}.z.b{background:#b3202f}
+.z.t{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:120px;height:64px;background:#1b7a4c}
+.z.t b{font-size:20px}
+.road{flex:none;display:flex;align-items:center;gap:6px;height:44px;padding:0 12px;background:#10151b;border-top:1px solid #2a3746}
+.dk .road{height:60px}
+.rl{font-size:12px;color:#a9b4c0;margin-right:4px}
+.bd{position:relative;flex:none;display:grid;place-items:center;width:28px;height:28px;padding:0;border:0;border-radius:50%;color:#fff;font-weight:700;font-size:13px}
+.bd.wP{background:#1d56b8}.bd.wB{background:#b3202f}.bd.wT{background:#1b7a4c}.bd.wV{background:#3a4552;color:#cbd5e1}
+.bd.ng{box-shadow:0 0 0 2px #10151b,0 0 0 4px #fb923c}
+.bd i{position:absolute;right:-7px;top:-7px;width:16px;height:16px;border-radius:50%;background:#fb923c;color:#10151b;font:800 11px/16px Inter,sans-serif;font-style:normal;text-align:center}
+.toast{position:absolute;left:50%;bottom:56px;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:6px 6px 6px 16px;border-radius:12px;background:rgb(16 21 27 / 94%);border:1px solid #c9a35a;white-space:nowrap}
+.dk .toast{bottom:78px}
+.toast button,.run{min-height:40px;padding:0 16px;border:0;border-radius:10px;background:#fff;color:#10151b !important;font-weight:700}
+.run:disabled{background:#2a3746;color:#8b97a5 !important;cursor:default}
+.x,.lk{min-height:40px;padding:0 12px;border:0;border-radius:8px;background:none}
+.lk{color:#f2cd6b !important}
+.ttl{padding-left:6px}
+.mk{flex:none;display:inline-block;padding:0 8px;border-radius:999px;font-size:12px;font-weight:700;line-height:20px;white-space:nowrap}
+.mk.ok{border:1px solid #c9a35a;color:#f2cd6b}
+.mk.ng{border:1px solid #fb923c;background:#fb923c;color:#10151b}
+.mk.wait{border:1px dashed #7b8794;color:#a9b4c0}
+.cd{display:inline-grid;place-items:center;width:30px;height:42px;border-radius:5px;background:#faf7f0;color:#14181d;font:600 14px/1 "JetBrains Mono",ui-monospace,monospace}
+.cd.r{color:#c3142b}
+.cd.x{outline:3px solid #fb923c;outline-offset:2px}
+.dk .cd{width:36px;height:50px;font-size:16px}
+.hand{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
+.hand .sdl.b{margin-left:8px}
+.hand .ann{margin:0 0 0 8px}
+.scr h3 .past{margin-left:10px;font-weight:400}
+.vrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.vrow .vh{flex:1;margin:0;font-size:12px}
+.sdl{min-width:56px;padding:2px 8px;border-radius:6px;font-weight:700;font-size:13px}
+.sdl.p{background:#1d56b8}.sdl.b{background:#b3202f}
+.ann{margin:6px 0 8px;font-size:13px;color:#cbd5e1}
+.sd{margin:8px 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;font-size:12px}
+.sd dt{color:#a9b4c0}
+.sd dd{margin:0}
+.h{font:12px/1.35 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+.more,.fold{min-height:32px;margin-top:6px;padding:0 10px;border:1px solid #2a3746;border-radius:8px;background:none;font-size:12px !important}
+.dt{margin:6px 0 0;padding-left:16px;font-size:12px;color:#a9b4c0}
+.dt li{overflow-wrap:anywhere}
+/* A：右側抽屜，和老虎機的紀錄頁同一個結構 */
+.sheet{position:absolute;top:0;right:0;bottom:0;width:62%;display:flex;flex-direction:column;background:#111821;border-left:1px solid #2a3746;box-shadow:-12px 0 32px rgb(0 0 0 / 45%)}
+.dk .sheet{width:500px}
+.sh{flex:none;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:2px 6px;border-bottom:1px solid #2a3746}
+.scr{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:10px 14px 16px}
+.scr h3{margin:0;font-size:17px}
+.past{margin:2px 0 8px;font-size:12px;color:#a9b4c0}
+.vf{margin-top:10px;padding-top:10px;border-top:1px solid #2a3746}
+.vf h4{margin:0 0 4px;font-size:15px}
+.vh{margin:0 0 8px;font-size:13px;color:#cbd5e1}
+.verdict{margin:10px 0 6px;padding:8px 10px;border-radius:8px;font-weight:600;font-size:13px;border:1px solid #2a3746}
+.verdict.ok{background:rgb(201 163 90 / 14%);border-color:rgb(201 163 90 / 45%)}
+.verdict.ng{background:rgb(251 146 60 / 16%);border-color:#fb923c}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.steps>li{padding:8px 10px;border-radius:8px;background:#10151b;border:1px solid #2a3746}
+.steps>li.ng{border-color:#fb923c}
+.st{display:flex;align-items:center;gap:8px}
+.nt{margin:4px 0 0;font-size:13px;color:#cbd5e1}
+.df{width:100%;margin-top:6px;border-collapse:collapse;font-size:12px}
+.df th,.df td{padding:3px 6px;border-bottom:1px solid #2a3746;text-align:left}
+.df th{color:#a9b4c0;font-weight:500}
+.df td:last-child{color:#fb923c;font-weight:700}
+.rows{list-style:none;margin:4px 0 0;padding:0}
+.rows button{width:100%;display:grid;grid-template-columns:5.5em 1fr auto 6.5em;gap:10px;align-items:center;min-height:44px;padding:0 6px;border:0;border-bottom:1px solid #2a3746;background:none;font-size:13px;text-align:left}
+.st2{font-size:12px;color:#f2cd6b;text-align:right}
+.st2.w{color:#a9b4c0}
+/* B：置中的對照視窗 */
+.scrim{position:absolute;inset:0;background:rgb(0 0 0 / 55%)}
+.modal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:92%;max-height:94%;display:flex;flex-direction:column;background:#111821;border:1px solid #2a3746;border-radius:14px;box-shadow:0 20px 48px rgb(0 0 0 / 55%)}
+.dk .modal{width:720px;max-height:82%}
+.mh{flex:none;display:flex;align-items:center;justify-content:space-between;padding:2px 6px 2px 16px;border-bottom:1px solid #2a3746}
+.mh h3{margin:0;font-size:16px}
+.mb{overflow-y:auto;overscroll-behavior:contain;padding:10px 16px 14px}
+.bn{display:flex;gap:8px;align-items:flex-start;margin:0 0 10px;font-size:14px;font-weight:600}
+.cmp{display:grid;gap:6px}
+.cr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 10px;border-radius:10px;background:#10151b}
+.lab{width:6.5em;font-size:12px;color:#a9b4c0;line-height:1.3}
+.grp{display:flex;gap:4px;align-items:center}
+.sl{padding:1px 6px;border-radius:5px;font-style:normal;font-weight:700;font-size:12px}
+.sl.p{background:#1d56b8}.sl.b{background:#b3202f}
+.res{margin-left:auto;font-size:13px;font-weight:600}
+.res.ng{color:#fb923c}
+.mks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
+.bets{width:100%;border-collapse:collapse;font-size:13px}
+.bets th,.bets td{padding:4px 6px;border-bottom:1px solid #2a3746;text-align:left}
+.bets th{color:#a9b4c0;font-weight:500}
+.bets tr.ng td:last-child{color:#fb923c;font-weight:700}
+.cpd{margin-left:8px;color:#f2cd6b}
+/* C：底部拉出的清單 */
+.bsheet{position:absolute;left:0;right:0;bottom:0;height:80%;display:flex;flex-direction:column;background:#111821;border-top:1px solid #2a3746;border-radius:14px 14px 0 0;box-shadow:0 -12px 32px rgb(0 0 0 / 45%)}
+.dk .bsheet{left:50%;right:auto;width:820px;height:62%;transform:translateX(-50%)}
+.bh{flex:none;display:flex;align-items:flex-start;gap:10px;padding:6px 6px 6px 16px;border-bottom:1px solid #2a3746}
+.bh div{flex:1;padding-top:4px}
+.bh h3{margin:0;font-size:16px}
+.bh p{margin:0;font-size:12px;color:#a9b4c0}
+.vl{flex:1;list-style:none;margin:0;padding:0 12px 12px;overflow-y:auto;overscroll-behavior:contain}
+.vl>li{border-bottom:1px solid #2a3746}
+.vr{width:100%;display:flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;border:0;background:none;font-size:13px;text-align:left}
+.vr .one{flex:1;color:#cbd5e1}
+.vr .ch{font-size:12px;color:#a9b4c0}
+.vl .old{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 4px;font-size:13px;color:#a9b4c0}
+.mini{list-style:none;margin:0 0 8px;padding:0 0 0 8px;display:grid;gap:4px;font-size:12px}
+.mini li{display:grid;grid-template-columns:auto 9em 1fr;gap:8px;align-items:baseline}
+.mini li span:last-child{color:#cbd5e1}
+/* 放大看 */
+#ov{position:fixed;inset:0;z-index:50;background:#05080b}
+#ov[hidden]{display:none}
+.ovt{position:absolute;left:0;right:0;top:0;height:52px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 12px;color:#cbd5e1;font-size:14px}
+#ovx{min-height:44px;padding:0 16px;border:1px solid #2a3746;border-radius:10px;background:#111821;color:#f1f5f9;font-weight:600;cursor:pointer}
+.ovb{position:absolute;inset:0}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header>
+<h1>百家樂驗算面板，三種做法</h1>
+<p>同一個驗算結果，三種給玩家看的方式。每一版並排兩局：左邊是<b>全部相符</b>的第 0412 局（押莊 100、押閒 20，莊勝，淨贏 75）；右邊是<b>被改了一張牌</b>的第 0413 局（莊的第二張被換掉，閒勝變成莊勝，押閒 500 沒拿回）。每一格都能點：開關面板、看算式、點路單的珠。</p>
+<p class="fine">牌、種子與承諾都是用遊戲裡的驗算程式實際算出來的；0413 局是故意把莊的第二張從 ♥4 換成 ♠3，示範伺服器動手腳時玩家會看到什麼。只有 0410 到 0413 這四顆珠能點。純積分，無儲值、無兌換。</p>
+</header>
+<div class="tools"><div>
+<div class="seg" role="group" aria-label="畫面尺寸"><button data-size="ph" aria-pressed="true">手機橫放</button><button data-size="dk" aria-pressed="false">桌機</button></div>
+<label for="right"><span>右格換成</span>
+<select id="right">
+<option value="bad">被改了一張牌（0413）</option>
+<option value="late">發牌後才進桌（0411）</option>
+<option value="voided">作廢的局（0410）</option>
+<option value="pend">還沒開牌（0414）</option>
+</select></label>
+</div></div>
+<main>
+<section id="v-A"><h2>A　逐項清單（和老虎機同一套）</h2>
+<div class="lead"><span>頂列按「紀錄」打開最近的局，點一局看當時的牌，再按「驗算這一局」，四項逐一列出相符或不符；算式收在每一項底下，不符的那項自動打開。</span><span><b>適合：</b>三款遊戲的驗算長得一樣，換遊戲不用重學。<b>代價：</b>要按三下才看到結果。</span></div>
+<div class="pair">
+<figure><figcaption>全部相符：第 0412 局</figcaption><div class="frame ph" data-k="A0"><div class="stage"></div></div><button class="full" data-full="A0">放大看 A（相符）</button></figure>
+<figure><figcaption class="rc">被改了一張牌：第 0413 局</figcaption><div class="frame ph" data-k="A1"><div class="stage"></div></div><button class="full" data-full="A1">放大看 A（右格）</button></figure>
+</div></section>
+<section id="v-B"><h2>B　牌面對照</h2>
+<div class="lead"><span>一局結束時，結果提示旁邊就有「驗算這局」，點路單的珠也行。打開直接把畫面上的牌和種子算出來的牌排成上下兩排，不同的那張框起來；底下是你每一注該拿回多少。</span><span><b>適合：</b>最直覺，一眼看出哪張牌被動過。<b>代價：</b>和老虎機長得不一樣；還在進行的局沒有入口。</span></div>
+<div class="pair">
+<figure><figcaption>全部相符：第 0412 局</figcaption><div class="frame ph" data-k="B0"><div class="stage"></div></div><button class="full" data-full="B0">放大看 B（相符）</button></figure>
+<figure><figcaption class="rc">被改了一張牌：第 0413 局</figcaption><div class="frame ph" data-k="B1"><div class="stage"></div></div><button class="full" data-full="B1">放大看 B（右格）</button></figure>
+</div></section>
+<section id="v-C"><h2>C　自動驗，只標對不上的</h2>
+<div class="lead"><span>每局開牌後自動在背景驗算，頂列一直顯示結果；對不上的局在路單上加橘色記號。點頂列或珠，下面拉出一局一行的清單，對不上的那局自動展開四項。</span><span><b>適合：</b>玩家什麼都不用做，有問題才被提醒。<b>代價：</b>平常看不到驗的過程；頂列在手機上更擠；也和老虎機不同。</span></div>
+<div class="pair">
+<figure><figcaption>全部相符：第 0412 局</figcaption><div class="frame ph" data-k="C0"><div class="stage"></div></div><button class="full" data-full="C0">放大看 C（相符）</button></figure>
+<figure><figcaption class="rc">被改了一張牌：第 0413 局</figcaption><div class="frame ph" data-k="C1"><div class="stage"></div></div><button class="full" data-full="C1">放大看 C（右格）</button></figure>
+</div></section>
+</main>
+<footer>
+<h2>要拍板的三件事</h2>
+<div class="q">
+<h3>一、哪一版當底（可以混搭）</h3>
+<p>三版驗的是同樣四項：種子和承諾、牌、補牌與勝方、你的結算。差別在玩家怎麼打開、第一眼看到什麼。老虎機的驗算已經做成 A 的樣子，協調線希望三款遊戲長得像。</p>
+<ul>
+<li><b>A 逐項清單：</b>三款一致，玩家學一次就會；但要按三下才看到結果。</li>
+<li><b>B 牌面對照：</b>一眼看出哪張牌不對，最好懂；但百家樂和老虎機各長一套。</li>
+<li><b>C 自動驗：</b>玩家不用做事，出事才提醒；但平常看不到驗的過程，也和老虎機不同。</li>
+</ul>
+<p class="rec"><b>建議：A 當底，發牌那一項不符時，借 B 的上下兩排牌面對照。</b>三款一致是這一輪的要求；牌面對照只在出事時出現，不增加平常的步驟。</p>
+</div>
+<div class="q">
+<h3>二、入口放哪</h3>
+<p>企劃書只寫了要有「驗算這局」的入口，沒說放哪。手機橫放時頂列已經有積分、局號、倒數與規則。</p>
+<ul>
+<li><b>頂列「紀錄」（A）：</b>三款共用同一個入口；但一局剛結束想驗，要多找一下。</li>
+<li><b>結果提示上的「驗算這局」加路單的珠（B）：</b>最順手；但提示幾秒就消失，之後只能從路單點。</li>
+<li><b>頂列一直顯示驗算狀態（C）：</b>永遠看得到；但頂列在手機上再塞一顆會擠。</li>
+</ul>
+<p class="rec"><b>建議：頂列「紀錄」為主，點路單的珠也直接打開那一局。</b>紀錄是三款共用的入口；路單是百家樂玩家本來就會去點的地方。</p>
+</div>
+<div class="q">
+<h3>三、四項要不要一打開就全部列出</h3>
+<p>每一項底下還有算式（雜湊、發牌位置、每一注的重算），全部展開時手機上要捲兩三頁。</p>
+<ul>
+<li><b>四項與算式全部列出（B 的做法）：</b>什麼都看得到；但相符時多半沒人看，手機上很長。</li>
+<li><b>四項列出、算式收起，不符的那項自動打開（A 的做法）：</b>四行一屏放得下；想看算式要多按一下。</li>
+<li><b>只留一行結論，按了才列四項（C 的做法）：</b>最短；但看不到「驗了哪四項」。</li>
+</ul>
+<p class="rec"><b>建議：四項列出、算式收起，不符的那項自動打開。</b>和老虎機一致，手機上一屏看得完，出事的地方不用找。</p>
+</div>
+<div class="end">
+<p>在對話裡回覆就好，例如「A，入口和展開都照建議」。這一頁上的點選不會存回來。</p>
+<p class="fine">用詞跟老虎機一致：相符／不符、驗算這一局。「發牌後才進桌」那局，程式現在的結論還寫著「牌在收注之前就固定了」，和事實不符；稿上已改成正確的說法，程式會照改。紀錄只放在這一頁的記憶體裡，最多 60 局，重新整理就清空。</p>
+</div>
+</footer>
+<div id="ov" hidden><div class="ovt"><span id="ovn"></span><button id="ovx">關閉放大</button></div><div class="ovb ph" data-k=""><div class="stage"></div></div></div>
+<script>
+{
+const D = {"good":{"id":"0412","early":true,"voided":false,"commit":"0df43945916cd4f71e37f2f54837b5f9eb04bb6103785dddedd4f0be360a3d28","seed":"8fe5fa394450a3f71c02ffbcc3d988327e2cb94c06550841eacec09b0aedef3c","winner":"B","pp":8,"bp":9,"shown":[{"s":"P","n":"♦︎7"},{"s":"B","n":"♠︎2"},{"s":"P","n":"♣︎A"},{"s":"B","n":"♣︎7"}],"truth":{"player":["♦︎7","♣︎A"],"banker":["♠︎2","♣︎7"],"pp":8,"bp":9,"winner":"B"},"bets":[{"a":"B","amt":100,"ret":195,"want":195},{"a":"P","amt":20,"ret":0,"want":0}],"items":[{"k":"commit","ok":true,"s":"SHA-256(公開的種子) 等於開局時收到的承諾：這局的牌在收注之前就固定了。","d":["公開的種子：8fe5fa394450a3f71c02ffbcc3d988327e2cb94c06550841eacec09b0aedef3c","SHA-256(種子)：0df43945916cd4f71e37f2f54837b5f9eb04bb6103785dddedd4f0be360a3d28","押注前收到的承諾：0df43945916cd4f71e37f2f54837b5f9eb04bb6103785dddedd4f0be360a3d28"]},{"k":"deal","ok":true,"s":"畫面上翻開的 4 張牌，和用種子重算的逐張相同。","d":["重算的翻牌順序：♦︎7 ♠︎2 ♣︎A ♣︎7","畫面上的牌：♦︎7 ♠︎2 ♣︎A ♣︎7","發牌位置 0–5：♦︎7 ♠︎2 ♣︎A ♣︎7 ♠︎K ♣︎4"]},{"k":"outcome","ok":true,"s":"照補牌規則重算：閒 8 點、莊 9 點，莊勝，和公布的相同。","d":["閒的牌：♦︎7 ♣︎A","莊的牌：♠︎2 ♣︎7"]},{"k":"settle","ok":true,"s":"你的 2 注照賠率重算都相同：押 120，拿回 195（+75）。","d":["押莊 100：拿回 195，重算 195","押閒 20：拿回 0，重算 0"]}]},"bad":{"id":"0413","early":true,"voided":false,"commit":"941f84c8b1cb54ca738b6b454aad8c5c505a5a392d40df8560319163bb614122","seed":"f641fee68a0bb34e6a462a2593647e76d26bcf3800dd6fc3c8bcf1aec6da5190","winner":"B","pp":8,"bp":9,"shown":[{"s":"P","n":"♥︎8"},{"s":"B","n":"♥︎6"},{"s":"P","n":"♠︎Q"},{"s":"B","n":"♠︎3"}],"truth":{"player":["♥︎8","♠︎Q"],"banker":["♥︎6","♥︎4"],"pp":8,"bp":0,"winner":"P"},"bets":[{"a":"P","amt":500,"ret":0,"want":1000}],"items":[{"k":"commit","ok":true,"s":"SHA-256(公開的種子) 等於開局時收到的承諾：這局的牌在收注之前就固定了。","d":["公開的種子：f641fee68a0bb34e6a462a2593647e76d26bcf3800dd6fc3c8bcf1aec6da5190","SHA-256(種子)：941f84c8b1cb54ca738b6b454aad8c5c505a5a392d40df8560319163bb614122","押注前收到的承諾：941f84c8b1cb54ca738b6b454aad8c5c505a5a392d40df8560319163bb614122"]},{"k":"deal","ok":false,"s":"第 4 張不同：畫面上是 ♠︎3，重算是 ♥︎4。","d":["重算的翻牌順序：♥︎8 ♥︎6 ♠︎Q ♥︎4","畫面上的牌：♥︎8 ♥︎6 ♠︎Q ♠︎3","發牌位置 0–5：♥︎8 ♥︎6 ♠︎Q ♥︎4 ♦︎A ♦︎7"]},{"k":"outcome","ok":false,"s":"照補牌規則重算是閒 8 點、莊 0 點，閒勝；公布的是閒 8 點、莊 9 點，莊勝。","d":["閒的牌：♥︎8 ♠︎Q","莊的牌：♥︎6 ♥︎4"]},{"k":"settle","ok":false,"s":"有 1 處不同：押閒 500：拿回 0，重算 1,000","d":["押閒 500：拿回 0，重算 1,000"]}],"diffs":{"deal":[["第 4 張牌","♠︎3","♥︎4"]],"outcome":[["莊的點數","9","0"],["勝方","莊勝","閒勝"]],"settle":[["押閒 500 拿回","0","1,000"]]}},"late":{"id":"0411","early":false,"voided":false,"commit":"2d67b823367f86ec8c61b7b7b29b5a0d7011c898ad5b3cf262ed9f3c57610dcc","seed":"de7bc2e5851178df4bcebdc015ed44935654dcd4d17db123d325f60f2e7f2106","winner":"B","pp":1,"bp":9,"shown":[{"s":"P","n":"♠︎10"},{"s":"B","n":"♦︎K"},{"s":"P","n":"♦︎A"},{"s":"B","n":"♠︎Q"},{"s":"P","n":"♣︎Q"},{"s":"B","n":"♦︎9"}],"truth":{"player":["♠︎10","♦︎A","♣︎Q"],"banker":["♦︎K","♠︎Q","♦︎9"],"pp":1,"bp":9,"winner":"B"},"bets":[],"items":[{"k":"commit","ok":true,"s":"SHA-256(公開的種子) 等於你進桌時收到的承諾：種子沒有被換過。但你是發牌後才進桌的，這證明不了牌在收注之前就固定了。","d":["公開的種子：de7bc2e5851178df4bcebdc015ed44935654dcd4d17db123d325f60f2e7f2106","SHA-256(種子)：2d67b823367f86ec8c61b7b7b29b5a0d7011c898ad5b3cf262ed9f3c57610dcc","進桌時收到的承諾：2d67b823367f86ec8c61b7b7b29b5a0d7011c898ad5b3cf262ed9f3c57610dcc","你是在發牌之後才進桌的：承諾不是押注前拿到的，這一項只能證明種子和承諾一致。"]},{"k":"deal","ok":true,"s":"畫面上翻開的 6 張牌，和用種子重算的逐張相同。","d":["重算的翻牌順序：♠︎10 ♦︎K ♦︎A ♠︎Q ♣︎Q ♦︎9","畫面上的牌：♠︎10 ♦︎K ♦︎A ♠︎Q ♣︎Q ♦︎9","發牌位置 0–5：♠︎10 ♦︎K ♦︎A ♠︎Q ♣︎Q ♦︎9"]},{"k":"outcome","ok":true,"s":"照補牌規則重算：閒 1 點、莊 9 點，莊勝，和公布的相同。","d":["閒的牌：♠︎10 ♦︎A ♣︎Q","莊的牌：♦︎K ♠︎Q ♦︎9"]},{"k":"settle","ok":true,"s":"這局你沒有押注，沒有結算要對。","d":[]}]},"voided":{"id":"0410","early":true,"voided":true,"commit":"fb6b2186020afa90b2abb4dcfa3519f7ccaf003f9f7e9c711b75e623dd2815a0","seed":"3857f1d44a7a79435b117b10fe8dc36312d4116c952b056381dcfdd9b09080dc","winner":null,"pp":null,"bp":null,"shown":[],"truth":{"player":["♦︎4","♦︎A","♠︎Q"],"banker":["♥︎Q","♣︎5"],"pp":5,"bp":5,"winner":"T"},"bets":[{"a":"P","amt":200,"ret":200,"want":200}],"items":[{"k":"commit","ok":true,"s":"SHA-256(公開的種子) 等於開局時收到的承諾：這局的牌在收注之前就固定了。","d":["公開的種子：3857f1d44a7a79435b117b10fe8dc36312d4116c952b056381dcfdd9b09080dc","SHA-256(種子)：fb6b2186020afa90b2abb4dcfa3519f7ccaf003f9f7e9c711b75e623dd2815a0","押注前收到的承諾：fb6b2186020afa90b2abb4dcfa3519f7ccaf003f9f7e9c711b75e623dd2815a0"]},{"k":"deal","ok":true,"s":"這局作廢沒有開牌；用種子算出本來會發的牌：閒 ♦︎4 ♦︎A ♠︎Q，莊 ♥︎Q ♣︎5。","d":["發牌位置 0–5：♦︎4 ♥︎Q ♦︎A ♣︎5 ♠︎Q ♠︎4"]}]}}
+;
+const PEND_COMMIT = 'b1a4eb1fc46999a4dd6e35fa2a3975d3dfee109677b6e46c5909de528b788f50';
+const NM = {P: '閒', B: '莊', T: '和'};
+const ORDER = ['voided', 'late', 'good', 'bad'];
+const FAKE = [['0405', 'P'], ['0406', 'B'], ['0407', 'P'], ['0408', 'T'], ['0409', 'P']];
+const STEP = {commit: '種子和承諾相符', deal: '牌和種子算出的相同', outcome: '補牌與勝方照規則', settle: '你的結算照賠率'};
+const SHORT = {commit: '承諾', deal: '牌', outcome: '勝負', settle: '派彩'};
+const RL = {bad: '被改了一張牌：第 0413 局', late: '發牌後才進桌：第 0411 局', voided: '作廢的局：第 0410 局', pend: '還沒開牌：第 0414 局'};
+const DIM = {ph: [760, 352], dk: [1280, 720]};
+const fmt = n => Number(n).toLocaleString('en-US');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+const pad = n => String(n).padStart(4, '0');
+const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+const card = (n, x) => `<span class="cd${/[♥♦]/.test(n) ? ' r' : ''}${x ? ' x' : ''}">${esc(n)}</span>`;
+const okOf = r => r.items.every(i => i.ok);
+const winText = (w, pp, bp) => w === 'T' ? `和局 ${pp}:${bp}` : w === 'P' ? `閒勝 ${pp}:${bp}` : `莊勝 ${bp}:${pp}`;
+const roundWin = r => r.voided ? '作廢' : winText(r.winner, r.pp, r.bp);
+const net = r => sum(r.bets, b => b.ret) - sum(r.bets, b => b.amt);
+const grp = g => `<span class="grp"><i class="sl p">閒</i>${g.P.join('')}</span><span class="grp"><i class="sl b">莊</i>${g.B.join('')}</span>`;
+const stepName = (r, k) => r.voided && k === 'deal' ? '算出本來會發的牌' : STEP[k];
+const S = {size: 'ph', right: 'bad', ov: null};
+const F = {};
+
+function netText(r) {
+  if (r.bets.length === 0) return '沒押';
+  if (r.voided) return `退回 ${fmt(sum(r.bets, b => b.ret))}`;
+  const n = net(r);
+  return n > 0 ? `你 +${fmt(n)}` : n < 0 ? `你 −${fmt(Math.abs(n))}` : '不輸不贏';
+}
+function toastText(r) {
+  if (r.voided) return `第 ${r.id} 局作廢，退回本金 ${fmt(sum(r.bets, b => b.ret))}`;
+  if (r.bets.length === 0) return `第 ${r.id} 局　${roundWin(r)}`;
+  const n = net(r);
+  return `第 ${r.id} 局　${roundWin(r)}　${n > 0 ? '你贏 ' + fmt(n) : n < 0 ? '你輸 ' + fmt(Math.abs(n)) : '不輸不贏'}`;
+}
+function world(f) {
+  const top = f.rid === 'pend' ? 9999 : Number(D[f.rid].id);
+  return ORDER.filter(k => Number(D[k].id) <= top);
+}
+function cur(f) {
+  return {id: f.rid === 'pend' ? '0414' : pad(Number(D[f.rid].id) + 1), pending: true, commit: PEND_COMMIT};
+}
+const get = (f, k) => k === 'cur' ? cur(f) : D[k];
+function order(t) {
+  const o = [{s: 'P', n: t.player[0]}, {s: 'B', n: t.banker[0]}, {s: 'P', n: t.player[1]}, {s: 'B', n: t.banker[1]}];
+  if (t.player[2]) o.push({s: 'P', n: t.player[2]});
+  if (t.banker[2]) o.push({s: 'B', n: t.banker[2]});
+  return o;
+}
+function groups(seq, other) {
+  const g = {P: [], B: []};
+  seq.forEach((c, i) => g[c.s].push(card(c.n, other !== null && (other[i] === undefined || other[i].n !== c.n))));
+  return g;
+}
+function isOpen(f, key) {
+  if (key in f.exp) return f.exp[key];
+  if (f.v === 'C') return key === f.sel || !okOf(D[key]);
+  const it = (get(f, f.sel).items || []).find(i => i.k === key);
+  return it ? !it.ok : false;
+}
+
+function table(f, o) {
+  const w = world(f);
+  const beads = FAKE.map(([, x]) => `<span class="bd w${x}" aria-hidden="true">${NM[x]}</span>`).join('') + w.map(k => {
+    const r = D[k], x = r.voided ? 'V' : r.winner, ng = f.v === 'C' && !okOf(r);
+    return `<button class="bd w${x}${ng ? ' ng' : ''}" data-a="bead:${k}" aria-label="第 ${r.id} 局，${roundWin(r)}${ng ? '，驗算對不上' : ''}">${x === 'V' ? '廢' : NM[x]}${ng ? '<i>!</i>' : ''}</button>`;
+  }).join('');
+  const toast = o.toast && f.rid !== 'pend' ? `<div class="toast"><span>${toastText(D[f.rid])}</span><button data-a="bead:${f.rid}">驗算這局</button></div>` : '';
+  return `<div class="bar"><span>積分 <b>2,140</b></span><span>第 ${cur(f).id} 局　下注中 <b>8</b></span><span class="sp"></span>${o.chip || ''}<button class="tb" tabindex="-1">規則</button>${o.rec ? '<button class="tb" data-a="open">紀錄</button>' : ''}</div><div class="felt" aria-hidden="true"><div class="z p"><b>閒</b><span>1 賠 1</span></div><div class="z b"><b>莊</b><span>1 賠 0.95</span></div><div class="z t"><b>和</b><span>1 賠 8</span></div></div><div class="road"><span class="rl">路單</span>${beads}</div>${toast}`;
+}
+
+/* A：逐項清單 */
+function aList(f) {
+  const rows = ['cur', ...world(f).slice().reverse()].map(k => {
+    const r = get(f, k);
+    const mid = r.pending ? '<span>進行中</span><span></span>' : `<span>${roundWin(r)}</span><span>${netText(r)}</span>`;
+    const st = r.pending ? '<span class="st2 w">開牌後可驗算</span>' : '<span class="st2">可驗算</span>';
+    return `<li><button data-a="row:${k}"><span>第 ${r.id} 局</span>${mid}${st}</button></li>`;
+  }).join('');
+  return `<div class="sh"><b class="ttl">最近的局</b><button class="x" data-a="close">關閉</button></div><div class="scr"><p class="past">最多留 60 局；重新整理頁面就清空。</p><ol class="rows">${rows}</ol></div>`;
+}
+function stepA(f, r, i) {
+  const open = isOpen(f, i.k);
+  const d = !i.ok && r.diffs && r.diffs[i.k] ? `<table class="df"><tr><th>哪裡</th><th>畫面上的</th><th>重算的</th></tr>${r.diffs[i.k].map(x => `<tr><td>${esc(x[0])}</td><td>${esc(x[1])}</td><td>${esc(x[2])}</td></tr>`).join('')}</table>` : '';
+  const calc = i.d.length ? `<button class="more" data-a="exp:${i.k}" aria-expanded="${open}">${open ? '收起算式' : '看算式'}</button>${open ? `<ul class="dt">${i.d.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}` : '';
+  return `<li class="${i.ok ? 'ok' : 'ng'}"><div class="st"><span class="mk ${i.ok ? 'ok' : 'ng'}">${i.ok ? '相符' : '不符'}</span><b>${stepName(r, i.k)}</b></div><p class="nt">${esc(i.s)}</p>${d}${calc}</li>`;
+}
+function aDetail(f) {
+  const r = get(f, f.sel);
+  const head = '<div class="sh"><button class="lk" data-a="back">‹ 回到紀錄</button><button class="x" data-a="close">關閉</button></div>';
+  if (r.pending) return head + `<div class="scr"><h3>第 ${r.id} 局</h3><p class="past">這局還在進行。</p><dl class="sd"><dt>押注前收到的承諾</dt><dd class="h">${esc(r.commit)}</dd><dt>種子</dt><dd>開牌後公開</dd></dl><section class="vf"><h4>驗算</h4><p class="vh">開牌後伺服器才公開種子，到時就能驗算這一局。</p><button class="run" disabled>驗算這一局</button></section></div>`;
+  const g = groups(r.shown, null);
+  const hands = r.voided ? '<p class="ann">這局作廢，沒有開牌；押的注全數退回。</p>' : `<div class="hand"><span class="sdl p">閒 ${r.pp}</span>${g.P.join('')}<span class="sdl b">莊 ${r.bp}</span>${g.B.join('')}<span class="ann">公布 ${roundWin(r)}・${netText(r)}</span></div>`;
+  let res = '';
+  if (f.busy) res = '<p class="verdict" role="status">驗算中…</p>';
+  else if (f.ran) {
+    const ok = okOf(r);
+    res = `<p class="verdict ${ok ? 'ok' : 'ng'}" role="status">${ok && r.voided ? '驗算相符：種子和承諾相符；這局作廢沒有開牌，用種子算出本來會發的牌。' : ok ? '驗算相符：用公開的種子重算這一局，結果和畫面上看到的完全相同。' :'驗算失敗：重算的結果和畫面上的不一致，不一致的地方列在下面。'}</p><ol class="steps">${r.items.map(i => stepA(f, r, i)).join('')}</ol>`;
+  }
+  return head + `<div class="scr"><h3>第 ${r.id} 局<span class="past">這是過去的局，不是現在的牌桌</span></h3>${hands}<section class="vf"><div class="vrow"><button class="run" data-a="run">${f.ran ? '再驗算一次' : '驗算這一局'}</button><p class="vh">用公開的種子在這個瀏覽器重算，和畫面上看到的逐項比對。</p></div>${res}</section><dl class="sd"><dt>承諾（${r.early ? '押注前' : '進桌時'}收到）</dt><dd class="h">${esc(r.commit)}</dd><dt>種子（開牌後公開）</dt><dd class="h">${esc(r.seed)}</dd></dl></div>`;
+}
+function vA(f) {
+  const p = f.open ? `<aside class="sheet" aria-label="紀錄">${f.view === 'list' ? aList(f) : aDetail(f)}</aside>` : '';
+  return table(f, {rec: true}) + p;
+}
+
+/* B：牌面對照 */
+function bBody(f) {
+  const r = get(f, f.sel);
+  const head = `<div class="mh"><h3>驗算第 ${r.id} 局</h3><button class="x" data-a="close">關閉</button></div>`;
+  if (r.pending) return head + `<div class="mb"><p class="bn"><span class="mk wait">等開牌</span><span>這局還沒開牌。開牌後伺服器公開種子，就能驗算。</span></p><dl class="sd"><dt>押注前收到的承諾</dt><dd class="h">${esc(r.commit)}</dd></dl></div>`;
+  if (f.busy) return head + '<div class="mb"><p class="bn" role="status">驗算中…</p></div>';
+  const ng = r.items.filter(i => !i.ok);
+  const okLine = r.voided ? '種子和承諾相符；這局作廢沒有開牌，本來會發的牌列在下面。' : r.early ? '四項都相符：這局的牌、勝負和你的派彩，都和開局前承諾的種子算出來的一樣。' : '四項都相符。但你是發牌後才進桌的：承諾不是押注前拿到的，只能證明種子沒有被換過。';
+  const bn = ng.length === 0 ? `<p class="bn" role="status"><span class="mk ok">相符</span><span>${okLine}</span></p>` : `<p class="bn" role="status"><span class="mk ng">不符</span><span>${ng.length} 項對不上。${esc(ng[0].s)}</span></p>`;
+  const t = order(r.truth);
+  const tw = winText(r.truth.winner, r.truth.pp, r.truth.bp);
+  let cmp;
+  if (r.voided) cmp = `<div class="cr"><span class="lab">用種子算出<br>本來會發的</span>${grp(groups(t, null))}<span class="res">${tw}</span></div>`;
+  else {
+    const outOk = r.items.find(i => i.k === 'outcome').ok;
+    cmp = `<div class="cr"><span class="lab">畫面上翻開的</span>${grp(groups(r.shown, t))}<span class="res${outOk ? '' : ' ng'}">${roundWin(r)}</span></div><div class="cr"><span class="lab">用種子重算的</span>${grp(groups(t, r.shown))}<span class="res">${tw}</span></div>`;
+  }
+  const mks = `<p class="mks">${r.items.map(i => `<span class="mk ${i.ok ? 'ok' : 'ng'}">${SHORT[i.k]}${i.ok ? '相符' : '不符'}</span>`).join('')}</p>`;
+  let bets;
+  if (r.voided) bets = `<p class="ann">這局作廢，你的注全數退回：${r.bets.map(b => `押${NM[b.a]} ${fmt(b.amt)}，退回 ${fmt(b.ret)}`).join('；')}。</p>`;
+  else if (r.bets.length === 0) bets = '<p class="ann">這局你沒有押注。</p>';
+  else bets = `<table class="bets"><tr><th>你的注</th><th>拿回</th><th>照賠率該拿回</th></tr>${r.bets.map(b => `<tr class="${b.ret === b.want ? '' : 'ng'}"><td>押${NM[b.a]} ${fmt(b.amt)}</td><td>${fmt(b.ret)}</td><td>${fmt(b.want)}</td></tr>`).join('')}</table>`;
+  const sha = r.items[0].d[1].replace(/^[^：]*：/, '');
+  const seeds = `<button class="fold" data-a="seeds" aria-expanded="${f.seeds}">${f.seeds ? '收起種子與承諾' : '看種子與承諾'}</button>` + (f.seeds ? `<dl class="sd"><dt>${r.early ? '押注前' : '進桌時'}收到的承諾</dt><dd class="h">${esc(r.commit)}</dd><dt>公開的種子</dt><dd class="h">${esc(r.seed)}</dd><dt>SHA-256(種子)</dt><dd class="h">${esc(sha)}</dd></dl><p class="ann">任何 SHA-256 工具算出來都該等於承諾。<button class="more" data-a="copy">複製種子</button><span class="cpd" role="status">${f.copied ? '已複製' : ''}</span></p>` : '');
+  return head + `<div class="mb">${bn}<div class="cmp">${cmp}</div>${mks}${bets}${seeds}</div>`;
+}
+function vB(f) {
+  const p = f.open ? `<div class="scrim" data-a="close"></div><section class="modal" role="dialog" aria-label="驗算">${bBody(f)}</section>` : '';
+  return table(f, {toast: !f.open}) + p;
+}
+
+/* C：自動驗，只標對不上的 */
+function cOne(r) {
+  if (r.pending) return '進行中，開牌後自動驗算';
+  const ng = r.items.find(i => !i.ok);
+  if (ng) return ng.s;
+  if (r.voided) return '作廢；種子和本來會發的牌都相符';
+  if (!r.early) return `${roundWin(r)}，相符；你是發牌後才進桌的`;
+  return `${roundWin(r)}，${netText(r)}，四項都相符`;
+}
+function cRow(f, k) {
+  const r = get(f, k);
+  if (r.pending) return `<li><div class="vr"><span class="mk wait">等開牌</span><b>第 ${r.id} 局</b><span class="one">${cOne(r)}</span></div></li>`;
+  const ok = okOf(r), open = isOpen(f, k);
+  const mini = open ? `<ol class="mini">${r.items.map(i => `<li><span class="mk ${i.ok ? 'ok' : 'ng'}">${i.ok ? '相符' : '不符'}</span><b>${stepName(r, i.k)}</b><span>${esc(i.s)}</span></li>`).join('')}</ol>` : '';
+  return `<li><button class="vr" data-a="exp:${k}" aria-expanded="${open}"><span class="mk ${ok ? 'ok' : 'ng'}">${ok ? '相符' : '不符'}</span><b>第 ${r.id} 局</b><span class="one">${esc(cOne(r))}</span><span class="ch">${open ? '收起' : '展開'}</span></button>${mini}</li>`;
+}
+function vC(f) {
+  const w = world(f);
+  const bad = w.filter(k => !okOf(D[k])).length;
+  const chip = `<button class="chip${bad ? ' ng' : ''}" data-a="open">${bad ? `驗算：${bad} 局對不上` : `驗算：最近 ${w.length + FAKE.length} 局都相符`}</button>`;
+  const p = f.open ? `<section class="bsheet" aria-label="驗算"><div class="bh"><div><h3>驗算</h3><p>每局開牌後自動在這個瀏覽器重算；對不上的局會在路單上標橘色。</p></div><button class="x" data-a="close">關閉</button></div><ol class="vl">${['cur', ...w.slice().reverse()].map(k => cRow(f, k)).join('')}<li class="old"><span class="mk ok">相符</span><span>更早的 ${FAKE.length} 局都相符</span></li></ol></section>` : '';
+  return table(f, {chip}) + p;
+}
+
+const render = k => { const f = F[k]; return f.v === 'A' ? vA(f) : f.v === 'B' ? vB(f) : vC(f); };
+function paint(k) {
+  document.querySelectorAll(`[data-k="${k}"]`).forEach(h => { h.querySelector('.stage').innerHTML = render(k); });
+}
+function init(k, v, rid) {
+  F[k] = {v, rid, sel: rid === 'pend' ? 'cur' : rid, open: !(v === 'B' && rid === 'pend'), view: 'detail', ran: true, busy: false, exp: {}, seeds: false, copied: false};
+}
+function busy(k) {
+  const f = F[k];
+  f.busy = true;
+  setTimeout(() => { f.busy = false; f.ran = true; paint(k); }, 450);
+}
+function act(k, a) {
+  const f = F[k];
+  const [name, arg] = a.split(':');
+  if (name === 'open') { f.open = true; if (f.v === 'A') f.view = 'list'; }
+  else if (name === 'close') f.open = false;
+  else if (name === 'back') f.view = 'list';
+  else if (name === 'row') { f.sel = arg; f.view = 'detail'; f.ran = false; f.exp = {}; }
+  else if (name === 'run') busy(k);
+  else if (name === 'exp') f.exp[arg] = !isOpen(f, arg);
+  else if (name === 'seeds') { f.seeds = !f.seeds; f.copied = false; }
+  else if (name === 'bead') {
+    f.sel = arg; f.open = true; f.exp = {}; f.seeds = false;
+    if (f.v === 'A') { f.view = 'detail'; f.ran = false; }
+    if (f.v === 'B') busy(k);
+    if (f.v === 'C') f.exp[arg] = true;
+  } else if (name === 'copy') {
+    const r = get(f, f.sel);
+    try { navigator.clipboard.writeText(r.seed).then(() => { f.copied = true; paint(k); }, () => {}); } catch (e) { /* 剪貼簿被擋就不顯示已複製 */ }
+  }
+  paint(k);
+}
+function refocus(h, a) {
+  const el = h.querySelector(`[data-a="${a}"]`) || h.querySelector('[data-a="open"]') || h.querySelector('[data-a^="bead:"]');
+  if (el) el.focus({preventScroll: true});
+}
+function fit() {
+  const [W, H] = DIM[S.size];
+  document.querySelectorAll('.frame').forEach(fr => {
+    const s = fr.clientWidth / W;
+    fr.style.height = `${H * s}px`;
+    fr.querySelector('.stage').style.transform = `scale(${s})`;
+  });
+  if (S.ov) fitOv();
+}
+const ov = document.getElementById('ov');
+const ovb = ov.querySelector('.ovb');
+function fitOv() {
+  const [W, H] = DIM[S.size], top = 52, aw = innerWidth, ah = innerHeight - top, rot = ah > aw;
+  const s = rot ? Math.min(ah / W, aw / H) : Math.min(aw / W, ah / H);
+  ovb.querySelector('.stage').style.transform = rot
+    ? `translate(${(aw + H * s) / 2}px, ${top + (ah - W * s) / 2}px) rotate(90deg) scale(${s})`
+    : `translate(${(aw - W * s) / 2}px, ${top + (ah - H * s) / 2}px) scale(${s})`;
+}
+function openOv(k) {
+  S.ov = k;
+  ovb.dataset.k = k;
+  document.getElementById('ovn').textContent = `${k[0]} 版・${k[1] === '0' ? '全部相符' : RL[S.right]}`;
+  ov.hidden = false;
+  paint(k);
+  fitOv();
+  document.getElementById('ovx').focus();
+}
+function closeOv() {
+  const k = S.ov;
+  S.ov = null;
+  ov.hidden = true;
+  ovb.dataset.k = '';
+  ovb.querySelector('.stage').innerHTML = '';
+  const b = document.querySelector(`[data-full="${k}"]`);
+  if (b) b.focus();
+}
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-a]');
+  if (t) {
+    const h = t.closest('[data-k]');
+    if (h && h.dataset.k) { const a = t.dataset.a; act(h.dataset.k, a); refocus(h, a); }
+    return;
+  }
+  const fb = e.target.closest('[data-full]');
+  if (fb) openOv(fb.dataset.full);
+});
+document.getElementById('ovx').addEventListener('click', closeOv);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.ov) closeOv(); });
+document.querySelectorAll('[data-size]').forEach(b => b.addEventListener('click', () => {
+  S.size = b.dataset.size;
+  document.querySelectorAll('[data-size]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  document.querySelectorAll('.frame,.ovb').forEach(fr => { fr.classList.toggle('ph', S.size === 'ph'); fr.classList.toggle('dk', S.size === 'dk'); });
+  document.body.classList.toggle('is-dk', S.size === 'dk');
+  fit();
+}));
+document.getElementById('right').addEventListener('change', e => {
+  S.right = e.target.value;
+  ['A', 'B', 'C'].forEach(v => { init(`${v}1`, v, S.right); paint(`${v}1`); });
+  document.querySelectorAll('.rc').forEach(c => { c.textContent = RL[S.right]; });
+});
+addEventListener('resize', () => { if (S.ov) fitOv(); });
+
+['A', 'B', 'C'].forEach(v => { init(`${v}0`, v, 'good'); init(`${v}1`, v, S.right); });
+Object.keys(F).forEach(paint);
+const ro = new ResizeObserver(fit);
+ro.observe(document.querySelector('main'));
+fit();
+}
+</script>
+</body>
+</html>
