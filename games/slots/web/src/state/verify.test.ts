@@ -314,6 +314,19 @@ describe('整局驗算', () => {
     ]);
   });
 
+  // 總結論要分得出「玩家種子是不是你送出的」有沒有核對到（ui/historyCopy 的 verdictText）。
+  test('記得這一期送出的玩家種子才算核對到；沒有這一期的紀錄照樣相符，但標明沒核對到', () => {
+    const e = entry(orchardRound(0));
+    const known = [{ commit: e.round.commit, clientSeed: CLIENT }];
+    expect(verify(NEON_ORCHARD, e, [e], 50, known)).toMatchObject({
+      ok: true,
+      sentSeedKnown: true,
+    });
+    expect(verify(NEON_ORCHARD, e, [e], 50, [])).toMatchObject({ ok: true, sentSeedKnown: false });
+    const other = [{ commit: 'not-this-epoch', clientSeed: CLIENT }];
+    expect(verify(NEON_ORCHARD, e, [e], 50, other)).toMatchObject({ sentSeedKnown: false });
+  });
+
   test('有中獎的局：每條線的贏分與總贏分都重算', () => {
     const e = entry(orchardRound(6901));
     // 紀錄頁滿了（50 局），更早的局看不到：只核對看得到的序號

@@ -50,21 +50,47 @@ export function rowStatus(e: HistoryEntry): string {
   return e.serverSeed === '' ? '換種子後可驗算' : '可驗算';
 }
 
+/** 驗算的每一項：中性的名詞，畫面在旁邊標「相符」或「不符」（三款一致）。算了什麼寫在每一項的說明裡。 */
 export const STEP: Readonly<Record<StepKey, string>> = {
-  commit: '伺服器種子和承諾相符',
-  draw: '用兩邊的種子算出亂數',
-  data: '用到的款式資料找得到、沒有被改',
-  result: '停點、盤面與贏分重算後相同',
-  nonce: '這一期的序號從 0 起連續',
-  seed: '這一期的玩家種子都相同，也是這個瀏覽器送出的',
-  balance: '總押注與餘額的增減對得上贏分',
+  commit: '伺服器種子與承諾',
+  draw: '亂數',
+  data: '款式資料',
+  result: '停點、盤面與贏分',
+  nonce: '序號',
+  seed: '玩家種子',
+  balance: '總押注與餘額',
 };
 
-/** 驗算的總結。 */
+/** 總結論裡的值最多寫幾個字；雜湊、種子這類長值只寫開頭，完整的列在下面。 */
+const BRIEF = 16;
+const brief = (s: string): string => (s.length > BRIEF ? `${s.slice(0, 8)}…` : s);
+const INT = /^-?\d+$/;
+
+/**
+ * 驗算的總結論：直接說「相符」或「不符」，不說「驗算失敗」（聽起來像驗算程式壞了，也和每一項的相符、不符對不上）。
+ * 不符時第一句就說差在哪：第一個不符的欄位、紀錄與重算各是多少、整數差多少；其餘的列在下面（三款一致）。
+ */
 export function verdictText(v: Verdict): string {
-  return v.ok
-    ? '驗算相符：用公開的種子與款式資料重算這一局，結果和紀錄完全相同。'
-    : '驗算失敗：重算的結果和紀錄不一致，不一致的欄位列在下面。';
+  if (v.ok) {
+    const same = '相符：停點、盤面和贏分，都和用公開的種子與款式資料重算的相同。';
+    return v.sentSeedKnown
+      ? same
+      : `${same}但這個瀏覽器沒有這一期的紀錄，玩家種子是不是你送出的，這局驗不到。`;
+  }
+  const bad = v.steps.find((s) => !s.ok);
+  const d = bad?.diffs[0];
+  if (bad === undefined) return '不符：重算的結果和紀錄對不上。';
+  if (d === undefined)
+    return `不符：${STEP[bad.key]}對不上${bad.note === '' ? '' : `（${bad.note}）`}。`;
+  const gap =
+    INT.test(d.recorded) && INT.test(d.computed)
+      ? `（差 ${fmt(Math.abs(Number(d.recorded) - Number(d.computed)))}）`
+      : '';
+  const more = v.steps.reduce((n, s) => n + s.diffs.length, 0) - 1;
+  return (
+    `不符：${fieldText(d.field)}不同，紀錄是 ${brief(d.recorded)}，重算是 ${brief(d.computed)}${gap}。` +
+    (more > 0 ? `另有 ${fmt(more)} 處不符，列在下面。` : '')
+  );
 }
 
 const SINGLE: Readonly<Record<string, string>> = {
