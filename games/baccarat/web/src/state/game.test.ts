@@ -21,6 +21,7 @@ function snapshot(over: Partial<SnapshotMsg> = {}): SnapshotMsg {
     serverTimeMs: OFFSET,
     phase: 'open',
     roundId: 't-1',
+    seedCommit: '',
     closesAtMs: CLOSES,
     resultUntilMs: 0,
     myBets: [],
@@ -55,6 +56,8 @@ function seated(over: Partial<SnapshotMsg> = {}): GameState {
 const dealt: Dealt = {
   roundId: 't-1',
   winner: 'P',
+  playerPoints: 9,
+  bankerPoints: 5,
   cards: [
     { card: 8, side: 'P', revealAtMs: CLOSES + 700 },
     { card: 1, side: 'B', revealAtMs: CLOSES + 1_400 },
@@ -64,9 +67,10 @@ const dealt: Dealt = {
 };
 const won: MyResult = {
   roundId: 't-1',
-  returns: [{ area: 'P', amount: 100, returned: 200 }],
+  returns: [{ betId: 'r', area: 'P', amount: 100, returned: 200 }],
   balance: 10_100,
   voided: false,
+  seed: '',
 };
 
 describe('翻完之前不洩漏勝方', () => {
@@ -94,7 +98,13 @@ describe('翻完之前不洩漏勝方', () => {
 
   it('結果到了才有勝方；本機時鐘慢，牌也全部翻開', () => {
     let s = msg(seated(), { type: 'dealt', dealt });
-    s = msg(s, { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES + 7_000 });
+    s = msg(s, {
+      type: 'result',
+      seed: '',
+      roundId: 't-1',
+      winner: 'P',
+      resultUntilMs: CLOSES + 7_000,
+    });
     const v = viewOf(s, 12_000);
     expect(v.winner).toBe('P');
     expect(v.center).toBe('閒贏');
@@ -153,7 +163,13 @@ describe('餘額只信伺服器', () => {
     });
     expect(s.balance).toBe(9_900);
     s = msg(s, { type: 'dealt', dealt });
-    s = msg(s, { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES + 7_000 });
+    s = msg(s, {
+      type: 'result',
+      seed: '',
+      roundId: 't-1',
+      winner: 'P',
+      resultUntilMs: CLOSES + 7_000,
+    });
     expect(s.balance).toBe(9_900);
     s = msg(s, { type: 'my-result', result: won });
     expect(s.balance).toBe(10_100);
@@ -170,20 +186,36 @@ describe('餘額只信伺服器', () => {
 
   it('結算的亮暗：贏的亮、輸的暗；和局時有拿回積分的那邊不壓暗', () => {
     const looks = (winner: Area, returns: MyResult['returns']) => {
-      let s = msg(seated(), { type: 'result', roundId: 't-1', winner, resultUntilMs: CLOSES });
+      let s = msg(seated(), {
+        type: 'result',
+        seed: '',
+        roundId: 't-1',
+        winner,
+        resultUntilMs: CLOSES,
+      });
       s = msg(s, { type: 'my-result', result: { ...won, returns } });
       const { P, B, T } = viewOf(s, 0).areas;
       return [P.look, T.look, B.look];
     };
     expect(looks('P', [])).toEqual(['win', 'dim', 'dim']);
-    expect(looks('T', [{ area: 'B', amount: 100, returned: 100 }])).toEqual(['dim', 'win', 'on']);
+    expect(looks('T', [{ betId: 'r', area: 'B', amount: 100, returned: 100 }])).toEqual([
+      'dim',
+      'win',
+      'on',
+    ]);
   });
 
   it('輸掉的注不用還沒確認的樣式', () => {
-    let s = msg(seated(), { type: 'result', roundId: 't-1', winner: 'P', resultUntilMs: CLOSES });
+    let s = msg(seated(), {
+      type: 'result',
+      seed: '',
+      roundId: 't-1',
+      winner: 'P',
+      resultUntilMs: CLOSES,
+    });
     s = msg(s, {
       type: 'my-result',
-      result: { ...won, returns: [{ area: 'B', amount: 300, returned: 0 }] },
+      result: { ...won, returns: [{ betId: 'r', area: 'B', amount: 300, returned: 0 }] },
     });
     expect(viewOf(s, 0).areas.B.chips).toEqual([{ kind: 'lost', text: '沒中 300' }]);
   });
@@ -192,6 +224,7 @@ describe('餘額只信伺服器', () => {
     const end = (returns: MyResult['returns'], winner: Area) => {
       let s = msg(seated(), {
         type: 'result',
+        seed: '',
         roundId: 't-1',
         winner,
         resultUntilMs: CLOSES + 7_000,
@@ -199,8 +232,8 @@ describe('餘額只信伺服器', () => {
       s = msg(s, { type: 'my-result', result: { ...won, returns } });
       return viewOf(s, 0).amount;
     };
-    expect(end([{ area: 'B', amount: 100, returned: 0 }], 'P')).toBe('你輸 100');
-    expect(end([{ area: 'B', amount: 100, returned: 100 }], 'T')).toBe('退回本金 100');
+    expect(end([{ betId: 'r', area: 'B', amount: 100, returned: 0 }], 'P')).toBe('你輸 100');
+    expect(end([{ betId: 'r', area: 'B', amount: 100, returned: 100 }], 'T')).toBe('退回本金 100');
   });
 });
 
@@ -290,7 +323,11 @@ describe('下注', () => {
       balance: 9_900,
     });
     expect(viewOf(s, 0).canAgain).toBe(false);
-    s = msg(s, { type: 'opened', roundId: 't-2', closesAtMs: CLOSES + 20_000 }, 20_000);
+    s = msg(
+      s,
+      { type: 'opened', roundId: 't-2', seedCommit: '', closesAtMs: CLOSES + 20_000 },
+      20_000,
+    );
     s = msg(s, { type: 'pong', clientTimeMs: 20_000, serverTimeMs: OFFSET + 20_000 }, 20_000);
     expect(viewOf(s, 20_000).canAgain).toBe(true);
     s = reduce(s, { type: 'again', now: 20_000 });
@@ -366,9 +403,9 @@ describe('快照重建各階段', () => {
   });
 
   it('作廢：提示條留到下一局', () => {
-    let s = msg(seated(), { type: 'voided', roundId: 't-1' });
+    let s = msg(seated(), { type: 'voided', roundId: 't-1', seed: '' });
     expect(viewOf(s, 0).phase).toBe('void');
-    s = msg(s, { type: 'opened', roundId: 't-2', closesAtMs: CLOSES });
+    s = msg(s, { type: 'opened', roundId: 't-2', seedCommit: '', closesAtMs: CLOSES });
     expect(viewOf(s, 0).toast).toBe('本局作廢，積分已退回');
   });
 });
