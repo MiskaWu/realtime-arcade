@@ -24,6 +24,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/drill"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/gmapi"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
@@ -71,6 +72,11 @@ type App struct {
 	statsSvc   *opsstats.Service
 	statsLink  *svclink.Server
 	edgeLookup EdgeLookup
+
+	// GM 監聽（RULES.md「GM 調整」）：gm 是監聽背後的兩個端點，nil = 沒設定 MR_GM_PORT 或正式環境，不開；
+	// gmLink 是 svclink 監聽，Serve 開始服務前才開（startGM）。
+	gm     *gmapi.Handler
+	gmLink *svclink.Server
 
 	stopTables context.CancelFunc
 	down       chan struct{} // 任何一張桌結束就關閉（只會是 panic）：/readyz 從此回 503，Serve 跟著關機
@@ -126,6 +132,17 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	} else {
 		logger.WarnContext(ctx, "沒有設定 MR_STATS_PORT，統計監聽不開")
 	}
+	// GM 監聽（ADR-0006 決策 2、5、6）：和牌桌同一本帳；上限每個行程一份，設定在讀設定時已驗過天花板。
+	switch {
+	case cfg.GMPort != 0:
+		caps, capsErr := gmapi.NewCaps(cfg.GMCapPerAdjust, cfg.GMCapPerWindow, clk.Now)
+		if capsErr != nil {
+			return nil, fmt.Errorf("GM 調整的上限: %w", capsErr)
+		}
+		a.gm = gmapi.New(led, caps, logger.With("link", "gm"))
+	case cfg.GMSkipped != "":
+		logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", cfg.GMSkipped)
+	}
 	// 每張桌的指標帶 room 標籤（同名指標不能註冊兩次）；收不收一位玩家看玩家編號：演練 bot 只進演練桌、其他人只進真人桌。
 	open := func(name, kind string, admit func(ledger.PlayerID) bool) *table.Table {
 		r := &room{name: name, err: make(chan error, 1), table: table.New(table.Config{
@@ -171,6 +188,8 @@ func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
 			func(s ledger.Stats) int64 { return s.FullBets }),
 		counter("baccarat_ledger_full_players_total", "沒有可以移除的玩家而拒絕的新帳戶數（玩家進桌收到坐不下）",
 			func(s ledger.Stats) int64 { return s.FullPlayers }),
+		counter("baccarat_ledger_full_adjust_keys_total", "GM 鍵的紀錄滿了而拒絕的 GM 調整數（GM 收到結果不明）",
+			func(s ledger.Stats) int64 { return s.FullAdjustKeys }),
 	)
 }
 
@@ -243,7 +262,7 @@ func (a *App) StatsBackend() opsmetrics.Backend {
 	return a.statsSvc
 }
 
-// Listeners 是 Serve 要服務的埠：公開埠與管理埠。統計監聽由 svclink 自己開（綁在 edge 網段裡自己的位址）。
+// Listeners 是 Serve 要服務的埠：公開埠與管理埠。統計與 GM 的監聽由 svclink 自己開（綁在 edge 網段裡自己的位址）。
 type Listeners struct {
 	Public, Admin net.Listener
 }
@@ -252,7 +271,7 @@ type Listeners struct {
 var ErrBindAddr = errors.New("管理埠只能綁本機或私有網段")
 
 // Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
-// 有設定統計時先開統計監聽：開不起來就不開始服務（不帶著打不通的統計跑）；中途停了只記日誌，後台顯示連不上。
+// 有設定統計、GM 時先開它們的監聽：開不起來就不開始服務（不帶著打不通的監聽跑）；中途停了只記日誌，對方顯示連不上。
 func (a *App) Serve(ctx context.Context, l Listeners) error {
 	if err := checkBound(l.Admin.Addr()); err != nil {
 		return err
@@ -264,6 +283,13 @@ func (a *App) Serve(ctx context.Context, l Listeners) error {
 	}
 	if stats != "" {
 		attrs = append(attrs, "stats", stats)
+	}
+	gm, err := a.startGM() //nolint:contextcheck // 同統計監聽：生命週期由關機時的 closeGM 結束
+	if err != nil {
+		return errors.Join(err, a.closeStats(context.WithoutCancel(ctx)))
+	}
+	if gm != "" {
+		attrs = append(attrs, "gm", gm)
 	}
 	a.Start(ctx)
 	errc := make(chan error, 2)
@@ -279,7 +305,9 @@ func (a *App) Serve(ctx context.Context, l Listeners) error {
 	}
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err = errors.Join(runErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), a.closeStats(total))
+	// 先關 GM 監聽：排空期間不再收調整。記憶體帳本在程序結束時就沒了，GM 收到連不上，不會以為這段時間記上了。
+	gmErr := a.closeGM(total)
+	err = errors.Join(runErr, gmErr, a.Shutdown(total), closeHTTP(total, a.public), closeHTTP(total, a.admin), a.closeStats(total))
 	if a.webRoot != nil {
 		_ = a.webRoot.Close() // 唯讀目錄，關閉失敗沒有資料會遺失
 	}

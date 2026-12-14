@@ -47,8 +47,14 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// noFallback 回報 p 是不是別的監聽的路徑：管理埠的 /debug/、/metrics，GM 監聽的 /gm/（protocol §8）。
+// 誤打到公開埠時回 404，不回首頁。
+func noFallback(p string) bool {
+	return strings.HasPrefix(p, "/debug/") || strings.HasPrefix(p, "/gm/") || p == "/metrics"
+}
+
 // staticHandler 提供 games/baccarat/web/dist：檔案存在就送檔；沒有副檔名的路徑回 index.html（前端路由）；其餘 404。
-// /v1/、/debug/、/metrics 不會退回首頁，避免公開埠誤回首頁。
+// /v1/ 與 noFallback 的路徑不會退回首頁，避免公開埠誤回首頁。
 // root 由呼叫端以 os.OpenRoot 開好（Config.Web）：「..」與指到目錄外的符號連結都打不開，
 // 讀不到 dist 以外是 root 的性質，不靠這裡檢查路徑。root 為 nil 時不提供靜態檔。
 // apiNotFound 是 /v1/ 底下未知路徑的回應。
@@ -64,7 +70,7 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" {
+		if root == nil || noFallback(p) {
 			http.NotFound(w, r)
 			return
 		}

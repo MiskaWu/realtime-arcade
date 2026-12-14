@@ -164,6 +164,7 @@ func TestStatic(t *testing.T) {
 	for path, want := range map[string]int{
 		"/": 200, "/table": 200, "/assets/app-1.js": 200,
 		"/assets/none.js": 404, "/v1/none": 404, "/metrics": 404, "/debug/pprof/": 404,
+		"/gm/v1/balance": 404, "/gm/v1/adjust": 404, // GM 監聽的路徑（protocol §8）在公開埠不退回首頁
 	} {
 		w := do(t, s, http.MethodGet, path, "", "1.1.1.1", "")
 		if w.Code != want {
