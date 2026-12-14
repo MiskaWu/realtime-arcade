@@ -1,4 +1,4 @@
-// Package api 是 HTTPS 路由：訪客登入、健康檢查與靜態檔；即時訊息走 /v1/ws（internal/table）。
+// Package api 是 HTTPS 路由：訪客登入、健康檢查與靜態檔；即時訊息走 /v1/ws（internal/table），演練 bot 走 /v1/ws/drill。
 //
 // 待遷移：platform/ 還沒有 HTTP 的共用件，編解碼、限流與靜態檔從搶記憶體的 internal/api 複製（遊戲之間不得 import，憲法第 13 條）。
 package api
@@ -34,6 +34,9 @@ const (
 // 不以 / 開頭：遊戲掛在網址前綴底下時（edge-caddy 剝掉前綴再轉來），用戶端才會連到前綴底下的 /v1/ws，而不是網站根目錄。
 const wsURL = "v1/ws"
 
+// drillWSURL 是演練登入回應的 ws_url：演練桌（platform/opsmetrics/SPEC.md §9「演練與真人不同房」）。
+const drillWSURL = "v1/ws/drill"
+
 // Config 是 api 的依賴。
 type Config struct {
 	Signer  *session.Signer // 簽發者是 baccarat 的登入憑證（platform/session）
@@ -46,6 +49,7 @@ type Config struct {
 	Conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5.3）：升級之前就擋
 	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
 	Drill   *opsmetrics.Keys   // 演練憑證（目前與上一把）；nil 表示不開演練登入（platform/opsmetrics/SPEC.md §3）
+	DrillWS http.Handler       // GET /v1/ws/drill（演練桌）；nil 表示沒有演練桌，演練登入也不開
 }
 
 // Server 是 HTTP 處理器。
@@ -55,8 +59,11 @@ type Server struct {
 	drillFails *failures // 演練登入的失敗次數（每個來源）
 }
 
-// New 建立處理器。
+// New 建立處理器。沒有演練桌就不開演練登入：簽出去的演練憑證沒有桌可以進。
 func New(cfg Config) *Server {
+	if cfg.DrillWS == nil {
+		cfg.Drill = nil
+	}
 	return &Server{cfg: cfg, drillFails: newFailures(drillFailsPerMin, time.Minute, drillFailSources)}
 }
 
@@ -70,6 +77,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/auth/drill", s.drillLogin)
 	// 每來源的連線上限在升級之前就擋（429、503），放行的連線帶著票交給牌桌，握手完成時由牌桌回報（platform/sourcelimit）
 	mux.Handle("GET /v1/ws", s.cfg.Conns.Middleware(s.clientIP, s.cfg.WS))
+	if s.cfg.DrillWS != nil { // 演練桌：同一份每來源上限，演練 bot 和真人的連線一起算
+		mux.Handle("GET /v1/ws/drill", s.cfg.Conns.Middleware(s.clientIP, s.cfg.DrillWS))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeText(w, http.StatusOK, "ok") })
 	mux.HandleFunc("GET /readyz", s.readyz)
 	apiNotFound := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND) })
@@ -89,7 +99,7 @@ func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 取名規則（去控制與格式字元、截到 16 字、空的給 Guest-NNNN）由 platform/session 統一；訪客的玩家編號是 UUID，永遠是真人（internal/drill）。
-	s.issue(w, r, ids.UUID(), session.DisplayName(req.GetDisplayName(), ids.Uint64()), s.cfg.Clock.Now())
+	s.issue(w, r, ids.UUID(), session.DisplayName(req.GetDisplayName(), ids.Uint64()), wsURL, s.cfg.Clock.Now())
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {

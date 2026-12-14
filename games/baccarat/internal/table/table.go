@@ -39,6 +39,9 @@ type Config struct {
 	ServerBuild string
 	Origins     []string // WebSocket 的 Origin 白名單；空 = 只允許同源
 	Stats       Stats    // 營運統計的遊戲那一側；nil 表示不記
+	// Admit 決定這張桌收不收這位玩家（演練與真人不同房，platform/opsmetrics/SPEC.md §9）；nil 表示都收。
+	// 在 Hello 驗完憑證之後問：憑證是真的、但不屬於這張桌，一樣以 4001 關線、不入座。
+	Admit func(ledger.PlayerID) bool
 }
 
 // Table 是牌桌 actor：一個 goroutine（Run）獨佔全部狀態，連線的讀寫各一個 goroutine，以有界 channel 溝通（table.md §1）。

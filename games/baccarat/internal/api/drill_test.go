@@ -14,6 +14,7 @@ import (
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 var (
@@ -21,7 +22,17 @@ var (
 	oldDrillKey = strings.Repeat("o", 40)
 )
 
+// drillTable 是測試用的演練桌：回 299，分得出請求有沒有走到它。
+var drillTable = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(299) })
+
+// withDrill 開演練登入：演練憑證（目前與上一把）與演練桌。
 func withDrill(c *Config) {
+	withDrillKeys(c)
+	c.DrillWS = drillTable
+}
+
+// withDrillKeys 只給演練憑證、沒有演練桌。
+func withDrillKeys(c *Config) {
 	keys, err := opsmetrics.NewKeys([]byte(drillKey), []byte(oldDrillKey))
 	if err != nil {
 		panic(err)
@@ -58,6 +69,9 @@ func TestDrillLogin(t *testing.T) {
 		if got := drill.Of(resp.GetPlayerId()); got != (drill.Tags{Bot: true, Drill: "d1", Cohort: "a"}) {
 			t.Fatalf("演練登入的玩家 %q 應該帶 bot、d1、a，得 %+v", resp.GetPlayerId(), got)
 		}
+		if resp.GetWsUrl() != "v1/ws/drill" {
+			t.Fatalf("演練登入的 ws_url 要是演練桌 v1/ws/drill，得 %q", resp.GetWsUrl())
+		}
 		var c session.Claims
 		err := s.cfg.Signer.Verify(resp.GetAccessToken(), session.KindAccess, time.Now(), &c)
 		if err != nil || c.Sub != resp.GetPlayerId() || c.Name != "bot-7" || resp.GetDisplayName() != "bot-7" || resp.GetExpiresAt() != c.Exp {
@@ -65,12 +79,13 @@ func TestDrillLogin(t *testing.T) {
 		}
 	}
 	var guest pb.GuestLoginResponse
-	if err := protojson.Unmarshal(login(t, s, "{}", "203.0.113.9", "").Body.Bytes(), &guest); err != nil || drill.Of(guest.GetPlayerId()).Bot {
-		t.Fatalf("訪客登入拿到 bot 身分：%q %v", guest.GetPlayerId(), err)
+	if err := protojson.Unmarshal(login(t, s, "{}", "203.0.113.9", "").Body.Bytes(), &guest); err != nil || drill.Of(guest.GetPlayerId()).Bot || guest.GetWsUrl() != "v1/ws" {
+		t.Fatalf("訪客登入拿到 bot 身分或不是真人桌：%q %q %v", guest.GetPlayerId(), guest.GetWsUrl(), err)
 	}
 
 	missing := do(t, s, http.MethodPost, "/v1/nope", "{}", "203.0.113.51", "").Body.String()
 	off, _ := newServer()
+	noTable, _ := newServer(withDrillKeys)
 	for name, c := range map[string]struct {
 		s    *Server
 		auth string
@@ -80,6 +95,7 @@ func TestDrillLogin(t *testing.T) {
 		"不是 Bearer": {s, "Basic " + drillKey},
 		"只有 Bearer": {s, "Bearer "},
 		"沒開演練登入":    {off, "Bearer " + drillKey},
+		"有憑證、沒有演練桌": {noTable, "Bearer " + drillKey},
 	} {
 		w := drillLogin(t, c.s, "203.0.113.50", c.auth, "drill_id=d1&bot_cohort=a")
 		if w.Code != http.StatusNotFound || w.Body.String() != missing {
@@ -152,5 +168,29 @@ func TestDrillFailsBounded(t *testing.T) {
 	}
 	if f.exhausted(netip.MustParseAddr("198.51.100.2"), now) {
 		t.Fatal("沒失敗過的來源不擋")
+	}
+}
+
+// 驗收 R3（platform/opsmetrics/SPEC.md §9「演練與真人不同房」）：演練桌是另一個路徑 GET /v1/ws/drill，
+// 和真人桌一樣先經過每來源的連線上限才交給牌桌；沒有演練桌時這個路徑和不存在的路徑一樣（404）。
+func TestDrillWSRoute(t *testing.T) {
+	t.Parallel()
+	var source string
+	table := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tk := sourcelimit.FromContext(r.Context()); tk != nil {
+			source = tk.Source().String()
+		}
+		w.WriteHeader(299)
+	})
+	s, _ := newServer(withDrillKeys, func(c *Config) { c.DrillWS = table })
+	if w := do(t, s, http.MethodGet, "/v1/ws/drill", "", proxy, "1.2.3.4"); w.Code != 299 || source != "1.2.3.4/32" {
+		t.Fatalf("/v1/ws/drill 要經過連線上限交給演練桌：%d，來源 %q", w.Code, source)
+	}
+	missing := do(t, s, http.MethodGet, "/v1/nope", "", "203.0.113.51", "").Body.String()
+	for name, opt := range map[string]func(*Config){"沒開演練登入": func(*Config) {}, "有憑證、沒有演練桌": withDrillKeys} {
+		off, _ := newServer(opt)
+		if w := do(t, off, http.MethodGet, "/v1/ws/drill", "", "203.0.113.51", ""); w.Code != http.StatusNotFound || w.Body.String() != missing {
+			t.Errorf("%s：/v1/ws/drill 得 %d %q，要和不存在的路徑一樣", name, w.Code, w.Body.String())
+		}
 	}
 }

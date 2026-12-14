@@ -281,7 +281,7 @@ func TestStatsLinkFailsFast(t *testing.T) {
 			if err := a.Serve(t.Context(), l); err == nil {
 				t.Fatal("應該不開始服務")
 			}
-			if a.stopTable != nil {
+			if a.stopTables != nil {
 				t.Fatal("牌桌不該開始")
 			}
 		})

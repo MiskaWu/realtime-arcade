@@ -272,6 +272,10 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		t.refuse(ctx, ws, closeUnauthenticated)
 		return
 	}
+	if t.cfg.Admit != nil && !t.cfg.Admit(ledger.PlayerID(claims.Sub)) { // 憑證拿到另一張桌（演練 bot 到真人桌，或反過來）
+		t.refuse(ctx, ws, closeUnauthenticated)
+		return
+	}
 	// 握手完成（protocol.md §5.3，platform/sourcelimit）：歸還未完成握手的名額、把來源算進來源數。這條連線在驗憑證的同時
 	// 被擠掉，或這時完成握手的來源數已滿，就回錯誤；底層連線已經被關掉，照斷線收尾：不入座、不佔帳本。
 	if err := sourcelimit.FromContext(ctx).Established(); err != nil {
