@@ -11,7 +11,7 @@
 3. **未完成握手**：同一個區塊合計不超過 `BlockPending`，全站不超過 `Pending`。滿了**不拒絕新的**，擠掉一條：區塊滿了擠這個區塊最舊的；全站滿了擠**未完成握手最多的區塊**裡最舊的（一樣多時擠較舊的）。被擠掉的 `Established` 回 `ErrEvicted`，`Middleware` 把它的連線關掉。所以一個區塊灌再多也只擠得掉自己區塊的；很多區塊一起灌，也要每個區塊都只剩一條，才擠得到只有一條的正常玩家。
 4. **連線總數與表有上界**：連線總數不超過 `Pending + MaxSources × PerSource`：完成握手的最多 `MaxSources × PerSource` 條、未完成握手的最多 `Pending` 條，多出來的只會是被擠掉或被拒、還沒釋放的；到了上界拒絕新連線（`ErrConns`）。連線表與區塊表只放有連線的，釋放到零就刪，筆數不超過連線總數；限流表筆數不超過 `MaxKeys`。灌 10 萬個各在不同 /48 的來源、都不送 Hello、被擠掉的也不釋放：上界 2.5 萬條時連線表停在 2.5 萬個來源與區塊、堆積增加 8.5 MiB（含放行的票）；限流表 1 萬筆、2.1 MiB（`heap_test.go`，本機實測）。
 5. **歸還只算一次**：`Established`、`Release` 可以重複呼叫、可以同時呼叫；`Established` 重複呼叫回同樣的結果，釋放之後回 `ErrReleased`；沒呼叫 `Established` 就 `Release` 也會歸還未完成握手的名額。
-6. **登入限流**：表裝得下全部來源、時鐘不倒退時，結果和沒有上界的權杖桶逐次相同（遊戲原本的 `limiter` 同一套算法）；時鐘倒退時不補也不扣。
+6. **登入限流**：表裝得下全部來源、時鐘不倒退時，結果和沒有上界的權杖桶逐次相同（遊戲原本的 `limiter` 同一套算法）；時鐘倒退時不補也不扣。`Exhausted` 只看不扣：結果等於同一時刻呼叫 `Allow` 會不會被擋，但不建紀錄、不扣、不計數。
 
 ## 介面
 
@@ -25,9 +25,9 @@
 | `(*Ticket).Established() error`、`Release()`、`Source()` | 握手完成（回錯誤表示被擠掉、來源數已滿被拒或已釋放，要關線；`Middleware` 已經關了）、連線結束、這條連線的來源。nil 的票：`Established` 回 nil，其餘什麼都不做（`Source` 回零值） |
 | `WithTicket(ctx, t)`、`FromContext(ctx)` | 票放進、取出 context；沒有票時 `FromContext` 回 nil |
 | `NewRate(RateConfig) (*Rate, error)` | 建立登入限流：每個來源一個權杖桶，一開始 `Burst` 個、每 `Per` 補滿；表上限 `MaxKeys` |
-| `(*Rate).Allow(addr, now) bool`、`Stats() RateStats` | 這一次放不放行；目前筆數、累計擋下次數、表滿時擠掉還在用的來源的次數 |
+| `(*Rate).Allow(addr, now) bool`、`Exhausted(addr, now) bool`、`Stats() RateStats` | 這一次放不放行；下一次會不會被擋（只看不扣，給「失敗才扣、用完之後連成功的也擋」的登入）；目前筆數、累計擋下次數、表滿時擠掉還在用的來源的次數 |
 
-`Conns` 對外三個方法、`Ticket` 三個、`Rate` 兩個（ADR-0003「模組的規矩」第 2 條）。
+`Conns` 對外三個方法、`Ticket` 三個、`Rate` 三個（ADR-0003「模組的規矩」第 2 條）。
 
 ## 建議值
 
@@ -53,7 +53,7 @@
 
 1. **數值與規格**：在規格的防灌那一節寫五個連線上限與登入的 `MaxKeys`（理由抄上表或自己量），設定加環境變數，`config_test` 補範圍檢查。規格的連線一節（protocol.md §5、§6 或對應章節）同時寫明：超量在升級之前回 429／503，瀏覽器只看到連線失敗；握手還沒完成就被擠掉的連線會直接斷線。前端兩種都照斷線處理，退避後重連。
 2. **取來源**：`clientIP` 改回傳 `netip.Addr`（對端位址解不開回零值，`Key` 會把它們歸成同一個來源）。
-3. **登入限流**：`newLimiter(...)` 換成 `sourcelimit.NewRate(...)`，`s.guests.allow(s.clientIP(r), now)` 換成 `s.guests.Allow(s.clientIP(r), now)`；刪掉 `http.go` 的 `limiter`、`bucket`、`prune`（同一個 PR 刪，不留兩份）。這一步修 P-02 與限流表那一半的 P-03。
+3. **登入限流**：`newLimiter(...)` 換成 `sourcelimit.NewRate(...)`，`s.guests.allow(s.clientIP(r), now)` 換成 `s.guests.Allow(s.clientIP(r), now)`；刪掉 `http.go` 的 `limiter`、`bucket`、`prune`（同一個 PR 刪，不留兩份）。這一步修 P-02 與限流表那一半的 P-03。老虎機的演練登入只在失敗時扣、用完之後連正確的憑證也擋：失敗次數也換成 `NewRate`，進來先看 `Exhausted(ip, now)`、失敗才 `Allow(ip, now)`，`limiter` 的 `exhausted` 一起刪。
 4. **掛載**：`mux.Handle("GET /v1/ws", s.cfg.WS)` 換成 `mux.Handle("GET /v1/ws", s.cfg.Conns.Middleware(s.clientIP, s.cfg.WS))`，`api.Config` 加 `Conns *sourcelimit.Conns`。處理者要把 `Middleware` 給的 `ResponseWriter` 原樣交給 `websocket.Accept`：被擠掉時是靠它關連線。
 5. **握手完成**：WebSocket 處理者驗完 token 之後、加入房間或牌桌**之前**呼叫 `sourcelimit.FromContext(ctx).Established()`，回錯誤就照驗證失敗關線、結束處理者：這條連線在驗 token 的同時被擠掉了，或這時完成握手的來源數已滿（`Middleware` 已經把底層連線關了，照斷線收尾即可）。回傳值是 `error`，沒看回傳值的呼叫 lint（errcheck）會擋。三款的 `ctx` 都是 `context.WithoutCancel(r.Context())` 衍生的，票在裡面。沒經過 `Middleware` 的單元測試拿到 nil 的票，回 nil。
 6. **指標與測試（必做）**：`Conns.Stats()`、`Rate.Stats()` 用 `prometheus.NewGaugeFunc`／`NewCounterFunc` 接到遊戲自己的註冊表（例如來源數、區塊數、連線數、未完成握手數、`rejected_total{reason="per_source|block_sources|sources|conns"}`、`evicted_total{scope="block|global"}`、登入表擠掉次數）。`rejected_total{reason="block_sources"}` 接進告警：同一個 /24 或 /48 的正常用戶共用 `BlockSources`（見已知限制），它變多表示有人灌、或某個區塊的人多到該調高。L3 加 P-01 的測試，**在連線還活著的時候量**：同一來源開到 `PerSource + 1`，多出的那條被拒、別的來源照常連上；未完成握手開到上限加一，最舊的那條被關掉，**而且在被關掉之前收不到任何下行**（沒有房間或牌桌的狀態）；握手完成後 `Stats().Pending` 回到 0、斷線後全部歸零。`Middleware` 假設處理者等連線結束才回來，這條測試同時驗證這件事：處理者提早回來的話，計數會在連線還活著時歸零。
@@ -62,7 +62,7 @@
 |---|---|---|---|
 | 1 數值 | `internal/config/config.go`（`MR_GUEST_PER_MIN` 旁，第 68 行）；規格 `docs/spec/protocol.md` | `internal/config/config.go` 第 56 行旁；規格 `docs/spec/protocol.md` §5.3（P-05 的防灌門檻同一節） | `internal/config/config.go` 第 53 行旁；規格 `docs/spec/game-rules.md` §16 限制值 |
 | 2 取來源 | `internal/api/http.go` 第 65 行 `clientIP`；`realip_test.go` 跟著改 | `internal/api/http.go` 第 65 行 | `internal/api/http.go` 第 65 行 |
-| 3 登入限流 | `internal/api/api.go` 第 97 行建、第 125 行用；刪 `http.go` 第 14–57 行 | `internal/api/api.go` 第 61、81 行；刪 `http.go` 第 14–57 行 | `internal/api/api.go` 第 53、81 行；刪 `http.go` 第 14–57 行 |
+| 3 登入限流 | `internal/api/api.go` 第 97 行建、第 125 行用；刪 `http.go` 第 14–57 行 | `internal/api/api.go` 第 61、81 行；刪 `http.go` 第 14–57 行 | `internal/api/api.go` 第 53、81 行；`internal/api/drill.go` 的失敗次數（見第 3 步）；刪 `http.go` 第 14–64 行 |
 | 4 掛載 | `internal/api/api.go` 第 111 行；`internal/app/app.go` 第 127 行的 `api.Config` 傳 `Conns` | `internal/api/api.go` 第 71 行；`internal/app/app.go` 第 70 行 | `internal/api/api.go` 第 63 行；`internal/app/app.go` 第 79 行 |
 | 5 握手完成 | `internal/room/conn.go` `ServeWS`：第 235 行 `h.signer.Verify` 通過之後 | `internal/table/conn.go` `ServeHTTP`：第 268 行 `Signer.Verify` 通過之後 | `internal/wsconn/wsconn.go` `hello`：第 195 行 `Verifier.Verify` 通過之後（`hello` 收到的 `ctx` 就有票） |
 | 6 指標 | `internal/room/metrics.go` | `internal/table/metrics.go` | 老虎機目前沒有指標端點：先把計數印進日誌，或等改用 `platform/runtime` 的管理埠時接上 |
@@ -77,7 +77,8 @@
 
 | 使用者 | 狀態 |
 |---|---|
-| 搶記憶體、百家樂、老虎機 | 還沒接；各遊戲線照「怎麼接」各開一個 PR |
+| 百家樂 | 已接（連線上限、訪客登入限流） |
+| 搶記憶體、老虎機 | 照「怎麼接」各開一個 PR；老虎機的演練登入失敗次數用 `Exhausted` |
 | 營運後台（`platform/backoffice`） | 公開頁的每來源限流用 `Rate`（`MaxKeys` 1 萬）；來源位址由後台自己的 `clientAddr` 決定，規則同遊戲的 `clientIP` |
 
 ## 不做什麼

@@ -153,6 +153,50 @@ func (x *refRate) allow(a netip.Addr, now time.Time) bool {
 	return true
 }
 
+// spent 是參考實作的「現在沒有額度」：沒有紀錄就是有額度；不改任何狀態。
+func (x *refRate) spent(a netip.Addr, now time.Time) bool {
+	b, ok := x.b[sourcelimit.Key(a)]
+	if !ok {
+		return false
+	}
+	tokens := b.tokens
+	if el := now.Sub(b.last); el > 0 {
+		tokens = min(x.burst, tokens+x.burst*el.Seconds()/x.per.Seconds())
+	}
+	return tokens < 1
+}
+
+// Exhausted 只看不扣（README「登入限流」）：沒有紀錄的來源不建紀錄、不算擋下；用完 Burst 之後為真，補回一個之後為假；
+// 同一個 /64 共用；時鐘倒退不補。給「失敗才扣、到了連對的也擋」的用法（老虎機的演練登入）。
+func TestRateExhausted(t *testing.T) {
+	t.Parallel()
+	r := newRate(t, sourcelimit.RateConfig{Burst: 2, Per: time.Minute, MaxKeys: 10})
+	check := func(a netip.Addr, at time.Duration, want bool) {
+		t.Helper()
+		if got := r.Exhausted(a, t0.Add(at)); got != want {
+			t.Fatalf("Exhausted(%s, t0%+v) = %v，應為 %v", a, at, got, want)
+		}
+	}
+	check(v6a, 0, false)
+	if s := r.Stats(); s != (sourcelimit.RateStats{}) {
+		t.Fatalf("只查沒有紀錄的來源就建了紀錄或計數：%+v", s)
+	}
+	run(t, r, try{v6a, 0, true})
+	check(v6a, 0, false)
+	check(v6a, 0, false)             // 查幾次都不扣
+	run(t, r, try{v6aSame, 0, true}) // 同一個 /64
+	check(v6a, 0, true)
+	check(v6aSame, 0, true)
+	check(v6b, 0, false)
+	check(v6a, -time.Hour, true) // 倒退不補
+	check(v6a, 29*time.Second, true)
+	check(v6a, 31*time.Second, false) // 每分鐘 2 個，30 秒補回一個
+	run(t, r, try{v6a, 31 * time.Second, true}, try{v6a, 31 * time.Second, false})
+	if s := r.Stats(); s.Keys != 1 || s.Limited != 1 {
+		t.Fatalf("Stats() = %+v，應為 1 個來源、擋下 1 次（Exhausted 不算擋下）", s)
+	}
+}
+
 // 表裝得下全部來源時，有上界的版本和參考實作逐次結果相同（上界與擠掉的機制不改變正常情況的結果）。
 func TestRateMatchesReference(t *testing.T) {
 	t.Parallel()
@@ -178,6 +222,13 @@ func TestRateMatchesReference(t *testing.T) {
 				now = now.Add(-time.Duration(rnd.Int64N(int64(cfg.Per))))
 			default:
 				now = now.Add(time.Duration(rnd.Int64N(int64(cfg.Per) / 2)))
+			}
+			// 每一步先查一個隨機的來源：結果和參考實作相同，而且不建紀錄、不扣、不計數（之後的 Allow 與 Stats 照舊比對）
+			if q := pool[rnd.IntN(len(pool))]; r.Exhausted(q, now) != ref.spent(q, now) {
+				t.Fatalf("種子 %d 第 %d 步 Exhausted(%s)：得到 %v；設定 %+v", seed, step, q, !ref.spent(q, now), cfg)
+			}
+			if s := r.Stats(); s.Keys != len(ref.b) {
+				t.Fatalf("種子 %d 第 %d 步：查過之後表有 %d 筆，應為 %d 筆", seed, step, s.Keys, len(ref.b))
 			}
 			a := pool[rnd.IntN(len(pool))]
 			want := ref.allow(a, now)
