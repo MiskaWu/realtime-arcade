@@ -75,6 +75,16 @@ func (r *Rate) Allow(addr netip.Addr, now time.Time) bool {
 	return allowed
 }
 
+// Exhausted 回報來自 addr 的下一次 Allow 會不會被擋，只看不扣：沒有紀錄的來源回 false，不建紀錄、不扣、不算擋下。
+// 給「失敗才扣、用完之後連成功的也擋」的用法：先用 Exhausted 看，失敗時才用 Allow 扣一個。被擠掉的來源從頭算（同 Allow）。
+func (r *Rate) Exhausted(addr netip.Addr, now time.Time) bool {
+	key := Key(addr)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.buckets[key]
+	return ok && r.refill(b, now).tokens < 1
+}
+
 // Stats 回傳目前的筆數與累計次數。
 func (r *Rate) Stats() RateStats {
 	r.mu.Lock()
