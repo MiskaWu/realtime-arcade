@@ -151,7 +151,7 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 | `MR_ADMIN_ADDR` | `127.0.0.1:9090` | 管理埠：只有 `/metrics`；只准本機或私有網段 |
 | `MR_SHUTDOWN_TIMEOUT_MS` | 30000 | 收到停止訊號後，就緒先回 503，再等進行中的請求最多這麼久 |
 | `MR_TRUSTED_PROXIES` | 空 | 受信任代理的單一位址（本機或私有網段），只有它帶的 `X-Real-IP` 算數 |
-| `MR_STAGE` | 正式 | `next` 才有寫入與示範登入；沒設或 `prod` 都關，其他值（包括舊的 `staging`、`local`）啟動失敗 |
+| `MR_STAGE` | 正式 | `next` 才有寫入與示範登入；沒設或 `prod` 都關，其他值（包括舊的 `staging`、`local`）啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗 |
 | `MR_GM_BACCARAT_PORT` | 空 | 百家樂 GM 監聽的埠；有值才接百家樂的真帳（示範身分不能動它），沒給時百家樂也記在替身。正式環境給了就起不來（ADR-0006 決策 5） |
 | `MR_PROJECT` | 空 | 接遊戲時必填：部署的專案名，組出身分 `gm.<專案>.internal`、`baccarat.<專案>.internal` 與位子別名 `<專案>-baccarat-a`、`-b` |
 | `MR_EDGE_NET` | 空 | 接遊戲時必填：edge 網段（IPv4、/24 以內、私有或本機）；位子別名解析到網段外的位址不連 |
