@@ -40,6 +40,25 @@ export interface MyBet {
   readonly state: 'sending' | 'accepted';
 }
 
+/** 注被拿掉的原因：伺服器拒收的理由，加上本機看得到的兩種（送出前連線就斷了、重連後快照裡沒有）。 */
+export type DropReason = RejectReason | 'unsent' | 'not-sent';
+
+/** 被拿掉的一注與原因。 */
+export interface Dropped {
+  readonly bet: MyBet;
+  readonly reason: DropReason;
+}
+
+/**
+ * 提示條：一般提示一次一則、後來的蓋掉先前的；被拿掉的注在提示顯示期間累積，不會被蓋掉。
+ * 注只經由 drop 拿掉，所以畫面上消失的注一定說得到（#79）。字由 toastText 算出。
+ */
+export interface Toast {
+  readonly note: string;
+  readonly dropped: readonly Dropped[];
+  readonly until: number;
+}
+
 export interface GameState {
   readonly conn: Conn;
   /** 連線狀態的補充說明（顯示在遮罩上）。 */
@@ -67,7 +86,7 @@ export interface GameState {
   readonly mine: MyResult | null;
   readonly totals: Totals;
   readonly history: readonly Area[];
-  readonly toast: { readonly text: string; readonly until: number } | null;
+  readonly toast: Toast | null;
 }
 
 export const initialState: GameState = {
@@ -164,8 +183,38 @@ export function outgoingBets(
   }));
 }
 
+/** 還在顯示的提示；已經過期的當成沒有。 */
+function shown(s: GameState, now: number): Toast | null {
+  return s.toast !== null && now < s.toast.until ? s.toast : null;
+}
+
+/** 一般提示：蓋掉先前的一般提示，被拿掉的注的說明留著。 */
 function say(s: GameState, text: string, now: number, ms = TOAST_MS): GameState {
-  return { ...s, toast: { text, until: now + ms } };
+  const cur = shown(s, now);
+  return {
+    ...s,
+    toast: {
+      note: text,
+      dropped: cur?.dropped ?? [],
+      until: Math.max(cur?.until ?? 0, now + ms),
+    },
+  };
+}
+
+/** 拿掉幾注並說明原因：接在還在顯示的說明後面，不蓋掉。 */
+function drop(s: GameState, bets: readonly MyBet[], reason: DropReason, now: number): GameState {
+  if (bets.length === 0) return s;
+  const gone = new Set(bets.map((b) => b.id));
+  const cur = shown(s, now);
+  return {
+    ...s,
+    bets: s.bets.filter((b) => !gone.has(b.id)),
+    toast: {
+      note: '',
+      dropped: [...(cur?.dropped ?? []), ...bets.map((bet) => ({ bet, reason }))],
+      until: Math.max(cur?.until ?? 0, now + TOAST_LONG_MS),
+    },
+  };
 }
 
 /** 收回還沒確認的籌碼；本來就沒有的話不提示。 */
@@ -190,41 +239,61 @@ function newRound(s: GameState, roundId: string): GameState {
   };
 }
 
-/** 一句話的結果：你贏／你輸／退回本金。 */
-export function resultText(r: MyResult): string {
-  const staked = r.returns.reduce((n, b) => n + b.amount, 0);
-  const net = r.returns.reduce((n, b) => n + b.returned, 0) - staked;
-  if (net > 0) return `你贏 ${fmt(net)}`;
-  if (net < 0) return `你輸 ${fmt(-net)}`;
-  return `退回本金 ${fmt(staked)}`;
+/** 這局的淨額：拿回的合計減押的合計。字與金色都看它（#79：兩邊都押、淨輸時不能亮金色）。 */
+export function netOf(r: MyResult): number {
+  return r.returns.reduce((n, b) => n + b.returned - b.amount, 0);
 }
 
-function rejectText(bet: MyBet, reason: RejectReason): string {
-  const what = `${AREA_NAME[bet.area]} ${fmt(bet.amount)}`;
-  switch (reason) {
-    case 'late':
-      return `${what} 晚到，已退回，沒有扣積分`;
-    case 'round-void':
-      return `這局已作廢，${what} 沒有扣積分`;
-    case 'table-paused':
-      return `牌桌暫停中，${what} 沒有扣積分`;
-    case 'over-limit':
-      return `${AREA_NAME[bet.area]}一局最多押 ${fmt(LIMITS[bet.area])}，這注沒有扣積分`;
-    case 'insufficient':
-      return `積分不夠，${what} 沒有押成`;
-    case 'too-many':
-      return '這局押太多次了，請等下一局';
-    case 'busy':
-      return '牌桌忙線中，請再押一次';
-    case 'round-mismatch':
-      // 只說明這則訊息沒有被處理；不說有沒有扣積分（table.md §9）。
-      return `${what} 沒趕上這一局`;
-    case 'bad-area':
-    case 'bad-amount':
-    case 'conflict':
-    case 'unknown':
-      return `${what} 沒有押成，請再押一次`;
+/** 一句話的結果：你贏／你輸／退回本金（每注都原數拿回）／不輸不贏（有贏有輸、剛好打平）。 */
+export function resultText(r: MyResult): string {
+  const net = netOf(r);
+  if (net > 0) return `你贏 ${fmt(net)}`;
+  if (net < 0) return `你輸 ${fmt(-net)}`;
+  if (r.returns.some((b) => b.returned !== b.amount)) return '不輸不贏';
+  return `退回本金 ${fmt(r.returns.reduce((n, b) => n + b.amount, 0))}`;
+}
+
+const label = (bet: MyBet): string => `${AREA_NAME[bet.area]} ${fmt(bet.amount)}`;
+const retry = (what: string): string => `${what} 沒有押成，請再押一次`;
+
+/** 每種原因怎麼說；同一個說法的注合成一句（例如「閒 100、莊 100 晚到」）。 */
+const DROP_TEXT: Readonly<Record<DropReason, (what: string, bets: readonly MyBet[]) => string>> = {
+  late: (what) => `${what} 晚到，已退回，沒有扣積分`,
+  'round-void': (what) => `這局已作廢，${what} 沒有扣積分`,
+  'table-paused': (what) => `牌桌暫停中，${what} 沒有扣積分`,
+  'over-limit': (_, bets) => {
+    const areas = [...new Set(bets.map((b) => b.area))];
+    const caps = areas.map((a) => `${AREA_NAME[a]}一局最多押 ${fmt(LIMITS[a])}`).join('、');
+    return `${caps}，${bets.length > 1 ? '這幾注' : '這注'}沒有扣積分`;
+  },
+  insufficient: (what) => `積分不夠，${what} 沒有押成`,
+  'too-many': () => '這局押太多次了，請等下一局',
+  busy: () => '牌桌忙線中，請再押一次',
+  // 只說明這則訊息沒有被處理；不說有沒有扣積分（table.md §9）。
+  'round-mismatch': (what) => `${what} 沒趕上這一局`,
+  'bad-area': retry,
+  'bad-amount': retry,
+  conflict: retry,
+  unknown: retry,
+  unsent: (what) => `連線中斷，${what} 沒有送出`,
+  'not-sent': (what) => `${what} 沒有送到，沒有扣積分`,
+};
+
+function droppedText(dropped: readonly Dropped[]): string {
+  const groups = new Map<(what: string, bets: readonly MyBet[]) => string, MyBet[]>();
+  for (const d of dropped) {
+    const say = DROP_TEXT[d.reason];
+    const bets = groups.get(say);
+    if (bets === undefined) groups.set(say, [d.bet]);
+    else bets.push(d.bet);
   }
+  return [...groups].map(([say, bets]) => say(bets.map(label).join('、'), bets)).join('；');
+}
+
+/** 提示條上的字：先說被拿掉的注，再接一般提示。 */
+export function toastText(toast: Toast | null, now: number): string {
+  if (toast === null || now >= toast.until) return '';
+  return [droppedText(toast.dropped), toast.note].filter((t) => t !== '').join('；');
 }
 
 /** 重連後：本機送出中的注跟快照比對，不補送（table.md §9）。 */
@@ -234,8 +303,7 @@ function reconcile(before: GameState, after: GameState, m: SnapshotMsg, now: num
   );
   if (unsure.length === 0) return after;
   if (before.roundId === m.roundId) {
-    const what = unsure.map((b) => `${AREA_NAME[b.area]} ${fmt(b.amount)}`).join('、');
-    return say(after, `${what} 沒有送到，沒有扣積分`, now, TOAST_LONG_MS);
+    return drop(after, unsure, 'not-sent', now);
   }
   // 斷線期間換了局：那注有沒有被接受要看那一局的結果，快照有附就已經說了。
   if (m.lastResult?.roundId === before.roundId) return after;
@@ -303,8 +371,7 @@ function onMsg(s: GameState, m: ServerMsg, now: number): GameState {
     case 'rejected': {
       const bet = s.bets.find((b) => b.id === m.betId);
       if (bet === undefined) return s;
-      const bets = s.bets.filter((b) => b.id !== m.betId);
-      return say({ ...s, bets }, rejectText(bet, m.reason), now, TOAST_LONG_MS);
+      return drop(s, [bet], m.reason, now);
     }
     case 'totals':
       return m.roundId === s.roundId ? { ...s, totals: m.totals } : s;
@@ -411,8 +478,8 @@ export function reduce(s: GameState, ev: GameEvent): GameState {
     case 'confirm':
       return onConfirm(s, ev.ids, ev.now);
     case 'unsent': {
-      const bets = s.bets.filter((b) => b.id !== ev.betId);
-      return say({ ...s, bets }, '連線中斷，這注沒有送出', ev.now);
+      const bet = s.bets.find((b) => b.id === ev.betId);
+      return bet === undefined ? s : drop(s, [bet], 'unsent', ev.now);
     }
   }
 }
