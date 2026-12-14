@@ -46,7 +46,7 @@ type accessClaims struct {
 // 憑證缺少、錯誤、不是 POST、或沒開演練登入，回應都和 /v1/ 底下不存在的路徑一樣（404），並計入失敗上限；
 // 失敗到上限的來源連正確的憑證也擋，回應同樣是 404（回 429 就等於說這個路徑存在）。憑證對了才看演練編號與族群的格式。
 // 每一次都先扣一個、憑證對了才退回（platform/sourcelimit 的 Refund）：查和扣在同一次取鎖完成，
-// 同時送來的錯憑證不會在扣之前一起通過（lessons L-104）。成功的演練登入不扣訪客登入的額度（SPEC §3 只限失敗）。
+// 同時送來的錯憑證不會在扣之前一起通過（lessons L-104、L-908）。成功的演練登入不扣訪客登入的額度（SPEC §3 只限失敗）。
 // 憑證的比較方式與營運金鑰相同（opsmetrics.Keys）。日誌不記 Authorization。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
@@ -56,7 +56,7 @@ func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if r.Method != http.MethodPost || !ok || !s.cfg.Drill.Match(tok) {
+	if r.Method != http.MethodPost || !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
 		notFound()
 		return
 	}
