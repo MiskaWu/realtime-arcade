@@ -81,6 +81,7 @@ type Stats struct {
 	FullBets             int64 // 注的紀錄滿了、提早忘局也騰不出空間而拒絕的扣款數
 	FullPlayers          int64 // 玩家數滿了、沒有可以移除的玩家而拒絕的新帳戶數
 	FullAdjustKeys       int64 // GM 鍵的紀錄滿了而拒絕的 GM 調整數
+	BusyAdjustKeys       int64 // 這段時間的新 GM 鍵到了上限而拒絕的 GM 調整數（AdjustBudget.TakeKey）
 }
 
 // Stats 見型別說明。
@@ -144,6 +145,10 @@ func (m *Memory) Adjust(_ context.Context, a Adjustment, caps AdjustBudget) (int
 		if len(m.adjusts) >= m.lim.MaxAdjustKeys {
 			m.stats.FullAdjustKeys++
 			return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, ErrFull)
+		}
+		if caps != nil && !caps.TakeKey() {
+			m.stats.BusyAdjustKeys++
+			return 0, fmt.Errorf("GM 調整 %q：%w", a.Key, ErrBusy)
 		}
 		rec = &adjustRecord{adj: a}
 		acc := m.players[a.Player]

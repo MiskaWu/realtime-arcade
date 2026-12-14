@@ -54,6 +54,8 @@ func Run(t *testing.T, open func(t *testing.T) Target) {
 		{"GM 調整：不合規定的內容不留紀錄", adjustInvalid},
 		{"GM 調整：上限是確定結果，判斷在沒有帳戶之後、餘額不足之前", adjustCap},
 		{"同時送：GM 調整同一個鍵只生效一次、扣回不會超過餘額", concurrentAdjust},
+		{"GM 調整：新鍵數到了上限不留紀錄，被拒的鍵也算、重送不算", adjustKeys},
+		{"同時送：GM 調整的上限與新鍵數上限不會被並行突破", concurrentCap},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -847,11 +849,83 @@ func concurrentAdjust(e *env) {
 	e.invariants([]ledger.PlayerID{"a"}, nil)
 }
 
-// budget 是測試用的 GM 調整上限：單筆 perAdjust、生效的絕對值合計 total（不看時間；時段由呼叫端的實作管）。
-type budget struct{ perAdjust, total, spent int64 }
+// budget 是測試用的 GM 調整上限：單筆 perAdjust、生效的絕對值合計 total、新鍵數 maxKeys（0 表示不限）；
+// 不看時間（時段由呼叫端的實作管）。刻意沒有鎖：帳本要在同一筆交易裡呼叫它，並行時在交易外呼叫會被 -race 抓到。
+type budget struct {
+	perAdjust, total, spent int64
+	maxKeys, keys           int
+}
 
 func (b *budget) Allow(abs int64) bool { return abs <= b.perAdjust && b.spent+abs <= b.total }
 func (b *budget) Spend(abs int64)      { b.spent += abs }
+
+func (b *budget) TakeKey() bool {
+	if b.maxKeys > 0 && b.keys >= b.maxKeys {
+		return false
+	}
+	b.keys++
+	return true
+}
+
+// GM 調整的新鍵數上限：時段內記下的新鍵到了上限，再來的新鍵回 ErrBusy、不留紀錄（同一個鍵稍後再送照常判斷）。
+// 被拒的鍵（沒有帳戶、超過上限…）也算，因為它們留紀錄；重送已有的鍵回原結果、不算。
+func adjustKeys(e *env) {
+	ctx := e.Context()
+	players := []ledger.PlayerID{"a"}
+	e.grant(players...)
+	caps := &budget{perAdjust: 1_000, total: 1_000, maxKeys: 2}
+	if b, err := e.Adjust(ctx, adjust("k1", "a", 500), caps); err != nil || b != ledger.NewPlayerGrant+500 {
+		e.Fatalf("第一把鍵：%d %v", b, err)
+	}
+	if _, err := e.Adjust(ctx, adjust("k2", "unseen", 5), caps); !errors.Is(err, ledger.ErrNoAccount) {
+		e.Fatalf("沒有帳戶：%v", err)
+	}
+	before := e.state(players, nil)
+	late := adjust("k3", "a", 100)
+	if _, err := e.Adjust(ctx, late, caps); !errors.Is(err, ledger.ErrBusy) {
+		e.Fatalf("時段內第三把新鍵：%v，應為 %v", err, ledger.ErrBusy)
+	}
+	if got := e.state(players, nil); got != before || caps.spent != 500 || caps.keys != 2 {
+		e.Fatalf("新鍵數到了上限還動了帳或上限（合計 %d、鍵 %d）：\n前 %s\n後 %s", caps.spent, caps.keys, before, got)
+	}
+	if _, err := e.Adjust(ctx, adjust("k2", "unseen", 5), caps); !errors.Is(err, ledger.ErrNoAccount) || caps.keys != 2 {
+		e.Fatalf("重送被拒過的鍵：%v，鍵 %d", err, caps.keys)
+	}
+	caps.keys = 0 // 時段過了
+	if b, err := e.Adjust(ctx, late, caps); err != nil || b != ledger.NewPlayerGrant+600 || caps.spent != 600 || caps.keys != 1 {
+		e.Fatalf("先前沒留紀錄的鍵再送：%d %v，合計 %d、鍵 %d", b, err, caps.spent, caps.keys)
+	}
+	e.invariants(players, nil)
+}
+
+// 同時送：GM 調整的上限在並行下照樣成立。50 把鍵同時送、每筆都在單筆上限內：生效的合計剛好到上限、不超過，
+// 記下的新鍵剛好到新鍵數上限，其餘不留紀錄。budget 沒有鎖，帳本在交易外呼叫它時 -race 會紅。
+func concurrentCap(e *env) {
+	e.grant("a")
+	caps := &budget{perAdjust: 100, total: 1_000, maxKeys: 20}
+	errs := make([]error, 50)
+	together(len(errs), func(i int) {
+		_, errs[i] = e.Adjust(e.Context(), adjust(fmt.Sprint("k", i), "a", 100), caps)
+	})
+	var applied, capped, busy int
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			applied++
+		case errors.Is(err, ledger.ErrCap):
+			capped++
+		case errors.Is(err, ledger.ErrBusy):
+			busy++
+		default:
+			e.Fatalf("鍵 %d：%v", i, err)
+		}
+	}
+	if applied != 10 || capped != 10 || busy != 30 || caps.spent != 1_000 || caps.keys != 20 || e.balance("a") != ledger.NewPlayerGrant+1_000 {
+		e.Fatalf("生效 %d、超過上限 %d、新鍵數到上限 %d，合計 %d、鍵 %d、餘額 %d；應為 10、10、30，1,000、20、%d",
+			applied, capped, busy, caps.spent, caps.keys, e.balance("a"), ledger.NewPlayerGrant+1_000)
+	}
+	e.invariants([]ledger.PlayerID{"a"}, nil)
+}
 
 // GM 調整的上限（ADR-0006 決策 6）：判斷順序是不合規定、同鍵重送或衝突、沒有帳戶、上限、餘額不足、餘額上限；
 // 超過上限是這個鍵的確定結果（之後上限放寬了重送也不會生效），被拒的不算進合計；沒給上限就不看。
