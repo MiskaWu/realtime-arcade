@@ -27,7 +27,7 @@ permissions: {}
 env:
   PROD_PROJECT: arcade
   PROD_DOMAIN: arcade.miskawu.com
-  GO_VERSION: "1.27.4" # 同 ci.yml
+  GO_VERSION: "1.27.5" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
 
 # 每個 run 步驟都用帶 pipefail 的 bash：沒寫 shell 時 GitHub 跑 `bash -e`，管線前段的失敗會被吞掉（lessons L-023）。

@@ -1,7 +1,7 @@
 // gitleaks 的版本鎖定（docs/references.md §4）。獨立模組：不和 tools/go.mod 的工具共用依賴圖，升級互不牽動。
 module memoryrush/tools/gitleaks
 
-go 1.27.4
+go 1.27.5
 
 tool github.com/zricethezav/gitleaks/v8
 
