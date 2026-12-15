@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,16 +293,54 @@ func TestMiddlewareClosesRejected(t *testing.T) {
 }
 
 // 和三款遊戲同一個 WebSocket 函式庫走真的連線：沒送 Hello 的最舊連線被關掉，送了 Hello 的照常完成握手。
+// 被擠掉的那條有兩種先後，兩種都要收得乾淨：
+//   - 接管完才被擠掉：中介層關掉接管走的連線，處理者讀到斷線；
+//   - 被擠掉時還在接管：函式庫先寫 101、net/http 在接管時就把它送到用戶端，用戶端的 Dial 已經回來，
+//     中介層卻還沒記下這條連線；這時被擠掉，接管回 ErrEvicted、Accept 失敗（CI 偶發的就是這個順序，L-1303）。
 func TestMiddlewareWebSocket(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		slow bool  // 第一條的接管停在「101 已送出」與「交回中介層」之間，第二條完成握手才放行
+		want error // 被擠掉的那條，處理者拿到的結果；nil 表示要在讀取時斷線（不是接管失敗）
+	}{
+		{name: "接管完才被擠掉"},
+		{name: "被擠掉時還在接管", slow: true, want: sourcelimit.ErrEvicted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			websocketEvicted(t, tc.slow, tc.want)
+		})
+	}
+}
+
+// slowHijack 讓接管停在「底層已接管、101 已送到用戶端」之後、交回中介層之前，直到 gate 關上。
+type slowHijack struct {
+	http.ResponseWriter
+	gate <-chan struct{}
+}
+
+func (w slowHijack) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w slowHijack) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		<-w.gate
+	}
+	return conn, rw, err
+}
+
+func websocketEvicted(t *testing.T, slow bool, want error) {
+	t.Helper()
 	c := newConns(t, flat(10, 1, 10))
-	results := make(chan error, 2)
-	srv := httptest.NewServer(c.Middleware(peer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	results, accepted := make(chan error, 2), make(chan struct{}, 2)
+	mw := c.Middleware(peer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ws, err := websocket.Accept(w, r, nil)
 		if err != nil {
-			t.Errorf("Accept：%v", err)
+			results <- err // 被擠掉時還在接管：接管失敗、Accept 回錯誤（三款都直接 return），一樣交回結果，不吞掉
 			return
 		}
+		accepted <- struct{}{}
 		defer func() { _ = ws.CloseNow() }()
 		ctx := context.WithoutCancel(r.Context()) // 三款都這樣延長連線的 context
 		if _, _, err := ws.Read(ctx); err != nil {
@@ -308,17 +348,34 @@ func TestMiddlewareWebSocket(t *testing.T) {
 			return
 		}
 		results <- sourcelimit.FromContext(ctx).Established()
-	})))
+	}))
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	var first atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slow && first.CompareAndSwap(false, true) {
+			w = slowHijack{ResponseWriter: w, gate: gate}
+		}
+		mw.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
+	defer release() // 先放行卡住的接管，srv.Close 才不會等它
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	url := "ws" + strings.TrimPrefix(srv.URL, "http")
-	result := func() error { // 改壞時不要卡到整包測試逾時
+	wait := func(what string, ch <-chan struct{}) { // 改壞時不要卡到整包測試逾時
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatal(what)
+		}
+	}
+	result := func() error {
 		select {
 		case got := <-results:
 			return got
 		case <-ctx.Done():
-			t.Fatal("等不到處理者的結果：被擠掉的連線沒有關掉？")
+			t.Fatal("等不到處理者的結果：被擠掉的連線沒有關掉，或處理者沒交回結果？")
 			return nil
 		}
 	}
@@ -327,13 +384,20 @@ func TestMiddlewareWebSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = idle.CloseNow() }()
+	if !slow {
+		wait("第一條的 Accept 沒回來", accepted) // 中介層已記下接管走的連線，第二條才擠它
+	}
 	hello, _, err := websocket.Dial(ctx, url, nil) //nolint:bodyclose // 同上
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = hello.CloseNow() }()
-	if result() == nil {
-		t.Fatal("沒送 Hello 的那條應被關掉，處理者卻讀到訊息")
+	release()
+	switch got := result(); {
+	case want != nil && !errors.Is(got, want):
+		t.Fatalf("被擠掉的那條應得到 %v，得到 %v", want, got)
+	case want == nil && (got == nil || errors.Is(got, sourcelimit.ErrEvicted)):
+		t.Fatalf("接管完才被擠掉的那條應在讀取時斷線，得到 %v", got)
 	}
 	if _, _, err := idle.Read(ctx); err == nil {
 		t.Fatal("被擠掉的那條在用戶端應讀到連線關閉")
