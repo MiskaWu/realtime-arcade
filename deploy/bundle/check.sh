@@ -38,7 +38,8 @@
 #     預備環境另外要是 sha- 加 7 位十六進位（營運後台照這個格式核對，不合就不啟動）；
 #     營運後台與 GM 後台的單元帶 MR_STAGE，等於這個專案的環境（next 或 prod）；其他單元兩個都不帶
 #   - 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv，讀表是 per-env.sh）：表上列給這個服務在這個環境的每一行（Secret=、Environment=）
-#     恰好一次；表上列給這個服務、但不是這個環境的秘密與路徑變數不在；掛成檔案（type=mount）的秘密只來自這張表
+#     恰好一次；表上列給這個服務、但不是這個環境的秘密與路徑變數不在；掛成檔案（type=mount）的秘密只來自這張表；
+#     內部連線憑據與營運金鑰（名稱有 _svc_、_ops_key_ 或目標是 MR_OPS_KEY…，不分大小寫）只來自這張表，MR_OPS_KEY… 不寫成 Environment=
 #   - 站台設定：每個 reverse_proxy（含一行寫法）恰好一行 header_up X-Real-IP {client_ip}、不改寫 Host；每款掛在 /<遊戲>/（/<遊戲> 用 308 補斜線並保留查詢字串、
 #     handle_path 剝前綴），底下 WebSocket 那段健康看 /healthz、其餘那段看 /readyz；位子的 cookie 叫 <遊戲>_slot；
 #     /metrics、/debug 在根目錄與每款的前綴底下都擋（不分大小寫的正則，實際比對一組路徑）；上游名稱對得上對外範本單元的別名（實例 a、b）
@@ -677,7 +678,15 @@ for f in "$dir"/quadlet/*.container; do
     wanted "$n" "Secret=$v" && continue
     [[ "$v" != *,type=mount,* ]] ||
       err "$n" "Secret=$v：掛成檔案的秘密只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
+    # 統計連線的憑據與營運金鑰（裁決 D-2026-12-15-D-01）：名稱或目標像它們的，不分大小寫，只收表給的（範本直接寫、改名、換變數名都擋）
+    u=${v^^}
+    [[ ! "$u" =~ ^[A-Z0-9_-]+_(SVC|OPS_KEY)_ && ! "$u" =~ ,TARGET=MR_OPS_KEY($|_) ]] ||
+      err "$n" "Secret=$v：內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
   done < <(vals "$f" Container Secret)
+  while IFS='=' read -r k v; do
+    [[ ! "${k^^}" =~ ^MR_OPS_KEY($|_) ]] ||
+      err "$n" "$k=…：營運金鑰只經 Secret= 掛（deploy/bundle/secrets.tsv），不寫成 Environment="
+  done < <(vals "$f" Container Environment)
   while IFS='=' read -r k v; do
     [[ "$k" =~ ^MR_[A-Z0-9_]+_PORT$ ]] || continue
     wanted "$n" "Environment=$k=$v" ||

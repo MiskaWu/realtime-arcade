@@ -21,3 +21,6 @@ next	baccarat	MR_GM_PORT	9200
 next	baccarat	MR_PROJECT	__PROJECT__
 next	baccarat	MR_EDGE_NET	172.30.0.0/24
 next	baccarat	MR_SLOT	%i
+# 營運後台的統計連線：接上的遊戲開統計監聽的埠（營運後台預備站設定的 link.port 同一個值，platform/backoffice 的 TestSiteStatsLinkMatchesDeploy 綁住）。
+# 監聽用的 MR_PROJECT、MR_EDGE_NET、MR_SLOT 和 GM 監聽共用上面那幾列
+next	baccarat	MR_STATS_PORT	9100

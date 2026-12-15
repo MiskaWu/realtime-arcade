@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink/svclinktest"
 )
 
 // 監聽位址讀 MR_ADDR（部署單元給 0.0.0.0:8080）；沒設時只聽本機，免得本機試跑時對外開埠。
@@ -53,12 +59,12 @@ func TestTrustedProxies(t *testing.T) {
 // 接線（L-604）：組好的服務真的把 MR_TRUSTED_PROXIES 交給限流。從 edge 連進來、帶不同 X-Real-IP 的訪客各自一桶；
 // 讀了變數卻沒傳下去時，所有人都算成 edge 一個來源，第二位訪客會跟著拿 429。
 func TestAppLimitsPerVisitorBehindEdge(t *testing.T) {
-	a, err := newApp(slog.New(slog.DiscardHandler), func(k string) string {
+	a, err := newApp(slog.New(slog.DiscardHandler), hostOf(func(k string) string {
 		if k == "MR_TRUSTED_PROXIES" {
 			return "172.30.0.2"
 		}
 		return ""
-	}, t.TempDir())
+	}), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +93,15 @@ func TestAppLimitsPerVisitorBehindEdge(t *testing.T) {
 
 func envOf(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 
+// hostOf 是只有環境變數的主機：沒有任何檔案（讀內部連線的憑據會失敗），時鐘是 svclinktest 的固定時刻。
+func hostOf(getenv func(string) string) backoffice.LinkEnv {
+	return backoffice.LinkEnv{
+		Getenv:   getenv,
+		ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		Now:      svclinktest.Now,
+	}
+}
+
 // page 刷新一次後取公開頁的內容。
 func page(t *testing.T, a app) string {
 	t.Helper()
@@ -104,7 +119,7 @@ func page(t *testing.T, a app) string {
 // next 讀內嵌的預備站設定跑正式模式；其他值不啟動。預備站要有合格式的 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01）。
 func TestStageSelectsMode(t *testing.T) {
 	for _, stage := range []string{"", "prod"} {
-		a, err := newApp(slog.New(slog.DiscardHandler), envOf(map[string]string{"MR_STAGE": stage}), t.TempDir())
+		a, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": stage})), t.TempDir())
 		if err != nil {
 			t.Fatalf("MR_STAGE=%q 應該啟動示範模式：%v", stage, err)
 		}
@@ -113,21 +128,48 @@ func TestStageSelectsMode(t *testing.T) {
 		}
 	}
 	for _, stage := range []string{"staging", "next "} {
-		if _, err := newApp(slog.New(slog.DiscardHandler), envOf(map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"}), t.TempDir()); err == nil {
+		if _, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"})), t.TempDir()); err == nil {
 			t.Errorf("MR_STAGE=%q 不是認得的環境，應該不啟動", stage)
 		}
 	}
 	for _, v := range []string{"", "dev", "unknown", "v1.0.1"} {
-		if _, err := newApp(slog.New(slog.DiscardHandler), envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": v}), t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
+		if _, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": v})), t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
 			t.Errorf("預備站的 MR_BUILD_VERSION=%q 應該不啟動，得到 %v", v, err)
 		}
 	}
 }
 
-// 驗收 BR4：預備站的正式模式沒有示範標示；三款的開關都還關著，各自顯示「檢查中」，沒有任何數字；
-// 頁面寫明只顯示目前部署版本上的演練（SPEC §11 預備環境的寫法）。開關都關著時不讀憑據、不連任何遊戲。
+// 驗收 BR4：預備站的正式模式沒有示範標示；三款都還沒有公開的資料，各自顯示「檢查中」，沒有任何數字；
+// 頁面寫明只顯示目前部署版本上的演練（SPEC §11 預備環境的寫法）。
+// 驗收 BR13：預備站設定打開了百家樂，後台讀部署掛的內部連線憑據與百家樂的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
+// 少了任何一樣就不啟動，不會默默少問一款。這裡連不到百家樂（名稱查不到），頁面照舊沒有數字。
 func TestLiveModeHasNoDemoLabel(t *testing.T) {
-	a, err := newApp(slog.New(slog.DiscardHandler), envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4"}), t.TempDir())
+	ca := svclinktest.NewCA(t)
+	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
+	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4", "MR_OPS_KEY_BACCARAT": key}
+	host := hostOf(envOf(env))
+	host.ReadFile = func(p string) ([]byte, error) {
+		if p != "/run/secrets/svc" {
+			return nil, os.ErrNotExist
+		}
+		return ca.PEM(t, "backoffice.arcade-next.internal", svclink.RoleClient), nil
+	}
+	host.Resolve = func(context.Context, string, uint16) ([]netip.AddrPort, error) {
+		return nil, errors.New("查無此名")
+	}
+
+	noFile := host
+	noFile.ReadFile = hostOf(envOf(env)).ReadFile
+	if _, err := newApp(slog.New(slog.DiscardHandler), noFile, t.TempDir()); err == nil {
+		t.Error("打開了百家樂卻沒有內部連線的憑據，應該不啟動")
+	}
+	noKey := hostOf(envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4"}))
+	noKey.ReadFile = host.ReadFile
+	if _, err := newApp(slog.New(slog.DiscardHandler), noKey, t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
+		t.Errorf("打開了百家樂卻沒有它的營運金鑰（MR_OPS_KEY_BACCARAT），應該不啟動，得到 %v", err)
+	}
+
+	a, err := newApp(slog.New(slog.DiscardHandler), host, t.TempDir())
 	if err != nil {
 		t.Fatalf("預備站應該啟動：%v", err)
 	}
