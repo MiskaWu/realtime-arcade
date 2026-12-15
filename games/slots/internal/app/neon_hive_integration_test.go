@@ -26,11 +26,18 @@ type gatedGame struct {
 	settled chan struct{} // 那一次 Spin 寫完時關閉
 }
 
-func (g *gatedGame) arm() (held, release, settled chan struct{}) {
+// arm 讓下一次 Spin 停住；回傳的 release 由測試呼叫放行（可重複呼叫）。測試結束時一定放行：
+// 中途失敗時停住的那一局不放行，關伺服器會一直等它，失敗變成整包等到逾時、看不到失敗訊息（lessons L-506）。
+func (g *gatedGame) arm(t *testing.T) (held <-chan struct{}, release func(), settled <-chan struct{}) {
+	t.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.gate, g.held, g.settled = make(chan struct{}), make(chan struct{}), make(chan struct{})
-	return g.held, g.gate, g.settled
+	gate := make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(open)
+	g.gate, g.held, g.settled = gate, make(chan struct{}), make(chan struct{})
+	return g.held, open, g.settled
 }
 
 func (g *gatedGame) Spin(ctx context.Context, player string, req settle.SpinRequest) (settle.Round, error) {
@@ -90,7 +97,7 @@ func TestHiveWelcomeBeforeOldSpinSettles(t *testing.T) {
 	s := startWith(t, cfg, nil, wrap)
 	tok := s.login(t)
 	for try := range 30 {
-		held, release, settled := gated.arm()
+		held, release, settled := gated.arm(t)
 		old := s.enterHive(t, tok)
 		id := ids.UUID()
 		old.send(hiveSpin(id, 10, old.commit))
@@ -99,7 +106,7 @@ func TestHiveWelcomeBeforeOldSpinSettles(t *testing.T) {
 		if c.welcome.GetUnacked() != nil {
 			t.Fatalf("第 %d 次：那一局還沒寫進去，Welcome 卻帶了未確認的局", try)
 		}
-		close(release)
+		release()
 		<-settled
 		c.send(hiveSpin(ids.UUID(), 10, c.commit))
 		got := c.recv().GetRejected()
