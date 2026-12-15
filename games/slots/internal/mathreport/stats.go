@@ -29,6 +29,10 @@ type Stats struct {
 	Classes []Class
 	// Banked 是追加流程存起來、之後才付（見 Banked 介面）：類別的追加是存入的值；命中與「贏分 ≥ 總押注」只算基本局，最大入帳用 Class.Pay。
 	Banked bool
+	// Subs 是「一局有幾個子局 → 組合數」（例如連消的掉落次數，engine.md §5.7）；Later 是子局贏分的總和（線注），已算在 Wins 與 Pays 裡。
+	// 追加流程用複合和的款式只窮舉基本局，兩者都只有 0 個子局。
+	Subs  []int64
+	Later int64
 }
 
 // Class 是落在同一個類別的停輪組合：基本局的統計，加上追加流程在這一類的條件分布（單位都是線注）。
@@ -109,6 +113,14 @@ func exhaustFrom(machines Machines, classify Classifier, stop int) (*Stats, erro
 			st.Lines[w.Symbol][w.Count]++
 			st.Pays[w.Symbol][w.Count] += w.Multiplier
 		}
+		for _, sub := range s.Subs() {
+			for _, w := range sub.Wins {
+				st.Lines[w.Symbol][w.Count]++
+				st.Pays[w.Symbol][w.Count] += w.Multiplier
+				st.Later += w.Multiplier
+			}
+		}
+		st.Subs = tally(st.Subs, len(s.Subs()), 1)
 		if classify != nil {
 			c := &st.Classes[classify.Class(s.Window())]
 			c.add(win, 1, win, b2i(win > 0), b2i(win >= st.Units))
@@ -137,6 +149,15 @@ func (c *Class) add(sum, count, most, hits, geBet int64) {
 	c.GeBet += geBet
 }
 
+// tally 把 n 加到 counts[k]，不夠長就補長。
+func tally(counts []int64, k int, n int64) []int64 {
+	for len(counts) <= k {
+		counts = append(counts, 0)
+	}
+	counts[k] += n
+	return counts
+}
+
 func b2i(b bool) int64 {
 	if b {
 		return 1
@@ -150,6 +171,10 @@ func (s *Stats) add(o *Stats) {
 		s.Classes[i].add(c.Sum, c.Count, c.Max, c.Hits, c.GeBet)
 	}
 	s.Cycle += o.Cycle
+	s.Later += o.Later
+	for k, n := range o.Subs {
+		s.Subs = tally(s.Subs, k, n)
+	}
 	for win, n := range o.Wins {
 		s.Wins[win] += n
 	}
@@ -228,12 +253,17 @@ func (s *Stats) GeBetRate() *big.Rat {
 	return big.NewRat(s.wholeCount(func(c Class) int64 { return c.GeBet }, func(win int64) bool { return win >= s.Units }), s.Cycle)
 }
 
-// TriggerRate 是觸發追加流程（類別不是 0）的機率；沒有類別時是 0。
+// TriggerRate 是結果帶面額或子局的機率：追加流程的類別不是 0，或全窮舉帶子局的款式（連消）有子局；兩者都沒有時是 0。
 func (s *Stats) TriggerRate() *big.Rat {
 	var n int64
 	for i, c := range s.Classes {
 		if i > 0 {
 			n += c.Count
+		}
+	}
+	for k, c := range s.Subs { // 全窮舉帶子局的款式（連消）：有子局的組合；其他款式窮舉裡沒有子局，這一項是 0
+		if k > 0 {
+			n += c
 		}
 	}
 	return big.NewRat(n, s.Cycle)

@@ -1,0 +1,45 @@
+slots.title/v1
+id=neon-glacier
+grid=5x3
+symbol=W,WILD,wild
+symbol=S,STAR,normal
+symbol=P,PENGUIN,normal
+symbol=X,AXE,normal
+symbol=F,FLAKE,normal
+symbol=A,ACE,normal
+symbol=K,KING,normal
+symbol=Q,QUEEN,normal
+symbol=J,JACK,normal
+symbol=I,ICE,normal
+mechanic=ways;min_count=3;units=25
+mechanic=cascade;ladder=1,2,3,5,8;max_drops=50
+pay=STAR,3,24
+pay=STAR,4,90
+pay=STAR,5,360
+pay=PENGUIN,3,18
+pay=PENGUIN,4,54
+pay=PENGUIN,5,190
+pay=AXE,3,12
+pay=AXE,4,36
+pay=AXE,5,108
+pay=FLAKE,3,10
+pay=FLAKE,4,24
+pay=FLAKE,5,72
+pay=ACE,3,5
+pay=ACE,4,12
+pay=ACE,5,48
+pay=KING,3,5
+pay=KING,4,11
+pay=KING,5,36
+pay=QUEEN,3,4
+pay=QUEEN,4,10
+pay=QUEEN,5,30
+pay=JACK,3,3
+pay=JACK,4,7
+pay=JACK,5,24
+version=rtp96;rtp=194395337/202500000
+strip=1,K I P I F S S S A I K Q K X J F I A I P K J Q X K F A I Q J
+strip=2,W P F X A K S S S I Q I A I P X J W Q I A I J P X F I K Q J
+strip=3,W P I X I K S S S J Q F A K P I J W I F I K J P X F A I Q J
+strip=4,W P F I A I S S S J W F I Q K P X J F A K W J P I F A I K I
+strip=5,P F I K I S S S Q J I F A P Q X J K F A Q J I P X F I K I J

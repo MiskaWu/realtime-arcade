@@ -47,7 +47,7 @@ func serial(n int, job func(i int)) {
 // heavyTitles 是蒙地卡羅每個種子超過 MinSpins 局的款式（變異數大，SpinsFor）：-race 下要好幾分鐘，
 // 所以 -race 與 -short 跳過，L1 另跑一次不開 -race 的完整測試（game.mk 的 l1-sim-slots）。
 // 沒列在這裡的款式要真的只跑 MinSpins 局，TestHeavyTitlesListed 檢查。
-var heavyTitles = map[string]bool{"neon-quarry": true, "neon-geode": true, "neon-hive": true}
+var heavyTitles = map[string]bool{"neon-quarry": true, "neon-geode": true, "neon-glacier": true, "neon-hive": true}
 
 // heavy 在 -race 或 -short 時跳過大款式的分析。
 func heavy(tb testing.TB, id string) {
@@ -385,6 +385,10 @@ func TestReportsUpToDate(t *testing.T) {
 			}
 			if !bytes.Equal(got, r.Markdown()) {
 				t.Errorf("%s 過期：跑 go run ./games/slots/cmd/mathreport 重新產生", path)
+			}
+			// 報告是產生出來的，和產生它的程式逐位元組相同不代表內容對：固定種子的蒙地卡羅有一項超出範圍就是開獎與數學模型不一致。
+			if bytes.Contains(got, []byte("超出範圍")) {
+				t.Errorf("%s 的蒙地卡羅有超出範圍的種子", path)
 			}
 		})
 	}

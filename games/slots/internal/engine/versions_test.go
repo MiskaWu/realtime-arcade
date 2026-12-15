@@ -15,6 +15,7 @@ var pinned = map[string]map[string]string{
 	"neon-orchard": neonHashes,
 	"neon-quarry":  quarryHashes,
 	"neon-geode":   geodeHashes,
+	"neon-glacier": glacierHashes,
 	"neon-hive":    hiveHashes,
 }
 
