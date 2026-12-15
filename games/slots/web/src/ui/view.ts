@@ -65,10 +65,7 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-// data-feature：有追加流程的款式，直拿時從閒置就替「略過全部」留位置（styles.css 直拿那一段；L-1601）
-const shell = (
-  t: TitleView,
-): string => `<main class="g"${t.feature === undefined ? '' : ` data-feature="${t.feature.kind}"`}>
+const shell = (t: TitleView): string => `<main class="g">
 <header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool rec" type="button">紀錄</button><button class="tool help" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
@@ -120,6 +117,9 @@ export class View {
     must(root, '.mach').append(this.reels.el);
     this.skipButton = must(root, '.skip');
     this.feature = featurePlayer(t, () => this.still.matches);
+    // data-takeover：接管主鍵的流程（播放中出現「略過全部」），直拿時從閒置就替那顆鍵留位置（styles.css 直拿那一段；L-1601）。
+    // 跟著播放的 takeover 走，和顯示「略過全部」是同一個判斷；短演出（蜂巢）不留，免得白空一列。
+    this.main.toggleAttribute('data-takeover', this.feature?.takeover === true);
     if (this.feature !== null) must(root, '.mach').append(this.feature.el);
     const panel = this.feature?.panel ?? null;
     if (panel !== null) must(root, '.win').append(panel);

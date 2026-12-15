@@ -973,10 +973,10 @@ p {
   .chips {
     grid-template-columns: repeat(4, 1fr);
   }
-  /* 有追加流程的款式從閒置就替「略過全部」留好位置：直拿時轉輪靠底對齊，押注區在播放中變高會把轉輪往上推
+  /* 接管主鍵的款式（data-takeover，播放中出現「略過全部」）從閒置就替它留好位置：直拿時轉輪靠底對齊，押注區在播放中變高會把轉輪往上推
      （L-1601：鎖定重轉一開始轉輪往上跳 55 px，播完再跳回來）。按鈕藏起來時（全域的 [hidden] 是 !important），
      押注區後面補一塊和它同高的空位。 */
-  .g[data-feature] .bet:has(> .skip[hidden])::after {
+  .g[data-takeover] .bet:has(> .skip[hidden])::after {
     content: '';
     flex: none;
     height: calc(var(--tap) + var(--gp));

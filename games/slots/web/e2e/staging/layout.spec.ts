@@ -3,12 +3,29 @@
 import { expect, test } from '@playwright/test';
 import { layout, open } from '../helpers';
 
-for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode']) {
+for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-hive']) {
   test(`${title} 閒置時版面不超出、上列不重疊、招牌不被切`, async ({ page }) => {
     await open(page, `?title=${title}`);
     const l = await layout(page);
     expect(l.outside).toEqual([]);
     expect(l.headerHits).toEqual([]);
     expect(l.signCut).toBeLessThanOrEqual(0);
+  });
+}
+
+// 直拿時只有接管主鍵的款式（播放中會出現「略過全部」）從閒置就替它留一列；停輪後的短演出（蜂巢）不出現那顆鍵，
+// 留了就是白空一列。留不留跟著播放的 takeover 走，不跟「有沒有追加流程」走。
+for (const [title, reserve] of [
+  ['neon-geode', true],
+  ['neon-hive', false],
+] as const) {
+  test(`${title} 直拿時${reserve ? '' : '不'}替「略過全部」留位置`, async ({ page }) => {
+    const v = page.viewportSize();
+    test.skip(v === null || v.width >= v.height, '只量直拿');
+    await open(page, `?title=${title}`);
+    const after = await page
+      .locator('.bet')
+      .evaluate((e) => getComputedStyle(e, '::after').content);
+    expect(after !== 'none' && after !== 'normal').toBe(reserve);
   });
 }
