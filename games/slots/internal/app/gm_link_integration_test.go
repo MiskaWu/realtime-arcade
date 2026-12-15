@@ -62,7 +62,7 @@ func TestGMAdjustReachesPlay(t *testing.T) {
 	cfg := gmLinkConfig(t, svclinktest.NewCA(t), 9200) // 監聽組好但不 Start：這裡直接打背後的處理程式
 	cfg.GMCapPerAdjust, cfg.GMCapPerWindow = 1_000, 10_000
 	s := startWith(t, cfg, nil, WithEdgeLookup(loopbackEdge))
-	h := s.app.GMHandler()
+	h := s.app.gm
 	if h == nil {
 		t.Fatal("給了 MR_GM_PORT，GM 監聽應該開")
 	}
@@ -94,7 +94,7 @@ func TestGMAdjustReachesPlay(t *testing.T) {
 	if code, res := gmPost(t, h, "req-2", over); code != http.StatusConflict || res != `{"result":"cap"}` {
 		t.Fatalf("超過設定的單筆上限：%d %s", code, res)
 	}
-	if start(t).app.GMHandler() != nil {
+	if start(t).app.gm != nil {
 		t.Fatal("沒給 MR_GM_PORT，GM 監聽不該開")
 	}
 }
@@ -239,7 +239,7 @@ func TestNoGMLinkInProd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.GMHandler() != nil {
+	if a.gm != nil {
 		t.Fatal("正式環境不開 GM 監聽")
 	}
 	var lc net.ListenConfig

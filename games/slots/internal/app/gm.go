@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"net/netip"
 	"time"
 
@@ -51,14 +50,6 @@ func newGMLink(cfg config.Config, h *gmapi.Handler, addr netip.AddrPort, now fun
 		return nil, fmt.Errorf("建立 GM 監聽: %w", err)
 	}
 	return srv, nil
-}
-
-// GMHandler 是 GM 監聽背後的兩個端點；沒開 GM 監聽時是 nil。L3 直接打它（svclink 的身分與前置條件由 TestServeOpensGMLink 驗）。
-func (a *App) GMHandler() http.Handler {
-	if a.gm == nil {
-		return nil
-	}
-	return a.gm
 }
 
 // closeGM 關 GM 監聽（沒開就什麼都不做）。
