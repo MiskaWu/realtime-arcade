@@ -24,8 +24,9 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 對起好的伺服器跑：映
 回報與 PR「證據」欄用的表由 `scripts/verify-report.sh [fast|L0…L5|all]` 產生，不由模型整理（[ai-workflow.md](ai-workflow.md) §1 第 7 條）。
 
 - 參數對應：`fast` = `make verify-fast`；`L0`…`L5` = `make verify-l0`…`make verify-l5`；`all` = L0–L4 逐層；不帶參數時依下一節「變更範圍 → 必跑層」以 `git diff --name-only main...HEAD` 加上未提交變更決定。
-- 每一層逐一執行並記錄：指令全文、結束碼、耗時（秒）、結果（結束碼 0 才算「通過」）、失敗時輸出的最後 30 行。
-- 輸出 Markdown：第一行 `### 驗證結果：全部通過` 或 `### 驗證結果：N 項失敗`（三級標題：報表要原樣貼進 PR 的「## 證據」段落底下，二級標題會把那個段落切斷，見 lessons L-019）；接著 `| 層 | 指令 | 結果 | 結束碼 | 耗時 |` 表；再來每個失敗層的輸出片段；最後一行列出 commit（`git rev-parse --short HEAD`，有未提交變更時加 `-dirty`）。
+- 每一層逐一執行並記錄：指令全文、結束碼、耗時（秒）、結果（結束碼 0 才算「通過」）。
+- 失敗的層（[驗收 z-verify-report-full](acceptance/z-verify-report-full.md)）：完整輸出存成 repo 根目錄 `verify-logs/<層>-<commit>-<時間>-<亂數>.log`（git 忽略；`VERIFY_LOG_DIR` 可改位置，腳本測試都指到暫存目錄），同一顆重跑不蓋掉；報告寫出檔名與行數、從完整輸出摘出的失敗行（帶行號，最多 40 行：Go 的 `--- FAIL`、`FAIL <套件>`、`panic:` 與測試檔的錯誤行，Playwright 與 vitest 的失敗列，腳本測試的「失敗」，make 的 `***`），再加最後 30 行。偶發紅時看摘出的失敗行或打開檔，不靠重跑。
+- 輸出 Markdown：第一行 `### 驗證結果：全部通過` 或 `### 驗證結果：N 項失敗`（三級標題：報表要原樣貼進 PR 的「## 證據」段落底下，二級標題會把那個段落切斷，見 lessons L-019）；接著 `| 層 | 指令 | 結果 | 結束碼 | 耗時 |` 表；再來每個失敗層的片段（`#### <層> 失敗輸出`：完整輸出的檔名、失敗行、最後 30 行）；最後一行列出 commit（`git rev-parse --short HEAD`，有未提交變更時加 `-dirty`）。
 - 任一層失敗時腳本結束碼為 1。
 
 ## 變更範圍 → 必跑層

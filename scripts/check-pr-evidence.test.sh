@@ -17,7 +17,7 @@ fake_make() { # $1 = 目錄名，$2 = 結束碼；假的 make 會印一行看起
   printf '#!/usr/bin/env bash\necho "## 假 make 印出的二級標題"\nexit %s\n' "$2" >"$tmp/$1/make" || exit 1
   chmod +x "$tmp/$1/make" || exit 1
 }
-report() { PATH="$tmp/$1:$PATH" "$dir/verify-report.sh" L0; }
+report() { PATH="$tmp/$1:$PATH" VERIFY_LOG_DIR="$tmp/logs" "$dir/verify-report.sh" L0; } # 失敗層的完整輸出寫進暫存目錄，不寫進真的 repo
 pr_body() { # 交接文件 05 規定的六個段落，「## 證據」段落放 $1
   printf '## 做了什麼\n\n改了一些東西。\n\n## 驗收條件\n\n- [x] [A1 必要檢查全綠](docs/acceptance/A1.md)：通過\n\n## 證據\n\n%s\n\n## 本次裁決\n\n無\n\n## 請協調線處理\n\n無\n\n## 已知限制\n\n無\n' "$1"
 }

@@ -28,6 +28,9 @@ __pycache__/
 # 部署：Helm 套件在 kind 上演練的報告（deploy/helm/kind.test.sh）
 deploy/helm/out/
 
+# 驗證報告：失敗層的完整輸出（scripts/verify-report.sh）
+/verify-logs/
+
 # Claude Code 個人設定
 .claude/settings.local.json
 
