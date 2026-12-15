@@ -17,19 +17,20 @@ const drillFailsPerMin = 10
 //
 // 憑證缺少、錯誤、或沒開演練登入，回應都和不存在的路徑一樣（404），並計入失敗上限；失敗到上限的來源連正確的憑證也擋，
 // 回應同樣是 404（回 429 就等於說這個路徑存在）。憑證對了才看演練編號與族群的格式，沒有憑證的人探不出這個端點。
+// 計次是先扣一次再比對、憑證對了才退回：先看額度、錯了才扣的話，同時送來的請求都會在扣次之前通過檢查（L-504）。
 // 日誌不記 Authorization。
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
-	if s.drillFails.exhausted(ip, now) {
+	if !s.drillFails.allow(ip, now) {
 		s.fail(w, r, http.StatusNotFound, pb.ApiErrorCode_API_ERROR_CODE_NOT_FOUND)
 		return
 	}
 	tok, ok := keyring.Bearer(r.Header.Get("Authorization"))
 	if !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
-		s.drillFails.allow(ip, now)
 		s.fail(w, r, http.StatusNotFound, pb.ApiErrorCode_API_ERROR_CODE_NOT_FOUND)
 		return
 	}
+	s.drillFails.refund(ip)
 	q := r.URL.Query()
 	player, err := drill.NewPlayer(q.Get("drill_id"), q.Get("bot_cohort"))
 	if err != nil {
