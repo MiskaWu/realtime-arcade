@@ -150,8 +150,10 @@ message Round {
   int64 balance_after = 14;
   // 伺服器時間（Unix 毫秒）。
   int64 time_ms = 15;
-  // 免費遊戲的每一轉，照轉次；沒有免費遊戲的局是空的（game-rules §9.1）。
+  // 追加流程的每一轉，照轉次：免費遊戲（game-rules §9.1）或鎖定重轉（§9.2）；都沒有的局是空的。
   repeated FreeSpin free_spins = 16;
+  // 鎖定重轉觸發時每格的面額（線注倍數），與 window 對齊、空格 0；沒有觸發的局是空的（game-rules §9.2）。
+  repeated int64 values = 17;
 }
 
 // 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。
@@ -163,6 +165,8 @@ message FreeSpin {
   repeated string window = 3;
   // 贏分已乘上免費遊戲的倍數。
   repeated Win wins = 4;
+  // 鎖定重轉：這一轉結束時每格的面額（線注倍數），與盤面對齊、空格 0；這時 stops、window、wins 是空的（game-rules §9.2）。
+  repeated int64 values = 5;
 }
 
 message SpinResult {

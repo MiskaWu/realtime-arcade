@@ -53,15 +53,19 @@ func TestVerifyDetectsTampering(t *testing.T) {
 		return r
 	}
 	other := neon(t, "rtp94")
-	bm := bonusMachine(t)
+	bm, vm := bonusMachine(t), valueMachine(t)
 	find := func(h [32]byte) (*sim.Machine, bool) {
 		if h == bm.Hash() {
 			return bm, true
+		}
+		if h == vm.Hash() {
+			return vm, true
 		}
 		return cat.Machine(h)
 	}
 	bonusOf := func() (fair.Round, int) { return bonusRound(t, bm, seed, find) }
 	bonus, w := bonusOf()
+	valueOf := func() fair.Round { return valueRound(t, vm, seed, find) }
 	otherSeed := seed
 	otherSeed[31] ^= 1
 
@@ -124,6 +128,12 @@ func TestVerifyDetectsTampering(t *testing.T) {
 			r.Subs[w].Wins[0].Amount /= 3
 		}, []string{fmt.Sprintf("subs[%d].wins[0].multiplier", w), fmt.Sprintf("subs[%d].wins[0].amount", w)}},
 		{"Subs.Wins", "藏掉子局的贏分", func(r *fair.Round) { *r, _ = bonusOf(); r.Subs[w].Wins = nil }, []string{fmt.Sprintf("subs[%d].wins", w)}},
+		// 以下換成假的鎖定重轉的局（valueRound）：基本局記面額，之後兩轉子局只有面額（engine.md §5.6、§11）。
+		{"Values", "改基本局的面額", func(r *fair.Round) { *r = valueOf(); r.Values[0]++ }, []string{"values[0]"}},
+		{"Values", "沒觸發的局多了面額", func(r *fair.Round) { r.Values = make([]int64, len(r.Window)) }, []string{"values"}},
+		{"Values", "藏掉基本局的面額", func(r *fair.Round) { *r = valueOf(); r.Values = nil }, []string{"values"}},
+		{"Subs.Values", "改某一轉的面額", func(r *fair.Round) { *r = valueOf(); r.Subs[1].Values[2] = 7 }, []string{"subs[1].values[2]"}},
+		{"Subs.Values", "藏掉某一轉的面額", func(r *fair.Round) { *r = valueOf(); r.Subs[0].Values = nil }, []string{"subs[0].values"}},
 	} {
 		r := base()
 		tc.edit(&r)
@@ -279,4 +289,73 @@ func expectMismatch(tb testing.TB, name string, err error, want []string) {
 			tb.Errorf("%s：指出 %v，應該包含 %s", name, got, f)
 		}
 	}
+}
+
+// valueStep 是假的鎖定重轉（engine.md §5.6）：第 1 輪停在 BAR 時，接著同一個亂數序列替每一格抽面額（0 = 空格）記在基本局，
+// 再記兩轉只有面額的子局（第 2 轉把第 3 格補上 20），最後收一筆面額總和。fair 只照 sim 的結果記錄與重算，用假的流程就能驗面額的每個欄位。
+type valueStep struct{}
+
+func (valueStep) Apply(s *sim.Spin) error {
+	if s.At(0, 0) != 1 {
+		return nil
+	}
+	values := make([]int64, len(s.Window()))
+	for i := range values {
+		v, err := s.Draw(3)
+		if err != nil {
+			return err
+		}
+		values[i] = int64(v) * 10
+	}
+	values[0] = 30 // 觸發的那一格一定有面額
+	s.SetValues(values)
+	first := slices.Clone(values)
+	second := slices.Clone(values)
+	second[2] += 20
+	s.AddSub(sim.Sub{Values: first})
+	s.AddSub(sim.Sub{Values: second})
+	var sum int64
+	for _, v := range second {
+		sum += v
+	}
+	s.AddWin(sim.Win{Symbol: 1, Count: 3, Multiplier: sum})
+	return nil
+}
+
+func valueMachine(tb testing.TB) *sim.Machine {
+	tb.Helper()
+	title := &sim.Title{
+		ID: "test", Name: "測試", Reels: 3, Rows: 1,
+		Symbols: []sim.SymbolDef{{Code: "A", ID: "ACE", Kind: sim.Normal}, {Code: "B", ID: "BAR", Kind: sim.Normal}},
+		Pays:    [][]int64{{0, 0, 0, 8}, {0, 0, 0, 60}},
+	}
+	strip := []sim.Symbol{0, 0, 1}
+	m, err := sim.NewMachine(sim.Config{Title: title, Version: "value", Hash: [32]byte{0xc0}, Strips: [][]sim.Symbol{strip, strip, strip}, Units: 10, Steps: []sim.Step{tripleStep{}, valueStep{}}})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return m
+}
+
+// valueRound 找第一個觸發的序號；面額要照盤面對齊、子局轉次 1 起，而且沒改的底本要通過驗算。
+func valueRound(tb testing.TB, m *sim.Machine, seed fair.Seed, find func([32]byte) (*sim.Machine, bool)) fair.Round {
+	tb.Helper()
+	for nonce := range uint64(200) {
+		r, err := fair.Play(m, seed, fair.Input{ClientSeed: vectorClient, Nonce: nonce, LineBet: 5})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if r.Values == nil {
+			continue
+		}
+		if len(r.Values) != len(r.Window) || len(r.Subs) != 2 || r.Subs[1].Index != 2 || r.Subs[1].Values[2] != r.Values[2]+20 || r.Subs[0].Stops != nil {
+			tb.Fatalf("序號 %d：面額 %v、子局 %+v", nonce, r.Values, r.Subs)
+		}
+		if err := fair.Verify(seed, r, find); err != nil {
+			tb.Fatalf("對照：沒改的面額底本應該通過：%v", err)
+		}
+		return r
+	}
+	tb.Fatal("200 局裡找不到觸發的局")
+	return fair.Round{}
 }

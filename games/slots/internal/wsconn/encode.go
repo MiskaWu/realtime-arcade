@@ -64,10 +64,10 @@ func round(r *settle.Round) *pb.Round {
 		RoundId: r.ID, TitleId: r.Title, Version: version(r.Version), LineBet: r.LineBet, TotalBet: r.TotalBet,
 		Commit: hexOf(r.Commit), ClientSeed: r.ClientSeed, Nonce: r.Nonce, Window: r.Window, TotalWin: r.TotalWin,
 		BalanceBefore: r.BalanceBefore, BalanceAfter: r.BalanceAfter, TimeMs: r.At.UnixMilli(),
-		Stops: stops(r.Stops), Wins: wins(r.Wins),
+		Stops: stops(r.Stops), Wins: wins(r.Wins), Values: r.Values,
 	}
 	for _, s := range r.Subs {
-		out.FreeSpins = append(out.FreeSpins, &pb.FreeSpin{Index: int32(s.Index), Stops: stops(s.Stops), Window: s.Window, Wins: wins(s.Wins)})
+		out.FreeSpins = append(out.FreeSpins, &pb.FreeSpin{Index: int32(s.Index), Stops: stops(s.Stops), Window: s.Window, Wins: wins(s.Wins), Values: s.Values})
 	}
 	return out
 }
