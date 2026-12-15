@@ -29,7 +29,8 @@
 #   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙；服務清單照 deploy/services.json）：任何單元都不拿平台服務的權杖
 #     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（自己的單元也不寫），
 #     也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
-#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
+#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Exec=、Requires=、After=；
+#     Volume= 只有 plat_volume 列了的服務能寫，而且只掛自己的卷 <專案>-x-<服務>.volume 到表上的路徑、MR_STATE_DIR 指到那裡（別的單元不掛它）、
 #     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
 #   - 環境與部署版本（裁決 D-2026-12-11-D-01）：遊戲與營運後台的範本單元帶 MR_BUILD_VERSION，等於自己映像的標籤，
 #     預備環境另外要是 sha- 加 7 位十六進位（營運後台照這個格式核對，不合就不啟動）；
@@ -124,9 +125,13 @@ declare -A val_hint=(
   [Requires]="只收這個部署包裡的單元（$P-<名稱>.service），一行一個"
   [After]="只收這個部署包裡的單元（$P-<名稱>.service），一行一個"
 )
+# 有自己的卷的平台服務（驗收 d-backoffice-real BR12）：服務 → 容器內的掛載點。卷是 <專案>-x-<服務>.volume，只有那個服務自己的單元掛，
+# 而且要掛（MR_STATE_DIR 指到掛載點）：營運後台的界線倒退標記放這裡，重啟、換位子都還在。要加別的服務就加一列，PR 說明為什麼安全
+declare -A plat_volume=([backoffice]=/var/lib/backoffice)
 # unit_stem <檔名>：範本產生的單元檔名才成功，並印出單元的主幹（容器名稱與別名照它取；專案自己的網路印空字串）。範本產生的只有這幾種：
 #   <專案>.network、<專案>-db.volume、<專案>-db.container、<專案>-migrate.container、<專案>-memory-rush@.container、
 #   <專案>-x-<服務>@.container（服務是 deploy/services.json 或 games/ 認得的 id）
+#   <專案>-x-<服務>.volume（服務列在 plat_volume）
 # 名稱照這張表決定，所以正式環境（arcade）的部署包也拿不到預備環境（arcade-next）的名稱。
 unit_stem() {
   local n=$1 id k
@@ -138,6 +143,9 @@ unit_stem() {
     "$P"-x-*@.container)
       id=${n#"$P"-x-} id=${id%@.container}
       [[ "$id" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && "$id" != memory-rush ]] && k=$(svc kind "$id" 2>&1) && [[ "$k" == game || "$k" == platform ]] && echo "$id" ;;
+    "$P"-x-*.volume)
+      id=${n#"$P"-x-} id=${id%.volume}
+      [[ -n "${plat_volume[$id]-}" ]] && echo "$id" ;;
     *) return 1 ;;
   esac
 }
@@ -297,7 +305,7 @@ for f in "$dir"/quadlet/*; do
   if [[ -d "$f" ]]; then
     err "quadlet/$n" "quadlet/ 裡不放資料夾：範本不產生 drop-in（<單元檔>.d/ 這類），單元的設定只寫在單元檔裡"
   elif ! unit_stem "$n" >/dev/null; then
-    err "quadlet/$n" "單元檔名要照固定格式：只收範本產生的 $project.network、$project-db.volume、$project-db.container、$project-migrate.container、$project-memory-rush@.container、$project-x-<服務>@.container（不收以「-」結尾的截名與別的種類）"
+    err "quadlet/$n" "單元檔名要照固定格式：只收範本產生的 $project.network、$project-db.volume、$project-db.container、$project-migrate.container、$project-memory-rush@.container、$project-x-<服務>@.container、$project-x-<服務>.volume（有自己的卷的平台服務）（不收以「-」結尾的截名與別的種類）"
   fi
 done
 # 每一行的原文要是範本的樣子：空行、行首的 # 或 ; 註解、一行一個段名（整行等於 [Unit] 這類，不帶空白）、
@@ -507,9 +515,9 @@ done
 #     值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
 declare -A plat_env=(
   [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
-  [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION"
+  [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION MR_STATE_DIR"
 )
-plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"
+plat_unit_none="Container:Secret Container:Exec Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
   pids=''
@@ -534,6 +542,9 @@ for pc in $pids; do
       [[ "${k^^}" =~ ^MR_${pcu}_ ]] || continue
       err "$n" "$k=$v：不給平台服務 $pc 的變數（範本不寫 MR_${pcu}_…，自己的單元也不寫）"
     done < <(vals "$f" Container Environment)
+    while IFS= read -r v; do
+      [[ "$n" != "$own" && "${v%%:*}" == "$project-x-$pc.volume" ]] && err "$n" "Volume=$v：平台服務 $pc 的卷只給它自己的單元掛"
+    done < <(vals "$f" Container Volume)
   done
   f="$dir/quadlet/$own"
   [[ -f "$f" ]] || continue
@@ -546,6 +557,19 @@ for pc in $pids; do
   for sk in $plat_unit_none; do
     [[ -z "$(vals "$f" "${sk%%:*}" "${sk#*:}")" ]] || err "$own" "平台服務的單元不收 ${sk#*:}=（範本沒有）"
   done
+  # 卷（plat_volume）：列了的服務只掛自己的卷、而且要掛，MR_STATE_DIR 指到掛載點；沒列的服務不收 Volume=
+  want_vol=''
+  [[ -n "${plat_volume[$pc]-}" ]] && want_vol="$project-x-$pc.volume:${plat_volume[$pc]}"
+  while IFS= read -r v; do
+    [[ -n "$want_vol" ]] || { err "$own" "平台服務的單元不收 Volume=（範本沒有；有自己的卷的服務列在 check.sh 的 plat_volume）"; continue; }
+    [[ "$v" == "$want_vol" ]] || err "$own" "Volume=$v：平台服務的單元只掛自己的卷（$want_vol）"
+  done < <(vals "$f" Container Volume)
+  if [[ -n "$want_vol" ]]; then
+    [[ "$(vals "$f" Container Volume)" == "$want_vol" ]] || err "$own" "要掛自己的卷 Volume=$want_vol（狀態放這裡，重啟才還在；範本就是這樣）"
+    [[ -f "$dir/quadlet/$project-x-$pc.volume" ]] || err "$own" "部署包裡要有 $project-x-$pc.volume（範本跟著 $pc 一起放）"
+    [[ "$(vals "$f" Container Environment | grep '^MR_STATE_DIR=' | tail -n 1)" == "MR_STATE_DIR=${plat_volume[$pc]}" ]] ||
+      err "$own" "要有 Environment=MR_STATE_DIR=${plat_volume[$pc]}（指到卷的掛載點，範本就是這樣）"
+  fi
   while IFS='=' read -r k v; do
     [[ " ${plat_env[$pc]-} " == *" $k "* ]] || err "$own" "Environment=$k=$v：平台服務的單元只收範本的環境變數（${plat_env[$pc]:-沒有}）"
     [[ "$v" != *://* ]] || err "$own" "Environment=$k=$v：平台服務的單元不帶網址（範本沒有）"

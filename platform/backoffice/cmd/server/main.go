@@ -34,8 +34,15 @@ const base = "/backoffice/"
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(logger, listenAddr(os.Getenv), os.Getenv); err != nil {
-		logger.ErrorContext(context.Background(), "營運後台結束", "err", err)
+	var err error
+	msg := "營運後台結束"
+	if len(os.Args) > 1 {
+		err, msg = command(os.Args[1:], os.Getenv, os.Stdout), "指令失敗" // 子指令（state.go）：人工清除倒退標記
+	} else {
+		err = run(logger, listenAddr(os.Getenv), os.Getenv)
+	}
+	if err != nil {
+		logger.ErrorContext(context.Background(), msg, "err", err)
 		os.Exit(1) // 進入點唯一的結束碼出口
 	}
 }
@@ -58,11 +65,11 @@ func trustedProxies(getenv func(string) string) ([]netip.Addr, error) {
 func run(logger *slog.Logger, listen string, getenv func(string) string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	dir, err := os.MkdirTemp("", "backoffice-")
+	dir, cleanup, err := stateDir(getenv)
 	if err != nil {
-		return fmt.Errorf("暫存資料夾: %w", err)
+		return err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer cleanup()
 	a, err := newApp(logger, getenv, dir)
 	if err != nil {
 		return err
@@ -90,7 +97,7 @@ func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (a
 	if err != nil {
 		return app{}, err
 	}
-	tracker, err := backoffice.OpenTracker(filepath.Join(stateDir, "state.json"))
+	tracker, err := backoffice.OpenTracker(filepath.Join(stateDir, stateFile))
 	if err != nil {
 		return app{}, fmt.Errorf("狀態檔: %w", err)
 	}
