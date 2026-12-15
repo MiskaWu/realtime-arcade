@@ -26,6 +26,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
@@ -63,17 +64,19 @@ type HashLookup func(ctx context.Context, roomID string, tick uint32) (uint64, b
 
 // Config 是 api 的依賴。
 type Config struct {
-	Signer  *session.Signer
-	Matcher Matcher
-	Store   Store
-	WS      http.Handler // GET /v1/ws（room.Hub）
-	Hash    HashLookup   // nil 表示不掛 /debug/hash
-	Web     fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
-	Clock   clock.Clock
-	Logger  *slog.Logger
-	Guests  *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §4）
-	Conns   *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5）：升級之前就擋
-	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
+	Signer     *session.Signer
+	Matcher    Matcher
+	Store      Store
+	WS         http.Handler // GET /v1/ws（room.Hub）
+	Hash       HashLookup   // nil 表示不掛 /debug/hash
+	Web        fs.FS        // 前端靜態檔；nil 表示不提供。由呼叫端以 os.OpenRoot 開好，名稱含「..」或符號連結指到目錄外都讀不到
+	Clock      clock.Clock
+	Logger     *slog.Logger
+	Guests     *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §4）
+	Conns      *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5）：升級之前就擋
+	Proxies    []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
+	Drill      *opsmetrics.Keys   // 演練憑證（MR_DRILL_KEY）；nil 或空表示沒開演練登入，一律 404
+	DrillFails *sourcelimit.Rate  // 演練登入失敗的每來源上限（protocol.md §4；NewDrillFails）：來源和訪客登入相同
 }
 
 // Server 是 HTTP 處理器。
@@ -102,6 +105,8 @@ func (s *Server) Drain() { s.draining.Store(true) }
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/auth/guest", s.guestLogin)
+	// 不限方法：非 POST 也由 drillLogin 當成失敗、計入上限（限了方法的話，其他方法落到下面 /v1/ 的 404，不計次）。
+	mux.HandleFunc("/v1/auth/drill", s.drillLogin)
 	mux.HandleFunc("POST /v1/match/join", s.joinMatch)
 	mux.HandleFunc("GET /v1/leaderboard/daily", s.leaderboard)
 	mux.HandleFunc("GET /v1/replays/{match_id}", s.getReplay)
@@ -130,20 +135,23 @@ func (s *Server) guestLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := session.DisplayName(req.GetDisplayName(), ids.Uint64())
-	p := store.Player{ID: ids.UUID(), Name: name}
+	s.issue(w, r, store.Player{ID: ids.UUID(), Name: name}) // 訪客永遠是真人：沒有演練身分
+}
+
+// issue 建立玩家並簽發登入 token；演練身分照 p 簽進去（訪客登入兩欄是空的）。
+func (s *Server) issue(w http.ResponseWriter, r *http.Request, p store.Player) {
 	if err := s.cfg.Store.CreatePlayer(r.Context(), p); err != nil {
 		s.internal(w, r, "建立玩家失敗", err)
 		return
 	}
-	now := s.cfg.Clock.Now()
-	claims := session.Claims{Kind: session.KindAccess, Sub: p.ID, Name: name}
-	tok, err := s.cfg.Signer.Sign(&claims, now, session.AccessTTL)
+	claims := accessClaims{Claims: session.Claims{Kind: session.KindAccess, Sub: p.ID, Name: p.Name}, Drill: p.Drill, Cohort: p.Cohort}
+	tok, err := s.cfg.Signer.Sign(&claims, s.cfg.Clock.Now(), session.AccessTTL)
 	if err != nil {
 		s.internal(w, r, "簽發 access token 失敗", err)
 		return
 	}
 	s.write(w, r, http.StatusOK, &pb.GuestLoginResponse{
-		PlayerId: p.ID, DisplayName: name, AccessToken: tok, ExpiresAt: claims.Exp,
+		PlayerId: p.ID, DisplayName: p.Name, AccessToken: tok, ExpiresAt: claims.Exp,
 	})
 }
 
@@ -162,7 +170,7 @@ func (s *Server) joinMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), JoinTimeout)
 	defer cancel()
-	t, err := s.cfg.Matcher.Join(ctx, match.Player{ID: claims.Sub, Name: claims.Name})
+	t, err := s.cfg.Matcher.Join(ctx, match.Player{ID: claims.Sub, Name: claims.Name, Drill: claims.Drill})
 	switch {
 	case err == nil:
 	case errors.Is(err, match.ErrBusy), errors.Is(err, context.DeadlineExceeded):
@@ -293,8 +301,8 @@ func (s *Server) debugHash(w http.ResponseWriter, r *http.Request) {
 }
 
 // bearer 驗 access_token。
-func (s *Server) bearer(w http.ResponseWriter, r *http.Request) (session.Claims, bool) {
-	var c session.Claims
+func (s *Server) bearer(w http.ResponseWriter, r *http.Request) (accessClaims, bool) {
+	var c accessClaims
 	raw, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
 		s.fail(w, r, pb.ErrorCode_ERROR_CODE_UNAUTHENTICATED)

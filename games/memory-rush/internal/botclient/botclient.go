@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -117,6 +118,40 @@ func (c *Client) Login(ctx context.Context, name string) (*pb.GuestLoginResponse
 		return nil, err
 	}
 	return &out, nil
+}
+
+// ErrInsecureDrill 是服務根不是 https 也不是本機，演練憑證不送（platform/opsmetrics/SPEC.md §3）。
+var ErrInsecureDrill = errors.New("演練憑證只送 https 或本機")
+
+// DrillLogin 用演練憑證登入（protocol.md §4）：簽出的工作階段是 drillID 這個演練、cohort 族群的 bot，配對時只和同一個演練同房。
+// 服務根不是 https、也不是本機（localhost 或迴路位址）時不送出，回 ErrInsecureDrill。
+func (c *Client) DrillLogin(ctx context.Context, name, drillID, cohort, key string) (*pb.GuestLoginResponse, error) {
+	u, err := c.resolve("v1/auth/drill")
+	if err != nil {
+		return nil, err
+	}
+	if !secretSafe(u) {
+		return nil, fmt.Errorf("%s://%s: %w", u.Scheme, u.Host, ErrInsecureDrill)
+	}
+	q := url.Values{"drill_id": {drillID}, "bot_cohort": {cohort}}
+	var out pb.GuestLoginResponse
+	if err := c.post(ctx, "v1/auth/drill?"+q.Encode(), key, &pb.GuestLoginRequest{DisplayName: name}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// secretSafe 回報 u 能不能帶秘密：https，或 http 但主機是本機。
+func secretSafe(u *url.URL) bool {
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		ip, err := netip.ParseAddr(h)
+		return h == "localhost" || err == nil && ip.IsLoopback()
+	}
+	return false
 }
 
 // Join 配對（長輪詢）。

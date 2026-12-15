@@ -51,6 +51,9 @@
 | 有 `MR_STATS_PORT` 才開統計監聽，這時營運金鑰、edge 網段（/24 或更窄）、專案、位子都要給，埠不和公開埠、管理埠相同；監聽綁在 edge 網段裡自己的位址；組不起來（憑據讀不到或是別款的、找不到 edge 位址）就不啟動；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計監聽對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsLinkFailsFast`、`TestServeOpensStatsLink`、`TestStatsListenerIsOptional` |
 | 管理埠的主機只收 IP 字面值或 localhost；開埠之後再驗實際綁到的位址，不是本機或私有網段就不啟動 | 主機名與 `0:port` 這類縮寫綁到哪裡由解析器與作業系統決定，設定檢查驗不到 | `TestBindAddressGuards`、`TestServeChecksBoundAddresses` |
 | 部署版本讀 `MR_BUILD_VERSION`（映像標籤）：統計的 `build_version`、`Describe`、`Welcome.server_build` 與重播檔共用；格式不合不啟動，沒給時用 git 版本 | 預備站後台只公開目前部署版本上的演練（裁決 D-2026-12-11-D-01），版本對不上就不公開 | `TestBuildVersion`、`TestServeOpensStatsLink` |
+| 演練身分只由伺服器簽發：演練登入要演練憑證（`MR_DRILL_KEY`，比較方式與營運金鑰相同），失敗不分原因一律和不存在的路徑一樣回 404 並計入上限（每個來源每分鐘 10 次），到了上限也是 404；憑證對了才看演練編號與族群的格式；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | SPEC §3：真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestDrillKey`、`TestDrillLoginOnlyOverSafeTransport`、`TestLoginFunc` |
+| 演練登入的玩家算成那個演練的 bot：玩家記著演練與族群（兩個一起給），統計讀場時跟著座位讀出來；訪客是真人、補位 bot 是 `fill`；演練的 bot 不上每日排行榜 | SPEC §3：後台分得出演練、族群、補位 bot 與真人；排行榜只有真人 | `TestDrillSeatsAreDrillBots`、`TestMemoryOpsContract`、`TestPostgresOpsContract` |
+| 演練與真人不同房：演練工作階段與真人同時排隊永遠不同房（含只差一個座位就滿房、演練先到、真人先到、斷線重連）；真人一組、每個演練各一組，各自排隊與計時，排隊中的組也算進房間上限 | SPEC §9、§11 開放的前提：真人不會和演練的 bot 同房，演練的數字也不混進真人 | `TestDrillNeverMeetsHumans`、`TestDrillLobbiesNeverMix`、`TestDrillDoesNotFillHumanRoom`、`TestPendingGroupsCountTowardRoomLimit` |
 | 範圍與列數的上限照 SPEC §4（本文與同時查詢的上限在外殼） | 後台查詢不拖垮遊戲 | `TestQueryRejectsBadShapes`、`TestQueryRejectsTooManyRows` |
 | 查詢範圍兩端限在 0 到 2^53 毫秒，先限值域再相減與分桶 | 相減溢位會繞過範圍上限、讓分鐘桶配置失敗（game-rules §15） | `TestQueryRejectsBadShapes` |
 | 結算與退款紀錄由房間從事件組出，分錄由 sim 的籌碼帳寫下，兩側和局紀錄同一個交易落庫；加總等於座位總帳 | SPEC §6.3：兩條程式路徑才算對帳；狀態雜湊與黃金重播不變 | `TestOutcomeCarriesOpsRecords`、`TestEveryMoveIsJournaled`、`TestJournalAgreesWithSeatTotals`、`TestMarketIndependence` |
