@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 type dealVector struct {
@@ -53,12 +53,12 @@ func TestDealVectors(t *testing.T) {
 		if err != nil || len(b) != 32 || len(v.PRF) != rules.Positions || len(v.Returns) != rules.NumAreas {
 			t.Fatalf("向量 %d 格式不對：%v", i, err)
 		}
-		seed := prf.Seed(b)
-		if commit := prf.Commit(&seed); hex.EncodeToString(commit[:]) != v.Commit {
+		seed := fairness.Seed(b)
+		if commit := fairness.Commit(&seed); hex.EncodeToString(commit[:]) != v.Commit {
 			t.Errorf("向量 %d：承諾 %x，應為 %s", i, commit, v.Commit)
 		}
 		for k, want := range v.PRF {
-			if got := prf.PRF(&seed, 1, uint64(k)); strconv.FormatUint(got, 10) != want {
+			if got := fairness.PRF(&seed, 1, uint64(k)); strconv.FormatUint(got, 10) != want {
 				t.Errorf("向量 %d：PRF(%d) = %d，應為 %s", i, k, got, want)
 			}
 		}
@@ -96,7 +96,7 @@ func TestDealMatchesSpecShuffle(t *testing.T) {
 				a[c] = Card(c)
 			}
 			for i := range uint64(6) {
-				j := i + prf.Uniform(prf.PRF(&seed, 1, i), 416-i)
+				j := i + fairness.Uniform(fairness.PRF(&seed, 1, i), 416-i)
 				a[i], a[j] = a[j], a[i]
 			}
 			if got := Deal(&seed); !slices.Equal(got[:], a[:6]) {
@@ -133,7 +133,7 @@ func TestCardMapping(t *testing.T) {
 // 有共用狀態時順序會改變結果，或被 race 偵測到。
 func TestDeterminism(t *testing.T) {
 	t.Parallel()
-	play := func(seed prf.Seed) ([rules.Positions]Card, Result) {
+	play := func(seed fairness.Seed) ([rules.Positions]Card, Result) {
 		cards := Deal(&seed)
 		return cards, Resolve(cards)
 	}
@@ -142,7 +142,7 @@ func TestDeterminism(t *testing.T) {
 		result Result
 	}
 	r := rng(7)
-	seeds := make([]prf.Seed, 500)
+	seeds := make([]fairness.Seed, 500)
 	want := make([]outcome, len(seeds))
 	for i := range seeds {
 		seeds[i] = r.seed()

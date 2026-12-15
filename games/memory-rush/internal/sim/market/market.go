@@ -6,8 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // Event 是一則行情事件。
@@ -37,22 +37,22 @@ func (c *Curve) Digest() [sha256.Size]byte {
 }
 
 // Events 依 §8 推導本局事件。
-func Events(seed *prf.Seed) []Event {
-	e := rules.MarketMinEvents + prf.Uniform(prf.PRF(seed, rules.StreamMarketEvent, 0), rules.MarketEventSpan)
+func Events(seed *fairness.Seed) []Event {
+	e := rules.MarketMinEvents + fairness.Uniform(fairness.PRF(seed, rules.StreamMarketEvent, 0), rules.MarketEventSpan)
 	evs := make([]Event, 0, e)
 	for i := range e {
 		c := 16 * (i + 1)
-		start := rules.EventStartMin + prf.Uniform(prf.PRF(seed, rules.StreamMarketEvent, c+0), rules.EventStartSpan)
-		kind := rules.Kind(1 + prf.Uniform(prf.PRF(seed, rules.StreamMarketEvent, c+1), rules.NumKinds))
-		cut := prf.PPM(prf.PRF(seed, rules.StreamMarketEvent, c+2)) < rules.EventCutPPM
-		mu := prf.PRF(seed, rules.StreamMarketEvent, c+3)
+		start := rules.EventStartMin + fairness.Uniform(fairness.PRF(seed, rules.StreamMarketEvent, c+0), rules.EventStartSpan)
+		kind := rules.Kind(1 + fairness.Uniform(fairness.PRF(seed, rules.StreamMarketEvent, c+1), rules.NumKinds))
+		cut := fairness.PPM(fairness.PRF(seed, rules.StreamMarketEvent, c+2)) < rules.EventCutPPM
+		mu := fairness.PRF(seed, rules.StreamMarketEvent, c+3)
 		ev := Event{Start: uint32(start), Kind: kind}
 		if cut {
 			ev.News = rules.NewsProductionCut
-			ev.Magnitude = int64(rules.CutMagnitudeMin + prf.Uniform(mu, rules.CutMagnitudeSpan))
+			ev.Magnitude = int64(rules.CutMagnitudeMin + fairness.Uniform(mu, rules.CutMagnitudeSpan))
 		} else {
 			ev.News = rules.NewsOrderCancel
-			ev.Magnitude = int64(rules.CxlMagnitudeMin + prf.Uniform(mu, rules.CxlMagnitudeSpan))
+			ev.Magnitude = int64(rules.CxlMagnitudeMin + fairness.Uniform(mu, rules.CxlMagnitudeSpan))
 		}
 		evs = append(evs, ev)
 	}
@@ -72,7 +72,7 @@ func Factor(e Event, t uint32) int64 {
 }
 
 // Build 算出整局行情。
-func Build(seed *prf.Seed) *Curve {
+func Build(seed *fairness.Seed) *Curve {
 	c := &Curve{Events: Events(seed)}
 	var base [rules.NumKinds]int64
 	for k := range base {
@@ -96,8 +96,8 @@ func Build(seed *prf.Seed) *Curve {
 		}
 		for k := range rules.NumKinds {
 			amp := rules.MarketAmp[k]
-			u := prf.PRF(seed, rules.StreamMarketNoise, uint64(t)*8+uint64(k))
-			noise := int64(prf.Uniform(u, uint64(2*amp+1))) - amp
+			u := fairness.PRF(seed, rules.StreamMarketNoise, uint64(t)*8+uint64(k))
+			noise := int64(fairness.Uniform(u, uint64(2*amp+1))) - amp
 			base[k] += base[k] * (rules.MarketDrift[k] + noise) / 1_000_000
 		}
 	}

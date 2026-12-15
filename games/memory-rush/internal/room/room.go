@@ -17,10 +17,10 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/replay"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 房間參數（netcode §13）。
@@ -63,7 +63,7 @@ type Persister interface {
 type Config struct {
 	ID, MatchID string
 	Seats       [rules.Seats]Seat
-	Seed        prf.Seed
+	Seed        fairness.Seed
 	BotSeed     uint64
 	HelloWait   time.Duration
 	Clock       clock.Clock
@@ -341,8 +341,8 @@ func (r *Room) announcePresence(seat uint8, connected bool) {
 	r.presence = append(r.presence, ev)
 }
 
-func commitOf(seed prf.Seed) []byte {
-	c := prf.Commit(&seed)
+func commitOf(seed fairness.Seed) []byte {
+	c := fairness.Commit(&seed)
 	return c[:]
 }
 
@@ -553,7 +553,7 @@ func (r *Room) finish(ctx context.Context, now time.Time) {
 	log := r.rec.Finish(r.state)
 	out := &Outcome{
 		RoomID: r.cfg.ID, MatchID: r.cfg.MatchID, Seats: r.cfg.Seats, StartedAt: r.startedAt, EndedAt: now,
-		Seed: r.cfg.Seed, Commit: prf.Commit(&r.cfg.Seed), FinalHash: r.state.Hash(), Results: r.state.Results(),
+		Seed: r.cfg.Seed, Commit: fairness.Commit(&r.cfg.Seed), FinalHash: r.state.Hash(), Results: r.state.Results(),
 		Replay: log, Result: result, Ops: r.ops.recs,
 	}
 	r.cfg.Logger.InfoContext(ctx, "一局結束", "room_id", r.cfg.ID, "match_id", r.cfg.MatchID,

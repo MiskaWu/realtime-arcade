@@ -76,7 +76,7 @@ concurrency:
 permissions: {}
 
 env:
-  GO_VERSION: "1.27.4" # 同 ci.yml
+  GO_VERSION: "1.27.5" # 同 ci.yml
   NODE_VERSION: "24.23.0" # 同 ci.yml
   NEXT_PROJECT: arcade-next
   NEXT_DOMAIN: arcade-next.miskawu.com

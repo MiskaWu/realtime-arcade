@@ -13,7 +13,7 @@
 #   /app/bin/healthcheck   容器健康檢查（Quadlet 的 HealthCmd）
 #   /app/bin/goose         資料庫遷移（部署時先跑 goose up 再起伺服器）
 
-ARG GO_IMAGE=docker.io/library/golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+ARG GO_IMAGE=docker.io/library/golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb
 ARG NODE_IMAGE=docker.io/library/node:24.23.0-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 ARG RUNTIME_IMAGE=gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 # 收哪些服務讀宣告（遊戲：games/<id>/game.mk；平台服務：deploy/services.json），不在這裡走訪目錄猜；由 deploy/Makefile 傳入原始碼目錄：

@@ -12,9 +12,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/geom"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/spawn"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 共用向量（games/memory-rush/shared/testdata，由 games/memory-rush/cmd/genvectors 產生）：Go 與前端各跑一次，鎖定兩邊逐位元相同。
@@ -30,13 +30,13 @@ func loadVectors(t *testing.T, name string, v any) {
 	}
 }
 
-func parseSeed(t *testing.T, s string) prf.Seed {
+func parseSeed(t *testing.T, s string) fairness.Seed {
 	t.Helper()
 	b, err := hex.DecodeString(s)
 	if err != nil || len(b) != 32 {
 		t.Fatalf("種子格式錯誤：%q", s)
 	}
-	var seed prf.Seed
+	var seed fairness.Seed
 	copy(seed[:], b)
 	return seed
 }
@@ -63,8 +63,8 @@ func TestVectorsPRF(t *testing.T) {
 	}
 	for i, v := range vs {
 		seed := parseSeed(t, v.Seed)
-		u := prf.PRF(&seed, v.Stream, u64(t, v.Counter))
-		if u != u64(t, v.Out) || prf.Uniform(u, u64(t, v.N)) != u64(t, v.Uniform) || prf.PPM(u) != v.PPM {
+		u := fairness.PRF(&seed, v.Stream, u64(t, v.Counter))
+		if u != u64(t, v.Out) || fairness.Uniform(u, u64(t, v.N)) != u64(t, v.Uniform) || fairness.PPM(u) != v.PPM {
 			t.Fatalf("向量 %d 不符", i)
 		}
 	}
@@ -126,7 +126,7 @@ func TestVectorsMarketSpawnRoll(t *testing.T) {
 	loadVectors(t, "market_vectors.json", &vs)
 	for i, v := range vs {
 		seed := parseSeed(t, v.Seed)
-		commit := prf.Commit(&seed)
+		commit := fairness.Commit(&seed)
 		if hex.EncodeToString(commit[:]) != v.Commit {
 			t.Fatalf("向量 %d：承諾不符", i)
 		}
@@ -162,12 +162,12 @@ func TestVectorsMarketSpawnRoll(t *testing.T) {
 		}
 		for _, r := range v.Rolls {
 			k := rules.Kind(r[1])
-			if killed := prf.PPM(prf.PRF(&seed, rules.StreamRoll, uint64(r[0]))) < rules.Kinds[k].KillPPM; killed != (r[2] == 1) {
+			if killed := fairness.PPM(fairness.PRF(&seed, rules.StreamRoll, uint64(r[0]))) < rules.Kinds[k].KillPPM; killed != (r[2] == 1) {
 				t.Fatalf("向量 %d：子彈 %d 擲骰不符", i, r[0])
 			}
 		}
 		for _, f := range v.Fakes {
-			if fake := prf.PPM(prf.PRF(&seed, rules.StreamFake, uint64(f[0]))) < rules.RefurbFakePPM; fake != (f[1] == 1) {
+			if fake := fairness.PPM(fairness.PRF(&seed, rules.StreamFake, uint64(f[0]))) < rules.RefurbFakePPM; fake != (f[1] == 1) {
 				t.Fatalf("向量 %d：目標 %d 真假不符", i, f[0])
 			}
 		}

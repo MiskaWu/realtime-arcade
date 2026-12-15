@@ -12,7 +12,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 type fakeRooms struct {
@@ -70,7 +70,7 @@ func newManager(t *testing.T, rooms *fakeRooms, maxRooms int) *Manager {
 			n++
 			return fmt.Sprintf("id-%d", n)
 		},
-		NewSeed:    func() prf.Seed { return prf.Seed{1} },
+		NewSeed:    func() fairness.Seed { return fairness.Seed{1} },
 		NewBotSeed: func() uint64 { return 7 },
 	}, nil)
 }

@@ -13,8 +13,8 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
-	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/prf"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 )
 
 // 錯誤。api 把它們對映到 ErrorCode（protocol.md §6）。
@@ -54,7 +54,7 @@ type Config struct {
 	Logger      *slog.Logger
 	ServerBuild string
 	NewID       func() string
-	NewSeed     func() prf.Seed
+	NewSeed     func() fairness.Seed
 	NewBotSeed  func() uint64
 }
 
