@@ -53,6 +53,7 @@ type Server struct {
 	conns  *sourcelimit.Conns
 	target Target
 	http   *http.Server
+	listen func(ctx context.Context, network, address string) (net.Listener, error) // 開埠；測試換成回報別的位址的替身
 	stats  struct{ notEdge, limited, handshake atomic.Uint64 }
 
 	mu      sync.Mutex
@@ -83,6 +84,8 @@ func NewServer(cfg ServerConfig, routes ...Route) (*Server, error) {
 		return nil, fmt.Errorf("%w：要綁 edge 網段裡自己的 IPv4 位址，不收未指定位址（%s）", ErrConfig, cfg.Addr)
 	case !cfg.Edge.IsValid() || !cfg.Edge.Addr().Is4() || cfg.Edge.Bits() < edgeMinBits || cfg.Edge.Masked() != cfg.Edge:
 		return nil, fmt.Errorf("%w：edge 網段要是 IPv4 /24 或更窄（%s）", ErrConfig, cfg.Edge)
+	case !internal(cfg.Edge.Addr()):
+		return nil, fmt.Errorf("%w：edge 網段要是本機或私有網段（%s）", ErrConfig, cfg.Edge)
 	case !cfg.Edge.Contains(cfg.Addr.Addr()):
 		return nil, fmt.Errorf("%w：%s 不在 edge 網段 %s 裡", ErrConfig, cfg.Addr, cfg.Edge)
 	case cfg.PerSource < 1 || cfg.PerSource > maxPerSource:
@@ -107,6 +110,7 @@ func NewServer(cfg ServerConfig, routes ...Route) (*Server, error) {
 		return nil, fmt.Errorf("%w：%w", ErrConfig, err)
 	}
 	s := &Server{cfg: cfg, conns: conns, target: Target{Slot: cfg.Slot, Boot: newBoot()}}
+	s.listen = (&net.ListenConfig{}).Listen
 	s.tls = cfg.Bundle.tlsConfig(cfg.Caller, cfg.Now)
 	mux, err := newMux(cfg.Scope, s.target, routes)
 	if err != nil {
@@ -159,10 +163,13 @@ func (s *Server) Start() (net.Addr, error) {
 	if s.started {
 		return nil, fmt.Errorf("%w：Start 只能呼叫一次", ErrConfig)
 	}
-	var lc net.ListenConfig
-	raw, err := lc.Listen(context.Background(), "tcp4", s.cfg.Addr.String())
+	raw, err := s.listen(context.Background(), "tcp4", s.cfg.Addr.String())
 	if err != nil {
 		return nil, fmt.Errorf("監聽 %s：%w", s.cfg.Addr, err)
+	}
+	if err := s.checkBound(raw.Addr()); err != nil {
+		_ = raw.Close()
+		return nil, err
 	}
 	s.started = true
 	s.ln = newListener(s, raw)
@@ -177,4 +184,18 @@ func (s *Server) Start() (net.Addr, error) {
 // Shutdown 立刻關監聽（不再收新連線、進行中的握手放棄），等進行中的請求做完或 ctx 到期。
 func (s *Server) Shutdown(ctx context.Context) error {
 	return s.http.Shutdown(ctx) //nolint:wrapcheck // 原樣交還 net/http 的錯誤（例如 ctx 到期）
+}
+
+// checkBound 驗開埠之後實際綁到的位址：要是 edge 網段裡的 IPv4（網段在 NewServer 已驗過是本機或私有網段）。
+// 設定只收 IP 字面值，這裡是雙保險，和各遊戲管理埠「開埠之後再驗」同一個做法（L-103）。
+func (s *Server) checkBound(a net.Addr) error {
+	tcp, ok := a.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("%w：實際綁到的不是 TCP 位址（%s）", ErrConfig, a)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if ip = ip.Unmap(); !ok || !ip.Is4() || !s.cfg.Edge.Contains(ip) {
+		return fmt.Errorf("%w：實際綁到 %s，不在 edge 網段 %s 裡", ErrConfig, a, s.cfg.Edge)
+	}
+	return nil
 }
