@@ -77,7 +77,8 @@ func ValidGMID(s string) bool {
 type AdjustBudget interface {
 	// Allow 回報絕對值 abs 的一筆調整放不放行（單筆上限，以及這段時間的合計加上它）。
 	Allow(abs int64) bool
-	// Spend 記下一筆生效的調整（絕對值 abs）。被拒的、重送的不記。
+	// Spend 記下一筆生效的調整（絕對值 abs）。被拒的、重送的不記。記憶體儲存在同一個原子操作裡呼叫；
+	// 換成資料庫之類寫入可能失敗的儲存時，要在寫入確定成功之後才呼叫，否則寫入失敗的調整會佔掉這段時間的額度。
 	Spend(abs int64)
 	// TakeKey 記一把新的 GM 鍵：這段時間記下的新鍵到了上限就回 false。在留下紀錄之前呼叫，重送已有的鍵不呼叫；
 	// 被拒的鍵也留紀錄，所以也算。拿不到就不留紀錄、回 ErrBusy。
