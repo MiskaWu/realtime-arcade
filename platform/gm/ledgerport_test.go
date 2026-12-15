@@ -26,3 +26,22 @@ func TestPlayerAccountCannotBeSystem(t *testing.T) {
 		t.Errorf("GM 調整帳戶 %q 不是系統帳戶", gm.AdjustAccount)
 	}
 }
+
+// 從帳戶讀回玩家：只有 PlayerAccount 建得出來的帳戶讀得回來，系統帳戶與格式不對的都不是玩家（遊戲帳本的轉接器用）。
+func TestAccountPlayer(t *testing.T) {
+	t.Parallel()
+	for _, p := range []gm.PlayerID{"p1", "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71", "sys"} {
+		a, err := gm.PlayerAccount(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := a.Player(); !ok || got != p {
+			t.Errorf("%q.Player() = %q, %v，要 %q", a, got, ok, p)
+		}
+	}
+	for _, a := range []gm.Account{gm.AdjustAccount, "player/", "player/p 1", "player/a/b", "players/p1", "p1", ""} {
+		if p, ok := a.Player(); ok {
+			t.Errorf("%q.Player() = %q，不該是玩家", a, p)
+		}
+	}
+}
