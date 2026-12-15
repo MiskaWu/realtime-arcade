@@ -2,6 +2,8 @@ packages:
   - games/*/web
   # 共用的測試工具（tools/netsim、tools/uicheck）；tools/ 底下沒有 package.json 的目錄（Go 工具的 go.mod）不算套件
   - tools/*
+  # 平台模組頁面的瀏覽器測試（platform/gm/e2e）：測試自己起該模組的服務
+  - platform/*/e2e
 minimumReleaseAgeExclude:
   - globster@1.0.1
   - knip@6.51.1

@@ -50,6 +50,8 @@ override GAMES_buf    := $(call games_with,buf)
 override GAMES_server := $(call games_with,server)
 # 共用的前端測試工具（tools/<名稱>/package.json：netsim、uicheck）。不是遊戲，不受 GAME 影響；格式、lint、L1、L4 都會跑它們自己的檢查與測試。
 override TOOLS_web    := $(patsubst tools/%/package.json,%,$(sort $(wildcard tools/*/package.json)))
+# 平台模組頁面的瀏覽器測試（platform/<模組>/e2e/package.json：gm）。不受 GAME 影響；格式、lint、L4 會跑它們，L4 先建該模組的服務（bin/<模組>-server）。
+override PLATFORM_e2e := $(patsubst platform/%/e2e/package.json,%,$(sort $(wildcard platform/*/e2e/package.json)))
 # 能力宣告的守門（追蹤單 #51；lessons L-031、L-035）：宣告要和目錄樹對得上，兩個方向都擋。
 # 守門在每一次 make 解析時都跑，用的就是各層即將走訪的 GAMES_<能力>，不是另外模擬一次 include：
 # 有標誌檔卻沒宣告，該層會被略過；宣告了卻沒有標誌檔，該層對空氣跑。看的是求值結果，不看 game.mk 的字面；擋不到的寫法見 lessons L-035。
@@ -168,7 +170,7 @@ proto-check: ## buf lint / format / breaking（基準 origin/main）
 
 ##@ 格式與靜態檢查（L0）
 # Go 的格式化走 golangci-lint fmt，套用 .golangci.yml 的 gofumpt（含 extra 規則）與 gci，各處結果一致。
-fmt: fmt-go $(addprefix fmt-web-,$(GAMES_web)) $(addprefix fmt-tool-,$(TOOLS_web)) ## 格式化全部
+fmt: fmt-go $(addprefix fmt-web-,$(GAMES_web)) $(addprefix fmt-tool-,$(TOOLS_web)) $(addprefix fmt-platform-,$(PLATFORM_e2e)) ## 格式化全部
 	$(GOTOOL) buf format -w
 
 fmt-go:
@@ -180,7 +182,10 @@ fmt-web-%:
 fmt-tool-%:
 	$(PNPM) -C tools/$* exec prettier --write .
 
-fmt-check: fmt-check-go $(addprefix fmt-check-web-,$(GAMES_web)) $(addprefix fmt-check-tool-,$(TOOLS_web)) ## 格式檢查（不改檔）
+fmt-platform-%:
+	$(PNPM) -C platform/$*/e2e exec prettier --write .
+
+fmt-check: fmt-check-go $(addprefix fmt-check-web-,$(GAMES_web)) $(addprefix fmt-check-tool-,$(TOOLS_web)) $(addprefix fmt-check-platform-,$(PLATFORM_e2e)) ## 格式檢查（不改檔）
 
 fmt-check-go:
 	$(GOTOOL) golangci-lint fmt --diff ./...
@@ -190,6 +195,9 @@ fmt-check-web-%:
 
 fmt-check-tool-%:
 	$(PNPM) -C tools/$* exec prettier --check .
+
+fmt-check-platform-%:
+	$(PNPM) -C platform/$*/e2e exec prettier --check .
 
 lint-go: lint-games lint-depguard ## golangci-lint（先確認逐款規則與 games/* 同步、每條分層規則真的擋得到，CI 的 lint-go 因此也會檢查）
 	$(GOTOOL) golangci-lint run $(GO_PKGS)
@@ -213,7 +221,7 @@ lint-games: ## 逐款 depguard 規則與 games/* 同步（改了 games/ 的目�
 lint-depguard: ## depguard 每條分層規則對頂層與子目錄的檔都擋得到：樣式檢查加探針（lessons L-605）
 	scripts/check-depguard.sh --probe
 
-lint-web: $(addprefix lint-web-,$(GAMES_web)) $(addprefix lint-tool-,$(TOOLS_web)) ## tsc + eslint + dependency-cruiser + knip（宣告了 web 的遊戲）；tools/* 的 tsc + eslint
+lint-web: $(addprefix lint-web-,$(GAMES_web)) $(addprefix lint-tool-,$(TOOLS_web)) $(addprefix lint-platform-,$(PLATFORM_e2e)) ## tsc + eslint + dependency-cruiser + knip（宣告了 web 的遊戲）；tools/*、platform/*/e2e 的 tsc + eslint
 
 lint-web-%:
 	$(PNPM) -C games/$*/web typecheck
@@ -224,6 +232,10 @@ lint-web-%:
 lint-tool-%:
 	$(PNPM) -C tools/$* typecheck
 	$(PNPM) -C tools/$* lint
+
+lint-platform-%:
+	$(PNPM) -C platform/$*/e2e typecheck
+	$(PNPM) -C platform/$*/e2e lint
 
 lint-py: $(addprefix lint-py-,$(GAMES_py)) ## ruff（宣告了 py 的遊戲）
 
@@ -320,7 +332,7 @@ l2-golden-%:
 verify-l3: $(DB_DEPS) ## 進程內整合（-race、synctest、洩漏；本機用 podman 的 postgres）
 	$(GO) test -race -count=1 -tags=integration $(GO_PKGS)
 
-verify-l4: $(addprefix l4-e2e-,$(GAMES_e2e)) $(addprefix l4-tool-,$(TOOLS_web)) ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存；宣告了 e2e 的遊戲）＋ tools/* 在瀏覽器裡的自測
+verify-l4: $(addprefix l4-e2e-,$(GAMES_e2e)) $(addprefix l4-tool-,$(TOOLS_web)) $(addprefix l4-platform-,$(PLATFORM_e2e)) ## Playwright 四瀏覽器同房（自己起 server；記憶體儲存；宣告了 e2e 的遊戲）＋ tools/* 在瀏覽器裡的自測 ＋ platform/*/e2e 的頁面
 
 l4-e2e-%:
 	$(GO) build -o bin/server ./games/$*/cmd/server
@@ -330,6 +342,15 @@ l4-e2e-%:
 # 工具的自測不起伺服器（頁面與另一端都在測試行程內假造）；瀏覽器與遊戲的 L4 共用同一版 Playwright 下載的那一份。
 l4-tool-%:
 	$(PNPM) -C tools/$* exec playwright test
+
+# 平台模組的頁面：每個測試自己起 bin/<模組>-server（記憶體替身、測試帳號的金鑰現場產生，見 platform/gm/e2e/specs/gm.ts）。
+l4-platform-%:
+	$(GO) build -o bin/$*-server ./platform/$*/cmd/server
+	$(PNPM) -C platform/$*/e2e exec playwright test
+
+gm-shots: ## 重截 GM 主控台的圖到 platform/gm/screens/（不屬於 L4；改了頁面的版面就跑）
+	$(GO) build -o bin/gm-server ./platform/gm/cmd/server
+	$(PNPM) -C platform/gm/e2e exec playwright test -c playwright.shots.config.ts
 
 verify: verify-l0 verify-l1 verify-l2 verify-l3 verify-l4 ## L0–L4（合併門檻）
 

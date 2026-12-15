@@ -154,7 +154,17 @@
   let session = null; // { token, expires_at }
   let me = null; // GET /v1/me
   let games = []; // GET /v1/info 的 games
-  let limits = { adjust_threshold: 0, adjust_limit: 0, adjust_window_seconds: 0, request_ttl_seconds: 0 };
+  // 上限由服務給（GET /v1/me 的 limits）。少了任何一項、或不是該有的整數時，頁面不知道該擋多少：
+  // limitsOk 為 false，金額一律擋下並寫明原因，不拿缺的欄位去比大小（undefined 比什麼都是 false，等於放行）。
+  const noLimits = { adjust_threshold: 0, adjust_limit: 0, adjust_window_seconds: 0, request_ttl_seconds: 0 };
+  const noLimitsText = "GM 服務沒有給調整的上限，現在不能調整；請重新整理頁面，還是這樣請找管理者。";
+  let limits = noLimits;
+  let limitsOk = false;
+  const readLimits = (l) => {
+    const whole = (v, min) => Number.isSafeInteger(v) && v >= min;
+    limitsOk = !!l && whole(l.adjust_threshold, 0) && whole(l.adjust_limit, 1) && whole(l.adjust_window_seconds, 1) && whole(l.request_ttl_seconds, 1);
+    limits = limitsOk ? l : noLimits;
+  };
   let expiryTimer = 0;
   let pollTimer = 0;
   const can = (action) => !!me && (me.allowed || []).includes(action);
@@ -321,7 +331,7 @@
 
   const enterBench = (who) => {
     me = who;
-    limits = me.limits || limits;
+    readLimits(me.limits);
     byId("me-name").textContent = me.name || me.id;
     const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
     byId("me-roles").textContent = me.demo ? roles + "・示範" : roles;
@@ -330,8 +340,9 @@
       b.hidden = !viewAllowed(b.dataset.view);
     }
     byId("req-note").textContent =
-      "超過門檻的調整要另一位核准人決定；提出的人不能決定自己的申請。申請 " + span(limits.request_ttl_seconds) + "內沒有人決定就失效。";
-    amountText = "正整數，單筆最多 " + plain(limits.adjust_limit) + "；寫 1,000、1，000 或全形數字都可以";
+      "超過門檻的調整要另一位核准人決定；提出的人不能決定自己的申請。" +
+      (limitsOk ? "申請 " + span(limits.request_ttl_seconds) + "內沒有人決定就失效。" : "");
+    amountText = limitsOk ? "正整數，單筆最多 " + plain(limits.adjust_limit) + "；寫 1,000、1，000 或全形數字都可以" : noLimitsText;
     intro.hidden = true;
     signinArea.hidden = true;
     bench.hidden = false;
@@ -536,6 +547,9 @@
     if (half === "") {
       return { n: 0, error: "" };
     }
+    if (!limitsOk) {
+      return { n: 0, error: noLimitsText };
+    }
     const raw = /^[0-9]{1,3}(,[0-9]{3})+$/.test(half) ? half.replace(/,/g, "") : half;
     if (!/^[0-9]+$/.test(raw)) {
       return { n: 0, error: "金額只能填正整數，例如 300 或 1,000；要扣回請選上面的「扣回」" };
@@ -595,7 +609,9 @@
     const over = ok && total > th;
     const win = span(limits.adjust_window_seconds);
     const sofar = used ? "你 " + win + "內已直接調整這位玩家 " + plain(used) + "，加上這筆合計 " + plain(total) : "這筆 " + plain(a.n);
-    if (!ok) {
+    if (!limitsOk) {
+      threshold.textContent = "";
+    } else if (!ok) {
       threshold.textContent =
         win + "內對同一位玩家直接生效的調整合計超過 " + plain(th) + " 時，那一筆要另一位核准人核准。" +
         (used ? "你 " + win + "內已直接調整這位玩家 " + plain(used) + "。" : "");

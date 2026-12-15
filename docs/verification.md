@@ -166,6 +166,22 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
 指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
 
+### 平台模組的頁面（`platform/<模組>/e2e`）
+
+GM 主控台（`platform/gm/e2e`，驗收條件 [g-gm-console-e2e.md](acceptance/g-gm-console-e2e.md)）：`make l4-platform-gm` 先建 `bin/gm-server`，每個測試再自己起一個（`MR_STAGE=next`、記憶體替身的帳本、埠 18500 + `PORT_OFFSET` + 2 × 平行編號）。不共用一個服務：服務每個來源每分鐘只收 10 次登入、30 次寫入，資料也會互相影響。五個測試帳號的金鑰每次在測試行程裡現場產生，寫到磁碟的只有雜湊（暫存的帳號設定檔，測試結束就刪）。回應弄丟的情況用 `page.route` 先把請求送到服務、再把回應斷掉。
+
+| 測試（GM 主控台） | 斷言 |
+|---|---|
+| `signin.spec.ts` | 格式錯誤標在欄位下方且不送出；金鑰錯一律「帳號或金鑰不對」並清掉金鑰欄；成功進工作台、重新整理仍登入；登出後分頁裡沒有權杖、服務也不再收；服務重開後下一個請求回到表單並說明 |
+| `roles.spec.ts` | 四種角色的導覽項目；核准與檢視看不到「調整積分」並寫明原因；切換導覽只顯示選中的那一頁 |
+| `drawer.spec.ts` | 焦點進金額、Tab 不會落到抽屜外的頁面元件、Esc 回到「調整積分」；三種尺寸送出鈕不用捲就在畫面內、取消在左；金額的寫法、上限、超過 2^53、服務的上限少了任何一項一律擋；扣回超過餘額、原因空白或有控制字元擋下；擋下時沒有送出請求 |
+| `submit.spec.ts` | 直接生效後餘額與清單更新；超過門檻成為申請、待決筆數加一；回應弄丟時鎖住欄位、同一個編號重送只記一次；放棄後照服務的餘額 |
+| `requests.spec.ts` | 核准確認寫出餘額變化；駁回理由空白不送；自己提的與客服沒有按鈕；一次只確認一筆；決定的回應弄丟時同一個編號重送 |
+| `audit.spec.ts` | 新的在上面；「記帳中」與結果互相標出序號；「重新整理」只抓上次之後的 |
+| `layout.spec.ts` | 三種尺寸：整頁不用左右捲；每段看得到的字對實際背景（半透明的底一層層疊上去）的對比到門檻 |
+
+截圖：`make gm-shots`（`playwright.shots.config.ts`，不屬於 L4）重截 `platform/gm/screens/` 的登入表單與工作台。
+
 ## L5 壓測與 profile
 
 - `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`games/memory-rush/internal/loadtest` 的 `judge`，lessons L-006）。

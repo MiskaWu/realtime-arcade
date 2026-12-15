@@ -1,0 +1,69 @@
+// E10 版面量測：三種尺寸的玩家查詢、待決申請、稽核紀錄整頁不用左右捲；每段看得到的字對實際背景的對比到門檻。
+import { expect, findPlayer, openAs, settled, SIZES, test } from './gm';
+import { contrast, seedDemo, sideways } from './measure';
+
+for (const size of SIZES) {
+  test.describe(size.name, () => {
+    const phone = size.width < 720;
+    test.use({
+      viewport: { width: size.width, height: size.height },
+      isMobile: phone,
+      hasTouch: phone,
+    });
+
+    test('登入表單：問題標在欄位下方時對比到門檻', async ({ page, gm }) => {
+      await page.goto(gm.url + '/gm/');
+      await page.fill('#account', 'Ops Ming');
+      await page.click('#signin button[type="submit"]');
+      await expect(page.locator('#account')).toHaveAttribute('aria-invalid', 'true');
+      const c = await contrast(page);
+      expect(c.bad, `最低 ${String(c.min)}`).toEqual([]);
+      expect(await sideways(page)).toBe(false);
+    });
+
+    test('玩家查詢、抽屜、待決申請、稽核紀錄：不用左右捲，對比到門檻', async ({ page, gm }) => {
+      await seedDemo(gm);
+      await openAs(page, gm, 'ops');
+      await findPlayer(page, 'p-7f3a2c');
+      await expect(page.locator('#adj-rows tr')).toHaveCount(4);
+      const player = await contrast(page);
+      expect(player.bad, `玩家查詢 最低 ${String(player.min)}`).toEqual([]);
+      expect(await sideways(page), '玩家查詢').toBe(false);
+
+      await page.click('#open-adjust');
+      await page.fill('#amount', '2,000');
+      await page.fill('#reason', '連線中斷補償');
+      await settled(page);
+      const drawer = await contrast(page, '#drawer');
+      expect(drawer.bad, `抽屜 最低 ${String(drawer.min)}`).toEqual([]);
+      await page.check('input[name="dir"][value="debit"]');
+      await page.fill('#amount', '300');
+      const debit = await contrast(page, '#drawer');
+      expect(debit.bad, `抽屜（扣回） 最低 ${String(debit.min)}`).toEqual([]);
+      await page.keyboard.press('Escape');
+
+      await page.click('#nav-requests');
+      await expect(page.locator('#req-list .req')).toHaveCount(2);
+      const req = await contrast(page);
+      expect(req.bad, `待決申請 最低 ${String(req.min)}`).toEqual([]);
+      expect(await sideways(page), '待決申請').toBe(false);
+
+      await page.click('#nav-audit');
+      await expect(page.locator('#audit-rows tr').first()).toBeVisible();
+      const audit = await contrast(page);
+      expect(audit.bad, `稽核紀錄 最低 ${String(audit.min)}`).toEqual([]);
+      expect(await sideways(page), '稽核紀錄').toBe(false);
+    });
+
+    test('核准角色展開確認步驟時：對比到門檻', async ({ page, gm }) => {
+      await seedDemo(gm);
+      await openAs(page, gm, 'apv');
+      await page.click('#nav-requests');
+      await page.locator('#req-list .req').nth(1).locator('[data-act="ask-reject"]').click();
+      await expect(page.locator('#req-list .req').first().locator('[data-f="wait"]')).toBeVisible();
+      const c = await contrast(page);
+      expect(c.bad, `最低 ${String(c.min)}`).toEqual([]);
+      expect(await sideways(page)).toBe(false);
+    });
+  });
+}
