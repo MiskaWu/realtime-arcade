@@ -17,11 +17,9 @@ import {
 import { HISTORY_SHELL, HistorySheet } from './history';
 import type { HistoryData } from './history';
 import { winText } from './historyCopy';
-import { holdPlan, isFeatureWin } from '../shared/respin';
-import type { HoldPlan } from '../shared/respin';
-import { Hold, SHOW_MS } from './hold';
-import { holdCounterText, holdEndText, holdLabel, holdTriggerText } from './holdCopy';
-import { holdHelpHtml } from './holdHelp';
+import { isFeatureWin } from '../shared/respin';
+import { featurePlayer } from './feature';
+import type { FeaturePlayer } from './player';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
@@ -48,10 +46,8 @@ const CYCLE_MS = 1300;
 
 /** 離線時旋轉鍵換成「重新連線」（§12.1 條件 2：「已離線」與重新連線按鈕）。 */
 const canReconnect = (s: State): boolean => s.link === 'offline' && s.phase !== 'halted';
-/** 鎖定重轉結束、主鍵換回旋轉後不收輸入（game-rules §16）。 */
-const AFTER_HOLD_MS = 2000;
-/** 次數補回時剩餘次數那一行的閃動（§12.5 的「新鎖住的標示」同長）。 */
-const REFILL_MS = 600;
+/** 提示行閃一下（鎖定重轉補回次數，§12.5 的「新鎖住的標示」同長）。 */
+const FLASH_MS = 600;
 
 const NOTICE: Readonly<Record<State['notice'], string>> = {
   '': '',
@@ -90,10 +86,10 @@ export class View {
   private readonly reels: Reels;
   private readonly hist: HistorySheet;
   private readonly skipButton: HTMLElement;
-  /** 有鎖定重轉的款式才有。 */
-  private readonly hold: Hold | null;
-  /** 正在播鎖定重轉的局。 */
-  private holding: HoldPlan | null = null;
+  /** 有追加流程的款式才有（ui/feature.ts 的註冊表）。 */
+  private readonly feature: FeaturePlayer | null;
+  /** 正在播追加流程。 */
+  private playing = false;
   /** 主鍵換意思之後，到這個時間之前不收輸入（performance.now()）。 */
   private lockUntil = 0;
   private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -120,15 +116,16 @@ export class View {
     this.reels = new Reels(t, () => this.still.matches);
     must(root, '.mach').append(this.reels.el);
     this.skipButton = must(root, '.skip');
-    const f = t.feature;
-    this.hold = f === undefined ? null : new Hold(t, f.symbol, () => this.still.matches);
-    if (this.hold !== null) must(root, '.mach').append(this.hold.el);
+    this.feature = featurePlayer(t, () => this.still.matches);
+    if (this.feature !== null) must(root, '.mach').append(this.feature.el);
+    const panel = this.feature?.panel ?? null;
+    if (panel !== null) must(root, '.win').append(panel);
     this.spinButton.addEventListener('click', () => {
       this.press();
     });
     this.skipButton.addEventListener('click', () => {
       if (this.locked()) return;
-      this.hold?.skip();
+      this.feature?.skip();
     });
     must(root, '.help').addEventListener('click', () => {
       this.toggleHelp(true);
@@ -187,8 +184,8 @@ export class View {
 
   private press(): void {
     if (this.state === null || this.locked()) return;
-    if (this.holding !== null) {
-      this.hold?.quickStop();
+    if (this.playing) {
+      this.feature?.quickStop();
       return;
     }
     if (this.canRestart(this.state)) this.act.restart();
@@ -239,22 +236,22 @@ export class View {
       b.setAttribute('aria-disabled', String(s.phase !== 'idle'));
     }
     must(this.root, '.bet .lb').replaceChildren(
-      ...(this.holding !== null
-        ? [span('重轉中不能改押注')]
+      ...(this.playing && this.feature !== null
+        ? [span(this.feature.betLock)]
         : [span(`線注 ${s.lineBet}`), span(`總押注 ${fmt(totalBet(s))}`)]),
     );
   }
 
   private renderSpin(s: State): void {
-    // 鎖定重轉播放中轉輪已經停了，但這一局還沒呈現完（階段仍是 landing），不能當成新的一局再轉一次。
-    if (this.holding === null && (this.shown !== null || !this.reels.rolling)) {
+    // 追加流程播放中轉輪已經停了，但這一局還沒呈現完（階段仍是 landing），不能當成新的一局再轉一次。
+    if (!this.playing && (this.shown !== null || !this.reels.rolling)) {
       clearInterval(this.cycle);
       this.shown = null;
       this.landing = '';
       this.main.classList.remove('won', 'big');
       this.text('.win .lb', '贏分');
       this.text('.win .num', '0');
-      this.hold?.clear();
+      this.feature?.clear();
       this.reels.roll();
     }
     const round = s.round;
@@ -262,9 +259,8 @@ export class View {
       this.landing = round.roundId;
       this.reels.land(round, () => {
         const hold = this.state === null ? 0 : holdAfterLanding(this.state);
-        const plan = hold === 0 ? this.plan(round) : null;
-        if (plan !== null) {
-          this.playHold(round, plan);
+        if (hold === 0 && this.plays(round)) {
+          this.playFeature(round);
           return;
         }
         if (hold === 0) {
@@ -279,49 +275,47 @@ export class View {
     }
   }
 
-  private plan(r: Round): HoldPlan | null {
-    const f = this.t.feature;
-    return f === undefined ? null : holdPlan(r, f);
+  private plays(r: Round): boolean {
+    return this.feature?.plays(r) === true;
   }
 
-  /** 基本局停好之後自動播放每一轉，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5）。 */
-  private playHold(r: Round, plan: HoldPlan): void {
-    const hold = this.hold;
-    if (hold === null) return;
-    this.holding = plan;
-    this.lock(SHOW_MS);
-    // 播放層蓋在轉輪上、空格半透明：轉輪上路數贏分的金黃框會透出來，像「新鎖住」又近中獎色（介面審查）。
-    // 播放中不標，路數那一筆寫在贏分面板的標籤上。
+  /** 基本局停好之後自動播放追加流程，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5）。 */
+  private playFeature(r: Round): void {
+    const f = this.feature;
+    if (f === null) return;
+    this.playing = true;
+    this.lock(f.lockMs);
+    // 播放層蓋在轉輪上：轉輪上路數贏分的金黃框會透出來（鎖定重轉的空格半透明，像「新鎖住」又近中獎色，介面審查）。
+    // 播放中不標，贏分寫在面板上。
     this.reels.light([], r.window);
-    this.text('.win .lb', holdLabel(plan));
+    this.text('.win .lb', f.label(r, false));
     this.skipButton.hidden = false;
     if (this.state !== null) this.renderBets(this.state, this.state);
-    hold.play(plan, {
-      step: (n, s) => {
-        this.text('.win .num', fmt(plan.base + s.sum));
-        this.text('.why', n === 0 ? holdTriggerText(this.t, s) : holdCounterText(this.t, s, plan));
-        // 出新的就補回次數：剩餘次數那一行從薄荷綠退回，看得出補滿的動作（§12.5）；減少動態時只換字。
-        // 用「這一轉有新鎖住的格子」判斷，不比剩餘次數：第一轉就出新的時次數是 3 → 3，數字沒變也要標。
-        if (n > 0 && s.fresh.length > 0) this.refill();
+    f.play(r, {
+      step: (total, why, flash) => {
+        this.text('.win .num', fmt(total));
+        this.text('.why', why);
+        if (flash) this.flash();
       },
       done: () => {
-        this.holding = null;
+        this.playing = false;
         this.skipButton.hidden = true;
-        this.lock(AFTER_HOLD_MS);
+        this.lock(f.afterMs);
         this.act.landed();
       },
     });
     if (this.state !== null) this.renderStatus(this.state);
   }
 
-  private refill(): void {
+  /** 提示行從主題的內圈色退回原本的字色；減少動態時只換字。 */
+  private flash(): void {
     if (this.still.matches) return;
     const why = must(this.root, '.why');
-    // 只給起點：從主題的薄荷綠光退回原本的字色。顏色先讀出來，不在動畫裡寫 var()。
+    // 只給起點。顏色先讀出來，不在動畫裡寫 var()。
     const glow = getComputedStyle(why).getPropertyValue('--frame-inner').trim();
     if (glow === '') return;
     why.animate([{ color: glow, textShadow: `0 0 10px ${glow}` }], {
-      duration: REFILL_MS,
+      duration: FLASH_MS,
       easing: 'ease-out',
     });
   }
@@ -348,20 +342,20 @@ export class View {
   private showResult(r: Round): void {
     this.shown = r;
     const show = resultShow(r, this.state?.replay === true);
-    const plan = this.plan(r);
-    this.text('.win .lb', plan !== null ? holdLabel(plan) : show.label);
+    const f = this.plays(r) ? this.feature : null;
+    this.text('.win .lb', f !== null ? f.label(r, true) : show.label);
     this.text('.sr', show.said);
-    // 收集與滿盤獎畫在鎖定重轉的格子上；觸發的局連路數贏分也不在轉輪上標（播放層蓋著，框會透出來），寫在面板上。
-    this.reels.light(plan === null ? baseWins(this.t, r) : [], r.window);
-    if (plan !== null) this.hold?.show(plan);
+    // 追加流程畫在播放層上；有追加流程的局連基本局的贏分也不在轉輪上標（播放層蓋著，框會透出來），寫在面板上。
+    this.reels.light(f === null ? baseWins(this.t, r) : [], r.window);
+    f?.show(r);
     this.main.classList.toggle('won', show.cheer);
     this.main.classList.toggle('big', show.big);
-    // 鎖定重轉播放時贏分已經一路累計上來，不再從 0 數。
-    if (show.cheer && !this.still.matches && plan === null) this.countUp(r);
+    // 追加流程播放時贏分已經一路累計上來，不再從 0 數。
+    if (show.cheer && !this.still.matches && f === null) this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
-    if (plan !== null) {
-      // 結束的那一行固定：路數與收下分開寫、相加等於贏分，不輪播（輪播到「收下」那一筆時會對不上大字）
-      this.text('.why', holdEndText(plan));
+    if (f !== null) {
+      // 結束的那一行固定，不輪播（鎖定重轉輪播到「收下」那一筆時會對不上大字）
+      this.text('.why', f.endText(r));
       return;
     }
     if (r.wins.length < 2) return;
@@ -388,16 +382,16 @@ export class View {
   private renderStatus(s: State): void {
     const why = blocked(s);
     const restart = this.canRestart(s);
-    const holding = this.holding !== null;
+    const playing = this.playing;
     const reconnect = canReconnect(s);
     let label = '旋轉';
-    if (holding) label = '快停';
+    if (playing) label = '快停';
     else if (restart) label = '重新開始';
     else if (reconnect) label = '重新連線';
     this.spinButton.textContent = label;
     this.spinButton.setAttribute(
       'aria-disabled',
-      String(this.locked() || (!holding && why !== null && !restart && !reconnect)),
+      String(this.locked() || (!playing && why !== null && !restart && !reconnect)),
     );
     this.skipButton.setAttribute('aria-disabled', String(this.locked()));
     this.main.classList.toggle('rolling', s.phase === 'waiting' || s.phase === 'landing');
@@ -405,7 +399,7 @@ export class View {
     conn.textContent = linkText(s);
     conn.dataset['ok'] = String(s.link === 'ok');
     conn.dataset['link'] = s.link;
-    if (holding) return; // 播放中的提示由播放自己寫（剩幾次、鎖住幾格）
+    if (playing) return; // 播放中的提示由播放自己寫（剩幾次、鎖住幾格）
     const text = this.message(s, why, restart);
     // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
     const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
@@ -430,11 +424,8 @@ export class View {
     const r = s.round;
     if (r === null) return startText(s);
     if (s.replay) return replayText(r);
-    const plan = this.plan(r);
-    if (plan !== null) {
-      // 全滿時滿盤獎另起一行（§12.5）；.why 是 pre-line，換行照樣顯示。
-      return holdEndText(plan);
-    }
+    // 鎖定重轉全滿時滿盤獎另起一行（§12.5）；.why 是 pre-line，換行照樣顯示。
+    if (this.plays(r)) return this.feature?.endText(r) ?? '';
     const first = r.wins[0];
     if (first === undefined) return '沒有中獎';
     if (r.wins.length === 1) return this.describe(first, r.wins);
@@ -513,17 +504,10 @@ export class View {
         : `每局總押注最少 ${fmt(Math.min(...bets) * units)}、最多 ${fmt(Math.max(...bets) * units)}。`;
     const per = ev.kind === 'lines' ? '' : '，每一路';
     // 進場前還沒有押注單位：用款式自己的（路數是 units，線數是線的條數），滿盤獎的積分才不會寫成 0
-    const f = this.t.feature;
-    const hold =
-      f === undefined
-        ? ''
-        : holdHelpHtml(
-            this.t,
-            f,
-            lb,
-            units > 0 ? units : ev.kind === 'ways' ? ev.units : ev.lines.length,
-          );
-    return `<table><thead><tr><th>中獎積分（線注 ${lb}${per}）</th><th>3 連</th><th>4 連</th><th>5 連</th></tr></thead><tbody>${rows}</tbody></table><div><p>${this.t.rules}</p><p>${range}${rtp === '' ? '' : `理論回報率 ${rtp}，是長期平均，每種線注都一樣。`}</p>${lines}</div>${hold}`;
+    const extra =
+      this.feature?.help(lb, units > 0 ? units : ev.kind === 'ways' ? ev.units : ev.lines.length) ??
+      '';
+    return `<table><thead><tr><th>中獎積分（線注 ${lb}${per}）</th><th>3 連</th><th>4 連</th><th>5 連</th></tr></thead><tbody>${rows}</tbody></table><div><p>${this.t.rules}</p><p>${range}${rtp === '' ? '' : `理論回報率 ${rtp}，是長期平均，每種線注都一樣。`}</p>${lines}</div>${extra}`;
   }
 
   private describe(w: Win, all: readonly Win[]): string {

@@ -207,6 +207,9 @@ export interface HoldRespin {
   readonly full: number;
 }
 
+/** 追加流程：每一種一個 kind，聯集多一個成員就是多一種；畫面依 kind 從註冊表取播放（ui/feature.ts）。 */
+export type Feature = HoldRespin;
+
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {
   readonly id: string;
@@ -222,7 +225,7 @@ export interface TitleView {
   /** 說明頁的玩法段落。 */
   readonly rules: string;
   /** 追加流程；沒有的款式不寫。 */
-  readonly feature?: HoldRespin;
+  readonly feature?: Feature;
 }
 
 /** 訪客登入失敗的原因：沒有網路、太頻繁、伺服器的問題；空字串是沒有失敗。登入會自己重試（#85 U2）。 */
