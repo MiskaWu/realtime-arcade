@@ -41,9 +41,13 @@ func newServerWS(ws http.Handler, conn sourcelimit.ConnConfig, opts ...func(*Con
 	if err != nil {
 		panic(err)
 	}
+	fails, err := NewDrillFails()
+	if err != nil {
+		panic(err)
+	}
 	down := make(chan struct{})
 	cfg := Config{
-		Signer: signer, WS: ws, Down: down, Clock: clock.Real{}, Guests: guests, Conns: conns,
+		Signer: signer, WS: ws, Down: down, Clock: clock.Real{}, Guests: guests, Conns: conns, DrillFails: fails,
 		Logger: slog.New(slog.DiscardHandler), Proxies: []netip.Addr{netip.MustParseAddr(proxy)},
 		Web: fstest.MapFS{
 			"index.html":      {Data: []byte("首頁")},

@@ -49,6 +49,9 @@ type Config struct {
 	Proxies []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
 	Drill   KeyMatcher         // 演練憑證（opsmetrics.Keys，目前與上一把）；nil 表示不開演練登入（platform/opsmetrics/SPEC.md §3）
 	DrillWS http.Handler       // GET /v1/ws/drill（演練桌）；nil 表示沒有演練桌，演練登入也不開
+	// DrillFails 是演練登入失敗的每來源上限（NewDrillFails）：每個請求先扣一個、憑證對了才退回。沒開演練登入也要給：
+	// 那時每個請求都是失敗，照樣計數。
+	DrillFails *sourcelimit.Rate
 }
 
 // KeyMatcher 比對請求帶來的憑證（opsmetrics.Keys 的 Match：常數時間、空的一律不符）。定義在使用端，測試可以換成會停住的替身。
@@ -58,9 +61,8 @@ type KeyMatcher interface {
 
 // Server 是 HTTP 處理器。
 type Server struct {
-	cfg        Config
-	draining   atomic.Bool
-	drillFails *failures // 演練登入的失敗次數（每個來源）
+	cfg      Config
+	draining atomic.Bool
 }
 
 // New 建立處理器。沒有演練桌就不開演練登入：簽出去的演練憑證沒有桌可以進。
@@ -68,7 +70,7 @@ func New(cfg Config) *Server {
 	if cfg.DrillWS == nil {
 		cfg.Drill = nil
 	}
-	return &Server{cfg: cfg, drillFails: newFailures(drillFailsPerMin, time.Minute, drillFailSources)}
+	return &Server{cfg: cfg}
 }
 
 // Drain 讓 /readyz 回 503。
