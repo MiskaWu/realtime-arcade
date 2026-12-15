@@ -117,6 +117,6 @@ type Tx struct {
 type Ledger interface {
 	// Post 原子地記一筆交易；語意見 platform/ledger 的 Ledger.Post。
 	Post(ctx context.Context, tx Tx) error
-	// Balance 是帳戶的餘額；沒用過的帳戶是 0。
+	// Balance 是帳戶的餘額；沒用過的帳戶是 0。遊戲自己的帳本不認得這位玩家時回 ErrLedgerNoAccount。
 	Balance(ctx context.Context, a Account) (int64, error)
 }
