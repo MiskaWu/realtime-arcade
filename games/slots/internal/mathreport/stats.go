@@ -24,30 +24,57 @@ type Stats struct {
 	Wins  map[int64]int64 // 一局的贏分 → 組合數；含 0
 	Lines [][]int64       // [符號][連線數] → 付錢的筆數，全部線加總
 	Pays  [][]int64       // [符號][連線數] → 那些筆的倍數總和（線注）；路數的一筆是賠付 × 路數
+	// Classes 是追加流程把基本局盤面歸成的類別（engine.md §11 第 3 項，例如鎖定重轉的起始顆數）；沒有這種追加流程時是 nil。
+	// 有的時候，上面的欄位只是基本局；RTP、命中頻率、變異數與最大贏分是整局，以複合和合成。
+	Classes []Class
+}
+
+// Class 是落在同一個類別的停輪組合：基本局的統計，加上追加流程在這一類的條件分布（單位都是線注）。
+type Class struct {
+	Count int64 // 組合數
+	Sum   int64 // Σ 基本局贏分
+	Max   int64 // 最大的基本局贏分；Count 是 0 時不用
+	Hits  int64 // 基本局贏分 > 0 的組合數
+	GeBet int64 // 基本局贏分 ≥ 總押注的組合數
+	// 追加贏分的條件期望值、二階動差、下限與上限；類別 0 是沒觸發，全部是 0。由 Analyze 依追加流程填入。
+	Mean, Second *big.Rat
+	Low, High    int64
 }
 
 // Exhaust 走過全部停輪組合，每一個都跑真正的判獎。還要抽樣的機制不能窮舉，會得到 sim.ErrNoSource。
-func Exhaust(machines Machines, run Runner) (*Stats, error) {
+func Exhaust(machines Machines, run Runner) (*Stats, error) { return exhaust(machines, nil, run) }
+
+// Classifier 把基本局盤面歸成類別 0 … Classes()−1（見 Compound）。
+type Classifier interface {
+	Classes() int
+	Class(window []sim.Symbol) int
+}
+
+// exhaust 同 Exhaust；classify 不是 nil 時另外依類別統計（machines 交出的是只有判獎機制的 Machine）。
+func exhaust(machines Machines, classify Classifier, run Runner) (*Stats, error) {
 	m, err := machines()
 	if err != nil {
 		return nil, err
 	}
 	first := len(m.Strips()[0])
 	parts, errs := make([]*Stats, first), make([]error, first)
-	run(first, func(stop int) { parts[stop], errs[stop] = exhaustFrom(machines, stop) })
+	run(first, func(stop int) { parts[stop], errs[stop] = exhaustFrom(machines, classify, stop) })
 	if err := errors.Join(errs...); err != nil {
 		return nil, fmt.Errorf("窮舉: %w", err)
 	}
-	total := newStats(m)
+	total := newStats(m, classify)
 	for _, p := range parts {
 		total.add(p)
 	}
 	return total, nil
 }
 
-func newStats(m *sim.Machine) *Stats {
+func newStats(m *sim.Machine, classify Classifier) *Stats {
 	n := len(m.Title().Symbols)
 	s := &Stats{Units: m.Units(), Wins: make(map[int64]int64), Lines: make([][]int64, n), Pays: make([][]int64, n)}
+	if classify != nil {
+		s.Classes = make([]Class, classify.Classes())
+	}
 	for i := range n {
 		s.Lines[i] = make([]int64, m.Title().Reels+1)
 		s.Pays[i] = make([]int64, m.Title().Reels+1)
@@ -56,12 +83,12 @@ func newStats(m *sim.Machine) *Stats {
 }
 
 // exhaustFrom 固定第 1 輪的停點，走過其他輪的全部組合；最後一輪轉得最快。
-func exhaustFrom(machines Machines, stop int) (*Stats, error) {
+func exhaustFrom(machines Machines, classify Classifier, stop int) (*Stats, error) {
 	m, err := machines()
 	if err != nil {
 		return nil, err
 	}
-	strips, st, s := m.Strips(), newStats(m), m.NewSpin(nil)
+	strips, st, s := m.Strips(), newStats(m, classify), m.NewSpin(nil)
 	stops := make([]int, len(strips))
 	s.SetStop(0, stop)
 	for reel := 1; reel < len(strips); reel++ {
@@ -78,6 +105,10 @@ func exhaustFrom(machines Machines, stop int) (*Stats, error) {
 			st.Lines[w.Symbol][w.Count]++
 			st.Pays[w.Symbol][w.Count] += w.Multiplier
 		}
+		if classify != nil {
+			c := &st.Classes[classify.Class(s.Window())]
+			c.add(win, 1, win, b2i(win > 0), b2i(win >= st.Units))
+		}
 		reel := len(strips) - 1
 		for ; reel > 0; reel-- { // 進位
 			stops[reel] = (stops[reel] + 1) % len(strips[reel])
@@ -92,7 +123,28 @@ func exhaustFrom(machines Machines, stop int) (*Stats, error) {
 	}
 }
 
+func (c *Class) add(sum, count, most, hits, geBet int64) {
+	if count > 0 && (c.Count == 0 || most > c.Max) {
+		c.Max = most
+	}
+	c.Sum += sum
+	c.Count += count
+	c.Hits += hits
+	c.GeBet += geBet
+}
+
+func b2i(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func (s *Stats) add(o *Stats) {
+	for i := range o.Classes {
+		c := o.Classes[i]
+		s.Classes[i].add(c.Sum, c.Count, c.Max, c.Hits, c.GeBet)
+	}
 	s.Cycle += o.Cycle
 	for win, n := range o.Wins {
 		s.Wins[win] += n
@@ -131,29 +183,95 @@ func (s *Stats) Count(match func(win int64) bool) int64 {
 	return total
 }
 
-// RTP 是每單位總押注的期望贏分。
+// WholeSum 是整局贏分的總和（線注，乘上組合數）：基本局的總和，加上每個類別「組合數 × 追加贏分的條件期望值」。
+func (s *Stats) WholeSum() *big.Rat {
+	out := new(big.Rat).SetInt(s.Sum())
+	for _, c := range s.Classes {
+		if c.Count > 0 && c.Mean != nil {
+			out.Add(out, new(big.Rat).Mul(big.NewRat(c.Count, 1), c.Mean))
+		}
+	}
+	return out
+}
+
+// WholeSumSquares 是整局贏分的平方和（線注²，乘上組合數）。X = B + F，F 在同一類別裡與 B 獨立：
+// Σ (B + F)² 的期望 = Σ B² + 2 Σ_類別 (Σ B) E[F | 類別] + Σ_類別 組合數 × E[F² | 類別]（第三款規格 §7）。
+func (s *Stats) WholeSumSquares() *big.Rat {
+	out := new(big.Rat).SetInt(s.SumSquares())
+	for _, c := range s.Classes {
+		if c.Count == 0 || c.Mean == nil {
+			continue
+		}
+		cross := new(big.Rat).Mul(big.NewRat(2*c.Sum, 1), c.Mean)
+		out.Add(out, cross)
+		out.Add(out, new(big.Rat).Mul(big.NewRat(c.Count, 1), c.Second))
+	}
+	return out
+}
+
+// RTP 是每單位總押注的期望贏分（整局）。
 func (s *Stats) RTP() *big.Rat {
-	return new(big.Rat).SetFrac(s.Sum(), big.NewInt(s.Cycle*s.Units))
+	return new(big.Rat).Quo(s.WholeSum(), big.NewRat(s.Cycle*s.Units, 1))
 }
 
-// HitRate 是贏分大於 0 的機率。
+// HitRate 是整局贏分大於 0 的機率。觸發的類別一定有贏分（追加贏分的下限大於 0，Analyze 檢查過）。
 func (s *Stats) HitRate() *big.Rat {
-	return big.NewRat(s.Count(func(win int64) bool { return win > 0 }), s.Cycle)
+	return big.NewRat(s.wholeCount(func(c Class) int64 { return c.Hits }, func(win int64) bool { return win > 0 }), s.Cycle)
 }
 
-// Variance 是一局贏分的變異數，單位是總押注²。
+// GeBetRate 是整局贏分 ≥ 總押注的機率。觸發的類別一定算（追加贏分的下限 ≥ 總押注，Analyze 檢查過）。
+func (s *Stats) GeBetRate() *big.Rat {
+	return big.NewRat(s.wholeCount(func(c Class) int64 { return c.GeBet }, func(win int64) bool { return win >= s.Units }), s.Cycle)
+}
+
+// TriggerRate 是觸發追加流程（類別不是 0）的機率；沒有類別時是 0。
+func (s *Stats) TriggerRate() *big.Rat {
+	var n int64
+	for i, c := range s.Classes {
+		if i > 0 {
+			n += c.Count
+		}
+	}
+	return big.NewRat(n, s.Cycle)
+}
+
+// wholeCount：沒有類別時照基本局的分布數；有的時候，類別 0 數基本局，其他類別全部算。
+func (s *Stats) wholeCount(base func(Class) int64, match func(win int64) bool) int64 {
+	if s.Classes == nil {
+		return s.Count(match)
+	}
+	n := base(s.Classes[0])
+	for _, c := range s.Classes[1:] {
+		n += c.Count
+	}
+	return n
+}
+
+// Variance 是一局整局贏分的變異數，單位是總押注²。
 func (s *Stats) Variance() *big.Rat {
-	second := new(big.Rat).SetFrac(s.SumSquares(), new(big.Int).Mul(big.NewInt(s.Cycle), big.NewInt(s.Units*s.Units)))
+	second := new(big.Rat).Quo(s.WholeSumSquares(), new(big.Rat).SetFrac(new(big.Int).Mul(big.NewInt(s.Cycle), big.NewInt(s.Units*s.Units)), big.NewInt(1)))
 	mean := s.RTP()
 	return second.Sub(second, mean.Mul(mean, mean))
 }
 
-// Max 是最大的贏分與它的組合數。
+// Max 是最大的基本局贏分與它的組合數。
 func (s *Stats) Max() (win, count int64) {
 	for w := range s.Wins {
 		win = max(win, w)
 	}
 	return win, s.Wins[win]
+}
+
+// MaxWin 是整局贏分的最大值（線注）：沒有類別時是基本局的最大值；有的時候是每個類別「最大基本局贏分 + 追加贏分上限」的最大值，
+// 兩者都碰得到（同一組停點、追加流程走到上限的機率大於 0）。
+func (s *Stats) MaxWin() int64 {
+	win, _ := s.Max()
+	for _, c := range s.Classes {
+		if c.Count > 0 {
+			win = max(win, c.Max+c.High)
+		}
+	}
+	return win
 }
 
 // Bucket 是贏分分布的一段。
