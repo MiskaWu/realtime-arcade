@@ -26,6 +26,7 @@ Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
 # 登入密鑰和搶記憶體同一把；憑證要標明是哪一款、別款的不收，由各款的伺服器做
 Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
+__PER_ENV__
 # 映像沒有 shell：只有「CMD <程式>」會直接執行，理由同搶記憶體的單元
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s

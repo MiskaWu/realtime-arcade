@@ -27,6 +27,7 @@ Environment=GOMEMLIMIT=96MiB
 # 狀態檔的資料夾：自己的卷的掛載點（check.sh 的 plat_volume）。根目錄唯讀，只有這裡寫得進去
 Environment=MR_STATE_DIR=/var/lib/backoffice
 Volume=__PROJECT__-x-backoffice.volume:/var/lib/backoffice
+__PER_ENV__
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s
 HealthTimeout=4s

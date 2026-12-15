@@ -1,0 +1,23 @@
+# 依環境的環境變數：哪個服務在哪個環境多帶哪些 Environment=。遊戲與平台服務都列在這裡，不在範本或腳本裡各寫分支。
+# 和 secrets.tsv 合稱「依環境的設定」，讀表與驗表是 per-env.sh（表本身的規則寫在它開頭）；build.sh 把範本的 __PER_ENV__ 換成
+# 秘密的行、再接這張表的行；check.sh 核對表上給的行恰好一次、表上只給別的環境的變數不在、_PORT 結尾的變數（內部監聽的埠）只來自這張表。
+# 只收預備環境（next）的列：正式環境一律不收（ADR-0006 決策 5，per-env.sh 擋；要給正式站，先另開決策）。
+# 兩個環境都要、值只差在環境的變數不放這裡，直接寫在範本（例如 MR_STAGE=__STAGE__）。
+#
+# 一列一個變數，欄位以 tab 分隔：環境、服務、變數、值
+#   環境  next 或 prod
+#   服務  遊戲（games/<id>）或平台服務（deploy/services.json），照 deploy/ci/services.sh kind
+#   變數  MR_ 開頭、大寫英數與底線
+#   值    英數、. / -、%i（位子，a 或 b）與 __PROJECT__（換成專案名稱）；不加引號、沒有空白與網址
+#
+# GM 經 svclink 呼叫百家樂的 GM 監聽（ADR-0006；只在預備站，決策 5）。edge 網段與 edge-caddy 的固定位址同一條網路（deploy/README.md）。
+# GM：連 <專案>-baccarat-a、-b 的 9200，只收解析到 edge 網段裡的位址，用 gm.<專案>.internal 的憑據（platform/gm/README.md）
+next	gm	MR_PROJECT	__PROJECT__
+next	gm	MR_EDGE_NET	172.30.0.0/24
+next	gm	MR_GM_BACCARAT_PORT	9200
+# 百家樂：有 MR_GM_PORT 才開 GM 監聽、MR_STAGE=prod 不開；監聽綁在自己在 edge 網段裡的位址，只收 gm.<專案>.internal（games/baccarat/RULES.md）
+next	baccarat	MR_STAGE	next
+next	baccarat	MR_GM_PORT	9200
+next	baccarat	MR_PROJECT	__PROJECT__
+next	baccarat	MR_EDGE_NET	172.30.0.0/24
+next	baccarat	MR_SLOT	%i
