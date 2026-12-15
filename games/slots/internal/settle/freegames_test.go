@@ -72,5 +72,5 @@ func TestRoundRecordsFreeSpins(t *testing.T) {
 }
 
 func sameSub(a, b Sub) bool {
-	return a.Index == b.Index && slices.Equal(a.Stops, b.Stops) && slices.Equal(a.Window, b.Window) && slices.Equal(a.Wins, b.Wins)
+	return a.Index == b.Index && slices.Equal(a.Stops, b.Stops) && slices.Equal(a.Window, b.Window) && slices.Equal(a.Wins, b.Wins) && slices.Equal(a.Values, b.Values)
 }

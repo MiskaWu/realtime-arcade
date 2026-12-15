@@ -77,7 +77,8 @@ func Verify(server Seed, r Round, find func(hash [32]byte) (*sim.Machine, bool))
 	checkEach(&d, "stops", r.Stops, want.Stops)
 	checkEach(&d, "window", r.Window, want.Window)
 	checkWins(&d, "wins", r.Wins, want.Wins)
-	// 子局的數目由基本局的盤面決定；每一轉的停點接著同一個亂數序列算（game-rules §9.1）。
+	checkEach(&d, "values", r.Values, want.Values)
+	// 子局的數目由基本局的盤面決定；每一轉的停點或面額接著同一個亂數序列算（game-rules §9.1、§9.2）。
 	if check(&d, "subs", fmt.Sprintf("%d 轉", len(r.Subs)), fmt.Sprintf("%d 轉", len(want.Subs))) {
 		for i, s := range want.Subs {
 			at := fmt.Sprintf("subs[%d].", i)
@@ -85,6 +86,7 @@ func Verify(server Seed, r Round, find func(hash [32]byte) (*sim.Machine, bool))
 			checkEach(&d, at+"stops", r.Subs[i].Stops, s.Stops)
 			checkEach(&d, at+"window", r.Subs[i].Window, s.Window)
 			checkWins(&d, at+"wins", r.Subs[i].Wins, s.Wins)
+			checkEach(&d, at+"values", r.Subs[i].Values, s.Values)
 		}
 	}
 	check(&d, "total_win", r.TotalWin, want.TotalWin)

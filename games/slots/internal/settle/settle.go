@@ -207,13 +207,13 @@ func (s *Service) play(acc Account, req SpinRequest) (Round, error) {
 	r := Round{
 		ID: req.RoundID, Title: req.Title, Version: e.Version, LineBet: res.LineBet, TotalBet: res.TotalBet,
 		EpochID: e.ID, Commit: e.Commit, ClientSeed: e.ClientSeed, Nonce: e.NextNonce,
-		Stops: res.Stops, TotalWin: res.TotalWin,
+		Stops: res.Stops, Values: res.Values, TotalWin: res.TotalWin,
 		BalanceBefore: acc.Balance, BalanceAfter: acc.Balance - res.TotalBet + res.TotalWin, At: s.cfg.Now(),
 	}
 	syms := m.Title().Symbols
 	r.Window, r.Wins = symbolIDs(syms, res.Window), wins(syms, res.Wins)
 	for i, s := range res.Subs {
-		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(syms, s.Window), Wins: wins(syms, s.Wins)})
+		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(syms, s.Window), Wins: wins(syms, s.Wins), Values: s.Values})
 	}
 	return r, nil
 }

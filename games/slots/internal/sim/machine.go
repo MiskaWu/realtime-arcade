@@ -27,11 +27,13 @@ type Win struct {
 	Amount     int64 // 倍數 × 線注；由 Machine.Spin 填
 }
 
-// Sub 是追加流程在同一局裡多轉的一轉（例如免費遊戲，engine.md §5.5 第 3 步）；贏分的倍數已乘上追加流程的倍數。
+// Sub 是追加流程在同一局裡多轉的一轉：免費遊戲有停點、盤面與贏分（engine.md §5.5 第 3 步），贏分的倍數已乘上追加流程的倍數；
+// 鎖定重轉只有這一轉結束時每格的面額（engine.md §5.6 第 3 步、§11 第 2 項）。沒有的欄位是 nil。
 type Sub struct {
 	Stops  []int
 	Window []Symbol
 	Wins   []Win
+	Values []int64 // 每格的面額（線注倍數），與盤面對齊、空格 0
 }
 
 // Result 是一局的結果。
@@ -39,6 +41,7 @@ type Result struct {
 	Stops    []int    // 每輪的停點
 	Window   []Symbol // 停輪當下的盤面：第 1 輪由上到下，再第 2 輪…
 	Wins     []Win    // 基本局的贏分（含追加流程在基本局盤面上付的，例如 scatter）
+	Values   []int64  // 基本局每格的面額（線注倍數），與盤面對齊、空格 0；沒有追加流程記面額時是 nil（engine.md §11 第 1 項）
 	Subs     []Sub    // 子局，照轉次；沒有時是空的
 	LineBet  int64
 	TotalBet int64
@@ -125,7 +128,7 @@ func (m *Machine) Spin(src Source, lineBet int64) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	r.Wins, r.Subs, r.Draws, r.TotalWin = s.wins, s.subs, s.drawer.Used(), multiplier*lineBet
+	r.Wins, r.Values, r.Subs, r.Draws, r.TotalWin = s.wins, s.values, s.subs, s.drawer.Used(), multiplier*lineBet
 	fillAmounts(r.Wins, lineBet)
 	for i := range r.Subs {
 		fillAmounts(r.Subs[i].Wins, lineBet)
@@ -152,6 +155,7 @@ type Spin struct {
 	stops  []int
 	window []Symbol
 	wins   []Win
+	values []int64
 	subs   []Sub
 }
 
@@ -173,6 +177,12 @@ func (s *Spin) Draw(n uint64) (uint64, error) { return s.drawer.Draw(n) }
 // AddWin 追加一筆贏分。
 func (s *Spin) AddWin(w Win) { s.wins = append(s.wins, w) }
 
+// Values 是基本局每格的面額；沒有記時是 nil。
+func (s *Spin) Values() []int64 { return s.values }
+
+// SetValues 記下基本局每格的面額（線注倍數，與盤面對齊）；會複製一份。面額本身不算贏分，要付的由機制另外 AddWin。
+func (s *Spin) SetValues(v []int64) { s.values = slices.Clone(v) }
+
 // Subs 是到目前為止的子局。
 func (s *Spin) Subs() []Sub { return s.subs }
 
@@ -188,7 +198,7 @@ func (s *Spin) SetStop(reel, stop int) {
 
 // Evaluate 對目前的盤面依序套用全部機制，回傳總倍數（含子局）。先前的贏分與子局會清掉。
 func (s *Spin) Evaluate() (int64, error) {
-	s.wins, s.subs = s.wins[:0], nil
+	s.wins, s.values, s.subs = s.wins[:0], nil, nil
 	for _, step := range s.m.cfg.Steps {
 		if err := step.Apply(s); err != nil {
 			return 0, fmt.Errorf("套用機制: %w", err)

@@ -103,18 +103,20 @@ type Round struct {
 	Commit       [32]byte
 	Stops        []int
 	Window       []string // 停輪當下的符號 id：第 1 輪由上到下，再第 2 輪…
-	Wins         []Win    // 基本局的贏分（含 scatter 那一筆）
-	Subs         []Sub    // 免費遊戲的每一轉；沒有免費遊戲時是空的（game-rules §9.1）
+	Wins         []Win    // 基本局的贏分（含 scatter 那一筆；鎖定重轉的收集與滿盤獎也在這裡）
+	Values       []int64  // 鎖定重轉觸發時每格的面額（線注倍數，與盤面對齊、空格 0）；沒有觸發時是 nil（game-rules §9.2）
+	Subs         []Sub    // 免費遊戲或鎖定重轉的每一轉；都沒有時是空的（game-rules §9.1、§9.2）
 	TotalBet     int64    // 線數 × 線注
 	TotalWin     int64    // 基本局加全部子局
 }
 
-// Sub 是免費遊戲的一轉。
+// Sub 是追加流程的一轉：免費遊戲有停點、盤面與贏分；鎖定重轉只有這一轉結束時每格的面額。沒有的欄位是空的（停點與面額是 nil，盤面與贏分是長度 0）。
 type Sub struct {
 	Index  int // 轉次，1 起
 	Stops  []int
 	Window []string
-	Wins   []Win // 贏分已乘上免費遊戲的倍數
+	Wins   []Win   // 贏分已乘上免費遊戲的倍數
+	Values []int64 // 每格的面額（線注倍數），與盤面對齊、空格 0
 }
 
 // Win 是一條中獎線。
@@ -151,11 +153,12 @@ func Play(m *sim.Machine, server Seed, in Input) (Round, error) {
 		Stops:        res.Stops,
 		Window:       symbolIDs(t, res.Window),
 		Wins:         wins(t, res.Wins),
+		Values:       res.Values,
 		TotalBet:     res.TotalBet,
 		TotalWin:     res.TotalWin,
 	}
 	for i, s := range res.Subs {
-		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(t, s.Window), Wins: wins(t, s.Wins)})
+		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(t, s.Window), Wins: wins(t, s.Wins), Values: s.Values})
 	}
 	return r, nil
 }
