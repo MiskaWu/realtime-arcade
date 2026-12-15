@@ -102,6 +102,47 @@ func TestVersionChangeNeedsANewEpoch(t *testing.T) {
 	}
 }
 
+// 定理 4 的前提 (a)（game-rules §4、§8）：種子期的 server_seed 與版本組合就是待啟用種子建立時的那一組，
+// 每一局紀錄的版本、承諾與種子期都等於它所在的種子期；版本切換只能經由新的待啟用種子進到下一期。
+func TestRoundsCarryTheirEpoch(t *testing.T) {
+	store := NewMemory(1 << 20)
+	w1 := newWorld(t, "v1", store)
+	p1 := w1.state(t, "p").Account.Pending
+	a1, err := w1.Activate(t.Context(), "p", "one", p1.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2 := newWorld(t, "v2", store)
+	p2 := w2.state(t, "p").Account.Pending // 版本換了：待啟用種子換成 v2 的
+	a2, err := w2.Activate(t.Context(), "p", "two", p2.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pending Pending
+		epoch   *Epoch
+		version string
+	}{{p1, a1.Active, "v1"}, {p2, a2.Active, "v2"}} {
+		e := c.epoch
+		if e.Seed != c.pending.Seed || e.Commit != c.pending.Commit || e.Version != c.pending.Version || e.Version.ID != c.version {
+			t.Errorf("第 %d 期啟用的不是承諾的那一組：待啟用 %+v，種子期 %+v", e.ID, c.pending, e)
+		}
+	}
+	w2.spin(t, "p", 1, 1)
+	w2.ack(t, "p", 1)
+	w2.spin(t, "p", 2, 2)
+	rows, err := w2.History(t.Context(), "p", 10)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d 局，%v", len(rows), err)
+	}
+	for _, row := range rows {
+		r := row.Round
+		if r.EpochID != a2.Active.ID || r.Commit != a2.Active.Commit || r.Version != a2.Active.Version || r.ClientSeed != "two" {
+			t.Errorf("局 %s 紀錄的種子期與版本 %d %x %+v %q，應為第 %d 期的", r.ID, r.EpochID, r.Commit[:4], r.Version, r.ClientSeed, a2.Active.ID)
+		}
+	}
+}
+
 func (w *world) balance(t *testing.T, player string) int64 {
 	t.Helper()
 	var b int64

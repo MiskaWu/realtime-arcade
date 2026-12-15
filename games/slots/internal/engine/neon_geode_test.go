@@ -21,6 +21,11 @@ func loadGeode(tb testing.TB) *engine.Title {
 	return t
 }
 
+// neon-geode §10.1 的版本雜湊。
+var geodeHashes = map[string]string{
+	"rtp96": "f254cc927c74d90e41e0ba807e4d1c666b98335b5403b068de6ec7aa109a00d2",
+}
+
 // neon-geode §10.1：版本雜湊與標準文字全文（驗收 G5）。資料檔抄錯、標準參數的寫法與 engine.md §5.6 不一致，都會在這裡失敗。
 func TestNeonGeodeVersionHash(t *testing.T) {
 	t.Parallel()
@@ -33,7 +38,7 @@ func TestNeonGeodeVersionHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := hex.EncodeToString(v.Hash[:]); got != "f254cc927c74d90e41e0ba807e4d1c666b98335b5403b068de6ec7aa109a00d2" {
+	if got := hex.EncodeToString(v.Hash[:]); got != geodeHashes["rtp96"] {
 		t.Errorf("版本雜湊 %s", got)
 	}
 	if v.Canonical != string(want) {
