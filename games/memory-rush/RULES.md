@@ -28,6 +28,7 @@
 | 帳本不變量 | 任一 tick 結束時 `Σ chips + escrow + house = 4000`；`chips ≥ 0` | [game-rules §10 定理 1、2](docs/spec/game-rules.md#10-守恆與-rtp-論證) | `TestLedgerConservation` |
 | 理論 RTP | 每次命中的條件期望派彩 = 押注 × 96%，與玩家策略無關 | [game-rules §10 定理 3](docs/spec/game-rules.md#10-守恆與-rtp-論證) | `TestRTPExhaustive`、`TestRTPConvergence` |
 | 收斂容許誤差 | 4σ，σ 由 §10 的變異數表推導 | [game-rules §10](docs/spec/game-rules.md#10-守恆與-rtp-論證) | `TestRTPConvergence` |
+| 數學報告 | 每種目標的派彩機率、每次命中 RTP 與變異數（精確值，窮舉真正的結算函式）；每次命中模擬與整局模擬都在 ±4σ 內。憲法第 3 條「CI 產生數學報告，未過不得合併」：L1 重新產生，和提交的不同就失敗 | [math-report.md](docs/math-report.md)、[game-rules §10](docs/spec/game-rules.md#10-守恆與-rtp-論證) | `TestReportUpToDate`、`TestExactMatchesSpec`、`TestSimulationsWithinTolerance`、`games/memory-rush/docs/math-report.md` |
 | 三角函數表 | 角度單位 4096，表與 `shared/trig.json` 一致 | [game-rules §3](docs/spec/game-rules.md#3-座標時間與數值表示) | `TestTrigTablesMatchSharedJSON`、`TestTablesHash` |
 
 ## 本遊戲額外的不變量
