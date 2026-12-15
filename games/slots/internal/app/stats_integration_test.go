@@ -51,7 +51,7 @@ type statsServer struct {
 func startWithStats(t *testing.T) *statsServer {
 	t.Helper()
 	cfg := config.Config{
-		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build",
+		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build", Conn: looseConn,
 		DrillKeys: [][]byte{[]byte(l3DrillKey), []byte(l3OldDrillKey)},
 	}
 	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
@@ -281,7 +281,7 @@ func linkConfig(t *testing.T, ca *svclinktest.CA, port uint16) config.Config {
 		t.Fatal(err)
 	}
 	return config.Config{
-		JWTSecret: []byte(l3Secret), GuestPerMin: 10, ShutdownTimeout: 5 * time.Second, Build: "sha-1a2b3c4",
+		JWTSecret: []byte(l3Secret), GuestPerMin: 10, ShutdownTimeout: 5 * time.Second, Build: "sha-1a2b3c4", Conn: looseConn,
 		StatsPort: port, EdgeNet: netip.MustParsePrefix("127.0.0.0/24"), Project: linkProject, Slot: "a", SvcBundle: path,
 		OpsKeys: [][]byte{[]byte(l3OpsKey), []byte(l3OldOpsKey)},
 	}

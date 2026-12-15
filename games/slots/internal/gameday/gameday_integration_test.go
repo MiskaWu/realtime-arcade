@@ -93,6 +93,7 @@ func runL3(t *testing.T, intercept func(bot string, m *pb.ServerMessage) bool) *
 	logs := &logBuf{}
 	a, err := app.New(config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 5 * time.Second,
+		Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}, // 所有 bot 都從同一個位址連
 	}, slog.New(slog.NewJSONHandler(logs, nil)), clock.Real{})
 	if err != nil {
 		t.Fatal(err)
