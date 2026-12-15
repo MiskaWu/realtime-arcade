@@ -31,7 +31,7 @@
 |---|---|
 | `gate.go` | SPEC §11 的開放判斷：上線日自檢、開放前的演練、用過的版本、C 的順序、超過 366 天分段查 |
 | `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
-| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等人工清除（`Tracker.Clear`；進入點的清除指令等狀態放進卷時再接）。記憶體儲存的遊戲另外記住回應者的開機編號：換了就把 M 從零重記，一次刷新混到兩個開機編號就這次不顯示 |
+| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等人工清除（進入點的 `clear-regressed <遊戲>`）。狀態檔是唯一的真相：每次判斷重讀、每次修改在檔案鎖裡讀改寫，換版時兩個位子與清除指令開同一個檔也不會互相蓋掉。記憶體儲存的遊戲另外記住回應者的開機編號：換了就把 M 從零重記，一次刷新混到兩個開機編號就這次不顯示 |
 | `rtp.go` | 容許帶與判定 |
 | `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流（鍵與表用 `platform/sourcelimit` 的 `Rate`：IPv4 一個位址、IPv6 一段 /64 算一個來源）；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
 | `statsapi/` | 後台呼叫統計端點的連接埠，與經 `platform/svclink` 的轉接器（`LinkClient`）；每個回應的位子與開機編號由 `WithOrigin` 交給要的呼叫端 |
@@ -62,7 +62,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 - **限流**：每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；格式不對就不啟動。
 - **環境**：`MR_STAGE`（預備站 `next`、正式站 `prod`）與 `MR_BUILD_VERSION`（映像標籤，和遊戲的單元同一個值）。
 - **連到遊戲**（預備站、開關打開的款才需要）：遊戲的統計監聽走 `edge` 網路上的雙向憑證（ADR-0006）。設定只寫專案與埠（`link.project`、`link.port`）：後台出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`，依序試位子別名 `<專案>-<遊戲>-a`、`-b`。憑據是 podman secret `<專案>_svc_backoffice` 以檔案掛在 `link.bundle_file`（`/run/secrets/svc`）；每款一把營運金鑰，環境變數 `MR_OPS_KEY_<遊戲代號轉大寫、連字號換底線>`（例如 `MR_OPS_KEY_SLOTS`），至少 32 位元組。後台不連任何資料庫。
-- **狀態檔**：界線倒退的標記（SPEC §4）目前寫在暫存資料夾，重啟就清掉；接上第一款遊戲時，部署要同時給後台一個卷（容器的根目錄唯讀），進入點改讀它並補上人工清除標記的指令。
+- **狀態檔**：界線倒退的標記（SPEC §4）寫在 `MR_STATE_DIR`（部署給的卷，見 deploy/README.md），重啟、換位子都還在；預備站沒設就不啟動，示範模式與本機試跑沒設時用暫存資料夾。人工確認後在容器裡跑 `/app/backoffice/server clear-regressed <遊戲>` 清除，執行中的後台下一次刷新（30 秒內）就照常判斷。
 
 ## 每款遊戲要實作的最小端點（交協調線分派）
 

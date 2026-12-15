@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	opsv1 "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
@@ -22,10 +23,14 @@ import (
 //
 // 記憶體儲存的遊戲（SPEC §4，裁決 D-2026-12-11-D-02）另外記住回應者的開機編號：換了就把 M 從零重記，
 // 請求送出後才換的，回應不和送出時的 M 比較；「界線倒退」的標記不因換了開機編號而清掉。
+//
+// 檔案是唯一的真相（BR12）：部署時狀態檔放在卷裡，換版時兩個位子同時開著同一個檔，人工清除指令也是另一個行程。
+// 所以每次判斷都重讀檔案，每次修改都在檔案鎖裡「讀、改、寫」，一個行程寫進去的標記，另一個看得到、也不會蓋掉。
 type Tracker struct {
-	mu    sync.Mutex
-	path  string
-	games map[string]*trackState
+	mu   sync.Mutex
+	path string
+	// last 是最後一次讀到的檔案內容：只在讀檔失敗時給 Regressed／Begin 用，修改一律重讀。
+	last map[string]*trackState
 }
 
 type trackState struct {
@@ -34,46 +39,104 @@ type trackState struct {
 	Detail           string `json:"detail,omitempty"`
 	// Boot 是記憶體儲存的遊戲上一次回應者的開機編號：M 只在這次啟動之內有意義。
 	Boot string `json:"boot,omitempty"`
-	// epoch 數這個行程裡 Boot 換過幾次（不寫進檔案）：送出與收到之間換了，那個回應就不和送出時的 M 比較。
-	epoch int64
+	// BootSeq 數 Boot 換過幾次：送出與收到之間換了，那個回應就不和送出時的 M 比較。寫進檔案，兩個位子看到同一個數。
+	BootSeq int64 `json:"boot_seq,omitempty"`
 }
 
 // ErrStateFile 是狀態檔讀寫失敗；寫不進去時那款這次不公開（寧可少顯示）。
 var ErrStateFile = errors.New("狀態檔讀寫失敗")
 
-// OpenTracker 讀取（或建立）狀態檔。
+// OpenTracker 開狀態檔：讀得到就先讀一次（格式壞了當場失敗），並建好檔案鎖（資料夾寫不進去當場失敗）。
 func OpenTracker(path string) (*Tracker, error) {
-	t := &Tracker{path: path, games: map[string]*trackState{}}
-	raw, err := os.ReadFile(filepath.Clean(path))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return t, nil
-	case err != nil:
+	t := &Tracker{path: filepath.Clean(path)}
+	g, err := t.load()
+	if err != nil {
+		return nil, err
+	}
+	t.last = g
+	lf, err := t.lockFile()
+	if err != nil {
+		return nil, err
+	}
+	if err := lf.Close(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrStateFile, err)
-	}
-	if err := json.Unmarshal(raw, &t.games); err != nil {
-		return nil, fmt.Errorf("%w: 解析 %s: %w", ErrStateFile, path, err)
-	}
-	for k, v := range t.games {
-		if v == nil {
-			delete(t.games, k)
-		}
 	}
 	return t, nil
 }
 
-func (t *Tracker) state(game string) *trackState {
-	s := t.games[game]
-	if s == nil {
-		s = &trackState{}
-		t.games[game] = s
+// load 讀檔；沒有檔是空的狀態。
+func (t *Tracker) load() (map[string]*trackState, error) {
+	g := map[string]*trackState{}
+	raw, err := os.ReadFile(t.path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return g, nil
+	case err != nil:
+		return nil, fmt.Errorf("%w: %w", ErrStateFile, err)
 	}
-	return s
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return nil, fmt.Errorf("%w: 解析 %s: %w", ErrStateFile, t.path, err)
+	}
+	for k, v := range g {
+		if v == nil {
+			delete(g, k)
+		}
+	}
+	return g, nil
 }
 
-// save 以「寫暫存檔再改名」寫入，避免寫到一半的檔案。呼叫端持有鎖。
-func (t *Tracker) save() error {
-	raw, err := json.MarshalIndent(t.games, "", "  ")
+func (t *Tracker) lockFile() (*os.File, error) {
+	f, err := os.OpenFile(t.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrStateFile, err)
+	}
+	return f, nil
+}
+
+// view 照檔案的現況讀一款的狀態（沒有就是零值）。換檔用改名，所以不用鎖也讀不到寫一半的檔；讀不到時用上次讀到的。
+func (t *Tracker) view(game string) trackState {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if g, err := t.load(); err == nil {
+		t.last = g
+	}
+	if s := t.last[game]; s != nil {
+		return *s
+	}
+	return trackState{}
+}
+
+// update 在檔案鎖裡讀檔、交給 fn 改那款的狀態，fn 回 true 才寫回。
+func (t *Tracker) update(game string, fn func(s *trackState) bool) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	lf, err := t.lockFile()
+	if err != nil {
+		return err
+	}
+	// 關檔就放開鎖
+	defer func() { _ = lf.Close() }()
+	if ferr := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); ferr != nil {
+		return fmt.Errorf("%w: 檔案鎖: %w", ErrStateFile, ferr)
+	}
+	g, err := t.load()
+	if err != nil {
+		return err
+	}
+	t.last = g
+	s := g[game]
+	if s == nil {
+		s = &trackState{}
+		g[game] = s
+	}
+	if !fn(s) {
+		return nil
+	}
+	return t.save(g)
+}
+
+func (t *Tracker) save(g map[string]*trackState) error {
+	raw, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStateFile, err)
 	}
@@ -102,17 +165,13 @@ func (t *Tracker) Begin(game string) int64 {
 }
 
 func (t *Tracker) begin(game string) (m, epoch int64) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.state(game)
-	return s.MaxCompleteUntil, s.epoch
+	s := t.view(game)
+	return s.MaxCompleteUntil, s.BootSeq
 }
 
-// Epoch 回傳那款的開機編號在這個行程裡換過幾次。一次刷新前後不同，代表這次的回應來自不同的啟動。
+// Epoch 回傳那款的開機編號換過幾次。一次刷新前後不同，代表這次的回應來自不同的啟動。
 func (t *Tracker) Epoch(game string) int64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.state(game).epoch
+	return t.view(game).BootSeq
 }
 
 // observeBoot 記下記憶體儲存的遊戲這次回應者的開機編號：和上次不同（含第一次看到）就把 M 從零重記。
@@ -121,15 +180,14 @@ func (t *Tracker) observeBoot(game, boot string) error {
 	if boot == "" {
 		return nil
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.state(game)
-	if s.Boot == boot {
-		return nil
-	}
-	s.Boot, s.MaxCompleteUntil = boot, 0
-	s.epoch++
-	return t.save()
+	return t.update(game, func(s *trackState) bool {
+		if s.Boot == boot {
+			return false
+		}
+		s.Boot, s.MaxCompleteUntil = boot, 0
+		s.BootSeq++
+		return true
+	})
 }
 
 // Observe 在收到回應時呼叫：snapshot 是 Begin 的回傳值，cu 是回應的界線。
@@ -138,45 +196,54 @@ func (t *Tracker) Observe(game string, snapshot, cu int64) error {
 	return t.observe(game, snapshot, -1, cu)
 }
 
-// observe 同 Observe；epoch 是送出時的 epoch（負數表示不看），和現在不同就不和 snapshot 比較。
+// observe 同 Observe；epoch 是送出時的 BootSeq（負數表示不看），和現在不同就不和 snapshot 比較。
 func (t *Tracker) observe(game string, snapshot, epoch, cu int64) error {
 	if cu == 0 {
 		return nil
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.state(game)
-	changed := false
-	if cu < snapshot && !s.Regressed && (epoch < 0 || epoch == s.epoch) {
-		s.Regressed = true
-		s.Detail = fmt.Sprintf("回報的界線 %d 早於請求送出前已收到的 %d", cu, snapshot)
-		changed = true
-	}
-	if cu > s.MaxCompleteUntil {
-		s.MaxCompleteUntil = cu
-		changed = true
-	}
-	if !changed {
-		return nil
-	}
-	return t.save()
+	return t.update(game, func(s *trackState) bool {
+		changed := false
+		if cu < snapshot && !s.Regressed && (epoch < 0 || epoch == s.BootSeq) {
+			s.Regressed = true
+			s.Detail = fmt.Sprintf("回報的界線 %d 早於請求送出前已收到的 %d", cu, snapshot)
+			changed = true
+		}
+		if cu > s.MaxCompleteUntil {
+			s.MaxCompleteUntil = cu
+			changed = true
+		}
+		return changed
+	})
 }
 
 // Regressed 回報那款是否標著「界線倒退」。
 func (t *Tracker) Regressed(game string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.games[game]
-	return s != nil && s.Regressed
+	return t.view(game).Regressed
 }
 
-// Clear 是人工確認後清除「界線倒退」標記。M 保留。部署的進入點還沒有接清除指令：狀態目前放在暫存資料夾，重啟就清掉；放進卷時一起接。
-func (t *Tracker) Clear(game string) error {
+// Detail 回報狀態檔裡有沒有那款，以及它的倒退標記與原因（給人工清除指令先核對、再印出來）。
+func (t *Tracker) Detail(game string) (known, regressed bool, detail string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s := t.state(game)
-	s.Regressed, s.Detail = false, ""
-	return t.save()
+	if g, err := t.load(); err == nil {
+		t.last = g
+	}
+	s := t.last[game]
+	if s == nil {
+		return false, false, ""
+	}
+	return true, s.Regressed, s.Detail
+}
+
+// Clear 是人工確認後清除「界線倒退」標記。M 保留。部署時由進入點的 clear-regressed 指令呼叫（另一個行程開同一個檔）。
+func (t *Tracker) Clear(game string) error {
+	return t.update(game, func(s *trackState) bool {
+		if !s.Regressed {
+			return false
+		}
+		s.Regressed, s.Detail = false, ""
+		return true
+	})
 }
 
 // Track 包一層：每個 QueryStats 送出前記下當下的 M，收到回應時判斷倒退、再更新 M。

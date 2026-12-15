@@ -1,0 +1,5 @@
+# 營運後台的狀態（驗收 d-backoffice-real BR12）：界線追蹤的狀態檔（每款收到過的最大界線、界線倒退的標記）。
+# 兩個位子掛同一個卷：換版時新舊位子同時開著同一個檔，程式以檔案鎖「讀、改、寫」（platform/backoffice/boundary.go）。
+# 卷是空的時 podman 第一次掛載會把它交給容器的使用者（65532），所以不用另外設擁有者。
+[Volume]
+VolumeName=__PROJECT__-x-backoffice
