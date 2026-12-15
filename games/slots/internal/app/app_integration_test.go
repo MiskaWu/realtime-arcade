@@ -68,9 +68,9 @@ func start(t *testing.T) *server {
 }
 
 // startWith 同 start，設定用 cfg；wrap 非 nil 時公開埠的處理器先經過它。
-func startWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler) *server {
+func startWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler, opts ...Option) *server {
 	t.Helper()
-	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
+	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
