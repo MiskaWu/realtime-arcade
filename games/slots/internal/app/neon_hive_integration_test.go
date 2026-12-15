@@ -6,6 +6,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -26,11 +27,18 @@ type gatedGame struct {
 	settled chan struct{} // 那一次 Spin 寫完時關閉
 }
 
-func (g *gatedGame) arm() (held, release, settled chan struct{}) {
+// arm 讓下一次 Spin 停住；回傳的 release 由測試呼叫放行（可重複呼叫）。測試結束時一定放行：
+// 中途失敗時停住的那一局不放行，關伺服器會一直等它，失敗變成整包等到逾時、看不到失敗訊息（lessons L-506）。
+func (g *gatedGame) arm(t *testing.T) (held <-chan struct{}, release func(), settled <-chan struct{}) {
+	t.Helper()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.gate, g.held, g.settled = make(chan struct{}), make(chan struct{}), make(chan struct{})
-	return g.held, g.gate, g.settled
+	gate := make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(open)
+	g.gate, g.held, g.settled = gate, make(chan struct{}), make(chan struct{})
+	return g.held, open, g.settled
 }
 
 func (g *gatedGame) Spin(ctx context.Context, player string, req settle.SpinRequest) (settle.Round, error) {
@@ -46,6 +54,18 @@ func (g *gatedGame) Spin(ctx context.Context, player string, req settle.SpinRequ
 	defer close(settled)
 	// 這一局的結算已經進了原子寫入：舊連線這時被頂掉、連線的 context 被取消，也不會中斷它（game-rules §6）。
 	return g.Game.Spin(context.WithoutCancel(ctx), player, req) //nolint:wrapcheck // 同上
+}
+
+// waitStep 等替身的訊號，最多 10 秒（掛在 t.Context 上）；等不到就寫出第幾次、卡在哪一步，不讓整包等到 go test 的逾時（lessons L-506）。
+func waitStep(t *testing.T, ch <-chan struct{}, try int, step string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	select {
+	case <-ch:
+	case <-ctx.Done():
+		t.Fatalf("第 %d 次：卡在「%s」，10 秒沒等到", try, step)
+	}
 }
 
 // enterHive 是第五款的進場（同 server.enter，款式換成 neon-hive）。
@@ -90,17 +110,17 @@ func TestHiveWelcomeBeforeOldSpinSettles(t *testing.T) {
 	s := startWith(t, cfg, nil, wrap)
 	tok := s.login(t)
 	for try := range 30 {
-		held, release, settled := gated.arm()
+		held, release, settled := gated.arm(t)
 		old := s.enterHive(t, tok)
 		id := ids.UUID()
 		old.send(hiveSpin(id, 10, old.commit))
-		<-held
+		waitStep(t, held, try, "舊連線那一局停在結算之前")
 		c := s.enterHive(t, tok) // 頂掉舊連線；Welcome 在那一局寫進去之前送出
 		if c.welcome.GetUnacked() != nil {
 			t.Fatalf("第 %d 次：那一局還沒寫進去，Welcome 卻帶了未確認的局", try)
 		}
-		close(release)
-		<-settled
+		release()
+		waitStep(t, settled, try, "放行後舊連線那一局寫完")
 		c.send(hiveSpin(ids.UUID(), 10, c.commit))
 		got := c.recv().GetRejected()
 		unseen := got.GetUnseen()
