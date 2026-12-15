@@ -129,24 +129,33 @@ func TestCardMapping(t *testing.T) {
 	}
 }
 
-// 憲法第 2 條：同種子同輸入同結果。make verify-l1 以 -count=20 -race 跑這一支；平行的子測試以不同順序重算，
-// 有共用狀態時順序會改變結果，或被 race 偵測到。
+// 憲法第 2 條：同種子同輸入同結果，發牌、補牌與三區的結算都算。make verify-l1 以 -count=20 -race 跑這一支；
+// 平行的子測試以不同順序重算，有共用狀態時順序會改變結果，或被 race 偵測到。
 func TestDeterminism(t *testing.T) {
 	t.Parallel()
-	play := func(seed fairness.Seed) ([rules.Positions]Card, Result) {
-		cards := Deal(&seed)
-		return cards, Resolve(cards)
-	}
 	type outcome struct {
-		cards  [rules.Positions]Card
-		result Result
+		cards   [rules.Positions]Card
+		result  Result
+		returns [rules.NumAreas + 1]int64
+	}
+	play := func(seed fairness.Seed) (o outcome) {
+		o.cards = Deal(&seed)
+		o.result = Resolve(o.cards)
+		for a := rules.AreaPlayer; a <= rules.AreaTie; a++ {
+			s, err := Settle(a, 100, o.result.Outcome)
+			if err != nil {
+				panic(err) // 100 是合法的押注，三區都不該錯
+			}
+			o.returns[a] = s.Return()
+		}
+		return o
 	}
 	r := rng(7)
 	seeds := make([]fairness.Seed, 500)
 	want := make([]outcome, len(seeds))
 	for i := range seeds {
 		seeds[i] = r.seed()
-		want[i].cards, want[i].result = play(seeds[i])
+		want[i] = play(seeds[i])
 	}
 	if want[0].cards == want[1].cards {
 		t.Error("不同的種子得到同一副牌")
@@ -156,8 +165,7 @@ func TestDeterminism(t *testing.T) {
 			t.Parallel()
 			for k := range seeds {
 				i := (k*[]int{1, 3, 7, 9}[step] + step*101) % len(seeds) // 步長與 500 互質：順序不同、每個種子都輪到
-				var got outcome
-				if got.cards, got.result = play(seeds[i]); got != want[i] {
+				if got := play(seeds[i]); got != want[i] {
 					t.Fatalf("種子 %x：第二次 %+v，第一次 %+v", seeds[i], got, want[i])
 				}
 			}
