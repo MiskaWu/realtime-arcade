@@ -37,6 +37,10 @@ test('超過門檻成為申請：餘額不變、導覽的待決筆數加一', as
   await expect(page.locator('#result-title')).toContainText('已送出申請');
   await expect(page.locator('#result-title')).toContainText(`${PLAYER} +2,000`);
   await expect(page.locator('#result-body')).toContainText('核准前餘額不變');
+  // 正式帳號照舊：按鈕留在送出與取消，不會出現換人（換人只給示範身分，D8）；原因欄沒有示範資料的提醒
+  await expect(page.locator('#adjust-submit')).toHaveText('送出調整');
+  await expect(page.locator('#adjust-cancel')).toHaveText('取消');
+  await expect(page.locator('#reason-hint')).not.toContainText('示範');
   await expect(page.locator('#open-count')).toHaveText('1');
   expect(await gm.balance(ops, PLAYER)).toBe(0);
 });

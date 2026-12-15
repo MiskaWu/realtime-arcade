@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"html"
 	"log/slog"
 	"net/http"
@@ -329,5 +330,38 @@ func TestClassNamesAreConstants(t *testing.T) {
 		if regexp.MustCompile(`\.out\.` + o + `\b`).MatchString(css) {
 			t.Errorf("樣式表還在用樣式名 .out.%s 著色", o)
 		}
+	}
+}
+
+// 頁首的環境標示（介面審查擋交付後補，驗收 D9）：正式站寫明是示範站、不會動到玩家帳，預備站寫「預備環境」；
+// 由伺服器照環境寫進頁首，腳本沒跑也看得到。登入頁提醒不要填真實個資（驗收 D10）。
+func TestConsoleEnvBanner(t *testing.T) {
+	const prod, next = "示範站：資料是示範用，不會動到玩家帳", "預備環境"
+	for _, c := range []struct {
+		kv        map[string]string
+		want, not string
+	}{
+		{map[string]string{"MR_STAGE": "next"}, next, prod},
+		{map[string]string{}, prod, next},
+		{map[string]string{"MR_STAGE": "prod"}, prod, next},
+	} {
+		s, err := newService(t.Context(), slog.Default(), lookupOf(c.kv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, body := do(t, s.handler, http.MethodGet, "/gm/")
+		top := body[:max(strings.Index(body, `<div class="stage" id="intro">`), 0)]
+		if !strings.Contains(top, `<p class="env" id="env">`+c.want+`</p>`) {
+			t.Errorf("%v：頁首要寫「%s」", c.kv, c.want)
+		}
+		if strings.Contains(body, c.not) {
+			t.Errorf("%v：頁面不該出現另一個環境的「%s」", c.kv, c.not)
+		}
+		if !strings.Contains(body, "這是共用示範資料，請不要填真實個資") {
+			t.Errorf("%v：登入頁要提醒不要填真實個資", c.kv)
+		}
+	}
+	if _, err := renderPage("staging"); !errors.Is(err, errNoEnvLabel) {
+		t.Errorf("沒有標示的環境：要 errNoEnvLabel，得到 %v", err)
 	}
 }

@@ -137,7 +137,9 @@
   const writeFail = (status, data) => {
     switch (status) {
       case 503:
-        return "這個環境關閉了寫入，沒有生效。";
+        return data && data.code === "store_full"
+          ? "示範資料存滿了，這次沒有生效；要等下一次部署清空才能再寫，查詢照常可以用。"
+          : "這個環境關閉了寫入，沒有生效。";
       case 429:
         return "操作太頻繁，請一分鐘後再試。";
       case 400:
@@ -377,6 +379,7 @@
   };
 
   // switchTo 換成另一位示範身分：先登入新的那一位，成功了才清掉畫面、登出舊的權杖；沒換成就留在原本的人。
+  // 回沒換成的原因（換成了回空字串）：抽屜裡的「換成…去核准」要把原因寫在結果框，頁面上的訊息被抽屜擋住。
   const switchTo = async (p) => {
     const old = session;
     const buttons = Array.from(switchList.querySelectorAll("button"));
@@ -384,6 +387,7 @@
       b.disabled = true;
     }
     note(workMsg, "");
+    let fail = "";
     try {
       const { status, data } = await call("POST", "demo/sessions", "", { persona: p.persona });
       if (status === 201 && data && data.token) {
@@ -400,15 +404,17 @@
             // 連不上也照樣換人；舊的權杖到期就失效
           });
         }
-        return;
+        return "";
       }
-      note(workMsg, demoFail(status));
+      fail = demoFail(status);
     } catch {
-      note(workMsg, offline);
+      fail = offline;
     }
+    note(workMsg, fail);
     for (const b of buttons) {
       b.disabled = false;
     }
+    return fail;
   };
 
   // ---- 工作台：導覽 ----
@@ -681,7 +687,19 @@
   const closeBtn = byId("drawer-close");
   let amountText = "";
   let held = null; // 結果不明、要用同一個編號重送的那一筆：{ id, game, player, amount, reason }
+  let handoff = null; // 示範身分送出申請後，主按鈕改成換到這位核准人（驗收 D8）；改了欄位或重開抽屜就回到送出
   let busy = false;
+
+  // approver 是示範身分送出申請後要換去核准的那一位：另一位能核准的示範身分。正式帳號沒有，按鈕照舊。
+  const approver = () => (me && me.demo ? personas.find((p) => p.id !== me.id && p.role === "approver") : undefined);
+  const handoffText = (p) => "換成" + p.name + "去核准";
+  const setHandoff = (p) => {
+    handoff = p || null;
+    cancelBtn.textContent = handoff ? "關閉" : "取消";
+    if (handoff) {
+      submitBtn.textContent = handoffText(handoff);
+    }
+  };
 
   // 金額：只收正整數（補發或扣回用上面的選項），千分位可以用半形或全形逗號，數字可以是全形；不改使用者填的字。
   const readAmount = (s) => {
@@ -743,7 +761,13 @@
     }
     mark(amountHint, amount, amountBad, amountText);
     const reasonBad = textProblem(reason.value, tried, "原因");
-    mark(reasonHint, reason, reasonBad, "必填，寫進帳本附註與稽核紀錄；還能寫 " + (reason.maxLength - reason.value.length) + " 字");
+    mark(
+      reasonHint,
+      reason,
+      reasonBad,
+      "必填，寫進帳本附註與稽核紀錄；還能寫 " + (reason.maxLength - reason.value.length) + " 字" +
+        (me && me.demo ? "。這是共用示範資料，請不要填真實個資" : ""),
+    );
     const ok = a.n > 0 && !amountBad;
     const used = usedQuota();
     const total = used + a.n;
@@ -769,7 +793,7 @@
       ? "給 " + player.player + (credit ? " 補發 " : " 扣回 ") + plain(a.n) + "：餘額 " + plain(player.balance) + " → " +
         plain(player.balance + delta) + (over ? "，核准後才生效。" : "，送出後直接生效。") + (player.connected ? "" : "只記在後台，遊戲畫面看不到。")
       : "";
-    submitBtn.textContent = over ? "送出申請" : "送出調整";
+    submitBtn.textContent = handoff ? handoffText(handoff) : over ? "送出申請" : "送出調整";
     return { ok: ok && !reasonBad, delta, amountBad, reasonBad };
   };
 
@@ -821,6 +845,7 @@
     if (!player) {
       return;
     }
+    setHandoff(null);
     if (held) {
       fillTarget(held.game, held.player);
       lockAdjust();
@@ -854,6 +879,7 @@
   for (const el of [amount, reason, ...dirs]) {
     el.addEventListener("input", () => {
       result.hidden = true;
+      setHandoff(null);
       refresh(false);
     });
   }
@@ -880,6 +906,20 @@
   adjust.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (busy) {
+      return;
+    }
+    if (handoff) {
+      // 「換成老周去核准」：換成核准人並打開待決申請（switchTo）；沒換成就留在抽屜，原因寫在結果框
+      const p = handoff;
+      const who = me ? me.name : "";
+      setBusy(true);
+      submitBtn.textContent = "換人中…";
+      const fail = await switchTo(p);
+      setBusy(false);
+      if (fail) {
+        submitBtn.textContent = handoffText(p);
+        showResult("bad", "沒有換成" + p.name + "，還是 " + who, fail);
+      }
       return;
     }
     let body = held;
@@ -930,6 +970,7 @@
       clearAdjust();
       refresh(false);
       showResult("pending", "已送出申請 " + shortId(out.request) + "（" + what + "）", "核准前餘額不變；要另一位核准人在 " + span(limits.request_ttl_seconds) + "內核准。");
+      setHandoff(approver());
       loadRequests(true);
       return;
     }

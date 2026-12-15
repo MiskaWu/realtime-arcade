@@ -405,6 +405,7 @@ func TestRetryHints(t *testing.T) {
 		{"寫入關閉、懸著的意圖", fmt.Errorf("x：%w：%w", gm.ErrWritesDisabled, gm.ErrIntentHeld), "writes_disabled", true},
 		{"帳本結果不明", errors.New("逾時"), "unavailable", true},
 		{"紀錄壞了", gm.ErrCorrupt, "internal", false},
+		{"記憶體儲存滿了", fmt.Errorf("x：%w", gm.ErrStoreFull), "store_full", false},
 	} {
 		h := newHarness(t, api.EnvNext, func(cfg *api.Config) { cfg.Service = failing{Service: cfg.Service, err: c.err} })
 		r := h.call(http.MethodPost, "/v1/adjust", h.login("support"), adjust(1, "p1", 1))

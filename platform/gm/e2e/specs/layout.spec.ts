@@ -14,6 +14,8 @@ for (const size of SIZES) {
     test('示範身分入口：不用左右捲，對比到門檻；換人的按鈕在頂列', async ({ page, gm }) => {
       await page.goto(gm.url + '/gm/');
       await expect(page.locator('#personas .persona')).toHaveCount(4);
+      // 頁首的環境標示每個尺寸都看得到（D9）
+      await expect(page.locator('#env')).toBeInViewport({ ratio: 1 });
       const entry = await contrast(page);
       expect(entry.bad, `登入頁 最低 ${String(entry.min)}`).toEqual([]);
       expect(await sideways(page), '登入頁').toBe(false);

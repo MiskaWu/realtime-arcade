@@ -34,6 +34,11 @@ const (
 	maxKeyBytes = 200
 )
 
+// MaxTx 是一本帳記得的交易鍵上限（被拒的鍵也算）；到了上限，新的鍵回 gm.ErrStoreFull、不動餘額，用過的鍵照舊回第一次的結果。
+// 經 GM 服務寫不到這裡：每一筆帳之前都先有一筆意圖，稽核紀錄（MaxRecords）先滿；這一道是直接拿帳本來用時的防線。
+// 一筆最多約 470 位元組（原因 166 字、玩家碼 122 字時量的）。
+const MaxTx = MaxRecords
+
 var _ gm.Ledger = (*Ledger)(nil)
 
 // NewLedger 建一本空的帳。
@@ -72,6 +77,9 @@ func (l *Ledger) Post(_ context.Context, tx gm.Tx) error {
 			return fmt.Errorf("交易鍵 %q：%w", n.Key, gm.ErrLedgerKeyConflict)
 		}
 		return prior.err
+	}
+	if len(l.results) >= MaxTx {
+		return fmt.Errorf("帳本已記了 %d 個交易鍵：%w", len(l.results), gm.ErrStoreFull)
 	}
 	next, err := l.apply(n.Entries)
 	l.results[n.Key] = result{tx: n, err: err}
