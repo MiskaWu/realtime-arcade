@@ -212,6 +212,10 @@ tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); fon
 .btn.secondary { border: 1px solid var(--border-strong); background: transparent; color: var(--color-text-1); font-weight: 400; }
 .btn.secondary:hover { border-color: var(--color-text-3); }
 .btn.secondary:active { background: var(--color-bg-2); }
+/* 駁回這類「不採用」的確定鈕：和核准的實心主色分開，一眼看得出按下去是哪一種決定。 */
+.btn.danger { border: 1px solid var(--danger-line); background: var(--danger-soft); color: var(--color-danger); }
+.btn.danger:hover { border-color: var(--color-danger); }
+.btn.danger:active { background: var(--color-bg-2); }
 
 /* 之後會補的功能：虛線框，和營運後台的空狀態同一種外觀 */
 .later { margin: var(--space-8) 0; padding: var(--space-3) var(--space-4); border: 1px dashed var(--color-border); border-radius: var(--radius-md); color: var(--color-text-3); font-size: var(--font-size-sm); }
@@ -317,6 +321,9 @@ body:has(.drawer[open]) { overflow: hidden; }
 .seg label:first-of-type span { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
 .seg label:last-of-type span { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .seg input:checked + span { position: relative; z-index: 1; border-color: var(--color-primary); background: var(--primary-soft); color: var(--color-text-1); }
+/* 選中的那一邊帶勾號；扣回選中時換成警示色，送出前看得出這筆是扣玩家的積分。 */
+.seg input:checked + span::before { content: "✓"; content: "✓" / ""; margin-right: var(--space-1); }
+.seg input[value="debit"]:checked + span { border-color: var(--color-danger); background: var(--danger-soft); }
 .seg input:focus-visible + span { position: relative; z-index: 2; box-shadow: var(--ring-lobby); }
 .seg input:disabled + span { opacity: 0.6; }
 .preview { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-bg-2); }
