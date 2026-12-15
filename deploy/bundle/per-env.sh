@@ -18,6 +18,8 @@
 #   - 營運後台的統計連線：營運金鑰 ops_key_<遊戲> 放進環境變數；自己的放 MR_OPS_KEY，別款的只給 backoffice、放 MR_OPS_KEY_<遊戲>，
 #     那款要開統計監聽、backoffice 要掛自己的內部連線憑據；MR_OPS_KEY 開頭的變數只來自 ops_key_ 秘密、不寫進 vars.tsv；
 #     MR_STATS_PORT 只給遊戲，開了就要掛自己的營運金鑰、backoffice 也要掛它的
+#   - 範本本來就有的秘密（tmpl_names，和 check.sh 的 tmpl_secrets 同一組名稱，check.test.sh 綁住）不進表：
+#     表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -156,6 +158,13 @@ for r in "${vrows[@]}"; do
     die "$where：$svc 在 $env 開了統計監聽，要在 ${stable#"$root/"} 掛自己的營運金鑰 ops_key_$g（MR_OPS_KEY）"
   [[ -n "${seen[$env/$stats_client/name/ops_key_$g]-}" ]] ||
     die "$where：$svc 在 $env 開了統計監聽，$stats_client 要掛它的營運金鑰 ops_key_$g（MR_OPS_KEY_${g^^}）"
+done
+
+# 範本本來就有的秘密不進表（名稱和 check.sh 的 tmpl_secrets 一致，check.test.sh 比對兩邊）
+tmpl_names="jwt_secret database_url db_password"
+for r in "${srows[@]}"; do
+  IFS=$'\t' read -r env svc name _ <<<"$r"
+  [[ " $tmpl_names " != *" $name "* ]] || die "${stable#"$root/"}：$name 是範本本來就有的秘密（check.sh 的 tmpl_secrets），不進依環境的設定（$svc 在 $env）"
 done
 
 case "${1-}:$#" in

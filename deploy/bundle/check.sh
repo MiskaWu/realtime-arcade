@@ -701,7 +701,7 @@ for f in "$dir"/quadlet/*.container; do
   role=$(unit_role "$n")
   while IFS= read -r v; do
     wanted "$n" "Secret=$v" && continue
-    grep -qxF -- "$v" <<<"${tmpl_secrets[$role]-}" && continue
+    [[ -n "$v" ]] && grep -qxF -- "$v" <<<"${tmpl_secrets[$role]-}" && continue # 空字串會對到空清單的那一行（第二道，格式檢查先擋）
     hint=''
     while IFS=$'\t' read -r re rk rn; do
       [[ "$rk" == secret && -n "$re" && "$re" != "$env_now" && "$v" == "${project}_$rn,"* ]] && hint+="；表上只給 $id 在 $re 掛"

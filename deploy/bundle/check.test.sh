@@ -334,6 +334,21 @@ bad_table "營運金鑰的變數拿來放別的秘密" "只收 ops_key_" 'next\t
 bad_table "GM 拿了百家樂的營運金鑰" "只給統計的用戶端" 'next\tgm\tops_key_baccarat\tenv\tMR_OPS_KEY_BACCARAT\t-'
 bad_table "營運後台的金鑰變數名和遊戲對不上" "變數名和遊戲對得上" 'next\tbackoffice\tops_key_baccarat\tenv\tMR_OPS_KEY_SLOTS\t-' 'MR_OPS_KEY_BACCARAT'
 bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" 'next\tbackoffice\tops_key_slots\tenv\tMR_OPS_KEY_SLOTS\t-'
+# 範本本來就有的秘密（check.sh 的 tmpl_secrets）不進表：表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過。
+# 名稱寫在兩處（per-env.sh 的 tmpl_names、check.sh 的 tmpl_secrets），這裡比對兩邊是同一組
+tn_env=$(sed -n 's/^tmpl_names="\(.*\)"$/\1/p' "$here/per-env.sh" | tr ' ' '\n' | sort -u | tr '\n' ' ')
+# 大括號要跳脫：GNU 的 sed、grep 把沒跳脫的 {project} 當成次數區間（sed 直接報錯、抽出空的），BSD 卻照字面放過（L-1302）
+tn_chk=$(sed -n '/^declare -A tmpl_secrets=(/,/^)/p' "$here/check.sh" | grep -oE '\$\{project\}_[a-z0-9_]+,' | sed -E 's/^\$\{project\}_//; s/,$//' | sort -u | tr '\n' ' ')
+if [[ -z "$tn_env" || -z "$tn_chk" ]]; then
+  echo "失敗：範本秘密的名稱有一邊抽不出來（per-env.sh：「$tn_env」、check.sh：「$tn_chk」），先修抽取的寫法"; fail=1
+elif [[ "$tn_env" == "$tn_chk" ]]; then
+  echo "通過：範本秘密的名稱兩處一致（$tn_env）"
+else
+  echo "失敗：per-env.sh 的 tmpl_names（$tn_env）和 check.sh 的 tmpl_secrets（$tn_chk）不是同一組"; fail=1
+fi
+bad_table "表上給了範本的 JWT 秘密" "範本本來就有" 'next\tslots\tjwt_secret\tenv\tMR_X\t-'
+bad_table "表上給了範本的資料庫連線字串" "範本本來就有" 'next\tgm\tdatabase_url\tenv\tMR_DB\t-'
+bad_table "表上給了範本的資料庫密碼" "範本本來就有" 'next\tbaccarat\tdb_password\tmount\tdb\t-'
 bad_table "營運後台少了自己的內部連線憑據" "內部連線憑據 svc_backoffice" '' 'svc_backoffice'
 bad_table "營運後台少了百家樂的營運金鑰" "要掛它的營運金鑰 ops_key_baccarat" '' 'MR_OPS_KEY_BACCARAT'
 bad_table "百家樂開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_baccarat" '' "$(printf 'baccarat\tops_key_baccarat')"
@@ -826,7 +841,9 @@ bo_cases=(
   "遊戲拿了資料庫密碼|add_to Container $u_bac 'Secret=${project}_db_password,type=env,target=MR_X'|秘密只掛依環境的設定"
   "搶記憶體以外的遊戲拿資料庫連線字串|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_database_url,type=env,target=MR_DATABASE_URL'|秘密只掛依環境的設定"
   "範本的秘密換了目標|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_jwt_secret,type=env,target=MR_X'|秘密只掛依環境的設定"
-  "營運後台拿了範本給遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|秘密只掛依環境的設定"
+  "營運後台拿了遷移單元的秘密|add_to Container $u_bo 'Secret=${project}_database_url,type=env,target=GOOSE_DBSTRING'|秘密只掛依環境的設定"
+  # 空的 Secret=：秘密的整串格式先擋，允許清單也要擋（範本清單是空的單元，空字串會對到空的那一行）
+  "營運後台的空秘密|add_to Container $u_bo 'Secret='|Secret=：秘密只掛依環境的設定"
 )
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
