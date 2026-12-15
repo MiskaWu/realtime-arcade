@@ -42,6 +42,8 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 
 名稱帶 `-<id>` 的規則是逐款產生的：範本在 `scripts/templates/golangci-game.yml.tmpl`，`scripts/gen-golangci.sh` 依 `games/*` 寫進 `.golangci.yml` 的 games:begin／games:end 之間（`make gen-lint` 重產，`make lint-games` 檢查同步）；新增遊戲不必手補規則，`make new-game` 會重產。depguard 的 `pkg` 只做前綴比對（lessons L-025），所以隔離規則同時放帶斜線的前綴與結尾 `$` 的精確比對（lessons L-030）。其餘規則手寫。
 
+下表「套用檔案」的 `<目錄>/**` 指目錄本身與底下所有子目錄的檔。`.golangci.yml` 裡要寫成兩條：`**/<目錄>/*.go`（頂層）與 `**/<目錄>/**/*.go`（子目錄）。depguard 的檔案樣式裡，`/**/` 至少要有一層目錄，只寫後一條的規則對頂層的檔完全無效（lessons L-605）。`make lint-depguard`（`scripts/check-depguard.sh`）擋下只有子目錄樣式的規則，並對每條禁止規則涵蓋的目錄，在頂層與子目錄各放一個 import 被禁套件的探針，要求 depguard 都擋下。`verify-l0` 與 CI 的 `lint-go` 都會跑。
+
 | 規則名 | 套用檔案 | 內容 |
 |---|---|---|
 | `sim-pure-<id>` | `games/<id>/internal/sim/**` | **白名單**：`$gostd` 中只允許 `crypto/sha256`、`encoding/binary`、`math/bits`、`errors`、`fmt`、`slices`、`cmp`、`embed`、`encoding/json`、`hash/fnv`，以及 `github.com/MiskaWu/realtime-arcade/games/<id>/internal/sim/...`、`games/<id>/shared`（只有 `go:embed` 的路徑檔）、`platform/fairness`（隨機只來自它）。測試檔另有一組 `sim-pure-test-<id>`，再允許 `testing`、`os`、`crypto/rand`、`math`、`encoding/hex`、`path/filepath`、`strings`、`strconv` |
@@ -49,7 +51,7 @@ staticcheck 另外以獨立 CLI 跑一次（全檢查集），govulncheck 獨立
 | `botai-public-only` | `games/memory-rush/internal/botai/**` | 只允許 `github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view`，禁止其他 `games/memory-rush/internal/sim/*` |
 | `room-no-store-<id>` | `games/<id>/internal/room/**` | 禁止 `games/<id>/internal/store`、`games/<id>/internal/api` |
 | `match-no-store-<id>` | `games/<id>/internal/match/**` | 禁止 `games/<id>/internal/store`、`games/<id>/internal/api`（落庫經 `room` 的 Persister 介面，由 `games/<id>/internal/app` 接線） |
-| `client-public-only` | `games/memory-rush/internal/botclient/**`、`games/memory-rush/internal/loadtest/**`、`games/memory-rush/cmd/bot/**` | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/store` 與 `games/memory-rush/internal/sim` 除 `view`、`rules`、`geom` 以外的子套件：無頭用戶端與壓測只看伺服器送出的公開資訊，跟瀏覽器一樣 |
+| `client-public-only` | `games/memory-rush/internal/botclient/**`、`games/memory-rush/internal/loadtest/**`、`games/memory-rush/cmd/bot/**` （`cmd/bot/gameday.go` 除外：演練結束後讀資料庫對帳，不是上桌的用戶端） | 禁止 `games/memory-rush/internal/room`、`games/memory-rush/internal/store` 與 `games/memory-rush/internal/sim` 除 `view`、`rules`、`geom` 以外的子套件：無頭用戶端與壓測只看伺服器送出的公開資訊，跟瀏覽器一樣 |
 | `api-no-sim-<id>` | `games/<id>/internal/api/**` | 禁止 `games/<id>/internal/sim` |
 | `store-leaf-<id>` | `games/<id>/internal/store/**` | 禁止 `games/<id>/internal/room`、`games/<id>/internal/sim` |
 | `no-payment` | 全部 | 禁止 `github.com/stripe/*`（憲法第 12 條）；完整的依賴掃描在 `scripts/check-no-payment.sh` |

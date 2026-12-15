@@ -50,6 +50,7 @@
             - github.com/MiskaWu/realtime-arcade/platform/fairness/
         room-no-store-@ID@:
           files:
+            - "**/games/@ID@/internal/room/*.go"
             - "**/games/@ID@/internal/room/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/store
@@ -58,12 +59,14 @@
               desc: "room 不依賴 api"
         api-no-sim-@ID@:
           files:
+            - "**/games/@ID@/internal/api/*.go"
             - "**/games/@ID@/internal/api/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/sim
               desc: "api 只能透過 room/match"
         match-no-store-@ID@:
           files:
+            - "**/games/@ID@/internal/match/*.go"
             - "**/games/@ID@/internal/match/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/store
@@ -72,6 +75,7 @@
               desc: "match 不依賴 api"
         store-leaf-@ID@:
           files:
+            - "**/games/@ID@/internal/store/*.go"
             - "**/games/@ID@/internal/store/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/@ID@/internal/room
@@ -80,6 +84,7 @@
               desc: "store 是葉節點"
         platform-no-protocol-@ID@:
           files:
+            - "**/platform/*.go"
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/@PROTO@/
