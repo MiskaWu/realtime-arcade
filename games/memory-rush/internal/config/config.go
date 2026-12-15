@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +27,13 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
-	StatsAddr       string       // 統計監聽埠（platform/opsmetrics/SPEC.md §2）；空 = 不開
-	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsAddr 一起給
+	StatsPort       uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
+	EdgeNet         netip.Prefix // edge 網段：統計監聽綁在自己在這裡的位址，也只收這個網段的來源
+	Project         string       // 專案名稱：自己的身分 memory-rush.<專案>.internal、呼叫端 backoffice.<專案>.internal
+	Slot            string       // 部署的位子（a 或 b）
+	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
+	BuildVersion    string       // 部署版本（映像標籤）；空 = 進入點退回 git 版本
 }
 
 // 讀設定時的錯誤。
@@ -35,6 +41,9 @@ var (
 	ErrMissing = errors.New("缺少必要設定")
 	ErrInvalid = errors.New("設定值不合法")
 )
+
+// buildPattern 是部署版本的格式（platform/opsmetrics/SPEC.md §3 的 build_version）。
+var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 // testSecret 只在 MR_TEST_MODE=1 且沒給密鑰時使用。
 const testSecret = "memoryrush-test-mode-secret-do-not-use-in-prod"
@@ -81,6 +90,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadStats(get); err != nil {
 		return c, err
 	}
+	// 部署版本（D 線 2026-12-11、裁決 D-2026-12-11-D-01）：統計的 build_version、Describe、Welcome.server_build 與重播檔共用這一個值。
+	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
+		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
+	}
 	secret := get("MR_JWT_SECRET", "")
 	if secret == "" && c.TestMode {
 		// 預設密鑰寫在公開的原始碼裡：綁到對外介面時，任何人都能簽 token。
@@ -112,7 +125,7 @@ func isLoopback(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// checkInternalAddr：管理埠與統計埠只能綁本機或私有網段，不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
+// checkInternalAddr：管理埠只能綁本機或私有網段，不得綁全部介面（省略主機、0.0.0.0、::）或公網位址。
 // 主機只收 IP 字面值或 localhost：主機名與「0」「0x0」這類縮寫綁到哪裡由解析器與作業系統決定
 // （系統解析器會把 0:port 綁到所有介面），啟動時驗不到。實際綁到的位址由 app.Serve 再驗一次。
 func checkInternalAddr(addr string) error {
@@ -182,34 +195,60 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "database", db, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
 	}
 }
 
 // minKeyBytes 是營運金鑰的最短長度（platform/opsmetrics/SPEC.md §2：至少 32 位元組的隨機值）。
 const minKeyBytes = 32
 
-// loadStats 讀統計監聽埠與營運金鑰。統計監聽埠只綁本機或私有網段（網路層的隔離不由本專案單獨掌控，所以金鑰一定要有），
-// 和公開埠、管理埠（/debug）分開（SPEC §2）；營運金鑰收目前與上一把（輪替）。
+// SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
+const SvcBundleFile = "/run/secrets/svc"
+
+// slots 是部署的兩個位子（單元的 %i）。
+var slots = map[string]bool{"a": true, "b": true}
+
+// loadStats 讀統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）：沒有 MR_STATS_PORT 就不開。
+// 有的話監聽走 platform/svclink 的雙向憑證，綁在自己在 edge 網段的位址；營運金鑰、edge 網段、專案與位子都要給，
+// 憑據固定讀 SvcBundleFile。埠不和公開埠、管理埠相同；營運金鑰收目前與上一把（輪替）。
 func (c *Config) loadStats(get func(k, def string) string) error {
 	var err error
 	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
 		return err
 	}
-	c.StatsAddr = get("MR_STATS_ADDR", "")
-	switch {
-	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
-		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
-	case c.StatsAddr == "":
+	port := get("MR_STATS_PORT", "")
+	if port == "" {
+		if len(c.OpsKeys) > 0 {
+			return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_PORT: %w", ErrMissing)
+		}
 		return nil
-	case len(c.OpsKeys) == 0:
-		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
-	case c.StatsAddr == c.Addr || c.StatsAddr == c.AdminAddr:
-		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR、MR_ADMIN_ADDR 相同: %w", ErrInvalid)
 	}
-	if err := checkInternalAddr(c.StatsAddr); err != nil {
-		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段，主機只收 IP 字面值或 localhost: %w", c.StatsAddr, err)
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("MR_STATS_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
 	}
+	c.StatsPort = uint16(n)
+	if len(c.OpsKeys) == 0 {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
+	}
+	for _, a := range []string{c.Addr, c.AdminAddr} {
+		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && p == port {
+			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
+		}
+	}
+	edge := get("MR_EDGE_NET", "")
+	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
+		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
+	}
+	c.Project = get("MR_PROJECT", "")
+	if c.Project == "" {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+	}
+	c.Slot = get("MR_SLOT", "")
+	if !slots[c.Slot] {
+		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
+	}
+	c.SvcBundle = SvcBundleFile
 	return nil
 }
 
