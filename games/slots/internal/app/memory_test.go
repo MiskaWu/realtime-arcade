@@ -62,7 +62,7 @@ func TestMemoryStoreFitsTheContainer(t *testing.T) {
 	clk := &steppingClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	svcs := make([]*settle.Service, n)
 	for i, title := range cat.Titles() {
-		if svcs[i], err = service(title, "", settle.NewMemory(limit), clk, func() (time.Time, func()) { return clk.Now(), func() {} }); err != nil {
+		if svcs[i], err = service(title, "", settle.NewMemory(limit), clk, func() (time.Time, func()) { return clk.Now(), func() {} }, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

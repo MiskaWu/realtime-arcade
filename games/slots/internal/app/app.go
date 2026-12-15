@@ -111,7 +111,7 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 		store := settle.NewMemory(storeLimit(len(cat.Titles())))
 		store.SetJournal(journal)
 		var svc *settle.Service
-		if svc, err = service(t, cfg.Version, store, clk, journal.Stamp); err != nil {
+		if svc, err = service(t, cfg.Version, store, clk, journal.Stamp, cfg.TestSeed); err != nil {
 			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
 		}
 		a.services = append(a.services, svc)
@@ -155,8 +155,9 @@ func storeLimit(n int) int { return memoryLimit / n }
 
 // service 建立一款的結算。第一版只開一個 RTP 版本（裁決 D-2026-12-09-C-01）：version 空字串就用款式的預設版本。
 // stamp 給局的時刻並占住到寫完（統計紀錄的 Stamp：完整界線停在還沒寫完的局之前）。
-func service(t *engine.Title, version string, store settle.Store, clk clock.Clock, stamp func() (time.Time, func())) (*settle.Service, error) {
-	c := settle.Config{Effective: version, LineBets: t.LineBets, Fair: fairness{}, Store: store, Now: clk.Now, Stamp: stamp}
+// seed 是 L4 用的固定伺服器種子（config.TestSeed，只在測試模式、綁本機時有）；nil = 每一期都是新的亂數。
+func service(t *engine.Title, version string, store settle.Store, clk clock.Clock, stamp func() (time.Time, func()), seed *[32]byte) (*settle.Service, error) {
+	c := settle.Config{Effective: version, LineBets: t.LineBets, Fair: fairness{seed: seed}, Store: store, Now: clk.Now, Stamp: stamp}
 	if version == "" {
 		c.Effective = t.Default.ID
 	}
@@ -171,10 +172,15 @@ func service(t *engine.Title, version string, store settle.Store, clk clock.Cloc
 	return svc, nil
 }
 
-// fairness 把 internal/fair 接成 settle.Fair。
-type fairness struct{}
+// fairness 把 internal/fair 接成 settle.Fair。seed 非 nil 時每一期都用它（L4 的固定種子），否則每一期都是新的亂數。
+type fairness struct{ seed *[32]byte }
 
-func (fairness) NewSeed() [32]byte { return ids.Seed32() }
+func (f fairness) NewSeed() [32]byte {
+	if f.seed != nil {
+		return *f.seed
+	}
+	return ids.Seed32()
+}
 
 func (fairness) Commit(seed, hash [32]byte, rules uint32) [32]byte {
 	return fair.Commit(fair.Seed(seed), hash, rules)
