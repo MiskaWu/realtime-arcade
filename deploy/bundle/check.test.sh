@@ -234,7 +234,7 @@ tag=${image##*:}
 qp=$tmp/plat/$project/quadlet
 has_line "預備包的營運後台：環境是 next（正式模式）" "$qp/$project-x-backoffice@.container" "Environment=MR_STAGE=next"
 has_line "兩個後台都放時 GM 的環境也是 next" "$qp/$project-x-gm@.container" "Environment=MR_STAGE=next"
-# 營運後台的統計連線（驗收 d-backoffice-real BR13、BR15，裁決 D-2026-12-15-D-01）：表上的列就是這幾行；別款與正式包一行都沒有（上面「正式包沒有內部連線的憑據」與下面的案例）
+# 營運後台的統計連線（驗收 d-backoffice-real BR13、BR15、BR16，裁決 D-2026-12-15-D-01）：表上的列就是這幾行；正式包一行都沒有（上面「正式包沒有內部連線的憑據」與下面的案例）
 has_line "預備包的百家樂開統計監聽" "$qp/$project-x-baccarat@.container" "Environment=MR_STATS_PORT=9100"
 has_line "預備包的百家樂掛自己的營運金鑰" "$qp/$project-x-baccarat@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY"
 has_line "預備包的老虎機開統計監聽" "$qp/$project-x-slots@.container" "Environment=MR_STATS_PORT=9100"
@@ -242,17 +242,21 @@ has_line "預備包的老虎機掛自己的營運金鑰" "$qp/$project-x-slots@.
 has_line "預備包的營運後台掛自己的內部連線憑據" "$qp/$project-x-backoffice@.container" "Secret=${project}_svc_backoffice,type=mount,target=svc"
 has_line "預備包的營運後台掛百家樂的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT"
 has_line "預備包的營運後台掛老虎機的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS"
-if grep -qiE '^(Secret=.*(_svc_|ops_key)|Environment=MR_(STATS_PORT|OPS_KEY))' "$qp/$project-memory-rush@.container"; then
-  echo "失敗：沒接上統計的搶記憶體帶了統計連線的行"; fail=1
-else
-  echo "通過：沒接上統計的搶記憶體沒有統計連線的行"
-fi
-# 演練憑證（驗收 d-backoffice-real BR14）：表上給百家樂自己的一行；沒給的遊戲與平台服務沒有
+# 搶記憶體沒有 GM 監聽：統計監聽用的專案名、edge 網段、位子由它自己的列給（BR16）
+has_line "預備包的搶記憶體開統計監聽" "$qp/$project-memory-rush@.container" "Environment=MR_STATS_PORT=9100"
+has_line "預備包的搶記憶體帶專案名（監聽只收 <專案>.internal 的憑據）" "$qp/$project-memory-rush@.container" "Environment=MR_PROJECT=$project"
+has_line "預備包的搶記憶體帶 edge 網段（監聽綁在自己在 edge 裡的位址）" "$qp/$project-memory-rush@.container" "Environment=MR_EDGE_NET=172.30.0.0/24"
+has_line "預備包的搶記憶體帶位子" "$qp/$project-memory-rush@.container" "Environment=MR_SLOT=%i"
+has_line "預備包的搶記憶體掛自己的內部連線憑據" "$qp/$project-memory-rush@.container" "Secret=${project}_svc_memory_rush,type=mount,target=svc"
+has_line "預備包的搶記憶體掛自己的營運金鑰" "$qp/$project-memory-rush@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY"
+has_line "預備包的營運後台掛搶記憶體的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH"
+# 演練憑證（驗收 d-backoffice-real BR14、BR16）：表上給百家樂與搶記憶體各自的一行；沒給的遊戲與平台服務沒有
 has_line "預備包的百家樂掛自己的演練憑證" "$qp/$project-x-baccarat@.container" "Secret=${project}_drill_key_baccarat,type=env,target=MR_DRILL_KEY"
-if grep -qiE '^(Secret=.*drill|Environment=MR_DRILL)' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container" "$qp/$project-x-gm@.container" "$qp/$project-x-backoffice@.container"; then
+has_line "預備包的搶記憶體掛自己的演練憑證" "$qp/$project-memory-rush@.container" "Secret=${project}_drill_key_memory_rush,type=env,target=MR_DRILL_KEY"
+if grep -qiE '^(Secret=.*drill|Environment=MR_DRILL)' "$qp/$project-x-slots@.container" "$qp/$project-x-gm@.container" "$qp/$project-x-backoffice@.container"; then
   echo "失敗：表上沒給演練憑證的服務帶了演練憑證的行"; fail=1
 else
-  echo "通過：表上沒給演練憑證的服務（老虎機、搶記憶體、兩個後台）沒有演練憑證的行"
+  echo "通過：表上沒給演練憑證的服務（老虎機、兩個後台）沒有演練憑證的行"
 fi
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
@@ -270,41 +274,39 @@ for g in baccarat slots; do
     echo "失敗：預備包的 $g 應該恰好一個 MR_STAGE，值是 next（依環境的設定給的）"; fail=1
   fi
 done
-# 依環境掛的秘密是通用的查表（deploy/bundle/secrets.tsv）：遊戲也能列。換一份表（per-env.sh 讀 SECRETS_TABLE），
-# 表上還沒有列的搶記憶體多掛兩個秘密、別款與正式包都不動；表上沒有的服務什麼都不掛
-{ cat "$here/secrets.tsv"; printf 'next\tmemory-rush\tops_key_memory_rush\tenv\tMR_OPS_KEY\t-\nnext\tmemory-rush\tsvc_memory_rush\tmount\tsvc\t-\n'; } >"$tmp/secrets-mr.tsv"
-if SECRETS_TABLE=$tmp/secrets-mr.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/sec-mr" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
-  qs=$tmp/sec-mr/$project/quadlet
-  has_line "表上列的遊戲：搶記憶體掛營運金鑰（環境變數）" "$qs/$project-memory-rush@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY"
-  has_line "表上列的遊戲：搶記憶體掛內部連線憑據（檔案）" "$qs/$project-memory-rush@.container" "Secret=${project}_svc_memory_rush,type=mount,target=svc"
-  has_line "表上列的遊戲：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
-  for u in "$project-x-baccarat@.container" "$project-x-slots@.container"; do
-    cmp -s "$qs/$u" "$tmp/gm/$project/quadlet/$u" || { echo "失敗：表上只多列搶記憶體，$u 卻變了"; fail=1; }
+# 依環境的設定是通用的查表（deploy/bundle/secrets.tsv、vars.tsv）：一款接上統計就只是多幾列。兩張表拿掉搶記憶體的列（per-env.sh 讀 SECRETS_TABLE、VARS_TABLE），
+# 搶記憶體就沒有統計連線與演練的行、別款一個位元組都不差；正式包照舊什麼都沒有
+grep -vE $'^next\tmemory-rush\t|ops_key_memory_rush' "$here/secrets.tsv" >"$tmp/secrets-nomr.tsv"
+grep -vE $'^next\tmemory-rush\t' "$here/vars.tsv" >"$tmp/vars-nomr.tsv"
+if SECRETS_TABLE=$tmp/secrets-nomr.tsv VARS_TABLE=$tmp/vars-nomr.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/sec-nomr" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
+  qs=$tmp/sec-nomr/$project/quadlet
+  if grep -qiE '^(Secret=.*(_svc_|ops_key|drill)|Environment=MR_(STATS_PORT|OPS_KEY|DRILL|PROJECT|EDGE_NET|SLOT))' "$qs/$project-memory-rush@.container"; then
+    echo "失敗：表上拿掉搶記憶體的列，它還帶著統計連線或演練的行"; fail=1
+  else
+    echo "通過：表上拿掉搶記憶體的列，它就沒有統計連線與演練的行"
+  fi
+  has_line "表上拿掉搶記憶體的列：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
+  for u in "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container"; do
+    if cmp -s "$qs/$u" "$tmp/gm/$project/quadlet/$u"; then echo "通過：表上只少搶記憶體的列，${u%@.container} 一個位元組都不差"; else echo "失敗：表上只少搶記憶體的列，$u 卻變了"; fail=1; fi
   done
 else
-  echo "失敗：表上列了搶記憶體時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
+  echo "失敗：表上拿掉搶記憶體的列時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
-if SECRETS_TABLE=$tmp/secrets-mr.tsv "$here/build.sh" arcade "$image" arcade.example.com "$tmp/sec-mr-prod" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
+if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/sec-mr-prod" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
   if grep -rq '^Secret=.*type=mount' "$tmp/sec-mr-prod/arcade/quadlet" || grep -rq 'ops_key' "$tmp/sec-mr-prod/arcade/quadlet"; then
     echo "失敗：表上只給預備的秘密進了正式包"; fail=1
   else
     echo "通過：表上只給預備的秘密不進正式包"
   fi
 else
-  echo "失敗：表上列了搶記憶體時，正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
+  echo "失敗：正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 # 沒有列的服務，範本的佔位那一行整行拿掉、不留痕跡：兩張表都換成只有說明的空表產生一次，表上沒有列的單元和用真的表產生的一個位元組都不差；
-# 表上有列的百家樂、老虎機、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
+# 表上有列的搶記憶體、百家樂、老虎機、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
 printf '# 空表\n' >"$tmp/empty.tsv"
 if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
-  u="$project-memory-rush@.container" # 表上一列都沒有的只剩搶記憶體
-  if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
-    echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
-  else
-    echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
-  fi
-  for id in baccarat slots gm backoffice; do
-    u="$project-x-$id@.container"
+  for id in memory-rush baccarat slots gm backoffice; do
+    u="$project-x-$id@.container"; [[ "$id" == memory-rush ]] && u="$project-memory-rush@.container"
     if extra=$("$here/per-env.sh" lines next "$id" "$project" 2>&1) && diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" >/dev/null; then
       echo "通過：$id 的單元拿掉表上的行，和沒有表時一樣"
     else
@@ -343,17 +345,21 @@ bad_table "少一欄" "欄" 'next\tgm\tx_key\tenv\tMR_X'
 bad_table "欄位有空白" "秘密名稱" 'next\tgm\tx key\tenv\tMR_X\t-'
 # 內部連線憑據（ADR-0006 決策 5、10）：只在預備、每個服務只掛自己那一份、掛成檔案
 bad_table "掛了別的服務的內部連線憑據" "只掛自己那一份" 'next\tgm\tsvc_baccarat\tmount\tsvc_b\t-'
-bad_table "內部連線憑據放進環境變數" "掛成檔案" 'next\tmemory-rush\tsvc_memory_rush\tenv\tMR_SVC\t-'
+bad_table "內部連線憑據放進環境變數" "掛成檔案" 'next\tmemory-rush\tsvc_memory_rush\tenv\tMR_SVC\t-' 'svc_memory_rush'
+bad_table "搶記憶體少了內部連線憑據卻開統計監聽" "內部連線憑據 svc_memory_rush" '' 'svc_memory_rush'
 bad_table "百家樂少了內部連線憑據卻開 GM 監聽" "內部連線憑據 svc_baccarat" '' 'svc_baccarat'
 bad_table "老虎機少了內部連線憑據卻開 GM 監聽" "內部連線憑據 svc_slots" '' 'svc_slots'
 # 營運後台的統計連線（裁決 D-2026-12-15-D-01）：營運金鑰與統計監聽成對、名稱與變數名逐字綁定，改名、掛成檔案、給別的服務都擋
-bad_table "營運金鑰掛成檔案" "放進環境變數" 'next\tmemory-rush\tops_key_memory_rush\tmount\tops_key\t-'
-bad_table "自己的營運金鑰換了變數名" "放進 MR_OPS_KEY" 'next\tmemory-rush\tops_key_memory_rush\tenv\tMR_KEY\t-'
-bad_table "營運金鑰改名" "只收 ops_key_" 'next\tmemory-rush\tmemory_rush_admin\tenv\tMR_OPS_KEY\t-'
+bad_table "營運金鑰掛成檔案" "放進環境變數" 'next\tmemory-rush\tops_key_memory_rush\tmount\tops_key\t-' "$(printf 'memory-rush\tops_key_memory_rush')"
+bad_table "自己的營運金鑰換了變數名" "放進 MR_OPS_KEY" 'next\tmemory-rush\tops_key_memory_rush\tenv\tMR_KEY\t-' "$(printf 'memory-rush\tops_key_memory_rush')"
+bad_table "營運金鑰改名" "只收 ops_key_" 'next\tmemory-rush\tmemory_rush_admin\tenv\tMR_OPS_KEY\t-' "$(printf 'memory-rush\tops_key_memory_rush')"
 bad_table "營運金鑰的變數拿來放別的秘密" "只收 ops_key_" 'next\tbackoffice\tjwt_secret\tenv\tMR_OPS_KEY_BACCARAT\t-' 'MR_OPS_KEY_BACCARAT'
 bad_table "GM 拿了百家樂的營運金鑰" "只給統計的用戶端" 'next\tgm\tops_key_baccarat\tenv\tMR_OPS_KEY_BACCARAT\t-'
-bad_table "營運後台的金鑰變數名和遊戲對不上" "變數名和遊戲對得上" 'next\tbackoffice\tops_key_baccarat\tenv\tMR_OPS_KEY_MEMORY_RUSH\t-' 'MR_OPS_KEY_BACCARAT'
-bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" 'next\tbackoffice\tops_key_memory_rush\tenv\tMR_OPS_KEY_MEMORY_RUSH\t-'
+bad_table "營運後台的金鑰變數名和遊戲對不上" "變數名和遊戲對得上" 'next\tbackoffice\tops_key_baccarat\tenv\tMR_OPS_KEY_MEMORY_RUSH\t-' "$(printf 'backoffice\tops_key_')"
+# 三款都接上了：拿掉搶記憶體自己的列與變數（沒開統計監聽），營運後台留著它的金鑰
+VARS_TABLE=$tmp/vars-nomr.tsv bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" '' "$(printf 'next\tmemory-rush\t')"
+bad_table "營運後台少了搶記憶體的營運金鑰" "要掛它的營運金鑰 ops_key_memory_rush" '' 'MR_OPS_KEY_MEMORY_RUSH'
+bad_table "搶記憶體開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_memory_rush" '' "$(printf 'memory-rush\tops_key_memory_rush')"
 bad_table "營運後台少了老虎機的營運金鑰" "要掛它的營運金鑰 ops_key_slots" '' 'MR_OPS_KEY_SLOTS'
 bad_table "老虎機開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_slots" '' "$(printf 'slots\tops_key_slots')"
 # 範本本來就有的秘密（check.sh 的 tmpl_secrets）不進表：表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過。
@@ -404,12 +410,11 @@ bad_vars "值帶 \$" "值只收" 'next\tgm\tMR_X\t$HOME'
 bad_vars "值用 %i 以外的展開符號" "值只收" 'next\tgm\tMR_X\t%h'
 bad_vars "同一個變數寫兩次" "兩個來源" 'next\tgm\tMR_PROJECT\tother'
 bad_vars "變數和秘密的路徑變數撞名" "兩個來源" 'next\tgm\tMR_GM_ACCOUNTS\t/tmp/x'
-bad_vars "開了監聽卻沒有內部連線憑據" "內部連線憑據 svc_memory_rush" 'next\tmemory-rush\tMR_STATS_PORT\t9100'
 bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 memory-rush 的 GM 監聽" 'next\tgm\tMR_GM_MEMORY_RUSH_PORT\t9200'
 bad_vars "GM 連老虎機的埠和老虎機開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_SLOTS_PORT\t9300' 'MR_GM_SLOTS_PORT'
 bad_vars "老虎機開了 GM 監聽，GM 卻沒連它" "GM 要用同一個埠連它" '' 'MR_GM_SLOTS_PORT'
 bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
-bad_vars "營運金鑰寫進變數表" "不寫成變數" 'next\tmemory-rush\tMR_OPS_KEY\tabc'
+bad_vars "營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY\tabc'
 bad_vars "別款的營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY_BACCARAT\tabc'
 bad_vars "演練憑證寫進變數表" "演練憑證" 'next\tslots\tMR_DRILL_KEY\tabc'
 bad_vars "平台服務開統計監聽" "只給遊戲" 'next\tbackoffice\tMR_STATS_PORT\t9100'
@@ -808,7 +813,9 @@ gm_cases=(
   "預備包的老虎機少了 GM 監聽|sed -i.bak '/^Environment=MR_GM_PORT=/d' quadlet/$project-x-slots@.container|Environment=MR_GM_PORT=9200：依環境的設定"
   "預備包的老虎機少了內部連線憑據|sed -i.bak '/^Secret=${project}_svc_slots,/d' quadlet/$project-x-slots@.container|Secret=${project}_svc_slots,type=mount,target=svc：依環境的設定"
   "GM 連老虎機的埠換了|sed -i.bak 's/^Environment=MR_GM_SLOTS_PORT=.*/Environment=MR_GM_SLOTS_PORT=9300/' $u_gm|MR_GM_SLOTS_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
-  "搶記憶體開了表上沒有的統計監聽|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_STATS_PORT=9100'|MR_STATS_PORT=9100：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "搶記憶體的統計監聽換了埠|sed -i.bak 's/^Environment=MR_STATS_PORT=.*/Environment=MR_STATS_PORT=9300/' quadlet/$project-memory-rush@.container|MR_STATS_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "搶記憶體少了統計監聽|sed -i.bak '/^Environment=MR_STATS_PORT=/d' quadlet/$project-memory-rush@.container|Environment=MR_STATS_PORT=9100：依環境的設定"
+  "搶記憶體少了自己的演練憑證|sed -i.bak '/^Secret=${project}_drill_key_memory_rush,/d' quadlet/$project-memory-rush@.container|Secret=${project}_drill_key_memory_rush,type=env,target=MR_DRILL_KEY：依環境的設定"
   "老虎機掛了百家樂的內部連線憑據|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc_baccarat,type=mount,target=svc'|秘密只掛依環境的設定"
   "GM 的帳號檔改掛成環境變數|sed -i.bak 's#^Secret=${project}_gm_accounts,.*#Secret=${project}_gm_accounts,type=env,target=MR_GM_KEYS#' $u_gm|秘密只掛依環境的設定"
   "遊戲單元掛了 GM 的帳號檔|add_to Container $u_bac 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|秘密只掛依環境的設定"
@@ -873,12 +880,13 @@ bo_cases=(
   # 營運後台的統計連線（驗收 BR13）：表給的行恰好一次；表沒給的憑據與營運金鑰，範本直接寫、改名、大小寫、改放環境變數或寫成明文都擋
   "營運後台少了百家樂的營運金鑰|sed -i.bak '/^Secret=${project}_ops_key_baccarat,/d' $u_bo|Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT：依環境的設定"
   "營運後台少了自己的內部連線憑據|sed -i.bak '/^Secret=${project}_svc_backoffice,/d' $u_bo|Secret=${project}_svc_backoffice,type=mount,target=svc：依環境的設定"
-  "營運後台多掛搶記憶體的營運金鑰|add_to Container $u_bo 'Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH'|秘密只掛依環境的設定"
+  "營運後台多掛 GM 名下的營運金鑰|add_to Container $u_bo 'Secret=${project}_ops_key_gm,type=env,target=MR_OPS_KEY_GM'|秘密只掛依環境的設定"
+  "營運後台少了搶記憶體的營運金鑰|sed -i.bak '/^Secret=${project}_ops_key_memory_rush,/d' $u_bo|Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH：依環境的設定"
   "百家樂少了統計監聽|sed -i.bak '/^Environment=MR_STATS_PORT=/d' $u_bac|Environment=MR_STATS_PORT=9100：依環境的設定"
   "百家樂少了自己的營運金鑰|sed -i.bak '/^Secret=${project}_ops_key_baccarat,/d' $u_bac|Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY：依環境的設定"
   "百家樂的營運金鑰換了變數名|sed -i.bak 's/^Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY/Secret=${project}_ops_key_baccarat,type=env,target=MR_KEY/' $u_bac|秘密只掛依環境的設定"
   "百家樂的營運金鑰改掛成檔案|sed -i.bak 's/^Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY/Secret=${project}_ops_key_baccarat,type=mount,target=ops_key/' $u_bac|秘密只掛依環境的設定"
-  "搶記憶體在範本裡直接掛營運金鑰|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY'|秘密只掛依環境的設定"
+  "搶記憶體多掛老虎機的營運金鑰|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS'|秘密只掛依環境的設定"
   "營運金鑰改名掛給搶記憶體|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_memory_rush_admin,type=env,target=MR_OPS_KEY'|秘密只掛依環境的設定"
   "營運金鑰的名稱改大寫|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_OPS_KEY_memory_rush,type=env,target=MR_X'|秘密只掛依環境的設定"
   "內部連線憑據改放環境變數|add_to Container quadlet/$project-memory-rush@.container 'Secret=${project}_svc_memory_rush,type=env,target=MR_SVC'|秘密只掛依環境的設定"

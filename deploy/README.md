@@ -259,8 +259,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
 | `arcade-next_gm_accounts`（只有預備） | `/arcade-next/gm_accounts` | GM 後台的正式帳號：YAML，只有金鑰的雜湊（格式與產生金鑰的指令見 `platform/gm/README.md`「正式帳號」）。寫成一行（流式 `{accounts: [{…}, …]}`）：多行的值同步成 podman secret 時換行保不保留還沒驗過（ADR-0006） |
-| `arcade-next_svc_<服務>`（只有預備：`baccarat`、`slots`、`gm`、`backoffice`） | `/arcade-next/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：`scripts/svc-certs.sh arcade-next baccarat slots gm backoffice` 產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
-| `arcade-next_ops_key_<遊戲>`（只有預備：`baccarat`、`slots`） | `/arcade-next/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
+| `arcade-next_svc_<服務>`（只有預備：`baccarat`、`slots`、`memory-rush`、`gm`、`backoffice`） | `/arcade-next/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：`scripts/svc-certs.sh arcade-next baccarat slots memory-rush gm backoffice` 產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
+| `arcade-next_ops_key_<遊戲>`（只有預備：`baccarat`、`slots`、`memory-rush`） | `/arcade-next/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
 
 **依環境的設定**（讀表與驗表是 `deploy/bundle/per-env.sh`）：上表最後幾列這種只在某個環境、只給某個服務的秘密，以及只給某個環境的環境變數，誰在哪個環境拿哪些，遊戲與平台服務都列在兩張表，不在範本或腳本裡各寫分支。
 `deploy/bundle/secrets.tsv` 一列一個秘密（環境、服務、秘密名稱、掛法、目標、路徑變數）：`env` 把值放進目標那個變數，`mount` 把值放成容器裡的 `/run/secrets/<目標>`（ADR-0006 決策 10），有路徑變數時單元多一行 `Environment=<路徑變數>=/run/secrets/<目標>`。
