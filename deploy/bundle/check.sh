@@ -711,6 +711,8 @@ for f in "$dir"/quadlet/*.container; do
   while IFS='=' read -r k v; do
     [[ ! "${k^^}" =~ ^MR_OPS_KEY($|_) ]] ||
       err "$n" "$k=…：營運金鑰只經 Secret= 掛（deploy/bundle/secrets.tsv），不寫成 Environment="
+    [[ ! "${k^^}" =~ ^MR_DRILL_KEY($|_) ]] ||
+      err "$n" "$k=…：演練憑證只經 Secret= 掛（deploy/bundle/secrets.tsv），不寫成 Environment="
   done < <(vals "$f" Container Environment)
   while IFS='=' read -r k v; do
     [[ "$k" =~ ^MR_[A-Z0-9_]+_PORT$ ]] || continue

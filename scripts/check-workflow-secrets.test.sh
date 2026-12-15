@@ -41,4 +41,12 @@ expect_out 1 "workflow 金鑰：大寫的 SECRETS 取用不在允許清單的秘
 printf 'jobs:\n  a:\n    env: { ALL: "${{ toJSON(Secrets) }}" }\n' >"$d/.github/workflows/bad.yml"
 expect 1 "workflow 金鑰：toJSON(Secrets) 大小寫混寫" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 
+# 演練憑證（驗收 d-backoffice-real BR14）：遊戲的演練登入憑證，不是雲端金鑰；每款一個確切的名稱，不用樣式放行
+printf 'jobs:\n  a:\n    steps:\n      - env: { DRILL_KEY_BACCARAT: "${{ secrets.ARCADE_NEXT_DRILL_KEY_BACCARAT }}" }\n        run: deploy/smoke/drill.sh\n' >"$d/.github/workflows/bad.yml"
+expect 0 "workflow 金鑰：百家樂的演練憑證在允許清單" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { DRILL_KEY_SLOTS: "${{ secrets.ARCADE_NEXT_DRILL_KEY_SLOTS }}" }\n        run: deploy/smoke/drill.sh\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：沒列的一款的演練憑證" "ARCADE_NEXT_DRILL_KEY_SLOTS" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { DRILL_KEY_BACCARAT: "${{ vars.ARCADE_NEXT_DRILL_KEY_BACCARAT }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：演練憑證從 vars 讀" "vars.ARCADE_NEXT_DRILL_KEY_BACCARAT" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+
 finish check-workflow-secrets

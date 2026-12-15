@@ -20,6 +20,7 @@
 #     MR_STATS_PORT 只給遊戲，開了就要掛自己的營運金鑰、backoffice 也要掛它的
 #   - 範本本來就有的秘密（tmpl_names，和 check.sh 的 tmpl_secrets 同一組名稱，check.test.sh 綁住）不進表：
 #     表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過
+#   - 演練憑證：drill_key_<遊戲> 只給那款遊戲自己、放進環境變數 MR_DRILL_KEY；MR_DRILL_KEY 開頭的變數只來自 drill_key_ 秘密、不寫進 vars.tsv
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -165,6 +166,23 @@ tmpl_names="jwt_secret database_url db_password"
 for r in "${srows[@]}"; do
   IFS=$'\t' read -r env svc name _ <<<"$r"
   [[ " $tmpl_names " != *" $name "* ]] || die "${stable#"$root/"}：$name 是範本本來就有的秘密（check.sh 的 tmpl_secrets），不進依環境的設定（$svc 在 $env）"
+done
+
+# 演練憑證（驗收 d-backoffice-real BR14）：遊戲開演練登入用的 MR_DRILL_KEY，名稱與目標逐字綁定，只給那款遊戲自己
+for r in "${srows[@]}"; do
+  IFS=$'\t' read -r env svc name mode target _ <<<"$r"
+  if [[ "$target" =~ ^MR_DRILL_KEY($|_) && ! "$name" =~ ^drill_key_ ]]; then
+    die "${stable#"$root/"}：$svc 在 $env 的 $target 是演練憑證的變數，只收 drill_key_<遊戲> 這個秘密（現在是 $name）"
+  fi
+  [[ "$name" =~ ^drill_key_(.+)$ ]] || continue
+  [[ "${kinds[$svc]}" == game ]] || die "${stable#"$root/"}：演練憑證 $name 只給遊戲（$svc 不是遊戲，$env）"
+  [[ "${BASH_REMATCH[1]}" == "${svc//-/_}" ]] || die "${stable#"$root/"}：$svc 掛了 $name：演練憑證只給那款遊戲自己（$env）"
+  [[ "$mode" == env ]] || die "${stable#"$root/"}：演練憑證 $name 放進環境變數（env），不掛成檔案（$svc 在 $env）"
+  [[ "$target" == MR_DRILL_KEY ]] || die "${stable#"$root/"}：$svc 的演練憑證放進 MR_DRILL_KEY（現在是 $target，$env）"
+done
+for r in "${vrows[@]}"; do
+  IFS=$'\t' read -r env svc var _ <<<"$r"
+  [[ ! "$var" =~ ^MR_DRILL_KEY($|_) ]] || die "$where：$var 是演練憑證，只從 ${stable#"$root/"} 掛（秘密），不寫成變數"
 done
 
 case "${1-}:$#" in

@@ -201,6 +201,8 @@ GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析�
 老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（第三款，`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對）。
 表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
+演練流量（驗收 d-backoffice-real BR14）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己、只在預備站）才開演練登入與演練桌。每次部署預備站後，`image.yml` 的 `drill-next` 對這幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。同一把憑證要放兩處，值相同：Parameter Store 的 `/arcade-next/drill_key_<遊戲>`（伺服器）與 repo secret `ARCADE_NEXT_DRILL_KEY_<遊戲>`（演練 bot）；表上多給一款，`drill-next` 也要多接一個 `DRILL_KEY_<遊戲>`，漏接時 `drill.sh` 一輪都不跑就失敗。
+
 - 正式環境：GM 是唯讀示範頁。ADR-0005 決策 5「正式環境的 GM 一律不能寫入」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境只開唯讀頁、給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
 - `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只收「依環境的設定」給這個單元的，例如百家樂的 `MR_GM_PORT`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
   平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Exec=`、`Requires=`、`After=`、卷只有 `check.sh` 的 `plat_volume` 列了的服務能掛（只掛自己的）、秘密只掛表上給它的、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）與「依環境的設定」給它的而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
