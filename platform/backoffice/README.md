@@ -31,10 +31,10 @@
 |---|---|
 | `gate.go` | SPEC §11 的開放判斷：上線日自檢、開放前的演練、用過的版本、C 的順序、超過 366 天分段查 |
 | `refresh.go` | 每 30 秒刷新：`Describe`、判斷、三個範圍的顯示查詢、同一個 C 的第二次判斷，產生 `View` |
-| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等人工清除（`Tracker.Clear`；進入點的清除指令等狀態放進卷時再接） |
+| `boundary.go` | SPEC §4「取用端遇到倒退」：記住每款的最大界線 M 並寫進狀態檔；倒退就隱藏那款，等人工清除（`Tracker.Clear`；進入點的清除指令等狀態放進卷時再接）。記憶體儲存的遊戲另外記住回應者的開機編號：換了就把 M 從零重記，一次刷新混到兩個開機編號就這次不顯示 |
 | `rtp.go` | 容許帶與判定 |
 | `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流（鍵與表用 `platform/sourcelimit` 的 `Rate`：IPv4 一個位址、IPv6 一段 /64 算一個來源）；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
-| `statsapi/` | 後台呼叫統計端點的連接埠，與經 `platform/svclink` 的轉接器（`LinkClient`） |
+| `statsapi/` | 後台呼叫統計端點的連接埠，與經 `platform/svclink` 的轉接器（`LinkClient`）；每個回應的位子與開機編號由 `WithOrigin` 交給要的呼叫端 |
 | `config.go`、`sites/` | 各環境的設定（內嵌；目前只有預備站）：連線、每款的上線日與公開開關；營運金鑰與憑據不在設定裡 |
 | `statsfake/` | 契約替身：照 `backoffice` 範圍回答（範圍外 403、排除沒有演練編號的紀錄），用它做頁面、測試與展示；`Backend()` 把它掛到 `opsmetrics` 外殼與真的 `svclink` 監聽上測用戶端 |
 | `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
@@ -50,6 +50,11 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 ```
 
 然後開 `http://127.0.0.1:18090/backoffice/`。
+
+## 已知限制
+
+- **記憶體儲存的遊戲**（老虎機、百家樂；設定的 `memory_store`，SPEC §4，裁決 [D-2026-12-11-D-02](../../docs/decisions/2026-12-11-D-02.md)）：統計只在伺服器記憶體裡，伺服器重啟（每次部署、當掉）後從零重算，之前的數字從頁面消失、沒有地方留底。頁面在那款的資料完整時刻旁寫明。兩款落庫後拿掉這條。
+- **界線倒退的標記**重啟後台就清掉（下面「狀態檔」）；接上第一款前補卷與清除指令。
 
 ## 部署需要（交 B 線）
 
@@ -75,6 +80,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
    - `complete_until_unix_ms`：通過 SPEC §9「完整界線」四條性質測試之前回 0（後台那款就顯示「尚無已完成的資料」）。
 4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。
 5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，並寫進該款 `RULES.md`（一行裡有「演練與真人不同房」與反引號的測試名；預備站的設定打開開關時，`TestSiteOpenGamesHaveIsolationRule` 讀這一行，沒有就紅）。之後由後台設定打開開關：正式環境填入允許的版本；預備站用本次部署的版本，遊戲要讀部署單元給的 `MR_BUILD_VERSION` 當 `build_version`，對不上的演練不公開。
+6. **記憶體儲存的遊戲**（SPEC §4）：`RULES.md` 寫明「記憶體儲存」與界線的做法、標「待遷移」（預備站的設定打開開關時 `TestSiteOpenGamesHaveIsolationRule` 一起查）；§9 的界線測試在同一次啟動之內跑。開機編號由 `svclink` 的回應標頭自動帶，遊戲不用另外做。
 
 各款要注意的地方：
 

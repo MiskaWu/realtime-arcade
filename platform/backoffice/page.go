@@ -77,6 +77,7 @@ type gameData struct {
 	Reason     string
 	Detail     string // 狀態的內部名稱與原因，放小字
 	Complete   string
+	Memory     bool // 統計只在伺服器記憶體裡：資料完整時刻那句後面寫明重啟後從零重算（SPEC §4）
 	From, To   string
 	Drills     []drillData
 	TotHead    string
@@ -387,6 +388,7 @@ func buildGameData(g GameView, rk RangeKey) gameData {
 	}
 	gd.OK, gd.StatusText, gd.StatusTone = true, "公開中", "neutral"
 	gd.Complete = formatTime(g.CompleteUntil)
+	gd.Memory = g.MemoryStore
 	rv := g.Ranges[rk]
 	if rv == nil {
 		return gd

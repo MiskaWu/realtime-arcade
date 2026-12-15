@@ -260,6 +260,29 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// 每個回應（讀取、寫入被前置條件擋下、查位子、找不到）都帶這個監聽的位子與開機編號：
+// 讀取端靠它分出回應來自哪一次啟動（SPEC §4 記憶體儲存的遊戲，裁決 D-2026-12-11-D-02）。
+func TestResponsesCarryTarget(t *testing.T) {
+	t.Parallel()
+	ca := newCA(t)
+	b := ca.bundleFor(t, gameID, RoleServer)
+	s, err := NewServer(ServerConfig{Bundle: b, Caller: backoffice, Scope: ScopeBackoffice(), Addr: netip.MustParseAddrPort("127.0.0.1:0"), Edge: loopEdge, Slot: "b", PerSource: 4, Now: fixedNow},
+		Read("GET /x", &counter{}), Write("POST /w", &counter{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rq := range []struct{ method, path string }{{http.MethodGet, "/x"}, {http.MethodPost, "/w"}, {http.MethodGet, TargetPath}, {http.MethodGet, "/nope"}} {
+		w := httptest.NewRecorder()
+		s.http.Handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), rq.method, rq.path, nil))
+		if got := w.Header().Get(HeaderSlot); got != "b" {
+			t.Errorf("%s %s（%d）：%s 是 %q，應該是 b", rq.method, rq.path, w.Code, HeaderSlot, got)
+		}
+		if got := w.Header().Get(HeaderBoot); got == "" || got != s.Target().Boot {
+			t.Errorf("%s %s（%d）：%s 是 %q，應該是這個監聽的開機編號", rq.method, rq.path, w.Code, HeaderBoot, got)
+		}
+	}
+}
+
 // 驗收 SL5：零值範圍是最窄，所有路由（含查位子）一律 404，處理程式沒被呼叫。
 func TestZeroScopeDeniesAll(t *testing.T) {
 	t.Parallel()

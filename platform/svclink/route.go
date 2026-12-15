@@ -99,6 +99,10 @@ const (
 	HeaderExpectSlot     = "Svclink-Expect-Slot"
 	HeaderExpectBoot     = "Svclink-Expect-Boot"
 	HeaderError          = "Svclink-Error"
+	// HeaderSlot、HeaderBoot 是每個回應都帶的回應者位子與開機編號：讀取端靠它分出回應來自哪一次啟動
+	// （SPEC §4 記憶體儲存的遊戲，裁決 D-2026-12-11-D-02）。只用來分辨，不拿來做授權。
+	HeaderSlot = "Svclink-Slot"
+	HeaderBoot = "Svclink-Boot"
 
 	errorPreconditionRequired = "precondition-required"
 	errorTargetChanged        = "target-changed"
@@ -169,7 +173,7 @@ func newMux(scope Scope, t Target, routes []Route) (http.Handler, error) {
 		return http.NotFoundHandler(), nil
 	}
 	mux.Handle("GET "+TargetPath, targetHandler(t))
-	return mux, nil
+	return withTarget(t, mux), nil
 }
 
 // handle 掛上一條路由。net/http 遇到不合法或互相衝突的樣式會 panic，這裡轉成 ErrConfig：設定錯了是建立失敗，不是當機。
@@ -233,5 +237,14 @@ func targetHandler(t Target) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(body)
+	})
+}
+
+// withTarget 讓每個回應（含錯誤與 404）帶上這個監聽的位子與開機編號，讀取也帶（HeaderSlot、HeaderBoot）。
+func withTarget(t Target, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(HeaderSlot, t.Slot)
+		w.Header().Set(HeaderBoot, t.Boot)
+		next.ServeHTTP(w, r)
 	})
 }

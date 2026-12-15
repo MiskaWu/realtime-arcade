@@ -64,6 +64,7 @@ func (c *LinkClient) call(ctx context.Context, path string, in, out proto.Messag
 	if err != nil {
 		return fmt.Errorf("呼叫統計監聽 %s: %w", path, err)
 	}
+	ReportOrigin(ctx, Origin{Slot: res.Header.Get(svclink.HeaderSlot), Boot: res.Header.Get(svclink.HeaderBoot)})
 	if res.Status != http.StatusOK {
 		e := &Error{HTTPStatus: res.Status}
 		var pe opsv1.Error
@@ -77,4 +78,25 @@ func (c *LinkClient) call(ctx context.Context, path string, in, out proto.Messag
 		return fmt.Errorf("解碼回應 %s: %w", path, err)
 	}
 	return nil
+}
+
+// Origin 是一個回應的回應者：svclink 的位子與開機編號（svclink.HeaderSlot、HeaderBoot）。
+// 記憶體儲存的遊戲靠開機編號分出回應來自哪一次啟動（SPEC §4）；沒經過 svclink 的用戶端（替身、示範）留空。
+type Origin struct {
+	Slot, Boot string
+}
+
+type originKey struct{}
+
+// WithOrigin 讓這個 context 底下的下一個呼叫把回應者記進回傳的 Origin（遊戲回錯誤時也記）。一個 Origin 只給一個呼叫用。
+func WithOrigin(ctx context.Context) (context.Context, *Origin) {
+	o := &Origin{}
+	return context.WithValue(ctx, originKey{}, o), o
+}
+
+// ReportOrigin 是用戶端回報這個呼叫的回應者；ctx 沒有 WithOrigin 時什麼都不做。
+func ReportOrigin(ctx context.Context, o Origin) {
+	if p, ok := ctx.Value(originKey{}).(*Origin); ok {
+		*p = o
+	}
 }
