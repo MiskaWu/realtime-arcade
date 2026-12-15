@@ -392,7 +392,7 @@ tr.rtp.is-out > * { background: var(--danger-soft); }
   .rtp-table tbody td { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); align-items: baseline; gap: var(--space-3); }
   .rtp-table tbody td::before { content: attr(data-label); color: var(--color-text-3); font-size: var(--font-size-xs); }
   .rtp-table td.band-cell { align-items: center; }
-  .rtp-table td.band-cell .band, .rtp-table td.verdict .note { grid-column: 2; }
+  .rtp-table td.band-cell .band, .rtp-table td.verdict .note, .rtp-table td .by-return { grid-column: 2; }
   .drill { padding: var(--space-3); }
 }
 /* 寬螢幕在表內點開任一個來源時，整張表切成同樣的小卡，說明才有整張卡片的寬度（介面審查 2026-12-10 擋交付第 1 條）。 */
@@ -405,7 +405,7 @@ tr.rtp.is-out > * { background: var(--danger-soft); }
 .rtp-table:has(.metric[open]) tbody td { display: grid; grid-template-columns: 6em minmax(0, 1fr); align-items: baseline; gap: var(--space-3); }
 .rtp-table:has(.metric[open]) tbody td::before { content: attr(data-label); color: var(--color-text-3); font-size: var(--font-size-xs); }
 .rtp-table:has(.metric[open]) td.band-cell { align-items: center; }
-.rtp-table:has(.metric[open]) td.band-cell .band, .rtp-table:has(.metric[open]) td.verdict .note { grid-column: 2; }
+.rtp-table:has(.metric[open]) td.band-cell .band, .rtp-table:has(.metric[open]) td.verdict .note, .rtp-table:has(.metric[open]) td .by-return { grid-column: 2; }
 .rtp-table:has(.metric[open]) .metric summary { flex-wrap: nowrap; }
 /* 點開來源的那一格不再分欄名與值兩欄，說明框橫跨整格（手機也適用）。 */
 .rtp-table:has(.metric[open]) tbody td:has(.metric[open]) { display: block; }

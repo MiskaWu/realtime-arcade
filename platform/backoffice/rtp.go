@@ -26,13 +26,13 @@ const (
 	VerdictInsufficient                // 樣本不足，不判定
 )
 
-// RTPBand 算一個（RTP 版本, 下注種類）的實際 RTP、容許帶與判定。theo 為 nil 表示沒有理論值。
+// RTPBand 算一個（RTP 版本, 下注種類）的實際 RTP（回報 ÷ 押注，SPEC §6.1；遊戲沒帶回報時回報就是派彩）、容許帶與判定。theo 為 nil 表示沒有理論值。
 // 容許帶 = R ± z·σ·√Q / ΣW；有效樣本數 (ΣW)² / Q 小於 10,000 時樣本不足，不標超出。
-func RTPBand(wager, payout int64, sqSum *float64, theo *opsv1.TheoreticalRtp) (actual float64, band *Band, v Verdict) {
+func RTPBand(wager, ret int64, sqSum *float64, theo *opsv1.TheoreticalRtp) (actual float64, band *Band, v Verdict) {
 	if wager <= 0 {
 		return 0, nil, VerdictNoBand
 	}
-	actual = float64(payout) / float64(wager)
+	actual = float64(ret) / float64(wager)
 	if theo == nil || theo.PayoutVariancePerUnit == nil || theo.GetPayoutVariancePerUnit() <= 0 || sqSum == nil || *sqSum <= 0 {
 		return actual, nil, VerdictNoBand
 	}

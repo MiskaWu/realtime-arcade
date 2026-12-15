@@ -14,10 +14,11 @@ import (
 
 	opsv1 "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // 公開頁顯示的欄位；只把這些欄位的來源放進頁面（F1）。
-var shownFields = []string{"wager_total", "payout_total", "refund_total", "settlements", "event_wager_sq_sum", "rounds", "online_peak", "online_sample_sum"}
+var shownFields = []string{"wager_total", "payout_total", "return_total", "refund_total", "settlements", "event_wager_sq_sum", "rounds", "online_peak", "online_sample_sum"}
 
 // rangeSpan 是每個時間範圍往回看多久；全部是 BUCKET_ALL 一次的上限 366 天。
 var rangeSpan = map[RangeKey]int64{Range24h: dayMs, Range7d: 7 * dayMs, RangeAll: allRangeLimitMs}
@@ -205,11 +206,12 @@ func (r *Refresher) buildRange(ctx context.Context, cl statsapi.Client, j judgme
 		row := RTPRow{
 			RTPVersion: clip(dim.GetRtpVersion(), maxCodeRunes), BetType: clip(dim.GetBetType(), maxCodeRunes),
 			WagerTotal: val.GetWagerTotal(), PayoutTotal: val.GetPayoutTotal(), Settlements: val.GetSettlements(),
+			ReturnTotal: opsmetrics.ReturnOf(val), ByReturn: val.ReturnTotal != nil,
 		}
 		if t := theo[[2]string{row.RTPVersion, row.BetType}]; t != nil {
 			row.Theoretical = proto.Clone(t).(*opsv1.TheoreticalRtp)
 		}
-		row.Actual, row.Band, row.Verdict = RTPBand(row.WagerTotal, row.PayoutTotal, val.EventWagerSqSum, row.Theoretical)
+		row.Actual, row.Band, row.Verdict = RTPBand(row.WagerTotal, row.ReturnTotal, val.EventWagerSqSum, row.Theoretical)
 		d.RTP = append(d.RTP, row)
 	}
 	var samples uint64

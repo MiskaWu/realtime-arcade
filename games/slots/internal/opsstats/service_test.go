@@ -15,6 +15,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 func rat(t *testing.T, s string) *big.Rat {
@@ -78,7 +79,7 @@ func TestDescribe(t *testing.T) {
 			t.Fatalf("有實作的來源 %s 要貼查詢原文", s.GetField())
 		}
 	}
-	for f := range fields {
+	for _, f := range opsmetrics.SourceFields() { // 有預設值的欄位（SPEC §6，例如回報總額）不用列來源
 		if len(seen[f]) == 0 {
 			t.Errorf("欄位 %s 沒有來源", f)
 		}

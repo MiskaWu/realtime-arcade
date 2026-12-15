@@ -75,7 +75,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
    - `bucket = BUCKET_ALL`，範圍對齊分鐘、最長 366 天（後台會分段）。
    - `filter.player_kind = PLAYER_KIND_BOT`。
    - `group_by` 這三種（白名單在 `gate.go`，全部合 `backoffice` 範圍）：`[drill_id]`、`[drill_id, build_version]`、`[drill_id, rtp_version, bet_type]`。
-   - 經濟列：`wager_total`、`payout_total`、`settlements`、`refund_total`、`event_wager_sq_sum`（列是單一組合時）。
+   - 經濟列：`wager_total`、`payout_total`、`settlements`、`refund_total`、`event_wager_sq_sum`（列是單一組合時）；回報和入帳不同的遊戲另帶 `return_total`（SPEC §6.1，後台的實際 RTP 與容許帶用它）。
    - 營運列：`rounds`、`online_peak`、`online_sample_sum`；`buckets[].online_sample_count`。
    - `complete_until_unix_ms`：通過 SPEC §9「完整界線」四條性質測試之前回 0（後台那款就顯示「尚無已完成的資料」）。
 4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。

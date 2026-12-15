@@ -802,8 +802,12 @@ type EconomyValues struct {
 	RefundTotal int64 `protobuf:"varint,5,opt,name=refund_total,json=refundTotal,proto3" json:"refund_total,omitempty"`
 	// 這一列有押注開出結果的不同玩家數，和 settlements 同一個母體；只有純退款的玩家不算（SPEC §6.4）。
 	DistinctPlayers uint64 `protobuf:"varint,6,opt,name=distinct_players,json=distinctPlayers,proto3" json:"distinct_players,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// 回報總額：和 payout_total 同一批押注，每筆結算照該款理論 RTP 的口徑算的回報加總（SPEC §6.1）。
+	// 實際 RTP 與容許帶用它；帳本對帳照舊用 payout_total。只有回報和入帳不同的遊戲帶（例如跨局收集條：
+	// 存進收集條的值算在存進的那一局）；不帶等於這一列的 payout_total，不是 0。
+	ReturnTotal   *int64 `protobuf:"varint,7,opt,name=return_total,json=returnTotal,proto3,oneof" json:"return_total,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EconomyValues) Reset() {
@@ -874,6 +878,13 @@ func (x *EconomyValues) GetRefundTotal() int64 {
 func (x *EconomyValues) GetDistinctPlayers() uint64 {
 	if x != nil {
 		return x.DistinctPlayers
+	}
+	return 0
+}
+
+func (x *EconomyValues) GetReturnTotal() int64 {
+	if x != nil && x.ReturnTotal != nil {
+		return *x.ReturnTotal
 	}
 	return 0
 }
@@ -1283,7 +1294,7 @@ const file_arcadeops_v1_stats_proto_rawDesc = "" +
 	"\n" +
 	"dimensions\x18\x02 \x01(\v2\x18.arcadeops.v1.DimensionsR\n" +
 	"dimensions\x123\n" +
-	"\x06values\x18\x03 \x01(\v2\x1b.arcadeops.v1.EconomyValuesR\x06values\"\x8c\x02\n" +
+	"\x06values\x18\x03 \x01(\v2\x1b.arcadeops.v1.EconomyValuesR\x06values\"\xc5\x02\n" +
 	"\rEconomyValues\x12\x1f\n" +
 	"\vwager_total\x18\x01 \x01(\x03R\n" +
 	"wagerTotal\x12!\n" +
@@ -1291,8 +1302,10 @@ const file_arcadeops_v1_stats_proto_rawDesc = "" +
 	"\vsettlements\x18\x03 \x01(\x04R\vsettlements\x120\n" +
 	"\x12event_wager_sq_sum\x18\x04 \x01(\x01H\x00R\x0feventWagerSqSum\x88\x01\x01\x12!\n" +
 	"\frefund_total\x18\x05 \x01(\x03R\vrefundTotal\x12)\n" +
-	"\x10distinct_players\x18\x06 \x01(\x04R\x0fdistinctPlayersB\x15\n" +
-	"\x13_event_wager_sq_sum\"\xb2\x01\n" +
+	"\x10distinct_players\x18\x06 \x01(\x04R\x0fdistinctPlayers\x12&\n" +
+	"\freturn_total\x18\a \x01(\x03H\x01R\vreturnTotal\x88\x01\x01B\x15\n" +
+	"\x13_event_wager_sq_sumB\x0f\n" +
+	"\r_return_total\"\xb2\x01\n" +
 	"\rOperationsRow\x12/\n" +
 	"\x14bucket_start_unix_ms\x18\x01 \x01(\x03R\x11bucketStartUnixMs\x128\n" +
 	"\n" +

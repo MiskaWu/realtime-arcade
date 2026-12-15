@@ -265,6 +265,9 @@ func (f *Fake) answer(req *opsv1.QueryStatsRequest, excludeEmptyDrill bool) *ops
 				econ[k] = row
 			}
 			v := row.Values
+			if v.ReturnTotal != nil || r.Econ.ReturnTotal != nil { // 合併規則（SPEC §6）：沒帶的一方當成它的派彩再加；都沒帶就不帶
+				v.ReturnTotal = proto.Int64(opsmetrics.ReturnOf(v) + opsmetrics.ReturnOf(r.Econ))
+			}
 			v.WagerTotal += r.Econ.GetWagerTotal()
 			v.PayoutTotal += r.Econ.GetPayoutTotal()
 			v.RefundTotal += r.Econ.GetRefundTotal()
