@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/meter"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 )
 
@@ -53,8 +54,9 @@ type Config struct {
 type Service struct {
 	cfg       Config
 	effective Version
-	units     int64       // 生效版本的總押注是線注的幾倍
-	closed    atomic.Bool // 維護或換版排空中
+	units     int64         // 生效版本的總押注是線注的幾倍
+	meters    []*meter.Rule // 每個版本的收集條規則，和 Machines 同索引；沒有收集條是 nil
+	closed    atomic.Bool   // 維護或換版排空中
 }
 
 // ErrConfig 代表組裝時給的資料不完整。
@@ -69,7 +71,21 @@ func New(c Config) (*Service, error) {
 	if i < 0 {
 		return nil, fmt.Errorf("生效版本 %q 不在清單裡: %w", c.Effective, ErrConfig)
 	}
-	return &Service{cfg: c, effective: c.Versions[i], units: c.Machines[i].Units()}, nil
+	meters := make([]*meter.Rule, len(c.Machines))
+	for j, m := range c.Machines {
+		for _, step := range m.Steps() {
+			r, ok := step.(interface{ Rule() meter.Rule })
+			if !ok {
+				continue
+			}
+			if meters[j] != nil {
+				return nil, fmt.Errorf("版本 %q 有兩條收集條，每（玩家、款式）只有一條: %w", c.Versions[j].ID, ErrConfig)
+			}
+			rule := r.Rule()
+			meters[j] = &rule
+		}
+	}
+	return &Service{cfg: c, effective: c.Versions[i], units: c.Machines[i].Units(), meters: meters}, nil
 }
 
 // Info 是這一款對外公開的資料。
@@ -78,11 +94,13 @@ type Info struct {
 	LineBets  []int64
 	Units     int64 // 總押注是線注的幾倍
 	Effective Version
+	Meter     bool // 生效版本有跨局收集條（Welcome 要帶目前的收集條，game-rules §9.4）
 }
 
 // Info 回傳這一款對外公開的資料。
 func (s *Service) Info() Info {
-	return Info{Title: s.Title(), LineBets: s.cfg.LineBets, Units: s.units, Effective: s.effective}
+	i := slices.IndexFunc(s.cfg.Versions, func(v Version) bool { return v.ID == s.effective.ID })
+	return Info{Title: s.Title(), LineBets: s.cfg.LineBets, Units: s.units, Effective: s.effective, Meter: s.meters[i] != nil}
 }
 
 // Title 是款式 id。
@@ -160,6 +178,9 @@ func (s *Service) Spin(ctx context.Context, player string, req SpinRequest) (Rou
 		epoch := *acc.Active
 		epoch.NextNonce++
 		acc.Active, acc.Balance, acc.Unacked = &epoch, round.BalanceAfter, round.ID
+		if round.MeterAfter != nil { // 收集條和扣注派彩在同一個寫入裡（game-rules §6 第 8 步）
+			acc.Meter = *round.MeterAfter
+		}
 		return Change{Account: &acc, Round: &round, Entries: entries(player, round)}, nil, nil
 	})
 	if err != nil {
@@ -197,7 +218,7 @@ func ifUnseen(code Code, r *Round) *Round {
 // play 以已啟用種子期的下一個序號開獎，產生局紀錄；at 是 Stamp 給的局的時刻。
 func (s *Service) play(acc Account, req SpinRequest, at time.Time) (Round, error) {
 	e := acc.Active
-	m, err := s.machine(e.Version)
+	m, rule, err := s.machine(e.Version)
 	if err != nil {
 		return Round{}, err
 	}
@@ -220,7 +241,20 @@ func (s *Service) play(acc Account, req SpinRequest, at time.Time) (Round, error
 	for i, s := range res.Subs {
 		r.Subs = append(r.Subs, Sub{Index: i + 1, Stops: s.Stops, Window: symbolIDs(syms, s.Window), Wins: wins(syms, s.Wins), Values: s.Values})
 	}
+	if rule != nil {
+		meterRound(&r, *rule, acc.Meter, res.Collected)
+	}
 	return r, nil
+}
+
+// meterRound 照 engine.md §5.8 從局前的收集條、花蜜數與線注算出局後與付出，記進局紀錄；付出算進總贏分與餘額（game-rules §9.4）。
+// 收集條的狀態不進亂數：開獎已經在呼叫前完成。
+func meterRound(r *Round, rule meter.Rule, before Meter, drops int) {
+	st, paid := rule.Next(meter.State{Cells: before.Cells, Banked: before.Banked}, drops, r.LineBet)
+	after := Meter{Cells: st.Cells, Banked: st.Banked, Last: r.ID}
+	r.MeterBefore, r.MeterAfter, r.MeterDrops, r.MeterPaid = &before, &after, drops, paid
+	r.TotalWin += paid
+	r.BalanceAfter += paid
 }
 
 func symbolIDs(syms []sim.SymbolDef, window []sim.Symbol) []string {
@@ -364,10 +398,11 @@ func keep(acc Account, changed bool) Change {
 	return Change{Account: &acc}
 }
 
-func (s *Service) machine(v Version) (*sim.Machine, error) {
+// machine 是版本組合對應的開獎機與收集條規則（沒有收集條是 nil）。
+func (s *Service) machine(v Version) (*sim.Machine, *meter.Rule, error) {
 	i := slices.IndexFunc(s.cfg.Versions, func(x Version) bool { return x.Combo == v.Combo })
 	if i < 0 {
-		return nil, fmt.Errorf("版本 %q: %w", v.ID, ErrUnknownVersion)
+		return nil, nil, fmt.Errorf("版本 %q: %w", v.ID, ErrUnknownVersion)
 	}
-	return s.cfg.Machines[i], nil
+	return s.cfg.Machines[i], s.meters[i], nil
 }
