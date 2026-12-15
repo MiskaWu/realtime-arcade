@@ -4,6 +4,8 @@ import { guestLogin } from '../net/api';
 import { Session } from '../net/session';
 import type { GameEvent, GameState } from '../state/game';
 import { initialState, outgoingBets, reduce } from '../state/game';
+import { selectedRecord } from '../state/panel';
+import { verifyRound } from '../state/verify';
 import { viewOf } from '../state/view';
 import type { Intent } from '../ui/table';
 import { TableUi } from '../ui/table';
@@ -59,6 +61,21 @@ function boot(root: HTMLElement): void {
     }
   };
 
+  /** 驗算打開的那一局：先標成驗算中，算完把結果連同當時的紀錄送回去（紀錄之後變了，結果就不算數）。 */
+  const verify = async (): Promise<void> => {
+    const record = selectedRecord(state);
+    if (record === null) return;
+    dispatch({ type: 'panel', ev: { type: 'run', record } });
+    try {
+      const report = await verifyRound(record);
+      dispatch({ type: 'panel', ev: { type: 'done', record, report } });
+    } catch {
+      // 不是 https（或 localhost）開的頁面沒有 Web Crypto：crypto.subtle 是 undefined。
+      const why = window.isSecureContext ? 'error' : 'no-crypto';
+      dispatch({ type: 'panel', ev: { type: 'failed', record, why } });
+    }
+  };
+
   const onIntent = (i: Intent): void => {
     switch (i.type) {
       case 'place':
@@ -84,6 +101,12 @@ function boot(root: HTMLElement): void {
         break;
       case 'reload':
         window.location.reload();
+        break;
+      case 'panel':
+        dispatch({ type: 'panel', ev: i.ask });
+        break;
+      case 'verify':
+        void verify();
         break;
     }
   };

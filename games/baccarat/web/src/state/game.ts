@@ -16,6 +16,8 @@ import type { Area } from '../shared/rules';
 import { AREA_NAME, AREAS, HISTORY_MAX, LIMITS } from '../shared/rules';
 import type { Clock } from './clock';
 import { addSample, initialClock, leadMs, serverNow, startClock } from './clock';
+import type { PanelEvent, PanelState } from './panel';
+import { initialPanel, reducePanel } from './panel';
 import { trackRound } from './rounds';
 import type { RoundRecord } from './verify';
 
@@ -90,6 +92,8 @@ export interface GameState {
   readonly history: readonly Area[];
   /** 最近幾局驗算要用的紀錄（game-rules §5.4），舊的在前。 */
   readonly rounds: readonly RoundRecord[];
+  /** 驗算面板（state/panel.ts）。 */
+  readonly panel: PanelState;
   readonly toast: Toast | null;
 }
 
@@ -115,6 +119,7 @@ export const initialState: GameState = {
   totals: NO_TOTALS,
   history: [],
   rounds: [],
+  panel: initialPanel,
   toast: null,
 };
 
@@ -128,7 +133,8 @@ export type GameEvent =
   | { readonly type: 'clear' }
   | { readonly type: 'again'; readonly now: number }
   | { readonly type: 'confirm'; readonly ids: Readonly<Record<Area, string>>; readonly now: number }
-  | { readonly type: 'unsent'; readonly betId: string; readonly now: number };
+  | { readonly type: 'unsent'; readonly betId: string; readonly now: number }
+  | { readonly type: 'panel'; readonly ev: PanelEvent };
 
 const sum = (a: Amounts): number => a.P + a.B + a.T;
 
@@ -489,5 +495,7 @@ export function reduce(s: GameState, ev: GameEvent): GameState {
       const bet = s.bets.find((b) => b.id === ev.betId);
       return bet === undefined ? s : drop(s, [bet], 'unsent', ev.now);
     }
+    case 'panel':
+      return { ...s, panel: reducePanel(s.panel, s.rounds, ev.ev) };
   }
 }

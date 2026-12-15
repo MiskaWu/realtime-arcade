@@ -140,7 +140,23 @@ describe('每局的驗算紀錄', () => {
     });
     s = msg(s, { type: 'voided', roundId: 't-1', seed });
     expect(s.rounds[0]).toMatchObject({ voided: true, seed });
-    expect(await okOf(s)).toEqual({ commit: true, deal: true });
+    // 押了一注：多一項「退回」；退回還沒收到，先不比對（不算失敗）。
+    expect(await okOf(s)).toEqual({ commit: true, deal: true, settle: true });
+  });
+
+  it('只從自己的結算得知作廢（沒收到作廢的廣播）：一樣記成作廢', () => {
+    let s = msg(initialState, snapshot({}));
+    s = msg(s, {
+      type: 'my-result',
+      result: {
+        roundId: 't-1',
+        seed,
+        balance: 0,
+        voided: true,
+        returns: [{ betId: 'p1', area: 'P', amount: 100, returned: 100 }],
+      },
+    });
+    expect(s.rounds[0]).toMatchObject({ voided: true, seed });
   });
 
   it('發牌後斷線、下一局才重連：快照附的上一局結果補進那一局，四項都過', async () => {

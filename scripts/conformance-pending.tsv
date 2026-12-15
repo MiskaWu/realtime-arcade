@@ -8,7 +8,6 @@ baccarat	weak-network	沒有四種網路條件的自動測試；共用套件 too
 baccarat	ui-check	沒有視覺回歸、無障礙、元件不重疊的檢查；tools/uicheck 未交付	F0（tools/uicheck）、H（接上）	2026-12-16	docs/decisions/2026-12-09-H-001.md
 baccarat	points-only-notice	每個畫面的純積分聲明還沒有 L4 檢查	H	2026-12-16	docs/decisions/2026-12-09-H-001.md
 baccarat	math-report	第 3 條要求 CI 產生數學報告、未過不得合併；目前只有 L1 的 RTP 窮舉與收斂測試，沒有報告產物	F0（報告產生與 CI 接線）	2026-12-16	docs/decisions/2026-12-09-H-001.md
-baccarat	verify-panel	玩家端還不能驗算：前端已保存最近 60 局的承諾、種子、牌與結算，並能在瀏覽器重算四項（web/src/state/verify.ts、rounds.ts，驗收 h-verify V1–V4），但還沒有「驗算這局」的入口與面板（設計稿待擁有者挑）；補齊前畫面與文件不得宣稱可驗算（種子與承諾先寫進伺服器日誌）	H	2026-12-16	docs/decisions/2026-12-09-H-001.md
 slots	placeholder	規章測試欄還有佔位（待建），格數以 conformance 印出的為準；含憲法第 1 條的惡意用戶端測試（L3）	C	2026-12-11	docs/decisions/2026-12-09-C-01.md
 slots	weak-network	前端有斷線重連與同一局號重送，但沒有斷線與四種網路條件的自動測試；共用套件 tools/netsim 未交付	F0（tools/netsim）、C（門檻與測試）	2026-12-11	docs/decisions/2026-12-09-C-02.md
 slots	ui-check	前端已接上設計稿甲，沒有視覺回歸、無障礙、元件不重疊的自動檢查（尺寸與重疊只在本機量過）；tools/uicheck 未交付；缺各狀態的稿	F0（tools/uicheck）、UX（各狀態的稿）、C（接上）	2026-12-11	docs/decisions/2026-12-09-C-02.md

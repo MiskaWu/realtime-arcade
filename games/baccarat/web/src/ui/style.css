@@ -93,7 +93,8 @@ body {
   display: none !important;
 }
 
-/* 上列：霧面深色底條。疊在遮罩之上：純積分聲明在每個畫面都要看得到（憲法第 12 條、L-814），這一列沒有可以按的東西。 */
+/* 上列：霧面深色底條。疊在遮罩之上：純積分聲明在每個畫面都要看得到（憲法第 12 條、L-814）。
+   這一列只有路單一個按鈕（打開驗算面板，只讀本機的紀錄，斷線時也能用）。 */
 .top {
   position: relative;
   z-index: 10;
@@ -101,7 +102,7 @@ body {
   align-items: center;
   gap: 14px;
   /* 左上角讓給回大廳的膠囊：--lobby-w 由程式依膠囊的實際位置換算成舞台座標。 */
-  padding: 0 14px 0 max(14px, var(--lobby-w, 0px));
+  padding: 0 max(14px, var(--rec-w, 0px)) 0 max(14px, var(--lobby-w, 0px));
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
@@ -116,6 +117,16 @@ body {
   display: flex;
   justify-content: center;
   gap: 4px;
+  /* 整條是一個按鈕（珠太小，不能一顆一顆按）：跟頂列一樣高，按了打開剛開完牌的那一局。 */
+  align-self: stretch;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
 }
 .dots i {
   width: 26px;
@@ -938,6 +949,508 @@ body {
     0 0 0 4px #3b9eff;
 }
 
+/* 驗算（設計稿 games/baccarat/docs/design/verify-drafts.html「A＋B 建議的混搭」）：右上的「紀錄」與從右邊滑出的單子。
+   放在不縮放的那一層：字至少 13px、觸控目標 44px 都是真的大小。色值只用上面的變數；次要的字用 --ink 混進底色。 */
+.rec {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--brass-dim);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  color: var(--ink);
+  font: 700 15px/1 var(--sans);
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+.rec:active {
+  transform: translateY(1px);
+}
+.rec:focus-visible,
+.vpanel :focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.vpanel {
+  --dim: color-mix(in srgb, var(--ink) 72%, var(--panel));
+  --ng: var(--hurry);
+  /* 相符用綠：黃銅和不符的橘太近（介面審查 2026-12-15）；部分相符留黃銅虛線，金色只給贏。 */
+  --ok: #5cc98a;
+  position: absolute;
+  inset: 0;
+  background: rgb(5 8 11 / 55%);
+  pointer-events: auto;
+}
+.vsheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  padding-right: env(safe-area-inset-right);
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 45%);
+  color: var(--ink);
+  font: 500 15px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.vsheet button {
+  min-height: 44px;
+  border-radius: 8px;
+  color: var(--ink);
+  font: 600 15px/1.2 var(--sans);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.vsheet button:disabled {
+  cursor: default;
+}
+.vsheet .sh {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.vsheet h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.vsheet h2:focus {
+  outline: none;
+}
+.vsheet .sh .sp {
+  flex: 1;
+}
+.vsheet .past {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--dim);
+}
+.vsheet .x,
+.vsheet .lk {
+  padding: 0 12px;
+  border: 0;
+  background: none;
+}
+/* 關閉有框：看得出整個 44px 都按得到，不只是兩個字（介面審查 2026-12-15）。 */
+.vsheet .x {
+  border: 1px solid var(--line);
+}
+.vsheet .lk {
+  margin-left: -8px;
+  color: var(--brass);
+}
+.vsheet .scr {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px 18px;
+}
+.vsheet .note2,
+.vsheet .empty {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.vsheet .empty {
+  margin-top: 16px;
+  font-size: 15px;
+}
+.vsheet .rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.vsheet .rows button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 5.5em 1fr auto 6.5em;
+  gap: 10px;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  font-weight: 500;
+  font-size: 14px;
+  text-align: left;
+}
+.vsheet .st2 {
+  font-size: 13px;
+  text-align: right;
+  color: var(--brass);
+}
+.vsheet .st2.wait {
+  color: var(--dim);
+}
+.vsheet .st2.ok {
+  color: var(--ok);
+}
+.vsheet .st2.ng {
+  color: var(--ng);
+  font-weight: 700;
+}
+.vsheet .hand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.vsheet .sdl {
+  min-width: 44px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.vsheet .sdl.b {
+  margin-left: 8px;
+}
+.vsheet .sdl.p,
+.vsheet .sl.p {
+  background: var(--player);
+}
+.vsheet .sdl.b,
+.vsheet .sl.b {
+  background: var(--banker);
+}
+.vsheet .ann {
+  margin: 0 0 10px 8px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.vsheet p.ann {
+  margin-left: 0;
+}
+.vsheet .cd {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 42px;
+  border-radius: 5px;
+  background: var(--card);
+  color: var(--card-ink);
+  font: 700 14px/1 var(--sans);
+}
+.vsheet .cd.r {
+  color: var(--card-red);
+}
+.vsheet .cd.dif {
+  outline: 3px solid var(--ng);
+  outline-offset: 2px;
+}
+.vsheet .vrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.vsheet .vrow.foot {
+  margin-top: 10px;
+}
+.vsheet .vh {
+  flex: 1;
+  min-width: 12em;
+  margin: 0;
+  font-size: 13px;
+  color: var(--dim);
+}
+/* 往前走的主要動作：白底（和牌桌的主按鈕同一套）。 */
+.vsheet .run {
+  padding: 0 20px;
+  border: 0;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 800;
+}
+.vsheet .run:disabled {
+  background: var(--line);
+  color: var(--dim);
+}
+.vsheet .more,
+.vsheet .fold {
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: none;
+  font-size: 14px;
+}
+.vsheet .mk {
+  flex: none;
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.vsheet .mk.ok {
+  border: 1px solid var(--ok);
+  color: var(--ok);
+}
+.vsheet .mk.part {
+  border: 1px dashed var(--brass);
+  color: var(--brass);
+}
+.vsheet .mk.ng {
+  border: 1px solid var(--ng);
+  background: var(--ng);
+  color: var(--dark);
+}
+.vsheet .verdict {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-weight: 600;
+}
+.vsheet .verdict.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.vsheet .verdict.part {
+  border: 1px dashed var(--brass);
+  background: color-mix(in srgb, var(--brass) 8%, transparent);
+}
+.vsheet .verdict.ng {
+  border-color: var(--ng);
+  background: color-mix(in srgb, var(--ng) 16%, transparent);
+}
+.vsheet .steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.vsheet .steps > li {
+  padding: 4px 8px 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--dark);
+}
+.vsheet .steps > li.ng {
+  padding-bottom: 10px;
+  border-color: var(--ng);
+}
+.vsheet .st {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+/* 有算式的項目整列是一顆按鈕（展開算式），右邊的「看怎麼算」只是提示，觸控目標是整列。 */
+.vsheet button.st {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+.vsheet .go {
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 34px;
+  white-space: nowrap;
+}
+.vsheet .st > b {
+  flex: none;
+  min-width: 3.2em;
+}
+/* 牌面對照的一行版（只列不同的那幾張）：只在矮的視窗用，見檔尾。 */
+.vsheet .cmp1 {
+  display: none;
+}
+.vsheet .br {
+  flex: 1;
+  font-size: 14px;
+  color: var(--dim);
+}
+.vsheet li.ng .br {
+  color: var(--ink);
+}
+.vsheet .nt {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+.vsheet .dt {
+  margin: 6px 0 4px;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--dim);
+}
+.vsheet .dt li,
+.vsheet .sd dd {
+  overflow-wrap: anywhere;
+}
+.vsheet .df {
+  width: 100%;
+  margin: 4px 0 8px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.vsheet .df th,
+.vsheet .df td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.vsheet .df th {
+  font-weight: 500;
+  color: var(--dim);
+}
+.vsheet .df td:last-child {
+  color: var(--ng);
+  font-weight: 700;
+}
+.vsheet .cmp {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.vsheet .cr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.vsheet .lab {
+  width: 6.5em;
+  font-size: 13px;
+  color: var(--dim);
+}
+.vsheet .grp {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.vsheet .sl {
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 13px;
+}
+.vsheet .res {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+}
+.vsheet .res.ng {
+  color: var(--ng);
+}
+.vsheet .sd {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 10px 0 0;
+  font-size: 13px;
+}
+.vsheet .sd dt {
+  color: var(--dim);
+}
+.vsheet .sd dd {
+  margin: 0;
+  font-family: ui-monospace, monospace;
+}
+@media (hover: hover) {
+  .rec:hover {
+    border-color: var(--brass);
+  }
+  .vsheet .rows button:hover,
+  .vsheet .more:hover,
+  .vsheet .fold:hover,
+  .vsheet .x:hover,
+  .vsheet button.st:hover .go {
+    background: var(--line);
+  }
+  .vsheet .run:not(:disabled):hover {
+    background: var(--primary-hover);
+  }
+}
+/*
+ * 矮的視窗（手機橫放 844×390、915×412）：不符的局第一屏要看得到結論與四項（介面審查 2026-12-15）。
+ * 不符的那一項牌面對照縮成標題列裡的一行（只列不同的那幾張）；其餘沒展開的項目排成一列小標籤（標記、名稱、▾），
+ * 點了照樣展開算式，展開的那一項佔滿一列。平板直拿整片轉 90 度後視窗仍是高的，不走這一段。
+ */
+@media (max-height: 480px) {
+  .vsheet .steps {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .vsheet .steps > li {
+    flex: 1 1 auto;
+  }
+  .vsheet .steps > li.ng,
+  .vsheet .steps > li.open {
+    flex-basis: 100%;
+  }
+  .vsheet .steps > li.ng {
+    padding-bottom: 4px;
+  }
+  .vsheet li.ng .cmp {
+    display: none;
+  }
+  .vsheet li.ng .br {
+    flex: none;
+  }
+  .vsheet li.ng .cmp1 {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
+  }
+  .vsheet .cmp1 .lab {
+    width: auto;
+    margin-left: 6px;
+  }
+  .vsheet .cmp1 .cd {
+    flex: none;
+  }
+  .vsheet li:not(.ng, .open) .br,
+  .vsheet li:not(.ng, .open) .go {
+    display: none;
+  }
+  .vsheet li:not(.ng, .open) .st {
+    white-space: nowrap;
+  }
+  .vsheet li:not(.ng, .open) .st > b {
+    min-width: 0;
+  }
+  .vsheet li:not(.ng, .open) button.st::after {
+    content: '▾';
+    margin-left: auto;
+    color: var(--dim);
+  }
+}
+
 /* ───── 桌機 1280×720 ───── */
 .desk > .stage {
   --cw: 132px;
@@ -947,7 +1460,7 @@ body {
   grid-template-rows: var(--top-h, 64px) 1fr 50px 100px;
 }
 .desk .top {
-  padding: 0 32px 0 max(32px, var(--lobby-w, 0px));
+  padding: 0 max(32px, var(--rec-w, 0px)) 0 max(32px, var(--lobby-w, 0px));
   gap: 24px;
 }
 .desk .notice,
