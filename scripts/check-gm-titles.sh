@@ -34,7 +34,13 @@ if ! yq_json "$table"; then
   exit 1
 fi
 declare -A seen=()
-while IFS=$'\t' read -r id name t; do
+# 欄位用 0x1f 分隔，不用 tab：tab 是 IFS 的空白類字元，連續兩個會併成一個，空的欄位會讓後面的欄位往前挪（lessons L-1313）
+while IFS=$'\x1f' read -r id name t; do
+  # 沒寫款式先白話擋下：bash 的關聯陣列不收空字串當下標，拿去查款式表會報錯（lessons L-1313）
+  if [[ -z $t ]]; then
+    report "$table 的 $id 沒寫款式（link.title），老虎機的列要指到 games/slots/titles/ 底下的一款"
+    continue
+  fi
   if [[ -z ${want[$t]+x} ]]; then
     report "$table 有老虎機的款式 $t（$id），$t 不在 games/slots/titles/"
     continue
@@ -42,7 +48,7 @@ while IFS=$'\t' read -r id name t; do
   seen[$t]=1
   [[ $id == "slots-$t" ]] || report "$table 的款式 $t 編號是「$id」，要是 slots-$t"
   [[ $name == "老虎機・${want[$t]}" ]] || report "$table 的款式 $t 名稱是「$name」，要是「老虎機・${want[$t]}」"
-done < <(jq -r '.games[]? | select(.link.game? == "slots") | [.id, .name, (.link.title // "")] | @tsv' <<<"$json")
+done < <(jq -r '.games[]? | select(.link.game? == "slots") | [.id, .name, .link.title] | map(. // "" | tostring) | join("\u001f")' <<<"$json")
 for t in "${!want[@]}"; do
   [[ -n ${seen[$t]+x} ]] || report "$table 少了老虎機的款式 $t（${want[$t]}）"
 done
