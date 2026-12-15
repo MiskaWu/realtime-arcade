@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -140,14 +141,29 @@ func TestStageSelectsMode(t *testing.T) {
 	}
 }
 
-// 驗收 BR4：預備站的正式模式沒有示範標示；三款都還沒有公開的資料，各自顯示一個狀態、沒有任何數字；
+// 驗收 BR4：預備站的正式模式沒有示範標示；沒有任何數字：沒打開的一款顯示「檢查中」，打開了但連不到的顯示「暫停顯示」；
 // 頁面寫明只顯示目前部署版本上的演練（SPEC §11 預備環境的寫法）。
-// 驗收 BR13、BR15：預備站設定打開了百家樂與老虎機，後台讀部署掛的內部連線憑據與兩款各自的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
-// 少了任何一樣就不啟動，不會默默少問一款。這裡連不到遊戲（名稱查不到），頁面照舊沒有數字。
+// 驗收 BR13、BR15、BR16：預備站設定打開的每一款，後台都讀部署掛的內部連線憑據與那款的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
+// 少了任何一樣就不啟動，不會默默少問一款。這裡連不到任何一款（名稱查不到），頁面照舊沒有數字。
+// 打開了哪幾款照預備站設定（sites/next.yaml）讀，不寫死：多開一款不必改這裡，少給它的金鑰照樣擋。
 func TestLiveModeHasNoDemoLabel(t *testing.T) {
 	ca := svclinktest.NewCA(t)
 	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
-	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4", "MR_OPS_KEY_BACCARAT": key, "MR_OPS_KEY_SLOTS": key}
+	site, err := backoffice.Site("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4"}
+	var open []string
+	for _, g := range site.Games {
+		if g.Public.Enabled {
+			env[backoffice.OpsKeyEnv(g.ID)] = key
+			open = append(open, g.ID)
+		}
+	}
+	if len(open) == 0 {
+		t.Fatal("預備站設定沒有打開任何一款，這條測試的前提不成立")
+	}
 	host := hostOf(envOf(env))
 	host.ReadFile = func(p string) ([]byte, error) {
 		if p != "/run/secrets/svc" {
@@ -161,16 +177,16 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 
 	noFile := host
 	noFile.ReadFile = hostOf(envOf(env)).ReadFile
-	if _, err := newApp(slog.New(slog.DiscardHandler), noFile, t.TempDir()); err == nil {
-		t.Error("打開了遊戲卻沒有內部連線的憑據，應該不啟動")
+	if _, noFileErr := newApp(slog.New(slog.DiscardHandler), noFile, t.TempDir()); noFileErr == nil {
+		t.Errorf("打開了 %v 卻沒有內部連線的憑據，應該不啟動", open)
 	}
-	for _, missing := range []string{"MR_OPS_KEY_BACCARAT", "MR_OPS_KEY_SLOTS"} {
-		e := maps.Clone(env)
-		delete(e, missing)
-		noKey := hostOf(envOf(e))
+	for _, id := range open { // 每款各少一把：其他款的金鑰都在，只缺這一款的也要擋
+		missing := maps.Clone(env)
+		delete(missing, backoffice.OpsKeyEnv(id))
+		noKey := hostOf(envOf(missing))
 		noKey.ReadFile = host.ReadFile
-		if _, err := newApp(slog.New(slog.DiscardHandler), noKey, t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
-			t.Errorf("打開的遊戲少了一把營運金鑰（%s），應該不啟動，得到 %v", missing, err)
+		if _, noKeyErr := newApp(slog.New(slog.DiscardHandler), noKey, t.TempDir()); !errors.Is(noKeyErr, backoffice.ErrConfig) {
+			t.Errorf("打開了 %s 卻沒有它的營運金鑰（%s），應該不啟動，得到 %v", id, backoffice.OpsKeyEnv(id), noKeyErr)
 		}
 	}
 
@@ -189,10 +205,24 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 			t.Errorf("頁面應該有 %q", s)
 		}
 	}
-	// 每款恰好一個狀態、都沒有數字：沒打開的搶記憶體「還在檢查」；打開的百家樂與老虎機連不到，「這次沒拿到完整資料」
-	for s, want := range map[string]int{"這款遊戲還在檢查，暫不公開。": 1, "這次更新沒拿到完整的資料，為了不顯示錯的數字先隱藏，下次更新會再試。": 2} {
-		if n := strings.Count(body, s); n != want {
-			t.Errorf("「%s」應該出現 %d 次（每款一次），得到 %d 次", s, want, n)
+	// 每一款的膠囊照設定：沒打開的是「檢查中」；打開了但這裡連不到的是「暫停顯示」（不顯示錯的數字，也不假裝還沒開）。
+	// 逐款比對那一款自己的區塊，不數全頁出現幾次（比較表也有「檢查中」，數全頁時少一款也看不出來）。
+	for _, g := range site.Games {
+		want := "檢查中"
+		if g.Public.Enabled {
+			want = "暫停顯示"
+		}
+		if got := chipOf(body, g.ID); got != want {
+			t.Errorf("%s 的狀態膠囊應該是「%s」，得到「%s」", g.ID, want, got)
 		}
 	}
+}
+
+// chipOf 取頁面上某一款區塊（<section class="game" aria-labelledby="g-<代號>">）的狀態膠囊文字；找不到是空字串。
+func chipOf(body, id string) string {
+	re := regexp.MustCompile(`(?s)<section class="game" aria-labelledby="g-` + regexp.QuoteMeta(id) + `">.*?<span class="chip[^"]*">([^<]*)</span>`)
+	if m := re.FindStringSubmatch(body); m != nil {
+		return m[1]
+	}
+	return ""
 }
