@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -65,29 +66,55 @@ func send(t *testing.T, h http.Handler, method, path, token string, body any) (i
 	return rec.Code, out
 }
 
-// 正式設定（沒設環境，或明寫 prod）：示範入口回 404、寫入關閉。部署包忘了給環境時落在這裡。
-func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
+// 正式設定（沒設環境，或明寫 prod；部署包忘了給環境時也落在這裡）只有示範身分（ADR-0005 決策 5、9，2026-12-15 改）：
+// 示範登入照常、寫入打開，每一款都記在後台自己的帳本、示範身分都能動；沒有正式帳號登入。
+// 正式帳號與接遊戲的設定在正式環境起不來，由 TestLoadRejects 與 accounts_test 釘住。
+func TestProductionIsDemoOnly(t *testing.T) {
 	t.Parallel()
 	for _, kv := range []map[string]string{{}, {"MR_STAGE": "prod"}} {
 		cfg, err := app.Load(env(kv))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Env != api.EnvProd || app.Policy(cfg).Writes {
-			t.Errorf("%v：環境 %q、寫入 %v，要正式、關閉", kv, cfg.Env, app.Policy(cfg).Writes)
+		p := app.Policy(cfg)
+		if cfg.Env != api.EnvProd || !p.Writes || len(p.NoDemo) != 0 {
+			t.Errorf("%v：環境 %q、寫入 %v、示範不能動 %v，要正式、打開、沒有", kv, cfg.Env, p.Writes, p.NoDemo)
 		}
 		a, err := app.New(cfg, nil, clock{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if code, _ := send(t, a.Handler(), http.MethodGet, "/v1/demo/personas", "", nil); code != http.StatusNotFound {
-			t.Errorf("%v：示範身分 %d，要 404", kv, code)
+		h := a.Handler()
+		if code, _ := send(t, h, http.MethodGet, "/v1/demo/personas", "", nil); code != http.StatusOK {
+			t.Errorf("%v：示範身分 %d，要 200", kv, code)
 		}
-		if code, _ := send(t, a.Handler(), http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"}); code != http.StatusNotFound {
-			t.Errorf("%v：示範登入 %d，要 404", kv, code)
+		if code, _ := send(t, h, http.MethodPost, "/v1/sessions", "", map[string]string{"account": "ops-ming", "key": strings.Repeat("A", 43)}); code != http.StatusNotFound {
+			t.Errorf("%v：正式帳號登入 %d，要 404", kv, code)
 		}
-		if _, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil); info["writes"] != false || info["demo"] != false || info["env"] != "prod" {
+		_, info := send(t, h, http.MethodGet, "/v1/info", "", nil)
+		if info["env"] != "prod" || info["sign_in"] != false {
 			t.Errorf("%v：info %v", kv, info)
+		}
+		games, _ := info["games"].([]any)
+		if len(games) == 0 {
+			t.Fatalf("%v：沒有遊戲 %v", kv, info)
+		}
+		code, sess := send(t, h, http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"})
+		tok, _ := sess["token"].(string)
+		if code != http.StatusCreated || tok == "" {
+			t.Fatalf("%v：示範登入 %d %v", kv, code, sess)
+		}
+		for i, g := range games {
+			m, _ := g.(map[string]any)
+			if m["connected"] != false || m["demo"] != true {
+				t.Errorf("%v：%v 要只在後台、示範身分能動", kv, m)
+			}
+			code, res := send(t, h, http.MethodPost, "/v1/adjust", tok, map[string]any{
+				"id": fmt.Sprintf("c0ffee00c0ffee%02d", i), "game": m["id"], "player": "p-1024", "amount": 300, "reason": "斷線補償",
+			})
+			if code != http.StatusOK || res["outcome"] != "done" {
+				t.Errorf("%v：示範身分調整 %v：%d %v，要生效", kv, m["id"], code, res)
+			}
 		}
 	}
 }
@@ -164,7 +191,7 @@ func TestLocalUsesStandIns(t *testing.T) {
 	t.Parallel()
 	a := build(t, map[string]string{"MR_STAGE": "next"})
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
-	if info["writes"] != true || info["demo"] != true || strings.Contains(mustJSON(t, info["games"]), `"connected":true`) {
+	if strings.Contains(mustJSON(t, info["games"]), `"connected":true`) || strings.Contains(mustJSON(t, info["games"]), `"demo":false`) {
 		t.Fatalf("本機 info %v", info)
 	}
 }

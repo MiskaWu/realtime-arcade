@@ -55,7 +55,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), AdminAddr: get("MR_ADMIN_ADDR", "127.0.0.1:9090"),
 		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"), Accounts: get("MR_GM_ACCOUNTS", ""),
 	}
-	// MR_GM_ENV 是改讀 MR_STAGE 之前的變數：還留著表示單元沒照新的設定寫。照舊啟動會安靜地以唯讀頁跑，起不來比較看得出來
+	// MR_GM_ENV 是改讀 MR_STAGE 之前的變數：還留著表示單元沒照新的設定寫。照舊啟動會安靜地當成正式站（只有示範身分）跑，起不來比較看得出來
 	if v, ok := lookup("MR_GM_ENV"); ok && v != "" {
 		return c, fmt.Errorf("MR_GM_ENV 已經不用，環境改設 MR_STAGE（next 或 prod）：%w", ErrConfig)
 	}
@@ -63,7 +63,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.Env, err = api.ParseEnv(get("MR_STAGE", "")); err != nil {
 		return c, fmt.Errorf("MR_STAGE：%w：%w", ErrConfig, err)
 	}
-	if c.Accounts != "" && (!c.Env.Demo() || !filepath.IsAbs(c.Accounts)) {
+	if c.Accounts != "" && (c.Env.DemoOnly() || !filepath.IsAbs(c.Accounts)) {
 		return c, fmt.Errorf("MR_GM_ACCOUNTS 只在 MR_STAGE=next（預備站與本機）收、要是絕對路徑：%w", ErrConfig)
 	}
 	if c.ShutdownTimeout, err = ms(get("MR_SHUTDOWN_TIMEOUT_MS", "30000")); err != nil {
@@ -94,8 +94,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if len(c.Ports) == 0 {
 		return c, nil
 	}
-	if c.Env == api.EnvProd {
-		return c, fmt.Errorf("正式環境不接遊戲的帳本（ADR-0006 決策 5）：%w", ErrConfig)
+	if c.Env.DemoOnly() {
+		return c, fmt.Errorf("正式環境只有示範身分，不接遊戲的帳本（ADR-0005 決策 5、ADR-0006 決策 5）：%w", ErrConfig)
 	}
 	if _, idErr := svclink.ParseIdentity(string(identity("gm", c.Project))); idErr != nil {
 		return c, fmt.Errorf("MR_PROJECT %q：%w：%w", c.Project, ErrConfig, idErr)

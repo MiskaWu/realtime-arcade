@@ -38,12 +38,12 @@ var accountPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 const demoPrefix = "demo-"
 
 // checkAccounts 在建 API 時檢查帳號設定：格式、重複、角色組合（gm.CheckRoles）、名字。
-// 正式環境不收：正式環境的登入方式另開 ADR（ADR-0005 決策 6），在那之前正式站沒有任何登入。
+// 正式環境不收：正式站只有示範身分（ADR-0005 決策 5），正式的登入方式另開 ADR（決策 6）。
 func checkAccounts(env Env, list []Account) error {
 	if len(list) == 0 {
 		return nil
 	}
-	if !env.Demo() {
+	if env.DemoOnly() {
 		return fmt.Errorf("環境 %q 不收正式帳號：%w", env, ErrConfig)
 	}
 	ids := make(map[gm.OperatorID]bool, len(list))

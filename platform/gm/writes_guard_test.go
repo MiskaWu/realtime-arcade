@@ -11,13 +11,11 @@ import (
 )
 
 // writesOpen 是 platform/gm 裡准許把寫入開關（Policy.Writes）設成 false 以外的值的地方，每一處都要寫理由。
-// ADR-0005 決策 5：正式環境的寫入一律拒絕，沒有任何設定能打開；寫入只該由「讀環境、本機與預備才打開」的那一處決定。
-// 新增一處打開寫入的程式，這個測試會先紅，要在這裡登記並寫明為什麼它不會讓正式環境寫入。
+// ADR-0005 決策 5（2026-12-15 改）：正式環境只有示範身分、只寫後台自己的帳本；寫入只該由組 GM 服務的那一處打開。
+// 新增一處打開寫入的程式，這個測試會先紅，要在這裡登記並寫明為什麼它不會讓正式環境寫到真的帳。
 var writesOpen = map[string]string{
-	"cmd/server/demo.go": "唯讀示範頁：服務只在啟動時對程序內的記憶體替身（memstore）跑固定的示範操作，產生示範稽核紀錄；" +
-		"服務不離開 seedDemo、不接任何遊戲的帳本，頁面沒有任何寫入路徑",
-	"internal/app/app.go": "GM 服務讀環境決定寫入的那一處：寫入開關取自 api.Env.Writes，只有預備環境（MR_STAGE=next，本機開發也用它）回真" +
-		"（正式環境關閉由 internal/app 的 TestProductionHasNoDemoAndNoWrites 釘住）；正式環境的 cmd/server 也不組 GM 服務，只跑唯讀示範頁",
+	"internal/app/app.go": "GM 服務：每個環境都打開寫入（ADR-0005 決策 5，2026-12-15 改）。正式環境只有示範身分、所有遊戲記在後台自己的記憶體帳本：" +
+		"給了正式帳號或接遊戲的設定起不來（internal/app 的 TestLoadRejects、accounts_test），正式帳號登入 404（TestProductionIsDemoOnly）",
 }
 
 // TestWritesOpenOnlyWhereRegistered 掃 platform/gm 底下所有非測試的 Go 檔：Policy 的 Writes 欄位只要不是寫死 false
@@ -55,7 +53,7 @@ func TestWritesOpenOnlyWhereRegistered(t *testing.T) {
 		}
 	}
 	if len(found) == 0 {
-		t.Error("一處都沒找到：掃描本身可能壞了（至少示範頁會打開寫入）")
+		t.Error("一處都沒找到：掃描本身可能壞了（至少 GM 服務會打開寫入）")
 	}
 }
 

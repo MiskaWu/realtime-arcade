@@ -192,7 +192,7 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT` 與 `MR_STAGE`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
 營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（預備站是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」；正式站沒有）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `check.sh` 的 `plat_volume` 的能掛卷，而且只掛自己的（驗收 d-backoffice-real BR12）；
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
-`check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就開了寫入與登入，預備環境漏寫就只剩唯讀頁）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+`check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就收得下正式帳號與接遊戲的設定，預備環境漏寫就帶著那些設定起不來）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **接遊戲**：預備站的 GM 經 svclink 呼叫百家樂的 GM 監聽改它的帳本（ADR-0006），全部照「依環境的設定」、只在預備站：
 GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）與 `MR_GM_BACCARAT_PORT`；百家樂掛 `svc_baccarat`、帶 `MR_STAGE=next`、`MR_GM_PORT`（同一個埠）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。
@@ -203,7 +203,7 @@ GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析�
 
 演練流量（驗收 d-backoffice-real BR14）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己、只在預備站）才開演練登入與演練桌。每次部署預備站後，`image.yml` 的 `drill-next` 對這幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。同一把憑證要放兩處，值相同：Parameter Store 的 `/arcade-next/drill_key_<遊戲>`（伺服器）與 repo secret `ARCADE_NEXT_DRILL_KEY_<遊戲>`（演練 bot）；表上多給一款，`drill-next` 也要多接一個 `DRILL_KEY_<遊戲>`，漏接時 `drill.sh` 一輪都不跑就失敗。
 
-- 正式環境：GM 是唯讀示範頁。ADR-0005 決策 5「正式環境的 GM 一律不能寫入」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境只開唯讀頁、給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
+- 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
 - `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只收「依環境的設定」給這個單元的，例如百家樂的 `MR_GM_PORT`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
   平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Exec=`、`Requires=`、`After=`、卷只有 `check.sh` 的 `plat_volume` 列了的服務能掛（只掛自己的）、秘密只掛表上給它的、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）與「依環境的設定」給它的而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
   `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
@@ -241,7 +241,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|
 | `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
-| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，預備與正式環境；正式站是唯讀示範頁、預備站是 GM 服務）；只掛 `edge.network`；停止等待 20 秒（大於關機總期限 15 秒：排空 5 秒＋關機 10 秒）；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，預備與正式環境；兩邊都是 GM 服務，正式站只有示範身分）；只掛 `edge.network`；停止等待 20 秒（大於停止寬限 15 秒）；128 MB、半顆 CPU |
 | `quadlet/<專案>-x-backoffice@.container` | 營運後台（平台服務，預備與正式環境）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
