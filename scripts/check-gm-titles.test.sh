@@ -37,6 +37,17 @@ expect_out 1 "畫面名稱和款式名不同" "老虎機・乙" run
 tree "$ok_a" '{id: slots-x, name: 老虎機・乙, link: {game: slots, title: b}}'
 expect_out 1 "編號不是 slots-<款式>" "slots-b" run
 
+# 老虎機的列沒寫款式：沒有 title，或 title 是空字串。要白話擋下，不能讓 bash 拿空字串查款式表時報錯（lessons L-1313）
+tree "$ok_a" "$ok_b" '{id: slots-x, name: 老虎機・丙, link: {game: slots}}'
+expect_out 1 "老虎機的列沒寫款式" "slots-x 沒寫款式" run
+
+tree "$ok_a" "$ok_b" '{id: slots-x, name: 老虎機・丙, link: {game: slots, title: ""}}'
+expect_out 1 "老虎機的列款式是空字串" "slots-x 沒寫款式" run
+
+# 同一類：名稱是空字串時，後面的款式不能往前挪成名稱（欄位分隔字元若是空白類，連續兩個會被併成一個）
+tree "$ok_a" '{id: slots-b, name: "", link: {game: slots, title: b}}'
+expect_out 1 "老虎機的列名稱是空字串" "款式 b 名稱是「」" run
+
 tree "$ok_a" "$ok_b"
 printf 'id: c\nname: 丙\n' >"$r/games/slots/titles/b/title.yaml"
 expect_out 1 "款式檔的 id 和目錄名不同" "目錄 b" run
