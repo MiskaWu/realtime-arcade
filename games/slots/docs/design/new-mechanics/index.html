@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>老虎機新玩法提案</title>
+<meta name="claude:search" content="老虎機新玩法的研究與提案頁：比較鎖定重轉、連消倍數軌、跨局收集條三種玩法，各附一台可以按「轉」的示意機台，同一組種子看收集與觸發的過程。頁面整理每種玩法的玩家體驗、逐局驗算與數學審查的影響、工作量與建議，最後列出要拍板的問題。深色霓虹礦坑風格的機台，下方是白底的說明文件。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b0f14);--ink:light-dark(#0f1419,#e8edf2);--soft:light-dark(#4b5563,#a9b4c0);--line:light-dark(#e3e7ec,#1f2a36);--card:light-dark(#f6f8fa,#111821);--amber:#f59e0b;--amber-ink:light-dark(#9a5b00,#fbbf24);--sky:#38bdf8;--sky-ink:light-dark(#0369a1,#7dd3fc);--bad:light-dark(#b42318,#f97066);--good:light-dark(#067647,#47cd89)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang TC",Inter,"Noto Sans TC",sans-serif;overflow-x:clip}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.88em;overflow-wrap:anywhere}
+h1,h2,h3{line-height:1.12;letter-spacing:-.02em;margin:0}
+h1{font-size:clamp(34px,5vw,50px);font-weight:800}
+h2{font-size:clamp(26px,3.4vw,36px);font-weight:800;margin-bottom:14px}
+h3{font-size:21px;font-weight:700}
+p{margin:0 0 12px}
+a{color:var(--sky-ink)}
+.band{padding:clamp(28px,4vw,60px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+.scroll{overflow-x:auto}
+
+/* 開頭：機台就是這一頁的圖 */
+.hero{background:#0d1116 url("assets/bg.webp") center/cover;color:#eef3f8;color-scheme:dark}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,560px);gap:clamp(20px,4vw,48px);align-items:start}
+.hero .meta{color:#93a4b5;font-size:14px;margin-bottom:10px}
+.hero h1{margin-bottom:18px}
+.lead{font-size:18px}
+.lead b{color:#fbbf24}
+.todo{border-left:3px solid #38bdf8;padding:8px 0 8px 14px;color:#cfe8f7}
+.todo a{color:#7dd3fc}.todo b{color:#fbbf24;font-family:"JetBrains Mono",ui-monospace,monospace}
+.facts{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:20px}
+.facts div{background:rgb(255 255 255/6%);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:5.6em minmax(0,1fr);gap:10px;align-items:baseline}
+.facts b{font-size:15px;color:#fbbf24}
+.facts span{font-size:14px;line-height:1.5;color:#cfd8e2}
+@media(max-width:900px){.hero-grid{grid-template-columns:minmax(0,1fr)}}
+
+.cab{background:rgb(8 12 16/88%);border:2px solid #38bdf8;border-radius:18px;padding:14px;box-shadow:0 0 0 4px rgb(245 158 11/35%),0 0 40px rgb(56 189 248/25%)}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.tabs button{min-height:44px;border-radius:10px;border:1px solid #2b3a4a;background:#121b25;color:#cbd5e1;font-weight:600;font-size:15px;padding:4px 6px}
+.tabs button[aria-selected=true]{background:#f59e0b;color:#1d1505;border-color:#f59e0b}
+.seedbar{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#9fb0c0;margin-bottom:8px}
+.seedbar code{color:#dbeafe}
+.status{min-height:48px;font-size:15px;line-height:1.5;color:#e2e8f0;padding:4px 0}
+.status b{color:#fbbf24;white-space:nowrap}
+.board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-auto-flow:column;grid-template-rows:repeat(3,auto);gap:6px;background:#06090c;border-radius:12px;padding:8px;border:1px solid #1e2a36}
+.cell{aspect-ratio:1;border-radius:9px;background:#0f1720;display:grid;place-items:center;position:relative;overflow:hidden;transition:opacity .25s,transform .25s,box-shadow .25s}
+.cell img{width:88%;height:88%;object-fit:contain}
+.cell.hit{box-shadow:inset 0 0 0 2px #fbbf24,0 0 14px rgb(251 191 36/55%)}
+.cell.gone{opacity:.18;transform:scale(.82)}
+.cell.fresh{animation:drop .35s ease-out}
+.cell.locked{box-shadow:inset 0 0 0 2px #f59e0b}
+.cell.new{box-shadow:inset 0 0 0 3px #38bdf8,0 0 16px rgb(56 189 248/60%)}
+.cell.empty{background:#0a1118}
+.cell.dud img,.cell.dud .ore{opacity:.28;filter:grayscale(1)}
+.ore{width:74%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c4,#fbbf24 45%,#b45309 100%);display:grid;place-items:center;color:#2a1600;font:800 clamp(14px,3.2vw,22px)/1 Inter,sans-serif;box-shadow:0 0 14px rgb(251 191 36/55%)}
+.board.spinning .cell{animation:blur .3s linear}
+@keyframes drop{from{transform:translateY(-55%);opacity:.2}to{transform:none;opacity:1}}
+@keyframes blur{50%{filter:blur(3px);transform:translateY(6%)}}
+.ladder{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.ladder span{flex:1;text-align:center;padding:4px 0;border-radius:8px;background:#121b25;color:#8091a3;font:600 14px "JetBrains Mono",ui-monospace,monospace}
+.ladder span.on{background:#f59e0b;color:#1d1505}
+.meterbox{margin-bottom:8px}
+.bets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.bets button{min-height:44px;border-radius:10px;border:1px solid #2b3a4a;background:#121b25;color:#cbd5e1;padding:4px;text-align:left;font-size:13px}
+.bets button[aria-pressed=true]{border-color:#38bdf8;box-shadow:inset 0 0 0 1px #38bdf8}
+.bar{height:8px;border-radius:5px;background:#1f2a36;margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#38bdf8,#f59e0b);transition:width .5s}
+.checks{font-size:13px;color:#b6c2cf;margin-top:6px;min-height:20px}
+.checks .ok{color:#47cd89}.checks .no{color:#f97066}
+.winline{margin-top:10px;font-size:15px;min-height:24px;color:#e2e8f0}
+.winline b{color:#fbbf24}
+.controls{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:10px;flex-wrap:wrap}
+.controls button{min-height:44px;border-radius:12px;padding:0 16px;border:1px solid #2b3a4a}
+.ghost{background:transparent;color:#9fb0c0;border-color:transparent!important;margin-right:auto}
+.second{background:#121b25;color:#dbeafe}
+.primary{background:#f59e0b;color:#1d1505;border-color:#f59e0b!important;font-weight:800;min-width:112px;font-size:18px}
+.log{margin:12px 0 0;padding:0 0 0 20px;font-size:14px;color:#9fb0c0;max-height:200px;overflow:auto}
+.log li{margin:2px 0}
+.log li.cur{color:#f8fafc;font-weight:600}
+.stats{font-size:13px;color:#8091a3;margin-top:6px}
+.draws{margin-top:8px;font-size:13px;color:#9fb0c0}
+.draws summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:6px}
+.draws summary::before{content:"▸"}.draws[open] summary::before{content:"▾"}.draws summary::-webkit-details-marker{display:none}.draws summary{list-style:none}
+.draws table{border-collapse:collapse;width:100%;font-size:12.5px}
+.draws td,.draws th{padding:3px 6px;border-bottom:1px solid #1e2a36;text-align:left;white-space:nowrap}
+.cabnote{font-size:13px;color:#8091a3;margin:10px 0 0}
+.seedswap{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:13px;color:#b6c2cf}
+.seedswap button{min-height:44px;border-radius:10px;border:1px solid #2b3a4a;background:#121b25;color:#dbeafe;padding:0 12px}
+@media(max-width:600px){.controls{display:grid;grid-template-columns:auto auto minmax(0,1fr)}.controls .ghost{padding:0 10px}.controls .second{padding:0 12px}.primary{min-width:0}}
+@media(orientation:landscape) and (max-height:600px){.cab{max-width:calc(100svh*1.3);margin-inline:auto}}
+@media(prefers-reduced-motion:reduce){.cell,.bar i{transition:none}.cell.fresh,.board.spinning .cell{animation:none}}
+
+/* 文件部分 */
+nav.jump{display:flex;gap:18px;padding:12px max(4vw,16px);border-bottom:1px solid var(--line);font-size:15px;overflow-x:auto;white-space:nowrap}
+nav.jump a{flex:none;text-decoration:none;color:var(--ink);font-weight:600;min-height:44px;display:inline-flex;align-items:center}
+.cmp{display:grid;gap:8px;margin:6px 0 26px}
+.cmp .row{display:grid;grid-template-columns:9em minmax(0,1fr) 7em;gap:10px;align-items:center;font-size:15px}
+.cmp .track{background:var(--card);border-radius:6px;height:26px;overflow:hidden}
+.cmp .fill{height:100%;background:var(--sky);border-radius:6px}
+.cmp .fill.warm{background:var(--amber)}
+.cmp .fill.cold{background:light-dark(#cbd5e1,#334155)}
+.cmp small{color:var(--soft)}
+.mech{border-top:1px solid var(--line);padding-top:26px;margin-top:26px}
+.mech header{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:12px}
+.pill{font-size:14px;font-weight:700;border-radius:999px;padding:3px 12px;background:var(--amber);color:#1d1505}
+.pill.two{background:var(--sky);color:#03263a}
+.pill.later{background:light-dark(#e5e7eb,#273444);color:var(--ink)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 36px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.cols h4{font-size:16px;margin:0 0 6px;color:var(--sky-ink)}
+.cols ul{margin:0 0 12px;padding-left:20px}
+.cols li{margin:4px 0}
+.num{font-family:"JetBrains Mono",ui-monospace,monospace;color:var(--amber-ink);font-weight:600}
+.work{display:grid;gap:6px;margin:6px 0 12px}
+.work div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;background:var(--card);border-radius:8px;padding:6px 10px;font-size:15px}
+.work span{font-family:"JetBrains Mono",ui-monospace,monospace;color:var(--soft)}
+table.grid{border-collapse:collapse;width:100%;font-size:15px}
+table.grid th,table.grid td{border-bottom:1px solid var(--line);padding:10px 8px;text-align:left;vertical-align:top}
+table.grid th{font-size:14px;color:var(--soft);font-weight:600}
+table.grid td:first-child{font-weight:700;white-space:nowrap}
+.yes{color:var(--good);font-weight:700}.mid{color:var(--amber-ink);font-weight:700}.no{color:var(--bad);font-weight:700}
+.q{background:var(--card);border-radius:14px;padding:20px clamp(16px,3vw,28px);margin-bottom:18px}
+.q h3{margin-bottom:10px}
+.opt{border-left:3px solid var(--line);padding:4px 0 4px 14px;margin:10px 0}
+.opt.rec{border-color:var(--amber)}
+.opt b{display:block}
+.key{display:inline-block;min-width:2.4em;margin-right:6px;padding:0 6px;border-radius:6px;background:light-dark(#e5e7eb,#273444);font:600 14px/1.6 "JetBrains Mono",ui-monospace,monospace;text-align:center}
+.opt.rec .key{background:var(--amber);color:#1d1505}
+.rec-line{font-weight:600;margin-top:12px}
+.rec-line::before{content:"建議　";color:var(--amber-ink)}
+.ev li{margin:6px 0}
+pre{background:var(--card);border-radius:10px;padding:12px 14px;overflow-x:auto;font:13px/1.5 "JetBrains Mono",ui-monospace,monospace}
+footer{color:var(--soft);font-size:14px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0!important;padding:3px 0!important;padding-inline-start:7.5em!important;text-align:start;white-space:normal!important}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;white-space:normal;color:var(--soft);font-weight:600}.stack td:empty{display:none}.cmp .row{grid-template-columns:7em minmax(0,1fr) 5.5em}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="hero band">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="meta">老虎機新玩法研究（S2 線）· 2026-12-15 · 只研究與提案，還沒有寫遊戲程式</p>
+      <h1>老虎機新玩法提案</h1>
+      <p class="lead">建議先做<b>礦石鎖定重轉</b>，第二個做<b>連消倍數軌</b>。你舉的<b>跨局收集條</b>做得到，但要改寫規格的核心，建議晚一點；在那之前，鎖定重轉本身就是「收集型」。</p>
+      <p>三種在示意參數下都算出了精確的 RTP，逐局驗算也都接得上。旁邊的機台可以直接轉（手機上在下面）：三種玩法用同一組種子，同一個序號的第一個盤面完全一樣，差在之後怎麼走。</p>
+      <p class="todo">要你做的事：三個分頁各轉幾局（「快轉」會直接跳到觸發），然後回<a href="#decide">頁尾三題</a>。我的建議是 <b>1A 2A 3A</b>：鎖定重轉先做、跨局收集條等積分落庫再做、開第三款沿用礦坑素材。回「照建議」，或像「1A 2B 3A」這樣回編號就好。</p>
+      <div class="facts">
+        <div><b>鎖定重轉</b><span>盤面出 6 顆礦石就釘住，其他格子單獨重轉；出新礦石，重轉次數補回 3 次。</span></div>
+        <div><b>連消倍數軌</b><span>中獎的符號消掉、上面的往下掉，每多連一次，倍數往上爬一格。</span></div>
+        <div><b>跨局收集條</b><span>礦車一台台開進條，滿 30 格發一次礦車獎，下次回來進度還在。</span></div>
+      </div>
+    </div>
+
+    <div class="cab" id="machine">
+      <div class="tabs" role="tablist" aria-label="玩法">
+        <button role="tab" id="tab-hold" aria-selected="true" data-t="hold">鎖定重轉</button>
+        <button role="tab" id="tab-cascade" aria-selected="false" data-t="cascade">連消倍數軌</button>
+        <button role="tab" id="tab-meter" aria-selected="false" data-t="meter">跨局收集條</button>
+      </div>
+      <div class="seedbar"><span>伺服器種子 <code id="sv"></code></span><span>玩家種子 <code id="cs"></code></span><span>下一局序號 <b id="nonce">0</b></span></div>
+      <div class="meterbox" id="meterbox" hidden>
+        <div class="bets" id="bets"></div>
+        <div class="checks" id="checks">每個押注各一條，換押注就換一條。</div>
+        <div class="seedswap"><button id="swap" type="button">換種子</button><span id="swapnote">換種子時收集條不歸零。</span></div>
+      </div>
+      <div class="status" id="status">按「轉」開始。</div>
+      <div class="board" id="board" aria-label="盤面"></div>
+      <div class="ladder" id="ladder" hidden></div>
+      <div class="winline" id="winline"></div>
+      <div class="controls">
+        <button id="reset" class="ghost" type="button">重來</button>
+        <button id="ff" class="second" type="button">快轉到觸發</button>
+        <button id="spin" class="primary" type="button">轉</button>
+      </div>
+      <ol class="log" id="log"></ol>
+      <p class="stats" id="stats"></p>
+      <details class="draws"><summary>這一局的每一次抽樣</summary><div class="scroll" id="draws"></div></details>
+      <p class="cabnote">示意輪帶是第二款 rtp96 的輪帶換掉幾格成礦石與礦車，數值是示意；這一頁用不到的特殊符號調暗，當空格看。亂數照規格 §4 實作，種子沿用第二款規格 §10 的測試向量：序號 0 的停點 12 14 24 6 11 與規格相同。</p>
+    </div>
+  </div>
+</header>
+
+<nav class="jump" aria-label="段落"><a href="#three">三種玩法</a><a href="#all">六類總評</a><a href="#decide">要你拍板</a><a href="#basis">依據</a></nav>
+
+<main>
+<section class="band" id="three">
+  <div class="wrap">
+    <h2>三種玩法：先做局內的，跨局的等規格改完</h2>
+    <p>判斷標準只有三條：每一局還能不能只靠承諾過的種子與序號重算、RTP 能不能算出精確分數讓數學審查重算、要改多少東西。工作量以「一個 session 做一件交付項」估，不含美術排隊。</p>
+    <div class="cmp" aria-label="工作量對照">
+      <div class="row"><span>鎖定重轉</span><div class="track"><div class="fill warm" style="width:57%"></div></div><small>約 4 個 session</small></div>
+      <div class="row"><span>連消倍數軌</span><div class="track"><div class="fill" style="width:50%"></div></div><small>約 3–4 個</small></div>
+      <div class="row"><span>跨局收集條</span><div class="track"><div class="fill cold" style="width:100%"></div></div><small>約 7 個起</small></div>
+    </div>
+
+    <article class="mech" id="m-hold">
+      <header><h3>礦石鎖定重轉（現金符號＋鎖定重轉）</h3><span class="pill">建議第一個做</span></header>
+      <div class="cols">
+        <div>
+          <h4>玩家看到什麼</h4>
+          <p>盤面上的礦石帶著數字。湊到 6 顆，礦石釘在原地，其他格變成各自轉的單格小輪；轉出新礦石就把剩下的次數補回 3，最後把所有礦石的數字加起來，15 格全滿另加大獎。最興奮的是「只剩 1 次時又冒出一顆」。</p>
+          <h4>規則（示意數值）</h4>
+          <ul>
+            <li>盤面礦石 6 顆以上觸發，基本局的路數贏分照付。</li>
+            <li>重轉 3 次；每一次每個空格各抽一次，1/12 的機率出礦石，出了再抽它的值（1 到 6 倍總押注）。有新礦石就把次數重設為 3。</li>
+            <li>次數用完或 15 格全滿就結束；全滿另加 100 倍總押注。</li>
+          </ul>
+          <h4>工作量</h4>
+          <div class="work">
+            <div>新款式的企劃書與數學規格（輪帶、馬可夫鏈推導、測試向量）<span>1</span></div>
+            <div>重轉機制，加上數學報告的追加流程（引擎規格 §10 第 3 項本來就排著）<span>1</span></div>
+            <div>驗算面板支援子局；前端的礦石、鎖定與重轉播放<span>1–2</span></div>
+            <div>數學複核一輪<span>審查</span></div>
+          </div>
+        </div>
+        <div>
+          <h4>逐局驗算</h4>
+          <p>整段重轉都在同一局裡，接著同一個亂數序列往下抽；規格 §4 本來就替這種追加流程留了每局 65,536 次的空間，示意規則一局最多約 300 次。每一次重轉存成一個子局（停點、盤面、贏分），後端的子局欄位 #102 已經做好。</p>
+          <p>要補的是瀏覽器端的驗算面板：它現在不算 scatter 與子局，測試裡還寫著「現有款式都沒有 scatter」，加這類款式時會先紅。這次補起來，第二款的免費遊戲版之後也直接用得到。</p>
+          <h4>數學審查</h4>
+          <p>觸發機率由停點窮舉直接數：示意輪帶是 <span class="num">2,917/253,125 ≈ 1/86.8</span>。重轉是一條小的馬可夫鏈（狀態是「鎖了幾顆、剩幾次」），只要每個空格出礦石的機率相同、礦石的值和位置無關，就得到精確分數：重轉部分 <span class="num">32.30%</span>，總 RTP <span class="num">96.07%</span>。</p>
+          <p>前提要守住：如果之後想做「某些格機率較高」或「收集礦石把別的值吸過來」，狀態會變大，要先和數學審查講好怎麼算。</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="mech" id="m-cascade">
+      <header><h3>連消倍數軌（連消掉落＋倍數累積）</h3><span class="pill two">建議第二個做</span></header>
+      <div class="cols">
+        <div>
+          <h4>玩家看到什麼</h4>
+          <p>中獎的符號消掉，上面的往下掉、補滿空位，再判一次獎；每連一次，倍數沿著軌道往上爬（示意 ×1、×3、×6、×12、×24、×48）。最興奮的是「還在掉、倍數還在爬」。</p>
+          <h4>規則（示意數值）</h4>
+          <ul>
+            <li>判獎照第二款的路數；中獎格（含用到的百搭）消掉。</li>
+            <li>補進來的符號從同一條輪帶接著往下掉，等於停點往上挪，<b>不另外抽亂數</b>。</li>
+            <li>連到沒有新的中獎為止，每一次判獎的贏分乘上那一格的倍數。</li>
+          </ul>
+          <h4>工作量</h4>
+          <div class="work">
+            <div>企劃書與數學規格（新輪帶與賠付、證明一定會停）<span>1</span></div>
+            <div>連消機制；載入時的 RTP 檢查改比對數學報告的精確值<span>1</span></div>
+            <div>驗算面板重播連消；前端的消除、掉落與倍數軌<span>1–2</span></div>
+            <div>數學複核一輪<span>審查</span></div>
+          </div>
+        </div>
+        <div>
+          <h4>逐局驗算</h4>
+          <p>整局只由 5 個停點決定，連消的每一步都是照規則算出來的，驗算面板照規則重播就能逐格比對。每一步存成一個子局（盤面、贏分、倍數）。</p>
+          <h4>數學審查</h4>
+          <p>可以窮舉：每個停點組合都跑完整的連消。示意輪帶的 2,430 萬組在 16 核心上 <span class="num">0.4 秒</span>，RTP 是精確分數 <span class="num">19,253,263/20,250,000 ≈ 95.08%</span>，最多連 7 次判獎。窮舉同時證明這組輪帶一定會停，另外再設上限當保險。</p>
+          <p>補位如果改成「每個空格另抽一次」，就不能窮舉，只能模擬，數學審查會難很多；所以規則寫死用輪帶接續。另一個代價是解析式沒了：引擎規格 §8 本來就允許改成比對報告裡的精確值與版本雜湊。</p>
+          <p>第二款的輪帶不能直接套：命中率 52.7%，連消會一路連，要重新設計輪帶與賠付（示意輪帶加了礦石與礦車當空格，命中率降到 31.7%）。</p>
+        </div>
+      </div>
+    </article>
+
+    <article class="mech" id="m-meter">
+      <header><h3>跨局收集條（每個押注一條）</h3><span class="pill later">做得到，建議晚一點</span></header>
+      <div class="cols">
+        <div>
+          <h4>玩家看到什麼</h4>
+          <p>每局盤面上的礦車開進收集條，滿 30 格發一次礦車獎（示意 3 到 24 倍總押注）。押注各自一條，換押注就換一條。最興奮的是「快滿了」，也是讓人下次再來的設計。</p>
+          <h4>怎麼仍然逐局可驗算</h4>
+          <p>關鍵是把格數當成每一局的<b>公開輸入</b>，像線注一樣，而不是從種子算出來。每局紀錄「開始格數、礦車數、結束格數」，用戶端當下就核對兩件事：這一局的開始等於同一個押注上一局的結束；結束等於開始加礦車數（滿了減 30 並發獎）。對不上就是違規，和「序號不連續」同一種處理。盤面照舊等種子揭露後驗算，所以每一局不用從頭重播。</p>
+          <h4>為什麼每個押注一條</h4>
+          <p>共用一條的話，玩家可以小押注慢慢集、快滿時換大押注領獎，實得 RTP 會高於宣告值。每個押注各一條，就沒有這條路。</p>
+        </div>
+        <div>
+          <h4>換種子時要不要歸零</h4>
+          <p>建議不歸零，收集條跟著押注走。歸零的話，換種子會讓玩家損失：示意數值下，條在 m 格時值 <span class="num">m/30 × 9.7</span> 個總押注，快滿時約 <span class="num">9.4</span> 個，等於懲罰玩家行使驗算的權利。</p>
+          <h4>數學審查</h4>
+          <p>每局礦車數的分布由窮舉直接數，收集條是 30 個狀態的馬可夫鏈，長期 RTP 精確：<span class="num">720,739/750,000 ≈ 96.10%</span>。但「每一局的期望值都等於 RTP」不再成立，快滿的那一局值比較多；規格 §6 定理 4 的推理要改寫，整份重審。</p>
+          <h4>還要改的地方</h4>
+          <ul>
+            <li>結算與儲存：種子狀態多記每個押注的格數；登入時的歡迎訊息和每局結果都要帶上格數，協定加欄位。</li>
+            <li>用戶端狀態機加一種違規，紀錄頁與驗算面板加一欄。</li>
+            <li>營運統計假設每局同分布，相鄰局有關聯後要改用「這一局在這個格數下的期望值」當基準。研究實測：照舊算法，玩家從 0 格玩 100 局就走時，99% 的批次會誤報「少付」。</li>
+            <li>積分還存在記憶體，每次部署連同收集條一起清空；正式要等落庫。</li>
+          </ul>
+          <div class="work">
+            <div>改規格核心（用戶端核對、結算、紀錄、定理 4）<span>1–2</span></div>
+            <div>結算、儲存與協定帶格數<span>1</span></div>
+            <div>收集機制與馬可夫鏈的數學報告<span>1</span></div>
+            <div>用戶端核對、紀錄頁、驗算面板<span>1–2</span></div>
+            <div>營運統計的調整<span>1</span></div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="band" id="all" style="background:var(--card)">
+  <div class="wrap">
+    <h2>六類總評：局內的都接得上，跨局的要改規格</h2>
+    <p>研究範圍是近年常見的六類玩法，只寫類型層的通用機制。「逐局驗算」指每一局能不能只靠承諾過的種子、序號與公開資料重算；「RTP 精確」指能不能給數學審查一個精確分數。</p>
+    <table class="grid stack">
+      <thead><tr><th>類型</th><th>逐局驗算</th><th>RTP 精確</th><th>主要改動</th><th>建議</th></tr></thead>
+      <tbody>
+        <tr><td>收集型（局內）</td><td><span class="yes">可以</span>：收集只在同一局的重轉或免費遊戲裡累積</td><td><span class="yes">可以</span>：窮舉加馬可夫鏈</td><td>子局、驗算面板</td><td>併進鎖定重轉</td></tr>
+        <tr><td>收集型（跨局）</td><td><span class="mid">要改造</span>：格數當公開輸入，用戶端核對前後局連續</td><td><span class="mid">長期可以</span>：馬可夫鏈；單局期望值不再固定</td><td>規格核心、儲存、協定、統計</td><td>晚一點，積分落庫後</td></tr>
+        <tr><td>鎖定重轉</td><td><span class="yes">可以</span>：重轉接著同一個亂數序列抽</td><td><span class="yes">可以</span>：各格機率相同時，馬可夫鏈給精確分數</td><td>子局、驗算面板、新符號</td><td>第一個做</td></tr>
+        <tr><td>連消掉落</td><td><span class="yes">可以</span>：補位用輪帶接續，不另抽</td><td><span class="yes">可以</span>：窮舉（另抽補位就只能模擬）</td><td>驗算面板、掉落動畫</td><td>第二個做</td></tr>
+        <tr><td>群集給付</td><td><span class="yes">可以</span></td><td><span class="no">難</span>：每格獨立抽的大盤面窮舉不了，只能模擬；改成每一直行一個停點的輪帶式就能窮舉（6 行 × 60 格約 470 億組）</td><td>新盤面與判獎、整套前端</td><td>現在不做</td></tr>
+        <tr><td>倍數累積、倍數軌</td><td><span class="yes">可以</span></td><td><span class="yes">可以</span>：跟著連消或免費遊戲一起算</td><td>跟著所在的玩法</td><td>併進連消</td></tr>
+        <tr><td>擴展百搭、擴展盤面</td><td><span class="yes">可以</span></td><td><span class="yes">可以</span>：百搭展開整輪只改變那一輪，路數的解析式照用（推論）</td><td>判獎機制加一個參數</td><td>低成本的加分項，可配新款的版本</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:16px">命名一律用通用詞。研究查到幾個機制的商品名是美國註冊商標（例如 MEGAWAYS、INFINITY REELS、CASH COLLECT），不用；鎖定重轉、收集成獎、擴展盤面、連消補入也都查得到 2017 年後仍有效的美國專利。這部分全是二手資料、沒讀請求項，「只用積分」也不代表不受專利限制，上架前要請專利律師看。</p>
+  </div>
+</section>
+
+<section class="band" id="decide">
+  <div class="wrap">
+    <h2>要你拍板的三題</h2>
+
+    <div class="q" id="q1">
+      <h3>一、先做哪一個玩法</h3>
+      <p>面試前大概只做得完一個。三個的工作量分別約 4、3–4、7 個 session 起，而且都要新的素材（排隊給你按）。三個在美國都查得到相關的有效專利，這點不分高下，不影響先後，只是上架前要一起請律師看。</p>
+      <div class="opt rec"><b><span class="key">1A</span>鎖定重轉先做</b>玩家看得到「收集」的感覺，數學乾淨；順便把驗算面板的子局補起來，之後的免費遊戲與連消都直接受惠。</div>
+      <div class="opt"><b><span class="key">1B</span>連消倍數軌先做</b>畫面最吸睛、不用加新符號的規則；但要重新設計輪帶與賠付，掉落動畫最吃前端時間。</div>
+      <div class="opt"><b><span class="key">1C</span>跨局收集條先做</b>最貼近你原本說的例子；但要先改規格核心並重審定理 4，面試前做不完。</div>
+      <p class="rec-line">1A 鎖定重轉。它同時是收集型、又不碰跨局狀態，子局的驗算面板做一次，三種都用得到。</p>
+    </div>
+
+    <div class="q" id="q2">
+      <h3>二、跨局收集條怎麼處理</h3>
+      <p>做得到，但「每一局的期望值固定」不再成立，要改規格核心、重審定理 4；積分還存在記憶體，部署時收集條會跟著清空。舉例：玩家集到 29 格時部署更新，下次回來條是 0，差不多少了 9 個總押注的價值。</p>
+      <p>研究補了兩件事。監理標準要求進度要能取回、重設條件要事先寫明。所有押注共用一條、滿格照當局押注給獎的話，玩家低押累積、快滿時改高押收割，實測能把 RTP 推到 138.6%，所以一定要每個押注一條，或每推進一格就記下當局押注的價值。</p>
+      <div class="opt rec"><b><span class="key">2A</span>現在不做跨局，用局內收集代替</b>規格不動；玩家感受接近，但沒有「下次再來」的進度。積分落庫後再回來做下一個選項。</div>
+      <div class="opt"><b><span class="key">2B</span>做，每個押注一條、換種子不歸零</b>玩家不會因換種子吃虧；約 7 個 session 起，加一輪完整的數學複核。</div>
+      <div class="opt"><b><span class="key">2C</span>做，換種子就歸零</b>收集條可以從這一期的紀錄推出來，實作少一點；但玩家換種子最多損失約 9 個總押注，等於懲罰驗算，也不符合「進度要能取回」。</div>
+      <p class="rec-line">2A 現在先不做跨局，等積分落庫再做「每個押注一條、換種子不歸零」。</p>
+    </div>
+
+    <div class="q" id="q3">
+      <h3>三、新玩法放在哪一款</h3>
+      <p>機制寫在款式層，所有 RTP 版本共用。改第二款的機制，三個版本的雜湊全部改變、要重新複核；已經上線的版本資料又不能刪（引擎規格 §9），玩家手上的種子期要能照舊版本結算到用完。</p>
+      <div class="opt rec"><b><span class="key">3A</span>開第三款，美術先沿用礦坑的素材</b>已有的兩款完全不動；多一份企劃書與上架清單的一列，礦石符號要生一張圖。</div>
+      <div class="opt"><b><span class="key">3B</span>加進第二款</b>少一份企劃書；但第二款整份改寫、三個版本重審，新舊兩套規則要並存到舊種子期用完。</div>
+      <div class="opt"><b><span class="key">3C</span>開第三款，全新主題</b>面試展示最完整；但要先拍板美術風格，時程最長。</div>
+      <p class="rec-line">3A 開第三款、先沿用礦坑素材。結構上最乾淨，也最能說明「引擎只靠加資料與機制就能擴充」。</p>
+    </div>
+    <p>回「照建議」或三個編號（例如「1A 2B 3A」）都可以。你回覆之後，我把選定的玩法寫成企劃書與數學規格，交給老虎機線照交付項開工。</p>
+  </div>
+</section>
+
+<section class="band" id="basis" style="background:var(--card)">
+  <div class="wrap">
+    <h2>依據</h2>
+    <ul class="ev">
+      <li><b>實測</b>：離線試算（Go，只用標準函式庫與 <code>math/big</code>）窮舉示意輪帶 30⁵ = 24,300,000 組，每組跑基本局判獎與完整連消，16 核心 0.4 秒；鎖定重轉與收集條用馬可夫鏈算精確分數。原始碼與輸出在 repo 的 <code>games/slots/docs/design/new-mechanics/</code>。</li>
+      <li><b>實測</b>：頁上機台的 JS 規則和 Go 試算互相核對。連消在 node 裡窮舉同樣 2,430 萬組，總贏分 577,597,890 線注逐位相等；鎖定重轉與收集條各跑 30 萬局真實抽樣路徑，RTP 的 z 值 0.25 與 0.55，觸發次數 z 值 −0.31。</li>
+      <li><b>實測</b>：頁上的 SHA-256 與抽樣對得上第二款規格 §10 的測試向量（K、序號 0、1、927 的每一個 u 與停點）。</li>
+      <li><b>規格</b>：遊戲規則 §4（每局 65,536 次抽樣）、§9 與 §9.1（驗算步驟與子局）、§12.4（子局的播放）、§14（明確不做）、§17（營運統計）；引擎規格 §5.5、§8、§9、§10；營運統計 SPEC §6.1。</li>
+      <li id="kb"><b>研究</b>：Opus 高強度研究，收在個人知識庫 K261215-001～045。監理標準怎麼看跨局狀態是 001～011，可驗證公平是 015～018，商標與專利是 020～023，精確 RTP 算法是 026～036，營運統計是 037，七類玩法是 038～045。最軟的兩塊：商標與專利全是二手資料；跨局狀態的驗算做法（每局記下局前與局後格數、檢查前後局相接）查無先例，是推出來的設計。</li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer class="band"><div class="wrap">S2 研究線提案頁 · 原始檔 <code>games/slots/docs/design/new-mechanics/index.html</code> · 純積分遊戲：無儲值、無兌換。</div></footer>
+
+<script id="logic">
+const K32=new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+function sha256(msg){
+  const n=msg.length,l=((n+9+63)>>6)<<6,b=new Uint8Array(l);b.set(msg);b[n]=0x80;
+  const dv=new DataView(b.buffer);dv.setUint32(l-4,n*8);dv.setUint32(l-8,Math.floor(n/0x20000000));
+  const h=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]),w=new Uint32Array(64);
+  const r=(x,k)=>(x>>>k)|(x<<(32-k));
+  for(let o=0;o<l;o+=64){
+    for(let i=0;i<16;i++)w[i]=dv.getUint32(o+i*4);
+    for(let i=16;i<64;i++){const a=w[i-15],c=w[i-2];w[i]=(w[i-16]+(r(a,7)^r(a,18)^(a>>>3))+w[i-7]+(r(c,17)^r(c,19)^(c>>>10)))|0}
+    let[A,B,C,D,E,F,G,H]=h;
+    for(let i=0;i<64;i++){const t1=(H+(r(E,6)^r(E,11)^r(E,25))+((E&F)^(~E&G))+K32[i]+w[i])|0,t2=((r(A,2)^r(A,13)^r(A,22))+((A&B)^(A&C)^(B&C)))|0;H=G;G=F;F=E;E=(D+t1)|0;D=C;C=B;B=A;A=(t1+t2)|0}
+    h[0]+=A;h[1]+=B;h[2]+=C;h[3]+=D;h[4]+=E;h[5]+=F;h[6]+=G;h[7]+=H;
+  }
+  const out=new Uint8Array(32),ov=new DataView(out.buffer);h.forEach((x,i)=>ov.setUint32(i*4,x));return out;
+}
+const hex=u=>Array.from(u,x=>x.toString(16).padStart(2,'0')).join('');
+const unhex=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
+const ascii=s=>Uint8Array.from(s,c=>c.charCodeAt(0));
+const cat=(...a)=>{const o=new Uint8Array(a.reduce((s,x)=>s+x.length,0));let p=0;for(const x of a){o.set(x,p);p+=x.length}return o};
+const keyOf=(server,client)=>sha256(cat(ascii('slots/v1'),unhex(server),ascii(client)));
+function drawer(K,nonce){
+  const log=[];let d=0;const TWO64=1n<<64n;
+  return{log,get n(){return d},draw(n,why){
+    const N=BigInt(n),rem=TWO64%N;
+    for(;;){
+      const c=new Uint8Array(8),cv=new DataView(c.buffer);
+      cv.setUint32(0,Math.floor(nonce/65536));cv.setUint16(4,nonce%65536);cv.setUint16(6,d);
+      const u=new DataView(sha256(cat(K,Uint8Array.of(1),c)).buffer).getBigUint64(0);
+      const i=d++;
+      if(rem!==0n&&u>=TWO64-rem){log.push({i,u,n,why,rej:true});continue}
+      const v=Number(u%N);log.push({i,u,n,v,why});return v;
+    }
+  }};
+}
+const STRIPS=["K O R O B D D D A C K Q K E J B O A O R K J Q E K B A C Q J","W R B E A K D D D O Q O A C R E J W Q O A O J R E B C K Q J","W R O E O K D D D J Q B A K R C J W O B O K J R E B A C Q J","W R B O A O D D D J W B C Q K R E J B A K W J R C B A O K O","R B O K O D D D Q J C B A R Q E J K B A Q J C R E B O K O J"].map(s=>s.split(' '));
+const PAYING='DREBAKQJ'.split('');
+const PAYS={D:[20,75,300],R:[15,45,150],E:[10,30,90],B:[8,20,60],A:[4,10,40],K:[4,9,30],Q:[3,8,25],J:[2,6,20]};
+const UNITS=25,COIN_VALUES=[1,1,1,2,2,2,3,3,4,6],CELL_LEN=12,GRAND=100,TRIGGER=6;
+const LADDER=[1,3,6,12,24,48],METER_N=30,PRIZES=[3,4,5,6,8,10,10,12,15,24];
+const spinStops=d=>[0,1,2,3,4].map(r=>d.draw(30,`第 ${r+1} 輪停點`));
+const windowOf=stops=>{const c=[];stops.forEach((s,r)=>{for(let y=0;y<3;y++)c.push(STRIPS[r][(s+y)%30])});return c};
+function ways(cells){
+  let total=0;const hit=new Set(),wins=[];
+  for(const s of PAYING){
+    let n=0,prod=1;const m=[];
+    for(let r=0;r<5;r++){let c=0;for(let y=0;y<3;y++){const v=cells[r*3+y];if(v===s||v==='W'){c++;m.push(r*3+y)}}if(!c)break;n++;prod*=c}
+    if(n>=3){const pay=PAYS[s][n-3]*prod;total+=pay;wins.push({s,n,ways:prod,pay});m.filter(i=>Math.floor(i/3)<n).forEach(i=>hit.add(i))}
+  }
+  return{total,hit,wins};
+}
+function playHold(d){
+  const stops=spinStops(d),cells=windowOf(stops),base=ways(cells),val={};
+  cells.forEach((s,i)=>{if(s==='O')val[i]=COIN_VALUES[d.draw(COIN_VALUES.length,`第 ${(i/3|0)+1} 輪第 ${i%3+1} 列礦石的值`)]});
+  const coins=Object.keys(val).length;
+  const steps=[{kind:'stop',cells:cells.slice(),val:{...val},hit:[...base.hit],wins:base.wins,draws:d.n,coins}];
+  let feature=0,full=false;
+  if(coins>=TRIGGER){
+    const lock={...val};let left=3,round=0;
+    while(left>0&&Object.keys(lock).length<15){
+      round++;const fresh=[];
+      for(let i=0;i<15;i++){if(i in lock)continue;if(d.draw(CELL_LEN,`重轉 ${round}：第 ${(i/3|0)+1} 輪第 ${i%3+1} 列`)===0){lock[i]=COIN_VALUES[d.draw(COIN_VALUES.length,`重轉 ${round}：新礦石的值`)];fresh.push(i)}}
+      left=fresh.length?3:left-1;
+      steps.push({kind:'respin',round,lock:{...lock},fresh,left,draws:d.n});
+    }
+    full=Object.keys(lock).length===15;
+    feature=Object.values(lock).reduce((a,b)=>a+b,0)+(full?GRAND:0);
+    steps.push({kind:'collect',lock:{...lock},full,feature,draws:d.n});
+  }
+  return{stops,steps,base:base.total,feature,trigger:coins>=TRIGGER,full,total:base.total/UNITS+feature};
+}
+function playCascade(d){
+  const stops=spinStops(d),top=stops.slice();let cells=windowOf(stops);
+  const steps=[];let total=0,k=0;
+  for(;;){
+    const w=ways(cells),mul=LADDER[Math.min(k,LADDER.length-1)];
+    if(!w.total){steps.push({kind:'end',cells:cells.slice(),k,draws:d.n});break}
+    total+=w.total*mul;
+    steps.push({kind:'win',cells:cells.slice(),hit:[...w.hit],wins:w.wins,mul,pay:w.total*mul,k,draws:d.n});
+    const next=[],fresh=[];
+    for(let r=0;r<5;r++){
+      const keep=[];let gone=0;for(let y=0;y<3;y++){const i=r*3+y;if(w.hit.has(i))gone++;else keep.push(cells[i])}
+      top[r]=((top[r]-gone)%30+30)%30;
+      for(let j=0;j<gone;j++){next.push(STRIPS[r][(top[r]+j)%30]);fresh.push(r*3+j)}
+      next.push(...keep);
+    }
+    cells=next;k++;
+    steps.push({kind:'drop',cells:cells.slice(),fresh,top:top.slice(),k,draws:d.n});
+    if(k>50)throw new Error('連消超過上限');
+  }
+  return{stops,steps,base:total,total:total/UNITS,cascades:k};
+}
+function playMeter(d,before){
+  const stops=spinStops(d),cells=windowOf(stops),base=ways(cells);
+  const carts=cells.reduce((a,s,i)=>s==='C'?a.concat(i):a,[]);
+  let m=before+carts.length,prize=0;const filled=m>=METER_N;
+  if(filled){prize=PRIZES[d.draw(PRIZES.length,'收集條滿了：礦車獎')];m-=METER_N}
+  const steps=[{kind:'stop',cells,hit:[...base.hit],wins:base.wins,carts,draws:5},{kind:'meter',before,carts:carts.length,after:m,filled,prize,draws:d.n}];
+  return{stops,steps,base:base.total,before,after:m,filled,prize,total:base.total/UNITS+prize};
+}
+</script>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const IMG={W:'wild',D:'diamond',R:'ruby',E:'emerald',B:'sapphire',A:'ace',K:'king',Q:'queen',J:'jack',C:'cart'};
+const NAME={W:'礦燈（百搭）',D:'鑽石',R:'紅寶石',E:'祖母綠',B:'藍寶石',A:'A',K:'K',Q:'Q',J:'J',C:'礦車',O:'礦石'};
+const BETS=[1,2,5,10];
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+const fmt=x=>Number.isInteger(x)?x.toLocaleString('en-US'):x.toFixed(2).replace(/\.?0+$/,'');
+const seedOf=e=>e===0?{server:'000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f',client:'player-seed-01'}:{server:hex(sha256(ascii('demo-epoch-'+e))),client:'player-seed-'+String(e+1).padStart(2,'0')};
+const keys={};const keyAt=e=>keys[e]||(keys[e]=keyOf(seedOf(e).server,seedOf(e).client));
+const fresh=()=>({epoch:0,nonce:0,last:null,n:0,bet:0,win:0});
+const S={tab:'hold',hold:fresh(),cascade:fresh(),meter:{...fresh(),line:1,meters:{1:0,2:0,5:0,10:0},seen:{},check:null,revealed:null}};
+let timer=null,play=null;
+
+
+function cellHTML(sym,cls,val){
+  if(sym==='O')return`<div class="cell ${cls}" aria-label="礦石 ${val??''}"><div class="ore">${val??''}</div></div>`;
+  if(!sym)return`<div class="cell empty ${cls}" aria-label="空格"></div>`;
+  return`<div class="cell ${cls}"><img src="assets/${IMG[sym]}.webp" alt="${NAME[sym]}"></div>`;
+}
+function drawBoard(cells,opt={}){
+  $('board').innerHTML=cells.map((s,i)=>{
+    const c=[];if(opt.hit&&opt.hit.includes(i))c.push('hit');if(opt.gone&&opt.gone.includes(i))c.push('gone');
+    if(opt.fresh&&opt.fresh.includes(i))c.push(opt.lockMode?'new':'fresh');if(s&&DUD[S.tab].includes(s))c.push('dud');if(opt.locked&&opt.locked.includes(i))c.push('locked');
+    return cellHTML(s,c.join(' '),opt.val?opt.val[i]:undefined);
+  }).join('');
+}
+const DUD={hold:'C',cascade:'OC',meter:'O'};
+const winText=w=>w.map(x=>`${NAME[x.s]} ${x.n} 連 ${x.ways} 路 ${x.pay}`).join('；');
+
+function stepView(tab,r,i){
+  const st=r.steps[i];
+  if(tab==='hold'){
+    if(st.kind==='stop'){
+      drawBoard(st.cells,{hit:st.hit,val:st.val});
+      return{label:`停輪：礦石 ${st.coins} 顆${st.coins>=6?'，觸發鎖定重轉':'（要 6 顆才觸發）'}`,status:st.coins>=6?`礦石 <b>${st.coins}</b> 顆，觸發！礦石釘住，其他格變成單格小輪。`:`礦石 <b>${st.coins}</b> 顆，還差 ${6-st.coins} 顆。${st.wins.length?'路數贏分：'+winText(st.wins)+' 線注':''}`};
+    }
+    const cells=[...Array(15)].map((_,j)=>j in st.lock?'O':null),locked=Object.keys(st.lock).map(Number);
+    if(st.kind==='respin'){
+      drawBoard(cells,{val:st.lock,locked,fresh:st.fresh,lockMode:true});
+      return{label:`重轉 ${st.round}：新礦石 ${st.fresh.length} 顆，剩 ${st.left} 次`,status:st.fresh.length?`第 ${st.round} 次重轉：新礦石 <b>${st.fresh.length}</b> 顆，次數補回 <b>3</b>。已鎖 ${locked.length}/15。`:`第 ${st.round} 次重轉：沒有新礦石，剩 <b>${st.left}</b> 次。已鎖 ${locked.length}/15。`};
+    }
+    drawBoard(cells,{val:st.lock,locked});
+    return{label:`收礦石：${locked.length} 顆合計 ${st.feature} 倍總押注${st.full?'（含全滿 100 倍）':''}`,status:`收礦石：<b>${locked.length}</b> 顆，合計 <b>${st.feature}</b> 倍總押注${st.full?'，15 格全滿另加 100 倍':''}。`};
+  }
+  if(tab==='cascade'){
+    const lad=$('ladder');lad.innerHTML=LADDER.map((m,j)=>`<span class="${st.kind==='win'&&Math.min(st.k,LADDER.length-1)===j?'on':''}">×${m}</span>`).join('');
+    if(st.kind==='win'){drawBoard(st.cells,{hit:st.hit});return{label:`第 ${st.k+1} 次判獎 ×${st.mul}：${st.pay} 線注`,status:`第 ${st.k+1} 次判獎，倍數 <b>×${st.mul}</b>：${winText(st.wins)}，乘倍數後 <b>${st.pay}</b> 線注。`}}
+    if(st.kind==='drop'){drawBoard(st.cells,{fresh:st.fresh});return{label:`消掉 ${st.fresh.length} 格，上面掉下來補滿`,status:`消掉 <b>${st.fresh.length}</b> 格；同一輪上方的符號掉下來，空位由輪帶接著補（不另抽亂數）。`}}
+    drawBoard(st.cells);return{label:st.k?`沒有新的中獎：這一局連中 ${st.k} 次`:'沒有中獎',status:st.k?`沒有新的中獎，連消結束：這一局連中 <b>${st.k}</b> 次。`:'這一局沒有中獎。'};
+  }
+  if(st.kind==='stop'){drawBoard(st.cells,{hit:[...st.hit,...st.carts]});return{label:`停輪：礦車 ${st.carts.length} 台`,status:`礦車 <b>${st.carts.length}</b> 台。${st.wins.length?'路數贏分：'+winText(st.wins)+' 線注':''}`}}
+  renderMeters(st.filled?METER_N:st.after);
+  return{label:st.filled?`收集條 ${st.before}＋${st.carts} 滿了：礦車獎 ${st.prize} 倍總押注，條從 ${st.after} 起`:`收集條 ${st.before} → ${st.after}`,status:st.filled?`收集條滿 30 格！礦車獎 <b>${st.prize}</b> 倍總押注，溢出的 ${st.after} 格留著。`:`收集條 ${st.before} → <b>${st.after}</b> / 30。`};
+}
+
+function preview(){const T=S[S.tab];drawBoard(windowOf(spinStops(drawer(keyAt(T.epoch),T.nonce))));$('status').textContent=T.nonce===0&&T.epoch===0?'序號 0 的盤面（三種玩法都一樣）。按「轉」開始。':'按「轉」開始。'}
+function renderMeters(override){
+  const T=S.meter;
+  $('bets').innerHTML=BETS.map(b=>{const v=b===T.line&&override!==undefined?override:T.meters[b];return`<button type="button" aria-pressed="${b===T.line}" data-b="${b}">線注 ${b}：${v}/30<div class="bar"><i style="width:${v/30*100}%"></i></div></button>`}).join('');
+  const lost=(T.meters[T.line]/30*9.7).toFixed(1);
+  $('swapnote').textContent=T.revealed?`已揭露上一期的伺服器種子 ${T.revealed.slice(0,16)}…；序號從 0 重來，收集條不變。若換種子就歸零，剛才會損失約 ${(T.revealedLost??0).toFixed(1)} 個總押注。`:`換種子時收集條不歸零。若歸零，這個押注現在會損失約 ${lost} 個總押注。`;
+}
+
+function renderHead(){
+  const T=S[S.tab],sd=seedOf(T.epoch);
+  $('sv').textContent=sd.server.slice(0,8)+'…'+sd.server.slice(-4);$('cs').textContent=sd.client;$('nonce').textContent=T.nonce;
+  $('meterbox').hidden=S.tab!=='meter';$('ladder').hidden=S.tab!=='cascade';
+  $('ff').textContent=S.tab==='hold'?'快轉到觸發':S.tab==='cascade'?'快轉到 ×12':'快轉到條滿';
+  document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.t===S.tab));
+  const rtp=T.bet?(T.win/T.bet*100).toFixed(1)+'%':'—',theo=S.tab==='hold'?'96.07':S.tab==='cascade'?'95.08':'96.10';
+  $('stats').textContent=`這個分頁：${T.n} 局，押 ${fmt(T.bet)} 總押注，贏 ${fmt(T.win)}，實得 ${rtp}（示意理論值 ${theo}%${T.n&&T.n<10000?'；局數少時波動很大，要上萬局才會接近':''}）`;
+  if(S.tab==='meter')renderMeters();
+}
+
+function runOne(){
+  const T=S[S.tab],d=drawer(keyAt(T.epoch),T.nonce);let r;
+  if(S.tab==='hold')r=playHold(d);else if(S.tab==='cascade')r=playCascade(d);
+  else{
+    const b=T.line,before=T.meters[b],expect=T.seen[b]??0;r=playMeter(d,before);
+    const okA=before===expect,okB=(before+r.steps[1].carts-(r.filled?METER_N:0))===r.after;
+    T.check={before,expect,carts:r.steps[1].carts,after:r.after,filled:r.filled,okA,okB};
+    T.meters[b]=r.after;T.seen[b]=r.after;
+  }
+  r.nonce=T.nonce;r.draws=d.log;r.line=S.tab==='meter'?T.line:1;
+  T.nonce++;T.n++;T.bet+=1;T.win+=r.total;T.last=r;return r;
+}
+
+function show(r,skipped){
+  clearTimeout(timer);const tab=S.tab;play={r,i:0,tab};
+  $('spin').textContent='略過';$('log').innerHTML='';$('winline').innerHTML='';
+  if(tab==='meter'){const c=S.meter.check;$('checks').innerHTML=c?`開始 ${c.before} ${c.okA?'<span class="ok">＝</span>':'<span class="no">≠</span>'} 同一押注上一局的結束 ${c.expect}　·　${c.before} ＋ 礦車 ${c.carts}${c.filled?' − 30':''} ${c.okB?'<span class="ok">＝</span>':'<span class="no">≠</span>'} 結束 ${c.after}`:''}
+  const b=$('board');if(!reduce.matches){b.classList.remove('spinning');void b.offsetWidth;b.classList.add('spinning')}
+  r.skipped=skipped||0;const lines=[];if(r.skipped)lines.push(ffLine(r));
+  const step=()=>{
+    if(!play||play.r!==r)return;
+    const v=stepView(tab,r,play.i);lines.push(v.label);$('status').innerHTML=v.status;
+    $('log').innerHTML=lines.map((t,j)=>`<li class="${j===lines.length-1?'cur':''}">${t}</li>`).join('');$('log').scrollTop=1e6;
+    if(play.i<r.steps.length-1){play.i++;timer=setTimeout(step,reduce.matches?350:900)}else finish(r);
+  };
+  step();
+  $('draws').innerHTML=`<table><tr><th>#</th><th>用途</th><th>n</th><th>u（十六進位）</th><th>結果</th></tr>${r.draws.map(x=>`<tr><td>${x.i}</td><td>${x.why}</td><td>${x.n}</td><td class="mono">${x.u.toString(16).padStart(16,'0')}</td><td>${x.rej?'丟棄重抽':x.v}</td></tr>`).join('')}</table>`;
+}
+function finish(r){
+  play=null;$('spin').textContent='轉';
+  const pts=Math.round(r.total*UNITS*r.line);
+  $('winline').innerHTML=r.total?`序號 ${r.nonce}：贏 <b>${fmt(r.total)}</b> 倍總押注（線注 ${r.line}，${pts.toLocaleString('en-US')} 積分）`:`序號 ${r.nonce}：沒有贏分`;
+  renderHead();
+}
+const ffLine=r=>`快轉了 ${r.skipped} 局，這是序號 ${r.nonce}`;
+function replay(tab,r){
+  const vs=r.steps.map((_,i)=>stepView(tab,r,i)),labels=(r.skipped?[ffLine(r)]:[]).concat(vs.map(v=>v.label));
+  $('status').innerHTML=vs[vs.length-1].status;
+  $('log').innerHTML=labels.map((t,j)=>`<li class="${j===labels.length-1?'cur':''}">${t}</li>`).join('');
+  finish(r);
+}
+function skip(){
+  if(!play)return;clearTimeout(timer);replay(play.tab,play.r);
+}
+function spin(){if(play){skip();return}show(runOne())}
+function ff(){
+  if(play)skip();
+  const hit=r=>S.tab==='hold'?r.trigger:S.tab==='cascade'?r.cascades>=4:r.filled;
+  const cap=S.tab==='meter'?400:4000;let r,k=0;
+  do{r=runOne();k++}while(!hit(r)&&k<cap);
+  show(r,k-1);
+}
+function reset(){
+  clearTimeout(timer);play=null;
+  S[S.tab]=S.tab==='meter'?{...fresh(),line:1,meters:{1:0,2:0,5:0,10:0},seen:{},check:null,revealed:null}:fresh();
+  $('log').innerHTML='';$('winline').innerHTML='';$('draws').innerHTML='';$('checks').textContent='每個押注各一條，換押注就換一條。';
+  $('spin').textContent='轉';preview();renderHead();
+}
+function swap(){
+  if(play)skip();const T=S.meter;
+  T.revealed=seedOf(T.epoch).server;T.revealedLost=T.meters[T.line]/30*9.7;T.epoch++;T.nonce=0;
+  $('status').innerHTML=`換了第 <b>${T.epoch+1}</b> 期種子：序號從 0 重來，四條收集條都不變。`;renderHead();
+}
+function setTab(t){
+  if(play)skip();S.tab=t;clearTimeout(timer);
+  const T=S[t];$('log').innerHTML='';$('draws').innerHTML='';$('winline').innerHTML='';
+  if(t==='meter')$('checks').textContent='每個押注各一條，換押注就換一條。';
+  if(T.last)replay(t,T.last);
+  else preview();
+  renderHead();
+}
+
+$('spin').addEventListener('click',spin);
+$('ff').addEventListener('click',ff);
+$('reset').addEventListener('click',reset);
+$('swap').addEventListener('click',swap);
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setTab(b.dataset.t)});
+$('bets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b||play)return;S.meter.line=+b.dataset.b;renderMeters();$('status').textContent=`換到線注 ${b.dataset.b} 的收集條。`});
+document.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const t=e.target.closest&&e.target.closest('.tabs button');if(!t)return;const o=['hold','cascade','meter'],i=(o.indexOf(S.tab)+(e.key==='ArrowRight'?1:2))%3;setTab(o[i]);$('tab-'+o[i]).focus()}});
+
+preview();
+renderHead();
+}
+</script>
+</body>
+</html>
