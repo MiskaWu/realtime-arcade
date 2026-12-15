@@ -284,13 +284,12 @@ fi
 # 表上有列的百家樂、老虎機、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
 printf '# 空表\n' >"$tmp/empty.tsv"
 if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
-  for u in "$project-memory-rush@.container"; do
-    if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
-      echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
-    else
-      echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
-    fi
-  done
+  u="$project-memory-rush@.container" # 表上一列都沒有的只剩搶記憶體
+  if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
+    echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
+  else
+    echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
+  fi
   for id in baccarat slots gm backoffice; do
     u="$project-x-$id@.container"
     if extra=$("$here/per-env.sh" lines next "$id" "$project" 2>&1) && diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" >/dev/null; then
@@ -569,6 +568,8 @@ cases=(
   "信任的代理寫成名稱|sed -i.bak 's/^Environment=MR_TRUSTED_PROXIES=.*/Environment=MR_TRUSTED_PROXIES=edge-caddy/' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"
   "沒設信任的代理|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' quadlet/$project-memory-rush@.container|MR_TRUSTED_PROXIES"
   "開了測試模式|printf '[Container]\nEnvironment=MR_TEST_MODE=1\n' >>quadlet/$project-memory-rush@.container|MR_TEST_MODE"
+  # 固定伺服器種子（L4 用，games/slots/internal/config）：表外的環境變數本來就擋，這條要擋在「為什麼不行」的明確訊息上
+  "帶了固定伺服器種子|printf '[Container]\nEnvironment=MR_TEST_SERVER_SEED=$(printf 5e%.0s {1..32})\n' >>quadlet/$project-memory-rush@.container|不得帶固定伺服器種子"
   "本專案映像用 shell 形式的健康檢查|sed -i.bak 's#^HealthCmd=.*#HealthCmd=/app/bin/healthcheck#' quadlet/$project-memory-rush@.container|CMD /app/"
   "健康檢查寫成一個元素的 JSON 陣列（podman 當成 shell 形式）|sed -i.bak 's#^HealthCmd=.*#HealthCmd=[\"/app/bin/healthcheck\"]#' quadlet/$project-memory-rush@.container|CMD /app/"
   "健康檢查寫成 CMD 開頭的 JSON 陣列（podman 整串當成一個指令）|sed -i.bak 's#^HealthCmd=.*#HealthCmd=[\"CMD\",\"/app/bin/healthcheck\"]#' quadlet/$project-memory-rush@.container|CMD /app/"

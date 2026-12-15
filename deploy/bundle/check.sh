@@ -337,6 +337,7 @@ for f in "${files[@]}"; do
   n=${f#"$dir/"}
   grep -qE '^[[:space:]]*PublishPort[[:space:]]*=' "$f" && err "$n" "不寫 PublishPort：對外只經 edge-caddy（平台約定）"
   grep -qE '^[^#]*MR_TEST_MODE' "$f" && err "$n" "不得開測試模式（MR_TEST_MODE）：正式密鑰由 podman secret 提供"
+  grep -qE '^[^#]*MR_TEST_SERVER_SEED' "$f" && err "$n" "不得帶固定伺服器種子（MR_TEST_SERVER_SEED）：知道它就知道每一局的結果，只給本機的 L4"
 done
 
 # 每一段只收範本用到的鍵、每個值照固定格式、只能出現一次的鍵只寫一次（契約見 val_re 上面）
