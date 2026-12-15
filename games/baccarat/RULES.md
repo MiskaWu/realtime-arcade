@@ -1,7 +1,7 @@
 # 百家樂規章
 
 位階低於 [/CONSTITUTION.md](../../CONSTITUTION.md)；只能增加或收緊。每一條都要指向存在的測試或腳本（conformance 檢查）。
-**目前狀態**：實作中，待補清單清空前只能以試營運上架（憲法第 14 條）；數學複核第七輪通過（[最新的紀錄](docs/math-review/2026-12-09-r7-main.md)），§7.3 的三區共變異數與合計的算法隨 #34 的審查確認（數學、程式各自重算相符）。還缺的項目逐項登記在 `scripts/conformance-pending.tsv`（[D-2026-12-09-H-001](../../docs/decisions/2026-12-09-H-001.md)）；其中玩家端的驗算還沒做（verify-panel），補齊前不對玩家宣稱可驗算。下表「測試」欄的 `待建` 是佔位記號（[D-2026-12-08-F0-01](../../docs/decisions/2026-12-08-F0-01.md)），括號裡寫預定要斷言什麼；那一格只放這個記號，其他名字不加反引號，免得被當成參照。離開規格階段後，conformance 會計數這些記號，待補清單要有本遊戲的 placeholder 一列，直到每一格都換成反引號寫的測試名、路徑或 make 目標；每一列各自寫，不用「同上」。換完之前本規章不算生效。
+**目前狀態**：實作中，待補清單清空前只能以試營運上架（憲法第 14 條）；數學複核第七輪通過（[最新的紀錄](docs/math-review/2026-12-09-r7-main.md)），§7.3 的三區共變異數與合計的算法隨 #34 的審查確認（數學、程式各自重算相符）。還缺的項目逐項登記在 `scripts/conformance-pending.tsv`（[D-2026-12-09-H-001](../../docs/decisions/2026-12-09-H-001.md)）；其中玩家端的驗算還沒做（verify-panel），補齊前不對玩家宣稱可驗算。下表「測試」欄的 `待建` 是佔位記號（[D-2026-12-08-F0-01](../../docs/decisions/2026-12-08-F0-01.md)），括號裡寫還缺什麼；同一格已經有測試的部分寫測試名，還沒有的部分留這個記號，括號裡的名字不加反引號，免得被當成參照。conformance 會計數這些記號，待補清單要有本遊戲的 placeholder 一列，直到每一格都換成反引號寫的測試名、路徑或 make 目標；每一列各自寫，不用「同上」。換完之前本規章不算生效。
 
 ## 基本資料
 
@@ -16,35 +16,35 @@
 
 | 條文 | 本遊戲怎麼滿足 | 測試或腳本 |
 |---|---|---|
-| 第 1 條 | 用戶端只送意圖：加入牌桌（Hello）、下注（PlaceBet：局號、`bet_id`、區、積分）、時鐘樣本（Ping）。牌、結果、派彩與是否晚到只由伺服器的牌桌與帳本判定；協定裡沒有可由用戶端宣告結果或送出時間的欄位（[table §5](docs/spec/table.md#5-下注指令的處理)、[§6](docs/spec/table.md#6-伺服器時鐘倒數與介面截止)、[§11](docs/spec/table.md#11-線上訊息抽象名稱)） | `待建`（L3 惡意用戶端：偽造或過期的局號、截止後下注、非押注單位的倍數、超過每區上限、超過注單編號上限、同一個注單編號改內容重送，全數被拒且積分不變，同桌其他玩家不受影響） |
-| 第 2 條 | 發牌 `deal(seed)` 與結算函式是純函式，放在本遊戲的 `internal/sim`；種子由牌桌以 `crypto/rand` 產生，sim 不產生種子、不碰時鐘（[game-rules §5.2](docs/spec/game-rules.md#52-發牌函式)、[§5.3](docs/spec/game-rules.md#53-種子承諾與揭露的時點)，裁決 H-001 第 2 點） | `待建`（第一個帶 sim 的 PR：depguard 的 sim 純度規則與 sim 純度腳本延伸到本遊戲；同種子同輸入同結果的測試以 -count=20 -race 執行；前後端共用的發牌與結算測試向量） |
+| 第 1 條 | 用戶端只送意圖：加入牌桌（Hello）、下注（PlaceBet：局號、`bet_id`、區、積分）、時鐘樣本（Ping）。牌、結果、派彩與是否晚到只由伺服器的牌桌與帳本判定；協定裡沒有可由用戶端宣告結果或送出時間的欄位（[table §5](docs/spec/table.md#5-下注指令的處理)、[§6](docs/spec/table.md#6-伺服器時鐘倒數與介面截止)、[§11](docs/spec/table.md#11-線上訊息抽象名稱)） | L3 惡意用戶端經過真的連線：偽造與過期的局號、截止後下注、非押注單位的倍數、一筆或累計超過每區上限、超過注單編號上限、同一個注單編號改內容重送，逐筆被拒、原因與注單編號照回，積分只照收下的注變動，同桌另一位玩家的結算不受影響 `TestMaliciousClientOverWire`；L1 逐種原因、積分不變 `TestBetChecks`；演練裡惡意 bot 的輸入沒被收下、所有 bot 的積分對得上 `TestGamedayReconcilesAgainstServer` |
+| 第 2 條 | 發牌 `deal(seed)` 與結算函式是純函式，放在本遊戲的 `internal/sim`；種子由牌桌以 `crypto/rand` 產生，sim 不產生種子、不碰時鐘（[game-rules §5.2](docs/spec/game-rules.md#52-發牌函式)、[§5.3](docs/spec/game-rules.md#53-種子承諾與揭露的時點)，裁決 H-001 第 2 點） | depguard 的 sim 純度規則（不得 import crypto/rand、time 等）`make lint-go`；sim 純度腳本（走訪 games/*）`make lint-sim`；同種子同輸入同結果，發牌、補牌與三區結算，`make verify-l1` 以 -count=20 -race 執行 `TestDeterminism`；前後端共用的發牌與結算測試向量 `TestDealVectors`、`games/baccarat/web/src/state/verify.test.ts` |
 | 第 3 條 | 結算點上帳本守恆、玩家餘額非負、每注只結算一次、局結束後託管為 0（[game-rules §6](docs/spec/game-rules.md#6-帳本與結算) 定理 A–D）；閒、莊、和三區的理論 RTP 等於下方「數值」表宣告的精確分數（[game-rules §7](docs/spec/game-rules.md#7-理論-rtp窮舉方法與結果)） | 全部在 `make verify-l1`（本遊戲的 L1 明寫在 `games/baccarat/game.mk`，除了 sim 也跑帳本與牌桌兩個套件）：帳本不變量的性質測試 `TestLedgerInvariants`（sim 的分錄層與牌桌層各一支：亂下注、重送、作廢、進出下守恆、餘額不為負、局結束託管為 0、每注恰好了結一次）；帳本的契約 `TestLedgerContract`（重複、亂序、重送、併發下每注只結算一次）；牌桌的重送 `TestResendSettlesOnce` 與兩個分頁、斷線重連 `TestSettleOnceAcrossTabsAndReconnects`；整數窮舉 `TestRTPExhaustive`（三區逐位等於宣告值）；蒙地卡羅 `TestRTPConvergence`。CI 的數學報告還沒有，登記在待補清單的 math-report |
 | 第 4 條 | 相容：協定套件 `baccarat.v1`（`proto/baccarat/v1/`，第一個帶協定的 PR 建立），語意照 [table §11](docs/spec/table.md#11-線上訊息抽象名稱)，同一主版本內只做向後相容的變更。buf 的輸入是整個 `proto/`，所以協定建立後，`buf lint`、`buf format` 與以 `origin/main` 為基準的 `buf breaking` 就涵蓋本遊戲 | `make proto-check` |
-| 第 4 條 | 產生碼漂移：根目錄的產生設定以整個 `proto/` 為輸入產生 Go；TS 與 Python 逐款產生，只涵蓋在 `game.mk` 宣告了 `buf` 能力、並有自己 `buf.gen.yaml` 的遊戲（#23）。本遊戲還沒有協定，也還沒宣告，所以目前漂移檢查不涵蓋本遊戲 | `待建`（第一個帶協定的 PR：在本遊戲的 game.mk 宣告 buf 能力、加本遊戲的 buf.gen.yaml，之後改指向 make gen-check，它重產全部產生碼並比對提交的內容） |
-| 第 5 條 | 改行為先改規格：本遊戲目前只有規格。規則數值只定義在 [game-rules](docs/spec/game-rules.md) 與 [table §3](docs/spec/table.md#3-時間與容量參數)；本規章只摘要並指向章節，兩者不一致時以規格為準，並修正本規章 | `待建`（第一個帶 sim 的 PR：「動到 sim 非測試檔要同時動到測試」的檢查延伸到本遊戲；規則數值與規格一致的測試） |
+| 第 4 條 | 產生碼漂移：根目錄的產生設定以整個 `proto/` 為輸入產生 Go；TS 逐款產生，只涵蓋在 `game.mk` 宣告了 `buf` 能力、並有自己 `buf.gen.yaml` 的遊戲（#23）。本遊戲已宣告，`buf.gen.yaml` 把 `proto/baccarat` 產到 `web/src/gen`；宣告與檔案不一致時 make 在解析時就失敗 | 重產全部產生碼並比對提交的內容 `make gen-check` |
+| 第 5 條 | 改行為先改規格：規則數值只定義在 [game-rules](docs/spec/game-rules.md) 與 [table §3](docs/spec/table.md#3-時間與容量參數)；本規章只摘要並指向章節，兩者不一致時以規格為準，並修正本規章 | 動到 sim 非測試檔要同時動到測試（走訪 games/*）`make check-sim-tests`；規則數值與規格一致：table §3 逐列讀規格比對程式常數 `TestParamsMatchTableSpec`，game-rules 的數值照抄成期望值 `TestSettleTable`、`TestCardMapping`、`TestDrawRules`、`TestRTPExhaustive`，前端常數等於 Go 原始碼 `games/baccarat/web/src/shared/rules.test.ts` |
 | 第 12 條 | 只有遊戲內積分：沒有儲值、購買、兌換、提領，積分不能在玩家之間轉移；下注只經帳本扣本人的積分；GM 調整只在 GM 帳戶與一位玩家之間，只經 GM 監聽（只收 GM 的服務憑證、正式環境不開、有單筆與每小時上限）（[game-rules §6](docs/spec/game-rules.md#6-帳本與結算)、[protocol §8](docs/spec/protocol.md#8-gm-監聽)）。素材不出現真實品牌、商標或真人 | `scripts/check-no-cashout.sh`（掃各遊戲的程式與協定，本遊戲的程式出現後自動涵蓋）、`scripts/check-no-payment.sh`（Go 依賴在共用的 go.mod；前端的 package.json 要在前端第一個 PR 加進它的預設清單）。畫面上的「純積分」聲明見下方 UI 門檻的「聲明」列 |
-| 第 13 條 | 只 import `platform/` 與自己的套件；`platform/` 與其他遊戲不 import 本遊戲 | `待建`（第一個帶程式的 PR：depguard 的遊戲隔離規則補上本遊戲與它的協定產生碼；前端的 dependency-cruiser 規則涵蓋本遊戲） |
-| 第 14 條 | 本規章與[企劃書](docs/design-brief.md)已有；其餘門檻（設計產物、第 1–3 條的測試、弱網路、UI 檢查、聲明、統計介面）在規格階段由待補清單的一列 spec-stage 涵蓋，期間不得上架（[D-2026-12-08-G0-02](../../docs/decisions/2026-12-08-G0-02.md)） | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
+| 第 13 條 | 只 import `platform/` 與自己的套件；`platform/` 與其他遊戲不 import 本遊戲 | depguard 的遊戲隔離（其他遊戲不得 import 本遊戲與它的協定產生碼）與 platform 不 import 本遊戲的協定 `make lint-go`；逐款規則依 games/* 產生且保持同步 `make lint-games`；前端不得引用套件以外的檔 `games/baccarat/web/.dependency-cruiser.cjs`，由 `make lint-web` 執行 |
+| 第 14 條 | 本規章與[企劃書](docs/design-brief.md)已有；還缺的門檻逐項登記在待補清單（[D-2026-12-09-H-001](../../docs/decisions/2026-12-09-H-001.md)），登記期間只能試營運、不得上架 | `scripts/check-game-conformance.sh`、`scripts/conformance-pending.tsv` |
 
 ## 數值（唯一來源指向規格）
 
 | 項目 | 值 | 規格章節 | 測試 |
 |---|---|---|---|
-| 牌 | 每局全新八副牌，416 張 | game-rules §2 | `待建`（L1：牌面對映與各點數張數） |
-| 補牌規則 | 標準 punto banco | game-rules §3 | `待建`（L1：補牌表逐格；窮舉的用掉 4、5、6 張組合數逐位等於 §7.3） |
-| 押注單位 | `UNIT` 的正整數倍 | game-rules §4 | `待建`（L1：下注檢查；L3：惡意輸入） |
-| 每局每區累計上限 | 閒 10,000、莊 10,000、和 2,000 | game-rules §4 | `待建`（L1、L3） |
-| 每位玩家每局的注單編號 | 最多 64 個（`BET_IDS_PER_ROUND`），超過回 `TOO_MANY_BETS` | table §3、§5 | `待建`（L1：下注檢查） |
-| 派彩（含本金） | 閒 2 倍；莊 1.95 倍；和 9 倍；和局退回閒、莊的注 | game-rules §4 | `待建`（L1：結算函式逐格） |
-| 理論 RTP：閒 | 19283843717413 / 19524993263685（約 98.764918671%） | game-rules §7.3 | `待建`（L1：整數窮舉，經 sim 的補牌與結算函式；閒的值逐位相等） |
-| 理論 RTP：莊 | 10732465128097 / 10847218479825（約 98.942094216%） | game-rules §7.3 | `待建`（L1：同一個整數窮舉；莊的值逐位相等） |
-| 理論 RTP：和 | 619306544887 / 723147898655（約 85.640371221%） | game-rules §7.3 | `待建`（L1：同一個整數窮舉；和的值逐位相等） |
-| 交叉檢查：一副、六副牌 | 組合數逐位等於規格的表 | game-rules §7.4 | `待建`（L1：同一個整數窮舉以副數為參數） |
-| 蒙地卡羅收斂 | 每區落在 4 個標準誤內（固定種子清單，10^7 局） | game-rules §7.3 | `待建`（L1：經發牌函式的蒙地卡羅） |
-| `deal` 的輸出 | 每局 6 個位置的牌編號在 `[0, 416)` 且互不相同；每個位置的牌編號（416 格）與點數頻率各自通過卡方適合度檢定（每個位置的顯著水準 10^-6） | game-rules §7.3 | `待建`（L1：固定種子清單 10^6 局） |
+| 牌 | 每局全新八副牌，416 張 | game-rules §2 | L1 牌面對映逐張與各點數張數 `TestCardMapping` |
+| 補牌規則 | 標準 punto banco | game-rules §3 | L1 補牌表逐格（六個位置的點數全部 10^6 種組合，對照手抄的 §3 表）`TestDrawRules`；窮舉的用掉 4、5、6 張組合數逐位等於 §7.3 `TestRTPExhaustive` |
+| 押注單位 | `UNIT` 的正整數倍 | game-rules §4 | L1 零與非 20 的倍數被拒 `TestBetChecks`；結算函式拒絕非倍數 `TestSettleRejects`；L3 惡意輸入 `TestMaliciousClientOverWire` |
+| 每局每區累計上限 | 閒 10,000、莊 10,000、和 2,000 | game-rules §4 | 上限的值 `TestSettleTable`；L1 三區一筆超過、和與莊累計超過，上限先於餘額檢查 `TestBetChecks`；L3 閒與莊一筆超過、和累計超過 `TestMaliciousClientOverWire` |
+| 每位玩家每局的注單編號 | 最多 64 個（`BET_IDS_PER_ROUND`），超過回 `TOO_MANY_BETS` | table §3、§5 | 64 等於 table §3 `TestParamsMatchTableSpec`；L1 超過回 TOO_MANY_BETS、積分不變 `TestBetChecks`；L3 一直押到被拒，被拒的一定是這個原因、收下的不超過 64 `TestMaliciousClientOverWire` |
+| 派彩（含本金） | 閒 2 倍；莊 1.95 倍；和 9 倍；和局退回閒、莊的注 | game-rules §4 | L1 結算函式逐格（三種結果 × 三區，含和局退回與交易種類）`TestSettleTable`；不合法的押注、區、結果被拒 `TestSettleRejects` |
+| 理論 RTP：閒 | 19283843717413 / 19524993263685（約 98.764918671%） | game-rules §7.3 | L1 整數窮舉，經 sim 的補牌與結算函式，閒的既約分數逐位相等 `TestRTPExhaustive` |
+| 理論 RTP：莊 | 10732465128097 / 10847218479825（約 98.942094216%） | game-rules §7.3 | L1 同一個整數窮舉，莊的既約分數逐位相等 `TestRTPExhaustive` |
+| 理論 RTP：和 | 619306544887 / 723147898655（約 85.640371221%） | game-rules §7.3 | L1 同一個整數窮舉，和的既約分數逐位相等 `TestRTPExhaustive` |
+| 交叉檢查：一副、六副牌 | 組合數逐位等於規格的表 | game-rules §7.4 | L1 同一個整數窮舉以副數為參數，六副與一副的組合數逐位相等、三區莊家優勢取 6 位小數等於文獻 `TestRTPExhaustiveOtherDecks` |
+| 蒙地卡羅收斂 | 每區落在 4 個標準誤內（固定種子清單，10^7 局） | game-rules §7.3 | L1 經發牌函式的蒙地卡羅，固定種子清單 10^7 局、4 個標準誤 `TestRTPConvergence`；每次換種子、7 個標準誤 `TestRTPRandomSeed` |
+| `deal` 的輸出 | 每局 6 個位置的牌編號在 `[0, 416)` 且互不相同；每個位置的牌編號（416 格）與點數頻率各自通過卡方適合度檢定（每個位置的顯著水準 10^-6） | game-rules §7.3 | L1 固定種子清單 10^6 局：範圍、不重複、每個位置的牌編號與點數各自卡方檢定 `TestDealOutputChiSquare`；臨界值以不完全 gamma 函數回算核對 `TestChiSquareCritical` |
 | 帳本不變量 | 守恆、玩家餘額非負、每注只結算一次、結束後託管為 0、派彩正確 | game-rules §6 定理 A–D | L1 性質測試 `TestLedgerInvariants`（sim 的分錄層：玩家淨變化等於回報減押注；牌桌層：守恆、不為負、託管歸零、每注恰好了結一次）、`TestLedgerContract`；派彩逐格 `TestSettleTable`；牌桌的重送與多分頁 `TestResendSettlesOnce`、`TestSettleOnceAcrossTabsAndReconnects` |
 | 帳本保證 | 交易原子、交易鍵只生效一次、餘額不足整筆拒絕、關閉託管後拒絕扣款並能依局列出託管中的注、`bet/…` 附上不可改的區，且能依局列出全部已生效的 `bet/…`（含已退款與已結算的，不含被拒的交易鍵）；每筆交易記不可改的種類（押注、輸、和局退注、派彩、純退款），依種類分得出和局退注與作廢的純退款 | game-rules §6 | 帳本契約 `TestLedgerContract`（保證 1–6 各一項，含依種類分得出；契約在 `games/baccarat/internal/ledger/ledgertest/ledgertest.go`，目前只有記憶體版，之後換別的帳本跑同一套）；結算與退款交易的種類照結果或作廢 `TestSettleTable` |
-| 時間參數 | 下注 12 秒、截止後扣款等待 2 秒、發牌 3.3–5.3 秒、結果 4 秒 | table §3 | `待建`（L1：轉移表；L3） |
+| 時間參數 | 下注 12 秒、截止後扣款等待 2 秒、發牌 3.3–5.3 秒、結果 4 秒 | table §3 | 下注、發牌、結果的時間逐列等於 table §3，發牌 3.3／4.3／5.3 秒 `TestParamsMatchTableSpec`；截止時刻與發牌結束時刻照常數算 `TestRoundPlaysThrough`；`待建`（截止後扣款等待 2 秒：第一版的記憶體帳本同步扣款，截止時沒有處理中的扣款，換成落庫的帳本時補 L1 與 L3） |
 | 記憶體帳本的上界（第一版的替身） | 保留 12 局、注的紀錄 100,000 筆、玩家 20,000 位；在座的玩家不移除；刻意灌之後牌桌加帳本的堆積增量不超過 40 MiB，忘局與移除玩家後積分照樣守恆 | game-rules §6「記憶體替身只留最近的帳」 | `TestFloodStaysBounded`、`TestFullLedgerHeap`、`TestForgetsSettledOldRounds`、`TestEvictionOrder`、`TestSeatedPlayerKeepsAccountMidRound`、`TestLedgerCatchesReuseBeyondTableDedupe`、`TestLedgerOnlySeesOpenRound`、`TestLedgerMetrics` |
 | GM 調整 | 交易鍵 `gm/<key>` 只生效一次、重送回同一個結果；判斷順序是沒有帳戶、超過 GM 上限、餘額不足、超過餘額上限，四種拒絕都是這個鍵的確定結果；扣回不得為負；調整後餘額上限 10^12（之後再怎麼贏也到不了前端的 2^53）；沒有帳戶不開戶；附註只有空白算沒寫；結果另外存、最多 10,000 個鍵，一小時內最多記 1,000 把新鍵（被拒的也算，到了不留紀錄、回不明），玩家被移出帳本再進來也不會重複生效；守恆式 Σ W + Σ E + H + 移出帳本 = 發出的積分 + GM 調整的淨額 | game-rules §6「GM 調整」 | `TestLedgerContract`、`TestAdjustSurvivesEviction`、`TestAdjustKeysBounded`、`TestConservationWithEvictionAndAdjust`、`TestAdjustCapLeavesRoomForWins` |
 | GM 監聽 | `platform/svclink` 的控制範圍：只收 `gm.<專案>.internal`，和統計監聽同一份憑據、各開一個監聽；有 `MR_GM_PORT`、而且 `MR_STAGE=next` 才開，`MR_STAGE=prod` 或沒設不開；寫入的冪等鍵在標頭、本文只有 player、amount、note；上限單筆預設 100,000、每小時 1,000,000，天花板 1,000,000、10,000,000，超過不啟動；同時送很多筆也不會突破上限；公開埠上 GM 的路徑（含 `/gm` 不帶斜線）是 404；回應只有代碼與數字；請求與回應和 GM 那一側讀同一份樣例；停機時最先關；調整後玩家重連看得到新餘額 | protocol §8 | `TestExamplesMatchHandler`、`TestAdjustResponses`、`TestMalformed`、`TestCapsWindow`、`TestCapsKeyWindow`、`TestCapsConfig`、`TestConcurrentCapThroughHandler`（gmapi）；`TestGMConfig`（config）；`TestStatic`（api）；`TestServeOpensGMLink`、`TestGMAdjustReachesTable`、`TestNoGMLinkInProd`（app） |
@@ -61,17 +61,17 @@
 
 | 規則 | 為什麼 | 測試或腳本 |
 |---|---|---|
-| 沒有送出本局承諾的局不收注 | 承諾必須早於押注，否則揭露沒有意義 | `待建`（L3：每一筆被接受的注，其局的承諾都已送出） |
-| 發牌之後不作廢；作廢的局也公開種子 | 照規格實作時作廢不依據結果；不照規格的作廢可由公開的種子事後稽核，不能逐局排除（game-rules §5.5） | `待建`（L1：已 sealed 的局收到內部錯誤或扣款逾時的計時，都不作廢；L3：作廢事件帶種子；L1：作廢局的假想玩家淨贏由本遊戲在牌桌 actor 以外的元件算（百家樂建，table §8），等於逐局重算的合計，被拒的扣款不計；L3：程序意外結束後才作廢的局也算得出來） |
+| 沒有送出本局承諾的局不收注 | 承諾必須早於押注，否則揭露沒有意義 | 開局訊息帶 32 位元組的承諾、早於第一注 `TestRoundPlaysThrough`；演練對帳時結算的局沒收過承諾就判不符 `TestGamedayReconcilesAgainstServer`；`待建`（L3 逐筆：接受的那一刻這局的承諾已送出，作廢的局也查） |
+| 發牌之後不作廢；作廢的局也公開種子 | 照規格實作時作廢不依據結果；不照規格的作廢可由公開的種子事後稽核，不能逐局排除（game-rules §5.5） | 停桌作廢的局公開承諾過的種子 `TestDrain`；`待建`（L1：已 sealed 的局收到內部錯誤或扣款逾時的計時，都不作廢；L3：作廢事件帶種子；L1：作廢局的假想玩家淨贏由本遊戲在牌桌 actor 以外的元件算（百家樂建，table §8），等於逐局重算的合計，被拒的扣款不計；L3：程序意外結束後才作廢的局也算得出來） |
 | 是否作廢與本局的牌無關：作廢的判斷不讀種子或發牌結果，進入發牌之前不算牌；RTP 只計已結算的注 | game-rules §7.1 定理的前提 4；作廢退回不算回報 | `待建`（L1：同一串事件配上不同的種子，進入發牌之前的轉移與作廢決定都相同，含 T-ADV 被拒進作廢；L1：以替身計數，進入發牌之前發牌函式被呼叫 0 次，作廢的局牌桌全程 0 次；L1：依固定種子清單插入前提 4 的各類作廢，沒作廢的局逐局不變） |
 | 轉移表是完整的：每個狀態 × 事件的組合都指向明列的一列，不改狀態的組合也是明列的忽略 | 沒有列出的組合不會被默默吞掉；開新局失敗等情況都有去處 | `待建`（L1：table §4.3 的 84 格窮舉，含各列條件成立與不成立） |
-| 每一個被記錄的 `bet_id` 恰得一個確定結果：接受或拒絕（附原因）；沒有被處理的訊息明說沒有處理 | 輸入不遺失，也沒有「不知道有沒有押到」 | `待建`（L3、L4） |
-| 晚到與被拒的注沒有任何帳本效果 | 退回就是沒扣過 | `待建`（L3） |
-| 同一個 `(玩家, bet_id)` 最多扣款一次，重送拿到第一次的結果；去重先於局號與狀態檢查；內容不同則拒絕 | 冪等下注 | `待建`（L1：下注檢查順序；L3：已接受的注在截止後重送，回「已接受」而不是晚到，帳本不變；L3：扣款處理中重送，截止前後各一次，回「處理中」，最後恰好一個結果、一筆扣款） |
-| 每局的牌只由種子決定，`deal` 是純函式；sim 不產生種子 | 可驗算、可重播（憲法第 2 條） | `待建`（L1：前後端共用的測試向量；check-sim-purity.sh 涵蓋本遊戲後生效） |
-| 結算只依本局的牌與該注 | RTP 與他人押注無關 | `待建`（L1） |
+| 每一個被記錄的 `bet_id` 恰得一個確定結果：接受或拒絕（附原因）；沒有被處理的訊息明說沒有處理 | 輸入不遺失，也沒有「不知道有沒有押到」 | 被拒附原因與注單編號 `TestBetChecks`；重送拿到同一個結果 `TestResendSettlesOnce`；帳本滿了回 BUSY、不記入（明說沒有處理）`TestFullLedgerRepliesBusy`；L3 每一筆都等到同一個注單編號的接受或拒絕 `TestMaliciousClientOverWire`；`待建`（L4：瀏覽器裡送出的注都看得到確定結果） |
+| 晚到與被拒的注沒有任何帳本效果 | 退回就是沒扣過 | L1 每一種拒絕積分不變 `TestBetChecks`；截止邊界 `TestLateBoundary`；只有開放中的局會碰帳本 `TestLedgerOnlySeesOpenRound`；L3 截止後下注被拒，結算只有截止前那一注 `TestMaliciousClientOverWire` |
+| 同一個 `(玩家, bet_id)` 最多扣款一次，重送拿到第一次的結果；去重先於局號與狀態檢查；內容不同則拒絕 | 冪等下注 | L1 去重先於局號與狀態：發牌中、結果中、下一局重送都回已接受，不重複扣 `TestResendSettlesOnce`、`TestSettleOnceAcrossTabsAndReconnects`；內容不同回 BET_ID_CONFLICT `TestBetChecks`；L3 已接受的注截止後重送回「已接受」、不再扣，改內容重送被拒 `TestMaliciousClientOverWire`；`待建`（L3：扣款處理中重送，截止前後各一次，回「處理中」，最後恰好一個結果、一筆扣款；第一版的記憶體帳本同步扣款，沒有處理中） |
+| 每局的牌只由種子決定，`deal` 是純函式；sim 不產生種子 | 可驗算、可重播（憲法第 2 條） | 前後端共用的測試向量 `TestDealVectors`、`games/baccarat/web/src/state/verify.test.ts`；同種子同結果 `TestDeterminism`；sim 純度 `make lint-sim`、`make lint-go` |
+| 結算只依本局的牌與該注 | RTP 與他人押注無關 | 結算函式只吃區、押注額與勝方，逐格 `TestSettleTable`；L3 同桌兩人各自只照自己的注結算 `TestMaliciousClientOverWire` |
 | 程序意外結束後，發牌前的局全數退款並公開種子，發牌後的局依紀錄結算；局紀錄的階段只能前進，同一局不會一邊作廢、一邊結算；收尾之後這局的扣款不再生效 | 積分不卡在託管；寫入結果不明、扣款晚到時也只有一種結局 | `待建`（L3：每個狀態意外結束後重啟；局紀錄寫入結果不明；在途的扣款晚於收尾才到帳本） |
-| 路單只含已發牌的局，最近 60 局；不提供依路單的下注建議 | 路單沒有預測力 | `待建`（L1：用戶端狀態層的路單函式與測試向量） |
+| 路單只含已發牌的局，最近 60 局；不提供依路單的下注建議 | 路單沒有預測力 | 發牌中不洩漏勝方、開牌後才進路單 `games/baccarat/web/src/state/game.test.ts`；路單長度等於 Go 的 60 `games/baccarat/web/src/shared/rules.test.ts`；`待建`（L1：超過 60 局丟最舊、作廢的局不進路單的測試；畫面沒有依路單的下注建議） |
 | bot 只看公開資訊（與玩家相同的訊息） | 公平 | `待建`（依賴規則） |
 
 ## 營運統計（arcadeops v1，[platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §9 第 5 項）

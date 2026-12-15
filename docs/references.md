@@ -223,4 +223,5 @@ Action 的 tag 與 SHA 以 `gh api repos/<owner>/<repo>/releases/latest` 與 `co
 | 百家樂六副、一副牌的回報 | 六副 −0.010558、−0.012374、−0.144382；一副 −0.010117、−0.012864、−0.157461 | D（2026-12-08；同上，6 位小數相同） | 同頁的 Six-Deck Analysis、One-Deck Analysis |
 | 百家樂八副牌莊家優勢（摘要） | 莊 1.06%、閒 1.24%、和（派 8 倍）14.36% | D（2026-12-08） | <https://wizardofodds.com/games/baccarat/>〈Baccarat: Rules, Odds & Strategy〉 |
 | 百家樂一局用掉 4、5、6 張的機率（八副） | 0.378868、0.303444、0.317687 | D（2026-12-08；同上，逐位相同） | <https://wizardofodds.com/games/baccarat/appendix/1/>〈The Number of Combinations of Each Possible Hand〉 |
+| 卡方分布上尾機率 10^-6 的臨界值（百家樂 `deal` 輸出的檢定，game-rules §7.3） | 自由度 415：566.6083115026671；自由度 9：44.81093787068782 | D（H 線，2026-12-15：以 scipy 1.18.1 實跑 `chi2.isf(1e-6, 自由度)`，臨時環境、不是依賴；`TestChiSquareCritical` 另以自己寫的不完全 gamma 函數回算上尾機率，相對誤差在 10^-9 內） | <https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.chi2.html> |
 | punto banco 補牌表；八副牌莊家優勢（第二來源） | 莊的補牌表（莊兩張 0–7 點 × 閒第三張 0–9）；莊 1.06%、閒 1.24%、和（派 8 倍）14.4% | D（2026-12-08） | <https://en.wikipedia.org/wiki/Baccarat> 的 Tableau of drawing rules、Odds and strategy |

@@ -238,6 +238,7 @@ func TestBetChecks(t *testing.T) {
 	t.Parallel()
 	const (
 		player = pb.Area_AREA_PLAYER
+		banker = pb.Area_AREA_BANKER
 		tie    = pb.Area_AREA_TIE
 	)
 	cases := []struct {
@@ -250,6 +251,12 @@ func TestBetChecks(t *testing.T) {
 		{"零", func(r *rig) *pb.PlaceBet { return &pb.PlaceBet{RoundId: r.c.roundID, Area: player} }, pb.BetRejectReason_BET_REJECT_REASON_BAD_AMOUNT},
 		{"不是 20 的倍數", func(r *rig) *pb.PlaceBet { return &pb.PlaceBet{RoundId: r.c.roundID, Area: player, Amount: 30} }, pb.BetRejectReason_BET_REJECT_REASON_BAD_AMOUNT},
 		{"一筆就超過上限", func(r *rig) *pb.PlaceBet { return &pb.PlaceBet{RoundId: r.c.roundID, Area: tie, Amount: 2020} }, pb.BetRejectReason_BET_REJECT_REASON_OVER_LIMIT},
+		{"閒一筆就超過 10,000", func(r *rig) *pb.PlaceBet { return &pb.PlaceBet{RoundId: r.c.roundID, Area: player, Amount: 10_020} }, pb.BetRejectReason_BET_REJECT_REASON_OVER_LIMIT},
+		{"莊一筆就超過 10,000", func(r *rig) *pb.PlaceBet { return &pb.PlaceBet{RoundId: r.c.roundID, Area: banker, Amount: 10_020} }, pb.BetRejectReason_BET_REJECT_REASON_OVER_LIMIT},
+		{"莊累計超過 10,000", func(r *rig) *pb.PlaceBet { // 上限先於餘額檢查：餘額已用完，仍回超過上限
+			r.mustBet(alice, banker, 10_000)
+			return &pb.PlaceBet{RoundId: r.c.roundID, Area: banker, Amount: 20}
+		}, pb.BetRejectReason_BET_REJECT_REASON_OVER_LIMIT},
 		{"最大的數字", func(r *rig) *pb.PlaceBet {
 			return &pb.PlaceBet{RoundId: r.c.roundID, Area: tie, Amount: 4294967280}
 		}, pb.BetRejectReason_BET_REJECT_REASON_OVER_LIMIT},
