@@ -38,6 +38,8 @@ type Sample struct {
 	Spins int64
 	Won   int64 // 贏分總和，單位是線注
 	Hits  int64 // 贏分大於 0 的局數
+	// Triggers 是觸發追加流程的局數：結果帶面額或子局（第三款規格 §9 的觸發頻率）。
+	Triggers int64
 }
 
 // Simulate 以真實的開獎路徑（金鑰、每局的亂數序列、拒絕取樣、判獎）跑 n 局，線注 1。同一個 seed 的結果永遠相同。
@@ -60,6 +62,7 @@ func Simulate(machines Machines, seed string, n int64, run Runner) (Sample, erro
 		total.Spins += p.Spins
 		total.Won += p.Won
 		total.Hits += p.Hits
+		total.Triggers += p.Triggers
 	}
 	return total, nil
 }
@@ -84,6 +87,9 @@ func simulate(machines Machines, key fair.Key, from, to int64) (Sample, error) {
 		if r.TotalWin > 0 {
 			s.Hits++
 		}
+		if r.Values != nil || r.Subs != nil {
+			s.Triggers++
+		}
 	}
 	return s, nil
 }
@@ -97,6 +103,13 @@ func (s Sample) Check(st *Stats) (rtp, hit bool) {
 	one := big.NewRat(1, 1)
 	hitVariance := new(big.Rat).Mul(h, one.Sub(one, h))
 	return within(big.NewRat(s.Won, st.Units), n, st.RTP(), st.Variance()), within(big.NewRat(s.Hits, 1), n, h, hitVariance)
+}
+
+// CheckTriggers 回答樣本的觸發頻率是否落在容許範圍（第三款規格 §9）；沒有追加流程的款式，觸發局數要是 0。
+func (s Sample) CheckTriggers(st *Stats) bool {
+	t := st.TriggerRate()
+	one := big.NewRat(1, 1)
+	return within(big.NewRat(s.Triggers, 1), new(big.Rat).SetInt64(s.Spins), t, new(big.Rat).Mul(t, one.Sub(one, t)))
 }
 
 // within：(sum − n × mean)² ≤ z² × n × variance。
