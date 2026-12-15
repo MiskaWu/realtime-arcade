@@ -25,14 +25,16 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/opsstats"
 	ops "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
-var opsKey = strings.Repeat("o", 32)
+var opsKey = strings.Repeat("o", 32) // 明顯是假的值，秘密掃描不會當成金鑰
 
+// statsConfig 開了統計（MR_STATS_PORT）：New 只建統計紀錄與查詢，憑據、edge 網段在 Serve 開監聽時才讀（linkConfig 補上）。
 func statsConfig() config.Config {
 	return config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
-		StatsAddr: "127.0.0.1:1", OpsKeys: [][]byte{[]byte(opsKey)},
+		StatsPort: 9100, OpsKeys: [][]byte{[]byte(opsKey)},
 	}
 }
 
@@ -62,65 +64,41 @@ func statsPost(t *testing.T, c *http.Client, url, auth string, m proto.Message) 
 	return res.StatusCode, body.Bytes()
 }
 
-// 驗收 S2：統計埠經真的 Serve 起來，只有兩個端點；公開埠與管理埠沒有這兩個路徑；listener 和設定不一致就不啟動。
-func TestStatsRoutes(t *testing.T) {
-	a, err := New(t.Context(), statsConfig(), slog.New(slog.DiscardHandler), clock.Real{}, "l3")
+// 驗收 B1：沒有 MR_STATS_PORT 時不開統計監聽、不建統計紀錄，Serve 照常啟動與關機。
+func TestStatsListenerIsOptional(t *testing.T) {
+	started := make(chan struct{})
+	a, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 5 * time.Second, Conn: looseConn},
+		slog.New(onMessage{slog.DiscardHandler, "伺服器啟動", started}), clock.Real{}, "l3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	listen := func() net.Listener {
-		var lc net.ListenConfig
-		ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
-		if err != nil {
+	if a.StatsBackend() != nil {
+		t.Fatal("沒給 MR_STATS_PORT 時統計不開")
+	}
+	var lc net.ListenConfig
+	l := Listeners{}
+	for _, p := range []*net.Listener{&l.Public, &l.Admin} {
+		if *p, err = lc.Listen(t.Context(), "tcp4", "127.0.0.1:0"); err != nil {
 			t.Fatal(err)
 		}
-		return ln
 	}
-	if err := a.Serve(t.Context(), Listeners{Public: listen(), Admin: listen()}); !errors.Is(err, ErrStatsListener) {
-		t.Fatalf("設定了統計埠卻沒給 listener：得 %v", err)
-	}
-	l := Listeners{Public: listen(), Admin: listen(), Stats: listen()}
-	ctx, cancel := context.WithCancel(t.Context())
+	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- a.Serve(ctx, l) }()
-	c := &http.Client{Timeout: 5 * time.Second}
-	url := func(ln net.Listener, path string) string { return "http://" + ln.Addr().String() + path }
-	if code, _ := statsPost(t, c, url(l.Stats, opsstats.DescribePath), opsKey, &ops.DescribeRequest{}); code != http.StatusOK {
-		t.Fatalf("統計埠的 Describe 得 %d", code)
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("Serve 沒有啟動：%v", err)
 	}
-	if code, _ := statsPost(t, c, url(l.Stats, opsstats.DescribePath), "", &ops.DescribeRequest{}); code != http.StatusUnauthorized {
-		t.Fatalf("沒有營運金鑰得 %d，應為 401", code)
-	}
-	if code, _ := statsPost(t, c, url(l.Stats, "/healthz"), opsKey, &ops.DescribeRequest{}); code != http.StatusNotFound {
-		t.Fatalf("統計埠的其他路徑得 %d，應為 404", code)
-	}
-	for _, ln := range []net.Listener{l.Public, l.Admin} {
-		for _, path := range []string{opsstats.DescribePath, opsstats.StatsPath} {
-			if code, _ := statsPost(t, c, url(ln, path), opsKey, &ops.DescribeRequest{}); code != http.StatusNotFound {
-				t.Fatalf("%s 打 %s 得 %d，應為 404", ln.Addr(), path, code)
-			}
-		}
-	}
-	cancel()
+	stop()
 	if err := <-done; err != nil {
 		t.Fatalf("關機：%v", err)
 	}
-
-	b, err := New(t.Context(), config.Config{JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: time.Second, Conn: looseConn},
-		slog.New(slog.DiscardHandler), clock.Real{}, "l3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.StatsHandler() != nil {
-		t.Fatal("沒設定營運金鑰時沒有統計埠")
-	}
-	if err := b.Serve(t.Context(), Listeners{Public: listen(), Admin: listen(), Stats: listen()}); !errors.Is(err, ErrStatsListener) {
-		t.Fatalf("沒設定統計埠卻給了 listener：得 %v", err)
-	}
 }
 
-// 驗收 S1：設定只收 IP 字面值或 localhost，但作業系統實際綁到的位址才算數。管理埠或統計埠實際綁在所有介面或公網位址，
-// 就在開始服務之前拒絕（lessons L-805）。「0」這類縮寫由設定檢查擋（TestStatsConfig），真的綁所有介面會隨解析器與防火牆而異，這裡用回報指定位址的 listener 模擬。
+// 驗收 S1：設定只收 IP 字面值或 localhost，但作業系統實際綁到的位址才算數。管理埠實際綁在所有介面或公網位址，
+// 就在開始服務之前拒絕（lessons L-805）。「0」這類縮寫由設定檢查擋（TestBindAddressGuards），真的綁所有介面會隨解析器與防火牆而異，
+// 這裡用回報指定位址的 listener 模擬。統計監聽改由 svclink 綁在 edge 網段裡自己的位址、只收那個網段的來源（ADR-0006）。
 func TestServeChecksBoundAddrs(t *testing.T) {
 	a, err := New(t.Context(), statsConfig(), slog.New(slog.DiscardHandler), clock.Real{}, "l3")
 	if err != nil {
@@ -140,19 +118,12 @@ func TestServeChecksBoundAddrs(t *testing.T) {
 		&net.TCPAddr{IP: net.IPv4zero, Port: 9091},
 		&net.TCPAddr{IP: net.ParseIP("8.8.8.8"), Port: 9091},
 		&net.TCPAddr{IP: net.ParseIP("::ffff:8.8.8.8"), Port: 9091},
-		&net.UnixAddr{Name: "/tmp/stats.sock", Net: "unix"},
+		&net.UnixAddr{Name: "/tmp/admin.sock", Net: "unix"},
 	}
 	for _, wide := range wides {
-		for _, port := range []string{"管理埠", "統計埠"} {
-			l := Listeners{Public: listen(), Admin: listen(), Stats: listen()}
-			if port == "管理埠" {
-				l.Admin = addrListener{l.Admin, wide}
-			} else {
-				l.Stats = addrListener{l.Stats, wide}
-			}
-			if err := a.Serve(t.Context(), l); !errors.Is(err, ErrBindAddr) {
-				t.Fatalf("%s實際綁在 %s，要拒絕啟動，得 %v", port, wide, err)
-			}
+		l := Listeners{Public: listen(), Admin: addrListener{listen(), wide}}
+		if err := a.Serve(t.Context(), l); !errors.Is(err, ErrBindAddr) {
+			t.Fatalf("管理埠實際綁在 %s，要拒絕啟動，得 %v", wide, err)
 		}
 	}
 }
@@ -205,20 +176,12 @@ func TestStatsMatchBots(t *testing.T) {
 		}
 
 		from := start.Truncate(time.Minute).Add(-time.Hour)
-		body, err := proto.Marshal(&ops.QueryStatsRequest{
+		// synctest 裡不能開真的監聽（svclink 的金鑰、範圍與身分由 TestStatsLink 驗），這裡直接呼叫監聽背後的查詢（internal 範圍，不排除）。
+		res, err := a.StatsBackend().Query(t.Context(), &ops.QueryStatsRequest{
 			InterfaceVersion: opsstats.InterfaceVersion, FromUnixMs: from.UnixMilli(), ToUnixMs: from.Add(24 * time.Hour).UnixMilli(), Bucket: ops.Bucket_BUCKET_ALL,
-		})
+		}, opsmetrics.Exclusion{})
 		if err != nil {
-			t.Fatal(err)
-		}
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, opsstats.StatsPath, bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/x-protobuf")
-		req.Header.Set("Authorization", "Bearer "+opsKey)
-		w := httptest.NewRecorder()
-		a.StatsHandler().ServeHTTP(w, req)
-		var res ops.QueryStatsResponse
-		if w.Code != http.StatusOK || proto.Unmarshal(w.Body.Bytes(), &res) != nil {
-			t.Fatalf("統計查詢：%d %s", w.Code, w.Body.String())
+			t.Fatalf("統計查詢：%v", err)
 		}
 		if len(res.GetEconomyRows()) != 1 || len(res.GetOperationsRows()) != 1 {
 			t.Fatalf("不分組時各一列，得經濟 %d、營運 %d", len(res.GetEconomyRows()), len(res.GetOperationsRows()))
