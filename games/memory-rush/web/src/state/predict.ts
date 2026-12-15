@@ -56,7 +56,7 @@ export interface PrecheckInput {
   readonly seat: number;
   readonly angle: number;
   readonly bet: number;
-  readonly displayChips: number;
+  readonly spendableChips: number;
   readonly now: number;
 }
 
@@ -79,7 +79,7 @@ export class Predictor {
     this.timeoutCount = 0;
   }
 
-  /** Σ 未確認預測子彈的押注；displayChips = 權威籌碼 − 這個值。 */
+  /** Σ 未確認預測子彈的押注；spendableChips = 權威籌碼 − 這個值。 */
   pendingBets(): number {
     let sum = 0;
     for (const p of this.active) if (!p.bound) sum += p.bet;
@@ -97,7 +97,7 @@ export class Predictor {
     if (!BETS.includes(i.bet)) return RejectReason.InvalidBet;
     if (!angleValid(i.seat, i.angle)) return RejectReason.InvalidAngle;
     if (i.now - this.lastLocalFireAt < FIRE_SPACING_MS) return RejectReason.RateLimited;
-    if (i.displayChips < i.bet) return RejectReason.InsufficientChips;
+    if (i.spendableChips < i.bet) return RejectReason.InsufficientChips;
     return 0;
   }
 

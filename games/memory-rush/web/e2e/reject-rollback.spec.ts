@@ -21,7 +21,7 @@ test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回�
   const [first = 0, second = 0] = seqs;
   expect(first).toBeGreaterThan(0);
   expect(second).toBe(first + 1);
-  expect(after.displayChips).toBe(before.displayChips - 4);
+  expect(after.spendableChips).toBe(before.spendableChips - 4);
 
   // 兩發都有結果才取樣：被拒的通知比同一 tick 的 Frame 先到，只等它的話第一發可能還沒綁定
   await page.waitForFunction(
@@ -41,7 +41,7 @@ test('冷卻內連發：第二發被拒並標成 rejected、顯示籌碼加回�
   // 太快被退多半是網路抖動，不是押注的問題：押注鈕不抖（art-direction §6；抖過的話 class 會留著）
   await expect(page.locator('.bets')).not.toHaveClass(/\bshake\b/);
   // 被拒那發的押注加回：沒有未確認押注，顯示籌碼等於同一瞬間的權威籌碼
-  expect(settled.displayChips).toBe(settled.chips);
+  expect(settled.spendableChips).toBe(settled.chips);
   // 權威只扣了被接受的那一發。第一發可能已經打中，扣掉派彩再比；
   // 到期退還不受派彩影響，所以先確認取樣時第一發還沒到期（子彈壽命，game-rules §4）。
   expect(settled.tick - before.tick).toBeLessThan(BULLET_LIFETIME);

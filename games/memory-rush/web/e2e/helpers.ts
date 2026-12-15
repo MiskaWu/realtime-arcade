@@ -87,8 +87,8 @@ export interface Sample {
   chips: number;
   /** 累計派彩。命中派彩隨時會讓 chips 往上跳；chips − paidOut 只隨開火與到期退還變動。 */
   paidOut: number;
-  /** 顯示用籌碼 = 權威籌碼 − 未確認押注（netcode §6）。 */
-  displayChips: number;
+  /** 能花的籌碼 = 權威籌碼 − 未確認押注（netcode §6），本地預檢用；HUD 顯示的是畫面時刻的值，見 Mirror.chipsAt。 */
+  spendableChips: number;
   predictions: PredictionView[];
 }
 
@@ -129,7 +129,7 @@ export async function sampleAround(
         desync: num(h.desyncCount(), 'desyncCount'),
         chips: num(me.chips, 'chips'),
         paidOut: num(me.paidOut, 'paidOut'),
-        displayChips: num(h.displayChips(), 'displayChips'),
+        spendableChips: num(h.spendableChips(), 'spendableChips'),
         predictions: h.predictions(),
       };
     };

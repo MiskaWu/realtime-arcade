@@ -24,7 +24,7 @@ export interface MrTestHook {
   seat(): number;
   phase(): number;
   renderTick(): number;
-  displayChips(): number;
+  spendableChips(): number;
   predictions(): {
     clientSeq: number;
     bet: number;
@@ -85,7 +85,7 @@ export function installTestHook(game: Game, reporter: ErrorReporter): void {
     seat: () => game.seat,
     phase: () => game.mirror.state.phase,
     renderTick: () => game.renderTick,
-    displayChips: () => game.displayChips(),
+    spendableChips: () => game.spendableChips(),
     predictions: () => json(game.predictor.history),
     fireUnchecked: (angle, bet) => game.requestFire(angle, bet, true),
     reconnectCount: () => game.connection()?.reconnectCount ?? 0,

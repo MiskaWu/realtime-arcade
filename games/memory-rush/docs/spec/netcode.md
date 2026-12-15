@@ -80,7 +80,7 @@ D = clamp( ceil((rtt / 2 + jitterP95) / 50) + 1, 2, 6 )       // 單位 tick；�
 
 - **目標**：`pos(renderTick - spawn_tick)`，以路徑公式取小數 tick（顯示層用浮點即可）。不需要插值緩衝，因為路徑本身是連續函式。
 - **別人的子彈**：`pos(renderTick - fire_tick)`，同樣是公式。
-- **事件的顯示時機**：狀態層收到事件就更新權威鏡像，但實體保留 `despawnTick`；顯示層只畫 `spawn_tick ≤ renderTick < despawnTick` 的實體，並在 `renderTick` 越過事件 tick 時才觸發特效與數字跳動。
+- **事件的顯示時機**：狀態層收到事件就更新權威鏡像，但實體保留 `despawnTick`；顯示層只畫 `spawn_tick ≤ renderTick < despawnTick` 的實體，並在 `renderTick` 越過事件 tick 時才觸發特效與數字跳動。HUD 與名牌上的籌碼、庫存、分數也一樣：讀畫面時刻（`renderTick`）的值，派彩、到期退還、別人的開火扣款等畫面演到才算進去；只有自己的開火按下就扣（§6）。
 - 視窗切到背景再回來：`renderTick` 會自然跳到現在，中間的特效全部丟棄，不補播。
 
 ## 6. 本地預測與回滾（只限自己的子彈）
@@ -89,7 +89,7 @@ D = clamp( ceil((rtt / 2 + jitterP95) / 50) + 1, 2, 6 )       // 單位 tick；�
 
 1. 以本地狀態預檢（冷卻、籌碼、角度）。不通過就不送。只有「冷卻未到」是暫時的：這一下先記住（最多一發），冷卻一到再從第 1 步重來；按住期間也是每次冷卻一到就重來一次。其他原因不通過就停，不重試（操作手感見 [art-direction §8](../art-direction.md)）。
 2. 送出 `Fire{client_seq, angle, bet}`；砲口火光與後座力立即播放。
-3. 建立**預測子彈**，並把顯示用籌碼扣掉押注：`displayChips = 權威籌碼 − Σ未確認預測子彈的押注`。
+3. 建立**預測子彈**，並把能花的籌碼扣掉押注：`spendableChips = 權威籌碼 − Σ未確認預測子彈的押注`（本地預檢看它）。HUD 與名牌上自己的籌碼是畫面時刻的值（§5）再扣同一筆未確認押注，所以按下當下就少。
 
 **時間扭曲收斂**。權威子彈在渲染時間軸上會晚 `L ≈ rtt/2 + (0~50 ms) + D × 50 ms` 才出膛（典型 150–250 ms）。預測子彈不等它：
 
@@ -105,7 +105,7 @@ D = clamp( ceil((rtt / 2 + jitterP95) / 50) + 1, 2, 6 )       // 單位 tick；�
 
 | 情況 | 處理 |
 |---|---|
-| 收到 `FireRejected{client_seq}` | 移除該預測子彈（播熄火特效）、`displayChips` 加回押注；依原因修正本地冷卻或籌碼認知 |
+| 收到 `FireRejected{client_seq}` | 移除該預測子彈（播熄火特效）、`spendableChips` 加回押注；依原因修正本地冷卻或籌碼認知 |
 | 1 秒內沒有 ack 也沒有 reject | 視同被拒並回滾；連線標記為可疑，若連續發生則主動重連（已經在重連、或重連的快照還沒到時不觸發） |
 | 重連後 | 以快照的 `last_client_seq` 判斷哪些已處理：已處理的看快照裡有沒有對應子彈；未處理的全部回滾。下一個 `client_seq` 取 `max(本地下一號, last_client_seq + 1)`：快照的值只用來往上調，不得把本地序號倒回去（還在路上的開火可能尚未計入快照，重用序號會被判為過期，lessons L-003） |
 
@@ -200,7 +200,7 @@ u32  next_target_id, u32 next_bullet_id
 | `result()` | 收到的 `RoundResult`（JSON，`seed` 為十六進位字串），未結算為 `null` |
 | `roomId()`、`seat()` | 房間 id（用來查 `/debug/hash`）、自己的座位 |
 | `phase()`、`renderTick()` | 鏡像階段、目前的渲染時間軸（小數 tick） |
-| `displayChips()` | 顯示用籌碼（權威籌碼 − 未確認押注，§6） |
+| `spendableChips()` | 能花的籌碼（權威籌碼 − 未確認押注，§6）；HUD 顯示的是畫面時刻的值，不是這個 |
 | `predictions()` | 最近 32 發的預測結果 `{clientSeq, bet, status, bulletId, reason, pressedAt}`，`status` 為 `pending`／`bound`／`rejected`／`timeout`／`dropped`，`pressedAt` 是這一發在頁面時鐘上開出的時刻（ms） |
 | `fireUnchecked(angle, bet)` | 跳過本地預檢直接送出（只給測試觸發伺服器拒絕用） |
 | `reconnectCount()`、`resumeCount()`、`connStatus()`、`dropConnection()` | 排過幾次重連（含沒接上的那幾次）、成功接回幾次（重連後收到第一份快照才算）、連線狀態；主動斷線並走重連流程 |

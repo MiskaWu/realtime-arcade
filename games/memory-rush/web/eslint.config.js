@@ -87,6 +87,24 @@ export default tseslint.config(
     },
   },
 
+  // 場景畫的數字要和特效同一條時間線（lessons L-907）：座位的籌碼、庫存不從鏡像的權威狀態讀
+  // （那是最新收到的 tick，比畫面早），改讀 FrameInput 裡 game.ts 用 Mirror.chipsAt 算好的值。
+  {
+    files: ['src/view/**/*.ts'],
+    ignores: ['src/view/**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...baseRestricted,
+        {
+          selector: 'MemberExpression[property.name=/^(chips|inventory|paidOut|wagered)$/]',
+          message:
+            '座位的籌碼與庫存讀 FrameInput.plateChips 這類畫面時刻的值（Mirror.chipsAt、inventoryAt）；鏡像的權威值比畫面早，數字會比特效先跳（lessons L-907）。',
+        },
+      ],
+    },
+  },
+
   // 測試檔放寬
   {
     files: ['**/*.test.ts', 'tests/**/*.ts', 'e2e/**/*.ts'],
@@ -108,7 +126,7 @@ export default tseslint.config(
         'error',
         ...baseRestricted,
         {
-          selector: 'CallExpression[callee.property.name=/^(displayChips|publicState)$/]',
+          selector: 'CallExpression[callee.property.name=/^(spendableChips|publicState)$/]',
           message:
             '用 e2e/helpers.ts 的 sample()／sampleAround() 在同一瞬間讀；分兩次 evaluate 讀再比較，會跟中間新到的 Frame 賽跑（lessons L-040）。',
         },
