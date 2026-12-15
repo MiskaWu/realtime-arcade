@@ -1,0 +1,7 @@
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起（neon-glacier 規格 §5）
+strips:
+  - "K I P I F S S S A I K Q K X J F I A I P K J Q X K F A I Q J"
+  - "W P F X A K S S S I Q I A I P X J W Q I A I J P X F I K Q J"
+  - "W P I X I K S S S J Q F A K P I J W I F I K J P X F A I Q J"
+  - "W P F I A I S S S J W F I Q K P X J F A K W J P I F A I K I"
+  - "P F I K I S S S Q J I F A P Q X J K F A Q J I P X F I K I J"

@@ -54,6 +54,7 @@ func TestInfoListsGamesInTableOrder(t *testing.T) {
 		{"slots-neon-orchard", "老虎機・霓虹果園"},
 		{"slots-neon-quarry", "老虎機・霓虹礦坑"},
 		{"slots-neon-geode", "老虎機・霓虹晶洞"},
+		{"slots-neon-glacier", "老虎機・霓虹冰川"},
 		{"memory-rush", "搶記憶體"},
 	}
 	if len(games) != len(want) {

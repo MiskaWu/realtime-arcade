@@ -29,6 +29,7 @@ func (r *Report) Markdown() []byte {
 	w.line("分數是精確值，小數與百分比四捨五入到小數第 4 位。總押注是線注的 %d 倍；以總押注為單位的數字與線注大小無關。", r.Versions[0].Stats.Units)
 	r.summary(w)
 	r.feature(w)
+	r.cascade(w)
 	r.distribution(w)
 	r.volatility(w)
 	r.shares(w)
@@ -79,11 +80,26 @@ func (r *Report) summary(w *writer) {
 	hash := item{"版本雜湊", func(v *Version) string { return fmt.Sprintf("`%x`", v.Hash) }}
 	if r.Versions[0].Feature == nil {
 		w.line("理論 RTP 由解析式算出，窮舉走過全部停輪組合、每個都跑真正的判獎；兩者與宣告值精確相等，不相等就不會有這份報告。")
+		if r.Versions[0].Cascade != nil {
+			w.line("連消的掉落不抽亂數，窮舉的每一組停點都開到停，贏分含每一次掉落。")
+		}
 		w.line("")
-		r.rows(w, "項目", []item{
+		items := []item{
 			{"宣告 RTP", func(v *Version) string { return fractionPercent(v.RTP) }},
 			{"理論 RTP", func(v *Version) string { return fractionPercent(v.Analytic) }},
 			{"窮舉 RTP", func(v *Version) string { return fractionPercent(v.Stats.RTP()) }},
+		}
+		if r.Versions[0].Cascade != nil {
+			items = append(items,
+				item{"其中基本局", func(v *Version) string {
+					return fractionPercent(big.NewRat(v.Stats.Sum().Int64()-v.Stats.Later, v.Stats.Cycle*v.Stats.Units))
+				}},
+				item{"其中掉落後", func(v *Version) string {
+					return fractionPercent(big.NewRat(v.Stats.Later, v.Stats.Cycle*v.Stats.Units))
+				}},
+			)
+		}
+		r.rows(w, "項目", append(items, []item{
 			{"停輪組合數", func(v *Version) string { return comma(v.Stats.Cycle) }},
 			{"Σ 贏分（線注）", func(v *Version) string { return group(v.Stats.Sum().String()) }},
 			{"Σ 贏分²（線注²）", func(v *Version) string { return group(v.Stats.SumSquares().String()) }},
@@ -96,7 +112,7 @@ func (r *Report) summary(w *writer) {
 				return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
 			}},
 			hash,
-		})
+		}...))
 		return
 	}
 	name, _, _ := r.Versions[0].Feature.Describe()
@@ -169,6 +185,37 @@ func (r *Report) feature(w *writer) {
 	}
 }
 
+// cascade 是連消的掉落次數分布（engine.md §5.7、R-02）。
+func (r *Report) cascade(w *writer) {
+	if r.Versions[0].Cascade == nil {
+		return
+	}
+	w.section("## 連消")
+	w.line("每一組停點掉落幾次：停輪組合數。載入時的剪枝窮舉與上面每一組開到停的窮舉逐項相同，不相同就不會有這份報告。")
+	w.line("「碰到上限」是掉到上限那一次還有贏分的組合（照樣付錢、不再消除）。")
+	w.line("")
+	most := 0
+	for _, v := range r.Versions {
+		most = max(most, len(v.Cascade.Drops))
+	}
+	items := make([]item, 0, most+2)
+	for k := range most {
+		items = append(items, item{strconv.Itoa(k) + " 次", func(v *Version) string {
+			if k >= len(v.Cascade.Drops) {
+				return "0"
+			}
+			return comma(v.Cascade.Drops[k]) + " = " + fractionPercent(big.NewRat(v.Cascade.Drops[k], v.Cascade.Combos))
+		}})
+	}
+	items = append(items,
+		item{"碰到上限", func(v *Version) string { return comma(v.Cascade.AtCap) }},
+		item{"掉落後還有贏分的最大一局", func(v *Version) string {
+			return fmt.Sprintf("%s 線注 = %s 總押注", comma(v.Cascade.MaxTotal), big.NewRat(v.Cascade.MaxTotal, v.Stats.Units).FloatString(1))
+		}},
+	)
+	r.rows(w, "掉落次數", items)
+}
+
 func (r *Report) distribution(w *writer) {
 	if r.Versions[0].Feature == nil {
 		w.section("## 贏分分布")
@@ -212,6 +259,9 @@ func (r *Report) volatility(w *writer) {
 func (r *Report) shares(w *writer) {
 	w.section("## 各符號對 RTP 的貢獻")
 	w.line("窮舉裡每一筆中獎的倍數歸給它的符號（路數的一筆是賠付 × 路數）。")
+	if r.Versions[0].Cascade != nil {
+		w.line("連消每一次掉落的中獎照乘過倍數的贏分算。")
+	}
 	w.line("")
 	items := make([]item, 0, len(r.Title.Model.Symbols)+1)
 	for i, s := range r.Title.Model.Symbols {
@@ -268,7 +318,7 @@ func (r *Report) monteCarlo(w *writer) {
 		v := &r.Versions[i]
 		for _, s := range v.Samples {
 			result := "在範圍內"
-			// 沒有追加流程的款式也檢查觸發：窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額或子局的局。
+			// 沒有追加流程的款式也檢查觸發：連消的款式比對有子局的局數；其他款式窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額或子局的局。
 			if rtp, hit := s.Check(v.Stats); !rtp || !hit || !s.CheckTriggers(v.Stats) {
 				result = "超出範圍"
 			}

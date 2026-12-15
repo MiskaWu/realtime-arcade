@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/cascade"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 )
 
@@ -30,6 +32,13 @@ type Version struct {
 	Stats    *Stats       // 全窮舉；有追加流程時是基本局的窮舉加上複合和
 	Feature  Compound     // 追加流程；只有判獎機制時是 nil
 	Samples  []Sample     // 固定種子的蒙地卡羅
+	// Cascade 是連消機制載入時的剪枝窮舉（engine.md §5.7）：報告列出掉落次數的分布與碰到上限的組合數，並與全窮舉逐項核對。沒有連消時是 nil。
+	Cascade *cascade.Census
+}
+
+// censusTaker 是連消機制另外提供的精確統計。
+type censusTaker interface {
+	Census(strips [][]sim.Symbol) (cascade.Census, error)
 }
 
 // Compound 是只看基本局盤面的追加流程（engine.md §11 第 3 項，例如鎖定重轉）：盤面先歸成類別，同一類別的追加贏分同分布、
@@ -71,7 +80,8 @@ func Analyze(load func() (*engine.Title, error), run Runner) (*Report, error) {
 	return r, nil
 }
 
-// compound 是款式的追加流程；只有判獎機制時是 nil。其他組合還不支援。
+// compound 是款式的追加流程（只看基本局盤面、要抽亂數）；只有判獎機制，或第二個機制是連消時是 nil：
+// 連消不抽亂數，整局可以全窮舉，再和它自己載入時的剪枝窮舉逐項核對（crossCheck）。其他組合還不支援。
 func compound(t *engine.Title) (Compound, error) {
 	switch len(t.Mechanics) {
 	case 1:
@@ -79,6 +89,9 @@ func compound(t *engine.Title) (Compound, error) {
 	case 2:
 		if c, ok := t.Mechanics[1].(Compound); ok {
 			return c, nil
+		}
+		if _, ok := t.Mechanics[1].(censusTaker); ok {
+			return nil, nil
 		}
 	}
 	return nil, fmt.Errorf("%s 有 %d 個機制，只支援判獎機制，或再加一個只看基本局盤面的追加流程: %w", t.Model.ID, len(t.Mechanics), ErrUnsupported)
@@ -126,6 +139,15 @@ func analyze(v *engine.Version, mechanics []mech.Compiled, table comboTable, fea
 	out := Version{Version: v, Analytic: analytic, Feature: feature}
 	if table != nil {
 		out.Combos = table.Combos(strips)
+	}
+	for _, m := range mechanics {
+		if c, ok := m.(censusTaker); ok {
+			census, err := c.Census(strips)
+			if err != nil {
+				return Version{}, fmt.Errorf("連消的窮舉: %w", err)
+			}
+			out.Cascade = &census
+		}
 	}
 	var err error
 	if feature == nil {
@@ -186,6 +208,10 @@ func (v *Version) crossCheck() error {
 	}
 	if paid.Cmp(v.Stats.Sum()) != 0 {
 		return fmt.Errorf("每筆中獎的倍數加總 %s、贏分總和 %s: %w", paid, v.Stats.Sum(), ErrCrossCheck)
+	}
+	if c := v.Cascade; c != nil && (c.Combos != v.Stats.Cycle || !slices.Equal(c.Drops, v.Stats.Subs) || c.Extra.Cmp(big.NewInt(v.Stats.Later)) != 0) {
+		return fmt.Errorf("連消：剪枝窮舉 %d 組、掉落次數 %v、掉落後贏分 %s；全窮舉 %d 組、%v、%d: %w",
+			c.Combos, c.Drops, c.Extra, v.Stats.Cycle, v.Stats.Subs, v.Stats.Later, ErrCrossCheck)
 	}
 	if len(v.Combos) == 0 {
 		return nil

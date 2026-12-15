@@ -1,0 +1,27 @@
+# 第四款「霓虹冰川」，路數加連消掉落（D-2026-12-16-S2-01）。規格與推導見 games/slots/docs/spec/titles/neon-glacier.md；改任何會影響結果的欄位都會改變版本雜湊，要重新數學複核。
+schema: slots.title/v1
+id: neon-glacier
+name: 霓虹冰川
+grid: {reels: 5, rows: 3}
+symbols:
+  - {code: W, id: WILD, name: 冰晶, kind: wild}
+  - {code: S, id: STAR, name: 北極星, kind: normal}
+  - {code: P, id: PENGUIN, name: 企鵝, kind: normal}
+  - {code: X, id: AXE, name: 冰斧, kind: normal}
+  - {code: F, id: FLAKE, name: 雪花, kind: normal}
+  - {code: A, id: ACE, name: A, kind: normal}
+  - {code: K, id: KING, name: K, kind: normal}
+  - {code: Q, id: QUEEN, name: Q, kind: normal}
+  - {code: J, id: JACK, name: J, kind: normal}
+  - {code: I, id: ICE, name: 冰塊, kind: normal}
+bet:
+  line_bet_options: [1, 2, 5, 10]
+mechanics:
+  - id: ways
+    params: {min_count: 3, units: 25}
+  - id: cascade
+    params: {ladder: [1, 2, 3, 5, 8], max_drops: 50}
+paytable: paytable.yaml
+versions:
+  - {id: rtp96, reels: reels/rtp96.yaml, rtp: "194395337/202500000"}
+default_version: rtp96
