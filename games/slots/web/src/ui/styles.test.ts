@@ -13,7 +13,16 @@ it('減少動態時連 ::before、::after 的動畫也關掉（大獎的內圈�
   expect(css).toMatch(/::before \{\n {2}animation: tube /);
 });
 
-it('直拿時接管主鍵的款式從閒置就替「略過全部」留位置，播放中轉輪不移動（L-1601：鎖定重轉一開始轉輪往上跳 55 px）', () => {
+it('大獎的轉輪框一明一暗時不改顏色：調亮不超過 1 倍（中獎的金黃調亮 1.5 倍會被截成檸檬黃，art-direction §1、§5）', () => {
+  const at = css.indexOf('@keyframes tube {');
+  expect(at, 'styles.css 要有大獎燈管的關鍵影格').toBeGreaterThanOrEqual(0);
+  const body = css.slice(at, css.indexOf('\n}', at));
+  const k = [...body.matchAll(/brightness\(([\d.]+)\)/g)].map((m) => Number(m[1]));
+  expect(k.filter((x) => x > 1)).toEqual([]);
+  expect(body, '「明」改用同色的外光').toMatch(/drop-shadow\(/);
+});
+
+it('直拿時接管主鍵的款式從閒置就替「略過全部」留位置，播放中轉輪不移動（L-1601：鎖定重轉一開始轉輪往上跳 55 px、連消 52 px）', () => {
   const at = css.lastIndexOf('@container (orientation: portrait) {');
   const body = css.slice(at);
   // 「略過全部」本身是 margin-top: var(--gp)、height: var(--tap)；藏起來時補一塊同高的空位

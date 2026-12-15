@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { cascadeOf } from './cascade';
 import { meterOf } from './meter';
 import { holdOf } from './respin';
 import { TITLES, pickTitle, stripIds, symbolName } from './title';
@@ -53,11 +54,20 @@ describe.each(TITLES)('$id', (t) => {
     expect(t.evaluation.minCount).toBe(Number(params?.[1]));
     if (t.evaluation.kind === 'ways') expect(t.evaluation.units).toBe(Number(params?.[2]));
 
+    // 追加流程：資料檔有哪一個機制，呈現資料就是哪一種，參數逐字相同
     const f = holdOf(t);
     expect(title.includes('- id: hold-respin\n')).toBe(f !== null);
     if (f !== null) {
       expect(title).toContain(
         `params: {symbol: ${f.symbol}, trigger: ${f.trigger}, respins: ${f.respins}, odds: "${f.odds}", values: [${f.values.join(', ')}], full: ${f.full}}`,
+      );
+    }
+
+    const c = cascadeOf(t);
+    expect(title.includes('- id: cascade\n')).toBe(c !== null);
+    if (c !== null) {
+      expect(title).toContain(
+        `params: {ladder: [${c.ladder.join(', ')}], max_drops: ${c.maxDrops}}`,
       );
     }
 
@@ -80,15 +90,39 @@ describe.each(TITLES)('$id', (t) => {
   });
 });
 
+/**
+ * 款式資料已經合併、前端那張還沒合併的款式（只開在預備站，伺服器開得了、網頁的款式清單還沒有）。
+ * 前端那張在 TITLES 加這一款時要同時從這裡刪掉，不然下面的測試會失敗。
+ */
+const FRONTEND_PENDING = new Set<string>();
+
+// 新款式的資料夾有了、前端忘了登記時，玩家連不到那一款，網頁也不會報錯
+test('每一款的資料夾都有呈現資料', () => {
+  const dirs = new Set(Object.keys(files).map((k) => k.split('/')[4] ?? ''));
+  const shown = TITLES.map((t) => t.id);
+  expect(
+    shown.filter((id) => FRONTEND_PENDING.has(id)),
+    '前端已有的款式要從 FRONTEND_PENDING 刪掉',
+  ).toEqual([]);
+  expect(
+    [...FRONTEND_PENDING].filter((id) => !dirs.has(id)),
+    '沒有款式資料的不用等',
+  ).toEqual([]);
+  expect([...dirs].filter((id) => !FRONTEND_PENDING.has(id)).sort()).toEqual(shown.sort());
+});
+
 test('網址選款：沒有或不認得就是第一款', () => {
   expect(pickTitle('').id).toBe('neon-orchard');
   expect(pickTitle('?title=neon-orchard').id).toBe('neon-orchard');
   expect(pickTitle('?title=nope').id).toBe('neon-orchard');
   expect(pickTitle('?title=neon-quarry').id).toBe('neon-quarry');
   expect(symbolName(pickTitle('?title=neon-quarry'), 'WILD')).toBe('礦燈');
-  expect(pickTitle('?title=neon-geode').feature?.symbol).toBe('CLUSTER');
+  expect(holdOf(pickTitle('?title=neon-geode'))?.symbol).toBe('CLUSTER');
+  expect(cascadeOf(pickTitle('?title=neon-glacier'))?.maxDrops).toBe(50);
+  expect(symbolName(pickTitle('?title=neon-glacier'), 'WILD')).toBe('冰晶');
   expect(meterOf(pickTitle('?title=neon-hive'))?.symbol).toBe('NECTAR');
   expect(meterOf(pickTitle('?title=neon-geode'))).toBeNull();
+  expect(cascadeOf(pickTitle('?title=neon-hive'))).toBeNull();
   expect(symbolName(pickTitle(''), 'WILD')).toBe('百搭星');
   expect(symbolName(pickTitle(''), 'X')).toBe('X');
 });

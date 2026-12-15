@@ -234,8 +234,15 @@ export interface HoldRespin {
   readonly full: number;
 }
 
+/** 連消的參數（title.yaml 的 cascade，engine.md §5.7）：第 k 次掉落乘 ladder[min(k, 長度 − 1)]，最多掉 maxDrops 次。 */
+export interface Cascade {
+  readonly kind: 'cascade';
+  readonly ladder: readonly number[];
+  readonly maxDrops: number;
+}
+
 /** 追加流程：每一種一個 kind，聯集多一個成員就是多一種；畫面依 kind 從註冊表取播放（ui/feature.ts）。 */
-export type Feature = HoldRespin | MeterParams;
+export type Feature = HoldRespin | Cascade | MeterParams;
 
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {

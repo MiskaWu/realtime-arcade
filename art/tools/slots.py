@@ -59,6 +59,12 @@ SHEETS = (
         ("wild", "cluster", "fossil", "bat", "mushroom", "stalactite", "ace", "king", "queen", "jack"),
     ),
     Sheet(
+        "neon-glacier",
+        "slots-glacier-symbols",
+        1,
+        ("wild", "star", "penguin", "axe", "flake", "ace", "king", "queen", "jack", "ice"),
+    ),
+    Sheet(
         "neon-hive",
         "slots-hive-symbols",
         2,
@@ -83,6 +89,7 @@ BACKDROPS = (
     Backdrop("neon-quarry", "bg", "slots-quarry-bg", 1),
     Backdrop("neon-quarry", "bg-free", "slots-quarry-bg", 2),
     Backdrop("neon-geode", "bg", "slots-geode-bg", 1),
+    Backdrop("neon-glacier", "bg", "slots-glacier-bg", 1),
     Backdrop("neon-hive", "bg", "slots-hive-bg", 1, quality=95),
 )
 

@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { layout, open } from '../helpers';
 
-for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-hive']) {
+for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-glacier', 'neon-hive']) {
   test(`${title} 閒置時版面不超出、上列不重疊、招牌不被切`, async ({ page }) => {
     await open(page, `?title=${title}`);
     const l = await layout(page);
@@ -17,6 +17,7 @@ for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-hive']) 
 // 留了就是白空一列。留不留跟著播放的 takeover 走，不跟「有沒有追加流程」走。
 for (const [title, reserve] of [
   ['neon-geode', true],
+  ['neon-glacier', true],
   ['neon-hive', false],
 ] as const) {
   test(`${title} 直拿時${reserve ? '' : '不'}替「略過全部」留位置`, async ({ page }) => {
@@ -32,7 +33,7 @@ for (const [title, reserve] of [
 
 // 說明頁捲到底，最後一行和捲動區的底緣要留一段空（UX 審查：橫放時最後一句貼著底緣、看起來被切掉一半）。
 // 捲動區沒有下內距時，捲到底最後一行只離底緣 1px；留的空至少半行字高。
-for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-hive']) {
+for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-glacier', 'neon-hive']) {
   test(`${title} 說明頁捲到底，最後一行不貼底緣`, async ({ page }) => {
     await open(page, `?title=${title}`);
     await page.click('button.help');

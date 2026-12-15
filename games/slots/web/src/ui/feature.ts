@@ -2,6 +2,7 @@
 // 加一種流程是在 shared/domain.ts 的 Feature 加一個成員、加一個實作（介面在 ui/player.ts）與這裡的一列；
 // 漏了這一列型別檢查就不過。
 import type { Feature, TitleView } from '../shared/domain';
+import { CascadePlayer } from './cascade';
 import { Hive } from './hive';
 import { Hold } from './hold';
 import type { FeaturePlayer } from './player';
@@ -15,6 +16,7 @@ type Build<K extends Feature['kind']> = (
 
 const PLAYERS: { readonly [K in Feature['kind']]: Build<K> } = {
   'hold-respin': (t, f, still) => new Hold(t, f, still),
+  cascade: (t, f, still) => new CascadePlayer(t, f, still),
   meter: (t, f, still) => new Hive(t, f, still),
 };
 

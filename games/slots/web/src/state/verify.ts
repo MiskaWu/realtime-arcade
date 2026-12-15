@@ -1,13 +1,16 @@
 // 驗算面板（game-rules §9）：以揭露的伺服器種子在瀏覽器重算一局，和局紀錄逐欄比對。純函式，不碰 DOM。
-// 亂數、承諾與停點照 §4；版本雜湊照 engine.md §3.6；判獎照 engine.md §5.3（固定線）、§5.4（路數）。
+// 亂數、承諾與停點照 §4；版本雜湊照 engine.md §3.6；判獎照 engine.md §5.3（固定線）、§5.4（路數）；連消照 §5.7。
 // 和伺服器的 internal/fair 是兩份實作，verify.test.ts 用數學規格的測試向量逐位核對兩邊相同。
 import { sha256 } from '@noble/hashes/sha2.js';
+import { hits } from '../shared/cascade';
 import type {
+  Cascade,
   Evaluation,
   Feature,
   HistoryEntry,
   MeterParams,
   Round,
+  SubRound,
   TitleView,
   VersionData,
   Win,
@@ -55,7 +58,7 @@ function mechanic(e: Evaluation): string {
 type ByKind = { [K in Feature['kind']]: Extract<Feature, { kind: K }> };
 
 /**
- * 每一種追加流程在驗算上的宣告：標準參數（engine.md §5.6、§5.8，進版本雜湊），以及面板會不會重算這一種。
+ * 每一種追加流程在驗算上的宣告：標準參數（engine.md §5.6–§5.8，進版本雜湊），以及面板會不會重算這一種。
  * 新的追加流程要在這裡加一列，型別擋住漏寫；不會重算的，紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。
  */
 const FEATURES: {
@@ -65,6 +68,11 @@ const FEATURES: {
     canonical: (f) =>
       `hold-respin;symbol=${f.symbol};trigger=${f.trigger};respins=${f.respins};odds=${f.odds};values=${f.values.join(',')};full=${f.full}`,
     replays: false,
+  },
+  // 連消不抽亂數，照停點重算每一次掉落（第四款驗收 G11）
+  cascade: {
+    canonical: (f) => `cascade;ladder=${f.ladder.join(',')};max_drops=${f.maxDrops}`,
+    replays: true,
   },
   meter: {
     canonical: (f) => `meter;symbol=${f.symbol};cells=${f.cells};value=${f.value}`,
@@ -151,6 +159,8 @@ export interface Replay {
   readonly stops: readonly number[];
   readonly window: readonly string[];
   readonly wins: readonly Win[];
+  /** 追加流程的每一轉；連消是每一次掉落。 */
+  readonly subs: readonly SubRound[];
   readonly totalWin: number;
 }
 
@@ -182,11 +192,73 @@ export function replay(
     }
   }
   const wins = judge(t, window).map((w) => ({ ...w, amount: w.multiplier * lineBet }));
-  return { stops, window, wins, totalWin: wins.reduce((a, w) => a + w.amount, 0) };
+  const f = t.feature;
+  const subs = f?.kind === 'cascade' ? drops(t, f, v.strips, stops, window, lineBet) : [];
+  const sum = (ws: readonly Win[]): number => ws.reduce((a, w) => a + w.amount, 0);
+  return {
+    stops,
+    window,
+    wins,
+    subs,
+    totalWin: sum(wins) + subs.reduce((a, s) => a + sum(s.wins), 0),
+  };
 }
 
-/** 判獎，贏分先填 0（線注由呼叫端乘）。 */
-function judge(t: TitleView, window: readonly string[]): Win[] {
+/**
+ * 連消（engine.md §5.7）：不抽亂數。中獎的格子消除，同一輪上方的往下掉；消掉 g 格的那一輪，最上面那格的位置往前挪 g
+ * （取餘數），新的 g 格是輪帶上從那裡起的連續 g 格。第 k 次掉落的贏分乘倍數軌的 min(k, 長度 − 1) 格；
+ * 掉到 max_drops 那次照付、不再消除。
+ */
+function drops(
+  t: TitleView,
+  f: Cascade,
+  strips: readonly string[],
+  stops: readonly number[],
+  base: readonly string[],
+  lineBet: number,
+): SubRound[] {
+  const byCode = new Map(t.symbols.map((s) => [s.code, s.id]));
+  const wild = new Set(t.symbols.filter((s) => s.kind === 'wild').map((s) => s.id));
+  const cells = strips.map((s) => s.split(' '));
+  const top = [...stops];
+  const window = [...base];
+  let wins = judge(t, window);
+  const out: SubRound[] = [];
+  for (let k = 1; k <= f.maxDrops && wins.length > 0; k++) {
+    const gone = new Set(hits(t, wild, window, wins));
+    cells.forEach((strip, reel) => {
+      const from = reel * t.rows;
+      const keep = window.slice(from, from + t.rows).filter((_, row) => !gone.has(from + row));
+      const g = t.rows - keep.length;
+      if (g === 0) return;
+      const n = strip.length;
+      const at = ((((top[reel] ?? 0) - g) % n) + n) % n;
+      top[reel] = at;
+      const fresh = Array.from(
+        { length: g },
+        (_, j) => byCode.get(strip[(at + j) % n] ?? '') ?? '',
+      );
+      window.splice(from, t.rows, ...fresh, ...keep);
+    });
+    wins = judge(t, window);
+    const m = f.ladder[Math.min(k, f.ladder.length - 1)] ?? 1;
+    out.push({
+      index: k,
+      stops: [...top],
+      window: [...window],
+      wins: wins.map((w) => ({
+        ...w,
+        multiplier: w.multiplier * m,
+        amount: w.multiplier * m * lineBet,
+      })),
+      values: [],
+    });
+  }
+  return out;
+}
+
+/** 判獎，贏分先填 0（線注由呼叫端乘）。說明頁的連消圖解也用它算，圖和實際判獎不會岔開。 */
+export function judge(t: TitleView, window: readonly string[]): Win[] {
   const wild = t.symbols.find((s) => s.kind === 'wild')?.id ?? null;
   const pay = (id: string | null, n: number): number => {
     const s = t.symbols.find((x) => x.id === id);
@@ -245,7 +317,7 @@ function betUnits(t: TitleView): number {
 
 // ───────────── 整局驗算 ─────────────
 
-/** 這個面板會不會重算這一款：沒有追加流程，或追加流程宣告了會重算（鎖定重轉還沒做，第三款驗收 G11）。 */
+/** 這個面板會不會重算這一款：沒有追加流程，或追加流程宣告了會重算（鎖定重轉還沒做，第三款驗收 G11；連消與收集條會）。 */
 export function verifiable(t: TitleView): boolean {
   return t.feature === undefined || FEATURES[t.feature.kind].replays;
 }
@@ -395,18 +467,22 @@ function checkDraw(t: TitleView, serverSeed: string, r: Round): Step[] {
     const got = replay(t, v, key, r.nonce, r.lineBet);
     result.each('stops', r.stops, got.stops);
     result.each('window', r.window, got.window);
-    if (result.eq('wins', `${r.wins.length} 筆`, `${got.wins.length} 筆`)) {
-      got.wins.forEach((w, i) => {
-        const rw = r.wins[i];
-        if (rw === undefined) return;
-        for (const f of ['line', 'symbol', 'count', 'multiplier', 'amount'] as const) {
-          result.eq(`wins[${i}].${f}`, rw[f], w[f]);
-        }
+    eachWin(result, 'wins', r.wins, got.wins);
+    // 子局的數目由基本局的盤面決定（欄位名與伺服器的 fair.Verify 相同）
+    if (result.eq('subs', `${r.subs.length} 轉`, `${got.subs.length} 轉`)) {
+      got.subs.forEach((s, i) => {
+        const rs = r.subs[i];
+        if (rs === undefined) return;
+        const at = `subs[${i}].`;
+        result.eq(`${at}index`, rs.index, s.index);
+        result.each(`${at}stops`, rs.stops, s.stops);
+        result.each(`${at}window`, rs.window, s.window);
+        eachWin(result, `${at}wins`, rs.wins, s.wins);
       });
     }
     const p = meterOf(t);
     const paid = p === null ? 0 : checkMeter(result, p, r, got.window);
-    // 總贏分 = 判獎贏分 + 收集條付出（§9.4）
+    // 總贏分 = 判獎贏分（連消含每一次掉落，§9.3）+ 收集條付出（§9.4）
     result.eq('total_win', r.totalWin, got.totalWin + paid);
   }
   return [
@@ -463,6 +539,23 @@ function checkChain(r: Round, page: readonly HistoryEntry[]): Step {
   d.eq('meter_before.cells', m.before.cells, prev.meter?.after.cells ?? '（沒有）');
   d.eq('meter_before.banked', m.before.banked, prev.meter?.after.banked ?? '（沒有）');
   return step('chain', d, d.list.length === 0 ? `和前一局（${prev.roundId}）的局後相同` : '');
+}
+
+/** 逐筆比對中獎（連消每一次掉落的中獎用它）：筆數不同就只報筆數。 */
+function eachWin(
+  d: Diffs,
+  field: string,
+  recorded: readonly Win[],
+  computed: readonly Win[],
+): void {
+  if (!d.eq(field, `${recorded.length} 筆`, `${computed.length} 筆`)) return;
+  computed.forEach((w, i) => {
+    const rw = recorded[i];
+    if (rw === undefined) return;
+    for (const f of ['line', 'symbol', 'count', 'multiplier', 'amount'] as const) {
+      d.eq(`${field}[${i}].${f}`, rw[f], w[f]);
+    }
+  });
 }
 
 /** 第 5 步：同一期的局序號連續。紀錄頁沒滿時，最早的一局一定是序號 0。 */

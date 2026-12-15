@@ -4,6 +4,7 @@
 @import './themes/neon-orchard.css';
 @import './themes/neon-quarry.css';
 @import './themes/neon-geode.css';
+@import './themes/neon-glacier.css';
 @import './themes/neon-hive.css';
 @import './meter.css';
 :root {
@@ -225,10 +226,11 @@ p {
 .big .mach::before {
   animation: tube 1.5s ease-in-out;
 }
+/* 「明」用同色的外光，不用 brightness()：中獎的金黃調亮 1.5 倍時紅、綠兩個色版被截到上限，看起來是檸檬黃（2026-12-16 介面審查） */
 @keyframes tube {
   25%,
   75% {
-    filter: brightness(1.5);
+    filter: drop-shadow(0 0 calc(10 * var(--u)) var(--tube));
   }
   50% {
     filter: brightness(0.85);
@@ -403,8 +405,8 @@ p {
   color: var(--bg);
 }
 /* 追加流程播放中（「略過全部」出現時）線注鍵停用、不能點，不需要 44 px 的觸控大小：橫放時縮成一排小鍵，
-   把高度讓給「略過全部」與贏分面板（game-rules §12.5；L-1601）。不縮的話 Pixel 7 橫放（863×360）播放中
-   轉輪、押注區、主鈕與「略過全部」會超出畫面，844×390 時第三款超出 23 px。直拿時不縮：轉輪靠底對齊，
+   把高度讓給「略過全部」與贏分面板（game-rules §12.5、§12.6；L-1601）。不縮的話 Pixel 7 橫放（863×360）播放中
+   轉輪、押注區、主鈕與「略過全部」會超出畫面，844×390 時第三款超出 23 px、第四款 64 px。直拿時不縮：轉輪靠底對齊，
    押注區變矮會讓轉輪在播放中移動。 */
 @container (orientation: landscape) {
   .g:has(.skip:not([hidden])) .chips {
@@ -415,6 +417,18 @@ p {
     height: calc(24 * var(--u));
     border-radius: calc(6 * var(--u));
     font-size: max(12px, calc(13 * var(--u)));
+  }
+}
+/* 矮的橫放（高度不到 380，例如 Pixel 7 橫放的 863×360）：橫放時贏分面板拿剩下的高度，但面板裡的字有 12 px 的下限、
+   線注鍵有 44 px 的觸控下限，畫面變矮時不跟著縮。有倍數軌的款式面板多一列，第一局之後（標籤與大字填上）放不下，
+   會把押注區與主鈕推出畫面底部 3 px（L-1601；e2e 的 staging/cascade.spec.ts 量到）。這時大字縮一號、行高收緊。 */
+@container (orientation: landscape) and (max-height: 380px) {
+  .g:has(> .win .ladder) .win .num {
+    font-size: calc(38 * var(--u));
+    line-height: 1;
+  }
+  .g:has(> .win .ladder) .ladder {
+    margin-top: 0;
   }
 }
 .spin {
@@ -513,6 +527,70 @@ p {
 }
 .hold.still .h.new {
   box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--frame-inner);
+}
+/* 連消（game-rules §12.6）：蓋在轉輪上的一層格子，照紀錄畫每一盤。格子和轉輪同一個 .c（符號大小與每款的光暈照用），
+   本身透明；播放時轉輪的符號藏起來、背景照舊，掉下來的只有符號。輪與輪之間有縫、同一輪的格子之間沒有，和轉輪一樣。 */
+.casc {
+  position: absolute;
+  inset: calc(9 * var(--u));
+  z-index: 1;
+  display: grid;
+  column-gap: calc(4 * var(--u));
+  overflow: hidden;
+  border-radius: calc(8 * var(--u));
+}
+.casc[hidden] {
+  display: none;
+}
+.mach:has(> .casc:not([hidden])) .strip {
+  visibility: hidden;
+}
+/* 這一盤中獎、下一次會消除的格子：和轉輪上的中獎同一個金框；其他格變暗 */
+.casc:has(.hit) .c:not(.hit) {
+  opacity: 0.32;
+}
+.casc .c.hit .sym {
+  transform: scale(1.08);
+}
+.casc .c.hit::after {
+  content: '';
+  position: absolute;
+  inset: 5%;
+  border: calc(2 * var(--u)) solid var(--win);
+  border-radius: calc(10 * var(--u));
+  box-shadow:
+    0 0 calc(8 * var(--u)) color-mix(in srgb, var(--win) 70%, transparent),
+    inset 0 0 calc(6 * var(--u)) color-mix(in srgb, var(--win) 40%, transparent);
+  pointer-events: none;
+}
+/* 倍數軌（§12.6）：常駐在贏分面板。現在那一格是內圈色的實心，過了的較暗，還沒到的只有外框；不用中獎的金黃 */
+.ladder {
+  display: flex;
+  gap: calc(5 * var(--u));
+  margin: calc(4 * var(--u)) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ladder li {
+  min-width: calc(34 * var(--u));
+  padding: calc(1 * var(--u)) calc(6 * var(--u));
+  border: 1px solid color-mix(in srgb, var(--frame-inner) 45%, transparent);
+  border-radius: calc(8 * var(--u));
+  color: var(--soft);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(12px, calc(14 * var(--u)));
+  font-weight: 700;
+  text-align: center;
+}
+.ladder li.past {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--frame-inner) 14%, transparent);
+}
+.ladder li.on {
+  border-color: var(--frame-inner);
+  background: var(--frame-inner);
+  color: var(--spin-ink);
+  box-shadow: 0 0 calc(10 * var(--u)) color-mix(in srgb, var(--frame-inner) 60%, transparent);
 }
 /* 次要鍵：在主鍵左邊、比主鍵弱（只在鎖定重轉播放時出現） */
 .skip {
@@ -627,6 +705,46 @@ p {
 /* 等寬字沒有中文字形，「剩 3 次」會被撐開：這裡用內文字型 */
 .hh .hn span {
   color: var(--soft);
+}
+/* 說明頁的連消圖解（§12.6）：每一格畫符號；中獎的格子金框（和播放時一樣），新補入的虛線框（和紀錄頁一樣，
+   art-direction §5），兩者都有時金框優先；其他格子調暗，故事只看標了框的格子。下面一排是倍數軌 */
+.hh ol.cs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.cb .sym {
+  width: 86%;
+  height: 86%;
+  object-fit: contain;
+}
+.cb span:not(.hit, .new) .sym {
+  opacity: 0.4;
+}
+.cb .new {
+  outline: max(1px, calc(1.5 * var(--u))) dashed var(--soft);
+  outline-offset: calc(-2 * var(--u));
+  box-shadow: none;
+}
+.cb .hit {
+  outline: none;
+  box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--win);
+}
+.hh ol.lh {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6 * var(--u));
+  margin: calc(12 * var(--u)) 0 calc(6 * var(--u));
+}
+.lh li {
+  display: grid;
+  justify-items: center;
+  padding: calc(3 * var(--u)) calc(10 * var(--u));
+  border: 1px solid color-mix(in srgb, var(--frame-inner) 45%, transparent);
+  border-radius: calc(8 * var(--u));
+  color: var(--soft);
+}
+.lh b {
+  color: var(--frame-inner);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 .sheet table {
   width: 100%;
@@ -835,6 +953,23 @@ p {
   color: var(--soft);
   font-size: max(12px, calc(12 * var(--u)));
 }
+/* 說明的每一段（「×2」「企鵝 4 連 108 × 2 = 216」「累計 332」）不從中間斷行，只在段與段之間換行 */
+.rsp .rn span span {
+  white-space: nowrap;
+}
+/* 連消的每一次掉落：符號小盤面；新補入的格子虛線框（中獎的金框優先） */
+.rsp .sb {
+  gap: 2px;
+  padding: 4px;
+}
+.rsp .sb .c {
+  border-width: 1.5px;
+  border-radius: 6px;
+}
+.rsp .sb .c.new:not(.on) {
+  border-style: dashed;
+  border-color: var(--soft);
+}
 .verdict {
   font-weight: 700;
 }
@@ -942,6 +1077,11 @@ p {
       'bet bet' auto
       'bal spin' calc(92 * var(--u)) / minmax(0, 1fr) calc(170 * var(--u));
   }
+  /* 有倍數軌的款式（第四款）：贏分面板在播放中是標籤、大字、兩行說明加倍數軌，92u 放不下。
+     一開始就留足高度，播放中不長高，轉輪才不會被推動。 */
+  .g:has(> .win .ladder) {
+    grid-template-rows: auto minmax(0, 1fr) calc(132 * var(--u)) auto calc(92 * var(--u));
+  }
   .hd {
     flex-wrap: wrap;
     gap: calc(8 * var(--u)) calc(12 * var(--u));
@@ -975,8 +1115,14 @@ p {
   .chips {
     grid-template-columns: repeat(4, 1fr);
   }
+  /* 次要動作比主鈕弱：直拿時「略過全部」不撐滿整列，只比字寬一點、靠左，在主鈕的左上方 */
+  .skip {
+    width: auto;
+    align-self: flex-start;
+    padding-inline: calc(20 * var(--u));
+  }
   /* 接管主鍵的款式（data-takeover，播放中出現「略過全部」）從閒置就替它留好位置：直拿時轉輪靠底對齊，押注區在播放中變高會把轉輪往上推
-     （L-1601：鎖定重轉一開始轉輪往上跳 55 px，播完再跳回來）。按鈕藏起來時（全域的 [hidden] 是 !important），
+     （L-1601：鎖定重轉一開始轉輪往上跳 55 px、連消 52 px，播完再跳回來）。按鈕藏起來時（全域的 [hidden] 是 !important），
      押注區後面補一塊和它同高的空位。 */
   .g[data-takeover] .bet:has(> .skip[hidden])::after {
     content: '';
@@ -996,6 +1142,22 @@ p {
   }
   .hh ol {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* 連消的圖解直拿時一步一列：盤面在左、說明在右，三個盤面並排時每格只有 20 px、說明斷成九行 */
+  .hh ol.cs {
+    grid-template-columns: 1fr;
+  }
+  .hh ol.cs > li {
+    display: grid;
+    grid-template-columns: minmax(0, 11fr) minmax(0, 9fr);
+    grid-template-rows: auto 1fr;
+    column-gap: calc(12 * var(--u));
+  }
+  .hh ol.cs > li > .mb {
+    grid-row: 1 / 3;
+  }
+  .hh ol.cs .hn {
+    margin-top: 0;
   }
   .rounds button {
     grid-template-columns: auto minmax(0, 1fr) auto;

@@ -1,9 +1,10 @@
-// 驗算面板的重算（game-rules §4、§9）：數字全部來自數學規格的測試向量（neon-orchard §11、neon-quarry §10），
+// 驗算面板的重算（game-rules §4、§9）：數字全部來自數學規格的測試向量（neon-orchard §11、neon-quarry §10、neon-glacier §10），
 // 和伺服器的 internal/fair 用同一組；這裡對不上，代表瀏覽器和伺服器算的不是同一件事。
 import { describe, expect, test } from 'vitest';
 import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { TITLES } from '../shared/title';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
+import { NEON_GLACIER } from '../shared/titles/neon-glacier';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
 import { accept, commitOf, keyOf, replay, verifiable, verify, versionHash } from './verify';
@@ -508,10 +509,203 @@ test('有觸發用的 scatter 的款式還不提供重算，收集條的與沒�
   }
 });
 
+// ───────────── 第四款：連消（neon-glacier §10） ─────────────
+
+const GLACIER_HASH = '5a18fe167f3a6233e3bd74b4bfda4198f574bc18c07fe4b743aaf091fe40a055';
+const GLACIER_COMMIT = 'c89442bf965e3d2df6c944c996fe2012a5de494a11f0e56dd4a23635a6591ec2';
+
+/** 規格 §10 下表的一列：第幾次掉落之後每輪的頂、盤面與中獎（倍數已乘倍數軌）。 */
+interface Drop {
+  readonly tops: number[];
+  readonly board: string;
+  readonly wins: Win[];
+}
+
+interface CascadeVector {
+  readonly nonce: number;
+  readonly stops: number[];
+  readonly board: string;
+  readonly wins: Win[];
+  readonly drops: Drop[];
+  readonly total: number;
+}
+
+const GLACIER: CascadeVector[] = [
+  {
+    nonce: 0,
+    stops: [12, 14, 24, 6, 11],
+    board: 'K P X S F / X X F S A / J J A S P',
+    wins: [win(0, 'AXE', 3, 12)],
+    drops: [{ tops: [11, 13, 23, 6, 11], board: 'Q I P S F / K P F S A / J J A S P', wins: [] }],
+    total: 12,
+  },
+  {
+    nonce: 1,
+    stops: [2, 7, 12, 14, 25],
+    board: 'P S A K F / I S K P I / F I P X K',
+    wins: [],
+    drops: [],
+    total: 0,
+  },
+  {
+    nonce: 17,
+    stops: [22, 3, 22, 10, 17],
+    board: 'Q X J W K / X A P F F / K K X I A',
+    wins: [win(0, 'AXE', 4, 36)],
+    drops: [
+      {
+        tops: [21, 2, 21, 9, 17],
+        board: 'J F K J K / Q A J F F / K K P I A',
+        wins: [win(0, 'KING', 3, 10)],
+      },
+      { tops: [20, 1, 20, 9, 17], board: 'K P I J K / J F J F F / Q A P I A', wins: [] },
+    ],
+    total: 46,
+  },
+  {
+    nonce: 387,
+    stops: [24, 4, 24, 6, 9],
+    board: 'K A X S J / F K F S I / A S A S F',
+    wins: [win(0, 'ACE', 3, 5)],
+    drops: [
+      {
+        tops: [23, 3, 23, 6, 9],
+        board: 'X X P S J / K K X S I / F S F S F',
+        wins: [win(0, 'AXE', 3, 24)],
+      },
+      {
+        tops: [22, 2, 22, 6, 9],
+        board: 'Q F J S J / K K P S I / F S F S F',
+        wins: [win(0, 'FLAKE', 3, 30)],
+      },
+      {
+        tops: [21, 1, 21, 6, 9],
+        board: 'J P K S J / Q K J S I / K S P S F',
+        wins: [win(0, 'KING', 3, 25)],
+      },
+      {
+        tops: [20, 0, 20, 6, 9],
+        board: 'K W I S J / J P J S I / Q S P S F',
+        wins: [win(0, 'JACK', 3, 24)],
+      },
+      // 第 2 輪的頂從 0 往前挪 1 格是 29（取餘數）
+      {
+        tops: [19, 29, 19, 6, 9],
+        board: 'P J F S J / K P I S I / Q S P S F',
+        wins: [win(0, 'PENGUIN', 3, 144)],
+      },
+      { tops: [18, 28, 18, 6, 9], board: 'I Q I S J / K J F S I / Q S I S F', wins: [] },
+    ],
+    total: 252,
+  },
+];
+
+const subsOf = (t: TitleView, x: CascadeVector, bet = 1) =>
+  x.drops.map((d, i) => ({
+    index: i + 1,
+    stops: d.tops,
+    window: board(t, d.board),
+    wins: d.wins.map((w) => ({ ...w, amount: w.multiplier * bet })),
+    values: [],
+  }));
+
+describe('neon-glacier 的測試向量（連消，engine.md §5.7）', () => {
+  const t = NEON_GLACIER;
+  const v = version(t, 'rtp96');
+
+  test('版本雜湊與承諾：標準文字含連消的參數', () => {
+    expect(versionHash(t, v)).toBe(GLACIER_HASH);
+    expect(commitOf(SERVER, GLACIER_HASH, 1)).toBe(GLACIER_COMMIT);
+  });
+
+  test.each(GLACIER)('nonce $nonce：基本局與每一次掉落', (x) => {
+    const got = replay(t, v, K, x.nonce, 1);
+    expect(got.stops).toEqual(x.stops);
+    expect(got.window).toEqual(board(t, x.board));
+    expect(got.wins).toEqual(x.wins);
+    expect(got.subs).toEqual(subsOf(t, x));
+    expect(got.totalWin).toBe(x.total);
+  });
+
+  test('線注 3：每一次掉落的贏分是（已乘倍數軌的）倍數乘線注', () => {
+    const x = GLACIER.find((g) => g.nonce === 387);
+    if (x === undefined) throw new Error('沒有 nonce 387');
+    const got = replay(t, v, K, x.nonce, 3);
+    expect(got.subs).toEqual(subsOf(t, x, 3));
+    expect(got.totalWin).toBe(x.total * 3);
+  });
+
+  test('連消的款式提供重算；鎖定重轉的還沒有', () => {
+    expect(verifiable(NEON_GLACIER)).toBe(true);
+    expect(verifiable(NEON_GEODE)).toBe(false);
+  });
+});
+
 // 版本雜湊要照 engine.md §3.6 把追加流程的機制寫成一行；寫錯時第三步（款式資料）永遠對不上。
 // 第三款還不重算，但雜湊照樣核對，之後做重算時不用再對一次（neon-geode §的版本雜湊表）。
 test('第三款的版本雜湊（標準文字含鎖定重轉的機制那一行）', () => {
   expect(versionHash(NEON_GEODE, version(NEON_GEODE, 'rtp96'))).toBe(
     'f254cc927c74d90e41e0ba807e4d1c666b98335b5403b068de6ec7aa109a00d2',
   );
+});
+
+/** 霓虹冰川 nonce 387 的一局（掉 6 次），線注 2。 */
+function glacierRound(over: Partial<Round> = {}): Round {
+  const x = GLACIER.find((g) => g.nonce === 387);
+  if (x === undefined) throw new Error('沒有 nonce 387');
+  const wins = x.wins.map((w) => ({ ...w, amount: w.multiplier * 2 }));
+  return {
+    roundId: 'g387',
+    titleId: 'neon-glacier',
+    versionId: 'rtp96',
+    versionHash: GLACIER_HASH,
+    rulesVersion: 1,
+    lineBet: 2,
+    totalBet: 50,
+    commit: GLACIER_COMMIT,
+    clientSeed: CLIENT,
+    nonce: 387,
+    stops: x.stops,
+    window: board(NEON_GLACIER, x.board),
+    wins,
+    totalWin: x.total * 2,
+    balanceBefore: 5000,
+    balanceAfter: 5000 - 50 + x.total * 2,
+    timeMs: 1_765_000_000_000,
+    values: [],
+    subs: subsOf(NEON_GLACIER, x, 2),
+    ...over,
+  };
+}
+
+describe('整局驗算：連消', () => {
+  // 序號 387 不是 0：同一期更早的局不在這一頁時，第 5 步只說核對不到，不算不符；這裡只看結果那一步。
+  const resultOf = (r: Round) => failed(NEON_GLACIER, entry(r), [entry(r)], 1)['result'];
+
+  test('與紀錄相同時，結果那一步通過', () => {
+    expect(resultOf(glacierRound())).toBeUndefined();
+  });
+
+  test('改動第 3 次掉落的盤面：標出是哪一次、哪一格', () => {
+    const r = glacierRound();
+    const subs = r.subs.map((s, i) =>
+      i === 2 ? { ...s, window: s.window.map((id, j) => (j === 4 ? 'STAR' : id)) } : s,
+    );
+    expect(resultOf({ ...r, subs })).toEqual(['subs[2].window[4]']);
+  });
+
+  test('改動第 5 次掉落的贏分：贏分與總贏分都不符', () => {
+    const r = glacierRound();
+    const subs = r.subs.map((s, i) =>
+      i === 4 ? { ...s, wins: s.wins.map((w) => ({ ...w, amount: w.amount + 2 })) } : s,
+    );
+    expect(
+      resultOf({ ...r, subs, totalWin: r.totalWin + 2, balanceAfter: r.balanceAfter + 2 }),
+    ).toEqual(['subs[4].wins[0].amount', 'total_win']);
+  });
+
+  test('少記一次掉落：子局數不符', () => {
+    const r = glacierRound();
+    expect(resultOf({ ...r, subs: r.subs.slice(0, 5) })).toEqual(['subs']);
+  });
 });

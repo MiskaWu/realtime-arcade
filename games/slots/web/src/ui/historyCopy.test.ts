@@ -1,7 +1,9 @@
 // 紀錄頁與驗算面板的文字：驗算回報的每個欄位都要有玩家看得懂的名稱，用詞照 D-2026-12-11-C-01 決定 4。
 import { describe, expect, test } from 'vitest';
+import { cascadeOf } from '../shared/cascade';
 import type { HistoryEntry, Round } from '../shared/domain';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
+import { NEON_GLACIER } from '../shared/titles/neon-glacier';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { INITIAL, canReseed } from '../state/game';
 import type { State } from '../state/game';
@@ -12,6 +14,7 @@ import {
   RESEED_HELP,
   STEP,
   UNREVEALED,
+  cascadeRows,
   diffText,
   fieldText,
   listHead,
@@ -23,6 +26,7 @@ import {
   timeText,
   verdictText,
   versionText,
+  winFacts,
   winText,
 } from './historyCopy';
 
@@ -80,6 +84,35 @@ describe('驗算的欄位名稱', () => {
   ];
   test.each(fields)('%s → %s', (field, text) => {
     expect(fieldText(field)).toBe(text);
+  });
+
+  // 子局的欄位依追加流程叫法：連消是「第幾次掉落」，鎖定重轉是「第幾轉」
+  test.each([
+    ['subs', '掉落次數'],
+    ['subs[2].index', '第 3 次掉落的次序'],
+    ['subs[2].stops[1]', '第 3 次掉落的第 2 輪停點'],
+    ['subs[2].window[4]', '第 3 次掉落的盤面第 5 格'],
+    ['subs[4].wins', '第 5 次掉落的中獎筆數'],
+    ['subs[4].wins[0].amount', '第 5 次掉落的第 1 筆中獎的贏分'],
+  ])('連消 %s → %s', (field, text) => {
+    expect(fieldText(field, NEON_GLACIER)).toBe(text);
+  });
+
+  test('鎖定重轉的子局叫「第幾轉」；不知道款式時照樣寫得出來', () => {
+    expect(fieldText('subs', NEON_GEODE)).toBe('重轉次數');
+    expect(fieldText('subs[0].window[3]', NEON_GEODE)).toBe('第 1 轉的盤面第 4 格');
+    expect(fieldText('subs[1].window[0]')).toBe('第 2 次追加的盤面第 1 格');
+  });
+
+  test('驗算結論與不符的欄位也用這一款的叫法', () => {
+    const d = { field: 'subs[2].window[4]', recorded: 'STAR', computed: 'ACE' };
+    expect(diffText(d, NEON_GLACIER)[0]).toBe('第 3 次掉落的盤面第 5 格');
+    const v = {
+      ok: false,
+      steps: [{ key: 'result' as const, ok: false, diffs: [d], note: '' }],
+      sentSeedKnown: true,
+    };
+    expect(verdictText(v, NEON_GLACIER)).toContain('第 3 次掉落的盤面第 5 格不同');
   });
 
   test('不認得的欄位原樣顯示，不吞掉', () => {
@@ -335,5 +368,100 @@ describe('紀錄頁的鎖定重轉明細', () => {
   test('沒有觸發的局、沒有鎖定重轉的款式都沒有明細', () => {
     expect(respinRows(NEON_GEODE, round({ titleId: 'neon-geode' }))).toEqual([]);
     expect(respinRows(NEON_ORCHARD, geode)).toEqual([]);
+  });
+});
+
+describe('連消的明細（第四款 G10）', () => {
+  /** 規格的寫法：上／中／下三列，每列第 1 到第 5 輪。 */
+  const board = (s: string): string[] => {
+    const rows = s.split('／').map((r) => r.trim().split(' '));
+    const id = (c: string) => NEON_GLACIER.symbols.find((x) => x.code === c)?.id ?? c;
+    return Array.from({ length: 15 }, (_, i) => id(rows[i % 3]?.[Math.floor(i / 3)] ?? ''));
+  };
+  const w = (symbol: string, count: number, multiplier: number) => ({
+    line: 0,
+    symbol,
+    count,
+    multiplier,
+    amount: multiplier,
+  });
+  // neon-glacier §10 nonce 17：基本局冰斧 4 連 36；第 1 次掉落 K 3 連 5 × 2 = 10；第 2 次沒有再中獎
+  const glacier = round({
+    titleId: 'neon-glacier',
+    totalBet: 25,
+    window: board('Q X J W K ／ X A P F F ／ K K X I A'),
+    wins: [w('AXE', 4, 36)],
+    subs: [
+      {
+        index: 1,
+        stops: [21, 2, 21, 9, 17],
+        window: board('J F K J K ／ Q A J F F ／ K K P I A'),
+        wins: [w('KING', 3, 10)],
+        values: [],
+      },
+      {
+        index: 2,
+        stops: [20, 1, 20, 9, 17],
+        window: board('K P I J K ／ J F J F F ／ Q A P I A'),
+        wins: [],
+        values: [],
+      },
+    ],
+    totalWin: 46,
+  });
+
+  test('每一次掉落一列：倍數、這一次的贏分（贏分 × 倍數）與累計', () => {
+    expect(cascadeRows(NEON_GLACIER, glacier).map((r) => [r.label, r.note])).toEqual([
+      ['第 1 次掉落', '×2・K 3 連 5 × 2 = 10・累計 46'],
+      ['第 2 次掉落', '×3・沒有再中獎・累計 46'],
+    ]);
+  });
+
+  test('每一盤照紀錄畫，標出這一盤中獎的格子與新補入的格子', () => {
+    const [first, second] = cascadeRows(NEON_GLACIER, glacier);
+    expect(first?.window).toEqual(glacier.subs[0]?.window);
+    expect(first?.won).toEqual([2, 5, 6]);
+    expect(first?.fresh).toEqual([0, 3, 6, 9]);
+    expect(second?.won).toEqual([]);
+    expect(second?.fresh).toEqual([0, 3, 6]);
+  });
+
+  test('掉到上限那一次照樣標出中獎，並寫明不再消除', () => {
+    const max = cascadeOf(NEON_GLACIER)?.maxDrops ?? 0;
+    expect(max).toBe(50);
+    const one = { ...glacier.subs[0], index: 1 } as Round['subs'][number];
+    const many = round({
+      ...glacier,
+      subs: Array.from({ length: max }, (_, i) => ({
+        ...one,
+        index: i + 1,
+      })),
+    });
+    const last = cascadeRows(NEON_GLACIER, many).at(-1);
+    expect(last?.label).toBe(`第 ${String(max)} 次掉落`);
+    expect(last?.note).toContain('到上限，不再消除');
+    expect(last?.won).toEqual([2, 5, 6]);
+  });
+
+  // 2026-12-16 介面審查：明細表只列基本局的「中獎 1」，加起來對不上總贏分
+  test('贏分明細：連消的局分開列基本局與掉落後，加起來是總贏分（game-rules §9.3）', () => {
+    expect(winFacts(NEON_GLACIER, glacier)).toEqual([
+      ['基本局中獎 1', '冰斧 4 連・36'],
+      ['掉落後的贏分', '10（掉落 2 次，每一次在上面的連消）'],
+    ]);
+  });
+
+  test('沒有連消的局、別的款式，贏分明細照舊是「中獎 n」', () => {
+    const r = round();
+    expect(winFacts(NEON_ORCHARD, r)).toEqual(
+      r.wins.map((x, i) => [`中獎 ${String(i + 1)}`, winText(NEON_ORCHARD, x, r.wins)]),
+    );
+    expect(winFacts(NEON_GLACIER, round({ ...glacier, subs: [] }))[0]?.[0]).toBe('中獎 1');
+  });
+
+  test('沒有連消的局、別的款式都沒有明細', () => {
+    expect(cascadeRows(NEON_GLACIER, round({ titleId: 'neon-glacier' }))).toEqual([]);
+    expect(cascadeRows(NEON_ORCHARD, glacier)).toEqual([]);
+    expect(respinRows(NEON_GLACIER, glacier)).toEqual([]);
   });
 });

@@ -1,0 +1,95 @@
+/* 第四款「霓虹冰川」的主題（art-direction §2 的「每款」與光暈表；D-2026-12-16-S2-01 決定 3 選的冰川版關鍵畫面）。
+   冰白外圈、萊姆綠內圈與主鈕；金黃照舊只給中獎。倍數軌現在那一格用萊姆綠（--frame-inner），不用金黃。 */
+#app[data-title='neon-glacier'] {
+  --wall: #070b14;
+  --bg-img: url('../../assets/neon-glacier/bg.webp');
+  --frame-outer: #e0f2fe;
+  --frame-inner: #a3e635;
+  --spin: #a3e635;
+  --spin-rim: #e0f2fe;
+  --spin-ink: #0a0f14;
+  --win: #fbbf24;
+}
+#app[data-title='neon-glacier'] [data-s='WILD'] {
+  --glow: #67e8f9;
+}
+#app[data-title='neon-glacier'] [data-s='STAR'] {
+  --glow: #86efac;
+}
+#app[data-title='neon-glacier'] [data-s='PENGUIN'] {
+  --glow: #60a5fa;
+}
+#app[data-title='neon-glacier'] [data-s='AXE'] {
+  --glow: #c084fc;
+}
+#app[data-title='neon-glacier'] [data-s='FLAKE'] {
+  --glow: #e0f2fe;
+}
+#app[data-title='neon-glacier'] [data-s='ACE'] {
+  --glow: #f472b6;
+}
+#app[data-title='neon-glacier'] [data-s='KING'] {
+  --glow: #2dd4bf;
+}
+#app[data-title='neon-glacier'] [data-s='QUEEN'] {
+  --glow: #e879f9;
+}
+#app[data-title='neon-glacier'] [data-s='JACK'] {
+  --glow: #818cf8;
+}
+#app[data-title='neon-glacier'] [data-s='ICE'] {
+  --glow: #94a3b8;
+  /* 冰塊框裡的淡冰色：盤面與說明頁的圖解共用（下面兩條規則） */
+  --ice-fill: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--glow) 34%, transparent),
+    color-mix(in srgb, var(--glow) 8%, transparent) 75%
+  );
+}
+/* 冰晶是百搭、要最顯眼（art-direction §9 S09）：生成圖裡它和其他符號一樣大，所以本體大一號、三圈光 */
+#app[data-title='neon-glacier'] .c .sym[data-s='WILD'] {
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+  filter: drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(10 * var(--u)) color-mix(in srgb, var(--glow) 65%, transparent))
+    drop-shadow(0 0 calc(20 * var(--u)) color-mix(in srgb, var(--glow) 50%, transparent));
+}
+/* 顯眼的順序是冰晶、北極星、其他、冰塊（art-direction §9 S09、§11）。生成圖的亮度不照這個順序（2026-12-16 素材審查：
+   雪花比冰晶亮、北極星第五、冰塊撐滿整格），所以在這裡調，不重生圖。渲染後每格的亮度總和（1280×720）：
+   冰晶 3666、北極星 2904、K 2172、雪花 1700、企鵝 1589、…、冰塊 606（含框裡的填色）。 */
+#app[data-title='neon-glacier'] .c .sym[data-s='STAR'] {
+  inset: 6%;
+  width: 88%;
+  height: 88%;
+  filter: brightness(1.6) drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(10 * var(--u)) color-mix(in srgb, var(--glow) 65%, transparent))
+    drop-shadow(0 0 calc(16 * var(--u)) color-mix(in srgb, var(--glow) 50%, transparent));
+}
+#app[data-title='neon-glacier'] .c .sym[data-s='FLAKE'] {
+  filter: brightness(0.75) drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(9 * var(--u)) color-mix(in srgb, var(--glow) 45%, transparent));
+}
+#app[data-title='neon-glacier'] .c .sym[data-s='PENGUIN'] {
+  filter: brightness(0.9) drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(9 * var(--u)) color-mix(in srgb, var(--glow) 55%, transparent));
+}
+/* 冰塊不賠、也不會消除：最不顯眼。生成圖是撐滿整格的方框，所以本體小一號、七成不透明、只有一圈淡光。
+   方框中間是空的，掉落時空出來的位子會分不出是空格還是冰塊（2026-12-16 介面審查）：框裡填一層由亮到暗的淡冰色，
+   圓角和圖裡的方框一致，看起來是一塊實心的冰。 */
+#app[data-title='neon-glacier'] .c .sym[data-s='ICE'] {
+  inset: 15%;
+  width: 70%;
+  height: 70%;
+  border-radius: 22%;
+  background: var(--ice-fill);
+  opacity: 0.7;
+  filter: drop-shadow(0 0 calc(3 * var(--u)) color-mix(in srgb, var(--glow) 60%, transparent));
+}
+/* 說明頁圖解裡的冰塊和盤面上同一個樣子：本體小一號、框裡填色 */
+#app[data-title='neon-glacier'] .cb .sym[data-s='ICE'] {
+  width: 72%;
+  height: 72%;
+  border-radius: 22%;
+  background: var(--ice-fill);
+}
