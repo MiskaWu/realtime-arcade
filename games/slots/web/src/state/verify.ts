@@ -10,6 +10,7 @@ import type {
   VersionData,
   Win,
 } from '../shared/domain';
+import { meterOf } from '../shared/meter';
 
 /** 這一版前端認得的規則版本（game-rules 開頭的 rules_version）。 */
 const RULES_VERSION = 1;
@@ -216,11 +217,11 @@ function betUnits(t: TitleView): number {
 // ───────────── 整局驗算 ─────────────
 
 /**
- * 這個面板會不會重算這一款。追加流程（鎖定重轉）的重算還沒做（第三款驗收 G11）：有追加流程的款式不提供重算，
- * 紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。
+ * 這個面板會不會重算這一款。追加流程（鎖定重轉）與收集條的重算還沒做（第三款驗收 G11、第五款 H11）：這兩種款式不提供重算，
+ * 紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。收集條的付出含在總贏分，只算路數會判成不符。
  */
 export function verifiable(t: TitleView): boolean {
-  return t.feature === undefined;
+  return t.feature === undefined && meterOf(t) === null;
 }
 
 /** §9 的五個步驟：承諾、開獎亂數、款式資料、結果、序號。 */

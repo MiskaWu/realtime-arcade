@@ -182,6 +182,7 @@ describe('這一期不是在這個瀏覽器啟用的（game-rules §2.3 第 3 �
       active,
       pending,
       unacked: null,
+      meter: null,
     }) as const;
   const enter = (
     s: State,

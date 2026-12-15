@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { meterOf } from './meter';
 import { TITLES, pickTitle, stripIds, symbolName } from './title';
 
 const files = import.meta.glob<string>('../../../titles/*/**/*.yaml', {
@@ -58,6 +59,16 @@ describe.each(TITLES)('$id', (t) => {
         `params: {symbol: ${f.symbol}, trigger: ${f.trigger}, respins: ${f.respins}, odds: "${f.odds}", values: [${f.values.join(', ')}], full: ${f.full}}`,
       );
     }
+
+    // 收集條的參數和 title.yaml 相同；沒有 meter 的款式查不到參數（game-rules §9.4）。
+    const m = meterOf(t);
+    expect(title.includes('- id: meter\n')).toBe(m !== null);
+    if (m !== null) {
+      expect(title).toContain(
+        `- id: meter\n    params: {symbol: ${m.symbol}, cells: ${m.cells}, value: ${m.value}}`,
+      );
+      expect(t.symbols.find((s) => s.id === m.symbol)?.kind).toBe('scatter');
+    }
   });
 
   test('輪帶只用這一款的符號', () => {
@@ -75,6 +86,8 @@ test('網址選款：沒有或不認得就是第一款', () => {
   expect(pickTitle('?title=neon-quarry').id).toBe('neon-quarry');
   expect(symbolName(pickTitle('?title=neon-quarry'), 'WILD')).toBe('礦燈');
   expect(pickTitle('?title=neon-geode').feature?.symbol).toBe('CLUSTER');
+  expect(meterOf(pickTitle('?title=neon-hive'))?.symbol).toBe('NECTAR');
+  expect(meterOf(pickTitle('?title=neon-geode'))).toBeNull();
   expect(symbolName(pickTitle(''), 'WILD')).toBe('百搭星');
   expect(symbolName(pickTitle(''), 'X')).toBe('X');
 });

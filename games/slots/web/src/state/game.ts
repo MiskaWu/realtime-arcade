@@ -4,6 +4,7 @@ import type {
   ActiveSeed,
   ClientMsg,
   LoginError,
+  MeterState,
   PendingSeed,
   Round,
   SeedRecord,
@@ -116,6 +117,11 @@ export interface State {
   readonly warning: Warning | null;
   /** 上次暫停的那一局；呼叫端存進 localStorage，重新整理後提示，下一次旋轉就清掉。 */
   readonly flagged: Settled | null;
+  /**
+   * 畫面上的收集條：Welcome 帶的，或最後一局停輪那一步換成的局後，和餘額同一時間換；沒有收集條的款式是 null（game-rules §12.7）。
+   * 有未確認的局時 Welcome 帶的就是它的局後，所以先照局後畫。
+   */
+  readonly meter: MeterState | null;
 }
 
 export type Event =
@@ -173,6 +179,7 @@ export const INITIAL: State = {
   foreign: false,
   warning: null,
   flagged: null,
+  meter: null,
 };
 
 /** 第 1 次重送在 3 秒後，之後每 5 秒；最多 3 次，再沒有回應就重建連線（game-rules §16）。 */
@@ -483,6 +490,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
         ...s,
         phase: 'idle',
         balance: s.round.balanceAfter,
+        meter: s.round.meter?.after ?? s.meter,
         presented: s.round.roundId,
         held: null,
       };
@@ -512,6 +520,7 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     pending: m.pending,
     version: m.version,
     versionId: m.versionId,
+    meter: m.meter,
   };
   // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分，餘額照伺服器這次說的。
   if (s.seed !== null && m.active === null) return reset(base);

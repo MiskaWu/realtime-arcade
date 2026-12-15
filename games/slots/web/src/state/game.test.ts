@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
+import type { ActiveSeed, MeterState, Round, SeedRecord, ServerMsg } from '../shared/domain';
 import {
   INITIAL,
   REPLAY_HOLD_MS,
@@ -37,6 +37,7 @@ function welcome(over: Partial<ServerMsg & { type: 'welcome' }> = {}): Event {
     active: ACTIVE,
     pending: { commit: 'p2', version: V },
     unacked: null,
+    meter: null,
     ...over,
   };
 }
@@ -1222,5 +1223,49 @@ describe('玩家換種子（game-rules §2.1「要求換種子」、§2.3 第 1�
     expect(s.versionId).toBe('rtp96');
     expect(s.pending).toEqual({ commit: 'p2', version: V });
     expect(s.revealed).toBeNull();
+  });
+});
+
+describe('收集條（game-rules §12.7）', () => {
+  const M = (cells: number, banked: number, lastRoundId = ''): MeterState => ({
+    cells,
+    banked,
+    lastRoundId,
+  });
+
+  test('進場照 Welcome 的收集條畫；沒有收集條的款式是 null', () => {
+    expect(run(INITIAL, welcome({ meter: M(5, 40, 'r9') })).s.meter).toEqual(M(5, 40, 'r9'));
+    expect(ready().meter).toBeNull();
+  });
+
+  test('停輪之前照局前畫，停輪的那一步才換成局後：不預先亮格', () => {
+    const start = run(INITIAL, welcome({ meter: M(17, 136, 'r1') }), { type: 'spin' });
+    let s = start.s;
+    const id = spinId(start.fx);
+    const meter = { before: M(17, 136, 'r1'), after: M(0, 0, id), drops: 3, paid: 160 };
+    ({ s } = run(s, {
+      type: 'spinResult',
+      round: round(id, { meter, totalWin: 160, balanceAfter: 5150 }),
+    }));
+    expect(s.phase).toBe('landing');
+    expect(s.meter).toEqual(M(17, 136, 'r1'));
+    ({ s } = run(s, { type: 'landed' }));
+    expect(s.meter).toEqual(M(0, 0, id));
+    expect(s.balance).toBe(5150);
+  });
+
+  test('有未確認的局：先照它的局後畫（Welcome 帶的就是局後），停輪後不變', () => {
+    const meter = { before: M(2, 16, 'x'), after: M(3, 24, 'old'), drops: 1, paid: 0 };
+    const r = round('old', { meter });
+    const { s } = run(INITIAL, welcome({ unacked: r, active: SETTLED, meter: M(3, 24, 'old') }));
+    expect(s.phase).toBe('landing');
+    expect(s.meter).toEqual(M(3, 24, 'old'));
+    expect(run(s, { type: 'landed' }).s.meter).toEqual(M(3, 24, 'old'));
+  });
+
+  test('斷線重連：照新的 Welcome 恢復（別的分頁轉過的局也算進去）', () => {
+    const s = run(INITIAL, welcome({ meter: M(4, 32, 'a') })).s;
+    const back = run(s, { type: 'down' }, welcome({ meter: M(6, 48, 'b') })).s;
+    expect(back.meter).toEqual(M(6, 48, 'b'));
   });
 });

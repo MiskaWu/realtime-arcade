@@ -23,6 +23,8 @@ import type { FeaturePlayer } from './player';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
+import { meterHtml } from './meter';
+import { meterOf } from '../shared/meter';
 
 export interface Actions {
   spin(): void;
@@ -65,11 +67,12 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-const shell = (t: TitleView): string => `<main class="g">
+const shell = (t: TitleView): string => `<main class="g${meterOf(t) === null ? '' : ' mt'}">
 <header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool rec" type="button">紀錄</button><button class="tool help" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
+${meterOf(t) === null ? '' : '<div class="box meter" data-testid="meter"></div>'}
 <div class="box bet"><span class="lb"></span><div class="chips" role="group" aria-label="線注"></div><button class="skip" type="button" data-testid="skip" hidden>略過全部</button></div>
 <button class="spin" type="button" data-testid="spin">旋轉</button>
 </main>
@@ -172,9 +175,17 @@ export class View {
       this.showResult(s.round);
     else if (before?.phase === 'waiting') this.abandon();
     this.text('.bal .num', fmt(shownBalance(s)));
+    this.renderMeter(s, before);
     this.renderStatus(s);
     this.renderHalt(s);
     this.hist.renderState(s, before);
+  }
+
+  /** 收集條照 State.meter 畫（停輪那一步才換成局後，§12.7）；沒有收集條的款式沒有這一塊。 */
+  private renderMeter(s: State, before: State | null): void {
+    const p = meterOf(this.t);
+    if (p === null || (before !== null && before.meter === s.meter)) return;
+    must(this.root, '.meter').innerHTML = meterHtml(p, s.meter);
   }
 
   /** 紀錄頁的資料（App 收到 HistoryPage 或等太久時）。 */
