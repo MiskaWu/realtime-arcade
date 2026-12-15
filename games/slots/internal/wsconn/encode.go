@@ -43,6 +43,9 @@ func welcome(st settle.State, info settle.Info) *pb.Welcome {
 	if st.Unacked != nil {
 		w.Unacked = round(st.Unacked)
 	}
+	if info.Meter {
+		w.Meter = meter(&st.Account.Meter)
+	}
 	return w
 }
 
@@ -66,10 +69,19 @@ func round(r *settle.Round) *pb.Round {
 		BalanceBefore: r.BalanceBefore, BalanceAfter: r.BalanceAfter, TimeMs: r.At.UnixMilli(),
 		Stops: stops(r.Stops), Wins: wins(r.Wins), Values: r.Values,
 	}
+	if r.MeterBefore != nil && r.MeterAfter != nil {
+		out.MeterBefore, out.MeterAfter = meter(r.MeterBefore), meter(r.MeterAfter)
+		out.MeterDrops, out.MeterPaid = int32(r.MeterDrops), r.MeterPaid
+	}
 	for _, s := range r.Subs {
 		out.FreeSpins = append(out.FreeSpins, &pb.FreeSpin{Index: int32(s.Index), Stops: stops(s.Stops), Window: s.Window, Wins: wins(s.Wins), Values: s.Values})
 	}
 	return out
+}
+
+// meter 是收集條的協定形式（game-rules §9.4）。
+func meter(m *settle.Meter) *pb.Meter {
+	return &pb.Meter{Cells: int32(m.Cells), Banked: m.Banked, LastRoundId: m.Last}
 }
 
 func stops(s []int) []int32 {

@@ -21,62 +21,147 @@ func TestLedgerConservation(t *testing.T) {
 	var b [8]byte
 	_, _ = crand.Read(b[:])
 	for _, seed := range []uint64{1, 2, 3, 20261209, binary.LittleEndian.Uint64(b[:])} {
-		t.Run(fmt.Sprint("seed=", seed), func(t *testing.T) {
-			t.Parallel()
-			rng := prng(seed)
-			w := newWorld(t, "v1", nil)
-			gm := adjusterFor(w, MaxAdjustKeys)
-			w.gmApplied = map[string]bool{}
-			players := []string{"p1", "p2", "p3"}
-			opened := map[string]bool{}
-			next, settled, adjusted := 0, 0, 0
-			for step := range 1500 {
-				p := players[rng.intn(len(players))]
-				w.advance(time.Duration(rng.intn(20)) * time.Second)
-				acc := w.enterQuietly(t, p)
-				opened[p] = true
-				if acc.Unacked != "" && rng.intn(3) > 0 { // 有時候晚一點才確認，有時候一直沒確認就繼續送
-					_, _ = w.Ack(t.Context(), p, acc.Unacked)
-				}
-				req := SpinRequest{RoundID: rid(next), Title: "test", LineBet: []int64{1, 2, 5, 10, 10, 3}[rng.intn(6)], Commit: acc.Active.Commit}
-				switch rng.intn(7) {
-				case 0: // 重送以前的局（可能是別人的局號）
-					req.RoundID = rid(rng.intn(next + 1))
-				case 1:
-					req.Commit[0]++
-				case 2:
-					_, _ = w.Activate(t.Context(), p, "c", acc.Pending.Commit)
-					req = SpinRequest{}
-				case 3: // GM 調整：鍵從小的集合裡挑，會重送、換內容；金額可正可負，扣回可能超過錢包
-					key := fmt.Sprint("g", rng.intn(40))
-					x := Adjustment{Key: key, Title: "test", Player: p, Amount: int64(rng.intn(6001) - 3000), Note: "隨機"}
-					if x.Amount == 0 {
-						x.Amount = 1
-					}
-					if _, err := gm.Adjust(t.Context(), x, nil); err == nil && !w.gmApplied[key] {
-						w.gmApplied[key] = true
-						w.gmNet += x.Amount
-						adjusted++
-					}
-					req = SpinRequest{}
-				default:
-					next++
-				}
-				if req.RoundID != "" {
-					if r, err := w.Spin(t.Context(), p, req); err == nil {
-						settled++
-						if rng.intn(4) > 0 {
-							_, _ = w.Ack(t.Context(), p, r.ID)
-						}
-					}
-				}
-				checkLedger(t, w, opened, step)
-			}
-			if settled < 100 || adjusted < 10 {
-				t.Fatalf("只結算了 %d 局、GM 調整生效 %d 筆，序列沒有測到東西", settled, adjusted)
-			}
-		})
+		// 有收集條的款式（驗收 c-neon-hive H5）：同一串操作，另外每一步斷言收集條的鏈與「入帳 + 存量 = 回報」。
+		for _, withMeter := range []bool{false, true} {
+			t.Run(fmt.Sprint("seed=", seed, "/meter=", withMeter), func(t *testing.T) {
+				t.Parallel()
+				ledgerSequence(t, seed, withMeter)
+			})
+		}
 	}
+}
+
+// ledgerSequence 是 TestLedgerConservation 的一串隨機操作；withMeter 時款式有收集條。
+// ledgerSequence 是 TestLedgerConservation 的一串隨機操作；withMeter 時款式有收集條。
+func ledgerSequence(t *testing.T, seed uint64, withMeter bool) {
+	t.Helper()
+	rng := prng(seed)
+	w := newWorld(t, "v1", nil)
+	if withMeter {
+		w = meterWorld(t, "v1", nil)
+	}
+	book := meterBook{}
+	gm := adjusterFor(w, MaxAdjustKeys)
+	w.gmApplied = map[string]bool{}
+	players := []string{"p1", "p2", "p3"}
+	opened := map[string]bool{}
+	next, settled, adjusted := 0, 0, 0
+	for step := range 1500 {
+		p := players[rng.intn(len(players))]
+		w.advance(time.Duration(rng.intn(20)) * time.Second)
+		acc := w.enterQuietly(t, p)
+		opened[p] = true
+		if acc.Unacked != "" && rng.intn(3) > 0 { // 有時候晚一點才確認，有時候一直沒確認就繼續送
+			_, _ = w.Ack(t.Context(), p, acc.Unacked)
+		}
+		req := SpinRequest{RoundID: rid(next), Title: "test", LineBet: []int64{1, 2, 5, 10, 10, 3}[rng.intn(6)], Commit: acc.Active.Commit}
+		switch rng.intn(7) {
+		case 0: // 重送以前的局（可能是別人的局號）
+			req.RoundID = rid(rng.intn(next + 1))
+		case 1:
+			req.Commit[0]++
+		case 2:
+			_, _ = w.Activate(t.Context(), p, "c", acc.Pending.Commit)
+			req = SpinRequest{}
+		case 3: // GM 調整：鍵從小的集合裡挑，會重送、換內容；金額可正可負，扣回可能超過錢包
+			key := fmt.Sprint("g", rng.intn(40))
+			x := Adjustment{Key: key, Title: "test", Player: p, Amount: int64(rng.intn(6001) - 3000), Note: "隨機"}
+			if x.Amount == 0 {
+				x.Amount = 1
+			}
+			if _, err := gm.Adjust(t.Context(), x, nil); err == nil && !w.gmApplied[key] {
+				w.gmApplied[key] = true
+				w.gmNet += x.Amount
+				adjusted++
+			}
+			req = SpinRequest{}
+		default:
+			next++
+		}
+		if req.RoundID != "" {
+			if r, err := w.Spin(t.Context(), p, req); err == nil {
+				settled++
+				book.record(t, p, r, withMeter, step)
+				if rng.intn(4) > 0 {
+					_, _ = w.Ack(t.Context(), p, r.ID)
+				}
+			}
+		}
+		checkLedger(t, w, opened, step)
+		book.check(t, w, opened, step)
+	}
+	if settled < 100 || adjusted < 10 {
+		t.Fatalf("只結算了 %d 局、GM 調整生效 %d 筆，序列沒有測到東西", settled, adjusted)
+	}
+	if withMeter && book.fills() < 5 {
+		t.Fatalf("收集條只滿了 %d 次，序列沒有測到滿格", book.fills())
+	}
+}
+
+// meterBook 照每位玩家結算過的局，記下入帳與回報的合計、最後一局的局後（驗收 c-neon-hive H5）。
+type meterBook map[string]*meterTally
+
+type meterTally struct {
+	seen               map[string]bool
+	credited, returned int64
+	last               Meter
+	fills              int
+}
+
+// record 記一局：重送拿回的舊紀錄不再算；新的一局局前要接上這位玩家上一局的局後（鏈不斷、不重複存入）。
+func (b meterBook) record(t *testing.T, player string, r Round, withMeter bool, step int) {
+	t.Helper()
+	if !withMeter {
+		if r.MeterBefore != nil || r.MeterAfter != nil || r.MeterPaid != 0 {
+			t.Fatalf("第 %d 步：沒有收集條的款式帶了收集條欄位", step)
+		}
+		return
+	}
+	k := b[player]
+	if k == nil {
+		k = &meterTally{seen: map[string]bool{}}
+		b[player] = k
+	}
+	if k.seen[r.ID] {
+		return
+	}
+	k.seen[r.ID] = true
+	if *r.MeterBefore != k.last {
+		t.Fatalf("第 %d 步：%s 的局 %s 局前 %+v，上一局的局後是 %+v", step, player, r.ID, *r.MeterBefore, k.last)
+	}
+	var base int64
+	for _, x := range r.Wins {
+		base += x.Amount
+	}
+	k.credited += r.TotalWin
+	k.returned += base + int64(r.MeterDrops)*testRule.Value*r.LineBet
+	k.last = *r.MeterAfter
+	if r.MeterPaid > 0 {
+		k.fills++
+	}
+}
+
+// check：每一步之後，每位玩家的帳戶收集條等於最後一局的局後，而且入帳合計 + 存量 = 回報合計。
+func (b meterBook) check(t *testing.T, w *world, opened map[string]bool, step int) {
+	t.Helper()
+	for p := range opened {
+		k := b[p]
+		if k == nil {
+			continue
+		}
+		got := w.state(t, p).Account.Meter
+		if got != k.last || k.credited+got.Banked != k.returned {
+			t.Fatalf("第 %d 步：%s 的收集條 %+v（最後一局的局後 %+v），入帳 %d + 存量 %d ≠ 回報 %d", step, p, got, k.last, k.credited, got.Banked, k.returned)
+		}
+	}
+}
+
+func (b meterBook) fills() int {
+	n := 0
+	for _, k := range b {
+		n += k.fills
+	}
+	return n
 }
 
 func (w *world) enterQuietly(t *testing.T, player string) Account {
