@@ -1,6 +1,7 @@
 // Package gamelink 把 GM 的帳本連接埠接到遊戲 GM 監聽上的兩個端點，經 platform/svclink 呼叫（ADR-0006 決策 2、7，ADR-0005 決策 3、4）：
-// POST /gm/v1/adjust（寫入）與 GET /gm/v1/balance（讀取）。格式由兩邊共用的樣例定，platform/gm/testdata/gamelink_examples.json；
-// 遊戲的端點測試與這裡的測試讀同一份。
+// POST <路徑根>/adjust（寫入）與 GET <路徑根>/balance（讀取）。只有一本帳的遊戲（百家樂）路徑根是 /gm/v1；有款式的遊戲（老虎機）
+// 每一款各一本帳、在 GM 是一個遊戲項目，路徑根是 /gm/v1/titles/<款式>。格式由兩邊共用的樣例定，platform/gm/testdata/gamelink_examples.json；
+// 遊戲的端點測試與這裡的測試讀同一份，路徑根不影響本文與回應。
 //
 // 遊戲有兩個位子、各一本記憶體帳本，所以寫入不跨位子：Pin 取得目前回應的位子與開機編號（標記寫成「位子/開機編號」），
 // GM 把標記和意圖一起留下；Post 只打標記的那個位子，帶同一個冪等鍵。對不上（換了位子、重開過）回 gm.ErrLedgerTargetChanged，
@@ -16,6 +17,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -23,17 +25,46 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
-// 遊戲 GM 監聽上的兩個端點（svclink 的控制範圍）。
-const (
-	AdjustPath  = "/gm/v1/adjust"
-	BalancePath = "/gm/v1/balance"
-)
+// Base 是遊戲 GM 監聽上一本帳的路徑根（svclink 的控制範圍）：調整在 <根>/adjust、查餘額在 <根>/balance。零值就是 Root。
+type Base struct{ path string }
+
+// Root 是只有一本帳的遊戲的路徑根 /gm/v1。
+var Root = Base{}
+
+const rootPath = "/gm/v1"
+
+// titleID 是款式 id 的格式：小寫英數，以單一連字號分段，最長 64 個字元（放進路徑不用跳脫，也拼不出別的路徑）。
+var titleID = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// Title 是有款式的遊戲裡一款的路徑根 /gm/v1/titles/<款式>。款式不合格式時回錯。
+func Title(id string) (Base, error) {
+	if len(id) > 64 || !titleID.MatchString(id) {
+		return Base{}, fmt.Errorf("款式 %q 要是小寫英數與單一連字號、最長 64 個字元：%w", id, ErrTitle)
+	}
+	return Base{path: rootPath + "/titles/" + id}, nil
+}
+
+func (b Base) root() string {
+	if b.path == "" {
+		return rootPath
+	}
+	return b.path
+}
+
+// Adjust 是調整的路徑。
+func (b Base) Adjust() string { return b.root() + "/adjust" }
+
+// Balance 是查餘額的路徑（不含查詢字串）。
+func (b Base) Balance() string { return b.root() + "/balance" }
 
 const (
 	maxReply   = 4 << 10 // 回應本文的上限；樣例的回應都在一百位元組以內
 	maxTargets = 64      // 這個行程記得的位子數；每次部署多一個開機編號，超過就全部忘掉（之後重查）
 	keyPrefix  = "gm/"
 )
+
+// ErrTitle 是款式不合格式，建不出路徑根。
+var ErrTitle = errors.New("款式不合格式")
 
 // ErrUnknown 是沒有拿到確定的結果：連不上、逾時、遊戲的帳本滿了、回應看不懂或不在樣例的表上。
 var ErrUnknown = errors.New("遊戲沒有給確定的結果")
@@ -45,17 +76,21 @@ type Client interface {
 	Write(ctx context.Context, t svclink.Target, req svclink.Request) (*svclink.Response, error)
 }
 
-// Ledger 是一款遊戲經 GM 監聽提供的帳本；實作 gm.Ledger 與 gm.Pinner。可以同時使用。
+// Ledger 是一本遊戲帳經 GM 監聽提供的帳本；實作 gm.Ledger 與 gm.Pinner。可以同時使用。
 type Ledger struct {
 	client Client
+	base   Base
 
 	mu      sync.Mutex
 	targets map[string]svclink.Target // 標記 → 取得時連到的那個位址（svclink.Target 帶著位址，只在這個行程裡有效）
 }
 
-// New 建一個轉接器。
-func New(c Client) *Ledger {
-	return &Ledger{client: c, targets: map[string]svclink.Target{}}
+// New 建一個只有一本帳的遊戲的轉接器（路徑根 Root）。
+func New(c Client) *Ledger { return NewAt(c, Root) }
+
+// NewAt 建一個路徑根是 b 的轉接器。同一個遊戲的幾款可以共用一個呼叫端，各自一個轉接器（位子標記各記各的）。
+func NewAt(c Client, b Base) *Ledger {
+	return &Ledger{client: c, base: b, targets: map[string]svclink.Target{}}
 }
 
 // Pin 取得目前回應的位子與開機編號，記住它連到的位址，回「位子/開機編號」。
@@ -83,7 +118,7 @@ func (l *Ledger) Post(ctx context.Context, tx gm.Tx) error {
 		return err
 	}
 	res, err := l.client.Write(ctx, t, svclink.Request{
-		Method: http.MethodPost, Path: AdjustPath, Body: body,
+		Method: http.MethodPost, Path: l.base.Adjust(), Body: body,
 		Header: http.Header{svclink.HeaderIdempotencyKey: {key}, "Content-Type": {"application/json"}},
 	})
 	switch {
@@ -120,7 +155,7 @@ func (l *Ledger) Balance(ctx context.Context, a gm.Account) (int64, error) {
 	if !ok {
 		return 0, fmt.Errorf("帳戶 %q 不是玩家：%w", a, gm.ErrLedgerInvalid)
 	}
-	res, err := l.client.Do(ctx, svclink.Request{Method: http.MethodGet, Path: BalancePath + "?" + url.Values{"player": {string(p)}}.Encode()})
+	res, err := l.client.Do(ctx, svclink.Request{Method: http.MethodGet, Path: l.base.Balance() + "?" + url.Values{"player": {string(p)}}.Encode()})
 	if err != nil {
 		return 0, fmt.Errorf("查玩家 %q：%w：%w", p, ErrUnknown, err)
 	}

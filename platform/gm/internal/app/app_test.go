@@ -105,35 +105,53 @@ func TestLoadRejects(t *testing.T) {
 		}
 		return m
 	}
-	if _, err := app.Load(env(link)); err != nil {
-		t.Fatalf("合格的接遊戲設定被拒：%v", err)
+	slots := map[string]string{"MR_STAGE": "next", "MR_PROJECT": "arcade-next", "MR_GM_SLOTS_PORT": "9200", "MR_EDGE_NET": "172.30.0.0/24"}
+	withSlots := func(k, v string) map[string]string {
+		m := maps.Clone(slots)
+		if v == "" {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+	for _, ok := range []map[string]string{link, slots, with("MR_GM_SLOTS_PORT", "9201")} {
+		if _, err := app.Load(env(ok)); err != nil {
+			t.Fatalf("合格的接遊戲設定被拒：%v：%v", ok, err)
+		}
 	}
 	for name, kv := range map[string]map[string]string{
-		"不認得的環境":        {"MR_STAGE": "dev"},
-		"舊的預備環境值":       {"MR_STAGE": "staging"},
-		"舊的本機環境值":       {"MR_STAGE": "local"},
-		"留著改名前的環境變數":    {"MR_GM_ENV": "staging"},
-		"新舊環境變數都給":      {"MR_STAGE": "next", "MR_GM_ENV": "next"},
-		"正式環境接遊戲":       with("MR_STAGE", "prod"),
-		"沒設環境就接遊戲":      with("MR_STAGE", ""),
-		"接遊戲沒給專案":       with("MR_PROJECT", ""),
-		"專案名稱不合格式":      with("MR_PROJECT", "Arcade_Next"),
-		"埠不是數字":         with("MR_GM_BACCARAT_PORT", "http"),
-		"埠是零":           with("MR_GM_BACCARAT_PORT", "0"),
-		"埠超過範圍":         with("MR_GM_BACCARAT_PORT", "65536"),
-		"接遊戲沒給 edge 網段": with("MR_EDGE_NET", ""),
-		"edge 網段是公網":    with("MR_EDGE_NET", "8.8.8.0/24"),
-		"edge 網段太寬":     with("MR_EDGE_NET", "172.16.0.0/12"),
-		"edge 網段沒對齊":    with("MR_EDGE_NET", "172.30.0.5/24"),
-		"憑據不是絕對路徑":      with("MR_SVC_BUNDLE", "secrets/svc"),
-		"稽核鏈檢查間隔不是數字":   {"MR_GM_CHAIN_CHECK_MS": "1m"},
-		"稽核鏈檢查間隔太短":     {"MR_GM_CHAIN_CHECK_MS": "999"},
-		"管理埠綁全部介面":      {"MR_ADMIN_ADDR": "0.0.0.0:9090"},
-		"受信任的代理是公網位址":   {"MR_TRUSTED_PROXIES": "8.8.8.8"},
-		"受信任的代理是網段":     {"MR_TRUSTED_PROXIES": "172.30.0.0/16"},
-		"停止寬限不是數字":      {"MR_SHUTDOWN_TIMEOUT_MS": "30s"},
-		"等待遊戲帳本的上限是負的":  {"MR_GM_LEDGER_TIMEOUT_MS": "-1"},
-		"等待遊戲帳本的上限超過停止": {"MR_GM_LEDGER_TIMEOUT_MS": "40000"},
+		"不認得的環境":          {"MR_STAGE": "dev"},
+		"舊的預備環境值":         {"MR_STAGE": "staging"},
+		"舊的本機環境值":         {"MR_STAGE": "local"},
+		"留著改名前的環境變數":      {"MR_GM_ENV": "staging"},
+		"新舊環境變數都給":        {"MR_STAGE": "next", "MR_GM_ENV": "next"},
+		"正式環境接遊戲":         with("MR_STAGE", "prod"),
+		"沒設環境就接遊戲":        with("MR_STAGE", ""),
+		"接遊戲沒給專案":         with("MR_PROJECT", ""),
+		"專案名稱不合格式":        with("MR_PROJECT", "Arcade_Next"),
+		"埠不是數字":           with("MR_GM_BACCARAT_PORT", "http"),
+		"埠是零":             with("MR_GM_BACCARAT_PORT", "0"),
+		"埠超過範圍":           with("MR_GM_BACCARAT_PORT", "65536"),
+		"老虎機的埠不是數字":       withSlots("MR_GM_SLOTS_PORT", "http"),
+		"老虎機的埠是零":         withSlots("MR_GM_SLOTS_PORT", "0"),
+		"老虎機的埠超過範圍":       withSlots("MR_GM_SLOTS_PORT", "65536"),
+		"正式環境接老虎機":        withSlots("MR_STAGE", "prod"),
+		"只接老虎機沒給專案":       withSlots("MR_PROJECT", ""),
+		"只接老虎機沒給 edge 網段": withSlots("MR_EDGE_NET", ""),
+		"接遊戲沒給 edge 網段":   with("MR_EDGE_NET", ""),
+		"edge 網段是公網":      with("MR_EDGE_NET", "8.8.8.0/24"),
+		"edge 網段太寬":       with("MR_EDGE_NET", "172.16.0.0/12"),
+		"edge 網段沒對齊":      with("MR_EDGE_NET", "172.30.0.5/24"),
+		"憑據不是絕對路徑":        with("MR_SVC_BUNDLE", "secrets/svc"),
+		"稽核鏈檢查間隔不是數字":     {"MR_GM_CHAIN_CHECK_MS": "1m"},
+		"稽核鏈檢查間隔太短":       {"MR_GM_CHAIN_CHECK_MS": "999"},
+		"管理埠綁全部介面":        {"MR_ADMIN_ADDR": "0.0.0.0:9090"},
+		"受信任的代理是公網位址":     {"MR_TRUSTED_PROXIES": "8.8.8.8"},
+		"受信任的代理是網段":       {"MR_TRUSTED_PROXIES": "172.30.0.0/16"},
+		"停止寬限不是數字":        {"MR_SHUTDOWN_TIMEOUT_MS": "30s"},
+		"等待遊戲帳本的上限是負的":    {"MR_GM_LEDGER_TIMEOUT_MS": "-1"},
+		"等待遊戲帳本的上限超過停止":   {"MR_GM_LEDGER_TIMEOUT_MS": "40000"},
 	} {
 		if _, err := app.Load(env(kv)); !errors.Is(err, app.ErrConfig) {
 			t.Errorf("%s：%v，要 ErrConfig", name, err)

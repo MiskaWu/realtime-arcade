@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -26,17 +28,22 @@ const (
 	player  = "3f6c1e2a-8b4d-4c7e-9a1f-2d5b8e0c4a71"
 )
 
-// fakeBaccarat 是假的百家樂 GM 監聽（svclink，身分 baccarat.arcade-next.internal）：查餘額回 12500，調整一律生效。
-type fakeBaccarat struct {
-	mu    sync.Mutex
-	posts []map[string]any
-	keys  []string // 調整帶的冪等鍵
-	asked []string // 名稱解析被問到的位子別名
-	addr  netip.AddrPort
+// fakeGame 是假的遊戲 GM 監聽（svclink，身分 <服務>.arcade-next.internal）：查餘額回 12500，調整一律生效，記下打到哪條路徑。
+type fakeGame struct {
+	service string
+	mu      sync.Mutex
+	posts   []map[string]any
+	keys    []string // 調整帶的冪等鍵
+	paths   []string // 每個請求的路徑（含查餘額）
+	asked   []string // 名稱解析被問到的位子別名
+	addr    netip.AddrPort
 }
 
-func (f *fakeBaccarat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *fakeGame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	f.mu.Lock()
+	f.paths = append(f.paths, r.URL.Path)
+	f.mu.Unlock()
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, `{"balance":12500}`)
 		return
@@ -51,35 +58,60 @@ func (f *fakeBaccarat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolve 只認位子 a 的別名，並記下被問到哪些名稱。
-func (f *fakeBaccarat) resolve(_ context.Context, host string, _ uint16) ([]netip.AddrPort, error) {
+func (f *fakeGame) resolve(_ context.Context, host string, _ uint16) ([]netip.AddrPort, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, host)
-	if host != project+"-baccarat-a" {
+	if host != project+"-"+f.service+"-a" {
 		return nil, errors.New("查無此名")
 	}
 	return []netip.AddrPort{f.addr}, nil
 }
 
-func (f *fakeBaccarat) received() []map[string]any {
+func (f *fakeGame) received() []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.posts)
 }
 
-// linked 開一個假的百家樂，把 GM 的用戶端憑據寫進暫存檔，回傳接上它的設定（預備環境）。
-func linked(t *testing.T) (app.Config, *fakeBaccarat) {
+func (f *fakeGame) hit() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paths)
+}
+
+// linked 開一個假的百家樂，回傳接上它的設定（預備環境）。
+func linked(t *testing.T) (app.Config, *fakeGame) {
+	t.Helper()
+	return linkTo(t, "baccarat")
+}
+
+// linkTo 開一個假的遊戲 GM 監聽：沒給款式時路由在 /gm/v1，給了就每一款各掛 /gm/v1/titles/<款式>。
+// 把 GM 的用戶端憑據寫進暫存檔，回傳只接上它的設定（預備環境，埠變數 MR_GM_<服務>_PORT）。
+func linkTo(t *testing.T, service string, titles ...string) (app.Config, *fakeGame) {
 	t.Helper()
 	ca := svclinktest.NewCA(t)
-	f := &fakeBaccarat{}
+	f := &fakeGame{service: service}
+	bases := []gamelink.Base{gamelink.Root}
+	if len(titles) > 0 {
+		bases = make([]gamelink.Base, 0, len(titles))
+		for _, title := range titles {
+			b, err := gamelink.Title(title)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bases = append(bases, b)
+		}
+	}
+	routes := make([]svclink.Route, 0, 2*len(bases))
+	for _, b := range bases {
+		routes = append(routes, svclink.Read("GET "+b.Balance(), svclink.Plain(f)), svclink.Write("POST "+b.Adjust(), svclink.Plain(f)))
+	}
 	s, err := svclink.NewServer(svclink.ServerConfig{
-		Bundle: ca.Bundle(t, "baccarat."+project+".internal", svclink.RoleServer),
+		Bundle: ca.Bundle(t, svclink.Identity(service+"."+project+".internal"), svclink.RoleServer),
 		Addr:   netip.MustParseAddrPort("127.0.0.1:0"), Edge: netip.MustParsePrefix("127.0.0.0/24"),
 		Caller: "gm." + project + ".internal", Scope: svclink.ScopeControl(), Slot: "a", PerSource: 4, Now: svclinktest.Now,
-	},
-		svclink.Read("GET "+gamelink.BalancePath, svclink.Plain(f)),
-		svclink.Write("POST "+gamelink.AdjustPath, svclink.Plain(f)),
-	)
+	}, routes...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +126,7 @@ func linked(t *testing.T) (app.Config, *fakeBaccarat) {
 		t.Fatal(err)
 	}
 	cfg, err := app.Load(env(map[string]string{
-		"MR_STAGE": "next", "MR_PROJECT": project, "MR_GM_BACCARAT_PORT": strconv.Itoa(int(f.addr.Port())),
+		"MR_STAGE": "next", "MR_PROJECT": project, "MR_GM_" + strings.ToUpper(service) + "_PORT": strconv.Itoa(int(f.addr.Port())),
 		"MR_EDGE_NET": "127.0.0.0/24", "MR_SVC_BUNDLE": bundle,
 	}))
 	if err != nil {
@@ -167,7 +199,7 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 		id, _ := m["id"].(string)
 		connected[id], _ = m["connected"].(bool)
 	}
-	if len(connected) != 3 || !connected["baccarat"] || connected["slots"] || connected["memory-rush"] {
+	if len(connected) != 5 || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
 		t.Fatalf("遊戲 %v：只有百家樂接上", info["games"])
 	}
 	code, sess := send(t, h, http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"})
@@ -189,7 +221,7 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 		t.Errorf("示範身分查百家樂的玩家 %d %v，要 403 demo_game", code, pl)
 	}
 	code, res = send(t, h, http.MethodPost, "/v1/adjust", tok, map[string]any{
-		"id": "c0ffee00c0ffee01", "game": "slots", "player": player, "amount": 500, "reason": "斷線補償",
+		"id": "c0ffee00c0ffee01", "game": "slots-neon-orchard", "player": player, "amount": 500, "reason": "斷線補償",
 	})
 	if code != http.StatusOK || res["outcome"] != "done" {
 		t.Errorf("示範身分調整老虎機（替身）%d %v，要生效", code, res)
@@ -216,5 +248,96 @@ func TestLinksNeedGMBundle(t *testing.T) {
 	}
 	if _, err := app.New(missing, nil, clock{}, nil); err == nil {
 		t.Error("憑據檔不存在時服務要起不來")
+	}
+}
+
+// 驗收 S5（g-gm-slots-link）：只給老虎機的埠時接上老虎機的三款：用同一張 GM 憑據、照 <專案>-slots-a 找老虎機，
+// 每一款的查餘額與調整都打到那一款的路徑，不會送到別款；百家樂沒接上。
+func TestLinksReachEachSlotsTitle(t *testing.T) {
+	t.Parallel()
+	titles := []string{"neon-orchard", "neon-quarry", "neon-geode"}
+	cfg, f := linkTo(t, "slots", titles...)
+	links, err := app.Links(cfg, clock{}.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links) != len(titles) {
+		t.Fatalf("接上的帳本 %v，要只有老虎機的 %d 款", links, len(titles))
+	}
+	w, _ := gm.PlayerAccount(player)
+	for i, title := range titles {
+		l, ok := links[gm.GameID("slots-"+title)]
+		if !ok {
+			t.Fatalf("沒接上 slots-%s：%v", title, links)
+		}
+		if bal, err := l.Balance(t.Context(), w); err != nil || bal != 12500 {
+			t.Fatalf("%s 查餘額 %d %v", title, bal, err)
+		}
+		pin, err := l.(gm.Pinner).Pin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := "gm/k" + strconv.Itoa(i)
+		tx := gm.Tx{Key: key, Entries: []gm.Entry{{Account: w, Amount: 100}, {Account: gm.AdjustAccount, Amount: -100}}, Note: "補償", At: svclinktest.Now(), Pin: pin}
+		if err := l.Post(t.Context(), tx); err != nil {
+			t.Fatalf("%s 調整：%v", title, err)
+		}
+		hit := f.hit()
+		base := "/gm/v1/titles/" + title
+		if got := hit[len(hit)-2:]; got[0] != base+"/balance" || got[1] != base+"/adjust" {
+			t.Errorf("%s 打到 %v，要 %s 的查餘額與調整", title, got, base)
+		}
+	}
+	if n := len(f.received()); n != len(titles) {
+		t.Errorf("老虎機收到 %d 筆調整，要 %d", n, len(titles))
+	}
+	f.mu.Lock()
+	asked := slices.Clone(f.asked)
+	f.mu.Unlock()
+	if !slices.Contains(asked, project+"-slots-a") || slices.ContainsFunc(asked, func(h string) bool { return strings.Contains(h, "baccarat") }) {
+		t.Errorf("名稱解析問了 %v，要問 %s-slots-a、不問百家樂", asked, project)
+	}
+	noDemo := app.Policy(cfg).NoDemo
+	for _, title := range titles {
+		if !slices.Contains(noDemo, gm.GameID("slots-"+title)) {
+			t.Errorf("接上老虎機之後示範身分要不能動 slots-%s：%v", title, noDemo)
+		}
+	}
+	if slices.Contains(noDemo, "baccarat") {
+		t.Errorf("百家樂沒接上，示範身分要照常能動它：%v", noDemo)
+	}
+}
+
+// 驗收 S6（g-gm-slots-link）：接上老虎機時畫面標老虎機三款已接上、百家樂與搶記憶體沒有；示範身分調整任一款被拒、老虎機什麼都沒收到。
+func TestStagingSlotsTitlesConnected(t *testing.T) {
+	t.Parallel()
+	cfg, f := linkTo(t, "slots", "neon-orchard", "neon-quarry", "neon-geode")
+	a, err := app.New(cfg, nil, clock{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := a.Handler()
+	_, info := send(t, h, http.MethodGet, "/v1/info", "", nil)
+	games, _ := info["games"].([]any)
+	connected := map[string]bool{}
+	for _, g := range games {
+		m, _ := g.(map[string]any)
+		id, _ := m["id"].(string)
+		connected[id], _ = m["connected"].(bool)
+	}
+	want := map[string]bool{"baccarat": false, "slots-neon-orchard": true, "slots-neon-quarry": true, "slots-neon-geode": true, "memory-rush": false}
+	if !maps.Equal(connected, want) {
+		t.Fatalf("接上的遊戲 %v，要 %v", connected, want)
+	}
+	_, sess := send(t, h, http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"})
+	tok, _ := sess["token"].(string)
+	code, res := send(t, h, http.MethodPost, "/v1/adjust", tok, map[string]any{
+		"id": "c0ffee00c0ffee02", "game": "slots-neon-quarry", "player": player, "amount": 500, "reason": "斷線補償",
+	})
+	if code != http.StatusOK || res["outcome"] != "refused" || res["code"] != "demo_game" {
+		t.Fatalf("示範身分調整老虎機 %d %v，要被拒、代碼 demo_game", code, res)
+	}
+	if got := f.received(); len(got) != 0 {
+		t.Fatalf("示範身分被拒，老虎機卻收到 %v", got)
 	}
 }

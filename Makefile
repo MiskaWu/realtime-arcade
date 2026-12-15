@@ -261,11 +261,12 @@ check-sim-tests: ## 憲法第 5 條：分支動到 sim 要附同一款遊戲的�
 check-commit-msgs: ## 憲法第 11、15 條：分支上每顆 commit 的訊息格式、Lesson 行與 noreply 信箱（分支還沒有 commit 時略過）
 	scripts/pr-check.sh --needs-commits scripts/check-commit-msgs.sh
 
-check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式
+check-governance: ## 憲法第 12、14 條與自主決策：每款遊戲的門檻、不碰現金、裁決紀錄格式；GM 的遊戲清單對上老虎機的款式
 	scripts/check-game-conformance.sh
 	scripts/check-game-caps.sh
 	scripts/check-no-cashout.sh
 	scripts/check-decisions.sh
+	scripts/check-gm-titles.sh
 
 check-public: ## 憲法第 15 條：識別資訊樣式掃描、workflow 不用長效金鑰；第 10 條：review-passed 只能由審查 workflow 產生
 	scripts/check-public-patterns.sh

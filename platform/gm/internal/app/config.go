@@ -27,11 +27,12 @@ type Config struct {
 	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在預備環境收（ADR-0005 決策 6）。
 	Accounts string
 
-	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。沒設 BaccaratPort 時百家樂也記在替身；正式環境不接（ADR-0006 決策 5）。
-	BaccaratPort uint16       // MR_GM_BACCARAT_PORT：百家樂 GM 監聽的埠
-	Project      string       // MR_PROJECT：部署的專案名，組出固定身分 <名稱>.<專案>.internal 與位子別名 <專案>-<遊戲>-a、-b
-	EdgeNet      netip.Prefix // MR_EDGE_NET：edge 網段；位子別名只接受解析到這個網段裡的位址
-	Bundle       string       // MR_SVC_BUNDLE：GM 的用戶端憑據檔，預設 /run/secrets/svc
+	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。遊戲清單（games.yaml）上每個遊戲服務各讀一個埠 MR_GM_<服務>_PORT；
+	// 沒設埠的服務，它的每一本帳都記在替身。正式環境不接（ADR-0006 決策 5）。
+	Ports   map[string]uint16 // 遊戲服務 → GM 監聽的埠；只有設了埠的服務
+	Project string            // MR_PROJECT：部署的專案名，組出固定身分 <名稱>.<專案>.internal 與位子別名 <專案>-<遊戲>-a、-b
+	EdgeNet netip.Prefix      // MR_EDGE_NET：edge 網段；位子別名只接受解析到這個網段裡的位址
+	Bundle  string            // MR_SVC_BUNDLE：GM 的用戶端憑據檔，預設 /run/secrets/svc
 	// Resolve 把位子別名解析成位址；零值查名稱解析（IPv4）。只給測試換，Load 不設。
 	Resolve func(ctx context.Context, host string, port uint16) ([]netip.AddrPort, error)
 }
@@ -46,6 +47,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 			return v
 		}
 		return def
+	}
+	if tableErr != nil {
+		return Config{}, tableErr
 	}
 	c := Config{
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), AdminAddr: get("MR_ADMIN_ADDR", "127.0.0.1:9090"),
@@ -77,10 +81,17 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.ChainCheck, err = ms(get("MR_GM_CHAIN_CHECK_MS", "60000")); err != nil || c.ChainCheck < time.Second {
 		return c, fmt.Errorf("MR_GM_CHAIN_CHECK_MS 至少 1000：%w", ErrConfig)
 	}
-	if c.BaccaratPort, err = port(get("MR_GM_BACCARAT_PORT", "")); err != nil {
-		return c, fmt.Errorf("MR_GM_BACCARAT_PORT：%w", err)
+	c.Ports = map[string]uint16{}
+	for _, svc := range services(table) {
+		var p uint16
+		if p, err = port(get(portVar(svc), "")); err != nil {
+			return c, fmt.Errorf("%s：%w", portVar(svc), err)
+		}
+		if p != 0 {
+			c.Ports[svc] = p
+		}
 	}
-	if c.BaccaratPort == 0 {
+	if len(c.Ports) == 0 {
 		return c, nil
 	}
 	if c.Env == api.EnvProd {
@@ -98,12 +109,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	return c, nil
 }
 
-// Masked 是可以寫進日誌的設定（沒有秘密：憑據只記路徑）。
+// Masked 是可以寫進日誌的設定（沒有秘密：憑據只記路徑）。每個遊戲服務記一個 <服務>_port，沒設是 0。
 func (c Config) Masked() []any {
-	return []any{
-		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "trusted_proxies", fmt.Sprint(c.TrustedProxies),
-		"project", c.Project, "baccarat_port", c.BaccaratPort, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle, "accounts", c.Accounts,
+	out := []any{
+		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "trusted_proxies", fmt.Sprint(c.TrustedProxies), "project", c.Project,
 	}
+	for _, svc := range services(table) {
+		out = append(out, svc+"_port", c.Ports[svc])
+	}
+	return append(out, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle, "accounts", c.Accounts)
 }
 
 // identity 是固定身分 <名稱>.<專案>.internal（ADR-0006 決策 2）。

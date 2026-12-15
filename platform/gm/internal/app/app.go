@@ -1,4 +1,4 @@
-// Package app 組起 GM 服務：設定、帳本（設定了百家樂的 GM 監聽就經 svclink 接它的真帳，其他是替身）、稽核紀錄、API，
+// Package app 組起 GM 服務：設定、遊戲清單（games.yaml）、帳本（設定了遊戲服務的 GM 監聽就經 svclink 接它的真帳，其他是替身）、稽核紀錄、API，
 // 以及公開埠與管理埠兩個 HTTP 伺服器。
 //
 // v1 的稽核紀錄、申請與登入都在記憶體裡，重新啟動就清空（預備環境每天重啟一次，見 ADR-0005）。
@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -18,13 +19,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/memstore"
-)
-
-// 認得的遊戲。
-const (
-	baccarat   gm.GameID = "baccarat"
-	slots      gm.GameID = "slots"
-	memoryRush gm.GameID = "memory-rush"
 )
 
 // 積分調整的規定（ADR-0005 決策 7：由設定給）。v1 寫在這裡，服務與畫面讀同一份。
@@ -35,16 +29,18 @@ const (
 	requestTTL      = time.Hour
 )
 
-// Policy 是服務的規定；寫入只在本機與預備環境打開。接上遊戲真帳本的遊戲，示範身分不能動（示範登入人人可用，
-// ADR-0006 決策 6 的驗收）：這一款的調整要等正式帳號（部署注入的帳號）。
+// Policy 是服務的規定；遊戲是遊戲清單（games.yaml）上的每一本帳，寫入只在本機與預備環境打開。接上遊戲真帳本的遊戲，
+// 示範身分不能動（示範登入人人可用，ADR-0006 決策 6 的驗收）：這一本帳的調整要等正式帳號（部署注入的帳號）。
 func Policy(c Config) gm.Policy {
 	p := gm.Policy{
-		Games:           []gm.GameID{baccarat, slots, memoryRush},
 		AdjustThreshold: adjustThreshold, AdjustWindow: adjustWindow, AdjustLimit: adjustLimit, RequestTTL: requestTTL,
 		Writes: c.Env.Writes(),
 	}
-	if c.BaccaratPort != 0 {
-		p.NoDemo = []gm.GameID{baccarat}
+	for _, g := range table {
+		p.Games = append(p.Games, g.ID)
+		if g.Link != nil && c.Ports[g.Link.Game] != 0 {
+			p.NoDemo = append(p.NoDemo, g.ID)
+		}
 	}
 	return p
 }
@@ -64,16 +60,19 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 	if log == nil {
 		log = slog.Default()
 	}
-	ledgers := map[gm.GameID]gm.Ledger{baccarat: memstore.NewLedger(), slots: memstore.NewLedger(), memoryRush: memstore.NewLedger()}
-	games := []api.Game{{ID: baccarat, Name: "百家樂"}, {ID: slots, Name: "老虎機"}, {ID: memoryRush, Name: "搶記憶體"}}
 	links, err := Links(cfg, clock.Now)
 	if err != nil {
 		return nil, fmt.Errorf("接遊戲的帳本：%w", err)
 	}
-	for i := range games {
-		if l, ok := links[games[i].ID]; ok {
-			ledgers[games[i].ID], games[i].Connected = l, true
+	ledgers := map[gm.GameID]gm.Ledger{}
+	games := make([]api.Game, 0, len(table))
+	for _, g := range table {
+		l, ok := links[g.ID]
+		if !ok {
+			l = memstore.NewLedger()
 		}
+		ledgers[g.ID] = l
+		games = append(games, api.Game{ID: g.ID, Name: strings.TrimSpace(g.Name), Connected: ok})
 	}
 	p := Policy(cfg)
 	audit := memstore.NewAudit()
