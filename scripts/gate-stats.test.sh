@@ -71,5 +71,7 @@ echo '[]' >"$work/prs.json"
 echo '[{"headBranch":"x/a","headSha":"a","event":"push","workflowName":"ci","conclusion":"success"},{"headBranch":"x/b","headSha":"b","event":"push","workflowName":"ci","conclusion":"success"}]' >"$work/runs.json"
 expect 1 "筆數到上限就擋" env GATE_STATS_LIMIT=2 PATH="$work/bin:$PATH" CHECK_ROOT="$d" GATE_STATS_PRS="$work/prs.json" GATE_STATS_RUNS="$work/runs.json" "$here/gate-stats.sh"
 expect 0 "上限調高就算得出來" env GATE_STATS_LIMIT=3 PATH="$work/bin:$PATH" CHECK_ROOT="$d" GATE_STATS_PRS="$work/prs.json" GATE_STATS_RUNS="$work/runs.json" "$here/gate-stats.sh"
+expect 1 "上限是 0 就拒絕（不能變成什麼都擋或什麼都放）" env GATE_STATS_LIMIT=0 PATH="$work/bin:$PATH" CHECK_ROOT="$d" GATE_STATS_PRS="$work/prs.json" GATE_STATS_RUNS="$work/runs.json" "$here/gate-stats.sh"
+expect 1 "上限不是數字就拒絕" env GATE_STATS_LIMIT=abc PATH="$work/bin:$PATH" CHECK_ROOT="$d" GATE_STATS_PRS="$work/prs.json" GATE_STATS_RUNS="$work/runs.json" "$here/gate-stats.sh"
 
 finish gate-stats
