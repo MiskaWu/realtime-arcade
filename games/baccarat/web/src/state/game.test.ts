@@ -241,6 +241,7 @@ describe('餘額只信伺服器', () => {
     const end = (returns: MyResult['returns']) => {
       let s = msg(seated(), {
         type: 'result',
+        seed: '',
         roundId: 't-1',
         winner: 'P',
         resultUntilMs: CLOSES + 7_000,
@@ -250,20 +251,20 @@ describe('餘額只信伺服器', () => {
       return [v.amount, v.up];
     };
     const bothSides = [
-      { area: 'P' as const, amount: 100, returned: 200 },
-      { area: 'B' as const, amount: 500, returned: 0 },
+      { betId: 'p', area: 'P' as const, amount: 100, returned: 200 },
+      { betId: 'b', area: 'B' as const, amount: 500, returned: 0 },
     ];
     expect(end(bothSides)).toEqual(['你輸 400', false]);
     expect(
       end([
-        { area: 'P', amount: 500, returned: 1_000 },
-        { area: 'B', amount: 100, returned: 0 },
+        { betId: 'p', area: 'P', amount: 500, returned: 1_000 },
+        { betId: 'b', area: 'B', amount: 100, returned: 0 },
       ]),
     ).toEqual(['你贏 400', true]);
     expect(
       end([
-        { area: 'P', amount: 100, returned: 200 },
-        { area: 'B', amount: 100, returned: 0 },
+        { betId: 'p', area: 'P', amount: 100, returned: 200 },
+        { betId: 'b', area: 'B', amount: 100, returned: 0 },
       ]),
     ).toEqual(['不輸不贏', false]);
   });
