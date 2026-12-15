@@ -81,6 +81,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。
 5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，並寫進該款 `RULES.md`（一行裡有「演練與真人不同房」與反引號的測試名；預備站的設定打開開關時，`TestSiteOpenGamesHaveIsolationRule` 讀這一行，沒有就紅）。之後由後台設定打開開關：正式環境填入允許的版本；預備站用本次部署的版本，遊戲要讀部署單元給的 `MR_BUILD_VERSION` 當 `build_version`，對不上的演練不公開。
 6. **記憶體儲存的遊戲**（SPEC §4）：`RULES.md` 寫明「記憶體儲存」與界線的做法、標「待遷移」（預備站的設定打開開關時 `TestSiteOpenGamesHaveIsolationRule` 一起查）；§9 的界線測試在同一次啟動之內跑。開機編號由 `svclink` 的回應標頭自動帶，遊戲不用另外做。
+7. **部署接上**（ADR-0006、裁決 [D-2026-12-15-D-01](../../docs/decisions/2026-12-15-D-01.md)）：打開預備站開關的同一個 PR 在部署的依環境設定表加那款的列（[`deploy/bundle/vars.tsv`](../../deploy/bundle/vars.tsv) 的 `MR_STATS_PORT`，[`deploy/bundle/secrets.tsv`](../../deploy/bundle/secrets.tsv) 的那款自己的營運金鑰與後台的那款的金鑰），部署包照表替那款的單元加上統計監聽與營運金鑰，替後台加上那款的金鑰（`TestSiteStatsLinkMatchesDeploy` 綁住設定與表，表的規則在 `deploy/bundle/per-env.sh`）。合併前擁有者要把那款的 `svc_<遊戲>`、`ops_key_<遊戲>`（與第一次的 `svc_backoffice`）放進 Parameter Store。遊戲的範本都有依環境設定的佔位，不用改範本。
 
 各款要注意的地方：
 

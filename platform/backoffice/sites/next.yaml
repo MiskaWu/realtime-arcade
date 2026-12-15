@@ -3,7 +3,9 @@
 # 打開一款的公開開關（enabled: true，並把 opened_at 設成打開的那一刻）之前，要先有：
 #   1. 那款的統計監聽改走 platform/svclink＋platform/opsmetrics，完整界線不是 0（SPEC §4）；
 #   2. 那款的 RULES.md 有指向測試的「演練與真人不同房」條目（SPEC §11；後台的 TestSiteOpenGamesHaveIsolationRule 擋）；
-#   3. 部署包把那款接上（內部連線憑證、營運金鑰 MR_OPS_KEY_<遊戲>），秘密已放進 Parameter Store。
+#   3. 同一個 PR 在部署的依環境設定表加那款的列（deploy/bundle/vars.tsv 的 MR_STATS_PORT、secrets.tsv 的那款與後台的營運金鑰；
+#      後台的 TestSiteStatsLinkMatchesDeploy 綁住兩邊），
+#      而且合併前擁有者已把 /arcade-next/svc_<遊戲>、svc_backoffice、ops_key_<遊戲> 放進 Parameter Store（少一個，預備站部署整次失敗）。
 # 允許的版本用本次部署的版本（allow_deployed_build，裁決 D-2026-12-11-D-01）：部署單元給的 MR_BUILD_VERSION。
 # 老虎機、百家樂的統計只在伺服器記憶體裡（memory_store，SPEC §4、裁決 D-2026-12-11-D-02）：伺服器重啟後從零重算，
 # 打開開關前那款的 RULES.md 也要寫明「記憶體儲存」與界線的做法。
@@ -30,5 +32,6 @@ games:
     launch_day: "2026-12-11"
     memory_store: true
     public:
-      enabled: false
+      enabled: true
+      opened_at: "2026-12-15T16:15:00+08:00"
       allow_deployed_build: true

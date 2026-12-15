@@ -301,6 +301,12 @@ jobs:
         env:
           TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
         run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
+      # 營運後台啟動時讀內部連線的憑據與營運金鑰（接上統計的那幾款，deploy/next-stats-games.txt），任一樣讀不到或不合就不啟動，
+      # 狀態檔的卷寫不進去（擁有者不是 65532）時也不啟動（TestOpenTrackerFailsOnReadOnlyDir）。所以這裡從外面經 edge 確認它就緒：
+      # 秘密沒放、名稱不對、憑證過期、卷的擁有者不對，在這一步紅（驗收 d-backoffice-real BR13）
+      - name: 營運後台經 edge 就緒（憑據與營運金鑰讀得到）
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' }}
+        run: curl -fsS -o /dev/null --max-time 10 --retry 6 --retry-delay 10 --retry-all-errors "https://$NEXT_DOMAIN/backoffice/readyz"
 
   l6-next:
     # 對預備環境跑 L6（E3）。每款在 /<遊戲>/ 底下（deploy/README.md「多款遊戲的網址怎麼分」）；

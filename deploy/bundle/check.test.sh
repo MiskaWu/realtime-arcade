@@ -222,6 +222,16 @@ tag=${image##*:}
 qp=$tmp/plat/$project/quadlet
 has_line "預備包的營運後台：環境是 next（正式模式）" "$qp/$project-x-backoffice@.container" "Environment=MR_STAGE=next"
 has_line "兩個後台都放時 GM 的環境也是 next" "$qp/$project-x-gm@.container" "Environment=MR_STAGE=next"
+# 營運後台的統計連線（驗收 d-backoffice-real BR13、裁決 D-2026-12-15-D-01）：表上的列就是這幾行；別款與正式包一行都沒有（上面「正式包沒有內部連線的憑據」與下面的案例）
+has_line "預備包的百家樂開統計監聽" "$qp/$project-x-baccarat@.container" "Environment=MR_STATS_PORT=9100"
+has_line "預備包的百家樂掛自己的營運金鑰" "$qp/$project-x-baccarat@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY"
+has_line "預備包的營運後台掛自己的內部連線憑據" "$qp/$project-x-backoffice@.container" "Secret=${project}_svc_backoffice,type=mount,target=svc"
+has_line "預備包的營運後台掛百家樂的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT"
+if grep -qiE '^(Secret=.*(_svc_|ops_key)|Environment=MR_(STATS_PORT|OPS_KEY))' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container"; then
+  echo "失敗：沒接上統計的老虎機、搶記憶體帶了統計連線的行"; fail=1
+else
+  echo "通過：沒接上統計的老虎機、搶記憶體沒有統計連線的行"
+fi
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
 done
@@ -259,17 +269,17 @@ else
   echo "失敗：表上列了老虎機時，正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 # 沒有列的服務，範本的佔位那一行整行拿掉、不留痕跡：兩張表都換成只有說明的空表產生一次，表上沒有列的單元和用真的表產生的一個位元組都不差；
-# 表上有列的百家樂與 GM 拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
+# 表上有列的百家樂、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
 printf '# 空表\n' >"$tmp/empty.tsv"
 if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
-  for u in "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-backoffice@.container"; do
+  for u in "$project-memory-rush@.container" "$project-x-slots@.container"; do
     if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
       echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
     else
       echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
     fi
   done
-  for id in baccarat gm; do
+  for id in baccarat gm backoffice; do
     u="$project-x-$id@.container"
     if extra=$("$here/per-env.sh" lines next "$id" "$project" 2>&1) && diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" >/dev/null; then
       echo "通過：$id 的單元拿掉表上的行，和沒有表時一樣"
@@ -311,6 +321,17 @@ bad_table "欄位有空白" "秘密名稱" 'next\tgm\tx key\tenv\tMR_X\t-'
 bad_table "掛了別的服務的內部連線憑據" "只掛自己那一份" 'next\tgm\tsvc_baccarat\tmount\tsvc_b\t-'
 bad_table "內部連線憑據放進環境變數" "掛成檔案" 'next\tslots\tsvc_slots\tenv\tMR_SVC\t-'
 bad_table "百家樂少了內部連線憑據卻開 GM 監聽" "內部連線憑據 svc_baccarat" '' 'svc_baccarat'
+# 營運後台的統計連線（裁決 D-2026-12-15-D-01）：營運金鑰與統計監聽成對、名稱與變數名逐字綁定，改名、掛成檔案、給別的服務都擋
+bad_table "營運金鑰掛成檔案" "放進環境變數" 'next\tslots\tops_key_slots\tmount\tops_key\t-'
+bad_table "自己的營運金鑰換了變數名" "放進 MR_OPS_KEY" 'next\tslots\tops_key_slots\tenv\tMR_KEY\t-'
+bad_table "營運金鑰改名" "只收 ops_key_" 'next\tslots\tslots_admin\tenv\tMR_OPS_KEY\t-'
+bad_table "營運金鑰的變數拿來放別的秘密" "只收 ops_key_" 'next\tbackoffice\tjwt_secret\tenv\tMR_OPS_KEY_BACCARAT\t-' 'MR_OPS_KEY_BACCARAT'
+bad_table "GM 拿了百家樂的營運金鑰" "只給統計的用戶端" 'next\tgm\tops_key_baccarat\tenv\tMR_OPS_KEY_BACCARAT\t-'
+bad_table "營運後台的金鑰變數名和遊戲對不上" "變數名和遊戲對得上" 'next\tbackoffice\tops_key_baccarat\tenv\tMR_OPS_KEY_SLOTS\t-' 'MR_OPS_KEY_BACCARAT'
+bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" 'next\tbackoffice\tops_key_slots\tenv\tMR_OPS_KEY_SLOTS\t-'
+bad_table "營運後台少了自己的內部連線憑據" "內部連線憑據 svc_backoffice" '' 'svc_backoffice'
+bad_table "營運後台少了百家樂的營運金鑰" "要掛它的營運金鑰 ops_key_baccarat" '' 'MR_OPS_KEY_BACCARAT'
+bad_table "百家樂開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_baccarat" '' "$(printf 'baccarat\tops_key_baccarat')"
 # bad_vars <名稱> <訊息要含> <多加的一列（欄位以 \t 分隔）> [先拿掉含這段字的列]：依環境的變數表（vars.tsv）寫錯也不產生
 bad_vars() {
   { if [[ -n "${4-}" ]]; then grep -vF -- "$4" "$here/vars.tsv"; else cat "$here/vars.tsv"; fi; printf '%b\n' "$3"; } >"$tmp/vars-bad.tsv"
@@ -336,6 +357,9 @@ bad_vars "變數和秘密的路徑變數撞名" "兩個來源" 'next\tgm\tMR_GM_
 bad_vars "開了監聽卻沒有內部連線憑據" "內部連線憑據 svc_slots" 'next\tslots\tMR_STATS_PORT\t9100'
 bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 slots 的 GM 監聽" 'next\tgm\tMR_GM_SLOTS_PORT\t9200'
 bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
+bad_vars "營運金鑰寫進變數表" "不寫成變數" 'next\tslots\tMR_OPS_KEY\tabc'
+bad_vars "別款的營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY_BACCARAT\tabc'
+bad_vars "平台服務開統計監聽" "只給遊戲" 'next\tbackoffice\tMR_STATS_PORT\t9100'
 # 正式環境的列一律不收（ADR-0006 決策 5：要給正式站任何依環境的秘密或變數，先另開決策）。原本只擋 svc_ 開頭的秘密與 _PORT 結尾的變數，
 # 改名、掛到同一個檔或給別的變數就繞過去，正式單元真的帶上（g/gm-deploy-next 資安快審）。每一列單獨加進表、產生正式包，都要擋下、不留輸出目錄
 prod_rows=(
@@ -769,6 +793,26 @@ bo_cases=(
   "遊戲單元寫了營運後台的環境|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
   "GM 帶了部署版本|add_to Container $u_gm 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   "資料庫帶了部署版本|add_to Container quadlet/$project-db.container 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
+  # 營運後台的統計連線（驗收 BR13）：表給的行恰好一次；表沒給的憑據與營運金鑰，範本直接寫、改名、大小寫、改放環境變數或寫成明文都擋
+  "營運後台少了百家樂的營運金鑰|sed -i.bak '/^Secret=${project}_ops_key_baccarat,/d' $u_bo|Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT：依環境的設定"
+  "營運後台少了自己的內部連線憑據|sed -i.bak '/^Secret=${project}_svc_backoffice,/d' $u_bo|Secret=${project}_svc_backoffice,type=mount,target=svc：依環境的設定"
+  "營運後台多掛老虎機的營運金鑰|add_to Container $u_bo 'Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS'|平台服務的單元只掛 deploy/bundle/secrets.tsv 列給它的秘密"
+  "百家樂少了統計監聽|sed -i.bak '/^Environment=MR_STATS_PORT=/d' $u_bac|Environment=MR_STATS_PORT=9100：依環境的設定"
+  "百家樂少了自己的營運金鑰|sed -i.bak '/^Secret=${project}_ops_key_baccarat,/d' $u_bac|Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY：依環境的設定"
+  "百家樂的營運金鑰換了變數名|sed -i.bak 's/^Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY/Secret=${project}_ops_key_baccarat,type=env,target=MR_KEY/' $u_bac|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "百家樂的營運金鑰改掛成檔案|sed -i.bak 's/^Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY/Secret=${project}_ops_key_baccarat,type=mount,target=ops_key/' $u_bac|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
+  "老虎機在範本裡直接掛營運金鑰|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰改名掛給老虎機|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_slots_admin,type=env,target=MR_OPS_KEY'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的名稱改大寫|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_OPS_KEY_slots,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "內部連線憑據改放環境變數|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc_slots,type=env,target=MR_SVC'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰寫成明文變數|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_OPS_KEY=abc'|不寫成 Environment="
+  # 換寫法（資安快審 #2 C 顆）：目標後面多參數、目標排在掛法前面、名稱用連字號或黏在一起、前綴後直接是 svc
+  "營運金鑰的目標後面多參數|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_x_admin,type=env,target=MR_OPS_KEY,mode=0400'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的目標排在掛法前面|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_x_admin,target=MR_OPS_KEY,type=env'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的名稱用連字號|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_ops-key,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的名稱黏在一起|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_opskey,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "內部連線憑據的名稱用連字號|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc-slots,type=mount,target=svc'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "內部連線憑據的名稱前綴後直接是 svc|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
 )
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
@@ -792,6 +836,11 @@ prod_gm_cases=(
 # 放了營運後台的正式包才看得出來的案例：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲
 prod_bo_cases=(
   "正式包的營運後台跑預備的正式模式|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=next/' quadlet/arcade-x-backoffice@.container|MR_STAGE=next"
+  # 正式環境沒有統計連線（ADR-0006 決策 5）：表上只給預備的憑據、營運金鑰與統計監聽都進不來
+  "正式包的營運後台掛了內部連線憑據|add_to Container quadlet/arcade-x-backoffice@.container 'Secret=arcade_svc_backoffice,type=mount,target=svc'|表上只給 backoffice 在 next 掛"
+  "正式包的營運後台掛了營運金鑰|add_to Container quadlet/arcade-x-backoffice@.container 'Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT'|表上只給 backoffice 在 next 掛"
+  "正式包的百家樂開統計監聽|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_STATS_PORT=9100'|MR_STATS_PORT 是表上只給 baccarat 在 next 的變數"
+  "正式包的百家樂掛了營運金鑰|add_to Container quadlet/arcade-x-baccarat@.container 'Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY'|表上只給 baccarat 在 next 掛"
 )
 
 for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}" "${prod_gm_cases[@]/#/prod-gm|}" "${prod_bo_cases[@]/#/prod-bo|}"; do
