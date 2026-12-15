@@ -86,14 +86,21 @@ func TestGamedayReconcilesAgainstServer(t *testing.T) {
 // 要在 synctest 的 bubble 裡呼叫。
 func runL3(t *testing.T, intercept func(bot string, m *pb.ServerMessage) bool) *Result {
 	t.Helper()
-	plan, err := LoadPlan(strings.NewReader(testPlan))
+	return runL3Plan(t, testPlan, "", intercept)
+}
+
+// runL3Plan 同 runL3，計畫是 planJSON、伺服器的部署環境是 stage（空字串當正式環境）。
+func runL3Plan(t *testing.T, planJSON, stage string, intercept func(bot string, m *pb.ServerMessage) bool) *Result {
+	t.Helper()
+	plan, err := LoadPlan(strings.NewReader(planJSON))
 	if err != nil {
 		t.Fatal(err)
 	}
 	logs := &logBuf{}
 	a, err := app.New(config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 100, ShutdownTimeout: 5 * time.Second,
-		Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}, // 所有 bot 都從同一個位址連
+		Conn:  config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}, // 所有 bot 都從同一個位址連
+		Stage: stage,
 	}, slog.New(slog.NewJSONHandler(logs, nil)), clock.Real{})
 	if err != nil {
 		t.Fatal(err)
@@ -312,4 +319,89 @@ func TestGamedayLostFinalSwapReply(t *testing.T) {
 			t.Fatalf("回覆遺失之後重連驗完，對帳應通過：%s\n%+v", res.Verdict, res)
 		}
 	})
+}
+
+// geodePlan 是三個 bot 玩第三款（只開預備環境）十分鐘：觸發頻率約 1/87（neon-geode §9），約 1,300 局裡一次都沒觸發的機率約 e^−15。
+const geodePlan = `{
+  "plan": 1, "game": "slots", "scenario": "l3-geode", "scenario_sha256": "test", "duration": "600s",
+  "bots": [
+    {"name": "gd-geode-1", "population": "normal", "seed": 11, "network": {}, "play": {"title": "neon-geode", "line_bets": [1], "gap_ms": [800, 2000]}},
+    {"name": "gd-geode-2", "population": "normal", "seed": 12, "network": {}, "play": {"title": "neon-geode", "line_bets": [1], "gap_ms": [800, 2000]}},
+    {"name": "gd-geode-3", "population": "normal", "seed": 13, "network": {}, "play": {"title": "neon-geode", "line_bets": [1], "gap_ms": [800, 2000]}}
+  ]
+}`
+
+// rounds 是一則伺服器訊息帶的每一份局紀錄（結果、進場時的未確認局、紀錄頁）。
+func rounds(m *pb.ServerMessage) []*pb.Round {
+	var out []*pb.Round
+	if r := m.GetSpinResult().GetRound(); r != nil {
+		out = append(out, r)
+	}
+	if r := m.GetWelcome().GetUnacked(); r != nil {
+		out = append(out, r)
+	}
+	for _, e := range m.GetHistoryPage().GetEntries() {
+		if e.GetRound() != nil {
+			out = append(out, e.GetRound())
+		}
+	}
+	return out
+}
+
+// 第三款（鎖定重轉）走完整條路：伺服器開獎、編碼成協定的局紀錄（面額與每一轉），bot 收下，揭露種子後依規格重算全部對得上（第三款 G10、#239 審查建議）。
+// 另一輪把第一個觸發的局的一格面額，在每一則帶到它的訊息裡都改成同一個錯的值：餘額與紀錄頁都對得上，只有依揭露的種子重算抓得到。
+func TestGamedayVerifiesHoldRespin(t *testing.T) {
+	for _, tamper := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			var (
+				mu        sync.Mutex
+				triggered int
+				target    string
+			)
+			res := runL3Plan(t, geodePlan, "next", func(_ string, m *pb.ServerMessage) bool {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, r := range rounds(m) {
+					if r.GetTitleId() != "neon-geode" {
+						t.Errorf("玩到第三款以外的款式：%s", r.GetTitleId())
+					}
+					if len(r.GetValues()) == 0 {
+						continue
+					}
+					if m.GetSpinResult() != nil {
+						triggered++
+						if target == "" {
+							target = r.GetRoundId()
+						}
+					}
+					if tamper && r.GetRoundId() == target {
+						last := r.GetFreeSpins()[len(r.GetFreeSpins())-1].GetValues()
+						for i := range last {
+							if last[i] > 0 {
+								last[i]++
+								break
+							}
+						}
+					}
+				}
+				return true
+			})
+			t.Logf("改面額 %v：%s；局 %d、觸發 %d、RTP %.3f", tamper, res.Verdict, res.Rounds, triggered, res.RTP)
+			if triggered == 0 {
+				t.Fatalf("一局都沒觸發，這條測試沒驗到鎖定重轉：%+v", res)
+			}
+			if res.Unverified != 0 || res.Duplicates != 0 {
+				t.Fatalf("每一局都要揭露後驗到：%+v", res)
+			}
+			if !tamper && (!res.OK || res.Mismatched != 0 || res.DiffPoints != 0) {
+				t.Fatalf("照規格的伺服器應全部對得上：%s\n%+v", res.Verdict, res)
+			}
+			if tamper {
+				if res.OK || res.Mismatched != 1 || res.DiffPoints != 0 {
+					t.Errorf("改了一格面額，應只有那一局重算不符、餘額照樣對得上：%+v", res)
+				}
+				wantExample(t, res, "依揭露的種子重算不符")
+			}
+		})
+	}
 }

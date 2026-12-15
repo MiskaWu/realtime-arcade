@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -70,6 +71,7 @@ func dial(ctx context.Context, h *http.Client, base string) (*websocket.Conn, er
 	if err != nil {
 		return nil, fmt.Errorf("%w: 連線: %w", errConn, err)
 	}
+	ws.SetReadLimit(wsconn.MaxServerMessage) // 紀錄頁 50 局可以超過函式庫預設的 32 KiB（lessons L-1600）
 	return ws, nil
 }
 
