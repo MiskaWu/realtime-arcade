@@ -101,8 +101,23 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// noFallbackSegments 是公開埠上不退回首頁的路段：路段本身與底下任何路徑一律 404，不管什麼方法（L-906）。
+// 比對整理過的整個路段：path.Clean 會拿掉尾端斜線，「/debug」「/debug/」「/debug/x」必須一視同仁，
+// 開頭剛好相同的前端路由（「/debugger」）不受影響。/arcadeops 是統計端點與用戶端回報（platform/opsmetrics/SPEC.md §2）：
+// 統計端點只在統計監聽，用戶端回報在 platform/opsmetrics 就緒前不收。新增保留路段是加一筆。
+var noFallbackSegments = []string{"/debug", "/metrics", "/arcadeops"}
+
+func isNoFallback(p string) bool {
+	for _, seg := range noFallbackSegments {
+		if p == seg || strings.HasPrefix(p, seg+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // staticHandler 提供 games/slots/web/dist：檔案存在就送檔；沒有副檔名的路徑回 index.html（前端路由）；其餘 404。
-// /v1/、/debug/、/metrics 不會退回首頁，避免公開埠誤回首頁。
+// /v1/ 回 API 的 404 本文、noFallbackSegments 回 404，都不會退回首頁。
 // root 由呼叫端以 os.OpenRoot 開好（Config.Web）：「..」與指到目錄外的符號連結都打不開，
 // 讀不到 dist 以外是 root 的性質，不靠這裡檢查路徑。root 為 nil 時不提供靜態檔。
 // apiNotFound 是 /v1/ 底下未知路徑的回應（ApiError 本文）。
@@ -118,9 +133,7 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		// /arcadeops/ 是統計端點與用戶端回報（platform/opsmetrics/SPEC.md §2）：統計端點只在統計監聽埠，
-		// 用戶端回報在 platform/opsmetrics 就緒前不收；不管什麼方法都 404，不退回首頁。
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" || p == "/arcadeops" || strings.HasPrefix(p, "/arcadeops/") {
+		if root == nil || isNoFallback(p) {
 			http.NotFound(w, r)
 			return
 		}

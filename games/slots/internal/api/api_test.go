@@ -110,6 +110,9 @@ func TestRoutes(t *testing.T) {
 	for p, want := range map[string]int{
 		"/": 200, "/anything": 200, "/assets/a.js": 200, "/assets/none.js": 404, "/healthz": 200, "/readyz": 200,
 		"/metrics": 404, "/debug/pprof/": 404, "/debug/hash": 404, "/v1/none": 404, "/v1%2fnone": 404,
+		// 保留路段本身、尾端斜線與底下的路徑都是 404；開頭剛好相同的前端路由照常回首頁（L-906）。
+		"/debug": 404, "/debug/": 404, "/metrics/": 404, "/metrics/x": 404, "/arcadeops": 404, "/arcadeops/": 404,
+		"/debugger": 200, "/metricsx": 200, "/arcadeopsx": 200,
 	} {
 		w := get(p)
 		if w.Code != want || w.Header().Get("X-Content-Type-Options") != "nosniff" {
