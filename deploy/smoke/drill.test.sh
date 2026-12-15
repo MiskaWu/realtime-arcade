@@ -7,6 +7,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 key=k-$RANDOM$RANDOM-drill
+# 預備站網域只定義在 image.yml 的 env.NEXT_DOMAIN；drill.sh 只對它跑
+next=$(sed -n 's/^  NEXT_DOMAIN: *\([^ #]*\).*/\1/p' "$here/../../.github/workflows/image.yml")
+[[ -n "$next" ]] || { echo "失敗：讀不到 image.yml 的 NEXT_DOMAIN"; exit 1; }
 
 mkdir -p "$tmp/bots/baccarat" "$tmp/bots/slots"
 for g in baccarat slots; do
@@ -14,12 +17,22 @@ for g in baccarat slots; do
 #!/usr/bin/env bash
 echo "$g \$*" >>"$tmp/calls"
 printf '%s\n' "\${MR_DRILL_KEY-}" >>"$tmp/keys"
+env | grep '^DRILL_KEY_' >>"$tmp/leak"
 [[ "\${FAKE_FAIL-}" == 1 ]] && { echo "替身失敗" >&2; exit 1; }
 n=1; prev=''; for a in "\$@"; do [[ "\$prev" == --count ]] && n=\$a; prev=\$a; done
 for ((i = 0; i < n; i++)); do echo "一局結束"; done
 EOF
   chmod +x "$tmp/bots/$g/bot"
 done
+# 替身 go：記下自己看到的 DRILL_KEY_* 與 MR_DRILL_KEY，把替身 bot 複製到 -o 指的地方（不給 DRILL_BOT_DIR 時 drill.sh 自己建 bot）
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/go" <<GO
+#!/usr/bin/env bash
+env | grep '^DRILL_KEY_\|^MR_DRILL_KEY' >>"$tmp/leak"
+o=''; prev=''; for a in "\$@"; do [[ "\$prev" == -o ]] && o=\$a; prev=\$a; done
+cp "$tmp/bots/baccarat/bot" "\$o"
+GO
+chmod +x "$tmp/bin/go"
 # 表：照 repo 的表，另一份多給老虎機一列（兩款都要跑）、一份拿掉演練憑證的列
 cp "$here/../bundle/secrets.tsv" "$tmp/one.tsv"
 { cat "$here/../bundle/secrets.tsv"; printf 'next\tslots\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/two.tsv"
@@ -31,44 +44,52 @@ run() {
   local envs=()
   while [[ "$1" != -- ]]; do envs+=("$1"); shift; done
   shift
-  rm -f "$tmp/calls" "$tmp/keys"
+  rm -f "$tmp/calls" "$tmp/keys" "$tmp/leak"
   rc=0
   env SECRETS_TABLE="$t" DRILL_BOT_DIR="$tmp/bots" DRILL_ROUNDS=2 DRILL_BOTS=3 "${envs[@]}" "$here/drill.sh" "$@" >"$tmp/out" 2>&1 || rc=$?
 }
 ok() { echo "通過：$1"; }
 bad() { echo "失敗：$1"; sed 's/^/  /' "$tmp/out"; fail=1; }
 
-run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" -- next.example.com ci-12-1
+run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" -- "$next" ci-12-1
 if ((rc != 0)); then bad "表上有百家樂、憑證也給了，卻沒跑完"
-elif [[ "$(cat "$tmp/calls")" != "baccarat play --base https://next.example.com/baccarat --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort a
-baccarat play --base https://next.example.com/baccarat --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort b" ]]; then
+elif [[ "$(cat "$tmp/calls")" != "baccarat play --base https://$next/baccarat --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort a
+baccarat play --base https://$next/baccarat --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort b" ]]; then
   bad "百家樂要跑兩輪、族群 a、b 輪流、打 https 的 /baccarat：$(cat "$tmp/calls")"
 else ok "表上給了百家樂演練憑證：跑兩輪，族群 a、b 輪流，打 https://<網域>/baccarat"; fi
 if [[ "$(sort -u "$tmp/keys")" == "$key" ]]; then ok "bot 從 MR_DRILL_KEY 拿到憑證"; else bad "bot 沒拿到憑證"; fi
 if grep -qF -- "$key" "$tmp/out" "$tmp/calls"; then bad "憑證出現在輸出或命令列"; else ok "憑證不在輸出與命令列"; fi
 if grep -q '第 2 輪（族群 b）：3 個 bot 打完' "$tmp/out"; then ok "每輪印出幾個 bot 打完"; else bad "沒印出每輪的結果"; fi
+if [[ ! -s "$tmp/leak" ]]; then ok "bot 的環境裡沒有 DRILL_KEY_*（只有 MR_DRILL_KEY）"; else bad "bot 看得到 DRILL_KEY_*：$(cut -d= -f1 "$tmp/leak" | sort -u | tr '\n' ' ')"; fi
 
-run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" DRILL_KEY_SLOTS="$key" -- next.example.com ci-12-1
+# 不給 DRILL_BOT_DIR：drill.sh 自己建 bot；建 bot 的子行程看不到憑證（呼叫端給的 MR_DRILL_KEY 也拿掉）
+run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" MR_DRILL_KEY=stale DRILL_BOT_DIR= PATH="$tmp/bin:$PATH" -- "$next" ci-12-1
+if ((rc == 0)) && [[ "$(sort -u "$tmp/keys")" == "$key" ]] && [[ ! -s "$tmp/leak" ]]; then ok "建 bot 的子行程看不到憑證，bot 只從 MR_DRILL_KEY 拿到"
+else bad "建 bot 的子行程看得到憑證，或 bot 沒拿到：$(cut -d= -f1 "$tmp/leak" 2>/dev/null | sort -u | tr '\n' ' ')"; fi
+
+run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" DRILL_KEY_SLOTS="$key" -- "$next" ci-12-1
 if ((rc == 0)) && [[ "$(cut -d' ' -f1 "$tmp/calls" | sort | uniq -c | tr -s ' ')" == " 2 baccarat
  2 slots" ]]; then ok "表上給了兩款：兩款都跑"; else bad "表上給了兩款，應該兩款各跑兩輪：$(cat "$tmp/calls" 2>/dev/null)"; fi
 
-run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" -- next.example.com ci-12-1
+run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" -- "$next" ci-12-1
 if ((rc != 0)) && grep -q 'DRILL_KEY_SLOTS' "$tmp/out" && [[ ! -e "$tmp/calls" ]]; then ok "表上有的一款沒給憑證：整個不跑、說是哪個環境變數"
 else bad "表上有老虎機、沒給 DRILL_KEY_SLOTS，應該一輪都不跑就失敗"; fi
 
-run "$tmp/none.tsv" -- next.example.com ci-12-1
+run "$tmp/none.tsv" -- "$next" ci-12-1
 if ((rc == 0)) && [[ ! -e "$tmp/calls" ]] && grep -q '不跑演練' "$tmp/out"; then ok "表上沒給演練憑證：不跑、不算失敗"; else bad "表上沒有演練憑證的列時應該不跑、結束碼 0"; fi
 
-run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" FAKE_FAIL=1 -- next.example.com ci-12-1
+run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" FAKE_FAIL=1 -- "$next" ci-12-1
 if ((rc != 0)) && grep -q '第 1 輪（族群 a）失敗' "$tmp/out"; then ok "bot 失敗時結束碼不是 0"; else bad "bot 失敗卻沒報失敗"; fi
 
-for c in "網址帶 https://|https://next.example.com|ci-1" "網域帶路徑|next.example.com/x|ci-1" "網域大寫|Next.example.com|ci-1" \
-  "演練編號大寫|next.example.com|CI-1" "演練編號有底線|next.example.com|ci_1" "演練編號太長|next.example.com|$(printf 'a%.0s' {1..41})"; do
+# 網域只收預備站：別的網域（正式站、長得像的）一輪都不跑，憑證不會送到預備站以外
+for c in "網址帶 https://|https://$next|ci-1" "網域帶路徑|$next/x|ci-1" "網域大寫|${next^^}|ci-1" \
+  "不是預備站的網域|next.example.com|ci-1" "預備站網域後面接別的網域|$next.example.com|ci-1" "預備站的子網域|x.$next|ci-1" \
+  "演練編號大寫|$next|CI-1" "演練編號有底線|$next|ci_1" "演練編號太長|$next|$(printf 'a%.0s' {1..41})"; do
   IFS='|' read -r name d id <<<"$c"
   run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" -- "$d" "$id"
   if ((rc != 0)) && [[ ! -e "$tmp/calls" ]]; then ok "擋下「$name」"; else bad "「$name」應該一輪都不跑就失敗"; fi
 done
-run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" DRILL_ROUNDS=0 -- next.example.com ci-1
+run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" DRILL_ROUNDS=0 -- "$next" ci-1
 if ((rc != 0)) && [[ ! -e "$tmp/calls" ]]; then ok "擋下「輪數是 0」"; else bad "「輪數是 0」應該失敗"; fi
 
 ((fail)) && { echo "drill.test.sh：有失敗"; exit 1; }

@@ -7,7 +7,8 @@
 #       （第 15 條）。用 vars 傳時，步驟標頭在 add-mask 之前就把值原樣印出；secrets 在標頭顯示 ***（D-2026-12-08-B-02）。
 #       演練憑證（drill 清單，驗收 d-backoffice-real BR14）：預備站的遊戲開演練登入用的憑證，image.yml 的 drill-next 拿它跑演練 bot。
 #       它是遊戲自己的登入憑證、不是雲端金鑰，拿到只能在預備站以演練 bot 登入（演練桌、不碰真人），換不到任何身分；
-#       每款一個確切的名稱，不用樣式放行，多接一款就要改這裡、PR 看得到。
+#       每款一個確切的名稱，不用樣式放行，多接一款就要改這裡、PR 看得到；只准出現在 image.yml（drill_file），
+#       別的 workflow 或自訂 action 拿得到，就多一個會碰到它的地方。
 # 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。不分大小寫：
 #   允許清單放寬後，金鑰可以借允許的名稱傳進來（aws configure set aws_access_key_id "${{ secrets.<允許的名稱> }}"），
 #   只靠「名稱不在允許清單」兜底的寫法就漏了（#62 第二輪 M-2，lessons L-303）。
@@ -20,6 +21,7 @@ cd "$root" || exit 1
 deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY
   DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS)
 drill=(ARCADE_NEXT_DRILL_KEY_BACCARAT)
+drill_file=.github/workflows/image.yml
 allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}" "${drill[@]}")
 secret_like="$(IFS='|'; echo "${allowed[*]}")|[A-Za-z0-9_]*(_ROLE|_REPOSITORY|_BUCKET|_HOST_ID|_HEALTH_URLS)"
 banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY' # 比對時不分大小寫
@@ -34,6 +36,9 @@ for f in "${files[@]}"; do
   while IFS= read -r name; do
     ok=0; for a in "${allowed[@]}"; do [[ "$name" == "$a" ]] && ok=1; done
     ((ok)) || { echo "$f 引用了不在允許清單的秘密 secrets.$name"; bad=1; }
+    for a in "${drill[@]}"; do
+      [[ "$name" != "$a" || "$f" == "$drill_file" ]] || { echo "$f 引用了演練憑證 secrets.$name：演練憑證只能在 $drill_file 引用"; bad=1; }
+    done
   done < <(grep -oiE 'secrets\.[A-Za-z0-9_]+' "$f" | sed -E 's/^[^.]*\.//' | sort -u)
   # 不具名的取用（toJSON(secrets)、secrets[…]、secrets: inherit）會繞過允許清單：去掉註解、具名引用與「secrets:」對映鍵後，
   # 只要還看得到 secrets 這個字就擋。運算式的 context 名稱不分大小寫（SECRETS.X、toJSON(Secrets) 一樣讀得到），先轉小寫再比；
