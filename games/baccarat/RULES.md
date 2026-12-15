@@ -53,6 +53,7 @@
 | 協定文件涵蓋 proto | `proto/baccarat/v1` 的每個訊息與錯誤碼都寫在協定文件裡 | protocol §5、§6.1 | `TestProtocolDocCoversProto` |
 | 離線時結算的那局 | 回來的第一份快照一定附上，不論牌桌在開局、發牌、結果展示或停桌；附過一次就不再附 | table §9、protocol §5.2 | `TestMissedResultInEveryPhase`、`TestResultWhileOffline` |
 | 排空關機送完才結束 | 關機返回時，每條連線已送完最後一局的結果並以 1001 關線 | table §10、protocol §3 | `TestShutdownReturnsAfterConnectionsFlushed`、`TestShutdownCloseSendsQueuedFirst` |
+| 前端的規則數值 | 押注單位、各區上限、派彩表、牌面換算、協定版本、下注時間、路單長度逐項等於 Go 的 `rules.go` 與 `table/core.go`；押注區的賠率文字由派彩表算出 | game-rules §2、§4，table §3、§9，protocol §2 | 前端 `games/baccarat/web/src/shared/rules.test.ts`「前端規則常數 = Go 原始碼」「賠率文字由派彩表算出」 |
 
 ## 本遊戲額外的不變量
 

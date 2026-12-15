@@ -1,7 +1,7 @@
 // 牌桌畫面（設計稿 B「左右對決」，美術方向「深夜絨布」）：建一次 DOM，之後只照 View 更新。玩家操作以 Intent 交給 app。
 import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
-import { AREA_NAME, AREAS, CHIPS, rankOf, suitOf } from '../shared/rules';
+import { AREA_NAME, AREAS, CHIPS, oddsText, rankOf, suitOf } from '../shared/rules';
 import type { AreaView, ChipTag, ShownCard, View } from '../state/view';
 import { layoutOf } from './layout';
 import { LEAVE_DIALOG, LOBBY_LINK, leaveNeedsConfirm } from './lobby';
@@ -13,7 +13,11 @@ export type Intent =
   | { readonly type: 'chip'; readonly value: number }
   | { readonly type: 'clear' | 'again' | 'confirm' | 'refill' | 'resume' | 'reload' };
 
-const ODDS: Readonly<Record<Area, string>> = { P: '1 賠 1', B: '1 賠 0.95', T: '1 賠 8' };
+const ODDS: Readonly<Record<Area, string>> = {
+  P: oddsText('P'),
+  B: oddsText('B'),
+  T: oddsText('T'),
+};
 const SUITS: readonly string[] = ['♠', '♥', '♦', '♣'];
 const RANKS: readonly string[] = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const SIDES: readonly Side[] = ['P', 'B'];
