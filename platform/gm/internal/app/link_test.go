@@ -30,6 +30,7 @@ const (
 type fakeBaccarat struct {
 	mu    sync.Mutex
 	posts []map[string]any
+	keys  []string // 調整帶的冪等鍵
 	asked []string // 名稱解析被問到的位子別名
 	addr  netip.AddrPort
 }
@@ -44,6 +45,7 @@ func (f *fakeBaccarat) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	f.mu.Lock()
 	f.posts = append(f.posts, body)
+	f.keys = append(f.keys, r.Header.Get(svclink.HeaderIdempotencyKey))
 	f.mu.Unlock()
 	_, _ = io.WriteString(w, `{"result":"applied","balance":12500}`)
 }

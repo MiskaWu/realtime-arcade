@@ -40,8 +40,11 @@ var personas = [...]persona{
 	{"approver", "demo-zhou", "老周", gm.RoleApprover},
 }
 
-// nameOf 是帳號在畫面上的名字；不認得的帳號沒有名字（畫面顯示帳號本身）。
-func nameOf(id gm.OperatorID) string {
+// nameOf 是帳號在畫面上的名字：正式帳號照設定（停用的也照樣顯示），示範人物照上表；不認得的帳號沒有名字（畫面顯示帳號本身）。
+func (a *API) nameOf(id gm.OperatorID) string {
+	if acc, ok := a.accounts[id]; ok {
+		return acc.Name
+	}
 	for _, p := range personas {
 		if p.id == id {
 			return p.name

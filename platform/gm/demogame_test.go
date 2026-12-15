@@ -2,6 +2,7 @@ package gm_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -25,7 +26,8 @@ func newLiveEnv(t *testing.T) *env {
 }
 
 // 示範身分不能動接上真帳本的遊戲（ADR-0006 決策 6 的驗收；GM 經 /gm/ 對公網開、示範登入人人可用）：
-// 調整、核准、駁回都記成被拒（demo_game），帳不動、申請照舊等著；正式帳號照常；替身帳本的遊戲示範身分照常。
+// 調整記成被拒（demo_game）；正式帳號的申請示範身分看不到，核准、駁回都當成沒有這筆（no_request）；帳不動、申請照舊等著；
+// 正式帳號照常；替身帳本的遊戲示範身分照常。
 func TestDemoCannotTouchLiveGames(t *testing.T) {
 	t.Parallel()
 	e := newLiveEnv(t)
@@ -34,17 +36,18 @@ func TestDemoCannotTouchLiveGames(t *testing.T) {
 
 	e.wantErr(t, demoSupport, adjust("d1", "p1", 100), gm.ErrDemoGame)
 	e.mustDo(t, operator, adjust("big", "p1", 2*threshold)) // 正式帳號提出申請
-	e.wantErr(t, demoApprover, gm.Approve{ID: "a1", Request: "big", Note: "示範核准"}, gm.ErrDemoGame)
-	e.wantErr(t, demoApprover, gm.Reject{ID: "r1", Request: "big", Note: "示範駁回"}, gm.ErrDemoGame)
+	e.wantErr(t, demoApprover, gm.Approve{ID: "a1", Request: "big", Note: "示範核准"}, gm.ErrNoRequest)
+	e.wantErr(t, demoApprover, gm.Reject{ID: "r1", Request: "big", Note: "示範駁回"}, gm.ErrNoRequest)
 	if got := e.balance(t, wallet); got != 500 {
 		t.Fatalf("示範身分被拒之後餘額 %d，要 500", got)
 	}
 	if st := e.request(t, "big").State; st != gm.StatePending {
 		t.Fatalf("示範身分被拒之後申請是 %v，要還在等", st)
 	}
+	want := map[gm.CommandID]gm.Code{"d1": "demo_game", "a1": "no_request", "r1": "no_request"}
 	for _, r := range e.records(t) {
-		if r.Demo && (r.Outcome != gm.OutcomeRefused || r.Code != "demo_game") {
-			t.Errorf("示範身分的紀錄 %+v 要是被拒、代碼 demo_game", r)
+		if r.Demo && (r.Outcome != gm.OutcomeRefused || r.Code != want[r.Command]) {
+			t.Errorf("示範身分的紀錄 %+v 要是被拒、代碼 %s", r, want[r.Command])
 		}
 	}
 	e.mustDo(t, approver, gm.Approve{ID: "ok", Request: "big", Note: "看過工單"})
@@ -153,5 +156,65 @@ func TestNoDemoMustBeKnownGames(t *testing.T) {
 	p.NoDemo = []gm.GameID{game, "poker"}
 	if _, err := gm.New(p, deps); !errors.Is(err, gm.ErrInvalid) {
 		t.Errorf("NoDemo 列了設定裡沒有的遊戲：%v，要 ErrInvalid", err)
+	}
+}
+
+// 示範身分不能決定正式帳號的申請（任何遊戲，含替身帳本）：示範登入人人拿得到，核准人的示範身分不能替正式申請放行或駁回。
+// 回應和稽核紀錄都和「沒有這筆申請」一樣，訪客從被拒的樣子猜不出正式帳號有哪些申請。示範身分自己的申請照常決定。
+func TestDemoCannotDecideRealRequests(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.grant(t, "p1", 500)
+	e.mustDo(t, operator, adjust("real-big", "p1", 2*threshold))
+	e.mustDo(t, demoOperator, adjust("demo-big", "p1", 3*threshold))
+
+	e.wantErr(t, demoApprover, gm.Approve{ID: "a-real", Request: "real-big", Note: "示範核准"}, gm.ErrNoRequest)
+	e.wantErr(t, demoApprover, gm.Reject{ID: "r-real", Request: "real-big", Note: "示範駁回"}, gm.ErrNoRequest)
+	e.wantErr(t, demoApprover, gm.Approve{ID: "a-none", Request: "no-such", Note: "示範核准"}, gm.ErrNoRequest)
+	e.wantErr(t, demoApprover, gm.Reject{ID: "r-none", Request: "no-such", Note: "示範駁回"}, gm.ErrNoRequest)
+	if st := e.request(t, "real-big").State; st != gm.StatePending {
+		t.Fatalf("示範身分被拒之後正式申請是 %v，要還在等", st)
+	}
+
+	// 被拒的紀錄：拿掉編號與時間之後，決定正式申請和決定不存在的申請一模一樣。
+	byCmd := map[gm.CommandID]gm.Record{}
+	for _, r := range e.records(t) {
+		byCmd[r.Command] = r
+	}
+	shape := func(r gm.Record) gm.Record {
+		r.Seq, r.At, r.Command, r.Input.Request, r.Request, r.Prev, r.Hash = 0, time.Time{}, "", "", "", "", ""
+		return r
+	}
+	for _, pair := range [][2]gm.CommandID{{"a-real", "a-none"}, {"r-real", "r-none"}} {
+		got, none := byCmd[pair[0]], byCmd[pair[1]]
+		if got.Code != "no_request" || fmt.Sprint(shape(got)) != fmt.Sprint(shape(none)) {
+			t.Errorf("決定正式申請的紀錄 %+v\n和決定不存在的申請 %+v 不一樣", got, none)
+		}
+	}
+
+	e.mustDo(t, demoApprover, gm.Approve{ID: "a-demo", Request: "demo-big", Note: "示範核准"})
+	e.mustDo(t, approver, gm.Approve{ID: "a-ok", Request: "real-big", Note: "看過工單"})
+}
+
+// 示範身分在遊戲接上真帳本之前提出的申請，接上之後示範身分也不能核准、駁回（demo_game）：設定改了、紀錄還留著
+// （換上持久儲存之後會發生；記憶體版本重新部署就清空）。申請照舊等著。
+func TestDemoCannotDecideAfterGameConnected(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.grant(t, "p1", 500)
+	e.mustDo(t, demoOperator, adjust("demo-big", "p1", 2*threshold))
+	p := policy()
+	p.NoDemo = []gm.GameID{game}
+	live := e.sameAs(t, p)
+	for _, c := range []gm.Command{
+		gm.Approve{ID: "a1", Request: "demo-big", Note: "示範核准"},
+		gm.Reject{ID: "r1", Request: "demo-big", Note: "示範駁回"},
+	} {
+		if _, err := live.Do(t.Context(), demoApprover, c); !errors.Is(err, gm.ErrDemoGame) {
+			t.Errorf("%+v：%v，要 ErrDemoGame", c, err)
+		}
+	}
+	if st := e.request(t, "demo-big").State; st != gm.StatePending {
+		t.Errorf("被拒之後申請是 %v，要還在等", st)
 	}
 }
