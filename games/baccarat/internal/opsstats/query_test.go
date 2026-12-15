@@ -258,8 +258,8 @@ func TestAmounts(t *testing.T) {
 	f.refund(w6)
 
 	res := f.query(nil)
-	if res.GetCompleteUntilUnixMs() != 0 {
-		t.Fatalf("完整界線照過渡規則恆為 0，得 %d", res.GetCompleteUntilUnixMs())
+	if c := res.GetCompleteUntilUnixMs(); c != ms(hms(2, 0)) { // 驗收 C4：查詢時是 12:03:30，r3 那注還沒開出結果
+		t.Fatalf("完整界線應停在未決那注收下的 12:02:00，得 %s", clock(c))
 	}
 	v := only(t, res)
 	if v.GetWagerTotal() != 420 || v.GetPayoutTotal() != 670 || v.GetSettlements() != 4 || v.GetRefundTotal() != 60 || v.GetDistinctPlayers() != 2 {
@@ -543,4 +543,18 @@ func TestHumans(t *testing.T) {
 	}
 	var _ table.Stats = (*Journal)(nil)
 	var _ ledger.Journal = (*Journal)(nil)
+}
+
+// L-807：這次開機還沒人下過注就排空，統計紀錄裡只有作廢紀錄（沒有玩家）時，查詢不 panic、沒有列。
+func TestQueryVoidOnly(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.now = hms(1, 0)
+	f.j.Voided("r1", f.now)
+	for _, mod := range []func(*pb.QueryStatsRequest){nil, minutes, groupBy(pb.Dimension_DIMENSION_PLAYER_KIND)} {
+		res := f.query(mod)
+		if n := len(res.GetEconomyRows()) + len(res.GetOperationsRows()); n != 0 {
+			t.Fatalf("只有作廢紀錄時不該有列，得 %d 列", n)
+		}
+	}
 }
