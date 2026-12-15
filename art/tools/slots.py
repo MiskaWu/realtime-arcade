@@ -58,6 +58,12 @@ SHEETS = (
         1,
         ("wild", "cluster", "fossil", "bat", "mushroom", "stalactite", "ace", "king", "queen", "jack"),
     ),
+    Sheet(
+        "neon-hive",
+        "slots-hive-symbols",
+        2,
+        ("wild", "nectar", "dragonfly", "butterfly", "firefly", "flower", "ace", "king", "queen", "jack"),
+    ),
 )
 
 
@@ -67,6 +73,9 @@ class Backdrop:
     name: str
     asset: str
     version: int
+    #: WebP 有損品質。78 夠大部分背景；幾乎全黑、只有極淡浮紋的背景在 78 會把浮紋與漸層壓成方塊
+    #: （第五款的蜂巢紋：78 是 8 KB、浮紋全失，95 是 30 KB、浮紋與漸層都在），這種背景提高到 95。
+    quality: int = 78
 
 
 BACKDROPS = (
@@ -74,6 +83,7 @@ BACKDROPS = (
     Backdrop("neon-quarry", "bg", "slots-quarry-bg", 1),
     Backdrop("neon-quarry", "bg-free", "slots-quarry-bg", 2),
     Backdrop("neon-geode", "bg", "slots-geode-bg", 1),
+    Backdrop("neon-hive", "bg", "slots-hive-bg", 1, quality=95),
 )
 
 #: 不透明度到這個值以上才算符號本體；光暈與雜斑都在它下面。
@@ -194,30 +204,30 @@ def fit_alpha(im: Image.Image, size: tuple[int, int], margin: int) -> Image.Imag
     return canvas
 
 
-def save_webp(im: Image.Image, path: Path) -> None:
+def save_webp(im: Image.Image, path: Path, quality: int = 78) -> None:
     if im.mode == "RGBA":
         # 透明度無損，邊緣一定是 0（WebP 的有損 alpha 會在角落留下 1–3 的殘值）
         a = np.array(im)
         a[a[:, :, 3] == 0, :3] = 0
         Image.fromarray(a).save(path, "WEBP", quality=88, alpha_quality=100, method=6)
     else:
-        im.save(path, "WEBP", quality=78, method=6)
+        im.save(path, "WEBP", quality=quality, method=6)
 
 
-def outputs() -> list[tuple[str, str, bool]]:
-    """(款式, 名稱, 是不是符號)。"""
-    out = [(s.title, n, True) for s in SHEETS for n in s.names]
-    return out + [(b.title, b.name, False) for b in BACKDROPS]
+def outputs() -> list[tuple[str, str, bool, int]]:
+    """(款式, 名稱, 是不是符號, 背景的 WebP 品質；符號不用)。"""
+    out = [(s.title, n, True, 0) for s in SHEETS for n in s.names]
+    return out + [(b.title, b.name, False, b.quality) for b in BACKDROPS]
 
 
 def build() -> None:
-    for title, name, symbol in outputs():
+    for title, name, symbol, quality in outputs():
         src = Image.open(SOURCE / title / f"{name}.png")
         im = fit_alpha(src.convert("RGBA"), SYMBOL, 8) if symbol else cover(src.convert("RGB"), BACKDROP)
         folder = OUT / title
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{name}.webp"
-        save_webp(im, path)
+        save_webp(im, path, quality)
         print(f"{path.relative_to(REPO)} {im.width}×{im.height} {path.stat().st_size / 1024:.1f} KB")
 
 
@@ -260,7 +270,7 @@ def silhouette(a: np.ndarray) -> np.ndarray:
 def check() -> None:
     bad: list[str] = []
     shapes: dict[str, list[tuple[str, np.ndarray]]] = {}
-    for title, name, symbol in outputs():
+    for title, name, symbol, _ in outputs():
         path = OUT / title / f"{name}.webp"
         if not path.exists():
             bad.append(f"{path.relative_to(REPO)} 不存在（先跑 build）")
