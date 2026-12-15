@@ -7,6 +7,8 @@
 #   3. 腳本裡不寫死 127.0.0.1:<臨時埠範圍的埠>。
 source "$(dirname "$0")/lib/script-test.sh" || exit 1
 source "$here/lib/games.sh" || exit 1
+# 外層環境的位移不帶進來（#187）：每個案例的位移由案例自己明寫，預設位移的案例才真的是 0。
+unset PORT_OFFSET
 
 MAX_OFFSET=1000 # 同時並行的份數上限（PORT_OFFSET 的實用上界）
 
@@ -50,4 +52,9 @@ expect_out 0 "port 27080 在預設位移下是 27080" "27080" port 27080
 (export PORT_OFFSET=6000; expect_out 1 "位移把埠推進臨時埠範圍（27080+6000）要失敗" "臨時埠範圍" port 27080)
 expect_out 1 "基準本身就在臨時埠範圍（38080）要失敗" "臨時埠範圍" port 38080
 expect 1 "太小的埠（80）要失敗" port 80
+# #187：並行的 worktree 會在環境裡設 PORT_OFFSET；外層的位移不能讓上面「預設位移」的案例變紅。
+# 用自己再跑一次本測試來釘住（PORTS_TEST_INNER 防止無限遞迴）。
+if [[ -z ${PORTS_TEST_INNER:-} ]]; then
+  expect 0 "外層環境帶 PORT_OFFSET=2000 時本測試照樣通過" env PORTS_TEST_INNER=1 PORT_OFFSET=2000 bash "$here/ports.test.sh"
+fi
 finish ports.test
