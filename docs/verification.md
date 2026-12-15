@@ -163,6 +163,17 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
 指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
 
+### 老虎機
+
+`VITE_TEST_HOOK=1` 建置（`games/slots/web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體帳本、固定伺服器種子 `MR_TEST_SERVER_SEED`），由 `games/slots/web/playwright.config.ts` 的 `webServer` 起，埠的基準是 18280（加 `PORT_OFFSET`）。固定伺服器種子只在測試模式、綁本機時收（`config.loadTestSeed`）；網址帶 `test_seed` 時測試建置用它當玩家種子（`src/app/testSeed.ts`，正式建置不含），兩者合起來每一局的結果事先就定了。桌機 1280×720 與 `Pixel 7 landscape` 各跑一次。
+
+| 測試（老虎機） | 斷言 |
+|---|---|
+| `notice.spec.ts` | 純積分聲明在主畫面、說明、紀錄看得到，文字等於 `index.html` 的聲明；同一個玩家在另一個分頁打開時，原本的分頁停下來，停止畫面也有聲明（憲法第 12 條） |
+| `fixed-seed.spec.ts` | 兩個互不相干的新玩家用同一組固定種子，第一局的承諾、玩家種子、盤面與事實欄完全相同；沒有測試掛勾的建置時失敗 |
+
+指令：`corepack pnpm -C games/slots/web exec playwright test`（先要有 `bin/server` 與 `dist-test`，`make verify-l4 GAME=slots` 會做）。
+
 ## L5 壓測與 profile
 
 - `bot loadtest --step-rooms 25 --step-every 100s --duration 5m`（`STEP_ROOMS`、`STEP_EVERY`、`DURATION` 可調）：每房 4 bot 以冷卻上限開火，逐階加房。每階暖身 15 秒後量到階末，任一條件成立就停：錯誤 > 0（從開 bot 之前就算，含登入與配對）、沒有 tick 樣本、實際房數 < 目標 80%、tick p99 > 10 ms（`games/memory-rush/internal/loadtest` 的 `judge`，lessons L-006）。

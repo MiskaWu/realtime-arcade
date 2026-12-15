@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -196,6 +197,51 @@ func TestLoadStage(t *testing.T) {
 		}
 		if err == nil && got.Stage != c.want {
 			t.Errorf("%s：環境 %q，應為 %q", name, got.Stage, c.want)
+		}
+	}
+}
+
+// L4 用的固定伺服器種子（MR_TEST_SERVER_SEED）：知道它就知道每一局的結果，所以和預設密鑰同一道防線——
+// 只在 MR_TEST_MODE=1 而且公開埠綁本機時收，其他情況拒絕啟動；日誌只寫有沒有設，不寫值。
+func TestLoadTestSeed(t *testing.T) {
+	t.Parallel()
+	secret := strings.Repeat("s", 32)
+	seed := strings.Repeat("ab", 32)
+	for name, c := range map[string]struct {
+		env  map[string]string
+		want error
+	}{
+		"沒給就是每次隨機":     {map[string]string{"MR_TEST_MODE": "1"}, nil},
+		"測試模式綁本機":      {map[string]string{"MR_TEST_MODE": "1", "MR_TEST_SERVER_SEED": seed}, nil},
+		"測試模式綁本機也給了密鑰": {map[string]string{"MR_TEST_MODE": "1", "MR_JWT_SECRET": secret, "MR_TEST_SERVER_SEED": seed}, nil},
+		"不是測試模式":       {map[string]string{"MR_JWT_SECRET": secret, "MR_TEST_SERVER_SEED": seed}, ErrInvalid},
+		"測試模式寫成別的值":    {map[string]string{"MR_TEST_MODE": "true", "MR_JWT_SECRET": secret, "MR_TEST_SERVER_SEED": seed}, ErrInvalid},
+		"測試模式對外":       {map[string]string{"MR_TEST_MODE": "1", "MR_JWT_SECRET": secret, "MR_ADDR": "0.0.0.0:8080", "MR_TEST_SERVER_SEED": seed}, ErrInvalid},
+		"測試模式省略主機":     {map[string]string{"MR_TEST_MODE": "1", "MR_JWT_SECRET": secret, "MR_ADDR": ":8080", "MR_TEST_SERVER_SEED": seed}, ErrInvalid},
+		"太短":           {map[string]string{"MR_TEST_MODE": "1", "MR_TEST_SERVER_SEED": "abcd"}, ErrInvalid},
+		"不是十六進位":       {map[string]string{"MR_TEST_MODE": "1", "MR_TEST_SERVER_SEED": strings.Repeat("zz", 32)}, ErrInvalid},
+	} {
+		got, err := Load(func(k string) (string, bool) { v, ok := c.env[k]; return v, ok })
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s：%v，要 %v", name, err, c.want)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		_, given := c.env["MR_TEST_SERVER_SEED"]
+		if (got.TestSeed != nil) != given {
+			t.Errorf("%s：TestSeed %v，給了 %v", name, got.TestSeed, given)
+		}
+		if given && fmt.Sprintf("%x", *got.TestSeed) != seed {
+			t.Errorf("%s：TestSeed %x，要 %s", name, *got.TestSeed, seed)
+		}
+		m := got.Masked()
+		if s := fmt.Sprint(m...); strings.Contains(s, seed) {
+			t.Errorf("%s：日誌洩漏固定種子：%s", name, s)
+		}
+		if i := slices.Index(m, any("test_seed")); i < 0 || i+1 >= len(m) || m[i+1] != any(given) {
+			t.Errorf("%s：日誌要寫有沒有設固定種子（test_seed %v）：%v", name, given, m)
 		}
 	}
 }

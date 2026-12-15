@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -33,6 +34,9 @@ type Config struct {
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
 	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
 	Conn            ConnLimits   // 每來源的連線上限（game-rules §16）
+	// TestSeed 是 L4 用的固定伺服器種子（MR_TEST_SERVER_SEED，64 位十六進位）：知道它就知道每一局的結果，
+	// 所以只在 MR_TEST_MODE=1 而且公開埠綁本機時收（和預設密鑰同一道防線）；nil = 每次隨機。
+	TestSeed *[32]byte
 }
 
 // 讀設定時的錯誤。
@@ -91,10 +95,30 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
+	if err := c.loadTestSeed(get); err != nil {
+		return c, err
+	}
 	if err := c.loadOps(get); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+// loadTestSeed 讀 L4 用的固定伺服器種子；不是測試模式或公開埠沒有綁本機就拒絕啟動，不默默忽略。
+func (c *Config) loadTestSeed(get func(k, def string) string) error {
+	v := get("MR_TEST_SERVER_SEED", "")
+	if v == "" {
+		return nil
+	}
+	if get("MR_TEST_MODE", "") != "1" || !loopback(c.Addr) {
+		return fmt.Errorf("MR_TEST_SERVER_SEED 只能在 MR_TEST_MODE=1、MR_ADDR 綁本機時使用（%s）: %w", c.Addr, ErrInvalid)
+	}
+	b, err := hex.DecodeString(v)
+	if err != nil || len(b) != 32 {
+		return fmt.Errorf("MR_TEST_SERVER_SEED 要是 64 位十六進位: %w", ErrInvalid)
+	}
+	c.TestSeed = (*[32]byte)(b)
+	return nil
 }
 
 // buildPattern 是統計維度字串的格式（platform/opsmetrics/SPEC.md §3）。
@@ -234,5 +258,6 @@ func (c Config) Masked() []any {
 		"build", c.Build, "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
+		"test_seed", c.TestSeed != nil,
 	}
 }

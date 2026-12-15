@@ -9,6 +9,7 @@ import { INITIAL, inflightChange, resume, step } from '../state/game';
 import type { HistoryEntry } from '../shared/domain';
 import type { Effect, Event, Fresh, State } from '../state/game';
 import { View } from '../ui/view';
+import { testClientSeed } from './testSeed';
 import type { HistoryData } from '../ui/history';
 import {
   clearLogin,
@@ -54,8 +55,11 @@ function hex(bytes: number): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+// 測試建置才讀網址的固定玩家種子（L4）；正式建置的條件是常數 false，testSeed 不會打包進去。
+const pinned = import.meta.env.VITE_TEST_HOOK === '1' ? testClientSeed(location.search) : null;
+
 const fresh: Fresh = {
-  clientSeed: () => hex(16),
+  clientSeed: () => pinned ?? hex(16),
   // UUID v4。不用 crypto.randomUUID：它在沒有 https 的區網網址上不存在。
   roundId: () => {
     const h = hex(16);
