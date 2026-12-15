@@ -16,22 +16,23 @@
     <p class="brand"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="sq-a" x="1" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="13" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="1" y="13" width="10" height="10" rx="2.5"/><rect class="sq-c" x="13" y="13" width="10" height="10" rx="2.5"/></svg><span>Realtime Arcade</span></p>
     <span class="where">GM 後台</span>
   </div></div>
-  <div class="stage">
+  <div class="stage" id="intro">
   <div class="hero" aria-hidden="true"></div>
   <div class="wrap">
     {{if .Console}}<h1>GM 後台</h1>
     <p class="headline" id="headline">用帳號與金鑰登入</p>
-    <p class="lead">這一頁接的是這個環境的 GM 服務，每一次登入與操作都寫進稽核紀錄。登入區塊下面的權限表與稽核紀錄是示範資料，不是這個服務的紀錄。</p>
+    <p class="lead">這一頁接的是這個環境的 GM 服務：查玩家、調整積分、核准申請，每一次登入與操作都寫進稽核紀錄。</p>
     {{else}}<h1>權限與稽核紀錄 <span class="badge">示範資料</span></h1>
     <p class="headline{{if not .ChainOK}} tone-danger{{end}}">{{if .ChainOK}}唯讀示範：稽核紀錄&nbsp;{{len .Records}}&nbsp;筆，雜湊鏈驗證通過{{else}}雜湊鏈驗證失敗{{end}}</p>
     <p class="lead">這是給訪客看的唯讀示範頁。下面的稽核紀錄是預先放好的示範資料，玩家與帳號都是虛構的；這一版沒有接任何遊戲的帳本，也沒有任何修改功能。</p>{{end}}
   </div>
   </div>
 </header>
-<main class="wrap">
-  {{if .Console}}<section aria-labelledby="signin-title" id="console" data-api="{{.Base}}v1/" data-roles="{{.RoleNames}}" data-actions="{{.ActionNames}}">
+{{if .Console}}<div id="console" data-api="{{.Base}}v1/" data-roles="{{.RoleNames}}" data-actions="{{.ActionNames}}" data-outcomes="{{.OutcomeNames}}" data-events="{{.EventNames}}" data-codes="{{.CodeNames}}" data-states="{{.StateNames}}">
+<main class="wrap" id="signin-area">
+  <section aria-labelledby="signin-title">
     <h2 id="signin-title">登入</h2>
-    <p class="note" id="signin-note">用管理者發給你的帳號與金鑰登入。這一頁不會把金鑰存起來；登入狀態只留在這個分頁，關掉就要重新登入。</p>
+    <p class="note">用管理者發給你的帳號與金鑰登入。這一頁不會把金鑰存起來；登入狀態只留在這個分頁，關掉就要重新登入。</p>
     <div class="panel">
       <form id="signin" method="post" novalidate>
         <div class="fields">
@@ -50,18 +51,141 @@
         <noscript><p class="msg">這個表單要開啟 JavaScript 才能送出。</p></noscript>
         <div class="actions"><button type="submit" class="btn primary">登入</button></div>
       </form>
-      <div id="signed-in" hidden>
-        <p class="who"><span id="who-name"></span> <span class="tag" id="who-id"></span></p>
-        <dl class="facts">
-          <div><dt>角色</dt><dd id="who-roles"></dd></div>
-          <div><dt>登入到</dt><dd id="who-until"></dd></div>
-          <div><dt>可以做</dt><dd id="who-can"></dd></div>
-        </dl>
-        <div class="actions"><button type="button" class="btn secondary" id="signout">登出</button></div>
-      </div>
     </div>
   </section>
-  {{end}}
+</main>
+
+<div class="bench" id="bench" hidden>
+  <div class="sessionbar">
+    <h1 class="sr-only">GM 後台工作台</h1>
+    <p class="me"><span class="me-name" id="me-name"></span><span class="tag" id="me-roles"></span><span class="me-until" id="me-until"></span></p>
+    <button type="button" class="btn secondary" id="signout">登出</button>
+  </div>
+  <nav class="side" aria-label="功能">
+    <button type="button" class="nav-item" id="nav-player" data-view="player">玩家查詢</button>
+    <button type="button" class="nav-item" id="nav-requests" data-view="requests">待決申請<span class="count" id="open-count">0</span></button>
+    <button type="button" class="nav-item" id="nav-audit" data-view="audit">稽核紀錄</button>
+  </nav>
+  <main class="work">
+    <p class="msg" id="work-msg" role="alert" hidden></p>
+
+    <section class="view" id="view-player" aria-labelledby="player-title">
+      <h2 id="player-title" tabindex="-1">玩家查詢</h2>
+      <form id="search" class="search" role="search" method="post" novalidate>
+        <p class="field grow">
+          <label for="player-id">玩家識別碼</label>
+          <input id="player-id" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required aria-describedby="player-hint">
+          <span class="hint" id="player-hint">遊戲裡的玩家識別碼，例如 p-7f3a2c</span>
+        </p>
+        <p class="field">
+          <label for="game">遊戲</label>
+          <select id="game" name="game"></select>
+          <span class="hint" id="game-hint"></span>
+        </p>
+        <div class="search-go"><button type="submit" class="btn primary">查詢</button></div>
+      </form>
+      <p class="msg" id="player-msg" role="status" hidden></p>
+      <div id="player" hidden>
+        <div class="summary">
+          <dl class="stats">
+            <div><dt id="p-label">玩家</dt><dd class="mono" id="p-id"></dd></div>
+            <div><dt>餘額</dt><dd class="big" id="p-balance"></dd></div>
+            <div><dt>帳本</dt><dd><span class="pill" id="p-kind"></span></dd></div>
+          </dl>
+          <p class="note" id="p-kind-note"></p>
+          <p class="note" id="adjust-blocked" hidden></p>
+          <div class="actions"><button type="button" class="btn primary" id="open-adjust" aria-haspopup="dialog">調整積分</button></div>
+        </div>
+        <h3 id="adj-title">後台調整</h3>
+        <p class="note">只列後台做的調整，新的在上面；每一局的輸贏要等局紀錄接上。</p>
+        <p class="empty" id="adj-empty" hidden></p>
+        <div class="scroll" id="adj-wrap" tabindex="0" role="region" aria-labelledby="adj-title">
+          <table class="adj">
+            <thead><tr><th scope="col">時間（台北）</th><th scope="col">來源</th><th scope="col">原因與經手人</th><th scope="col" class="num">變動</th></tr></thead>
+            <tbody id="adj-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-requests" aria-labelledby="req-title" hidden>
+      <div class="view-head"><h2 id="req-title" tabindex="-1">待決申請</h2><button type="button" class="btn secondary" id="req-refresh">重新整理</button></div>
+      <p class="note" id="req-note"></p>
+      <p class="msg" id="req-msg" role="status" hidden></p>
+      <p class="empty" id="req-empty" hidden>目前沒有待決申請。超過門檻的調整送出後會出現在這裡。</p>
+      <div class="cards" id="req-list"></div>
+      <h3 id="done-title" hidden>已處理</h3>
+      <ul class="done" id="req-done" aria-labelledby="done-title"></ul>
+    </section>
+
+    <section class="view" id="view-audit" aria-labelledby="log-title" hidden>
+      <div class="view-head"><h2 id="log-title" tabindex="-1">稽核紀錄</h2><button type="button" class="btn secondary" id="audit-refresh">重新整理</button></div>
+      <p class="note">每一道指令都寫一筆，被拒的也寫；要記帳的指令先寫「記帳中」，記完再寫結果。新的在上面。</p>
+      <p class="msg" id="audit-msg" role="status" hidden></p>
+      <p class="empty" id="audit-empty" hidden>還沒有任何紀錄。</p>
+      <div class="scroll" id="audit-wrap" tabindex="0" role="region" aria-labelledby="log-title">
+        <table class="audit">
+          <thead><tr><th scope="col">#</th><th scope="col">時間（台北）</th><th scope="col">帳號</th><th scope="col">動作</th><th scope="col">對象</th><th scope="col" class="num">積分</th><th scope="col">原因</th><th scope="col">結果</th></tr></thead>
+          <tbody id="audit-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+  <form id="adjust" method="post" novalidate>
+    <div class="drawer-head">
+      <h2 id="drawer-title">調整積分</h2>
+      <button type="button" class="btn secondary icon" id="drawer-close" aria-label="關閉調整"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+    </div>
+    <div class="drawer-body">
+      <p class="target"><span class="mono" id="d-player"></span><span id="d-game"></span><span id="d-balance"></span></p>
+      <fieldset class="seg">
+        <legend>補發或扣回</legend>
+        <label><input type="radio" name="dir" value="credit" checked><span>補發</span></label>
+        <label><input type="radio" name="dir" value="debit"><span>扣回</span></label>
+      </fieldset>
+      <p class="field">
+        <label for="amount">金額</label>
+        <input id="amount" name="amount" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="20" aria-describedby="amount-hint">
+        <span class="hint" id="amount-hint"></span>
+      </p>
+      <p class="preview" id="preview" hidden></p>
+      <p class="hint threshold" id="threshold"></p>
+      <p class="field">
+        <label for="reason">原因</label>
+        <input id="reason" name="reason" type="text" maxlength="166" autocomplete="off" aria-describedby="reason-hint">
+        <span class="hint" id="reason-hint"></span>
+      </p>
+      <div class="result" id="adjust-result" role="status" hidden><strong id="result-title"></strong><span id="result-body"></span></div>
+    </div>
+    <div class="drawer-foot actions">
+      <button type="button" class="btn secondary" id="adjust-cancel">取消</button>
+      <button type="submit" class="btn primary" id="adjust-submit">送出調整</button>
+    </div>
+  </form>
+</dialog>
+
+<template id="tpl-adj"><tr><td class="mono nowrap" data-f="at"></td><td class="mono" data-f="src"></td><td data-f="what"></td><td class="mono num" data-f="amount"></td></tr></template>
+<template id="tpl-req"><article class="req">
+  <div class="req-head"><span class="mono" data-f="id"></span><span class="hint" data-f="left"></span></div>
+  <div class="req-main"><span class="amount" data-f="amount"></span><button type="button" class="linkbtn mono" data-f="player"></button><span class="hint" data-f="game"></span></div>
+  <p class="req-body">提出：<span data-f="by"></span><br>原因：<span data-f="reason"></span></p>
+  <p class="req-note" data-f="note" hidden></p>
+  <div class="actions" data-f="decide" hidden><button type="button" class="btn secondary" data-act="ask-reject">駁回</button><button type="button" class="btn primary" data-act="ask-approve">核准</button></div>
+  <div class="confirm" data-f="confirm" hidden>
+    <p class="confirm-text" data-f="confirm-text"></p>
+    <label class="field"><span class="label" data-f="note-label"></span><input type="text" data-f="note-input" maxlength="166" autocomplete="off"></label>
+    <p class="hint bad" data-f="confirm-err" hidden></p>
+    <div class="actions"><button type="button" class="btn secondary" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="confirm"></button></div>
+  </div>
+  <p class="msg" data-f="msg" role="status" hidden></p>
+</article></template>
+<template id="tpl-done"><li><span class="mono" data-f="id"></span><span class="mono" data-f="amount"></span><span class="mono" data-f="player"></span><span data-f="line"></span></li></template>
+<template id="tpl-audit"><tr><td class="mono" data-label="#" data-f="seq"></td><td class="mono nowrap" data-label="時間" data-f="at"></td><td class="nowrap" data-label="帳號"><span data-f="actor"></span><span class="sub" data-f="roles"></span></td><td class="nowrap" data-label="動作" data-f="action"></td><td class="mono nowrap" data-label="對象" data-f="target"></td><td class="mono num" data-label="積分" data-f="amount"></td><td data-label="原因" data-f="reason"></td><td class="out" data-label="結果" data-f="outcome"></td></tr></template>
+</div>
+{{else}}<main class="wrap">
   <section aria-labelledby="perm-title">
     <h2 id="perm-title">權限表</h2>
     <p class="note">四種角色對九個動作的權限，直接由後台程式的權限表產生。標「寫入」的動作會改變狀態；這個示範頁沒有開放任何寫入。</p>
@@ -101,7 +225,7 @@
             <td class="mono nowrap" data-label="對象">{{.Target}}</td>
             <td class="mono num" data-label="積分">{{.Amount}}</td>
             <td data-label="原因">{{.Note}}</td>
-            <td class="out {{.OutcomeClass}}" data-label="結果">{{.Outcome}}</td>
+            <td class="out" data-outcome="{{.OutcomeKey}}" data-label="結果">{{.Outcome}}</td>
             <td class="mono" data-label="雜湊">{{.Hash}}</td>
           </tr>
           {{end}}
@@ -112,6 +236,7 @@
 
   <p class="later">之後會補：玩家查詢、待核准的申請、可以切換角色的展示身分。</p>
 </main>
+{{end}}
 <footer class="notes">
   <div class="wrap"><p class="declare">純積分，無儲值、無兌換</p></div>
 </footer>

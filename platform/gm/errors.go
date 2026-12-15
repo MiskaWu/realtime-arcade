@@ -69,6 +69,15 @@ var codes = [...]struct {
 	{"demo_request", ErrDemoRequest},
 }
 
+// Codes 是所有拒絕原因的代碼（副本），照對照表的順序；畫面靠它確認每個代碼都有名稱。
+func Codes() []Code {
+	out := make([]Code, 0, len(codes))
+	for _, c := range codes {
+		out = append(out, c.code)
+	}
+	return out
+}
+
 // codeOf 是錯誤的代碼；不在對照表上的錯誤沒有代碼。
 func codeOf(err error) (Code, bool) {
 	for _, c := range codes {

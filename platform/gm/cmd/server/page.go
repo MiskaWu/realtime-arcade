@@ -72,10 +72,31 @@ var eventLabels = map[gm.Event]string{
 	gm.EventExpired:   "申請已過期",
 }
 
+// codeLabels 是拒絕原因的名稱：唯讀頁的稽核紀錄與主控台（data-codes）共用，gm.Codes 的每一個都要有（TestEveryCodeAndStateHasLabel）。
 var codeLabels = map[gm.Code]string{
-	"forbidden":     "沒有權限",
-	"insufficient":  "玩家積分不夠扣",
-	"self_approval": "不能核准自己的申請",
+	"forbidden":        "沒有權限",
+	"writes_disabled":  "這個環境關閉了寫入",
+	"self_approval":    "不能決定自己提出的申請",
+	"insufficient":     "玩家積分不夠扣",
+	"no_request":       "沒有這筆申請",
+	"not_pending":      "這筆申請已經有人決定了",
+	"expired":          "申請已經過期",
+	"balance_limit":    "調整後的餘額會超過帳本的上限",
+	"game_unavailable": "這款遊戲不在設定裡",
+	"no_player":        "遊戲裡沒有這位玩家",
+	"game_cap":         "超過遊戲自己的調整上限",
+	"demo_game":        "示範身分不能動接上遊戲的帳",
+	"demo_request":     "正式帳號不能決定示範身分提出的申請",
+}
+
+// stateLabels 是申請狀態的名稱（主控台的 data-states）。
+var stateLabels = map[gm.RequestState]string{
+	gm.StatePending:   "待決",
+	gm.StateApproving: "核准了，記帳中",
+	gm.StateApproved:  "已核准",
+	gm.StateRejected:  "已駁回",
+	gm.StateFailed:    "核准了但記帳被拒",
+	gm.StateExpired:   "已過期",
 }
 
 type cellView struct {
@@ -90,7 +111,7 @@ type actionRow struct {
 }
 
 type recordRow struct {
-	Seq, At, Actor, Roles, Action, Target, Amount, Note, Outcome, OutcomeClass, Hash string
+	Seq, At, Actor, Roles, Action, Target, Amount, Note, Outcome, OutcomeKey, Hash string
 }
 
 type pageData struct {
@@ -100,11 +121,15 @@ type pageData struct {
 	Records    []recordRow
 	ChainOK    bool
 	ChainError string
-	// Console 是本機與預備環境的頁面：多一個登入區塊與主控台腳本。RoleNames、ActionNames 是給腳本的名稱對照（JSON，
-	// 放在 data-* 屬性），和權限表用同一份 roleLabels、actionLabels，腳本裡不另抄。
-	Console     bool
-	RoleNames   string
-	ActionNames string
+	// Console 是本機與預備環境的頁面：登入區塊與登入後的工作台，加上主控台腳本；不放示範的權限表與稽核紀錄。
+	// *Names 是給腳本的名稱對照（JSON，放在 data-* 屬性），和唯讀頁用同一份對照表，腳本裡不另抄。
+	Console      bool
+	RoleNames    string
+	ActionNames  string
+	OutcomeNames string
+	EventNames   string
+	CodeNames    string
+	StateNames   string
 }
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
@@ -121,15 +146,24 @@ func renderPage(v *demoView, console bool) (*page, error) {
 		for _, a := range gm.Actions() {
 			actions[a] = actionLabels[a].name
 		}
-		rj, err := json.Marshal(roles)
-		if err != nil {
-			return nil, fmt.Errorf("角色名稱: %w", err)
+		for _, n := range []struct {
+			dst  *string
+			what string
+			v    any
+		}{
+			{&d.RoleNames, "角色名稱", roles},
+			{&d.ActionNames, "動作名稱", actions},
+			{&d.OutcomeNames, "結果名稱", outcomeLabels},
+			{&d.EventNames, "申請事件名稱", eventLabels},
+			{&d.CodeNames, "拒絕原因名稱", codeLabels},
+			{&d.StateNames, "申請狀態名稱", stateLabels},
+		} {
+			b, err := json.Marshal(n.v)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", n.what, err)
+			}
+			*n.dst = string(b)
 		}
-		aj, err := json.Marshal(actions)
-		if err != nil {
-			return nil, fmt.Errorf("動作名稱: %w", err)
-		}
-		d.RoleNames, d.ActionNames = string(rj), string(aj)
 	}
 	for _, r := range gm.Roles() {
 		d.Roles = append(d.Roles, roleLabels[r])
@@ -168,15 +202,15 @@ func recordRowOf(r gm.Record, names map[gm.OperatorID]string) recordRow {
 		roles = append(roles, roleLabels[role])
 	}
 	row := recordRow{
-		Seq:          strconv.FormatUint(r.Seq, 10),
-		At:           r.At.In(taipei).Format("01/02 15:04"),
-		Actor:        names[r.Actor],
-		Roles:        strings.Join(roles, "、"),
-		Action:       actionLabels[r.Action].name,
-		Note:         r.Input.Reason,
-		Outcome:      outcomeLabels[r.Outcome],
-		OutcomeClass: string(r.Outcome),
-		Hash:         r.Hash[:12],
+		Seq:        strconv.FormatUint(r.Seq, 10),
+		At:         r.At.In(taipei).Format("01/02 15:04"),
+		Actor:      names[r.Actor],
+		Roles:      strings.Join(roles, "、"),
+		Action:     actionLabels[r.Action].name,
+		Note:       r.Input.Reason,
+		Outcome:    outcomeLabels[r.Outcome],
+		OutcomeKey: string(r.Outcome),
+		Hash:       r.Hash[:12],
 	}
 	if row.Actor == "" {
 		row.Actor = string(r.Actor)
