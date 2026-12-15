@@ -194,12 +194,12 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
 `check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就開了寫入與登入，預備環境漏寫就只剩唯讀頁）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
-**接遊戲**：預備站的 GM 經 svclink 呼叫百家樂的 GM 監聽改它的帳本（ADR-0006），全部照「依環境的設定」、只在預備站：
-GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）與 `MR_GM_BACCARAT_PORT`；百家樂掛 `svc_baccarat`、帶 `MR_STAGE=next`、`MR_GM_PORT`（同一個埠）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。
-兩邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）；老虎機還沒有 GM 監聽，GM 對它的調整照舊記在替身。
+**接遊戲**：預備站的 GM 經 svclink 呼叫百家樂與老虎機的 GM 監聽改它們的帳本（ADR-0006），全部照「依環境的設定」、只在預備站：
+GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）、`MR_GM_BACCARAT_PORT` 與 `MR_GM_SLOTS_PORT`；百家樂與老虎機各掛自己的 `svc_baccarat`、`svc_slots`，帶 `MR_STAGE=next`、`MR_GM_PORT`（和 GM 連它的同一個埠，兩款都是 9200）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。老虎機三款共用一個監聽，款式在路徑裡；調整的上限用遊戲伺服器的預設（ADR-0006 決策 6，每個位子各算一份），部署不放大。
+每一邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）。
 營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定、只在預備站：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
 老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（第三款，`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對）。
-表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
+表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂與老虎機。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
 - 正式環境：GM 是唯讀示範頁。ADR-0005 決策 5「正式環境的 GM 一律不能寫入」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境只開唯讀頁、給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
 - `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只收「依環境的設定」給這個單元的，例如百家樂的 `MR_GM_PORT`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
@@ -257,7 +257,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
 | `arcade-next_gm_accounts`（只有預備） | `/arcade-next/gm_accounts` | GM 後台的正式帳號：YAML，只有金鑰的雜湊（格式與產生金鑰的指令見 `platform/gm/README.md`「正式帳號」）。寫成一行（流式 `{accounts: [{…}, …]}`）：多行的值同步成 podman secret 時換行保不保留還沒驗過（ADR-0006） |
-| `arcade-next_svc_gm`、`arcade-next_svc_baccarat`（只有預備） | `/arcade-next/svc_gm`、`/arcade-next/svc_baccarat` | 內部連線憑據（ADR-0006 決策 10）：`scripts/svc-certs.sh arcade-next baccarat gm` 產生並直接寫進 Parameter Store，90 天到期；要加別的服務（營運後台、老虎機）時整組一起重跑 |
+| `arcade-next_svc_<服務>`（只有預備：`baccarat`、`slots`、`gm`、`backoffice`） | `/arcade-next/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：`scripts/svc-certs.sh arcade-next baccarat slots gm backoffice` 產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
+| `arcade-next_ops_key_<遊戲>`（只有預備：`baccarat`、`slots`） | `/arcade-next/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
 
 **依環境的設定**（讀表與驗表是 `deploy/bundle/per-env.sh`）：上表最後幾列這種只在某個環境、只給某個服務的秘密，以及只給某個環境的環境變數，誰在哪個環境拿哪些，遊戲與平台服務都列在兩張表，不在範本或腳本裡各寫分支。
 `deploy/bundle/secrets.tsv` 一列一個秘密（環境、服務、秘密名稱、掛法、目標、路徑變數）：`env` 把值放進目標那個變數，`mount` 把值放成容器裡的 `/run/secrets/<目標>`（ADR-0006 決策 10），有路徑變數時單元多一行 `Environment=<路徑變數>=/run/secrets/<目標>`。
