@@ -3,4 +3,6 @@ src/gen/
 dist/
 dist-test/
 coverage/
+playwright-report/
+test-results/
 pnpm-lock.yaml
