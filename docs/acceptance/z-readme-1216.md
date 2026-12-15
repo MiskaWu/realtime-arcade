@@ -1,0 +1,15 @@
+# Z README 照 12-16 的主線更新：驗收條件
+
+來源：擁有者 2026-12-16「我們已經有做一個作品也專案 完成的部分 也可以記得更新」。作品頁照 README 的說法與數字引用 repo，README 停在 12-11 正式站上線時的現況；之後合了約 70 張 PR（GM 正式登入與雙人核准、營運後台接百家樂真實統計、老虎機第三款、svclink、來源限流、一輪審查）。
+
+範圍：README 的試玩表、門檻進度表、C1–C7 的格子、數字表、可查的統計、已知限制；`scripts/gate-stats.sh` 的抓取上限與它的測試；`docs/results/gate-stats.json` 重跑。只寫 repo 查得到的事實，不加新主張。
+
+| # | 條件 | 檢查方式 |
+|---|---|---|
+| R1 | README 新增或改寫的每一條事實主張，都在 repo 的程式、規格、裁決紀錄或已合併的 PR 找得到根據；查不到的不寫 | 獨立審查逐條對照 |
+| R2 | 只在預備環境的東西寫明「預備環境」，不寫成正式站已有；正式站仍是 v1.0.1、兩個後台是示範 | 對照 `title.yaml` 的 `stages`、`platform/backoffice/sites/next.yaml`、`deploy/bundle/vars.tsv` |
+| R3 | 門檻進度表每一格和 `scripts/conformance-pending.tsv` 的列一一對應 | 對照待補清單 |
+| R4 | C2 對各款數學複核的說法和 `math-review/` 與 `docs/fable-queue.md` 一致 | 對照 |
+| R5 | 數字表與可查的統計每個數字都出自同一次 `scripts/gate-stats.sh` 產生的 `docs/results/gate-stats.json`，現查時間是台北時間 | 對照 totals 與 `fetched_at` |
+| R6 | `gate-stats.sh` 抓到的筆數到上限仍拒絕寫結果；上限可用 `GATE_STATS_LIMIT` 調、非正整數就拒絕；測試涵蓋到上限、調高、0 與非數字 | `bash scripts/gate-stats.test.sh` |
+| A | 07 A 節：A1、A2 | CI |
