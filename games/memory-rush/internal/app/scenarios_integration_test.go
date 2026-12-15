@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botclient"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
@@ -348,6 +350,77 @@ func TestReconnectResumesSeatAndSequence(t *testing.T) {
 		}
 		if mine == nil || mine.GetIsBot() || mine.GetDisplayName() != "flaky" {
 			t.Errorf("座位應保留給原玩家：%v", mine)
+		}
+	})
+}
+
+// 憲法第 3 條「每局只結算一次」經真實連線：開一發、斷線、重連後把同一個 client_seq 再送一次
+// （用戶端沒照 netcode §6 以快照對齊序號），伺服器回 STALE_SEQ；局終落庫一次，帳本分錄裡這一發只有一筆押注、一筆結清。
+func TestRetriedFireAfterReconnectSettlesOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := &recordingStore{Memory: store.NewMemory()}
+		a, err := New(t.Context(), testConfig(), discardLogger(), clockReal(), "l3", WithStore(rec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := startHarness(t, a)
+		s := h.solo("retry")
+		mySeat := uint8(s.join.GetSeat())
+		good, _ := angles(mySeat)
+		ws := h.dial(s)
+		readUntil(t, ws, isPlaying)
+		send(t, ws, fire(1, good, 2))
+		readUntil(t, ws, func(m *pb.ServerMessage) bool {
+			for _, e := range m.GetFrame().GetEvents() {
+				if b := e.GetBulletFired(); b != nil && uint8(b.GetSeat()) == mySeat && b.GetClientSeq() == 1 {
+					return true
+				}
+			}
+			return false
+		})
+		_ = ws.CloseNow()
+		synctest.Wait()
+		time.Sleep(2 * time.Second) //nolint:forbidigo // synctest 假時鐘：斷線 2 秒，開火冷卻早已過去，擋重送的只剩序號檢查
+
+		// 重送之後交給 bot 打完（它會送心跳；序號以快照接續，不會再用到 1）。
+		ws = h.dial(s)
+		send(t, ws, fire(1, good, 2))
+		var retried []pb.RejectReason
+		st, err := botclient.PlayOn(t.Context(), ws, mySeat, botclient.Options{
+			Bot: botai.Default, Seed: 7,
+			OnMessage: func(m *pb.ServerMessage, _ *botclient.Mirror) {
+				if r := m.GetFireRejected(); r != nil && r.GetClientSeq() == 1 {
+					retried = append(retried, r.GetReason())
+				}
+			},
+		})
+		if err != nil || st.Result == nil {
+			t.Fatalf("重連後應打到局終：%v", err)
+		}
+		if !slices.Equal(retried, []pb.RejectReason{pb.RejectReason_REJECT_REASON_STALE_SEQ}) {
+			t.Errorf("重連後重送同一個序號應恰好被拒一次、原因 STALE_SEQ：%v", retried)
+		}
+
+		synctest.Wait() // 局終結果已排入落庫，等落庫器寫完
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		if len(rec.saved) != 1 {
+			t.Fatalf("應落庫 1 局，實際 %d", len(rec.saved))
+		}
+		var wager, settle int
+		for _, e := range rec.saved[0].Ops.Ledger {
+			if e.Seat != mySeat || e.ClientSeq != 1 {
+				continue
+			}
+			switch e.Kind {
+			case opsrec.EntryWager:
+				wager++
+			case opsrec.EntryPayout, opsrec.EntryLose, opsrec.EntryRefund:
+				settle++
+			}
+		}
+		if wager != 1 || settle != 1 {
+			t.Errorf("這一發應押注 1 筆、結清 1 筆，實際押注 %d、結清 %d", wager, settle)
 		}
 	})
 }
