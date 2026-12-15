@@ -124,10 +124,24 @@ describe('上次暫停的局的提示', () => {
   });
 
   test('積分用完時，提示和「可以領新的」兩句都看得到', () => {
-    expect(restartText({ ...INITIAL, betUnits: 10 })).toBe('積分用完了，可以領新的 5,000');
+    const out = '積分用完了，按「重新開始」領一份新的開戶積分';
+    expect(restartText({ ...INITIAL, betUnits: 10 })).toBe(out);
     expect(restartText({ ...INITIAL, betUnits: 10, flagged: LINE_BET })).toBe(
-      `${flaggedText(LINE_BET, 10)}。積分用完了，可以領新的 5,000`,
+      `${flaggedText(LINE_BET, 10)}。${out}`,
     );
+  });
+
+  // #108（#85 G3）：開戶發放是規則數值，只定義在 game-rules §16 與結算的常數；文案寫一份，改數值時畫面就說錯。
+  test('前端原始碼不寫開戶發放的數字', () => {
+    const sources = import.meta.glob(['../**/*.ts', '!../**/*.test.ts', '!../gen/**'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    expect(Object.keys(sources).length).toBeGreaterThan(10); // 對照：真的讀到了原始碼
+    for (const [path, text] of Object.entries(sources)) {
+      expect(text, path).not.toMatch(/5,000|領新的 \d/);
+    }
   });
 });
 
