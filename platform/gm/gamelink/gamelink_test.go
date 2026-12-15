@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/gamelink"
@@ -66,7 +65,12 @@ func (w *world) game(slot string, bundle *svclink.Bundle, h http.Handler, addr n
 	if err != nil {
 		w.t.Fatalf("位子 %s 開始收連線：%v", slot, err)
 	}
-	w.t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
+	w.t.Cleanup(func() {
+		if c, ok := h.(*counter); ok {
+			c.unstall() // 先放開卡著的請求，關位子才不會等它
+		}
+		_ = s.Shutdown(context.Background())
+	})
 	w.mu.Lock()
 	w.hosts[slot] = netip.MustParseAddrPort(a.String())
 	w.mu.Unlock()
@@ -86,8 +90,8 @@ func (w *world) addr(slot string) netip.AddrPort {
 	return w.hosts[slot]
 }
 
-// client 是 GM 的呼叫端：依序試 slots 的位子別名。
-func (w *world) client(timeout time.Duration, slots ...string) *svclink.Client {
+// client 是 GM 的呼叫端：依序試 slots 的位子別名。等待上限用預設的 10 秒：要「可能已送到」用 counter.stall，不靠逾時（lessons L-1312）。
+func (w *world) client(slots ...string) *svclink.Client {
 	w.t.Helper()
 	c, err := svclink.NewClient(svclink.ClientConfig{
 		Bundle: w.ca.Bundle(w.t, gmID, svclink.RoleClient), Server: gameID, Hosts: slots, Port: 1,
@@ -97,7 +101,7 @@ func (w *world) client(timeout time.Duration, slots ...string) *svclink.Client {
 			}
 			return nil, errors.New("查不到 " + host)
 		},
-		Timeout: timeout, Now: svclinktest.Now,
+		Now: svclinktest.Now,
 	})
 	if err != nil {
 		w.t.Fatalf("GM 呼叫端：%v", err)
@@ -107,12 +111,36 @@ func (w *world) client(timeout time.Duration, slots ...string) *svclink.Client {
 
 // counter 是記下請求的假遊戲：回 status 與 body。
 type counter struct {
-	mu     sync.Mutex
-	n      int
-	keys   []string
-	status int
-	body   string
-	slow   func(n int) time.Duration // 第 n 次請求（從 1 起）先等多久
+	mu      sync.Mutex
+	n       int
+	keys    []string
+	status  int
+	body    string
+	stallAt int           // 第幾次請求（從 1 起）收到後不回；0 是每次都照常回
+	arrived chan struct{} // 不回的那一次請求到了就關上
+	release chan struct{} // 關上才放開不回的那一次請求
+	once    sync.Once
+}
+
+// stall 讓第 n 次請求收到後不回（每個假遊戲只卡一次），直到 unstall。回傳的通道在那一次請求到達時關上：
+// 這時請求一定已經送到，測試在這之後取消請求，就得到「可能已送到」，不必等逾時（lessons L-1312）。
+func (c *counter) stall(n int) <-chan struct{} {
+	arrived := make(chan struct{})
+	c.mu.Lock()
+	c.stallAt, c.arrived, c.release = n, arrived, make(chan struct{})
+	c.mu.Unlock()
+	return arrived
+}
+
+// unstall 放開卡著的請求，可以重複呼叫。world.game 關位子前一定會呼叫：測試中途失敗也不會卡在關機。
+// 不靠請求的 context：處理程式沒讀完本文時，呼叫端斷線不一定會取消它。
+func (c *counter) unstall() {
+	c.mu.Lock()
+	release := c.release
+	c.mu.Unlock()
+	if release != nil {
+		c.once.Do(func() { close(release) })
+	}
 }
 
 func (c *counter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -120,10 +148,13 @@ func (c *counter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.n++
 	n := c.n
 	c.keys = append(c.keys, r.Header.Get(svclink.HeaderIdempotencyKey))
-	status, body, slow := c.status, c.body, c.slow
+	status, body := c.status, c.body
+	stall, arrived, release := n == c.stallAt, c.arrived, c.release
 	c.mu.Unlock()
-	if slow != nil {
-		time.Sleep(slow(n))
+	if stall {
+		close(arrived)
+		<-release
+		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -248,7 +279,7 @@ func TestExamples(t *testing.T) {
 	})
 	w := newWorld(t)
 	w.game("a", nil, h, netip.AddrPort{})
-	link := gamelink.New(w.client(5*time.Second, "a"))
+	link := gamelink.New(w.client("a"))
 	pin, err := link.Pin(t.Context())
 	if err != nil {
 		t.Fatalf("取位子：%v", err)
@@ -336,7 +367,7 @@ func TestUnknownRepliesAreUnknown(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			w.game("a", nil, &counter{status: c.status, body: c.body}, netip.AddrPort{})
-			link := gamelink.New(w.client(5*time.Second, "a"))
+			link := gamelink.New(w.client("a"))
 			pin, err := link.Pin(t.Context())
 			if err != nil {
 				t.Fatal(err)
@@ -370,7 +401,7 @@ func TestImpostorGameGetsNothing(t *testing.T) {
 			w := newWorld(t)
 			h := applied(100)
 			w.game("a", bundle(w), h, netip.AddrPort{})
-			link := gamelink.New(w.client(2*time.Second, "a"))
+			link := gamelink.New(w.client("a"))
 			if _, err := link.Pin(t.Context()); !errors.Is(err, svclink.ErrNotDelivered) {
 				t.Errorf("取位子 %v，要沒送到", err)
 			}
@@ -385,31 +416,36 @@ func TestImpostorGameGetsNothing(t *testing.T) {
 	}
 }
 
-// 驗收 GL8：可能已送到（逾時）時回結果不明；重送用同一個冪等鍵打回同一個位子，另一個位子一次都沒收到。
+// 驗收 GL8：可能已送到時回結果不明；重送用同一個冪等鍵打回同一個位子，另一個位子一次都沒收到。
+// 先後由事件決定、不靠時間（lessons L-1312）：取位子時只開了 a，標記一定是 a；位子 a 收到第一次寫入之後 GM 才放棄等待，
+// 所以一定是「可能已送到」。舊版靠 300 毫秒的等待上限同時做這兩件事，負載高時 a 的握手超過分到的一半，就先找到 b。
 func TestMaybeDeliveredRetriesSameSlot(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	a := applied(1100)
-	a.slow = func(n int) time.Duration {
-		if n == 1 {
-			return time.Second
-		}
-		return 0
-	}
-	b := applied(1100)
+	arrived := a.stall(1)
 	w.game("a", nil, a, netip.AddrPort{})
-	w.game("b", nil, b, netip.AddrPort{})
-	link := gamelink.New(w.client(300*time.Millisecond, "a", "b"))
+	link := gamelink.New(w.client("a", "b"))
 	pin, err := link.Pin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(pin, "a/") {
-		t.Fatalf("位子標記 %q，要先找到 a", pin)
+		t.Fatalf("位子標記 %q，要是 a", pin)
 	}
+	b := applied(1100)
+	w.game("b", nil, b, netip.AddrPort{}) // 從這裡起重查位子查得到 b
 	tx := adjustTx(t, "c1", "p1", 100, "補償", pin)
-	if err := link.Post(t.Context(), tx); !errors.Is(err, gamelink.ErrUnknown) || !errors.Is(err, svclink.ErrMaybeDelivered) {
-		t.Fatalf("逾時，錯誤 %v，要結果不明（可能已送到）", err)
+	ctx, giveUp := context.WithCancel(t.Context())
+	go func() {
+		<-arrived
+		giveUp()
+	}()
+	err = link.Post(ctx, tx)
+	giveUp()
+	a.unstall() // GM 已經放棄，第一次請求回什麼都沒人收
+	if !errors.Is(err, gamelink.ErrUnknown) || !errors.Is(err, svclink.ErrMaybeDelivered) {
+		t.Fatalf("送到之後放棄等待，錯誤 %v，要結果不明（可能已送到）", err)
 	}
 	w.drop("a") // 現在重查位子只找得到 b；重送照樣要打回取標記時連到的 a
 	if err := link.Post(t.Context(), tx); err != nil {
@@ -429,7 +465,7 @@ func TestRestartedGMChecksTarget(t *testing.T) {
 	w := newWorld(t)
 	h := applied(1100)
 	w.game("a", nil, h, netip.AddrPort{})
-	c := w.client(5*time.Second, "a")
+	c := w.client("a")
 	pin, err := gamelink.New(c).Pin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +489,7 @@ func TestRestartedGameIsTargetChanged(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
 			old := w.game("a", nil, applied(1100), netip.AddrPort{})
-			c := w.client(2*time.Second, "a")
+			c := w.client("a")
 			link := gamelink.New(c)
 			pin, err := link.Pin(t.Context())
 			if err != nil {
@@ -489,7 +525,7 @@ func TestOnlyAdjustTransactionsAreSent(t *testing.T) {
 	w := newWorld(t)
 	h := applied(1100)
 	w.game("a", nil, h, netip.AddrPort{})
-	link := gamelink.New(w.client(5*time.Second, "a"))
+	link := gamelink.New(w.client("a"))
 	pin, err := link.Pin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -538,7 +574,7 @@ func TestBalanceOnlyForPlayers(t *testing.T) {
 	w := newWorld(t)
 	h := &counter{status: http.StatusOK, body: `{"balance":5}`}
 	w.game("a", nil, h, netip.AddrPort{})
-	link := gamelink.New(w.client(5*time.Second, "a"))
+	link := gamelink.New(w.client("a"))
 	for _, a := range []gm.Account{gm.AdjustAccount, "player/", "player/a b", "p1"} {
 		if _, err := link.Balance(t.Context(), a); !errors.Is(err, gm.ErrLedgerInvalid) {
 			t.Errorf("查 %q：錯誤 %v，要內容不合規定", a, err)

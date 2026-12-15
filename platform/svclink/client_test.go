@@ -127,12 +127,12 @@ func TestClientClassifiesErrors(t *testing.T) {
 		t.Error("伺服器拒絕用戶端憑證時，處理程式不該被呼叫")
 	}
 
-	// 逾時：處理程式一直不回。
+	// 逾時：處理程式一直不回。等待上限用整秒：同一個上限也要涵蓋撥號與握手，太短時負載一高就先在握手用完，變成沒送到（lessons L-1312）。
 	block := make(chan struct{})
 	defer close(block)
 	slow := HandlerFunc(func(http.ResponseWriter, *http.Request, Scope) { <-block })
 	_, slowAddr := startServer(t, ServerConfig{Bundle: e.srv, Caller: backoffice, Scope: ScopeBackoffice()}, Read("GET /x", slow))
-	c := newTestClient(t, ClientConfig{Bundle: e.cli, Server: gameID, Timeout: 300 * time.Millisecond}, slowAddr)
+	c := newTestClient(t, ClientConfig{Bundle: e.cli, Server: gameID, Timeout: 2 * time.Second}, slowAddr)
 	if _, err := c.Do(ctx, get); !errors.Is(err, ErrMaybeDelivered) {
 		t.Errorf("逾時：%v", err)
 	}
@@ -225,7 +225,8 @@ func TestReadSkipsHangingAddress(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	_, good := startServer(t, ServerConfig{Bundle: e.srv, Caller: backoffice, Scope: ScopeBackoffice()}, Read("GET /x", &counter{}))
-	c := newTestClient(t, ClientConfig{Bundle: e.cli, Server: gameID, Timeout: time.Second}, hangingAddr(t), good)
+	// 等待上限要有限，第一個位址才會放棄；兩個位址各分一半，第二個位址的握手分到 1 秒，比負載造成的延遲大得多（lessons L-1312）。
+	c := newTestClient(t, ClientConfig{Bundle: e.cli, Server: gameID, Timeout: 2 * time.Second}, hangingAddr(t), good)
 	if res, err := c.Do(t.Context(), Request{Method: http.MethodGet, Path: "/x"}); err != nil || res.Status != http.StatusOK {
 		t.Fatalf("第一個位址卡住時要換到第二個：%v %v", res, err)
 	}
@@ -236,11 +237,15 @@ func TestWriteNeverSwitchesAddress(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := context.Background()
-	release := make(chan struct{})
+	release, arrived := make(chan struct{}), make(chan struct{})
 	defer close(release)
-	var stuck atomic.Bool
+	var (
+		stuck  atomic.Bool
+		arrive sync.Once
+	)
 	aH := HandlerFunc(func(w http.ResponseWriter, _ *http.Request, _ Scope) {
 		if stuck.Load() {
+			arrive.Do(func() { close(arrived) })
 			<-release
 		}
 		_, _ = io.WriteString(w, "a")
@@ -250,18 +255,25 @@ func TestWriteNeverSwitchesAddress(t *testing.T) {
 	_, bAddr := startServer(t, ServerConfig{Bundle: e.srv, Caller: gm, Scope: ScopeControl(), Slot: "b"}, Write("POST /w", bH))
 	gmB := e.ca.bundleFor(t, gm, RoleClient)
 	c := newTestClient(t, ClientConfig{Bundle: gmB, Server: gameID}, aAddr, bAddr)
-	stuckC := newTestClient(t, ClientConfig{Bundle: gmB, Server: gameID, Timeout: 300 * time.Millisecond}, aAddr, bAddr) // 只給卡住的那一次寫入用
 	tg, err := c.Target(ctx)
 	if err != nil || tg.Slot != "a" {
 		t.Fatalf("Target 應該是第一個位子：%+v %v", tg, err)
 	}
 	w := Request{Method: http.MethodPost, Path: "/w", Header: http.Header{HeaderIdempotencyKey: {"k-1"}}}
+	// 卡住：位子 a 收到寫入之後呼叫端才放棄等待，一定是可能已送到；不靠短的等待上限（lessons L-1312）。
 	stuck.Store(true)
-	if _, err = stuckC.Write(ctx, tg, w); !errors.Is(err, ErrMaybeDelivered) {
+	sctx, giveUp := context.WithCancel(ctx)
+	go func() {
+		<-arrived
+		giveUp()
+	}()
+	_, err = c.Write(sctx, tg, w)
+	giveUp()
+	if !errors.Is(err, ErrMaybeDelivered) {
 		t.Fatalf("位子 a 卡住：%v", err)
 	}
-	sctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	_ = a.Shutdown(sctx) // 卡住的請求還在，等不完也沒關係：監聽已經關了
+	shutCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	_ = a.Shutdown(shutCtx) // 卡住的請求還在，等不完也沒關係：監聽已經關了
 	cancel()
 	if _, err = c.Write(ctx, tg, w); !errors.Is(err, ErrNotDelivered) {
 		t.Fatalf("位子 a 停了：%v", err)
