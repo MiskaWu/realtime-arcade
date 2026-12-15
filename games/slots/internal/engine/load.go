@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"go.yaml.in/yaml/v3"
 
@@ -354,11 +356,11 @@ func (l *loader) buildVersions() error {
 			return err
 		}
 		v := l.title.Versions[i]
+		v.Canonical = canonicalText(&l.file, l.title.Model, l.title.Mechanics, vf, f.Strips)
+		v.Hash = sha256.Sum256([]byte(v.Canonical))
 		if err = l.checkRTP(v, strips, vf.Reels); err != nil {
 			return err
 		}
-		v.Canonical = canonicalText(&l.file, l.title.Model, l.title.Mechanics, vf, f.Strips)
-		v.Hash = sha256.Sum256([]byte(v.Canonical))
 		v.Machine, err = sim.NewMachine(sim.Config{
 			Title: l.title.Model, Version: v.ID, Hash: v.Hash, Strips: strips, Units: l.units, Steps: l.steps,
 		})
@@ -400,15 +402,56 @@ func (l *loader) parseStrips(file string, raw []string) ([][]sim.Symbol, error) 
 	return strips, nil
 }
 
-// checkRTP 把各機制的理論期望值加總，與宣告值精確比較（V12、engine.md §8）。
-func (l *loader) checkRTP(v *Version, strips [][]sim.Symbol, file string) error {
-	sum := new(big.Rat)
-	for i, m := range l.title.Mechanics {
-		r, err := m.ExpectedReturn(strips)
-		if err != nil {
-			return fmt.Errorf("%s/%s：%s 的理論期望值: %w", l.id, file, l.file.Mechanics[i].ID, err)
+// expected 記住每一版各機制理論期望值的和，鍵是 rtpKey（engine.md §8 最後一段）。只增不刪；算好的和不再被修改。
+// 每個鍵一個 sync.OnceValues：同時載入同一版（平行的測試、同一個行程裡的伺服器與 bot）時只算一次，其他的等它算完。
+var expected struct {
+	sync.Mutex
+	sums map[string]func() (*big.Rat, error)
+}
+
+// expectedSum 回傳 key 的和；第一次用 sum 算。
+func expectedSum(key string, sum func() (*big.Rat, error)) (*big.Rat, error) {
+	expected.Lock()
+	once, ok := expected.sums[key]
+	if !ok {
+		if expected.sums == nil {
+			expected.sums = make(map[string]func() (*big.Rat, error))
 		}
-		sum.Add(sum, r)
+		once = sync.OnceValues(sum)
+		expected.sums[key] = once
+	}
+	expected.Unlock()
+	return once()
+}
+
+// rtpKey 是版本雜湊加上各機制的實作型別。雜湊涵蓋決定結果的全部資料（§3.6：機制與參數、賠付、輪帶、宣告值），
+// 機制的期望值只由它自己的參數與輪帶決定（mech.Compiled），所以同一個鍵算出來的和一定相同；
+// 實作型別放進鍵，是讓換掉同一個 id 的實作（測試的替身）不會拿到別的實作算的值。
+func rtpKey(hash [32]byte, ms []mech.Compiled) string {
+	var b strings.Builder
+	b.WriteString(hex.EncodeToString(hash[:]))
+	for _, m := range ms {
+		fmt.Fprintf(&b, "|%T", m)
+	}
+	return b.String()
+}
+
+// checkRTP 把各機制的理論期望值加總，與宣告值精確比較（V12、engine.md §8）。和在同一個行程裡依 rtpKey 只算一次：
+// 連消要窮舉輪帶（-race 下一次約 18 秒），伺服器、bot 與測試每起一個就載入一次全部款式。
+func (l *loader) checkRTP(v *Version, strips [][]sim.Symbol, file string) error {
+	sum, err := expectedSum(rtpKey(v.Hash, l.title.Mechanics), func() (*big.Rat, error) {
+		s := new(big.Rat)
+		for i, m := range l.title.Mechanics {
+			r, err := m.ExpectedReturn(strips)
+			if err != nil {
+				return nil, fmt.Errorf("%s/%s：%s 的理論期望值: %w", l.id, file, l.file.Mechanics[i].ID, err)
+			}
+			s.Add(s, r)
+		}
+		return s, nil
+	})
+	if err != nil {
+		return err
 	}
 	if sum.Cmp(v.RTP) != 0 {
 		return l.bad(ErrRTPMismatch, file, "版本 "+v.ID, "理論值 %s，宣告 %s", sum.RatString(), v.RTP.RatString())
