@@ -3,6 +3,7 @@ package mechset
 
 import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/cascade"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/holdrespin"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/lines"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/ways"
@@ -10,5 +11,5 @@ import (
 
 // All 是全部機制。
 func All() []mech.Mechanic {
-	return []mech.Mechanic{lines.New(), ways.New(), holdrespin.New()}
+	return []mech.Mechanic{lines.New(), ways.New(), holdrespin.New(), cascade.New()}
 }

@@ -343,3 +343,31 @@ func TestValuesAreRecorded(t *testing.T) {
 		t.Fatalf("重算後面額沒清掉：%v、%v", s.Values(), err)
 	}
 }
+
+// peekStep 記下追加流程看到的停點與輪帶。
+type peekStep struct {
+	stops  *[]int
+	strips *[][]Symbol
+}
+
+func (p peekStep) Apply(s *Spin) error {
+	*p.stops, *p.strips = slices.Clone(s.Stops()), s.Strips()
+	return nil
+}
+
+// 追加流程看得到這一局的停點與這一版的輪帶：連消要從停點沿輪帶往上補位（engine.md §5.7）。
+func TestStepSeesStopsAndStrips(t *testing.T) {
+	t.Parallel()
+	var stops []int
+	var strips [][]Symbol
+	m := newTestMachine(t, peekStep{&stops, &strips})
+	if _, err := m.Spin(fixedSource{4, 6, 3}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(stops, []int{4, 6, 3}) {
+		t.Errorf("停點 %v，應為 [4 6 3]", stops)
+	}
+	if len(strips) != len(m.Strips()) || !slices.Equal(strips[1], m.Strips()[1]) {
+		t.Errorf("輪帶 %v，應為 %v", strips, m.Strips())
+	}
+}

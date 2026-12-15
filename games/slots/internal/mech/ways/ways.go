@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech"
@@ -94,9 +95,30 @@ func (c *compiled) Info() mech.Info {
 	return mech.Info{Canonical: c.canonical, Units: c.units, Judge: Mechanic{}.ID()}
 }
 
-// Apply 對每個一般符號判獎（engine.md §5.4 第 1–3 步），照符號順序輸出；線號一律 0。
+// Apply 對目前的盤面判獎，贏分照 Judge 的順序追加。
 func (c *compiled) Apply(s *sim.Spin) error {
-	window := s.Window()
+	for _, w := range c.Judge(s.Window(), nil, nil) {
+		s.AddWin(w)
+	}
+	return nil
+}
+
+// Anchor 見 mech.Judge：付錢的符號從 min_count 連起每一種連線數都有賠付時是 min_count，否則是輪數（engine.md §5.7）。
+// 理由：那時符號成立 ⇔ 前 min_count 輪都有它或 wild；成立的符號連到的輪數 ≥ min_count，所以前 min_count 輪的中獎格子
+// 就是「是成立的符號或 wild」的格子。有某個連線數沒有賠付時，成立與否要看它實際連到哪一輪，就說不出來了。
+func (c *compiled) Anchor() int {
+	for _, x := range c.normal {
+		row := c.pays[x][c.minCount:]
+		if slices.Contains(row, 0) && slices.ContainsFunc(row, func(v int64) bool { return v > 0 }) {
+			return c.reels
+		}
+	}
+	return c.minCount
+}
+
+// Judge 對每個一般符號判獎（engine.md §5.4 第 1–3 步），照符號順序輸出；線號一律 0。
+// 中獎的格子（engine.md §5.7 第 2 步）：成立的符號在它連到的那幾輪裡，是它或 wild 的格子。
+func (c *compiled) Judge(window []sim.Symbol, hit []bool, wins []sim.Win) []sim.Win {
 	for _, x := range c.normal {
 		ways, n := int64(1), 0
 		for reel := range c.reels {
@@ -107,11 +129,20 @@ func (c *compiled) Apply(s *sim.Spin) error {
 			ways *= k
 			n++
 		}
-		if n >= c.minCount && c.pays[x][n] > 0 {
-			s.AddWin(sim.Win{Symbol: x, Count: n, Multiplier: c.pays[x][n] * ways})
+		if n < c.minCount || c.pays[x][n] == 0 {
+			continue
+		}
+		wins = append(wins, sim.Win{Symbol: x, Count: n, Multiplier: c.pays[x][n] * ways})
+		if hit == nil {
+			continue
+		}
+		for i, s := range window[:n*c.rows] {
+			if s == x || s == c.wild {
+				hit[i] = true
+			}
 		}
 	}
-	return nil
+	return wins
 }
 
 // count 是一輪的格子裡是 x 或 wild 的格數。
