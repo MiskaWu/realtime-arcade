@@ -7,7 +7,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
 )
 
-// 清單裡的機制都能一起註冊（id 不重複），而且固定線與路數都在：款式資料寫 `id: ways` 時載入得到。
+// 清單裡的機制都能一起註冊（id 不重複），而且固定線、路數與鎖定重轉都在：款式資料寫 `id: hold-respin` 時載入得到。
 func TestAllRegisters(t *testing.T) {
 	if _, err := engine.NewRegistry(mechset.All()...); err != nil {
 		t.Fatalf("註冊全部機制: %v", err)
@@ -16,7 +16,7 @@ func TestAllRegisters(t *testing.T) {
 	for _, m := range mechset.All() {
 		got[m.ID()] = true
 	}
-	for _, id := range []string{"lines", "ways"} {
+	for _, id := range []string{"lines", "ways", "hold-respin"} {
 		if !got[id] {
 			t.Errorf("清單裡沒有 %s", id)
 		}
