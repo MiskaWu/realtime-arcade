@@ -37,7 +37,6 @@
   const num = (n) => Math.abs(n).toLocaleString("en-US");
   const plain = (n) => n.toLocaleString("en-US");
   const signed = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + num(n);
-  const toneOf = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
   const taipei = (iso) =>
     new Date(iso).toLocaleString("zh-TW", {
       timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -61,16 +60,17 @@
   const put = (el, f, text) => {
     part(el, f).textContent = text;
   };
+  // 樣式名只用寫死的字串（測試守著）：伺服器給的值不當樣式名，避免和版面的樣式撞名。
   const tint = (el, n) => {
-    const t = toneOf(n);
-    if (t) {
-      el.classList.add(t);
-    }
+    el.classList.toggle("pos", n > 0);
+    el.classList.toggle("neg", n < 0);
   };
   // note 在訊息列寫一句：tone 空的是錯誤（紅），info 是說明，ok 是完成。
   const note = (el, text, tone) => {
     el.textContent = text;
-    el.className = "msg" + (tone ? " " + tone : "");
+    el.className = "msg";
+    el.classList.toggle("info", tone === "info");
+    el.classList.toggle("ok", tone === "ok");
     el.hidden = text === "";
   };
   const mark = (hint, input, bad, text) => {
@@ -417,7 +417,7 @@
     byId("p-balance").textContent = plain(p.balance);
     const kind = byId("p-kind");
     kind.textContent = p.connected ? "已接上遊戲" : "只在後台";
-    kind.className = "pill " + (p.connected ? "real" : "stub");
+    kind.className = p.connected ? "pill real" : "pill stub";
     byId("p-kind-note").textContent = p.connected
       ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
       : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。";
@@ -616,7 +616,9 @@
   };
 
   const showResult = (kind, title, body) => {
-    result.className = "result" + (kind ? " " + kind : "");
+    result.className = "result";
+    result.classList.toggle("pending", kind === "pending");
+    result.classList.toggle("bad", kind === "bad");
     byId("result-title").textContent = title;
     byId("result-body").textContent = body;
     result.hidden = false;
@@ -838,6 +840,7 @@
     for (const q of open) {
       reqList.append(card(q));
     }
+    syncLocks();
     reqEmpty.hidden = open.length > 0;
     reqDone.textContent = "";
     for (const q of done) {
@@ -852,6 +855,18 @@
       reqDone.append(li);
     }
     doneTitle.hidden = done.length === 0;
+  };
+
+  // syncLocks 讓一次只確認一筆：有一張卡片展開了確認步驟，其他卡片的「駁回」「核准」收起來，改寫一句說明（審查 #263 的建議）。
+  const syncLocks = () => {
+    const cards = Array.from(reqList.querySelectorAll("article[data-req]"));
+    const active = cards.find((a) => asking.has(a.dataset.req));
+    for (const a of cards) {
+      const mine = asking.has(a.dataset.req);
+      const locked = active !== undefined && a !== active && !mine;
+      part(a, "decide").hidden = locked || mine;
+      part(a, "wait").hidden = !locked;
+    }
   };
 
   const card = (q) => {
@@ -892,6 +907,7 @@
     if (!actionable) {
       return el;
     }
+    el.dataset.req = q.id;
     const confirm = part(el, "confirm");
     const input = part(el, "note-input");
     const err = part(el, "confirm-err");
@@ -904,6 +920,8 @@
       asking.set(q.id, s);
       decide.hidden = true;
       confirm.hidden = false;
+      go.classList.toggle("danger", s.kind === "reject");
+      go.classList.toggle("primary", s.kind !== "reject");
       const credit = q.amount > 0;
       const base = "給 " + q.player + (credit ? " 補發 " : " 扣回 ") + plain(Math.abs(q.amount));
       if (s.kind === "approve") {
@@ -925,6 +943,7 @@
       if (focus) {
         input.focus();
       }
+      syncLocks();
     };
     el.querySelector('[data-act="ask-approve"]').addEventListener("click", () => ask("approve", true));
     el.querySelector('[data-act="ask-reject"]').addEventListener("click", () => ask("reject", true));
@@ -942,6 +961,7 @@
       decisions.delete(q.id);
       confirm.hidden = true;
       decide.hidden = false;
+      syncLocks();
       note(say, "");
       el.querySelector('[data-act="' + (s && s.kind === "reject" ? "ask-reject" : "ask-approve") + '"]').focus();
     });

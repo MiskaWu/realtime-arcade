@@ -154,6 +154,32 @@ func TestConsoleWorkbench(t *testing.T) {
 		`data-act="ask-reject"`, `data-act="ask-approve"`, `data-act="cancel"`, `data-act="confirm"`)
 }
 
+// 介面審查（#263）不擋交付的四條：扣回選中時有勾號與警示色、「確定駁回」和核准不同樣式、
+// 一次只確認一筆（其他卡片的按鈕收起來並寫明）。對比由截圖腳本量。
+func TestConsoleDecisionCues(t *testing.T) {
+	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	req := between(t, body, `<template id="tpl-req">`, `</template>`)
+	if !strings.Contains(req, `<p class="req-note" data-f="wait" hidden>`) {
+		t.Error("申請卡片少了「先完成另一筆」的說明")
+	}
+	css := string(styleCSS)
+	for _, want := range []string{
+		`.seg input:checked + span::before`,
+		`.seg input[value="debit"]:checked + span`,
+		`.btn.danger`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("樣式表少了 %s", want)
+		}
+	}
+	js := string(consoleJS)
+	for _, want := range []string{`go.classList.toggle("danger", `, `const syncLocks = `} {
+		if !strings.Contains(js, want) {
+			t.Errorf("腳本少了 %s", want)
+		}
+	}
+}
+
 // between 是 s 裡從 start 到其後第一個 end 的一段；找不到時記一個錯誤、回空字串。
 func between(t *testing.T, s, start, end string) string {
 	t.Helper()
@@ -269,14 +295,33 @@ func TestStagingPageSignsIn(t *testing.T) {
 	}
 }
 
-// 伺服器給的值（結果、狀態、代碼）不當樣式名：樣式名只有一個名稱空間，
-// 「done」曾同時是稽核紀錄的結果與「已處理」清單的版面樣式，生效的那幾格內距被清掉、和別格錯開。
-// 結果的顏色改掛在 data-outcome 屬性上，版面樣式怎麼取名都撞不到。
-func TestServerValuesAreNotClassNames(t *testing.T) {
+// 樣式名只從腳本裡寫死的字串來，伺服器給的值（結果、狀態、代碼）與任何變數都不當樣式名：
+// 樣式名只有一個名稱空間，「done」曾同時是稽核紀錄的結果與「已處理」清單的版面樣式，
+// 生效的那幾格內距被清掉、和別格錯開。結果的顏色掛在 data-outcome 屬性上，版面樣式怎麼取名都撞不到。
+// 只列「哪些變數不能用」擋不住下一個變數名，所以改成只准字串常數（審查 #263 的建議）。
+func TestClassNamesAreConstants(t *testing.T) {
 	js := string(consoleJS)
-	asClass := regexp.MustCompile(`class(?:List\.(?:add|toggle)\(|Name\s*=)[^;\n]*\b(?:rec|q|a|out|data|me|r)\.[a-z_]+`)
-	for _, m := range asClass.FindAllString(js, -1) {
-		t.Errorf("腳本把伺服器給的值當樣式名：%s", m)
+	literal := regexp.MustCompile(`^"[a-z][a-z -]*"$`)
+	calls := regexp.MustCompile(`classList\.(?:add|remove|toggle)\(\s*([^,)]+)`).FindAllStringSubmatch(js, -1)
+	if len(calls) == 0 {
+		t.Fatal("腳本裡找不到 classList 的呼叫，檢查本身可能壞了")
+	}
+	for _, m := range calls {
+		if !literal.MatchString(strings.TrimSpace(m[1])) {
+			t.Errorf("classList 的樣式名不是字串常數：%s", m[0])
+		}
+	}
+	pick := regexp.MustCompile(`^[^"?:]+\?\s*("[a-z][a-z -]*")\s*:\s*("[a-z][a-z -]*")$`)
+	for _, m := range regexp.MustCompile(`\.className\s*=\s*([^;\n]+);`).FindAllStringSubmatch(js, -1) {
+		rhs := strings.TrimSpace(m[1])
+		if !literal.MatchString(rhs) && !pick.MatchString(rhs) {
+			t.Errorf("className 不是字串常數或兩個常數二選一：%s", m[0])
+		}
+	}
+	for _, bad := range []string{`setAttribute("class"`, `classList.value`, `classList.replace(`} {
+		if strings.Contains(js, bad) {
+			t.Errorf("腳本用 %s 設樣式名，檢查看不到", bad)
+		}
 	}
 	css := string(styleCSS)
 	for _, o := range []string{"done", "pending", "refused", "applying"} {
