@@ -149,6 +149,10 @@ message EconomyValues {
   int64 refund_total = 5;
   // 這一列有押注開出結果的不同玩家數，和 settlements 同一個母體；只有純退款的玩家不算（SPEC §6.4）。
   uint64 distinct_players = 6;
+  // 回報總額：和 payout_total 同一批押注，每筆結算照該款理論 RTP 的口徑算的回報加總（SPEC §6.1）。
+  // 實際 RTP 與容許帶用它；帳本對帳照舊用 payout_total。只有回報和入帳不同的遊戲帶（例如跨局收集條：
+  // 存進收集條的值算在存進的那一局）；不帶等於這一列的 payout_total，不是 0。
+  optional int64 return_total = 7;
 }
 
 // 活動、連線品質與正確性檢查：適用遊戲、真人或 bot、演練編號、bot 族群、部署版本五個維度。

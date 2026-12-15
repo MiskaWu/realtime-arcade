@@ -9,6 +9,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // valueFields 是三個值訊息的每一個欄位，寫成「訊息名.欄位名」（SPEC §9 第 2 項），用反射列，不手抄。
@@ -64,7 +65,7 @@ func TestDescribe(t *testing.T) {
 			t.Fatalf("有實作的來源 %s 要貼查詢原文", s.GetField())
 		}
 	}
-	for f := range fields {
+	for _, f := range opsmetrics.SourceFields() { // 有預設值的欄位（SPEC §6，例如回報總額）不用列來源
 		kinds := map[pb.SourceKind]bool{}
 		for _, s := range seen[f] {
 			kinds[s.GetKind()] = true

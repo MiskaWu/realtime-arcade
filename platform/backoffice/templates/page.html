@@ -88,7 +88,7 @@
 </section>
 <section class="ledger" aria-labelledby="led-h">
 <h2 id="led-h">RTP 帳目：每次演練、每種下注</h2>
-<p class="meta">RTP＝派彩 ÷ 押注。容許帶是理論值上下 {{.Z}} 個標準差，落在帶外標「超出」。長條上的圓點是實際值，直線是理論值，色帶是容許帶；每一列的比例尺不同，帶的寬窄不能跨列比較。</p>
+<p class="meta">RTP＝派彩 ÷ 押注（標「以回報計」的列是回報 ÷ 押注）。容許帶是理論值上下 {{.Z}} 個標準差，落在帶外標「超出」。長條上的圓點是實際值，直線是理論值，色帶是容許帶；每一列的比例尺不同，帶的寬窄不能跨列比較。</p>
 {{- range .Games}}
 <section class="game" aria-labelledby="g-{{.ID}}">
 <div class="game-head">
@@ -118,14 +118,14 @@
 </div>
 {{- if .Rows}}
 <table class="rtp-table" role="table">
-<caption><span class="vh">{{.Game}}・演練 {{.ID}}：</span>實際 RTP 對理論值<span class="caption-note">RTP＝派彩 ÷ 押注。容許帶是理論值上下 {{$.Z}} 個標準差，落在帶外標「超出」。</span></caption>
+<caption><span class="vh">{{.Game}}・演練 {{.ID}}：</span>實際 RTP 對理論值<span class="caption-note">RTP＝派彩 ÷ 押注（標「以回報計」的列是回報 ÷ 押注）。容許帶是理論值上下 {{$.Z}} 個標準差，落在帶外標「超出」。</span></caption>
 <thead><tr role="row"><th scope="col" role="columnheader">下注種類</th><th scope="col" role="columnheader">判定</th><th scope="col" role="columnheader">實際</th><th scope="col" role="columnheader">理論</th><th scope="col" role="columnheader">容許帶</th><th scope="col" role="columnheader">押注</th></tr></thead>
 <tbody>
 {{- range .Rows}}
 <tr class="rtp{{if .Out}} is-out{{end}}" role="row" id="{{.ID}}">
 <th scope="row" role="rowheader">{{.Bet}}<span class="sub">RTP 版本 <span class="code">{{.Version}}</span></span><span class="sub">模擬族群</span></th>
 <td role="cell" data-label="判定" class="verdict"><span class="verdict-text tone-{{.Tone}}">{{.Verdict}}</span>{{if .Note}}<span class="note">{{.Note}}</span>{{end}}</td>
-<td role="cell" data-label="實際">{{template "metric" .Actual}}</td>
+<td role="cell" data-label="實際">{{template "metric" .Actual}}{{if .ByReturn}}<span class="sub by-return">以回報計</span>{{end}}</td>
 <td role="cell" data-label="理論">{{template "metric" .Theo}}</td>
 <td role="cell" data-label="容許帶" class="band-cell">{{with .Bar}}<svg class="bar" width="100%" height="24" role="img" aria-label="{{.Aria}}" focusable="false"><rect class="bar-axis" x="0" y="11" width="100%" height="2"/>{{if .ShowBand}}<rect class="band-rect{{if .Dashed}} band-dashed{{end}}" x="{{.BandX}}%" y="4" width="{{.BandW}}%" height="16" rx="6"/>{{end}}{{if .ShowTheo}}<rect class="bar-tick" x="{{.TheoX}}%" y="0" width="2" height="24" transform="translate(-1 0)"/>{{end}}<circle class="bar-dot tone-{{.Tone}}" cx="{{.DotX}}%" cy="12" r="6"/></svg>{{end}}<span class="band tone-band-{{.Tone}}">{{.Band}}</span></td>
 <td role="cell" data-label="押注">{{template "metric" .Wager}}</td>
@@ -157,7 +157,7 @@
 <p class="lede">RTP 是派彩占押注的比例；容許帶是照數學報告算出、實際值正常會落在的範圍，落在外面就標「超出」。{{if .Demo}}這一頁目前是<strong>示範</strong>：數字由契約替身寫好，用來展示遊戲的統計端點接上之後，演練 bot 的帳目會怎麼呈現。{{else}}這一頁只放<strong>演練 bot</strong> 玩出來的數字，證明遊戲的派彩和數學報告對得上。{{end}}不含真人玩家的資料；積分是遊戲內的<strong>虛擬積分</strong>，沒有現金價值。</p>
 
 <ul>
-<li>實際 RTP＝派彩 ÷ 押注，依 RTP 版本與下注種類分開算；派彩含本金。</li>
+<li>實際 RTP＝派彩 ÷ 押注，依 RTP 版本與下注種類分開算；派彩含本金。有跨局收集的遊戲，存進收集的值不是當局入帳，那一列改以回報計：回報＝當局派彩加上存進收集的值，旁邊標「以回報計」；押注、派彩與莊家淨收照舊是實際入帳。</li>
 <li>容許帶＝理論值 ± {{.Z}}·σ·√Q ÷ 押注合計（Q 是每個結算事件押注合計的平方和）。它不是實際 RTP 的信賴區間，是用來判斷實際值偏得夠不夠遠。有效樣本數不到 {{.MinN}} 標「樣本不足」，不判定。</li>
 <li>「開放以來」最多只往回算 366 天。</li>
 <li>莊家淨收＝押注 − 派彩。作廢或未命中退回的注不算押注，也不算派彩。</li>

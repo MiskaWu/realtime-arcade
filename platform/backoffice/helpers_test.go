@@ -80,6 +80,7 @@ type rec struct {
 	drill, cohort, build  string
 	rtp, bet              string
 	wager, payout, refund int64
+	ret                   *int64 // 回報總額；nil 是不帶（等於派彩）
 	settlements, rounds   uint64
 	peak                  uint32
 	sampleSum             uint64
@@ -96,6 +97,7 @@ func (r rec) record() statsfake.Record {
 		Econ: &opsv1.EconomyValues{
 			WagerTotal: r.wager, PayoutTotal: r.payout, RefundTotal: r.refund,
 			Settlements: r.settlements, DistinctPlayers: 1, EventWagerSqSum: proto.Float64(r.sqSum),
+			ReturnTotal: r.ret,
 		},
 		Ops: &opsv1.OperationsValues{Rounds: r.rounds, OnlinePeak: r.peak, OnlineSampleSum: r.sampleSum, DistinctPlayers: 1},
 	}

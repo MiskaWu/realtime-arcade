@@ -82,8 +82,10 @@ type RTPRow struct {
 	BetType     string
 	WagerTotal  int64
 	PayoutTotal int64
+	ReturnTotal int64 // 回報總額（SPEC §6.1）：遊戲沒帶時等於派彩
+	ByReturn    bool  // 遊戲帶了回報總額：實際 RTP 以回報計，畫面註明
 	Settlements uint64
-	Actual      float64
+	Actual      float64 // 回報 ÷ 押注
 	Theoretical *opsv1.TheoreticalRtp
 	Band        *Band
 	Verdict     Verdict

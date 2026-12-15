@@ -41,14 +41,9 @@ func TestDescribe(t *testing.T) {
 		}
 		covered[s.GetField()] = s.GetKind()
 	}
-	for _, m := range []protoreflect.MessageDescriptor{
-		(&pb.EconomyValues{}).ProtoReflect().Descriptor(), (&pb.OperationsValues{}).ProtoReflect().Descriptor(), (&pb.ClientValues{}).ProtoReflect().Descriptor(),
-	} {
-		for i := range m.Fields().Len() {
-			name := string(m.Name()) + "." + string(m.Fields().Get(i).Name())
-			if _, ok := covered[name]; !ok {
-				t.Errorf("metric_sources 缺 %s", name)
-			}
+	for _, name := range opsmetrics.SourceFields() { // 有預設值的欄位（SPEC §6，例如回報總額）不用列來源
+		if _, ok := covered[name]; !ok {
+			t.Errorf("metric_sources 缺 %s", name)
 		}
 	}
 	// 最小集合的欄位都要有實作；跨場的欄位這次不提供（裁決 M-01 第 6 點 (f)）。

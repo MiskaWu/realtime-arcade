@@ -104,19 +104,20 @@ type statData struct {
 }
 
 type rtpRowData struct {
-	ID      string // 錨點，頁首大標「看是哪一列」連到這裡
-	Combo   string
-	Bet     string
-	Version string
-	Out     bool
-	Actual  metricData
-	Theo    metricData
-	Band    string
-	Verdict string
-	Tone    string
-	Note    string // 判定的白話說明
-	Wager   metricData
-	Bar     barData
+	ID       string // 錨點，頁首大標「看是哪一列」連到這裡
+	Combo    string
+	Bet      string
+	Version  string
+	Out      bool
+	ByReturn bool // 實際 RTP 以回報計（遊戲帶了回報總額），在實際值旁註明
+	Actual   metricData
+	Theo     metricData
+	Band     string
+	Verdict  string
+	Tone     string
+	Note     string // 判定的白話說明
+	Wager    metricData
+	Bar      barData
 }
 
 // barData 是容許帶長條的位置（百分比字串）。CSP 不准內嵌樣式，所以畫成 SVG 的屬性。
@@ -511,6 +512,10 @@ func buildDrillData(g GameView, rv *RangeView, d DrillView, idPrefix string) dri
 func buildRTPRow(r RTPRow, mk metricMaker, id string) rtpRowData {
 	row := rtpRowData{ID: id, Combo: r.RTPVersion + " · " + betLabel(r.BetType), Bet: betLabel(r.BetType), Version: r.RTPVersion, Out: r.Verdict == VerdictOutside}
 	row.Actual = mk.econ(formatPct(r.Actual), "派彩 ÷ 押注", "payout_total", "wager_total")
+	if r.ByReturn { // 回報和入帳不同的遊戲（例如跨局收集條）：RTP 與容許帶用回報，派彩照舊是入帳（SPEC §6.1）
+		row.ByReturn = true
+		row.Actual = mk.econ(formatPct(r.Actual), "回報 ÷ 押注（回報是這一局的派彩加上存進跨局收集的值；派彩照舊是實際入帳）", "return_total", "wager_total")
+	}
 	row.Wager = mk.econ(formatInt(r.WagerTotal), "", "wager_total")
 	if r.Theoretical != nil {
 		row.Theo = metricData{
