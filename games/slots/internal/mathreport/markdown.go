@@ -268,6 +268,7 @@ func (r *Report) monteCarlo(w *writer) {
 		v := &r.Versions[i]
 		for _, s := range v.Samples {
 			result := "在範圍內"
+			// 沒有追加流程的款式也檢查觸發：窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額或子局的局。
 			if rtp, hit := s.Check(v.Stats); !rtp || !hit || !s.CheckTriggers(v.Stats) {
 				result = "超出範圍"
 			}

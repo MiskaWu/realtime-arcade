@@ -132,7 +132,7 @@ type compiled struct {
 
 // Info 見 mech.Info：每條線押一份線注，不再抽樣。
 func (c *compiled) Info() mech.Info {
-	return mech.Info{Canonical: c.canonical, Units: int64(len(c.cells))}
+	return mech.Info{Canonical: c.canonical, Units: int64(len(c.cells)), Judge: Mechanic{}.ID()}
 }
 
 // Apply 對每條線判獎，贏分大於 0 的照線的順序輸出。

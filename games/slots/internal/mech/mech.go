@@ -53,6 +53,7 @@ type Info struct {
 	Canonical   string // 標準參數字串，進版本雜湊（engine.md §3.6）
 	MaxDraws    int    // 停點之外每局最多再抽幾次（名目值，不含拒絕重抽）；V13 檢查
 	Units       int64  // 總押注是線注的幾倍；判獎機制必填
+	Judge       string // 判獎機制的種類（就是它的 ID：lines、ways）；追加流程留空，用來檢查自己接得上哪些判獎（engine.md §5.6 V8）
 	UsesScatter bool   // 是否使用 scatter 符號；V4 檢查
 }
 

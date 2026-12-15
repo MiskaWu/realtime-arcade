@@ -509,3 +509,34 @@ func TestBookRevealConflict(t *testing.T) {
 		t.Fatalf("同一個種子期揭露了不同的種子要記一列：%+v", b.t)
 	}
 }
+
+// game-rules §9.1、§9.2：協定的局紀錄轉成驗算輸入時，面額與每一轉（免費遊戲的停點、盤面、贏分，鎖定重轉的面額）都要帶上；
+// 少帶的話，有追加流程的局重算出來有子局、紀錄這邊沒有，會被判成驗算不符。
+func TestFairRoundCarriesValuesAndSubs(t *testing.T) {
+	t.Parallel()
+	h := strings.Repeat("ab", 32)
+	in := &pb.Round{
+		Version: &pb.Version{Id: "v", Hash: h}, Commit: h, ClientSeed: "c", Nonce: 7, LineBet: 2,
+		Stops: []int32{1, 2}, Window: []string{"A", "C"}, TotalBet: 50, TotalWin: 80,
+		Wins:   []*pb.Win{{Line: 0, Symbol: "C", Count: 2, Multiplier: 40, Amount: 80}},
+		Values: []int64{0, 20},
+		FreeSpins: []*pb.FreeSpin{
+			{Index: 1, Values: []int64{10, 20}},
+			{Index: 2, Stops: []int32{3, 4}, Window: []string{"C", "A"}, Wins: []*pb.Win{{Line: 1, Symbol: "A", Count: 3, Multiplier: 2, Amount: 4}}},
+		},
+	}
+	got, err := fairRound(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []fair.Sub{
+		{Index: 1, Values: []int64{10, 20}},
+		{Index: 2, Stops: []int{3, 4}, Window: []string{"C", "A"}, Wins: []fair.Win{{Line: 1, Symbol: "A", Count: 3, Multiplier: 2, Amount: 4}}},
+	}
+	if fmt.Sprint(got.Values) != "[0 20]" || fmt.Sprintf("%+v", got.Subs) != fmt.Sprintf("%+v", want) {
+		t.Errorf("面額 %v、子局 %+v；應為 [0 20]、%+v", got.Values, got.Subs, want)
+	}
+	if fmt.Sprint(got.Stops) != "[1 2]" || len(got.Wins) != 1 || got.Wins[0].Amount != 80 {
+		t.Errorf("基本局 %+v", got)
+	}
+}
