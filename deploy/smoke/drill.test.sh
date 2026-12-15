@@ -11,8 +11,8 @@ key=k-$RANDOM$RANDOM-drill
 next=$(sed -n 's/^  NEXT_DOMAIN: *\([^ #]*\).*/\1/p' "$here/../../.github/workflows/image.yml")
 [[ -n "$next" ]] || { echo "失敗：讀不到 image.yml 的 NEXT_DOMAIN"; exit 1; }
 
-mkdir -p "$tmp/bots/baccarat" "$tmp/bots/slots"
-for g in baccarat slots; do
+mkdir -p "$tmp/bots/baccarat" "$tmp/bots/slots" "$tmp/bots/memory-rush"
+for g in baccarat slots memory-rush; do
   cat >"$tmp/bots/$g/bot" <<EOF
 #!/usr/bin/env bash
 echo "$g \$*" >>"$tmp/calls"
@@ -33,9 +33,12 @@ o=''; prev=''; for a in "\$@"; do [[ "\$prev" == -o ]] && o=\$a; prev=\$a; done
 cp "$tmp/bots/baccarat/bot" "\$o"
 GO
 chmod +x "$tmp/bin/go"
-# 表：照 repo 的表，另一份多給老虎機一列（兩款都要跑）、一份拿掉演練憑證的列
-cp "$here/../bundle/secrets.tsv" "$tmp/one.tsv"
-{ cat "$here/../bundle/secrets.tsv"; printf 'next\tslots\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/two.tsv"
+# 表：照 repo 的表、演練憑證只留百家樂那列（repo 的表多給別款時這裡的案例不用跟著改）；
+# 另一份多給老虎機一列（兩款都要跑）、一份多給搶記憶體一列（名稱有連字號）、一份拿掉演練憑證的列
+awk -F'\t' '!($3 ~ /^drill_key_/ && $2 != "baccarat")' "$here/../bundle/secrets.tsv" >"$tmp/one.tsv"
+grep -q $'^next\tbaccarat\tdrill_key_baccarat\t' "$tmp/one.tsv" || { echo "失敗：repo 的表沒有百家樂的演練憑證列，案例的前提不成立"; exit 1; }
+{ cat "$tmp/one.tsv"; printf 'next\tslots\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/two.tsv"
+{ cat "$tmp/one.tsv"; printf 'next\tmemory-rush\tdrill_key_memory_rush\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/mr.tsv"
 grep -v drill_key_ "$here/../bundle/secrets.tsv" >"$tmp/none.tsv"
 
 # run <表> [環境變數…] -- <參數…>：跑 drill.sh，輸出在 $tmp/out，結束碼在 $rc
@@ -70,6 +73,16 @@ else bad "建 bot 的子行程看得到憑證，或 bot 沒拿到：$(cut -d= -f
 run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" DRILL_KEY_SLOTS="$key" -- "$next" ci-12-1
 if ((rc == 0)) && [[ "$(cut -d' ' -f1 "$tmp/calls" | sort | uniq -c | tr -s ' ')" == " 2 baccarat
  2 slots" ]]; then ok "表上給了兩款：兩款都跑"; else bad "表上給了兩款，應該兩款各跑兩輪：$(cat "$tmp/calls" 2>/dev/null)"; fi
+
+# 名稱有連字號的一款：環境變數是 DRILL_KEY_MEMORY_RUSH（連字號換底線），網址是 /memory-rush
+mkey=k-$RANDOM$RANDOM-mr
+run "$tmp/mr.tsv" DRILL_KEY_BACCARAT="$key" DRILL_KEY_MEMORY_RUSH="$mkey" -- "$next" ci-12-1
+if ((rc == 0)) && grep -qx "memory-rush play --base https://$next/memory-rush --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort b" "$tmp/calls" \
+  && grep -qxF -- "$mkey" "$tmp/keys" && [[ ! -s "$tmp/leak" ]]; then ok "搶記憶體：從 DRILL_KEY_MEMORY_RUSH 拿憑證、打 https://<網域>/memory-rush"
+else bad "搶記憶體應該從 DRILL_KEY_MEMORY_RUSH 拿憑證、打 /memory-rush：$(cat "$tmp/calls" 2>/dev/null)"; fi
+run "$tmp/mr.tsv" DRILL_KEY_BACCARAT="$key" -- "$next" ci-12-1
+if ((rc != 0)) && grep -q 'DRILL_KEY_MEMORY_RUSH' "$tmp/out" && [[ ! -e "$tmp/calls" ]]; then ok "搶記憶體沒給憑證：整個不跑、說的是 DRILL_KEY_MEMORY_RUSH"
+else bad "表上有搶記憶體、沒給 DRILL_KEY_MEMORY_RUSH，應該一輪都不跑就失敗、說出這個名稱"; fi
 
 run "$tmp/two.tsv" DRILL_KEY_BACCARAT="$key" -- "$next" ci-12-1
 if ((rc != 0)) && grep -q 'DRILL_KEY_SLOTS' "$tmp/out" && [[ ! -e "$tmp/calls" ]]; then ok "表上有的一款沒給憑證：整個不跑、說是哪個環境變數"
