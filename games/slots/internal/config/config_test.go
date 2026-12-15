@@ -167,3 +167,35 @@ func keys(s ...string) [][]byte {
 	}
 	return out
 }
+
+// 部署環境（MR_STAGE）：伺服器只載入在這個環境開放的款式（engine.md §3.2 的 stages）。
+// 沒設就當正式環境：部署包漏給時寧可少開只開預備環境的款式，不在正式站多開。
+func TestLoadStage(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		set   bool
+		value string
+		want  string
+		err   error
+	}{
+		"沒設：當正式環境":  {false, "", "prod", nil},
+		"空字串：當正式環境": {true, "", "prod", nil},
+		"預備環境":      {true, "next", "next", nil},
+		"正式環境":      {true, "prod", "prod", nil},
+		"不認得的環境":    {true, "dev", "", ErrInvalid},
+		"大寫":        {true, "NEXT", "", ErrInvalid},
+	} {
+		env := map[string]string{"MR_JWT_SECRET": strings.Repeat("s", 64)}
+		if c.set {
+			env["MR_STAGE"] = c.value
+		}
+		got, err := Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if !errors.Is(err, c.err) {
+			t.Errorf("%s：錯誤 %v，應為 %v", name, err, c.err)
+			continue
+		}
+		if err == nil && got.Stage != c.want {
+			t.Errorf("%s：環境 %q，應為 %q", name, got.Stage, c.want)
+		}
+	}
+}

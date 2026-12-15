@@ -52,6 +52,7 @@ type App struct {
 	edgeLookup EdgeLookup
 	limits     sourceLimits // 公開埠的每來源上限（game-rules §16）
 	clk        clock.Clock
+	titles     fs.FS // 款式資料；nil 是內建的 titles.FS（測試換成只開預備環境的款式）
 }
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
@@ -72,9 +73,18 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	if err != nil {
 		return nil, fmt.Errorf("註冊機制: %w", err)
 	}
-	cat, err := engine.LoadAll(titles.FS, reg)
+	src := a.titles
+	if src == nil {
+		src = titles.FS
+	}
+	cat, err := engine.LoadAll(src, reg)
 	if err != nil {
 		return nil, fmt.Errorf("載入款式: %w", err)
+	}
+	// 只載入在這個部署環境開放的款式（engine.md §3.2 的 stages）：其他款式的 Hello 就是款式不存在，也不開結算與統計。
+	// 直接組設定的測試沒給環境，當正式環境（同 config.Load 沒設 MR_STAGE）。
+	if cat, err = cat.OpenIn(cmp.Or(cfg.Stage, engine.StageProd)); err != nil {
+		return nil, fmt.Errorf("款式的開放環境: %w", err)
 	}
 	games := map[string]wsconn.Game{}
 	// 統計紀錄全部款式共用一份：結算在記憶體儲存的同一個操作內寫進去，不跟著儲存修剪與移除（opsstats）。

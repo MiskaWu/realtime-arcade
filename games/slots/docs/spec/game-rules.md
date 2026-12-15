@@ -536,7 +536,7 @@ Ack 的同時，種子狀態的「未確認的局號」清空（這是狀態，�
 
 | 訊息 | 內容 | 冪等與無效輸入 |
 |---|---|---|
-| Hello | 登入憑證（platform/session）、款式 id、最後一個已呈現的局號 | 憑證無效：由 platform/session 拒絕並關閉連線。不帶玩家種子（§8） |
+| Hello | 登入憑證（platform/session）、款式 id、最後一個已呈現的局號 | 憑證無效：由 platform/session 拒絕並關閉連線。款式不存在，或沒有在這個部署環境開放（engine.md §3.2 的 `stages`）：以 `TITLE_UNAVAILABLE` 關閉連線。不帶玩家種子（§8） |
 | Spin | 局號、款式 id、線注、期望的承諾 | 同一局號重送只會拿到同一個結果（§6 第 1 步） |
 | Ack | 局號 | 冪等；沒有回應。局號格式錯、不存在、屬於別人或已確認過：忽略並計數，不回錯誤（避免被用來探測別人的局號） |
 | ActivateSeed | `client_seed`、期望的待啟用承諾（承諾涵蓋版本組合，所以也是期望的版本） | 以期望的承諾與 `client_seed` 做冪等（§8 第 3 步）；每個請求都計入換種子的速率上限（§8 第 1 步）。`client_seed` 格式錯：`INVALID_REQUEST` |

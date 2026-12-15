@@ -95,6 +95,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 | 已出現在局紀錄的版本資料不刪、不改 | 驗算要能取回當時的資料 | `待建`（第 4 項）：腳本：已發布版本的資料檔只能新增 |
 | 第一款每輪相鄰兩格（含頭尾）符號不同；Wild 在每輪的位置讓同一輪的視窗裡最多一個 | 相鄰不同讓同一輪的視窗裡同一符號最多兩次；Wild 最多一個靠的是位置：第 1–4 輪各一個，第 5 輪兩個相距 14 格（[neon-orchard §6.2](docs/spec/titles/neon-orchard.md)） | `待建`（第 4 項）：第一款資料的測試：三個版本每一輪相鄰兩格不同，每一輪任何連續 3 格裡 W 最多一個 |
 | 惡意與格式錯誤的請求全數被拒，積分不變，其他玩家不受影響 | 憲法第 1 條、驗收條件 B7 | `TestMaliciousRequestsAreRejectedWithoutSideEffects`：L3 惡意用戶端 |
+| 款式只在資料檔 `stages` 列的部署環境開放：沒寫只開預備環境；伺服器沒拿到環境（`MR_STAGE`）當正式環境；大廳只放正式環境開放的款式 | 新款式先上預備站，上正式站要等擁有者（[D-2026-12-15-S2-01](../../docs/decisions/2026-12-15-S2-01.md) 決定 4、5）；部署包漏給環境時寧可少開（[engine §3.2](docs/spec/engine.md)） | `TestStagesRule`、`TestCatalogOpenIn`、`TestShippedTitleStages`、`TestLobbyListsOnlyProdTitles`：引擎；`TestLoadStage`：設定；`TestTitlesOpenOnlyInTheirStages`：L3，正式環境送只開預備環境的款式 id 被拒、不開結算 |
 
 ## 營運統計
 

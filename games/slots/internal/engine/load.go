@@ -51,6 +51,7 @@ type (
 		Paytable       string         `yaml:"paytable"`
 		Versions       []versionFile  `yaml:"versions"`
 		DefaultVersion string         `yaml:"default_version"`
+		Stages         []string       `yaml:"stages"` // 沒寫是 nil：只開預備環境（V14）
 	}
 	symbolFile struct {
 		Code string `yaml:"code"`
@@ -135,6 +136,28 @@ func (l *loader) readTitle() error {
 		return l.bad(ErrSchema, titleYAML, "grid.rows", "%d 不在 1 到 5", f.Grid.Rows)
 	}
 	l.title.Model = &sim.Title{ID: f.ID, Name: f.Name, Reels: f.Grid.Reels, Rows: f.Grid.Rows}
+	return l.stages()
+}
+
+// V14：開放的部署環境。沒寫就只開預備環境（新款式先上預備站）；有寫就是 next、prod 裡不重複的幾個。不進版本雜湊（§3.6）。
+func (l *loader) stages() error {
+	s := l.file.Stages
+	if s == nil {
+		l.title.Stages = []string{StageNext}
+		return nil
+	}
+	if len(s) == 0 {
+		return l.bad(ErrSchema, titleYAML, "stages", "寫了就至少要有一個環境；只開預備環境就整行不寫")
+	}
+	for i, v := range s {
+		if v != StageNext && v != StageProd {
+			return l.bad(ErrSchema, titleYAML, fmt.Sprintf("stages[%d]", i), "%q 不是 %s 或 %s", v, StageNext, StageProd)
+		}
+		if slices.Contains(s[:i], v) {
+			return l.bad(ErrSchema, titleYAML, fmt.Sprintf("stages[%d]", i), "%q 重複", v)
+		}
+	}
+	l.title.Stages = slices.Clone(s)
 	return nil
 }
 
