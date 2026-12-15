@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 )
@@ -58,7 +59,11 @@ func command(args []string, getenv func(string) string, out io.Writer) error {
 	known, regressed, detail := tr.Detail(game)
 	switch {
 	case !known:
-		return fmt.Errorf("%w: %q", errUnknownGame, game)
+		ids := strings.Join(tr.Games(), "、")
+		if ids == "" {
+			ids = "（還沒有任何一款）"
+		}
+		return fmt.Errorf("%w: %q；狀態檔裡有：%s", errUnknownGame, game, ids)
 	case !regressed:
 		return say(out, "%s 沒有界線倒退的標記，不用清。\n", game)
 	}
