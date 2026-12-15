@@ -187,6 +187,35 @@ else
   if grep -qx 'Environment=MR_TRUSTED_PROXIES=172.30.0.2' "$pb/quadlet/arcade-x-backoffice@.container"; then echo "通過：正式包的營運後台帶 edge 的固定位址（限流照來源算）"; else echo "失敗：正式包的營運後台沒帶 MR_TRUSTED_PROXIES=172.30.0.2"; fail=1; fi
   if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$pb/site.caddy"; then echo "通過：正式大廳的營運後台連到 /backoffice/"; else echo "失敗：正式大廳的營運後台沒連到 /backoffice/"; fail=1; fi
   if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（這一包沒放 GM，大廳只列放了的後台）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
+  # 正式環境照舊示範資料（ADR-0006 決策 5：平台修好前沒有到遊戲的連線）
+  has_line "正式包的營運後台：環境是 prod（示範資料）" "$pb/quadlet/arcade-x-backoffice@.container" "Environment=MR_STAGE=prod"
+fi
+# 環境與部署版本（驗收 d-backoffice-real BR7、裁決 D-2026-12-11-D-01）：預備站的營運後台跑正式模式，把部署版本當成唯一允許的版本；
+# 遊戲的單元給同一個值（映像的標籤）。GM 不讀它，所以不給（上面的 GM 變數名單照舊）
+tag=${image##*:}
+qp=$tmp/plat/$project/quadlet
+has_line "預備包的營運後台：環境是 next（正式模式）" "$qp/$project-x-backoffice@.container" "Environment=MR_STAGE=next"
+for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
+  has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
+done
+if grep -q 'MR_STAGE' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container" "$qp/$project-x-gm@.container"; then
+  echo "失敗：營運後台以外的單元帶了 MR_STAGE"; fail=1
+else
+  echo "通過：只有營運後台的單元帶 MR_STAGE"
+fi
+# 部署版本取自標籤：只有摘要、沒有標籤的映像不收（不然遊戲回報的版本與後台允許的版本對不起來）
+digest_only="${image%:*}@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+if "$here/build.sh" "$project" "$digest_only" "$domain" "$tmp/digest-only" memory-rush >"$tmp/bad.log" 2>&1; then
+  echo "失敗：只有摘要的映像產生了部署包（部署版本無從取得）"; fail=1
+elif ! grep -q 'MR_BUILD_VERSION' "$tmp/bad.log"; then
+  echo "失敗：只有摘要的映像被擋下了，但訊息沒提到 MR_BUILD_VERSION："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：只有摘要、沒有標籤的映像不收"
+fi
+if "$here/build.sh" "$project" "${image%:*}:sha-1a2b3c4@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "$domain" "$tmp/tag-digest" memory-rush backoffice >"$tmp/build.log" 2>&1; then
+  has_line "標籤加摘要的映像：部署版本只取標籤" "$tmp/tag-digest/$project/quadlet/$project-x-backoffice@.container" "Environment=MR_BUILD_VERSION=sha-1a2b3c4"
+else
+  echo "失敗：標籤加摘要的映像產生不出部署包："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
@@ -493,6 +522,15 @@ bo_cases=(
   "營運後台換了進入點|sed -i.bak 's#^Entrypoint=.*#Entrypoint=/app/gm/server#' $u_bo|Entrypoint=/app/gm/server"
   "營運後台沒有信任代理的位址|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' $u_bo|MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址"
   "營運後台的停止等待不夠|sed -i.bak 's/^StopTimeout=.*/StopTimeout=10/' $u_bo|StopTimeout（10）要大於伺服器的關機總期限 10 秒"
+  # 環境與部署版本（驗收 d-backoffice-real BR7）：營運後台靠 MR_STAGE 選模式，遊戲與後台的 MR_BUILD_VERSION 都要等於映像的標籤
+  "營運後台的環境寫成 prod（預備站一直是示範資料）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_bo|MR_STAGE=prod"
+  "營運後台少了環境|sed -i.bak '/^Environment=MR_STAGE=/d' $u_bo|MR_STAGE=（沒設）"
+  "營運後台的部署版本對不上映像|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=sha-0000000/' $u_bo|MR_BUILD_VERSION=sha-0000000"
+  "遊戲的部署版本寫成 dev|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=dev/' quadlet/$project-x-slots@.container|MR_BUILD_VERSION=dev"
+  "搶記憶體少了部署版本|sed -i.bak '/^Environment=MR_BUILD_VERSION=/d' quadlet/$project-memory-rush@.container|MR_BUILD_VERSION=（沒設）"
+  "遊戲單元寫了營運後台的環境|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
+  "GM 帶了部署版本|add_to Container $u_gm 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
+  "資料庫帶了部署版本|add_to Container quadlet/$project-db.container 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
 )
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
@@ -501,11 +539,15 @@ prod_cases=(
   # 只回報在正式環境等於沒有政策（沒有 report-uri，也沒人看玩家的主控台），只准在預備環境試（#114 P-06、#146 資安審查）
   "正式包的內容安全政策只回報|sed -i.bak \"s/header Content-Security-Policy \\\"default-src 'self'/header Content-Security-Policy-Report-Only \\\"default-src 'self'/\" site.caddy|要用強制的 header Content-Security-Policy"
 )
+# 放了營運後台的正式包才看得出來的案例：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲
+prod_bo_cases=(
+  "正式包的營運後台跑預備的正式模式|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=next/' quadlet/arcade-x-backoffice@.container|MR_STAGE=next"
+)
 
-for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}"; do
+for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}" "${prod_bo_cases[@]/#/prod-bo|}"; do
   IFS='|' read -r b name mutate want <<<"$c"
   p=$project
-  [[ "$b" == prod ]] && p=arcade
+  [[ "$b" == prod* ]] && p=arcade
   dir="$tmp/case"
   rm -rf "$dir"; cp -R "$tmp/$b/$p" "$dir"
   (cd "$dir" && eval "$mutate" && find . -name "*.bak" -delete) || { echo "失敗：「$name」的改動本身沒成功"; fail=1; continue; }
