@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
-	"strconv"
-	"strings"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 )
@@ -23,30 +21,27 @@ var styleCSS []byte
 //go:embed static/office-header.webp
 var headerWebp []byte
 
-// consoleJS 是主控台腳本：只有本機與預備環境的頁面載入它（正式環境的處理者沒有這條路徑）。
+// consoleJS 是主控台腳本：登入（示範身分、帳號＋金鑰）與登入後的工作台都由它打 API。
 //
 //go:embed static/console.js
 var consoleJS []byte
 
-// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。console 是有登入區塊與主控台腳本的版本。
+// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。
 type page struct {
-	html    []byte
-	console bool
+	html []byte
 }
 
-// label 是一個動作在頁面上的名稱與說明（說明照 platform/gm/README.md 的權限表）。允許與拒絕一律由 gm.Allowed 決定，這裡不抄。
-type label struct{ name, desc string }
-
-var actionLabels = map[gm.Action]label{
-	gm.ActionViewGames:    {"看遊戲狀態", "看各款遊戲的維護狀態與 RTP 版本"},
-	gm.ActionViewPlayer:   {"玩家查詢", "某款遊戲的帳本與局紀錄"},
-	gm.ActionViewRequests: {"看申請", "看待核准與已決定的申請"},
-	gm.ActionViewAudit:    {"看稽核紀錄", "所有帳號的所有動作，含被拒的嘗試"},
-	gm.ActionAdjust:       {"積分調整", "門檻以內直接生效，超過門檻成為申請"},
-	gm.ActionMaintenance:  {"維護開關", "單款遊戲停收新局、排空進行中的局"},
-	gm.ActionRTPSwitch:    {"RTP 版本切換", "提出切換的申請，要另一個人核准"},
-	gm.ActionApprove:      {"核准申請", "核准別人的申請，不能核准自己的"},
-	gm.ActionReject:       {"駁回申請", "駁回別人的申請"},
+// actionLabels 是動作的名稱（主控台的 data-actions）。允許與拒絕一律由 gm.Allowed 與服務決定，這裡不抄。
+var actionLabels = map[gm.Action]string{
+	gm.ActionViewGames:    "看遊戲狀態",
+	gm.ActionViewPlayer:   "玩家查詢",
+	gm.ActionViewRequests: "看申請",
+	gm.ActionViewAudit:    "看稽核紀錄",
+	gm.ActionAdjust:       "積分調整",
+	gm.ActionMaintenance:  "維護開關",
+	gm.ActionRTPSwitch:    "RTP 版本切換",
+	gm.ActionApprove:      "核准申請",
+	gm.ActionReject:       "駁回申請",
 }
 
 var roleLabels = map[gm.Role]string{
@@ -54,6 +49,15 @@ var roleLabels = map[gm.Role]string{
 	gm.RoleSupport:  "客服",
 	gm.RoleOperator: "營運",
 	gm.RoleApprover: "核准",
+}
+
+// roleNotes 是一個角色在這一頁能做什麼的一句（主控台的 data-role-notes）：示範身分入口每位一顆按鈕，各寫這一句。
+// 照 platform/gm/README.md 的權限表寫，只寫這一頁做得到的事（維護開關與 RTP 切換還沒有畫面）。
+var roleNotes = map[gm.Role]string{
+	gm.RoleViewer:   "只能查玩家，不能改任何東西",
+	gm.RoleSupport:  "查玩家、調整積分；超過門檻的調整變成申請",
+	gm.RoleOperator: "調整積分、看稽核紀錄；超過門檻的調整變成申請",
+	gm.RoleApprover: "核准或駁回別人的申請；不能自己提出調整",
 }
 
 var outcomeLabels = map[gm.Outcome]string{
@@ -72,7 +76,7 @@ var eventLabels = map[gm.Event]string{
 	gm.EventExpired:   "申請已過期",
 }
 
-// codeLabels 是拒絕原因的名稱：唯讀頁的稽核紀錄與主控台（data-codes）共用，gm.Codes 的每一個都要有（TestEveryCodeAndStateHasLabel）。
+// codeLabels 是拒絕原因的名稱（主控台的 data-codes），gm.Codes 的每一個都要有（TestEveryCodeAndStateHasLabel）。
 var codeLabels = map[gm.Code]string{
 	"forbidden":        "沒有權限",
 	"writes_disabled":  "這個環境關閉了寫入",
@@ -99,32 +103,11 @@ var stateLabels = map[gm.RequestState]string{
 	gm.StateExpired:   "已過期",
 }
 
-type cellView struct {
-	Key     string // 角色/動作，測試用來對格子
-	Allowed bool
-}
-
-type actionRow struct {
-	Name, Desc, Code string
-	Write            bool
-	Cells            []cellView
-}
-
-type recordRow struct {
-	Seq, At, Actor, Roles, Action, Target, Amount, Note, Outcome, OutcomeKey, Hash string
-}
-
+// pageData 是頁面的資料：*Names 與 RoleNotes 是給腳本的名稱對照（JSON，放在 data-* 屬性），腳本裡不另抄。
 type pageData struct {
-	Base       string
-	Roles      []string
-	Actions    []actionRow
-	Records    []recordRow
-	ChainOK    bool
-	ChainError string
-	// Console 是本機與預備環境的頁面：登入區塊與登入後的工作台，加上主控台腳本；不放示範的權限表與稽核紀錄。
-	// *Names 是給腳本的名稱對照（JSON，放在 data-* 屬性），和唯讀頁用同一份對照表，腳本裡不另抄。
-	Console      bool
+	Base         string
 	RoleNames    string
+	RoleNotes    string
 	ActionNames  string
 	OutcomeNames string
 	EventNames   string
@@ -134,135 +117,38 @@ type pageData struct {
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
 
-// renderPage 把示範資料畫成頁面。權限表逐格問 gm.Allowed；鏈由 gm.VerifyChain 驗，驗不過時頁面照實寫失敗。
-// console 為真時多畫登入區塊（本機與預備環境）。
-func renderPage(v *demoView, console bool) (*page, error) {
-	d := pageData{Base: base, Console: console}
-	if console {
-		roles, actions := map[gm.Role]string{}, map[gm.Action]string{}
-		for _, r := range gm.Roles() {
-			roles[r] = roleLabels[r]
-		}
-		for _, a := range gm.Actions() {
-			actions[a] = actionLabels[a].name
-		}
-		for _, n := range []struct {
-			dst  *string
-			what string
-			v    any
-		}{
-			{&d.RoleNames, "角色名稱", roles},
-			{&d.ActionNames, "動作名稱", actions},
-			{&d.OutcomeNames, "結果名稱", outcomeLabels},
-			{&d.EventNames, "申請事件名稱", eventLabels},
-			{&d.CodeNames, "拒絕原因名稱", codeLabels},
-			{&d.StateNames, "申請狀態名稱", stateLabels},
-		} {
-			b, err := json.Marshal(n.v)
-			if err != nil {
-				return nil, fmt.Errorf("%s: %w", n.what, err)
-			}
-			*n.dst = string(b)
-		}
-	}
+// renderPage 產生頁面：每個環境同一份（示範身分入口、帳號＋金鑰登入、工作台）；名稱對照由上面的表轉成 JSON。
+func renderPage() (*page, error) {
+	d := pageData{Base: base}
+	roles, actions := map[gm.Role]string{}, map[gm.Action]string{}
 	for _, r := range gm.Roles() {
-		d.Roles = append(d.Roles, roleLabels[r])
+		roles[r] = roleLabels[r]
 	}
 	for _, a := range gm.Actions() {
-		row := actionRow{Name: actionLabels[a].name, Desc: actionLabels[a].desc, Code: string(a), Write: gm.IsWrite(a)}
-		for _, r := range gm.Roles() {
-			row.Cells = append(row.Cells, cellView{Key: string(r) + "/" + string(a), Allowed: gm.Allowed([]gm.Role{r}, a)})
+		actions[a] = actionLabels[a]
+	}
+	for _, n := range []struct {
+		dst  *string
+		what string
+		v    any
+	}{
+		{&d.RoleNames, "角色名稱", roles},
+		{&d.RoleNotes, "角色能做什麼", roleNotes},
+		{&d.ActionNames, "動作名稱", actions},
+		{&d.OutcomeNames, "結果名稱", outcomeLabels},
+		{&d.EventNames, "申請事件名稱", eventLabels},
+		{&d.CodeNames, "拒絕原因名稱", codeLabels},
+		{&d.StateNames, "申請狀態名稱", stateLabels},
+	} {
+		b, err := json.Marshal(n.v)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", n.what, err)
 		}
-		d.Actions = append(d.Actions, row)
-	}
-	if err := gm.VerifyChain(v.records); err != nil {
-		d.ChainError = err.Error()
-	} else {
-		d.ChainOK = true
-	}
-	seqs := map[gm.CommandID][]uint64{} // 同一道指令的紀錄：要記帳的有意圖與結果兩筆
-	for _, r := range v.records {
-		seqs[r.Command] = append(seqs[r.Command], r.Seq)
-	}
-	for _, r := range v.records {
-		row := recordRowOf(r, v.names)
-		row.Outcome += pairNote(r, seqs[r.Command])
-		d.Records = append(d.Records, row)
+		*n.dst = string(b)
 	}
 	var b bytes.Buffer
 	if err := tmpl.Execute(&b, d); err != nil {
 		return nil, fmt.Errorf("產生頁面: %w", err)
 	}
-	return &page{html: b.Bytes(), console: console}, nil
-}
-
-func recordRowOf(r gm.Record, names map[gm.OperatorID]string) recordRow {
-	roles := make([]string, 0, len(r.Roles))
-	for _, role := range r.Roles {
-		roles = append(roles, roleLabels[role])
-	}
-	row := recordRow{
-		Seq:        strconv.FormatUint(r.Seq, 10),
-		At:         r.At.In(taipei).Format("01/02 15:04"),
-		Actor:      names[r.Actor],
-		Roles:      strings.Join(roles, "、"),
-		Action:     actionLabels[r.Action].name,
-		Note:       r.Input.Reason,
-		Outcome:    outcomeLabels[r.Outcome],
-		OutcomeKey: string(r.Outcome),
-		Hash:       r.Hash[:12],
-	}
-	if row.Actor == "" {
-		row.Actor = string(r.Actor)
-	}
-	switch {
-	case r.Input.Player != "":
-		row.Target = string(r.Input.Player)
-	case r.Input.Request != "":
-		row.Target = "申請 " + string(r.Input.Request)
-	}
-	if r.Input.Amount != 0 {
-		row.Amount = signed(r.Input.Amount)
-	}
-	if s, ok := eventLabels[r.Event]; ok {
-		row.Outcome = s
-	}
-	if r.Outcome == gm.OutcomeRefused {
-		row.Outcome += "：" + codeLabel(r.Code)
-	}
-	return row
-}
-
-// pairNote 把同一道指令的意圖與結果互相標出來：只看一筆時，「記帳中」與結果的金額、原因相同，讀起來像記了兩次。
-func pairNote(r gm.Record, seqs []uint64) string {
-	if r.Outcome == gm.OutcomeApplying {
-		if len(seqs) < 2 {
-			return "，還沒有結果"
-		}
-		return fmt.Sprintf("，結果在第 %d 筆", seqs[1])
-	}
-	if len(seqs) == 2 && seqs[0] != r.Seq {
-		return fmt.Sprintf("（接續第 %d 筆）", seqs[0])
-	}
-	return ""
-}
-
-func codeLabel(c gm.Code) string {
-	if s, ok := codeLabels[c]; ok {
-		return s
-	}
-	return string(c)
-}
-
-// signed 把積分寫成帶正負號、每三位一個逗號的字。
-func signed(n int64) string {
-	sign := "+"
-	if n < 0 {
-		sign, n = "−", -n
-	}
-	s := strconv.FormatInt(n, 10)
-	for i := len(s) - 3; i > 0; i -= 3 {
-		s = s[:i] + "," + s[i:]
-	}
-	return sign + s
+	return &page{html: b.Bytes()}, nil
 }

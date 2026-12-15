@@ -35,6 +35,7 @@ type Game struct {
 	ID        gm.GameID
 	Name      string
 	Connected bool // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
+	Demo      bool // 示範身分能動這一款（服務的規定 gm.Policy.NoDemo 沒列它）；畫面靠它標遊戲選單，零值是不能動
 }
 
 // Limits 是積分調整的規定，給畫面顯示用；數值和 gm.Policy 同一份設定。
@@ -123,8 +124,8 @@ func (a *API) routes() *http.ServeMux {
 	m.HandleFunc("GET /healthz", a.healthz)
 	m.HandleFunc("GET /readyz", a.readyz)
 	m.HandleFunc("GET /v1/info", a.open(a.info))
-	m.HandleFunc("GET /v1/demo/personas", a.open(a.demoOnly(a.personas)))
-	m.HandleFunc("POST /v1/demo/sessions", a.open(a.demoOnly(a.login)))
+	m.HandleFunc("GET /v1/demo/personas", a.open(a.personas))
+	m.HandleFunc("POST /v1/demo/sessions", a.open(a.login))
 	m.HandleFunc("POST /v1/sessions", a.open(a.signIn))
 	m.HandleFunc("GET /v1/me", a.authed(a.me))
 	m.HandleFunc("DELETE /v1/session", a.authed(a.logout))
@@ -212,16 +213,6 @@ func (a *API) writer(h handler) http.HandlerFunc {
 		}
 		h(w, r, c)
 	})
-}
-
-func (a *API) demoOnly(h handler) handler {
-	return func(w http.ResponseWriter, r *http.Request, c caller) {
-		if !a.cfg.Env.Demo() {
-			fail(w, http.StatusNotFound, "not_found")
-			return
-		}
-		h(w, r, c)
-	}
 }
 
 // limited 在額度用完時回 429 並帶 Retry-After（補回一次額度要的秒數）。

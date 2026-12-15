@@ -43,7 +43,7 @@ done
 [[ -f "$tmp/good/bundle.tar.gz" ]] || { echo "失敗：沒有 bundle.tar.gz"; exit 1; }
 if tar -tzf "$tmp/good/bundle.tar.gz" | grep -q '__PROJECT__'; then echo "失敗：壓縮檔裡還有沒換掉的 __PROJECT__"; fail=1; fi
 if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project" "$tmp/plat/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
-# 預備環境照真正的宣告（deploy/services.json）放兩個後台：GM 後台的伺服器（GM 線：給訪客看的唯讀示範頁）合併後宣告 server，下一次 main 部署就上預備環境
+# 預備環境照真正的宣告（deploy/services.json）放兩個後台：GM 後台的伺服器（GM 線）合併後宣告 server，下一次 main 部署就上預備環境
 if np=$("$here/../ci/services.sh" next platform 2>"$tmp/svc.err"); then
   for p in gm backoffice; do
     if [[ " $np " == *" $p "* ]]; then echo "通過：預備環境放平台服務 $p"; else echo "失敗：預備環境沒放平台服務 $p（services.sh next platform 是「$np」）"; fail=1; fi
@@ -121,7 +121,7 @@ has_line "預備包的百家樂開 GM 監聽，埠和 GM 連的同一個" "$qb" 
 has_line "預備包的百家樂知道專案名（憑據的身分）" "$qb" "Environment=MR_PROJECT=$project"
 has_line "預備包的百家樂的監聽綁在 edge 網段" "$qb" "Environment=MR_EDGE_NET=172.30.0.0/24"
 has_line "預備包的百家樂知道自己是哪個位子" "$qb" "Environment=MR_SLOT=%i"
-has_line "GM 單元：關機總期限 15 秒（正式站的示範頁排空 5 秒＋關機 10 秒；預備站的 GM 服務拿它當停止寬限）" "$q/$project-x-gm@.container" "Environment=MR_SHUTDOWN_TIMEOUT_MS=15000"
+has_line "GM 單元：停止寬限 15 秒（GM 服務收到停止訊號後等進行中的請求最多這麼久）" "$q/$project-x-gm@.container" "Environment=MR_SHUTDOWN_TIMEOUT_MS=15000"
 has_line "GM 單元：edge 網路上每個位子一個別名" "$q/$project-x-gm@.container" "Network=edge.network:alias=$project-gm-%i"
 has_line "GM 單元：執行檔在 /app/gm/" "$q/$project-x-gm@.container" "Entrypoint=/app/gm/server"
 if grep -q 'jwt_secret' "$q/$project-x-gm@.container"; then echo "失敗：GM 單元拿到遊戲的 JWT 密鑰"; fail=1; else echo "通過：GM 單元不拿遊戲的 JWT 密鑰"; fi
@@ -161,7 +161,7 @@ else
   echo "失敗：營運後台的單元應該恰好兩個（$project-x-backoffice@.container 與 $project-x-backoffice.volume），現在 $bo_units 個"; fail=1
 fi
 if grep -qE 'lobby-tools|lobby-tool-|建置中|@building-' "$tmp/multi/$project/site.caddy"; then echo "失敗：沒部署後台的部署包還有後台區或預留"; fail=1; else echo "通過：沒部署後台時大廳沒有後台區、站台沒有預留"; fi
-# 正式環境放 GM 後台（envs 有 prod，裁決 D-2026-12-11-B-01）：這一版是唯讀示範頁，伺服器只收讀取、沒有任何寫入路徑（GM 線 GR5）。
+# 正式環境放 GM 後台（envs 有 prod，裁決 D-2026-12-11-B-01）：只有示範身分、只記在後台自己的帳本（ADR-0005 決策 5，2026-12-15 改）。
 # 正式包收得下它、check.sh 放行；單元恰好一個、帶 edge 的固定位址、不拿秘密與 GM 的變數，大廳的「開啟」連到 /gm/
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-gm" baccarat memory-rush slots gm >"$tmp/prod-gm.log" 2>&1; then
   echo "失敗：正式環境放了 GM 後台的部署包產生不出來"; sed "s/^/  /" "$tmp/prod-gm.log"; fail=1
@@ -171,7 +171,7 @@ else
   pu=("$pg/quadlet/"*-x-gm@*)
   if [[ ${#pu[@]} == 1 && -f "$pg/quadlet/arcade-x-gm@.container" ]]; then echo "通過：正式包有 GM 的單元，恰好一個"; else echo "失敗：正式包的 GM 單元應該恰好一個（arcade-x-gm@.container）：${pu[*]}"; fail=1; fi
   has_line "正式包的 GM 帶 edge 的固定位址" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_TRUSTED_PROXIES=172.30.0.2"
-  has_line "正式包的 GM：環境是 prod（唯讀示範頁）" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_STAGE=prod"
+  has_line "正式包的 GM：環境是 prod（只有示範身分）" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_STAGE=prod"
   if grep -q '^Secret=' "$pg/quadlet/arcade-x-gm@.container"; then echo "失敗：正式包的 GM 單元拿了秘密"; fail=1; else echo "通過：正式包的 GM 單元不拿秘密"; fi
   if grep -rqE 'gm_token|MR_GM' "$pg/quadlet"; then echo "失敗：正式包放了 GM 之後有 GM 的權杖或變數"; fail=1; else echo "通過：正式包放了 GM 也沒有 GM 的權杖與變數"; fi
   # ADR-0006 決策 5：平台修好前只有預備環境有這條連線。正式包沒有內部連線憑據、內部監聽的埠、edge 網段與位子（三款與 GM 都是）
@@ -773,8 +773,8 @@ gm_cases=(
   "遊戲單元掛了 GM 的帳號檔|add_to Container $u_bac 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|秘密只掛依環境的設定"
   "資料庫掛了檔案秘密|add_to Container quadlet/$project-db.container 'Secret=${project}_db_password,type=mount,target=db_password'|秘密只掛依環境的設定"
   "掛成檔案的目標是路徑|add_to Container $u_bac 'Secret=${project}_x,type=mount,target=/etc/x'|一行一個秘密"
-  # GM 靠 MR_STAGE 選跑法（platform/gm/cmd/server）：預備站寫成 prod 就沒有寫入與登入
-  "GM 的環境寫成 prod（預備站只剩唯讀頁）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_gm|MR_STAGE=prod"
+  # GM 靠 MR_STAGE 決定收不收正式帳號與接遊戲（platform/gm/cmd/server）：預備站寫成 prod 就帶著那些設定起不來
+  "GM 的環境寫成 prod（預備站的正式帳號與接遊戲起不來）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_gm|MR_STAGE=prod"
   "GM 少了環境|sed -i.bak '/^Environment=MR_STAGE=/d' $u_gm|MR_STAGE=（沒設）"
   "GM 加入專案的網路|add_to Container $u_gm 'Network=$project.network'|平台服務的單元只加入 edge.network"
   "GM 掛資料庫的卷|add_to Container $u_gm 'Volume=$project-db.volume:/data'|平台服務的單元不收 Volume="

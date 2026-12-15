@@ -7,11 +7,11 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| C1 | 本機與預備環境的頁面有登入區塊：帳號、金鑰兩欄（金鑰是密碼欄，兩欄都標了瀏覽器的自動填入用途），主要按鈕「登入」在卡片右下；正式環境的頁面照舊沒有表單與腳本 | `platform/gm/cmd/server/console_test.go`：頁面的登入表單、預備環境的頁面；`server_test.go`：安全標頭 |
+| C1 | 頁面有帳號＋金鑰的登入區塊（2026-12-16 起收在示範身分入口下面，只在有正式帳號的環境出現，[g-gm-demo-entry](g-gm-demo-entry.md) D1）：帳號、金鑰兩欄（金鑰是密碼欄，兩欄都標了瀏覽器的自動填入用途），主要按鈕「登入」在卡片右下 | `platform/gm/cmd/server/console_test.go`：頁面的登入表單、預備環境的頁面；`server_test.go`：安全標頭 |
 | C2 | 表單本身送不出去，只由腳本送：沒有 `action`、`method="post"`，CSP 的 `form-action 'none'` 擋下預設送出，金鑰不會退回 GET 進到網址與日誌 | `console_test.go`：頁面的登入表單、主控台的 CSP |
-| C3 | 有登入區塊的頁面 CSP 只多准同源的腳本檔與同源的連線，其他照唯讀頁全關；頁面沒有內嵌腳本、內嵌樣式與事件屬性；腳本只在有登入區塊的頁面送，正式環境同一路徑 404 | `console_test.go`：主控台的 CSP、腳本只在有主控台時送、頁面的登入表單 |
+| C3 | 頁面的 CSP 只准同源的腳本檔、連線、樣式表與圖，其他全關；頁面沒有內嵌腳本、內嵌樣式與事件屬性 | `console_test.go`：主控台的 CSP、主控台腳本、頁面的登入表單 |
 | C4 | 腳本只用 `textContent` 寫畫面、不用 `eval`、不碰 `localStorage`、不把金鑰放進網址；權杖只放這個分頁的 `sessionStorage` | `console_test.go`：腳本的安全規則；`platform/gm/e2e/specs/signin.spec.ts`：登出後 `sessionStorage` 是空的、金鑰欄是空的 |
 | C5 | 角色與動作的名稱由伺服器的對照表給（和權限表同一份），腳本裡不另抄 | `console_test.go`：名稱由伺服器給 |
-| C6 | 直接連服務（本機）時頁面在 `/gm/`，腳本打的 `/gm/v1/` 到得了 API；經 edge 時前綴已剝掉，打 `/v1/`；正式環境兩條都是 404 | `console_test.go`：預備環境的頁面 |
+| C6 | 直接連服務（本機）時頁面在 `/gm/`，腳本打的 `/gm/v1/` 到得了 API；經 edge 時前綴已剝掉，打 `/v1/`（每個環境都一樣） | `console_test.go`：頁面到得了 API |
 | C7 | 格式不對的帳號或金鑰不送出：問題標在欄位下方、焦點移到第一個錯的欄位；登入失敗不分帳號不存在、金鑰錯、帳號停用，一律「帳號或金鑰不對」並清掉金鑰欄；太多次、服務沒設帳號、連不上各有一句；登入成功進到工作台（[g-gm-console-ops.md](g-gm-console-ops.md)）：頂列是名稱、角色與到期時間（台北），導覽只列這個帳號能用的功能；重新整理後仍登入，到期或登出回到表單 | `platform/gm/e2e/specs/signin.spec.ts`；服務端的回應由 `platform/gm/internal/api/accounts_test.go` 守 |
 | C8 | 畫面：手機直拿 390×844、手機橫放 844×390、桌面 1280×800 各一張登入表單（含格式錯誤的標示）；登入後的畫面見 [g-gm-console-ops.md](g-gm-console-ops.md) O10 | `platform/gm/screens/gm-console-signin-*.png`（`make gm-shots` 產生） |

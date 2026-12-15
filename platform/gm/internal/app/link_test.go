@@ -193,14 +193,21 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 	h := a.Handler()
 	_, info := send(t, h, http.MethodGet, "/v1/info", "", nil)
 	games, _ := info["games"].([]any)
-	connected := map[string]bool{}
+	connected, demo := map[string]bool{}, map[string]bool{}
 	for _, g := range games {
 		m, _ := g.(map[string]any)
 		id, _ := m["id"].(string)
 		connected[id], _ = m["connected"].(bool)
+		demo[id], _ = m["demo"].(bool)
 	}
 	if len(connected) != 5 || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
 		t.Fatalf("遊戲 %v：只有百家樂接上", info["games"])
+	}
+	// 遊戲清單照實寫示範身分能不能動（畫面靠它標選單），和服務的規定（Policy.NoDemo）是同一份。
+	for id, ok := range demo {
+		if ok == (id == "baccarat") {
+			t.Fatalf("遊戲 %v：示範身分只有接上的百家樂不能動（%s 是 %v）", info["games"], id, ok)
+		}
 	}
 	code, sess := send(t, h, http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"})
 	tok, _ := sess["token"].(string)

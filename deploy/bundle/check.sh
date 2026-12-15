@@ -640,7 +640,7 @@ done
 #   - 遊戲的範本單元與 build_units 列的平台服務的單元帶 MR_BUILD_VERSION，值是自己 Image 的標籤（build.sh 的 __BUILD__）；其他單元不帶
 #   - stage_units 列的平台服務的單元帶 MR_STAGE，值是這個專案的環境（services.sh env-of：next 或 prod）；其他單元只帶 vars.tsv 給的。
 #     營運後台靠它選模式：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲，預備環境漏寫就一直是示範資料；
-#     GM 後台靠它選跑法：正式環境寫成 next 就開了寫入與登入（G5），預備環境漏寫就只剩唯讀示範頁
+#     GM 後台靠它決定收不收真的東西：正式環境寫成 next 就收得下正式帳號與接遊戲，預備環境漏寫就帶著那些設定起不來
 build_units=" backoffice " stage_units=" backoffice gm "
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
