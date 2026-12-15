@@ -257,7 +257,9 @@ h3 { margin: var(--space-6) 0 var(--space-1); font-size: var(--font-size-md); fo
 /* 玩家查詢 */
 .search { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-3) var(--space-4); margin-top: var(--space-3); }
 .search .grow { flex: 1 1 240px; }
-.search .field:not(.grow) { flex: 0 1 240px; }
+/* 遊戲選單照最長的選項定寬（遊戲清單的名稱有長有短，老虎機的款式名較長），至少 240px、不超出這一列。 */
+.search .field:not(.grow) { flex: 0 1 auto; }
+.search .field:not(.grow) select { width: auto; min-width: 240px; max-width: 100%; }
 .search-go { flex: none; display: flex; padding-top: 26px; }
 .summary { margin-top: var(--space-4); padding: var(--space-4) var(--space-6); background: var(--color-bg-1); border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: var(--shadow-panel); }
 .stats { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3) var(--space-8); margin: 0; }

@@ -55,8 +55,8 @@ func (w *world) game(slot string, bundle *svclink.Bundle, h http.Handler, addr n
 		Bundle: bundle, Addr: addr, Edge: loopEdge, Caller: gmID, Scope: svclink.ScopeControl(),
 		Slot: slot, PerSource: 4, Now: svclinktest.Now,
 	},
-		svclink.Read("GET "+gamelink.BalancePath, svclink.Plain(h)),
-		svclink.Write("POST "+gamelink.AdjustPath, svclink.Plain(h)),
+		svclink.Read("GET "+gamelink.Root.Balance(), svclink.Plain(h)),
+		svclink.Write("POST "+gamelink.Root.Adjust(), svclink.Plain(h)),
 	)
 	if err != nil {
 		w.t.Fatalf("開位子 %s：%v", slot, err)
@@ -582,5 +582,90 @@ func TestBalanceOnlyForPlayers(t *testing.T) {
 	}
 	if n, _ := h.calls(); n != 0 {
 		t.Errorf("不是玩家的帳戶送出了 %d 次", n)
+	}
+}
+
+// 驗收 S3（g-gm-slots-link）：路徑根。只有一本帳的遊戲在 /gm/v1；有款式的遊戲每一款在 /gm/v1/titles/<款式>；款式不合格式建不出路徑根。
+func TestBases(t *testing.T) {
+	t.Parallel()
+	if gamelink.Root.Adjust() != "/gm/v1/adjust" || gamelink.Root.Balance() != "/gm/v1/balance" {
+		t.Errorf("Root 是 %s、%s", gamelink.Root.Adjust(), gamelink.Root.Balance())
+	}
+	b, err := gamelink.Title("neon-orchard")
+	if err != nil || b.Adjust() != "/gm/v1/titles/neon-orchard/adjust" || b.Balance() != "/gm/v1/titles/neon-orchard/balance" {
+		t.Errorf("neon-orchard：%s、%s、%v", b.Adjust(), b.Balance(), err)
+	}
+	for _, bad := range []string{"", "Neon", "neon/orchard", "..", "neon-", "-neon", "neon--x", "neon orchard", "neon_orchard", "neon%2forchard", strings.Repeat("a", 65)} {
+		if _, err := gamelink.Title(bad); !errors.Is(err, gamelink.ErrTitle) {
+			t.Errorf("款式 %q：%v，要 ErrTitle", bad, err)
+		}
+	}
+}
+
+// 驗收 S3、S5（g-gm-slots-link）：一款的轉接器只打那一款的路徑：同一個遊戲行程掛著兩款，取位子、調整、查餘額都不會打到另一款。
+func TestTitleLedgerUsesItsPaths(t *testing.T) {
+	t.Parallel()
+	ca := svclinktest.NewCA(t)
+	type title struct{ adjust, balance *counter }
+	books := map[string]title{
+		"neon-orchard": {applied(1100), &counter{status: http.StatusOK, body: `{"balance":1100}`}},
+		"neon-quarry":  {applied(2200), &counter{status: http.StatusOK, body: `{"balance":2200}`}},
+	}
+	routes := make([]svclink.Route, 0, 2*len(books))
+	for id, h := range books {
+		b, err := gamelink.Title(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes = append(routes, svclink.Read("GET "+b.Balance(), svclink.Plain(h.balance)), svclink.Write("POST "+b.Adjust(), svclink.Plain(h.adjust)))
+	}
+	s, err := svclink.NewServer(svclink.ServerConfig{
+		Bundle: ca.Bundle(t, gameID, svclink.RoleServer), Addr: netip.MustParseAddrPort("127.0.0.1:0"), Edge: loopEdge,
+		Caller: gmID, Scope: svclink.ScopeControl(), Slot: "a", PerSource: 4, Now: svclinktest.Now,
+	}, routes...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := s.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
+	c, err := svclink.NewClient(svclink.ClientConfig{
+		Bundle: ca.Bundle(t, gmID, svclink.RoleClient), Server: gameID, Hosts: []string{"a"}, Port: 1,
+		Resolve: func(context.Context, string, uint16) ([]netip.AddrPort, error) {
+			return []netip.AddrPort{netip.MustParseAddrPort(addr.String())}, nil
+		},
+		Now: svclinktest.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := gamelink.Title("neon-orchard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := gamelink.NewAt(c, base)
+	pin, err := link.Pin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := link.Post(t.Context(), adjustTx(t, "c1", "p1", 100, "補償", pin)); err != nil {
+		t.Fatalf("調整：%v", err)
+	}
+	wallet, _ := gm.PlayerAccount("p1")
+	if bal, err := link.Balance(t.Context(), wallet); err != nil || bal != 1100 {
+		t.Fatalf("查餘額 %d %v，要霓虹果園的 1100", bal, err)
+	}
+	if n, keys := books["neon-orchard"].adjust.calls(); n != 1 || keys[0] != "c1" {
+		t.Errorf("霓虹果園收到 %d 次調整、鍵 %v，要一次、鍵 c1", n, keys)
+	}
+	if n, _ := books["neon-orchard"].balance.calls(); n != 1 {
+		t.Errorf("霓虹果園收到 %d 次查餘額，要一次", n)
+	}
+	for _, c := range []*counter{books["neon-quarry"].adjust, books["neon-quarry"].balance} {
+		if n, _ := c.calls(); n != 0 {
+			t.Errorf("霓虹礦坑收到 %d 次，要一次都沒有", n)
+		}
 	}
 }

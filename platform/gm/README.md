@@ -59,7 +59,9 @@
 
 ## 接到遊戲的帳本（`gamelink`）
 
-百家樂的帳在遊戲自己的記憶體裡，GM 經遊戲的 GM 監聽呼叫（ADR-0006；驗收 [g-gm-gamelink](../../docs/acceptance/g-gm-gamelink.md)）。轉接器 `gamelink` 實作帳本連接埠，經 `platform/svclink` 出示 GM 的用戶端憑證、核對遊戲的固定身分，打兩個端點：`POST /gm/v1/adjust`（寫入）與 `GET /gm/v1/balance`（讀取）。格式由 GM 與遊戲共用的樣例定：[`testdata/gamelink_examples.json`](testdata/gamelink_examples.json)，遊戲的端點測試與轉接器的測試讀同一份。
+百家樂與老虎機的帳在遊戲自己的記憶體裡，GM 經遊戲的 GM 監聽呼叫（ADR-0006；驗收 [g-gm-gamelink](../../docs/acceptance/g-gm-gamelink.md)、[g-gm-slots-link](../../docs/acceptance/g-gm-slots-link.md)）。轉接器 `gamelink` 實作帳本連接埠，經 `platform/svclink` 出示 GM 的用戶端憑證、核對遊戲的固定身分，打一本帳的兩個端點：`POST <路徑根>/adjust`（寫入）與 `GET <路徑根>/balance`（讀取）。只有一本帳的遊戲（百家樂）路徑根是 `/gm/v1`；老虎機每一款各一本帳，路徑根是 `/gm/v1/titles/<款式>`。格式由 GM 與遊戲共用的樣例定：[`testdata/gamelink_examples.json`](testdata/gamelink_examples.json)，遊戲的端點測試與轉接器的測試讀同一份，路徑根不影響本文與回應。
+
+**遊戲清單**是一張資料表 [`internal/app/games.yaml`](internal/app/games.yaml)：一列一本帳（編號、畫面名稱、接哪個遊戲服務、款式），順序就是畫面選單的順序，載入時驗格式與重複，表錯就起不來。老虎機每一款一列，編號 `slots-<款式>`、名稱「老虎機・<款式名>」；L0 的 `scripts/check-gm-titles.sh` 對照 `games/slots/titles/`，多一款、少一款、名稱不同都擋，所以老虎機加一款時要在同一個 PR 加這一列。表上每個遊戲服務各讀一個埠 `MR_GM_<服務>_PORT`，設了埠的服務，它的每一本帳都接真帳（同一個服務的幾款共用一個呼叫端），其他記在替身。
 
 - **寫入不跨位子**（ADR-0005 決策 3）：遊戲有兩個位子、各一本帳。分位子的帳本實作 `Pinner`：服務寫意圖之前先取得位子標記（`位子/開機編號`），寫進意圖的稽核紀錄（算進雜湊），記帳與延後重送都帶同一個。取不到標記（連不上遊戲）時不寫任何紀錄、不用掉編號（`ErrGameUnreachable`）。
 - **對不上交給人**：遊戲換了位子或重開過，在套用之前拒絕；服務回 `ErrTargetChanged`、不寫結果、意圖留著，重送回同一個錯，不改送別的位子。第一次有沒有套用要人查遊戲那邊的帳。轉接器在同一個行程裡記得標記連到的位址；GM 重開後重查一次，位子與開機編號都相同才送。可能已送到（逾時、讀回應失敗）時回結果不明，重送用同一個冪等鍵打回同一個位址。
@@ -153,7 +155,8 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 | `MR_TRUSTED_PROXIES` | 空 | 受信任代理的單一位址（本機或私有網段），只有它帶的 `X-Real-IP` 算數 |
 | `MR_STAGE` | 正式 | `next` 才有寫入與示範登入；沒設或 `prod` 都關，其他值（包括舊的 `staging`、`local`）啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗 |
 | `MR_GM_BACCARAT_PORT` | 空 | 百家樂 GM 監聽的埠；有值才接百家樂的真帳（示範身分不能動它），沒給時百家樂也記在替身。正式環境給了就起不來（ADR-0006 決策 5） |
-| `MR_PROJECT` | 空 | 接遊戲時必填：部署的專案名，組出身分 `gm.<專案>.internal`、`baccarat.<專案>.internal` 與位子別名 `<專案>-baccarat-a`、`-b` |
+| `MR_GM_SLOTS_PORT` | 空 | 老虎機 GM 監聽的埠；有值才接老虎機每一款的真帳（示範身分都不能動），沒給時各款記在替身。其他同上 |
+| `MR_PROJECT` | 空 | 接遊戲時必填：部署的專案名，組出身分 `gm.<專案>.internal`、`<服務>.<專案>.internal` 與位子別名 `<專案>-<服務>-a`、`-b`（服務是 `baccarat`、`slots`） |
 | `MR_EDGE_NET` | 空 | 接遊戲時必填：edge 網段（IPv4、/24 以內、私有或本機）；位子別名解析到網段外的位址不連 |
 | `MR_SVC_BUNDLE` | `/run/secrets/svc` | GM 的用戶端憑據檔（私鑰、葉憑證、專案 CA；部署由秘密掛載）；讀不到或不是 GM 的就起不來 |
 | `MR_GM_LEDGER_TIMEOUT_MS` | 5000 | 等遊戲帳本回應的上限，要小於停止寬限 |
@@ -208,7 +211,7 @@ MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server    # 加�
 |---|---|---|
 | 1 | 權限表（本檔與 `perm.go`） | 完成 |
 | 2 | 積分調整：帳本連接埠、複式記帳、必填原因、只增不改的稽核紀錄、雙人核准、冪等 | 完成（帳本是替身） |
-| 2b | 接到遊戲的帳本：意圖帶位子標記、經 svclink 的轉接器 `gamelink`、與遊戲共用的格式樣例 | 完成；預備環境的 GM 服務設定了百家樂的 GM 監聽就接上（部署的接線與百家樂的 GM 監聽在各自的線） |
+| 2b | 接到遊戲的帳本：意圖帶位子標記、經 svclink 的轉接器 `gamelink`、與遊戲共用的格式樣例 | 完成；預備環境的 GM 服務設定了百家樂或老虎機的 GM 監聽就接上（老虎機每一款一本帳；部署的接線與遊戲的 GM 監聽在各自的線） |
 | 3 | 玩家查詢：帳本與局紀錄 | 餘額與 GM 調整完成；局紀錄等遊戲的唯讀查詢 |
 | 4 | 單款維護開關、RTP 版本切換（GM 這一側與替身） | 未開始 |
 | 5 | 正式環境關閉寫入、HTTP API 與帳號 | 寫入開關、HTTP API、示範登入、示範身分不能動接上真帳本的遊戲與正式帳號的申請、稽核鏈定期驗證、部署注入的正式帳號完成；停用帳號懸著意圖的接手和持久儲存一起做 |

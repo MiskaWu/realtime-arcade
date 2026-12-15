@@ -1,0 +1,11 @@
+# GM 認得的遊戲：一列一本帳，順序就是畫面選單的順序（驗收 g-gm-slots-link S1）。
+# link.game 是遊戲服務的名稱：設了 MR_GM_<服務大寫>_PORT 時，GM 照 <專案>-<服務>-a、-b 找它的 GM 監聽（身分 <服務>.<專案>.internal），
+# 那個服務的每一列都記在遊戲自己的帳本；沒設埠或沒有 link 的列記在後台的替身帳本，遊戲裡看不到。
+# link.title 是有款式的遊戲裡的一款（每一款一本帳，路徑 /gm/v1/titles/<款式>）；同一個服務要嘛只有一列沒寫款式，要嘛每一列各寫一款。
+# 老虎機的款式要和 games/slots/titles/ 一一對上：編號 slots-<款式>、名稱「老虎機・<款式名>」（scripts/check-gm-titles.sh，L0）。
+games:
+  - {id: baccarat, name: 百家樂, link: {game: baccarat}}
+  - {id: slots-neon-orchard, name: 老虎機・霓虹果園, link: {game: slots, title: neon-orchard}}
+  - {id: slots-neon-quarry, name: 老虎機・霓虹礦坑, link: {game: slots, title: neon-quarry}}
+  - {id: slots-neon-geode, name: 老虎機・霓虹晶洞, link: {game: slots, title: neon-geode}}
+  - {id: memory-rush, name: 搶記憶體}

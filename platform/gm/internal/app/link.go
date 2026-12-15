@@ -16,11 +16,12 @@ import (
 // maxLinkReply 是遊戲 GM 監聽一個回應的上限；樣例裡最長的回應不到 100 位元組。
 const maxLinkReply = 16 << 10
 
-// Links 接上設定裡有的遊戲帳本（目前只有百家樂）：用 GM 的用戶端憑據，經 svclink 呼叫遊戲的 GM 監聽（ADR-0006）。
-// 沒設定的遊戲不在回傳裡（記在替身）。憑據讀不到或不是 GM 的，回錯：服務不帶著接不上的帳本上線。
+// Links 接上設定了埠的遊戲服務上的每一本帳：用 GM 的用戶端憑據，經 svclink 呼叫遊戲的 GM 監聽（ADR-0006）。
+// 一個服務一個呼叫端；同一個服務的幾款各一個轉接器，打各自的路徑根。沒設埠的服務不在回傳裡（記在替身）。
+// 憑據讀不到或不是 GM 的，回錯：服務不帶著接不上的帳本上線。
 func Links(cfg Config, now func() time.Time) (map[gm.GameID]gm.Ledger, error) {
 	out := map[gm.GameID]gm.Ledger{}
-	if cfg.BaccaratPort == 0 {
+	if len(cfg.Ports) == 0 {
 		return out, nil
 	}
 	pem, err := os.ReadFile(cfg.Bundle)
@@ -35,15 +36,30 @@ func Links(cfg Config, now func() time.Time) (map[gm.GameID]gm.Ledger, error) {
 	if resolve == nil {
 		resolve = lookup
 	}
-	c, err := svclink.NewClient(svclink.ClientConfig{
-		Bundle: b, Server: identity(string(baccarat), cfg.Project),
-		Hosts: []string{cfg.Project + "-baccarat-a", cfg.Project + "-baccarat-b"}, Port: cfg.BaccaratPort,
-		Resolve: inside(cfg.EdgeNet, resolve), Timeout: cfg.LedgerTimeout, MaxResponseBytes: maxLinkReply, Now: now,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("百家樂的呼叫端：%w", err)
+	clients := map[string]*svclink.Client{}
+	for _, svc := range services(table) {
+		port := cfg.Ports[svc]
+		if port == 0 {
+			continue
+		}
+		c, err := svclink.NewClient(svclink.ClientConfig{
+			Bundle: b, Server: identity(svc, cfg.Project),
+			Hosts: []string{cfg.Project + "-" + svc + "-a", cfg.Project + "-" + svc + "-b"}, Port: port,
+			Resolve: inside(cfg.EdgeNet, resolve), Timeout: cfg.LedgerTimeout, MaxResponseBytes: maxLinkReply, Now: now,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s 的呼叫端：%w", svc, err)
+		}
+		clients[svc] = c
 	}
-	out[baccarat] = gamelink.New(c)
+	for _, g := range table {
+		if g.Link == nil {
+			continue
+		}
+		if c, ok := clients[g.Link.Game]; ok {
+			out[g.ID] = gamelink.NewAt(c, g.Link.base())
+		}
+	}
 	return out, nil
 }
 
