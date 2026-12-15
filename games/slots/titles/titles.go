@@ -4,6 +4,10 @@ package titles
 
 import "embed"
 
+// Default 是沒指定款式時用的那一款：演練計畫與 bot 指令沒寫款式時、前端網址沒帶款式時（games/slots/web/src/shared/title.ts 的 pickTitle）。
+// 款式照 id 排序，新增的款式可能排在它前面（例如 neon-geode），所以寫明是哪一款，不取排第一的。
+const Default = "neon-orchard"
+
 // FS 是全部款式的資料；第一層目錄名就是款式 id。
 //
 //go:embed */*.yaml */reels/*.yaml

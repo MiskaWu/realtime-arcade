@@ -248,3 +248,19 @@ func TestContainsWord(t *testing.T) {
 		}
 	}
 }
+
+// 沒指定款式時用的是第一款「霓虹果園」，而且寫明在 titles.Default：款式照 id 排序，第三款 neon-geode 排在它前面，
+// 取排第一的會讓演練與 bot 悄悄換款（總押注從 10 倍變 25 倍線注）。
+func TestDefaultTitleIsOrchard(t *testing.T) {
+	t.Parallel()
+	cat, err := engine.LoadAll(titles.FS, registry(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if titles.Default != "neon-orchard" {
+		t.Errorf("預設款式是 %s，應為第一款 neon-orchard（前端 pickTitle 也預設它）", titles.Default)
+	}
+	if _, ok := cat.Title(titles.Default); !ok {
+		t.Errorf("內建的款式資料沒有預設款式 %s", titles.Default)
+	}
+}

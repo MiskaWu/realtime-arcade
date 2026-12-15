@@ -12,7 +12,7 @@ import (
 // catalog 是內建的款式資料：bot 用它檢查計畫檔的款式與線注，事後驗算時依版本雜湊取回那一版（和前端的驗算面板同一份資料）。
 type catalog struct {
 	cat    *engine.Catalog
-	titles map[string]string // bot 名稱 → 款式 id（計畫檔沒寫就是第一款）
+	titles map[string]string // bot 名稱 → 款式 id（計畫檔沒寫就是預設款式 titles.Default）
 }
 
 func newCatalog(p *Plan) (*catalog, error) {
@@ -28,7 +28,7 @@ func newCatalog(p *Plan) (*catalog, error) {
 	for _, b := range p.Bots {
 		id := b.Play.Title
 		if id == "" {
-			id = cat.Titles()[0].Model.ID // LoadAll 保證至少一款
+			id = titles.Default
 		}
 		t, ok := cat.Title(id)
 		if !ok {

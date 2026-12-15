@@ -42,7 +42,7 @@ type App struct {
 	cfg        config.Config
 	logger     *slog.Logger
 	services   []*settle.Service
-	stores     []*settle.Memory
+	stores     map[string]*settle.Memory // 款式 id → 那一款的儲存（L3 等結算寫進去）；照 id 取，不照款式的排序位置
 	hub        *wsconn.Hub
 	api        *api.Server
 	webRoot    *os.Root
@@ -57,7 +57,7 @@ type App struct {
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
 func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option) (*App, error) {
-	a := &App{cfg: cfg, logger: logger, clk: clk, edgeLookup: svclink.EdgeAddr}
+	a := &App{cfg: cfg, logger: logger, clk: clk, edgeLookup: svclink.EdgeAddr, stores: map[string]*settle.Memory{}}
 	for _, o := range opts {
 		o(a)
 	}
@@ -109,7 +109,8 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 		if err != nil {
 			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
 		}
-		a.services, a.stores = append(a.services, svc), append(a.stores, store)
+		a.services = append(a.services, svc)
+		a.stores[t.Model.ID] = store
 		games[t.Model.ID] = svc
 	}
 	var web fs.FS

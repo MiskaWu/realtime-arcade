@@ -49,7 +49,10 @@ func TestMemoryStoreFitsTheContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	title := cat.Titles()[0]
+	title, ok := cat.Title(titles.Default)
+	if !ok {
+		t.Fatalf("沒有預設款式 %s", titles.Default)
+	}
 	clk := &steppingClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	svc, err := service(title, "", settle.NewMemory(memoryLimit), clk, func() (time.Time, func()) { return clk.Now(), func() {} })
 	if err != nil {
