@@ -24,3 +24,5 @@ next	baccarat	MR_SLOT	%i
 # 營運後台的統計連線：接上的遊戲開統計監聽的埠（營運後台預備站設定的 link.port 同一個值，platform/backoffice 的 TestSiteStatsLinkMatchesDeploy 綁住）。
 # 監聽用的 MR_PROJECT、MR_EDGE_NET、MR_SLOT 和 GM 監聽共用上面那幾列
 next	baccarat	MR_STATS_PORT	9100
+# 老虎機：MR_STAGE=next 才載入只開預備環境的款式（第三款，games/slots/docs/spec/engine.md §3.2 的 stages）；沒設就是正式環境，只載入正式站開放的款式
+next	slots	MR_STAGE	next

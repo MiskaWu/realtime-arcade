@@ -198,6 +198,7 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）與 `MR_GM_BACCARAT_PORT`；百家樂掛 `svc_baccarat`、帶 `MR_STAGE=next`、`MR_GM_PORT`（同一個埠）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。
 兩邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）；老虎機還沒有 GM 監聽，GM 對它的調整照舊記在替身。
 營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定、只在預備站：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
+老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（第三款，`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對）。
 表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
 - 正式環境：GM 是唯讀示範頁。ADR-0005 決策 5「正式環境的 GM 一律不能寫入」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境只開唯讀頁、給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。

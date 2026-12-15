@@ -180,7 +180,9 @@ else
   else
     echo "通過：正式包沒有內部連線的憑據、監聽的埠、edge 網段與位子"
   fi
-  if grep -q 'MR_STAGE' "$pg/quadlet/arcade-x-baccarat@.container"; then echo "失敗：正式包的百家樂帶了環境（表上只給預備）"; fail=1; else echo "通過：正式包的百家樂不帶環境"; fi
+  for g in baccarat slots; do
+    if grep -q 'MR_STAGE' "$pg/quadlet/arcade-x-$g@.container"; then echo "失敗：正式包的 $g 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式）"; fail=1; else echo "通過：正式包的 $g 不帶環境"; fi
+  done
   if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$pg/site.caddy"; then echo "通過：正式大廳的 GM 後台連到 /gm/"; else echo "失敗：正式大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 fi
 # 宣告沒列 prod 的平台服務照舊進不了正式包：換一份 gm 只有 next 的宣告（deploy/ci/services.sh 讀 DEPLOY_SERVICES），build.sh 與 check.sh 兩道都擋
@@ -235,16 +237,19 @@ fi
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
 done
-if grep -q 'MR_STAGE' "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container"; then
-  echo "失敗：老虎機或搶記憶體的單元帶了 MR_STAGE（範本只給兩個後台，遊戲只帶依環境的設定給的）"; fail=1
+if grep -q 'MR_STAGE' "$qp/$project-memory-rush@.container"; then
+  echo "失敗：搶記憶體的單元帶了 MR_STAGE（範本只給兩個後台，遊戲只帶依環境的設定給的）"; fail=1
 else
-  echo "通過：老虎機、搶記憶體不帶 MR_STAGE（範本只給兩個後台）"
+  echo "通過：搶記憶體不帶 MR_STAGE（範本只給兩個後台）"
 fi
-if [[ "$(grep -c '^Environment=MR_STAGE=' "$qp/$project-x-baccarat@.container")" == 1 ]]; then
-  echo "通過：預備包的百家樂只帶依環境的設定給的一個 MR_STAGE"
-else
-  echo "失敗：預備包的百家樂應該恰好一個 MR_STAGE（依環境的設定給的 next）"; fail=1
-fi
+# 百家樂靠它開 GM 監聽；老虎機靠它載入只開預備環境的款式（第三款，games/slots/docs/spec/engine.md §3.2 的 stages）
+for g in baccarat slots; do
+  if [[ "$(grep -c '^Environment=MR_STAGE=next$' "$qp/$project-x-$g@.container")" == 1 && "$(grep -c '^Environment=MR_STAGE=' "$qp/$project-x-$g@.container")" == 1 ]]; then
+    echo "通過：預備包的 $g 只帶依環境的設定給的一個 MR_STAGE=next"
+  else
+    echo "失敗：預備包的 $g 應該恰好一個 MR_STAGE，值是 next（依環境的設定給的）"; fail=1
+  fi
+done
 # 依環境掛的秘密是通用的查表（deploy/bundle/secrets.tsv）：遊戲也能列，D 線接老虎機時照這個加列。換一份表（per-env.sh 讀 SECRETS_TABLE），
 # 預備包的老虎機多掛兩個秘密、別款與正式包都不動；表上沒有的服務什麼都不掛
 { cat "$here/secrets.tsv"; printf 'next\tslots\tops_key_slots\tenv\tMR_OPS_KEY\t-\nnext\tslots\tsvc_slots\tmount\tsvc\t-\n'; } >"$tmp/secrets-slots.tsv"
@@ -269,17 +274,17 @@ else
   echo "失敗：表上列了老虎機時，正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 # 沒有列的服務，範本的佔位那一行整行拿掉、不留痕跡：兩張表都換成只有說明的空表產生一次，表上沒有列的單元和用真的表產生的一個位元組都不差；
-# 表上有列的百家樂、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
+# 表上有列的百家樂、老虎機、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
 printf '# 空表\n' >"$tmp/empty.tsv"
 if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
-  for u in "$project-memory-rush@.container" "$project-x-slots@.container"; do
+  for u in "$project-memory-rush@.container"; do
     if cmp -s "$tmp/no-table/$project/quadlet/$u" "$tmp/plat/$project/quadlet/$u"; then
       echo "通過：表上沒有列的 ${u%@.container} 和沒有表時一個位元組都不差"
     else
       echo "失敗：表上沒有列的 ${u%@.container} 和沒有表時不一樣"; fail=1
     fi
   done
-  for id in baccarat gm backoffice; do
+  for id in baccarat slots gm backoffice; do
     u="$project-x-$id@.container"
     if extra=$("$here/per-env.sh" lines next "$id" "$project" 2>&1) && diff <(grep -vxF -f <(printf '%s\n' "$extra") "$tmp/plat/$project/quadlet/$u") "$tmp/no-table/$project/quadlet/$u" >/dev/null; then
       echo "通過：$id 的單元拿掉表上的行，和沒有表時一樣"
@@ -790,7 +795,7 @@ bo_cases=(
   "營運後台的部署版本對不上映像|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=sha-0000000/' $u_bo|MR_BUILD_VERSION=sha-0000000"
   "遊戲的部署版本寫成 dev|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=dev/' quadlet/$project-x-slots@.container|MR_BUILD_VERSION=dev"
   "搶記憶體少了部署版本|sed -i.bak '/^Environment=MR_BUILD_VERSION=/d' quadlet/$project-memory-rush@.container|MR_BUILD_VERSION=（沒設）"
-  "遊戲單元寫了營運後台的環境|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
+  "遊戲單元寫了表上沒給的環境|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
   "GM 帶了部署版本|add_to Container $u_gm 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   "資料庫帶了部署版本|add_to Container quadlet/$project-db.container 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   # 營運後台的統計連線（驗收 BR13）：表給的行恰好一次；表沒給的憑據與營運金鑰，範本直接寫、改名、大小寫、改放環境變數或寫成明文都擋
