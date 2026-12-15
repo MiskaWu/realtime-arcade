@@ -75,6 +75,23 @@ func (r *Rate) Allow(addr netip.Addr, now time.Time) bool {
 	return allowed
 }
 
+// Refund 退回 Allow 扣掉的一個：給「只計失敗、用完之後連成功的也擋」的用法（例如演練登入的失敗次數），
+// 一律先 Allow（查和扣在同一次取鎖完成）、比對成功才 Refund。先照時間補，再加一個，不超過 Burst；
+// 沒有紀錄的來源（被擠掉了）什麼都不做、不建紀錄；不改計數。
+// 刻意不提供只看不扣的查詢：「先看、失敗才扣」在兩次取鎖之間有空檔，同時送來的請求都會在扣之前通過（L-104）。
+func (r *Rate) Refund(addr netip.Addr, now time.Time) {
+	key := Key(addr)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.buckets[key]
+	if !ok {
+		return
+	}
+	b = r.refill(b, now)
+	b.tokens = min(r.burst, b.tokens+1)
+	r.buckets[key] = b
+}
+
 // Stats 回傳目前的筆數與累計次數。
 func (r *Rate) Stats() RateStats {
 	r.mu.Lock()
