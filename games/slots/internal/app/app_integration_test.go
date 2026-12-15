@@ -243,7 +243,7 @@ func TestRetriedSpinSettlesOnce(t *testing.T) {
 	id := ids.UUID()
 	c := s.enter(t, tok, "")
 	c.send(spinMsg(id, 10, c.commit)) // 送出就斷線，不等結果
-	for s.app.stores[0].Entries() == nil || len(s.app.stores[0].Entries()) < 2 {
+	for s.app.stores[title].Entries() == nil || len(s.app.stores[title].Entries()) < 2 {
 		time.Sleep(time.Millisecond)
 	}
 	_ = c.ws.CloseNow()
