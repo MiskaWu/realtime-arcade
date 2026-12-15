@@ -5,6 +5,7 @@ package app
 import (
 	"bytes"
 	"crypto/rand"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,15 +26,7 @@ func TestMaliciousClientOverWire(t *testing.T) {
 		r := newRig(t)
 		la, lb := r.login("惡意"), r.login("路人")
 		a, b := r.dial(la), r.dial(lb)
-		wait(a, (*pb.ServerMessage).GetTableSnapshot)
-		sb := wait(b, (*pb.ServerMessage).GetTableSnapshot)
-		round := wait(a, (*pb.ServerMessage).GetRoundOpened).GetRoundId()
-		// 路人進桌時這一局可能已經開了（快照帶局號），否則等它開。
-		if sb.GetRoundId() != round {
-			if got := wait(b, (*pb.ServerMessage).GetRoundOpened).GetRoundId(); got != round {
-				t.Fatalf("兩人看到的局號不同：%s、%s", round, got)
-			}
-		}
+		round := openingRound(t, a, wait(a, (*pb.ServerMessage).GetTableSnapshot), b, wait(b, (*pb.ServerMessage).GetTableSnapshot))
 		start := int64(la.GetBalance())
 
 		var staked []*pb.PlaceBet // 惡意玩家被收下的注
@@ -128,6 +121,59 @@ func TestMaliciousClientOverWire(t *testing.T) {
 		reject(a, "過期的局號", newBet(round, pb.Area_AREA_PLAYER, 20), pb.BetRejectReason_BET_REJECT_REASON_ROUND_MISMATCH)
 		accept(a, newBet(next, pb.Area_AREA_PLAYER, 20), int64(mine.GetBalance())-20)
 	})
+}
+
+// 兩位玩家入座的先後兩種都量：先入座的看到停桌的快照、接著收到開局；後入座的快照裡已經有局號。
+// 兩種都要拿到同一局，而且是第一局（沒有跳過一局去等下一局）。用先等完一位的快照再連另一位，把入座順序固定下來。
+func TestOpeningRoundEitherSeatOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		bSeatsFirst bool
+	}{{"先連的先入座", false}, {"後連的先入座", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				la, lb := r.login("甲"), r.login("乙")
+				var a, b *client
+				var sa, sb *pb.TableSnapshot
+				if tc.bSeatsFirst {
+					b = r.dial(lb)
+					sb = wait(b, (*pb.ServerMessage).GetTableSnapshot)
+					a = r.dial(la)
+					sa = wait(a, (*pb.ServerMessage).GetTableSnapshot)
+				} else {
+					a = r.dial(la)
+					sa = wait(a, (*pb.ServerMessage).GetTableSnapshot)
+					b = r.dial(lb)
+					sb = wait(b, (*pb.ServerMessage).GetTableSnapshot)
+				}
+				if round := openingRound(t, a, sa, b, sb); !strings.HasSuffix(round, "-1") {
+					t.Errorf("兩人拿到的是 %s，應為第一局", round)
+				}
+			})
+		})
+	}
+}
+
+// openingRound 回兩位玩家一起押的那一局。誰先入座不一定：兩條連線的進桌請求由伺服器各自的連線 goroutine 送進牌桌，
+// 先連上的不一定先到（synctest 固定的是虛擬時間，不是 goroutine 的先後；L-822）。所以兩人對稱處理，各看自己的快照。
+func openingRound(t *testing.T, a *client, sa *pb.TableSnapshot, b *client, sb *pb.TableSnapshot) string {
+	t.Helper()
+	ra, rb := roundOf(a, sa), roundOf(b, sb)
+	if ra != rb {
+		t.Fatalf("兩人看到的局號不同：%s、%s", ra, rb)
+	}
+	return ra
+}
+
+// roundOf 是這位玩家入座後所在的局：進桌時牌桌正在收注，快照就帶局號，這一局的開局不會再送給他；
+// 先入座的人看到停桌的快照，牌桌接著開局，等那則開局。
+func roundOf(c *client, s *pb.TableSnapshot) string {
+	c.t.Helper()
+	if s.GetPhase() == pb.TablePhase_TABLE_PHASE_OPEN {
+		return s.GetRoundId()
+	}
+	return wait(c, (*pb.ServerMessage).GetRoundOpened).GetRoundId()
 }
 
 func newBet(round string, area pb.Area, amount uint32) *pb.PlaceBet {
