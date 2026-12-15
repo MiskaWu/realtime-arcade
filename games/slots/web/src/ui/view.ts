@@ -2,7 +2,6 @@
 import { blocked, broke, holdAfterLanding, shownBalance, totalBet } from '../state/game';
 import type { State } from '../state/game';
 import type { Round, TitleView, Win } from '../shared/domain';
-import { symbolName } from '../shared/title';
 import {
   LINK_BLOCKED,
   LOGIN_FAILED,
@@ -14,6 +13,9 @@ import {
   startText,
   stopDialog,
 } from './copy';
+import { HISTORY_SHELL, HistorySheet } from './history';
+import type { HistoryData } from './history';
+import { winText } from './historyCopy';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
@@ -27,6 +29,10 @@ export interface Actions {
   restart(): void;
   /** 離線時馬上試一次重新連線。 */
   reconnect(): void;
+  /** 讀紀錄頁（送 History）。 */
+  history(): void;
+  /** 要求換種子。 */
+  reseed(): void;
 }
 
 const COUNT_UP_MS = 500;
@@ -54,7 +60,7 @@ function must(root: ParentNode, sel: string): HTMLElement {
 }
 
 const shell = (t: TitleView): string => `<main class="g">
-<header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool" type="button">說明</button></header>
+<header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool rec" type="button">紀錄</button><button class="tool help" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
@@ -62,6 +68,7 @@ const shell = (t: TitleView): string => `<main class="g">
 <button class="spin" type="button" data-testid="spin">旋轉</button>
 </main>
 <section class="sheet" hidden role="dialog" aria-label="說明"><header><h2>說明</h2><span class="notice"></span><button type="button">關閉</button></header><div class="cols"></div></section>
+${HISTORY_SHELL}
 <section class="stop" hidden role="alertdialog" aria-labelledby="stop-title" aria-describedby="stop-body stop-balance"><h2 id="stop-title"></h2><p id="stop-body"></p><dl class="sd"></dl><p class="bl" id="stop-balance"></p><p class="pn notice"></p><button type="button"></button></section>
 <div class="sr" aria-live="polite"></div>`;
 
@@ -71,6 +78,7 @@ export class View {
   private readonly sheet: HTMLElement;
   private readonly stop: HTMLElement;
   private readonly reels: Reels;
+  private readonly hist: HistorySheet;
   private readonly still = window.matchMedia('(prefers-reduced-motion: reduce)');
   private state: State | null = null;
   private landing = '';
@@ -97,8 +105,26 @@ export class View {
     this.spinButton.addEventListener('click', () => {
       this.press();
     });
-    must(root, '.tool').addEventListener('click', () => {
+    must(root, '.help').addEventListener('click', () => {
       this.toggleHelp(true);
+    });
+    this.hist = new HistorySheet(
+      root,
+      t,
+      {
+        load: () => {
+          act.history();
+        },
+        reseed: () => {
+          act.reseed();
+        },
+      },
+      () => {
+        this.toggleHistory(false);
+      },
+    );
+    must(root, '.rec').addEventListener('click', () => {
+      this.toggleHistory(true);
     });
     must(this.sheet, 'button').addEventListener('click', () => {
       this.toggleHelp(false);
@@ -122,6 +148,12 @@ export class View {
     this.text('.bal .num', fmt(shownBalance(s)));
     this.renderStatus(s);
     this.renderHalt(s);
+    this.hist.renderState(s, before);
+  }
+
+  /** 紀錄頁的資料（App 收到 HistoryPage 或等太久時）。 */
+  renderHistory(d: HistoryData): void {
+    this.hist.renderData(d);
   }
 
   private press(): void {
@@ -139,7 +171,14 @@ export class View {
       return;
     }
     if (e.key === 'Escape' && !this.sheet.hidden) this.toggleHelp(false);
-    if (e.code === 'Space' && !onButton && this.sheet.hidden && this.stop.hidden) {
+    if (e.key === 'Escape' && this.hist.open) this.toggleHistory(false);
+    if (
+      e.code === 'Space' &&
+      !onButton &&
+      this.sheet.hidden &&
+      !this.hist.open &&
+      this.stop.hidden
+    ) {
       e.preventDefault();
       this.press();
     }
@@ -288,7 +327,7 @@ export class View {
   private renderHalt(s: State): void {
     const d = stopDialog(s);
     this.stop.hidden = d === null;
-    this.main.inert = d !== null || !this.sheet.hidden;
+    this.main.inert = d !== null || !this.sheet.hidden || this.hist.open;
     if (d === null) return;
     must(this.stop, 'h2').textContent = d.title;
     must(this.stop, '#stop-body').textContent = d.body;
@@ -313,11 +352,17 @@ export class View {
     return s.phase === 'idle' && s.link === 'ok' && broke(s);
   }
 
+  private toggleHistory(on: boolean): void {
+    this.hist.show(on);
+    this.main.inert = on || !this.stop.hidden;
+    must(on ? this.hist.el : this.root, on ? '.close' : '.rec').focus({ preventScroll: true });
+  }
+
   private toggleHelp(on: boolean): void {
     if (on) must(this.sheet, '.cols').innerHTML = this.help();
     this.sheet.hidden = !on;
     this.main.inert = on;
-    must(on ? this.sheet : this.root, on ? 'button' : '.tool').focus({
+    must(on ? this.sheet : this.root, on ? 'button' : '.help').focus({
       preventScroll: true,
     });
   }
@@ -353,13 +398,8 @@ export class View {
     return `<table><thead><tr><th>中獎積分（線注 ${lb}${per}）</th><th>3 連</th><th>4 連</th><th>5 連</th></tr></thead><tbody>${rows}</tbody></table><div><p>${this.t.rules}</p><p>${range}${rtp === '' ? '' : `理論回報率 ${rtp}，是長期平均，每種線注都一樣。`}</p>${lines}</div>`;
   }
 
-  /** 一筆贏分的說明：固定線寫線號；路數只寫符號與連幾輪（路數不在紀錄裡，game-rules §9.1）。 */
   private describe(w: Win): string {
-    const name = symbolName(this.t, w.symbol);
-    if (this.t.evaluation.kind === 'lines')
-      return `第 ${w.line} 線・${name} ${w.count} 連・${fmt(w.amount)}`;
-    const kind = this.t.symbols.find((s) => s.id === w.symbol)?.kind;
-    return `${name} ${w.count} ${kind === 'scatter' ? '個' : '連'}・${fmt(w.amount)}`;
+    return winText(this.t, w);
   }
 
   private text(sel: string, t: string): void {

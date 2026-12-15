@@ -36,7 +36,20 @@ describe.each(TITLES)('$id', (t) => {
       expect(t.evaluation.lines).toEqual(lines);
     }
 
-    expect(t.strips).toEqual([...read('reels/rtp96.yaml').matchAll(/- "(.+)"/g)].map((m) => m[1]));
+    const strips = (v: string) =>
+      [...read(`reels/${v}.yaml`).matchAll(/- "(.+)"/g)].map((m) => m[1]);
+    expect(t.strips).toEqual(strips('rtp96'));
+
+    // 驗算依版本雜湊找回當時的資料（game-rules §9 第 3 步）：每個版本的 id、RTP 與輪帶都要和資料檔相同，順序照 title.yaml。
+    const versions = [
+      ...title.matchAll(/- \{id: (\w+), reels: reels\/(\w+)\.yaml, rtp: "(\d+\/\d+)"\}/g),
+    ].map((m) => ({ id: m[1], rtp: m[3], strips: strips(m[2] ?? '') }));
+    expect(versions.length).toBeGreaterThan(0);
+    expect(t.versions).toEqual(versions);
+
+    const params = /params: \{min_count: (\d+)(?:, units: (\d+))?/.exec(title);
+    expect(t.evaluation.minCount).toBe(Number(params?.[1]));
+    if (t.evaluation.kind === 'ways') expect(t.evaluation.units).toBe(Number(params?.[2]));
   });
 
   test('輪帶只用這一款的符號', () => {

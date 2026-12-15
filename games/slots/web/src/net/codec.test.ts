@@ -2,9 +2,8 @@ import { create, toBinary } from '@bufbuild/protobuf';
 import { expect, test } from 'vitest';
 import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import { fromBinary } from '@bufbuild/protobuf';
+import { NEON_QUARRY as T } from '../shared/titles/neon-quarry';
 import { decode, encode } from './codec';
-
-const T = { id: 'neon-quarry', reels: 5, rows: 3 };
 
 const wire = (payload: Parameters<typeof create<typeof ServerMessageSchema>>[1]) =>
   toBinary(ServerMessageSchema, create(ServerMessageSchema, payload));
@@ -43,13 +42,13 @@ test('拒絕碼轉成前端的分類', () => {
 });
 
 test('盤面格數不對、整數超出安全範圍都是錯', () => {
-  const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('C') };
+  const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('ACE') };
   expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     type: 'spinResult',
   });
   expect(() =>
     decode(
-      wire({ payload: { case: 'spinResult', value: { round: { ...round, window: ['C'] } } } }),
+      wire({ payload: { case: 'spinResult', value: { round: { ...round, window: ['ACE'] } } } }),
       T,
     ),
   ).toThrow();
@@ -70,7 +69,7 @@ test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
     clientSeed: 'x',
     nonce: 7n,
     stops: [0, 0, 0, 0, 0],
-    window: Array<string>(15).fill('C'),
+    window: Array<string>(15).fill('ACE'),
   };
   expect(decode(wire({ payload: { case: 'spinResult', value: { round } } }), T)).toMatchObject({
     round: { clientSeed: 'x', nonce: 7 },
@@ -79,6 +78,146 @@ test('一局帶玩家種子與序號，種子期帶下一個序號', () => {
   expect(decode(wire({ payload: { case: 'seedActivated', value: { seeds } } }), T)).toMatchObject({
     active: { commit: 'c', clientSeed: 'x', nextNonce: 8 },
   });
+});
+
+// 驗算面板要的欄位（game-rules §9）：版本、版本雜湊、rules_version、倍數與時間，解碼不能丟掉。
+test('紀錄頁：每一局帶驗算要的欄位、是否確認與揭露的伺服器種子', () => {
+  const round = {
+    roundId: 'r',
+    titleId: 'neon-quarry',
+    version: { id: 'rtp96', rtp: '1/2', hash: 'ab', rulesVersion: 1 },
+    lineBet: 2n,
+    totalBet: 50n,
+    commit: 'c',
+    clientSeed: 'x',
+    nonce: 3n,
+    stops: [1, 2, 3, 4, 5],
+    window: Array<string>(15).fill('ACE'),
+    wins: [{ line: 0, symbol: 'ACE', count: 5, multiplier: 40n, amount: 80n }],
+    totalWin: 80n,
+    balanceBefore: 100n,
+    balanceAfter: 130n,
+    timeMs: 1_765_000_000_123n,
+  };
+  const m = decode(
+    wire({
+      payload: {
+        case: 'historyPage',
+        value: {
+          entries: [
+            { round, acked: true, serverSeed: 'ff' },
+            { round: { ...round, roundId: 'q' }, acked: false, serverSeed: '' },
+          ],
+        },
+      },
+    }),
+    T,
+  );
+  expect(m).toEqual({
+    type: 'historyPage',
+    entries: [
+      {
+        acked: true,
+        serverSeed: 'ff',
+        round: {
+          roundId: 'r',
+          titleId: 'neon-quarry',
+          versionId: 'rtp96',
+          versionHash: 'ab',
+          rulesVersion: 1,
+          lineBet: 2,
+          totalBet: 50,
+          commit: 'c',
+          clientSeed: 'x',
+          nonce: 3,
+          stops: [1, 2, 3, 4, 5],
+          window: Array<string>(15).fill('ACE'),
+          wins: [{ line: 0, symbol: 'ACE', count: 5, multiplier: 40, amount: 80 }],
+          totalWin: 80,
+          balanceBefore: 100,
+          balanceAfter: 130,
+          timeMs: 1_765_000_000_123,
+        },
+      },
+      expect.objectContaining({ acked: false, serverSeed: '' }) as unknown,
+    ],
+  });
+});
+
+// 盤面與中獎的符號會變成畫面上的圖（ui/symbols.ts 的 symbolImg 寫進 HTML）：不是這一款的符號在這裡就擋下，
+// 之後的狀態層與畫面拿到的一定是款式資料裡的符號（#192 之後紀錄頁的快審）。
+test('盤面或中獎有這一款沒有的符號是錯：主畫面與紀錄頁都一樣', () => {
+  const window = Array<string>(15).fill('ACE');
+  const ok = { roundId: 'r', stops: [0, 0, 0, 0, 0], window };
+  const bad = (over: object) => ({ ...ok, ...over });
+  const cases: Record<string, object> = {
+    另一款的符號: { window: ['CHERRY', ...window.slice(1)] },
+    大小寫不同: { window: ['Ace', ...window.slice(1)] },
+    '帶 HTML 的字串': { window: [`"><img src=x onerror=alert(1)>`, ...window.slice(1)] },
+    空字串: { window: ['', ...window.slice(1)] },
+    中獎的符號不認得: {
+      wins: [{ line: 0, symbol: 'CHERRY', count: 5, multiplier: 40n, amount: 80n }],
+    },
+  };
+  expect(decode(wire({ payload: { case: 'spinResult', value: { round: ok } } }), T)).toMatchObject({
+    type: 'spinResult',
+  });
+  for (const [name, over] of Object.entries(cases)) {
+    const round = bad(over);
+    expect(
+      () => decode(wire({ payload: { case: 'spinResult', value: { round } } }), T),
+      name,
+    ).toThrow(/符號/);
+    expect(
+      () => decode(wire({ payload: { case: 'historyPage', value: { entries: [{ round }] } } }), T),
+      `紀錄頁：${name}`,
+    ).toThrow(/符號/);
+  }
+});
+
+test('紀錄頁的局盤面格數不對也是錯', () => {
+  const bad = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: ['ACE'] };
+  expect(() =>
+    decode(wire({ payload: { case: 'historyPage', value: { entries: [{ round: bad }] } } }), T),
+  ).toThrow();
+});
+
+test('換種子完成：帶揭露的舊伺服器種子與新的待啟用承諾', () => {
+  const seeds = {
+    active: {
+      commit: 'c2',
+      clientSeed: 'y',
+      nextNonce: 0n,
+      version: { hash: 'h', rulesVersion: 1 },
+    },
+    pending: { commit: 'p3', version: { id: 'rtp96', hash: 'h', rulesVersion: 1 } },
+  };
+  expect(
+    decode(
+      wire({ payload: { case: 'seedActivated', value: { seeds, revealedServerSeed: 'ab' } } }),
+      T,
+    ),
+  ).toEqual({
+    type: 'seedActivated',
+    active: { commit: 'c2', clientSeed: 'y', version: 'h/1', nextNonce: 0 },
+    pending: { commit: 'p3', version: 'h/1' },
+    revealed: 'ab',
+  });
+});
+
+test('Welcome 帶生效版本的 id', () => {
+  const effective = { id: 'rtp94', rtp: '47/50', hash: 'h', rulesVersion: 1 };
+  expect(decode(wire({ payload: { case: 'welcome', value: { effective } } }), T)).toMatchObject({
+    versionId: 'rtp94',
+    version: 'h/1',
+    rtp: '47/50',
+  });
+});
+
+test('讀紀錄帶筆數', () => {
+  const m = fromBinary(ClientMessageSchema, encode({ type: 'history', limit: 50 }, T));
+  expect(m.payload.case).toBe('history');
+  expect(m.payload.value).toMatchObject({ limit: 50 });
 });
 
 test('局號已經用過和格式錯分開：前者不能說那一局沒有成立', () => {

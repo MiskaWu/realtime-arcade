@@ -27,10 +27,13 @@ const UNCHANGED = '積分沒有變動。';
 const RECHECK = '重新整理後會再核對一次。';
 
 /** 沒有結算的警示（clientSeed 另寫，要講清楚重新整理也過不去）。 */
-const WARNING: Readonly<Record<'replaced' | 'missing' | 'rejected' | 'epoch', string>> = {
+const WARNING: Readonly<
+  Record<'replaced' | 'missing' | 'rejected' | 'pendingVersion' | 'epoch', string>
+> = {
   replaced: `版本沒有更新，伺服器卻換掉了下一期的種子，無法核對，所以停止下注。${UNCHANGED}${RECHECK}`,
   missing: `伺服器沒有提供可以使用的種子，所以停止下注。${UNCHANGED}重新整理後會再試一次。`,
   rejected: `伺服器以種子為由拒絕了下注。${UNCHANGED}${RECHECK}`,
+  pendingVersion: `伺服器給的下一期種子，版本和現在的遊戲版本不一樣，無法核對，所以沒有換種子、停止下注。${UNCHANGED}${RECHECK}`,
   epoch: `重新連線後，伺服器用的種子和剛才不一樣，斷線期間的局無法核對。積分以伺服器為準，目前餘額列在下面。${RECHECK}`,
 };
 
@@ -145,6 +148,7 @@ function seedDialog(s: State, w: Warning): Dialog {
     case 'replaced':
     case 'missing':
     case 'rejected':
+    case 'pendingVersion':
       return { ...base, body: WARNING[w.reason], seeds: current(s) };
   }
 }

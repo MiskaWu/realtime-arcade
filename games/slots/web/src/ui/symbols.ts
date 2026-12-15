@@ -8,7 +8,7 @@ const URLS: Readonly<Record<string, string>> = import.meta.glob<string>(
 const url = (titleId: string, id: string): string | undefined =>
   URLS[`../assets/${titleId}/${id.toLowerCase()}.webp`];
 
-/** 一個符號。id 只來自款式資料或 hasSymbol 檢查過的伺服器訊息。 */
+/** 一個符號。id 只來自款式資料，或 net/codec 核對過是這一款符號的伺服器訊息；每個符號都有圖由 symbols.test.ts 擋。 */
 export function symbolImg(titleId: string, id: string): string {
   // 主題的光暈選擇器寫大寫（[data-s='WILD']），找圖用小寫檔名：兩邊都從同一個大寫 id 來，大小寫不會岔開。
   const key = id.toUpperCase();

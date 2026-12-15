@@ -2,16 +2,23 @@
 
 /** 一條中獎線。 */
 export interface Win {
-  /** 線號，1 起。 */
+  /** 線號，1 起；路數的贏分是 0。 */
   readonly line: number;
   readonly symbol: string;
   readonly count: number;
+  /** 線注倍數（路數已乘上路數）；贏分 = 倍數 × 線注。 */
+  readonly multiplier: number;
   readonly amount: number;
 }
 
-/** 伺服器結算好的一局。 */
+/** 伺服器結算好的一局（game-rules §9 的局紀錄）；驗算要的欄位都在這裡。 */
 export interface Round {
   readonly roundId: string;
+  readonly titleId: string;
+  /** 這一局種子期的版本：id（例如 rtp96）、版本雜湊（64 個十六進位字元）與 rules_version。 */
+  readonly versionId: string;
+  readonly versionHash: string;
+  readonly rulesVersion: number;
   readonly lineBet: number;
   readonly totalBet: number;
   /** 這一局所屬種子期的承諾。 */
@@ -27,6 +34,16 @@ export interface Round {
   readonly totalWin: number;
   readonly balanceBefore: number;
   readonly balanceAfter: number;
+  /** 伺服器時間（Unix 毫秒）。 */
+  readonly timeMs: number;
+}
+
+/** 紀錄頁的一列（HistoryPage）。 */
+export interface HistoryEntry {
+  readonly round: Round;
+  readonly acked: boolean;
+  /** 所屬種子期已結束時揭露的 server_seed（64 個十六進位字元）；還在用是空字串。 */
+  readonly serverSeed: string;
 }
 
 /** 已啟用的種子期。version 是版本組合（雜湊加 rules_version）。 */
@@ -91,13 +108,22 @@ export type ServerMsg =
       readonly betUnits: number;
       /** 理論 RTP，既約分數，例如 "24/25"。 */
       readonly rtp: string;
+      /** 生效版本的版本組合與 id。 */
       readonly version: string;
+      readonly versionId: string;
       readonly active: ActiveSeed | null;
       readonly pending: PendingSeed | null;
       readonly unacked: Round | null;
     }
-  | { readonly type: 'seedActivated'; readonly active: ActiveSeed | null }
+  | {
+      readonly type: 'seedActivated';
+      readonly active: ActiveSeed | null;
+      readonly pending: PendingSeed | null;
+      /** 上一期揭露的 server_seed；沒有上一期是空字串。 */
+      readonly revealed: string;
+    }
   | { readonly type: 'spinResult'; readonly round: Round }
+  | { readonly type: 'historyPage'; readonly entries: readonly HistoryEntry[] }
   | {
       readonly type: 'rejected';
       /** 不是 Spin 造成的是空字串。 */
@@ -121,6 +147,8 @@ export type ClientMsg =
     }
   | { readonly type: 'ack'; readonly roundId: string }
   | { readonly type: 'activate'; readonly clientSeed: string; readonly commit: string }
+  /** 讀最近幾局（1–50，game-rules §16）。 */
+  | { readonly type: 'history'; readonly limit: number }
   | { readonly type: 'ping' };
 
 /** 一款的一個符號。 */
@@ -133,10 +161,24 @@ export interface SymbolInfo {
   readonly pays: readonly [number, number, number];
 }
 
-/** 判獎方式：固定線（每條線在各輪取哪一列，0 = 上）或路數。 */
+/**
+ * 判獎方式（engine.md §5.3、§5.4）：固定線（每條線在各輪取哪一列，0 = 上）或路數。
+ * minCount 與 units 是機制參數，進版本雜湊的標準文字（engine.md §3.6）。
+ */
 export type Evaluation =
-  | { readonly kind: 'lines'; readonly lines: readonly (readonly number[])[] }
-  | { readonly kind: 'ways' };
+  | {
+      readonly kind: 'lines';
+      readonly minCount: number;
+      readonly lines: readonly (readonly number[])[];
+    }
+  | { readonly kind: 'ways'; readonly minCount: number; readonly units: number };
+
+/** 一個 RTP 版本：id、理論 RTP（既約分數）與輪帶（符號代碼，以空白分隔）。驗算時依版本雜湊找回它。 */
+export interface VersionData {
+  readonly id: string;
+  readonly rtp: string;
+  readonly strips: readonly string[];
+}
 
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {
@@ -146,8 +188,10 @@ export interface TitleView {
   readonly rows: number;
   readonly symbols: readonly SymbolInfo[];
   readonly evaluation: Evaluation;
-  /** rtp96 的輪帶（符號代碼，以空白分隔）。 */
+  /** 轉動中畫的輪帶：預設版本（rtp96）的輪帶。 */
   readonly strips: readonly string[];
+  /** 全部版本，照 title.yaml 的順序；驗算面板依局紀錄的版本雜湊取用（game-rules §9 第 3 步）。 */
+  readonly versions: readonly VersionData[];
   /** 說明頁的玩法段落。 */
   readonly rules: string;
 }
