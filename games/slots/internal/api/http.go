@@ -49,8 +49,9 @@ func securityHeaders(next http.Handler) http.Handler {
 // noFallbackSegments 是公開埠上不退回首頁的路段：路段本身與底下任何路徑一律 404，不管什麼方法（L-906）。
 // 比對整理過的整個路段：path.Clean 會拿掉尾端斜線，「/debug」「/debug/」「/debug/x」必須一視同仁，
 // 開頭剛好相同的前端路由（「/debugger」）不受影響。/arcadeops 是統計端點與用戶端回報（platform/opsmetrics/SPEC.md §2）：
-// 統計端點只在統計監聽，用戶端回報在 platform/opsmetrics 就緒前不收。新增保留路段是加一筆。
-var noFallbackSegments = []string{"/debug", "/metrics", "/arcadeops"}
+// 統計端點只在統計監聽，用戶端回報在 platform/opsmetrics 就緒前不收。/gm 是 GM 監聽的路徑（game-rules §18），公開埠沒有。
+// 新增保留路段是加一筆。
+var noFallbackSegments = []string{"/debug", "/metrics", "/arcadeops", "/gm"}
 
 func isNoFallback(p string) bool {
 	for _, seg := range noFallbackSegments {

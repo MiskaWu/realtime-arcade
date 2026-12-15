@@ -120,6 +120,8 @@ func TestRoutes(t *testing.T) {
 		// 保留路段本身、尾端斜線與底下的路徑都是 404；開頭剛好相同的前端路由照常回首頁（L-906）。
 		"/debug": 404, "/debug/": 404, "/metrics/": 404, "/metrics/x": 404, "/arcadeops": 404, "/arcadeops/": 404,
 		"/debugger": 200, "/metricsx": 200, "/arcadeopsx": 200,
+		// GM 監聽的路徑只在 GM 監聽（game-rules §18；驗收 c-slots-gm-link G4）。
+		"/gm": 404, "/gm/": 404, "/gm/v1/titles/neon-orchard/adjust": 404, "/gm/v1/titles/neon-orchard/balance": 404, "/gmail": 200,
 	} {
 		w := get(p)
 		if w.Code != want || w.Header().Get("X-Content-Type-Options") != "nosniff" {
