@@ -189,6 +189,12 @@ func (s *Spin) Subs() []Sub { return s.subs }
 // AddSub 追加一轉子局；它的贏分算進總贏分。
 func (s *Spin) AddSub(sub Sub) { s.subs = append(s.subs, sub) }
 
+// Stops 是目前每一輪的停點。機制不得修改。
+func (s *Spin) Stops() []int { return s.stops }
+
+// Strips 是這一版的輪帶（連消沿輪帶往上補位，engine.md §5.7）。機制不得修改。
+func (s *Spin) Strips() [][]Symbol { return s.m.cfg.Strips }
+
 // SetStop 把第 reel 輪停在 stop，更新那一輪的盤面。
 func (s *Spin) SetStop(reel, stop int) {
 	rows := s.m.cfg.Title.Rows

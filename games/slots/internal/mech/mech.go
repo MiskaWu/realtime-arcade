@@ -48,6 +48,16 @@ type Binder interface {
 	Bind(evaluator Compiled) error
 }
 
+// Judge 是能對任意盤面判獎、並指出哪些格子中獎的判獎機制（engine.md §5.7：連消要對掉落後的盤面再判一次）。
+type Judge interface {
+	// Judge 對 window（索引同 sim.Spin.Window）判獎，照 Apply 的順序把每一筆贏分接在 wins 後面回傳。
+	// hit 不是 nil 時與 window 等長，把參與任何一筆贏分的格子設成 true，其餘不動（呼叫端先清）。不保存狀態，呼叫端可以重複使用緩衝。
+	Judge(window []sim.Symbol, hit []bool, wins []sim.Win) []sim.Win
+	// Anchor 是 m：任何盤面有沒有中獎、前 m 輪哪些格子中獎，只由前 m 輪決定，與後面幾輪無關（1 ≤ m ≤ 輪數）。
+	// 連消的窮舉靠它剪枝（engine.md §5.7）；說不出更小的 m 時回傳輪數，窮舉就不剪枝。
+	Anchor() int
+}
+
 // Info 是機制在載入時宣告的性質。
 type Info struct {
 	Canonical   string // 標準參數字串，進版本雜湊（engine.md §3.6）
