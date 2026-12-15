@@ -11,6 +11,8 @@
 # startup_failure（workflow 沒能啟動）是基礎設施問題，另外記數，不算被擋下。
 # 限制：輪數以單一 PR 的留言為準，重切成新 PR 後輪次由新 PR 接著算，所以跨 PR 的同一批內容會各算各的。
 # 用法：gate-stats.sh [--out 檔案]。需要 gh（已登入）與 jq。
+# 每類最多抓 GATE_STATS_LIMIT 筆（預設 10000）；抓到的筆數到達上限就當成可能被截斷，不寫結果、結束碼 1。
+#   1000 筆在 2026-12-16 已經不夠（workflow 執行紀錄超過 1000 筆），所以預設調高、也留可調。
 # 腳本測試用：GATE_STATS_PRS、GATE_STATS_RUNS 帶入 JSON 檔（這時完全不呼叫 gh）、GATE_STATS_NOW 固定抓取時間、CHECK_ROOT 指定 repo 根。
 set -uo pipefail
 root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -24,7 +26,8 @@ while (($#)); do
   shift
 done
 command -v jq >/dev/null || { echo "需要 jq" >&2; exit 1; }
-limit=1000
+limit=${GATE_STATS_LIMIT:-10000}
+[[ $limit =~ ^[1-9][0-9]*$ ]] || { echo "GATE_STATS_LIMIT 要是正整數：$limit" >&2; exit 2; }
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 
