@@ -21,9 +21,9 @@ const LETTER: Readonly<Record<number, Letter>> = {
 export const hex = (b: Uint8Array): string =>
   Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 
-/** 二進位的框是 Node 的 Buffer（tsconfig 沒有它的型別）；文字框不是這個協定的訊息。 */
+/** 二進位的框是 Node 的 Buffer（./node.d.ts 當成位元組）；文字框不是這個協定的訊息。 */
 function bytesOf(m: WsMessage): Uint8Array | null {
-  return typeof m === 'string' ? null : new Uint8Array(m as ArrayLike<number>);
+  return typeof m === 'string' ? null : new Uint8Array(m);
 }
 
 export const sleepUntil = (t: number): Promise<void> =>

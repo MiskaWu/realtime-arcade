@@ -260,15 +260,10 @@ export class TableUi {
     this.renderControls(v);
     this.renderOverlay(v.overlay);
     this.leaveAsk = leaveNeedsConfirm(v);
-    this.renderPanel(v);
-  }
-
-  /** 驗算面板開著時鎖住框外（焦點只在面板裡）；開關有變才動，不蓋掉回大廳對話框的鎖。 */
-  private renderPanel(v: View): void {
-    if (!this.panel.render(v.panel)) return;
-    const open = v.panel.open;
-    this.lockOutside(open ? this.panel.root : null);
-    if (!open) this.panel.focusOpener();
+    const panelChanged = this.panel.render(v.panel);
+    this.relock();
+    // 驗算面板關掉時焦點回到打開它的地方：要在 relock() 解鎖之後，鎖住（inert）的元素拿不到焦點。
+    if (panelChanged && !v.panel.open) this.panel.focusOpener();
   }
 
   /** 積分；這局贏了而且積分變了，就閃一下金色。 */
@@ -462,24 +457,30 @@ export class TableUi {
   }
 
   /**
-   * 框（離開確認、驗算面板）開著時，框外一律鎖住：不能按、不能聚焦。不列清單，照位置鎖，之後加的元件自動跟著鎖（L-820）：
-   * 頂層（不縮放的那一層）除了這個框都鎖；舞台裡除了頂列整塊鎖；頂列只鎖按鈕與連結，聲明不鎖：
-   * 設 inert 的話聲明雖然看得到，卻不能被讀出（輔助技術略過 inert），也量不到它在最上層（L-819）。
+   * 被蓋住的一律鎖住：不能按、不能聚焦。照現在畫面上開著什麼推出來，不跟著各個開關各自加減（L-820、L-821）；
+   * 不列清單，照位置鎖，之後加的元件自動跟著鎖：
+   * - 框（離開確認、驗算面板，在頂層）開著：頂層除了這個框都鎖；舞台裡除了頂列整塊鎖；頂列只鎖按鈕與連結。
+   * - 遮罩（連線中、重新連線中、牌桌暫停等，在舞台裡）開著：舞台裡除了頂列與遮罩都鎖。頂層與頂列不鎖：
+   *   回大廳、紀錄與路單在遮罩之上，連不上時也要能離開、能看紀錄。
+   * 聲明不鎖：設 inert 的話聲明雖然看得到，卻不能被讀出（輔助技術略過 inert），也量不到它在最上層（L-819）。
    */
-  private lockOutside(modal: HTMLElement | null): void {
-    const open = modal !== null;
-    for (const el of this.hud.children) {
-      if (el instanceof HTMLElement && el !== modal) el.inert = open;
-    }
+  private relock(): void {
+    const modal = [this.leave, this.panel.root].find((m) => !m.hidden) ?? null;
+    const mask = this.slot('over');
+    const masked = !mask.hidden;
+    const lock = (el: Element, on: boolean): void => {
+      if (el instanceof HTMLElement && el.inert !== on) el.inert = on;
+    };
+    for (const el of this.hud.children) lock(el, modal !== null && el !== modal);
     for (const el of this.stage.children) {
-      if (el instanceof HTMLElement && el !== this.bar) el.inert = open;
+      if (el !== this.bar) lock(el, modal !== null || (masked && !el.contains(mask)));
     }
-    for (const el of this.bar.querySelectorAll<HTMLElement>('button, a[href]')) el.inert = open;
+    for (const el of this.bar.querySelectorAll('button, a[href]')) lock(el, modal !== null);
   }
 
   private askLeave(open: boolean): void {
     this.leave.hidden = !open;
-    this.lockOutside(open ? this.leave : null);
+    this.relock();
     (open ? must(this.leave, '[data-leave=stay]') : this.link).focus();
   }
 

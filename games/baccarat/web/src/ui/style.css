@@ -136,7 +136,8 @@ body {
   place-items: center;
   font: 700 16px/1 var(--sans);
   flex: none;
-  background-image: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 22%), transparent 60%);
+  /* 左上高光蓋到字底下：白字要 4.5:1，最暗的和（綠）在 4% 白之下是 4.96:1；原本的 22% 只剩 3.51（L-821）。 */
+  background-image: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 4%), transparent 60%);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%);
 }
 .dP {
@@ -173,9 +174,9 @@ body {
 .duel {
   display: grid;
   grid-template-columns: 1fr 188px 1fr;
-  /* 押注區之間至少 8 px（平台的間距門檻）。 */
+  /* 押注區之間至少 8 px（平台的間距門檻）；上緣和頂列的路單按鈕也是：頂列的底框 1 px 加 7 px。 */
   gap: 8px;
-  padding: 6px 8px;
+  padding: 7px 8px 6px;
   min-height: 0;
 }
 .half {
@@ -732,7 +733,8 @@ body {
 .c1000 {
   --c: #e0b03c;
   --img: url('../assets/chip-1000.webp');
-  --t: #1d1505;
+  /* 黑字：圖中央那圈刻線比金色暗，四位數的兩端會壓到，#1D1505 在那裡只有 4.3:1（L-821）。 */
+  --t: #000;
 }
 /* 四位數最寬：字距收一點，才不會壓到兩側的白嵌片。 */
 .c1000.chip {
@@ -1083,6 +1085,12 @@ body {
   margin: 0;
   padding: 0;
 }
+/* 分隔線畫在列表項目上、上下各留 4 px：一列一列仍是一條線隔開，按鈕之間至少 8 px（平台的間距門檻 space.2）。 */
+.vsheet .rows li + li {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
 .vsheet .rows button {
   width: 100%;
   display: grid;
@@ -1091,7 +1099,6 @@ body {
   align-items: center;
   padding: 0 8px;
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: none;
   font-weight: 500;

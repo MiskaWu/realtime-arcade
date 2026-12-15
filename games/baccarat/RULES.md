@@ -120,13 +120,14 @@
 
 | 項目 | 門檻 | 測試 |
 |---|---|---|
-| 視窗尺寸 | 手機橫向 844×390、915×412；平板；桌機 1280×720、1920×1080 | `待建`（tools/uicheck） |
-| 觸控目標 | 不小於 44×44 | `待建`（tools/uicheck） |
-| 文字 | 手機尺寸下數字與主要文字不小於 12 CSS 像素 | `待建`（tools/uicheck） |
-| 對比 | 一般文字 4.5:1，大字與圖形 3:1 | `待建`（tools/uicheck） |
+| 視窗尺寸 | 手機橫向 844×390、915×412；平板；桌機 1280×720、1920×1080 | U1 五種視窗尺寸各一位玩家同桌走過企劃書 §5 的狀態，每個畫面不重疊、沒被蓋住、不超出畫面（tools/uicheck；被框或遮罩蓋住的一律鎖住，鎖住的不量）`games/baccarat/web/e2e/ui.spec.ts`，由 `make verify-l4` 執行 |
+| 觸控目標 | 不小於 44×44；互動元件之間至少 8 px | 同一個測試的 touch-target 與 spacing 規則 `games/baccarat/web/e2e/ui.spec.ts` |
+| 文字 | 手機尺寸下數字與主要文字不小於 12 CSS 像素 | 同一個測試的 font-size 規則（計入舞台縮放；量之前動畫跑完）`games/baccarat/web/e2e/ui.spec.ts` |
+| 對比（文字） | 一般文字 4.5:1，大字（24px，或粗體 18.66px）3:1 | 同一個測試的每個畫面，`games/baccarat/web/e2e/contrast.ts` 用截圖量筆畫與底下的像素、取最差的 1% `games/baccarat/web/e2e/ui.spec.ts`；路單三色另照樣式表算（走過的局不一定開出和）`games/baccarat/web/src/ui/contrast.test.ts` |
+| 對比（圖形） | 3:1（焦點框、贏的金框等） | `待建`（tokens 的 contrast 是 2026-12-10 的實測紀錄，沒有自動檢查） |
 | 狀態稿齊全 | 企劃書 §5 的每一個狀態 | `待建`（conformance） |
-| 聲明 | 每個畫面有「純積分，無儲值、無兌換」 | U1 五種視窗尺寸 × 企劃書 §5 的狀態（含遮罩、提示條、離開確認、驗算面板），聲明看得見、沒被蓋住、字級不小於 12px `games/baccarat/web/e2e/notice.spec.ts`，由 `make verify-l4` 執行 |
-| 首次載入 JS（gzip） | 暫定 240,000 位元組【沿用搶記憶體，前端第一個 PR 實測後收緊】 | `待建`（建置檢查） |
+| 聲明 | 每個畫面有「純積分，無儲值、無兌換」 | U1 五種視窗尺寸 × 企劃書 §5 的狀態（含遮罩、提示條、離開確認、驗算面板），聲明看得見、沒被蓋住、字級不小於 12px `games/baccarat/web/e2e/ui.spec.ts`，由 `make verify-l4` 執行 |
+| 首次載入 JS（gzip） | 暫定 240,000 位元組【沿用搶記憶體，前端第一個 PR 實測後收緊】 | `make verify-l0` 的 web-build-check：正式建置後 `scripts/check-bundle-size.mjs` 量首次載入的 gzip 大小，超過 110% 失敗；2026-12-16 實測 42,859 位元組（協定產生碼 21,272、程式 21,587） |
 
 ## 數學複核紀錄
 

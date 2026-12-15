@@ -4,9 +4,6 @@ import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { ServerMessageSchema } from '../src/gen/baccarat/v1/realtime_pb';
 
-// tsconfig 沒有 Node 型別，只宣告用到的：Playwright 送二進位的框要 Node 的 Buffer，Uint8Array 會被當成字串送出。
-declare const Buffer: { from(bytes: Uint8Array): Uint8Array };
-
 type Phase = 'open' | 'closing' | 'dealing' | 'result' | 'paused';
 
 /** 等牌桌進到某個階段（舞台的 data-phase）。 */
@@ -98,4 +95,22 @@ export function reachableOutsideModal(page: Page): Promise<string[]> {
       .filter((e) => !(e instanceof HTMLButtonElement && e.disabled))
       .map((e) => e.dataset['testid'] ?? e.getAttribute('aria-label') ?? e.textContent.trim());
   });
+}
+
+/**
+ * 頁面裡：讓畫面停住再量（版面與對比）。一次性的動畫（翻牌、淡入）直接跑到結尾：玩家讀的是停下來的樣子，
+ * 翻到一半的牌字被壓扁、淡入到一半的字太淡，都不是要量的畫面；重複的動畫（快截止的閃動）先暫停，量完用 resumeAnimations() 繼續。
+ */
+export function settleAnimations(): void {
+  for (const a of document.getAnimations()) {
+    if (a.effect?.getComputedTiming().endTime === Infinity) a.pause();
+    else a.finish();
+  }
+}
+
+/** 頁面裡：settleAnimations() 暫停的重複動畫繼續。 */
+export function resumeAnimations(): void {
+  for (const a of document.getAnimations()) {
+    if (a.playState === 'paused') a.play();
+  }
 }
