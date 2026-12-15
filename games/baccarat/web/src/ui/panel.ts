@@ -110,7 +110,7 @@ function markOf(mark: string, text: string): HTMLElement {
 
 export class VerifyPanel {
   /** 整片的底（點了等於關閉）與右邊的單子。 */
-  readonly root = h('div', 'vpanel');
+  readonly root = h('div', 'vpanel modal');
   private readonly sheet = h('aside', 'vsheet');
   private key = '';
   private shown = false;
