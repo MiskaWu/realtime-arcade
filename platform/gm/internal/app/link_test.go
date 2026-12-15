@@ -94,7 +94,7 @@ func linked(t *testing.T) (app.Config, *fakeBaccarat) {
 		t.Fatal(err)
 	}
 	cfg, err := app.Load(env(map[string]string{
-		"MR_GM_ENV": "staging", "MR_PROJECT": project, "MR_GM_BACCARAT_PORT": strconv.Itoa(int(f.addr.Port())),
+		"MR_STAGE": "next", "MR_PROJECT": project, "MR_GM_BACCARAT_PORT": strconv.Itoa(int(f.addr.Port())),
 		"MR_EDGE_NET": "127.0.0.0/24", "MR_SVC_BUNDLE": bundle,
 	}))
 	if err != nil {

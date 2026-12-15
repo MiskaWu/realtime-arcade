@@ -169,7 +169,7 @@ func wantStatus(t *testing.T, r reply, status int, code string) {
 // 示範登入：四個身分各是一位不同的示範人物；換身分就是另一個帳號（驗收 G2 在示範模式下也成立）。
 func TestDemoPersonasAreDistinctPeople(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	r := h.call(http.MethodGet, "/v1/demo/personas", "", nil)
 	wantStatus(t, r, http.StatusOK, "")
 	list, _ := r.body["list"].([]any)
@@ -205,7 +205,7 @@ func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
 	if api.EnvProd.Writes() || api.EnvProd.Demo() {
 		t.Error("正式環境不能寫、不能開示範")
 	}
-	for _, s := range []string{"", "PROD", "production", "dev"} {
+	for _, s := range []string{"", "PROD", "production", "dev", "staging", "local", "NEXT"} {
 		env, err := api.ParseEnv(s)
 		if s == "" && (err != nil || env != api.EnvProd) {
 			t.Errorf("沒設環境要當正式，得到 %v、%v", env, err)
@@ -219,7 +219,7 @@ func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
 // 冪等、門檻、雙人核准走一遍 HTTP：同一個編號重送不再生效，超過門檻成為申請，只有另一個人能核准。
 func TestAdjustApproveOverHTTP(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	h.grant("p1", 500)
 	zhe, zhou := h.login("support"), h.login("approver")
 
@@ -266,7 +266,7 @@ func TestAdjustApproveOverHTTP(t *testing.T) {
 // 錯誤只回代碼：不回帶玩家識別碼或內部原因的字串（ADR-0005 待決：第五段 API 只回代碼）。
 func TestErrorsCarryOnlyCodes(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	zhe := h.login("support")
 	cases := []struct {
 		name   string
@@ -302,7 +302,7 @@ func TestErrorsCarryOnlyCodes(t *testing.T) {
 // 沒帶、帶錯、過期、登出後的權杖都回 401；權杖只在 Authorization 標頭，不認 cookie 與網址參數。
 func TestTokens(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	tok := h.login("operator")
 	wantStatus(t, h.call(http.MethodGet, "/v1/me", "", nil), http.StatusUnauthorized, "unauthorized")
 	wantStatus(t, h.call(http.MethodGet, "/v1/me", tok+"x", nil), http.StatusUnauthorized, "unauthorized")
@@ -318,7 +318,7 @@ func TestTokens(t *testing.T) {
 // 讀取照權限表：檢視看不到申請與稽核紀錄，客服看不到稽核紀錄；稽核紀錄標出示範。
 func TestReadPermissionsAndDemoMarks(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	h.grant("p1", 100)
 	viewer, zhe, mia := h.login("viewer"), h.login("support"), h.login("operator")
 	h.call(http.MethodPost, "/v1/adjust", zhe, adjust(1, "p1", 10))
@@ -339,7 +339,7 @@ func TestReadPermissionsAndDemoMarks(t *testing.T) {
 // 限流：同一個來源一分鐘內登入太多次回 429；只有受信任的代理帶來的 X-Real-IP 才算數。
 func TestRateLimits(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	body := map[string]string{"persona": "support"}
 	proxy := "172.30.0.2:40000"
 	for i := range api.SessionsPerMinute {
@@ -369,7 +369,7 @@ func TestRateLimits(t *testing.T) {
 // 寫入的限流：同一個來源一分鐘內送太多寫入回 429，而且沒有寫進稽核紀錄。
 func TestWriteRateLimit(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	zhe := h.login("support")
 	for i := range api.WritesPerMinute {
 		if r := h.call(http.MethodPost, "/v1/adjust", zhe, adjust(i, "p1", 1)); r.status != http.StatusOK {
@@ -396,13 +396,13 @@ func TestRetryHints(t *testing.T) {
 		{"帳本結果不明", errors.New("逾時"), "unavailable", true},
 		{"紀錄壞了", gm.ErrCorrupt, "internal", false},
 	} {
-		h := newHarness(t, api.EnvStaging, func(cfg *api.Config) { cfg.Service = failing{Service: cfg.Service, err: c.err} })
+		h := newHarness(t, api.EnvNext, func(cfg *api.Config) { cfg.Service = failing{Service: cfg.Service, err: c.err} })
 		r := h.call(http.MethodPost, "/v1/adjust", h.login("support"), adjust(1, "p1", 1))
 		if r.body["code"] != c.code || r.body["retry_same_id"] != c.retry || r.status < 500 {
 			t.Errorf("%s：%d %s，要代碼 %s、retry_same_id=%v", c.name, r.status, r.raw, c.code, c.retry)
 		}
 	}
-	h := newHarness(t, api.EnvLocal, func(cfg *api.Config) { cfg.Service = mustService(t, false) })
+	h := newHarness(t, api.EnvNext, func(cfg *api.Config) { cfg.Service = mustService(t, false) })
 	r := h.call(http.MethodPost, "/v1/adjust", h.login("support"), adjust(1, "p1", 1))
 	if r.status != http.StatusOK || r.body["outcome"] != "refused" || r.body["code"] != "writes_disabled" || r.body["retry_same_id"] != nil {
 		t.Errorf("寫入關閉時新的指令：%d %s，要確定的拒絕、不標重送", r.status, r.raw)
@@ -433,7 +433,7 @@ func mustService(t *testing.T, writes bool) *gm.Service {
 // 健康檢查：存活一直是 200；開始排空後就緒回 503。
 func TestHealth(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, api.EnvStaging)
+	h := newHarness(t, api.EnvNext)
 	wantStatus(t, h.call(http.MethodGet, "/healthz", "", nil), http.StatusOK, "")
 	wantStatus(t, h.call(http.MethodGet, "/readyz", "", nil), http.StatusOK, "")
 	h.api.Drain()

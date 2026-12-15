@@ -86,8 +86,8 @@ func TestParseAccounts(t *testing.T) {
 func TestAccountsConfig(t *testing.T) {
 	t.Parallel()
 	for name, kv := range map[string]map[string]string{
-		"不是絕對路徑": {"MR_GM_ENV": "staging", "MR_GM_ACCOUNTS": "secrets/gm_accounts"},
-		"正式環境":   {"MR_GM_ENV": "prod", "MR_GM_ACCOUNTS": "/run/secrets/gm_accounts"},
+		"不是絕對路徑": {"MR_STAGE": "next", "MR_GM_ACCOUNTS": "secrets/gm_accounts"},
+		"正式環境":   {"MR_STAGE": "prod", "MR_GM_ACCOUNTS": "/run/secrets/gm_accounts"},
 		"沒設環境":   {"MR_GM_ACCOUNTS": "/run/secrets/gm_accounts"},
 	} {
 		if _, err := app.Load(env(kv)); !errors.Is(err, app.ErrConfig) {
@@ -99,7 +99,7 @@ func TestAccountsConfig(t *testing.T) {
 		"內容不對":  writeAccounts(t, "accounts: []\n"),
 		"帳號重複":  writeAccounts(t, accountsYAML()+strings.SplitN(accountsYAML(), "accounts:\n", 2)[1]),
 	} {
-		cfg, err := app.Load(env(map[string]string{"MR_GM_ENV": "staging", "MR_GM_ACCOUNTS": path}))
+		cfg, err := app.Load(env(map[string]string{"MR_STAGE": "next", "MR_GM_ACCOUNTS": path}))
 		if err != nil {
 			t.Fatalf("%s：%v", name, err)
 		}

@@ -24,8 +24,9 @@ var (
 	ErrBalanceLimit    = errors.New("調整之後的餘額會超過帳本的上限")
 	ErrGameUnavailable = errors.New("這款遊戲已經不在設定裡")
 	ErrNoPlayer        = errors.New("這款遊戲沒有這位玩家")
-	ErrGameCap         = errors.New("超過遊戲自己的調整上限")     // ADR-0006 決策 6：遊戲不信 GM 已經檢查過，自己再擋一道
-	ErrDemoGame        = errors.New("示範身分不能動接上真帳本的遊戲") // 示範登入人人可用（Policy.NoDemo）
+	ErrGameCap         = errors.New("超過遊戲自己的調整上限")       // ADR-0006 決策 6：遊戲不信 GM 已經檢查過，自己再擋一道
+	ErrDemoGame        = errors.New("示範身分不能動接上真帳本的遊戲")   // 示範登入人人可用（Policy.NoDemo）
+	ErrDemoRequest     = errors.New("正式帳號不能決定示範身分提出的申請") // 示範提出者人人可登，雙人核准要兩個真的人
 )
 
 // ErrGameUnreachable 是連不上遊戲：寫意圖之前取不到位子標記（Pinner）。沒有寫稽核紀錄、指令編號沒用掉，稍後用同一個編號再送。
@@ -65,6 +66,7 @@ var codes = [...]struct {
 	{"no_player", ErrNoPlayer},
 	{"game_cap", ErrGameCap},
 	{"demo_game", ErrDemoGame},
+	{"demo_request", ErrDemoRequest},
 }
 
 // codeOf 是錯誤的代碼；不在對照表上的錯誤沒有代碼。
