@@ -1,0 +1,7 @@
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起（neon-hive.md §5.2）
+strips:
+  - "K F B Q O D D D A J K Q K F J O K A Q B K J Q F K O A K Q N"
+  - "W B O F A K D D D J Q O A K B F J W Q O A K J B F O A K Q N"
+  - "W B O F A K D D D J Q O A K B F J W Q O A K J B F O A K Q N"
+  - "W B O F A K D D D J W O A Q K B F J O A K W J B F O A Q K N"
+  - "B O F K A D D D Q J K O A B Q F J K O A Q J K B F O A K Q N"

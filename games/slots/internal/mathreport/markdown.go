@@ -135,13 +135,16 @@ func (r *Report) summary(w *writer) {
 			win, n := v.Stats.Max()
 			return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
 		}},
-		{"最大整局贏分", func(v *Version) string {
-			win := v.Stats.MaxWin()
-			return fmt.Sprintf("%s 線注 = %s 總押注", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1))
-		}},
+		maxWhole,
 		hash,
 	})
 }
+
+// maxWhole 是一局最多入帳（MaxWin）：有追加流程的款式都用這個列名，GM 調整上限的測試照列名讀（games/slots/internal/app 的 maxWinLineBets）。
+var maxWhole = item{"最大整局贏分", func(v *Version) string {
+	win := v.Stats.MaxWin()
+	return fmt.Sprintf("%s 線注 = %s 總押注", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1))
+}}
 
 // bankedSummary 是存起來的追加流程（收集條）的摘要：RTP 與變異數是每局的回報，命中只算基本局，另列滿格的節奏與一局最多入帳。
 func (r *Report) bankedSummary(w *writer, variance, deviation, hash item) {
@@ -150,6 +153,7 @@ func (r *Report) bankedSummary(w *writer, variance, deviation, hash item) {
 	w.line("所以這裡的 RTP、變異數是每局的**回報**（基本局贏分 + 這一局存入的值，engine.md §5.8）：回報只由這一局的停點決定、每局同分布；")
 	w.line("入帳和%s的狀態有關，長期平均與回報相同（存量有界）。兩者與宣告值精確相等，不相等就不會有這份報告。", name)
 	w.line("存入不是這一局的贏分，命中頻率與「贏分 ≥ 總押注」只算基本局。")
+	w.line("「最大整局贏分」是一局最多入帳：基本局贏分加上滿格付出的上限（差一格就滿的存量加這一局存入），以線注為單位、假設存量都是用這一局的線注存的；換過線注時，一局最多入帳不超過它乘上最大線注。")
 	w.line("")
 	r.rows(w, "項目", []item{
 		{"宣告 RTP", func(v *Version) string { return fractionPercent(v.RTP) }},
@@ -174,10 +178,7 @@ func (r *Report) bankedSummary(w *writer, variance, deviation, hash item) {
 			win, n := v.Stats.Max()
 			return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
 		}},
-		{"一局最多入帳（上限，全程同線注）", func(v *Version) string {
-			win := v.Stats.MaxWin()
-			return fmt.Sprintf("%s 線注 = %s 總押注", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1))
-		}},
+		maxWhole, // 一局最多入帳：每類「最大基本局贏分 + 最多付出」，全程同線注
 		hash,
 	})
 }

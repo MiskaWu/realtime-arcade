@@ -200,7 +200,7 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 		connected[id], _ = m["connected"].(bool)
 		demo[id], _ = m["demo"].(bool)
 	}
-	if len(connected) != 5 || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
+	if len(connected) != len(app.TableGames()) || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
 		t.Fatalf("遊戲 %v：只有百家樂接上", info["games"])
 	}
 	// 遊戲清單照實寫示範身分能不能動（畫面靠它標選單），和服務的規定（Policy.NoDemo）是同一份。
@@ -258,11 +258,11 @@ func TestLinksNeedGMBundle(t *testing.T) {
 	}
 }
 
-// 驗收 S5（g-gm-slots-link）：只給老虎機的埠時接上老虎機的三款：用同一張 GM 憑據、照 <專案>-slots-a 找老虎機，
+// 驗收 S5（g-gm-slots-link）：只給老虎機的埠時接上老虎機的每一款（資料表上的）：用同一張 GM 憑據、照 <專案>-slots-a 找老虎機，
 // 每一款的查餘額與調整都打到那一款的路徑，不會送到別款；百家樂沒接上。
 func TestLinksReachEachSlotsTitle(t *testing.T) {
 	t.Parallel()
-	titles := []string{"neon-orchard", "neon-quarry", "neon-geode"}
+	titles := app.SlotsTitles() // 資料表裡老虎機的每一款
 	cfg, f := linkTo(t, "slots", titles...)
 	links, err := app.Links(cfg, clock{}.Now)
 	if err != nil {
@@ -315,10 +315,10 @@ func TestLinksReachEachSlotsTitle(t *testing.T) {
 	}
 }
 
-// 驗收 S6（g-gm-slots-link）：接上老虎機時畫面標老虎機三款已接上、百家樂與搶記憶體沒有；示範身分調整任一款被拒、老虎機什麼都沒收到。
+// 驗收 S6（g-gm-slots-link）：接上老虎機時畫面標老虎機每一款已接上、百家樂與搶記憶體沒有；示範身分調整任一款被拒、老虎機什麼都沒收到。
 func TestStagingSlotsTitlesConnected(t *testing.T) {
 	t.Parallel()
-	cfg, f := linkTo(t, "slots", "neon-orchard", "neon-quarry", "neon-geode")
+	cfg, f := linkTo(t, "slots", app.SlotsTitles()...)
 	a, err := app.New(cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -332,7 +332,10 @@ func TestStagingSlotsTitlesConnected(t *testing.T) {
 		id, _ := m["id"].(string)
 		connected[id], _ = m["connected"].(bool)
 	}
-	want := map[string]bool{"baccarat": false, "slots-neon-orchard": true, "slots-neon-quarry": true, "slots-neon-geode": true, "memory-rush": false}
+	want := map[string]bool{"baccarat": false, "memory-rush": false}
+	for _, title := range app.SlotsTitles() {
+		want["slots-"+title] = true
+	}
 	if !maps.Equal(connected, want) {
 		t.Fatalf("接上的遊戲 %v，要 %v", connected, want)
 	}

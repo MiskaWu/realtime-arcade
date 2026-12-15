@@ -15,6 +15,7 @@ var pinned = map[string]map[string]string{
 	"neon-orchard": neonHashes,
 	"neon-quarry":  quarryHashes,
 	"neon-geode":   geodeHashes,
+	"neon-hive":    hiveHashes,
 }
 
 // RULES.md「已出現在局紀錄的版本資料不刪、不改」：資料檔裡每一款的每一個版本都登記過、雜湊相同；登記過的都還載入得到。
