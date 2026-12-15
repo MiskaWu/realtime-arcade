@@ -113,6 +113,8 @@ message Welcome {
   SeedState seeds = 5;
   // 未確認的局；沒有這個欄位代表沒有。
   Round unacked = 6;
+  // 目前的跨局收集條；沒有收集條的款式沒有這個欄位（game-rules §9.4）。
+  Meter meter = 7;
 }
 
 // 一條中獎線。
@@ -144,7 +146,7 @@ message Round {
   repeated string window = 10;
   // 基本局的贏分；有 scatter 時另含它那一筆。
   repeated Win wins = 11;
-  // 基本局加全部免費遊戲的贏分。
+  // 基本局加全部免費遊戲的贏分，再加收集條的付出。
   int64 total_win = 12;
   int64 balance_before = 13;
   int64 balance_after = 14;
@@ -154,6 +156,23 @@ message Round {
   repeated FreeSpin free_spins = 16;
   // 鎖定重轉觸發時每格的面額（線注倍數），與 window 對齊、空格 0；沒有觸發的局是空的（game-rules §9.2）。
   repeated int64 values = 17;
+  // 跨局收集條（game-rules §9.4）：沒有收集條的款式這四個欄位都沒有。局前的 last_round_id 是上一局，局後的是這一局。
+  Meter meter_before = 18;
+  Meter meter_after = 19;
+  // 盤面上收集符號的格數。
+  int32 meter_drops = 20;
+  // 滿格時付出的積分（含在 total_win）；沒滿是 0。
+  int64 meter_paid = 21;
+}
+
+// 一條跨局收集條（game-rules §9.4）：每（玩家、款式）一份，不屬於任何種子期。
+message Meter {
+  // 格數。
+  int32 cells = 1;
+  // 存量（積分）。
+  int64 banked = 2;
+  // 最後一局的局號；還沒玩過是空的。
+  string last_round_id = 3;
 }
 
 // 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。

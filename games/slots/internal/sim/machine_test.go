@@ -371,3 +371,56 @@ func TestStepSeesStopsAndStrips(t *testing.T) {
 		t.Errorf("輪帶 %v，應為 %v", strips, m.Strips())
 	}
 }
+
+// collectStep 是測試用的追加流程：把盤面上符號 1 的格數記成存入格數（engine.md §5.8、§13 第 1 項）。
+type collectStep struct{}
+
+func (collectStep) Apply(s *Spin) error {
+	n := 0
+	for _, x := range s.Window() {
+		if x == 1 {
+			n++
+		}
+	}
+	s.SetCollected(n)
+	return nil
+}
+
+// 存入格數照機制記進結果、不算贏分；沒有收集的款式永遠是 0；同一個工作區重算會清掉上一次的；Steps 照資料的順序交出機制。
+func TestCollectedIsRecorded(t *testing.T) {
+	t.Parallel()
+	plain, collecting := newTestMachine(t, countStep{}), newTestMachine(t, countStep{}, collectStep{})
+	seen := 0
+	for seed := range hashSource(40) {
+		a, errA := plain.Spin(seed, 2)
+		b, errB := collecting.Spin(seed, 2)
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		want := 0
+		for _, x := range b.Window {
+			if x == 1 {
+				want++
+			}
+		}
+		if a.Collected != 0 || b.Collected != want || b.TotalWin != a.TotalWin || b.Draws != a.Draws {
+			t.Fatalf("種子 %d：存入格數 %d、%d（要 0、%d），總贏分 %d、%d，抽樣 %d、%d", seed, a.Collected, b.Collected, want, a.TotalWin, b.TotalWin, a.Draws, b.Draws)
+		}
+		seen += want
+	}
+	if seen == 0 {
+		t.Fatal("40 個種子都沒有符號 1，測試沒有咬到")
+	}
+	s := collecting.NewSpin(nil)
+	s.SetStop(0, 1) // 測試輪帶的第 1 格是符號 1
+	if _, err := s.Evaluate(); err != nil || s.Collected() == 0 {
+		t.Fatalf("存入格數 %d、%v", s.Collected(), err)
+	}
+	s.m = plain // 同一個工作區改套沒有收集的機制：上一次的存入格數要清掉
+	if _, err := s.Evaluate(); err != nil || s.Collected() != 0 {
+		t.Fatalf("重算後存入格數沒清掉：%d、%v", s.Collected(), err)
+	}
+	if steps := collecting.Steps(); len(steps) != 2 || steps[1] != (collectStep{}) {
+		t.Fatalf("Steps = %v", steps)
+	}
+}

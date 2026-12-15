@@ -38,15 +38,16 @@ type Sub struct {
 
 // Result 是一局的結果。
 type Result struct {
-	Stops    []int    // 每輪的停點
-	Window   []Symbol // 停輪當下的盤面：第 1 輪由上到下，再第 2 輪…
-	Wins     []Win    // 基本局的贏分（含追加流程在基本局盤面上付的，例如 scatter）
-	Values   []int64  // 基本局每格的面額（線注倍數），與盤面對齊、空格 0；沒有追加流程記面額時是 nil（engine.md §11 第 1 項）
-	Subs     []Sub    // 子局，照轉次；沒有時是空的
-	LineBet  int64
-	TotalBet int64
-	TotalWin int64
-	Draws    int // 用掉的抽樣次數
+	Stops     []int    // 每輪的停點
+	Window    []Symbol // 停輪當下的盤面：第 1 輪由上到下，再第 2 輪…
+	Wins      []Win    // 基本局的贏分（含追加流程在基本局盤面上付的，例如 scatter）
+	Values    []int64  // 基本局每格的面額（線注倍數），與盤面對齊、空格 0；沒有追加流程記面額時是 nil（engine.md §11 第 1 項）
+	Subs      []Sub    // 子局，照轉次；沒有時是空的
+	Collected int      // 存入格數：追加流程記下要存進跨局收集條的格數（engine.md §5.8、§13 第 1 項）；沒有收集條的款式永遠是 0
+	LineBet   int64
+	TotalBet  int64
+	TotalWin  int64
+	Draws     int // 用掉的抽樣次數
 }
 
 // Config 是建立 Machine 的資料；由 internal/engine 驗證過後填。
@@ -109,6 +110,9 @@ func (m *Machine) Units() int64 { return m.cfg.Units }
 // Strips 是每一輪的輪帶。呼叫端不得修改。
 func (m *Machine) Strips() [][]Symbol { return m.cfg.Strips }
 
+// Steps 是這一版照資料順序的機制（結算要找出跨局收集條的規則，engine.md §5.8）。呼叫端不得修改。
+func (m *Machine) Steps() []Step { return m.cfg.Steps }
+
 // Spin 開一局（engine.md §6）：依序抽停點、組盤面、套用機制、彙總。出錯時不產生結果。
 func (m *Machine) Spin(src Source, lineBet int64) (Result, error) {
 	if lineBet < 1 || lineBet > MaxLineBet {
@@ -129,6 +133,7 @@ func (m *Machine) Spin(src Source, lineBet int64) (Result, error) {
 		return Result{}, err
 	}
 	r.Wins, r.Values, r.Subs, r.Draws, r.TotalWin = s.wins, s.values, s.subs, s.drawer.Used(), multiplier*lineBet
+	r.Collected = s.collected
 	fillAmounts(r.Wins, lineBet)
 	for i := range r.Subs {
 		fillAmounts(r.Subs[i].Wins, lineBet)
@@ -150,13 +155,14 @@ func (m *Machine) NewSpin(src Source) *Spin {
 
 // Spin 是計算中的一局。
 type Spin struct {
-	m      *Machine
-	drawer Drawer
-	stops  []int
-	window []Symbol
-	wins   []Win
-	values []int64
-	subs   []Sub
+	m         *Machine
+	drawer    Drawer
+	stops     []int
+	window    []Symbol
+	wins      []Win
+	values    []int64
+	subs      []Sub
+	collected int
 }
 
 // Title 是這一款的規則。
@@ -183,6 +189,12 @@ func (s *Spin) Values() []int64 { return s.values }
 // SetValues 記下基本局每格的面額（線注倍數，與盤面對齊）；會複製一份。面額本身不算贏分，要付的由機制另外 AddWin。
 func (s *Spin) SetValues(v []int64) { s.values = slices.Clone(v) }
 
+// Collected 是到目前為止記下的存入格數。
+func (s *Spin) Collected() int { return s.collected }
+
+// SetCollected 記下這一局要存進跨局收集條的格數（engine.md §5.8）；它本身不算贏分，收集條由結算保存。
+func (s *Spin) SetCollected(n int) { s.collected = n }
+
 // Subs 是到目前為止的子局。
 func (s *Spin) Subs() []Sub { return s.subs }
 
@@ -204,7 +216,7 @@ func (s *Spin) SetStop(reel, stop int) {
 
 // Evaluate 對目前的盤面依序套用全部機制，回傳總倍數（含子局）。先前的贏分與子局會清掉。
 func (s *Spin) Evaluate() (int64, error) {
-	s.wins, s.values, s.subs = s.wins[:0], nil, nil
+	s.wins, s.values, s.subs, s.collected = s.wins[:0], nil, nil, 0
 	for _, step := range s.m.cfg.Steps {
 		if err := step.Apply(s); err != nil {
 			return 0, fmt.Errorf("套用機制: %w", err)
