@@ -368,6 +368,7 @@ jobs:
       - name: 演練流量（驗收 d-backoffice-real BR14；演練編號帶這次 run）
         env:
           DRILL_KEY_BACCARAT: ${{ secrets.ARCADE_NEXT_DRILL_KEY_BACCARAT }}
+          DRILL_KEY_MEMORY_RUSH: ${{ secrets.ARCADE_NEXT_DRILL_KEY_MEMORY_RUSH }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: deploy/smoke/drill.sh "$NEXT_DOMAIN" "ci-$RUN_ID-$RUN_ATTEMPT"
