@@ -400,6 +400,21 @@ p {
   background: var(--ink);
   color: var(--bg);
 }
+/* 追加流程播放中（「略過全部」出現時）線注鍵停用、不能點，不需要 44 px 的觸控大小：橫放時縮成一排小鍵，
+   把高度讓給「略過全部」與贏分面板（game-rules §12.5；L-1601）。不縮的話 Pixel 7 橫放（863×360）播放中
+   轉輪、押注區、主鈕與「略過全部」會超出畫面，844×390 時第三款超出 23 px。直拿時不縮：轉輪靠底對齊，
+   押注區變矮會讓轉輪在播放中移動。 */
+@container (orientation: landscape) {
+  .g:has(.skip:not([hidden])) .chips {
+    grid-template-columns: repeat(4, 1fr);
+    gap: calc(4 * var(--u));
+  }
+  .g:has(.skip:not([hidden])) .chips button {
+    height: calc(24 * var(--u));
+    border-radius: calc(6 * var(--u));
+    font-size: max(12px, calc(13 * var(--u)));
+  }
+}
 .spin {
   grid-area: spin;
   align-self: end;
@@ -927,12 +942,17 @@ p {
     flex-wrap: wrap;
     gap: calc(8 * var(--u)) calc(12 * var(--u));
   }
+  /* 直拿時上列放不下招牌、連線狀態和兩顆工具鍵：連線狀態移到第二列，和純積分聲明並排（聲明在左、可換行）。
+     招牌不縮到比字窄，否則字會畫到旁邊的元件上（L-1601：Pixel 7 直拿時三款的招牌字都超出框 26 px）。 */
   .sign {
-    flex: 1;
+    flex: 1 0 auto;
   }
   .pts {
     order: 5;
-    flex-basis: 100%;
+    flex: 1 1 calc(100% - 96 * var(--u));
+  }
+  .conn {
+    order: 6;
   }
   .mach {
     align-self: end;
@@ -950,6 +970,14 @@ p {
   }
   .chips {
     grid-template-columns: repeat(4, 1fr);
+  }
+  /* 有追加流程的款式從閒置就替「略過全部」留好位置：直拿時轉輪靠底對齊，押注區在播放中變高會把轉輪往上推
+     （L-1601：鎖定重轉一開始轉輪往上跳 55 px，播完再跳回來）。按鈕藏起來時（全域的 [hidden] 是 !important），
+     押注區後面補一塊和它同高的空位。 */
+  .g[data-feature] .bet:has(> .skip[hidden])::after {
+    content: '';
+    flex: none;
+    height: calc(var(--tap) + var(--gp));
   }
   .bal .num {
     font-size: calc(28 * var(--u));

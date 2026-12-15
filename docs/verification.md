@@ -187,10 +187,14 @@ GM 主控台（`platform/gm/e2e`，驗收條件 [g-gm-console-e2e.md](acceptance
 
 `VITE_TEST_HOOK=1` 建置（`games/slots/web/dist-test`）+ 本機 `bin/server`（`MR_TEST_MODE=1`、記憶體帳本、固定伺服器種子 `MR_TEST_SERVER_SEED`），由 `games/slots/web/playwright.config.ts` 的 `webServer` 起，埠的基準是 18280（加 `PORT_OFFSET`）。固定伺服器種子只在測試模式、綁本機時收（`config.loadTestSeed`）；網址帶 `test_seed` 時測試建置用它當玩家種子（`src/app/testSeed.ts`，正式建置不含），兩者合起來每一局的結果事先就定了。桌機 1280×720 與 `Pixel 7 landscape` 各跑一次。
 
+預備站的設定另起第二個 `bin/server`（`MR_STAGE=next`，埠的基準 19280），只開預備環境的款式由它載入；`e2e/staging/` 底下的測試打它，跑桌機 1280×720、`Pixel 7 landscape`（863×360）與 `Pixel 7`（直拿）三種，前兩個專案不跑這個資料夾。
+
 | 測試（老虎機） | 斷言 |
 |---|---|
 | `notice.spec.ts` | 純積分聲明在主畫面、說明、紀錄看得到，文字等於 `index.html` 的聲明；同一個玩家在另一個分頁打開時，原本的分頁停下來，停止畫面也有聲明（憲法第 12 條） |
 | `fixed-seed.spec.ts` | 兩個互不相干的新玩家用同一組固定種子，第一局的承諾、玩家種子、盤面與事實欄完全相同；沒有測試掛勾的建置時失敗 |
+| `staging/hold.spec.ts` | 第三款按「旋轉」到鎖定重轉（玩家種子在 Go 端找，序號 0 觸發：6 顆共 725，第 1 轉新鎖 1 格、次數補回 3，收下 7 顆共 775）：觸發那一行與大字；播放中主鈕是能按的「快停」、「略過全部」看得到能按；播放中主畫面不超出視窗、上列不重疊、招牌不被切、轉輪頂端和閒置時相同（L-1601）；第 1 轉的剩餘次數與補回；結束那行、大字與鎖住的格子；紀錄頁觸發加 4 轉、累計和總贏分一致。播放中按「略過全部」直接顯示最後的盤面 |
+| `staging/layout.spec.ts` | 每一款閒置時主畫面不超出視窗、上列元件兩兩不重疊、招牌的字不超出自己的框（L-1601）；新增一款就加一列 |
 
 指令：`corepack pnpm -C games/slots/web exec playwright test`（先要有 `bin/server` 與 `dist-test`，`make verify-l4 GAME=slots` 會做）。
 
