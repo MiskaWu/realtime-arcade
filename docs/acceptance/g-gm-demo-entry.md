@@ -13,4 +13,4 @@
 | D4 | 正式站（`MR_STAGE` 沒設或 `prod`）跑和預備站同一個 GM 服務：示範登入與寫入打開，但只有示範身分、所有遊戲都記在後台自己的記憶體帳本。給了正式帳號設定或接遊戲的埠就起不來；正式帳號登入的路由 404；限流照舊。唯讀示範頁與它的程式拆掉 | `app_test.go`、`env_test.go`、`api` 的測試；`writes_guard_test.go` 的登記 |
 | D5 | 兩種跑法（`MR_STAGE=next` 與 `MR_STAGE=prod`）都能從登入頁點示範身分，走完「Mia 申請超過門檻的調整 → 換老周 → 核准 → 稽核紀錄看得到申請與核准」，L4 各跑一次；測試先寫、先紅 | L4 `demo.spec.ts` |
 | D6 | 部署與大廳的文字照新的樣子寫：正式站的 GM 是示範身分入口，不再寫「唯讀示範」；部署檢查照舊擋正式包的 GM 寫成 `next` | `deploy/bundle/check.test.sh`、`web-lobby/render.test.sh` |
-| D7 | 截圖：桌機（1280×800）與手機（390×844）各一組，含登入頁、申請、核准 | PR 的證據欄 |
+| D7 | 截圖：桌機（1280×800）與手機（390×844）各一組，含登入頁、申請、核准（另附手機橫放 844×390） | `platform/gm/screens/gm-demo-{signin,request,approve}-*.png`（`make gm-shots` 產生，`shots.spec.ts`） |
