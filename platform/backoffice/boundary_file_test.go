@@ -141,3 +141,19 @@ func TestOpenTrackerRemovesStaleTemp(t *testing.T) {
 		}
 	}
 }
+
+// 卷寫不進去（擁有者不對、唯讀）時開檔就失敗、後台不啟動：預備站部署後檢查只看 /readyz，就是靠這一條
+// 確認卷的擁有者對（image.yml deploy-next 的「營運後台經 edge 就緒」，#240 資安快審建議一）。
+func TestOpenTrackerFailsOnReadOnlyDir(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root 不受資料夾權限限制")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o500); err != nil { //nolint:gosec // 測試要的就是可進入、不可寫的資料夾
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // 還原成 TempDir 原本的權限，好讓它刪得掉
+	if _, err := backoffice.OpenTracker(filepath.Join(dir, "state.json")); !errors.Is(err, backoffice.ErrStateFile) {
+		t.Errorf("資料夾寫不進去時開檔要失敗（ErrStateFile），得到 %v", err)
+	}
+}
