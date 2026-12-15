@@ -11,6 +11,17 @@ export interface Win {
   readonly amount: number;
 }
 
+/** 追加流程的一轉（game-rules §9）。鎖定重轉只有面額，停點、盤面與贏分是空的（§9.2）。 */
+export interface SubRound {
+  /** 轉次，1 起。 */
+  readonly index: number;
+  readonly stops: readonly number[];
+  readonly window: readonly string[];
+  readonly wins: readonly Win[];
+  /** 這一轉結束時每格的面額（線注倍數），與盤面對齊、空格 0。 */
+  readonly values: readonly number[];
+}
+
 /** 伺服器結算好的一局（game-rules §9 的局紀錄）；驗算要的欄位都在這裡。 */
 export interface Round {
   readonly roundId: string;
@@ -36,6 +47,10 @@ export interface Round {
   readonly balanceAfter: number;
   /** 伺服器時間（Unix 毫秒）。 */
   readonly timeMs: number;
+  /** 鎖定重轉觸發時每格的面額（線注倍數），與盤面對齊、空格 0；沒有觸發是空的（§9.2）。 */
+  readonly values: readonly number[];
+  /** 追加流程的每一轉，照轉次；沒有是空的。 */
+  readonly subs: readonly SubRound[];
 }
 
 /** 紀錄頁的一列（HistoryPage）。 */
@@ -180,6 +195,18 @@ export interface VersionData {
   readonly strips: readonly string[];
 }
 
+/** 鎖定重轉的參數（title.yaml 的 hold-respin，engine.md §5.6）；面額與滿盤獎是總押注的倍數。 */
+export interface HoldRespin {
+  readonly kind: 'hold-respin';
+  readonly symbol: string;
+  readonly trigger: number;
+  readonly respins: number;
+  /** 每個空格每一轉出新晶簇的機率，例如 "1/12"。 */
+  readonly odds: string;
+  readonly values: readonly number[];
+  readonly full: number;
+}
+
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {
   readonly id: string;
@@ -194,6 +221,8 @@ export interface TitleView {
   readonly versions: readonly VersionData[];
   /** 說明頁的玩法段落。 */
   readonly rules: string;
+  /** 追加流程；沒有的款式不寫。 */
+  readonly feature?: HoldRespin;
 }
 
 /** 訪客登入失敗的原因：沒有網路、太頻繁、伺服器的問題；空字串是沒有失敗。登入會自己重試（#85 U2）。 */

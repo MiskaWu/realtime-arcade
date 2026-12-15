@@ -5,7 +5,7 @@ import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { TITLES } from '../shared/title';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
-import { accept, commitOf, keyOf, replay, verify, versionHash } from './verify';
+import { accept, commitOf, keyOf, replay, verifiable, verify, versionHash } from './verify';
 import type { KnownSeed } from './verify';
 
 const SERVER = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
@@ -269,6 +269,8 @@ function orchardRound(nonce: number, over: Partial<Round> = {}): Round {
     balanceBefore: 5000,
     balanceAfter: 5000 - 20 + totalWin,
     timeMs: 1_765_000_000_000,
+    values: [],
+    subs: [],
     ...over,
   };
 }
@@ -482,11 +484,10 @@ describe('整局驗算', () => {
 
 // 驗算的判獎（judge）只算連線與 ways 的一般符號與百搭，不算 scatter 與免費遊戲（game-rules §2.4）。
 // 加這類款式時這裡先紅：要一起改 judge 與它的規格測試向量，再改這條。
-test('現有款式都沒有 scatter：驗算還不會算 scatter 與免費遊戲', () => {
+// 驗算還不會算 scatter 觸發的追加流程（第三款 G11）。有 scatter 的款式要標成不提供重算，紀錄頁才不會顯示「不符」；
+// 之後新增有 scatter、卻沒有追加流程的款式（例如免費遊戲），這條會紅，提醒要一起改判獎與 game-rules §2.4。
+test('有 scatter 的款式還不提供重算，沒有的照常重算', () => {
   for (const t of TITLES) {
-    expect(
-      t.symbols.filter((s) => s.kind === 'scatter').map((s) => s.id),
-      t.id,
-    ).toEqual([]);
+    expect(verifiable(t), t.id).toBe(!t.symbols.some((s) => s.kind === 'scatter'));
   }
 });

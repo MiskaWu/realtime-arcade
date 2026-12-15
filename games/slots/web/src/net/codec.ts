@@ -172,15 +172,33 @@ function pending(s: pb.SeedState | undefined): (ServerMsg & { type: 'welcome' })
   return p === undefined ? null : { commit: p.commit, version: version(p.version) };
 }
 
+const win = (w: pb.Win): Round['wins'][number] => ({
+  line: w.line,
+  symbol: w.symbol,
+  count: w.count,
+  multiplier: num(w.multiplier),
+  amount: num(w.amount),
+});
+
 function round(r: pb.Round, t: Title): Round {
-  if (r.window.length !== t.reels * t.rows || r.stops.length !== t.reels) {
+  const cells = t.reels * t.rows;
+  if (r.window.length !== cells || r.stops.length !== t.reels) {
     throw new CodecError(`盤面 ${r.window.length} 格、停點 ${r.stops.length} 個`);
   }
-  for (const id of [...r.window, ...r.wins.map((w) => w.symbol)]) {
+  for (const id of [
+    ...r.window,
+    ...r.wins.map((w) => w.symbol),
+    ...r.freeSpins.flatMap((s) => [...s.window, ...s.wins.map((w) => w.symbol)]),
+  ]) {
     if (!t.symbols.some((s) => s.id === id)) {
       throw new CodecError(`${t.id} 沒有這個符號：${JSON.stringify(id)}`);
     }
   }
+  // 面額與盤面對齊：沒有觸發是空的，觸發了就每格一個（game-rules §9.2）。
+  const values = (v: readonly bigint[]): number[] => {
+    if (v.length !== 0 && v.length !== cells) throw new CodecError(`面額 ${v.length} 格`);
+    return v.map(num);
+  };
   return {
     roundId: r.roundId,
     titleId: r.titleId,
@@ -194,16 +212,18 @@ function round(r: pb.Round, t: Title): Round {
     nonce: num(r.nonce),
     stops: r.stops,
     window: r.window,
-    wins: r.wins.map((w) => ({
-      line: w.line,
-      symbol: w.symbol,
-      count: w.count,
-      multiplier: num(w.multiplier),
-      amount: num(w.amount),
-    })),
+    wins: r.wins.map(win),
     totalWin: num(r.totalWin),
     balanceBefore: num(r.balanceBefore),
     balanceAfter: num(r.balanceAfter),
     timeMs: num(r.timeMs),
+    values: values(r.values),
+    subs: r.freeSpins.map((s) => ({
+      index: s.index,
+      stops: s.stops,
+      window: s.window,
+      wins: s.wins.map(win),
+      values: values(s.values),
+    })),
   };
 }

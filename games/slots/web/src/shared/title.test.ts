@@ -50,6 +50,14 @@ describe.each(TITLES)('$id', (t) => {
     const params = /params: \{min_count: (\d+)(?:, units: (\d+))?/.exec(title);
     expect(t.evaluation.minCount).toBe(Number(params?.[1]));
     if (t.evaluation.kind === 'ways') expect(t.evaluation.units).toBe(Number(params?.[2]));
+
+    const f = t.feature;
+    expect(title.includes('- id: hold-respin\n')).toBe(f !== undefined);
+    if (f !== undefined) {
+      expect(title).toContain(
+        `params: {symbol: ${f.symbol}, trigger: ${f.trigger}, respins: ${f.respins}, odds: "${f.odds}", values: [${f.values.join(', ')}], full: ${f.full}}`,
+      );
+    }
   });
 
   test('輪帶只用這一款的符號', () => {
@@ -66,6 +74,7 @@ test('網址選款：沒有或不認得就是第一款', () => {
   expect(pickTitle('?title=nope').id).toBe('neon-orchard');
   expect(pickTitle('?title=neon-quarry').id).toBe('neon-quarry');
   expect(symbolName(pickTitle('?title=neon-quarry'), 'WILD')).toBe('礦燈');
+  expect(pickTitle('?title=neon-geode').feature?.symbol).toBe('CLUSTER');
   expect(symbolName(pickTitle(''), 'WILD')).toBe('百搭星');
   expect(symbolName(pickTitle(''), 'X')).toBe('X');
 });

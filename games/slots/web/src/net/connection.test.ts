@@ -127,6 +127,8 @@ describe('Connection', () => {
     for (const [code, reason] of [
       [4001, 'unauthenticated'],
       [4004, 'outdated'],
+      // 款式不存在或沒有在這個部署環境開放（game-rules 協定表的 Hello 列）：重連也一樣，不重連
+      [4005, 'closed'],
       [4008, 'replaced'],
     ] as const) {
       const t = setup();

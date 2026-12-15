@@ -2,6 +2,7 @@ import { create, toBinary } from '@bufbuild/protobuf';
 import { expect, test } from 'vitest';
 import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import { fromBinary } from '@bufbuild/protobuf';
+import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { NEON_QUARRY as T } from '../shared/titles/neon-quarry';
 import { decode, encode } from './codec';
 
@@ -137,6 +138,8 @@ test('紀錄頁：每一局帶驗算要的欄位、是否確認與揭露的伺�
           balanceBefore: 100,
           balanceAfter: 130,
           timeMs: 1_765_000_000_123,
+          values: [],
+          subs: [],
         },
       },
       expect.objectContaining({ acked: false, serverSeed: '' }) as unknown,
@@ -236,4 +239,51 @@ test('伺服器忙碌和限流分開：兩者的退避間隔不同（game-rules 
     decode(wire({ payload: { case: 'rejected', value: { roundId: 'r', code } } }), T);
   expect(reject(RejectCode.UNAVAILABLE)).toMatchObject({ code: 'busy' });
   expect(reject(RejectCode.RATE_LIMITED)).toMatchObject({ code: 'limited' });
+});
+
+test('鎖定重轉：面額與每一轉的面額照格子對齊轉成數字；沒有觸發的局兩者都是空的（game-rules §9.2）', () => {
+  const window = Array<string>(15).fill('CLUSTER');
+  const values = Array.from({ length: 15 }, (_, i) => BigInt(i % 3 === 0 ? 50 : 0));
+  const after = Array.from({ length: 15 }, (_, i) => BigInt(i % 3 === 0 ? 50 : i === 1 ? 25 : 0));
+  const round = {
+    roundId: 'r',
+    stops: [0, 0, 0, 0, 0],
+    window,
+    values,
+    freeSpins: [{ index: 1, values: after }],
+  };
+  expect(
+    decode(wire({ payload: { case: 'spinResult', value: { round } } }), NEON_GEODE),
+  ).toMatchObject({
+    type: 'spinResult',
+    round: {
+      values: values.map(Number),
+      subs: [{ index: 1, stops: [], window: [], wins: [], values: after.map(Number) }],
+    },
+  });
+  const plain = { roundId: 'r', stops: [0, 0, 0, 0, 0], window };
+  expect(
+    decode(wire({ payload: { case: 'spinResult', value: { round: plain } } }), NEON_GEODE),
+  ).toMatchObject({ round: { values: [], subs: [] } });
+});
+
+test('面額的格數和盤面不同是錯', () => {
+  const round = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('CLUSTER') };
+  expect(() =>
+    decode(
+      wire({ payload: { case: 'spinResult', value: { round: { ...round, values: [1n] } } } }),
+      NEON_GEODE,
+    ),
+  ).toThrow();
+  expect(() =>
+    decode(
+      wire({
+        payload: {
+          case: 'spinResult',
+          value: { round: { ...round, freeSpins: [{ index: 1, values: [1n, 2n] }] } },
+        },
+      }),
+      NEON_GEODE,
+    ),
+  ).toThrow();
 });

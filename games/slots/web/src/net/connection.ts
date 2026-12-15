@@ -20,7 +20,7 @@ export interface Scheduler {
   clearTimeout(handle: number): void;
 }
 
-export type FatalReason = 'unauthenticated' | 'replaced' | 'outdated';
+export type FatalReason = 'unauthenticated' | 'replaced' | 'outdated' | 'closed';
 
 /** 正常（不穩之後又收到訊息）、不穩（連著但太久沒收到）、離線（自動重連用完）。 */
 export type LinkStatus = 'ok' | 'unstable' | 'offline';
@@ -51,7 +51,7 @@ const FATAL: Readonly<Record<number, FatalReason>> = {
   4001: 'unauthenticated',
   4003: 'outdated',
   4004: 'outdated',
-  4005: 'outdated',
+  4005: 'closed', // 款式不存在或沒有在這個部署環境開放（game-rules 協定表的 Hello 列）
   4008: 'replaced',
 };
 

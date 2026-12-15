@@ -1,0 +1,57 @@
+/* 第三款「霓虹晶洞」的主題（art-direction §2 的「每款」與光暈表；D-2026-12-15-S2-01 決定 3 選的晶簇版）。
+   紫與薄荷綠離中獎的金黃遠，金黃照舊只給中獎；晶簇格上的面額用薄荷綠（--frame-inner）。 */
+#app[data-title='neon-geode'] {
+  --wall: #0c0d18;
+  --bg-img: url('../../assets/neon-geode/bg.webp');
+  --frame-outer: #a78bfa;
+  --frame-inner: #34d399;
+  --spin: #34d399;
+  --spin-rim: #a78bfa;
+  --spin-ink: #0a0f14;
+  --win: #fbbf24;
+}
+#app[data-title='neon-geode'] [data-s='WILD'] {
+  --glow: #a78bfa;
+}
+#app[data-title='neon-geode'] [data-s='CLUSTER'] {
+  --glow: #34d399;
+}
+#app[data-title='neon-geode'] [data-s='FOSSIL'] {
+  --glow: #fb7185;
+}
+#app[data-title='neon-geode'] [data-s='BAT'] {
+  --glow: #818cf8;
+}
+#app[data-title='neon-geode'] [data-s='MUSHROOM'] {
+  --glow: #22d3ee;
+}
+#app[data-title='neon-geode'] [data-s='STALACTITE'] {
+  --glow: #e2e8f0;
+}
+#app[data-title='neon-geode'] [data-s='ACE'] {
+  --glow: #f472b6;
+}
+#app[data-title='neon-geode'] [data-s='KING'] {
+  --glow: #38bdf8;
+}
+#app[data-title='neon-geode'] [data-s='QUEEN'] {
+  --glow: #e879f9;
+}
+#app[data-title='neon-geode'] [data-s='JACK'] {
+  --glow: #60a5fa;
+}
+/* 晶簇是觸發與收集的符號，要最顯眼（art-direction §9 S05）：素材審查量到它只靠顏色與外形，視覺權重沒有高過蘑菇與化石，
+   所以本體大一號、比百搭多一圈光。轉輪上才這樣畫；鎖定重轉的格子另有自己的規則（styles.css 的 .hold）。 */
+#app[data-title='neon-geode'] .c .sym[data-s='CLUSTER'] {
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+  filter: drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(10 * var(--u)) color-mix(in srgb, var(--glow) 65%, transparent))
+    drop-shadow(0 0 calc(20 * var(--u)) color-mix(in srgb, var(--glow) 50%, transparent));
+}
+/* 鐘乳石是灰藍低飽和，在深色背景上最暗（素材審查）：本體提亮，光暈照舊 */
+#app[data-title='neon-geode'] .c .sym[data-s='STALACTITE'] {
+  filter: brightness(1.3) drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(9 * var(--u)) color-mix(in srgb, var(--glow) 55%, transparent));
+}

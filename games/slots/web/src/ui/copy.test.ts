@@ -118,6 +118,14 @@ describe('種子警示的對話框（game-rules §2.3 第 5 點）', () => {
     expect(d).toMatchObject({ title: '已在其他地方開啟', seeds: [], balance: '' });
     expect(stopDialog(INITIAL)).toBeNull();
   });
+
+  // 只開預備環境的款式在正式站被拒（engine.md §3.2）：重新整理也一樣，所以不叫人重新整理，按鈕回大廳。
+  test('款式沒有開放：說清楚、積分沒有變動，按鈕回大廳', () => {
+    const d = dialog({ ...INITIAL, phase: 'halted', halt: 'closed' });
+    expect(d).toMatchObject({ title: '這一款目前沒有開放', button: '回大廳', seeds: [] });
+    expect(d.body).toContain('積分沒有變動');
+    expect(d.body).not.toContain('重新整理');
+  });
 });
 
 describe('上次暫停的局的提示', () => {
@@ -252,6 +260,8 @@ describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', (
     balanceBefore: 1000,
     balanceAfter: 1000 - 50 + totalWin,
     timeMs: 0,
+    values: [],
+    subs: [],
   });
 
   test.each([

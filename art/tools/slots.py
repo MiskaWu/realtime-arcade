@@ -9,6 +9,7 @@
            檔案大小。
 
 用法（repo 根目錄）：uv run --project art/tools python art/tools/slots.py {extract|build|check}
+extract 後面可以接款式 id，只裁那一款（easel 原圖只在生成它的那台機器、那個工作樹，其他款的原圖不一定在）。
 """
 
 from __future__ import annotations
@@ -51,6 +52,12 @@ SHEETS = (
         1,
         ("diamond", "ruby", "emerald", "sapphire", "wild", "ace", "king", "queen", "jack", "cart"),
     ),
+    Sheet(
+        "neon-geode",
+        "slots-geode-symbols",
+        1,
+        ("wild", "cluster", "fossil", "bat", "mushroom", "stalactite", "ace", "king", "queen", "jack"),
+    ),
 )
 
 
@@ -66,6 +73,7 @@ BACKDROPS = (
     Backdrop("neon-orchard", "bg", "slots-orchard-bg", 1),
     Backdrop("neon-quarry", "bg", "slots-quarry-bg", 1),
     Backdrop("neon-quarry", "bg-free", "slots-quarry-bg", 2),
+    Backdrop("neon-geode", "bg", "slots-geode-bg", 1),
 )
 
 #: 不透明度到這個值以上才算符號本體；光暈與雜斑都在它下面。
@@ -128,8 +136,10 @@ def resize(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     return im.convert("RGBa").resize(size, Image.Resampling.LANCZOS).convert("RGBA")
 
 
-def extract() -> None:
+def extract(only: str | None = None) -> None:
     for sheet in SHEETS:
+        if only is not None and sheet.title != only:
+            continue
         im = strip_glow(load_rgba(EASEL / sheet.asset / f"v{sheet.version}.png"))
         boxes = split(im[:, :, 3] > 0, GAP)
         if len(boxes) != len(sheet.names):
@@ -147,6 +157,8 @@ def extract() -> None:
                 f"source/{sheet.title}/{name}.png {crop.width}×{crop.height}（{sheet.asset} v{sheet.version}）"
             )
     for bd in BACKDROPS:
+        if only is not None and bd.title != only:
+            continue
         im = Image.open(EASEL / bd.asset / f"v{bd.version}.png").convert("RGB")
         im = cover(im, (BACKDROP[0] * 2, BACKDROP[1] * 2)) if im.width > BACKDROP[0] * 2 else im
         folder = SOURCE / bd.title
@@ -302,6 +314,12 @@ def check() -> None:
 
 if __name__ == "__main__":
     cmds = {"extract": extract, "build": build, "check": check}
-    if len(sys.argv) != 2 or sys.argv[1] not in cmds:
-        sys.exit(f"用法：{sys.argv[0]} {{{'|'.join(cmds)}}}")
-    cmds[sys.argv[1]]()
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in cmds or (len(sys.argv) == 3 and sys.argv[1] != "extract"):
+        sys.exit(f"用法：{sys.argv[0]} {{{'|'.join(cmds)}}}（extract 可以再接款式 id）")
+    if len(sys.argv) == 3:
+        titles = {s.title for s in SHEETS} | {b.title for b in BACKDROPS}
+        if sys.argv[2] not in titles:
+            sys.exit(f"不認得的款式 {sys.argv[2]}；有 {', '.join(sorted(titles))}")
+        extract(sys.argv[2])
+    else:
+        cmds[sys.argv[1]]()
