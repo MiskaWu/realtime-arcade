@@ -1,7 +1,7 @@
 // 停下來的對話框與訊息列的文字（game-rules §2.3 第 5 點、§12）。純函式：畫面層只把它放進 DOM。
 // 用詞照下注區：玩家看到的是「總押注」，不是線注；沒有結算的一律說「積分沒有變動」。
-import type { ActiveSeed, LoginError, Round } from '../shared/domain';
-import type { HaltReason, Link, Mismatch, Settled, State, Warning } from '../state/game';
+import type { ActiveSeed, LoginError, MeterState, Round } from '../shared/domain';
+import type { HaltReason, Link, MeterNote, Mismatch, Settled, State, Warning } from '../state/game';
 
 export interface Dialog {
   readonly title: string;
@@ -52,6 +52,8 @@ function mismatchText(f: Settled, units: number): string {
     totalBet: '扣的總押注和線注對不上',
     clientSeed: '結果用的玩家種子不是你的',
     nonce: '結果沒有接著上一局的順序',
+    meter: '蜂巢存入或付出的積分和盤面對不上',
+    meterChain: '蜂巢沒有接著上一局的格數與存量',
   };
   return why[f.why];
 }
@@ -72,7 +74,17 @@ export function flaggedText(f: Settled, units: number): string {
  * 玩家種子無從核對，要讓玩家看得到（game-rules §2.3 第 3 點第 3 項）。第一版沒有種子資訊面板，標示放在這裡（§2.4）。
  */
 export function startText(s: State): string {
-  return s.foreign ? '這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子' : '按旋轉開始';
+  const lines = [
+    ...(s.foreign ? ['這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子'] : []),
+    ...(s.meterNote === null ? [] : [meterNoteText(s.meterNote)]),
+  ];
+  return lines.length === 0 ? '按旋轉開始' : lines.join('\n');
+}
+
+/** 收集條和這個瀏覽器上次看到的不同（game-rules §9.4）：一句，列出兩邊；不是警示（別的裝置的局、部署清空都會造成）。 */
+function meterNoteText(n: MeterNote): string {
+  const side = (m: MeterState): string => `${fmt(m.cells)} 格、存了 ${fmt(m.banked)}`;
+  return `蜂巢和這個瀏覽器上次看到的不同：上次 ${side(n.seen)}，現在 ${side(n.now)}`;
 }
 
 /**

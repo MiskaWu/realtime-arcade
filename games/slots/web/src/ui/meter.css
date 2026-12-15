@@ -1,24 +1,28 @@
 /* 收集條（game-rules §12.7；第五款甲版的版面，D-2026-12-16-C-01 決定 8）：蜂巢和餘額、主鈕在同一欄，
    橫放時在餘額下面、和贏分並排，線注鍵排成一列讓出高度；直放時在贏分右邊。
+   蜂巢是播放（ui/hive.ts）常駐在主畫面的一塊：主畫面看到有這一塊就在 main 加 .side、放進 side 這一格。
    已填的格是實心、空格是近黑底加框線，轉成灰階也分得出來（不只靠顏色）。顏色預設取主題的內外框，主題可以另給。
    選擇器多帶一層 class：styles.css 的規則在這個檔之後，同樣權重會蓋過這裡。 */
-.g.mt {
+.g.side {
   grid-template:
     'hd hd hd hd' var(--tap)
     'mach bal bal bal' calc(50 * var(--u))
-    'mach meter win win' 1fr
+    'mach side win win' 1fr
     'mach bet bet spin' auto / minmax(0, 1fr) calc(96 * var(--u))
     calc(2 * var(--tap) + var(--gp) + 16 * var(--u))
     calc(116 * var(--u));
 }
-.g.mt .chips {
+.g.side .chips {
   grid-template-columns: repeat(4, 1fr);
 }
-.box.meter {
+.box.meter,
+.mh {
   --meter-on: var(--frame-inner);
   --meter-edge: var(--frame-outer);
   --meter-off: #0b0809;
-  grid-area: meter;
+}
+.box.meter {
+  grid-area: side;
   padding: calc(8 * var(--u)) calc(6 * var(--u));
   white-space: normal;
 }
@@ -38,12 +42,14 @@
   min-height: 0;
   max-height: 100%;
 }
-.hive polygon {
+.hive polygon,
+.mh-hive polygon {
   fill: var(--meter-off);
   stroke: var(--meter-edge);
   stroke-width: 1.4;
 }
-.hive .on {
+.hive .on,
+.mh-hive .on {
   fill: var(--meter-on);
   filter: drop-shadow(0 0 1.5px var(--meter-on));
 }
@@ -67,11 +73,11 @@
 }
 
 @container (orientation: portrait) {
-  .g.mt {
+  .g.side {
     grid-template:
       'hd hd' auto
       'mach mach' minmax(0, 1fr)
-      'win meter' calc(104 * var(--u))
+      'win side' calc(104 * var(--u))
       'bet bet' auto
       'bal spin' calc(92 * var(--u)) / minmax(0, 1fr) calc(170 * var(--u));
   }
@@ -88,4 +94,72 @@
   .hive p {
     text-align: left;
   }
+}
+
+/* 播放（§12.7）：停輪後花蜜的格子標出，一顆一顆飛進蜂巢，飛到的那一格跳一下；滿格時整條亮起。
+   減少動態時不播（ui/hive.ts 直接跳過），這裡不必另寫 prefers-reduced-motion。 */
+.nectar {
+  position: absolute;
+  inset: calc(9 * var(--u));
+  z-index: 1;
+  display: grid;
+  gap: calc(4 * var(--u));
+  pointer-events: none;
+}
+.nectar[hidden] {
+  display: none;
+}
+.nectar .c.on {
+  border-radius: calc(8 * var(--u));
+  box-shadow:
+    inset 0 0 0 calc(2.5 * var(--u)) var(--frame-outer),
+    0 0 calc(14 * var(--u)) color-mix(in srgb, var(--frame-outer) 70%, transparent);
+}
+.spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  width: calc(16 * var(--u));
+  height: calc(16 * var(--u));
+  margin: calc(-8 * var(--u)) 0 0 calc(-8 * var(--u));
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 22%, var(--frame-outer) 48%, transparent 72%);
+  box-shadow: 0 0 calc(12 * var(--u)) var(--frame-outer);
+  pointer-events: none;
+}
+.hive .pop {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hive-pop 320ms ease-out;
+}
+@keyframes hive-pop {
+  from {
+    transform: scale(1.35);
+  }
+}
+.hive.full polygon {
+  fill: var(--meter-on);
+}
+.hive.full svg {
+  animation: hive-full 700ms ease-out;
+}
+@keyframes hive-full {
+  35% {
+    filter: brightness(1.6) drop-shadow(0 0 6px var(--meter-on));
+  }
+}
+
+/* 說明頁的蜂巢圖解（§12.7）：三張圖照收集條本身的畫法 */
+.hh.mh ol {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.mh-hive svg {
+  display: block;
+  width: 70%;
+  margin: 0 auto;
+}
+.mh > p {
+  margin-top: calc(10 * var(--u));
+  color: var(--soft);
 }

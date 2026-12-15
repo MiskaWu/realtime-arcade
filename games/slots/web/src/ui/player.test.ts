@@ -2,13 +2,14 @@
 // （AGENTS.md「老虎機機制……策略介面加註冊表」）。新增一種流程是加一個實作與註冊表的一列，不改主畫面。
 import { expect, it } from 'vitest';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
+import { NEON_HIVE } from '../shared/titles/neon-hive';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
 import { featurePlayer } from './feature';
 import view from './view.ts?raw';
 
 /** 一種流程自己的模組：播放的實作、文案、說明頁圖解。 */
-const FLOW_MODULES = ['./hold', './holdCopy', './holdHelp'];
+const FLOW_MODULES = ['./hold', './holdCopy', './holdHelp', './hive', './hiveCopy', './meter'];
 
 it('主畫面不 import 任何一種追加流程的實作、文案或說明頁圖解，只透過註冊表取播放', () => {
   const imports = [...view.matchAll(/from '([^']+)'/g)].map((m) => m[1]);
@@ -26,4 +27,5 @@ it('沒有追加流程的款式拿不到播放', () => {
   }
   // 有追加流程的款式要建 DOM 元件，單元測試的環境沒有 DOM：第三款的播放由 L4 與截圖比對涵蓋
   expect(NEON_GEODE.feature?.kind).toBe('hold-respin');
+  expect(NEON_HIVE.feature?.kind).toBe('meter');
 });

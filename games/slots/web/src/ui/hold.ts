@@ -3,7 +3,7 @@
 import type { HoldRespin, Round, TitleView } from '../shared/domain';
 import { holdPlan } from '../shared/respin';
 import type { HoldPlan, HoldStep } from '../shared/respin';
-import type { FeatureHooks, FeaturePlayer } from './player';
+import type { FeatureHooks, TakeoverPlayer } from './player';
 import { holdCounterText, holdEndText, holdLabel, holdTriggerText } from './holdCopy';
 import { holdHelpHtml } from './holdHelp';
 import { symbolImg } from './symbols';
@@ -20,9 +20,11 @@ const AFTER_MS = 2000;
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
-export class Hold implements FeaturePlayer {
+export class Hold implements TakeoverPlayer {
+  readonly takeover = true;
   readonly el: HTMLElement;
   readonly panel = null;
+  readonly side = null;
   readonly lockMs = SHOW_MS;
   readonly afterMs = AFTER_MS;
   readonly betLock = '重轉中不能改押注';

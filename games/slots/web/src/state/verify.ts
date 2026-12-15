@@ -4,13 +4,15 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import type {
   Evaluation,
+  Feature,
   HistoryEntry,
+  MeterParams,
   Round,
   TitleView,
   VersionData,
   Win,
 } from '../shared/domain';
-import { meterOf } from '../shared/meter';
+import { meterDrops, meterNext, meterOf } from '../shared/meter';
 
 /** 這一版前端認得的規則版本（game-rules 開頭的 rules_version）。 */
 const RULES_VERSION = 1;
@@ -50,11 +52,38 @@ function mechanic(e: Evaluation): string {
   return `lines;min_count=${e.minCount};lines=${e.lines.map((l) => l.join(',')).join('/')}`;
 }
 
+type ByKind = { [K in Feature['kind']]: Extract<Feature, { kind: K }> };
+
+/**
+ * 每一種追加流程在驗算上的宣告：標準參數（engine.md §5.6、§5.8，進版本雜湊），以及面板會不會重算這一種。
+ * 新的追加流程要在這裡加一列，型別擋住漏寫；不會重算的，紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。
+ */
+const FEATURES: {
+  readonly [K in Feature['kind']]: { canonical(f: ByKind[K]): string; replays: boolean };
+} = {
+  'hold-respin': {
+    canonical: (f) =>
+      `hold-respin;symbol=${f.symbol};trigger=${f.trigger};respins=${f.respins};odds=${f.odds};values=${f.values.join(',')};full=${f.full}`,
+    replays: false,
+  },
+  meter: {
+    canonical: (f) => `meter;symbol=${f.symbol};cells=${f.cells};value=${f.value}`,
+    replays: true,
+  },
+};
+
+/** 追加流程的機制那一行（kind 與 f 一起傳，型別才對得上 FEATURES 的那一列）。 */
+function featureLine<K extends Feature['kind']>(kind: K, f: ByKind[K]): string {
+  return FEATURES[kind].canonical(f);
+}
+
 /** 版本雜湊的標準文字（engine.md §3.6）。 */
 function canonicalText(t: TitleView, v: VersionData): string {
   const out = ['slots.title/v1', `id=${t.id}`, `grid=${t.reels}x${t.rows}`];
   for (const s of t.symbols) out.push(`symbol=${s.code},${s.id},${s.kind}`);
   out.push(`mechanic=${mechanic(t.evaluation)}`);
+  // 追加流程的機制排在判獎之後（title.yaml 的 mechanics 照這個順序，資料檔的驗證擋住別的順序）
+  if (t.feature !== undefined) out.push(`mechanic=${featureLine(t.feature.kind, t.feature)}`);
   for (const s of t.symbols) {
     s.pays.forEach((p, i) => {
       if (p !== 0) out.push(`pay=${s.id},${i + PAY_FROM},${p}`);
@@ -216,16 +245,17 @@ function betUnits(t: TitleView): number {
 
 // ───────────── 整局驗算 ─────────────
 
-/**
- * 這個面板會不會重算這一款。追加流程（鎖定重轉）與收集條的重算還沒做（第三款驗收 G11、第五款 H11）：這兩種款式不提供重算，
- * 紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。收集條的付出含在總贏分，只算路數會判成不符。
- */
+/** 這個面板會不會重算這一款：沒有追加流程，或追加流程宣告了會重算（鎖定重轉還沒做，第三款驗收 G11）。 */
 export function verifiable(t: TitleView): boolean {
-  return t.feature === undefined && meterOf(t) === null;
+  return t.feature === undefined || FEATURES[t.feature.kind].replays;
 }
 
-/** §9 的五個步驟：承諾、開獎亂數、款式資料、結果、序號。 */
-export type StepKey = 'commit' | 'draw' | 'data' | 'result' | 'nonce' | 'seed' | 'balance';
+/** §9 的步驟：承諾、開獎亂數、款式資料、結果、序號、玩家種子、餘額，收集條的款式再加前後局（§9.4 第 8 步）。 */
+export type StepKey =
+  'commit' | 'draw' | 'data' | 'result' | 'nonce' | 'seed' | 'balance' | 'chain';
+
+/** 第 8 步：鏈的第一局記的上一局不在紀錄頁上（§9.4）。 */
+export const CHAIN_UNKNOWN = '這一局之前的收集條驗不到';
 
 /** 這個瀏覽器知道的一期：承諾與送出的玩家種子（State 的 knownSeeds）。 */
 export interface KnownSeed {
@@ -303,9 +333,19 @@ export function verify(
     checkNonce(r, epoch, page.length < limit),
     checkSeed(r, epoch, known),
     checkBalance(t, r),
+    ...(meterOf(t) === null ? [] : [checkChain(r, page)]),
   ];
-  // 依 §9 的順序排：承諾、亂數、款式資料、結果、序號、玩家種子、餘額
-  const order: StepKey[] = ['commit', 'draw', 'data', 'result', 'nonce', 'seed', 'balance'];
+  // 依 §9 的順序排：承諾、亂數、款式資料、結果、序號、玩家種子、餘額、前後局
+  const order: StepKey[] = [
+    'commit',
+    'draw',
+    'data',
+    'result',
+    'nonce',
+    'seed',
+    'balance',
+    'chain',
+  ];
   steps.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
   return {
     ok: steps.every((s) => s.ok),
@@ -364,7 +404,10 @@ function checkDraw(t: TitleView, serverSeed: string, r: Round): Step[] {
         }
       });
     }
-    result.eq('total_win', r.totalWin, got.totalWin);
+    const p = meterOf(t);
+    const paid = p === null ? 0 : checkMeter(result, p, r, got.window);
+    // 總贏分 = 判獎贏分 + 收集條付出（§9.4）
+    result.eq('total_win', r.totalWin, got.totalWin + paid);
   }
   return [
     step('draw', draw, key === '' ? '' : `K = ${key}`),
@@ -376,6 +419,50 @@ function checkDraw(t: TitleView, serverSeed: string, r: Round): Step[] {
       computable && result.list.length === 0,
     ),
   ];
+}
+
+/**
+ * 第 4 步裡的收集條（§9.4）：花蜜數等於重算盤面上的收集符號格數；局後與付出照 engine.md §5.8 從局前、重算的花蜜數與線注算。
+ * 回傳重算的付出（總贏分要加上它）。欄位名照協定（Round 的 meter_*）。
+ */
+function checkMeter(d: Diffs, p: MeterParams, r: Round, window: readonly string[]): number {
+  const m = r.meter;
+  if (m === undefined) {
+    d.eq('meter', '沒有', '有收集條');
+    return 0;
+  }
+  const drops = meterDrops(p, window);
+  const next = meterNext(p, m.before, drops, r.lineBet);
+  d.eq('meter_drops', m.drops, drops);
+  d.eq('meter_after.cells', m.after.cells, next.cells);
+  d.eq('meter_after.banked', m.after.banked, next.banked);
+  d.eq('meter_after.last_round_id', m.after.lastRoundId, r.roundId);
+  d.eq('meter_paid', m.paid, next.paid);
+  return next.paid;
+}
+
+/**
+ * 第 8 步（§9.4）：紀錄頁上照結算順序的前一局，局後就是這一局的局前，這一局記的上一局局號也是它。
+ * 記的上一局是空的（第一次玩）時局前必須是 0 格、0 積分；記的上一局不在紀錄頁上時驗不到。
+ */
+function checkChain(r: Round, page: readonly HistoryEntry[]): Step {
+  const d = new Diffs();
+  const m = r.meter;
+  if (m === undefined) return step('chain', d, '沒有收集條的欄位，見停點、盤面與贏分', false);
+  const at = page.findIndex((x) => x.round.roundId === r.roundId);
+  const prev = at < 0 ? undefined : page[at + 1]?.round;
+  const last = m.before.lastRoundId;
+  if (last === '') {
+    d.eq('meter_before.cells', m.before.cells, 0);
+    d.eq('meter_before.banked', m.before.banked, 0);
+    if (prev !== undefined) d.eq('meter_before.last_round_id', '（空的）', prev.roundId);
+    return step('chain', d);
+  }
+  if (prev === undefined) return step('chain', d, CHAIN_UNKNOWN);
+  d.eq('meter_before.last_round_id', last, prev.roundId);
+  d.eq('meter_before.cells', m.before.cells, prev.meter?.after.cells ?? '（沒有）');
+  d.eq('meter_before.banked', m.before.banked, prev.meter?.after.banked ?? '（沒有）');
+  return step('chain', d, d.list.length === 0 ? `和前一局（${prev.roundId}）的局後相同` : '');
 }
 
 /** 第 5 步：同一期的局序號連續。紀錄頁沒滿時，最早的一局一定是序號 0。 */
@@ -401,11 +488,14 @@ function checkNonce(r: Round, epoch: readonly Round[], complete: boolean): Step 
 /**
  * 第 6 步：同一期每一局的玩家種子都相同；這個瀏覽器記得這一期時，還要等於送出的。
  * 第一版只記得這一期、上一期與換種子紀錄（§2.4），更早的期只核對同一期的局。
+ * 同一個承諾記得幾個送出的值時，等於其中一個就算：承諾一樣的兩期分不出局是哪一期的（正式環境的承諾不重複，
+ * L4 的固定伺服器種子讓每一期都一樣），兩個都是這個瀏覽器送出的。
  */
 function checkSeed(r: Round, epoch: readonly Round[], known: readonly KnownSeed[]): Step {
   const d = new Diffs();
   for (const x of epoch) d.eq(`rounds[${x.roundId}].client_seed`, x.clientSeed, r.clientSeed);
-  const sent = known.find((k) => k.commit === r.commit);
+  const same = known.filter((k) => k.commit === r.commit);
+  const sent = same.find((k) => k.clientSeed === r.clientSeed) ?? same[0];
   if (sent !== undefined) d.eq('sent.client_seed', r.clientSeed, sent.clientSeed);
   const note =
     sent === undefined

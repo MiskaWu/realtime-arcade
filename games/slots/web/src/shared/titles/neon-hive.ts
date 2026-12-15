@@ -1,5 +1,5 @@
 // 第五款「霓虹蜂巢」：243 路加跨局收集條（D-2026-12-16-C-01）。資料見 games/slots/titles/neon-hive。
-import type { MeterParams, TitleView } from '../domain';
+import type { TitleView } from '../domain';
 
 /** 中間三輪相同（neon-hive 規格 §5.2）。 */
 const MIDDLE = 'W B O F A K D D D J Q O A K B F J W Q O A K J B F O A K Q N';
@@ -10,14 +10,6 @@ const RTP96 = [
   'W B O F A K D D D J W O A Q K B F J O A K W J B F O A Q K N',
   'B O F K A D D D Q J K O A B Q F J K O A Q J K B F O A K Q N',
 ];
-
-/** 收集條（title.yaml 的 meter）：每顆花蜜存 8 倍線注，滿 19 格付出存量。 */
-export const NEON_HIVE_METER: MeterParams = {
-  kind: 'meter',
-  symbol: 'NECTAR',
-  cells: 19,
-  value: 8,
-};
 
 export const NEON_HIVE: TitleView = {
   id: 'neon-hive',
@@ -39,6 +31,8 @@ export const NEON_HIVE: TitleView = {
   evaluation: { kind: 'ways', minCount: 3, units: 25 },
   strips: RTP96,
   versions: [{ id: 'rtp96', rtp: '1200377/1250000', strips: RTP96 }],
+  /** 收集條（title.yaml 的 meter）：每顆花蜜存 8 倍線注，滿 19 格付出存量。 */
+  feature: { kind: 'meter', symbol: 'NECTAR', cells: 19, value: 8 },
   rules:
     '243 路：從最左邊起，連續 3 輪以上都有同一個符號就中獎，不看在哪一列。蜜蜂只出現在第 2 到 4 輪，可以代替花蜜以外的任何符號。' +
     '蜂巢：盤面上每一顆花蜜照這一局的線注存 8 倍進蜂巢、亮一格；滿 19 格就把存下的積分全部付給你，蜂巢歸零。' +

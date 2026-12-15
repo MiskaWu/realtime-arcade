@@ -1,10 +1,11 @@
 // 說明頁的鎖定重轉圖解（game-rules §12.5 最後一點）：幾顆觸發、鎖住帶積分、出新的補回次數、收下全部、全滿的滿盤獎與它的積分。
 import { describe, expect, test } from 'vitest';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
+import { holdOf } from '../shared/respin';
 import { holdHelp, holdHelpHtml } from './holdHelp';
 
-const f = NEON_GEODE.feature;
-if (f === undefined) throw new Error('第三款要有鎖定重轉');
+const f = holdOf(NEON_GEODE);
+if (f === null) throw new Error('第三款要有鎖定重轉');
 const cells = NEON_GEODE.reels * NEON_GEODE.rows;
 const UNITS = 25;
 

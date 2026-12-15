@@ -3,6 +3,7 @@ import '../ui/styles.css';
 import { Connection } from '../net/connection';
 import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
 import { LoginFailed, guestLogin, wsUrl } from '../net/login';
+import { meterOf } from '../shared/meter';
 import { pickTitle } from '../shared/title';
 import { LOBBY_HREF } from '../ui/lobby';
 import { INITIAL, inflightChange, resume, step } from '../state/game';
@@ -16,11 +17,13 @@ import {
   loadFlagged,
   loadInflight,
   loadLogin,
+  loadMeter,
   loadPresented,
   loadSeedRecord,
   saveFlagged,
   saveInflight,
   saveLogin,
+  saveMeter,
   savePresented,
   saveSeedRecord,
 } from './storage';
@@ -69,7 +72,8 @@ const fresh: Fresh = {
 };
 
 class App {
-  private state: State = INITIAL;
+  /** 收集條的參數跟著款式，整頁不變（§9.4 的當場核對用）。 */
+  private state: State = { ...INITIAL, meterRule: meterOf(title) };
   private token = '';
   private timer = 0;
   private relogin = true;
@@ -151,6 +155,7 @@ class App {
       record: loadSeedRecord(title.id),
       flagged: loadFlagged(title.id),
       presented: loadPresented(title.id),
+      meterSeen: loadMeter(title.id),
     };
     // 重新整理前送出的局（§2.2 第 2、3 步）：Welcome 帶回就核對後呈現，沒有就以同一局號重送。
     const p = this.state.request === null ? loadInflight(title.id) : null;
@@ -233,6 +238,9 @@ class App {
     if (this.state.record !== before.record) saveSeedRecord(title.id, this.state.record);
     if (this.state.flagged !== before.flagged) saveFlagged(title.id, this.state.flagged);
     if (this.state.presented !== before.presented) savePresented(title.id, this.state.presented);
+    // 最後看到的收集條：Welcome 帶來的與停輪換成的局後（§9.4）
+    if (this.state.meter !== before.meter && this.state.meter !== null)
+      saveMeter(title.id, this.state.meter);
     const p = inflightChange(before, this.state);
     if (p !== undefined) saveInflight(title.id, p);
     if (this.state.request === null) sched.clearTimeout(this.timer);

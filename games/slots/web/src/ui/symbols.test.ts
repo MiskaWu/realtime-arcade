@@ -7,7 +7,6 @@ import orchard from './themes/neon-orchard.css?raw';
 import quarry from './themes/neon-quarry.css?raw';
 import geode from './themes/neon-geode.css?raw';
 import hive from './themes/neon-hive.css?raw';
-import { meterOf } from '../shared/meter';
 
 const THEMES: Readonly<Record<string, string>> = {
   'neon-orchard': orchard,
@@ -81,7 +80,7 @@ describe('每款主題', () => {
     // 追加流程的符號要最顯眼：鎖定重轉的觸發符號（art-direction §9 S05）與收集條的收集符號（S07）。
     // 素材審查兩次量到只靠顏色與外形時，它的視覺權重沒有高過其他符號（第五款的花蜜在灰階下比蜜蜂細），
     // 所以主題另外給它大一號的本體與三圈光（比百搭的兩圈多）。
-    const key = t.feature?.symbol ?? meterOf(t)?.symbol;
+    const key = t.feature?.symbol;
     if (key !== undefined) {
       it(`${id}：追加流程的符號 ${key} 有自己的本體大小與三圈光`, () => {
         const at = css.indexOf(`.c .sym[data-s='${key}'] {`);

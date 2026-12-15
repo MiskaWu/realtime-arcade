@@ -235,7 +235,7 @@ export interface HoldRespin {
 }
 
 /** 追加流程：每一種一個 kind，聯集多一個成員就是多一種；畫面依 kind 從註冊表取播放（ui/feature.ts）。 */
-export type Feature = HoldRespin;
+export type Feature = HoldRespin | MeterParams;
 
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {

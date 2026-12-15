@@ -19,12 +19,10 @@ import type { HistoryData } from './history';
 import { winText } from './historyCopy';
 import { isFeatureWin } from '../shared/respin';
 import { featurePlayer } from './feature';
-import type { FeaturePlayer } from './player';
+import type { FeaturePlayer, TakeoverPlayer } from './player';
 import { Reels } from './reels';
 import { LOBBY_LINK } from './lobby';
 import { symbolImg } from './symbols';
-import { meterHtml } from './meter';
-import { meterOf } from '../shared/meter';
 
 export interface Actions {
   spin(): void;
@@ -67,12 +65,11 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-const shell = (t: TitleView): string => `<main class="g${meterOf(t) === null ? '' : ' mt'}">
+const shell = (t: TitleView): string => `<main class="g">
 <header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool rec" type="button">紀錄</button><button class="tool help" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>
 <div class="box win"><span class="lb"></span><span class="num" data-testid="win"></span><span class="why"></span></div>
-${meterOf(t) === null ? '' : '<div class="box meter" data-testid="meter"></div>'}
 <div class="box bet"><span class="lb"></span><div class="chips" role="group" aria-label="線注"></div><button class="skip" type="button" data-testid="skip" hidden>略過全部</button></div>
 <button class="spin" type="button" data-testid="spin">旋轉</button>
 </main>
@@ -123,12 +120,18 @@ export class View {
     if (this.feature !== null) must(root, '.mach').append(this.feature.el);
     const panel = this.feature?.panel ?? null;
     if (panel !== null) must(root, '.win').append(panel);
+    // 常駐的一塊（收集條）接在贏分後面：讀屏的順序是餘額、贏分、它，版面上的位置由 .side 的格線決定
+    const side = this.feature?.side ?? null;
+    if (side !== null) {
+      this.main.classList.add('side');
+      must(root, '.win').after(side.el);
+    }
     this.spinButton.addEventListener('click', () => {
       this.press();
     });
     this.skipButton.addEventListener('click', () => {
       if (this.locked()) return;
-      this.feature?.skip();
+      this.takeover?.skip();
     });
     must(root, '.help').addEventListener('click', () => {
       this.toggleHelp(true);
@@ -175,17 +178,15 @@ export class View {
       this.showResult(s.round);
     else if (before?.phase === 'waiting') this.abandon();
     this.text('.bal .num', fmt(shownBalance(s)));
-    this.renderMeter(s, before);
+    this.feature?.side?.render(s, before);
     this.renderStatus(s);
     this.renderHalt(s);
     this.hist.renderState(s, before);
   }
 
-  /** 收集條照 State.meter 畫（停輪那一步才換成局後，§12.7）；沒有收集條的款式沒有這一塊。 */
-  private renderMeter(s: State, before: State | null): void {
-    const p = meterOf(this.t);
-    if (p === null || (before !== null && before.meter === s.meter)) return;
-    must(this.root, '.meter').innerHTML = meterHtml(p, s.meter);
+  /** 接管主鍵的流程（鎖定重轉）；沒有、或是停輪後的短演出（收集條）是 null。 */
+  private get takeover(): TakeoverPlayer | null {
+    return this.feature?.takeover === true ? this.feature : null;
   }
 
   /** 紀錄頁的資料（App 收到 HistoryPage 或等太久時）。 */
@@ -195,8 +196,9 @@ export class View {
 
   private press(): void {
     if (this.state === null || this.locked()) return;
+    // 停輪後的短演出期間主鍵停用：按了也不做事，演完才收下一局
     if (this.playing) {
-      this.feature?.quickStop();
+      this.takeover?.quickStop();
       return;
     }
     if (this.canRestart(this.state)) this.act.restart();
@@ -247,8 +249,8 @@ export class View {
       b.setAttribute('aria-disabled', String(s.phase !== 'idle'));
     }
     must(this.root, '.bet .lb').replaceChildren(
-      ...(this.playing && this.feature !== null
-        ? [span(this.feature.betLock)]
+      ...(this.playing && this.takeover !== null
+        ? [span(this.takeover.betLock)]
         : [span(`線注 ${s.lineBet}`), span(`總押注 ${fmt(totalBet(s))}`)]),
     );
   }
@@ -290,18 +292,24 @@ export class View {
     return this.feature?.plays(r) === true;
   }
 
-  /** 基本局停好之後自動播放追加流程，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5）。 */
+  /**
+   * 基本局停好之後自動播放追加流程，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5、§12.7）。
+   * 接管的流程換主鍵、出「略過全部」、押注寫原因；停輪後的短演出只播，主鍵照停輪中停用到演完。
+   */
   private playFeature(r: Round): void {
     const f = this.feature;
     if (f === null) return;
     this.playing = true;
-    this.lock(f.lockMs);
-    // 播放層蓋在轉輪上：轉輪上路數贏分的金黃框會透出來（鎖定重轉的空格半透明，像「新鎖住」又近中獎色，介面審查）。
-    // 播放中不標，贏分寫在面板上。
-    this.reels.light([], r.window);
-    this.text('.win .lb', f.label(r, false));
-    this.skipButton.hidden = false;
-    if (this.state !== null) this.renderBets(this.state, this.state);
+    const take = this.takeover;
+    if (take !== null) {
+      this.lock(take.lockMs);
+      // 播放層蓋在轉輪上：轉輪上路數贏分的金黃框會透出來（鎖定重轉的空格半透明，像「新鎖住」又近中獎色，介面審查）。
+      // 播放中不標，贏分寫在面板上。
+      this.reels.light([], r.window);
+      this.text('.win .lb', take.label(r, false) ?? '贏分');
+      this.skipButton.hidden = false;
+      if (this.state !== null) this.renderBets(this.state, this.state);
+    }
     f.play(r, {
       step: (total, why, flash) => {
         this.text('.win .num', fmt(total));
@@ -310,8 +318,10 @@ export class View {
       },
       done: () => {
         this.playing = false;
-        this.skipButton.hidden = true;
-        this.lock(f.afterMs);
+        if (take !== null) {
+          this.skipButton.hidden = true;
+          this.lock(take.afterMs);
+        }
         this.act.landed();
       },
     });
@@ -354,29 +364,37 @@ export class View {
     this.shown = r;
     const show = resultShow(r, this.state?.replay === true);
     const f = this.plays(r) ? this.feature : null;
-    this.text('.win .lb', f !== null ? f.label(r, true) : show.label);
+    // 接管的流程（鎖定重轉）畫在蓋住轉輪的播放層上：基本局的贏分也不在轉輪上標（框會透出來），寫在面板上；
+    // 贏分已經一路累計上來，不再從 0 數；結束的那一行固定、不輪播（輪播到「收下」那一筆時會對不上大字）。
+    // 停輪後的短演出（收集條）照一般的局呈現，只補標籤與接在後面的一行。
+    const take = f?.takeover === true ? f : null;
+    this.text('.win .lb', f?.label(r, true) ?? show.label);
     this.text('.sr', show.said);
-    // 追加流程畫在播放層上；有追加流程的局連基本局的贏分也不在轉輪上標（播放層蓋著，框會透出來），寫在面板上。
-    this.reels.light(f === null ? baseWins(this.t, r) : [], r.window);
+    this.reels.light(take === null ? baseWins(this.t, r) : [], r.window);
     f?.show(r);
     this.main.classList.toggle('won', show.cheer);
     this.main.classList.toggle('big', show.big);
-    // 追加流程播放時贏分已經一路累計上來，不再從 0 數。
-    if (show.cheer && !this.still.matches && f === null) this.countUp(r);
+    if (show.cheer && !this.still.matches && take === null) this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
-    if (f !== null) {
-      // 結束的那一行固定，不輪播（鎖定重轉輪播到「收下」那一筆時會對不上大字）
-      this.text('.why', f.endText(r));
+    if (take !== null) {
+      this.text('.why', take.endText(r));
       return;
     }
     if (r.wins.length < 2) return;
+    const tail = this.tail(r);
     let i = 0;
     this.cycle = window.setInterval(() => {
       const w = r.wins[i++ % r.wins.length];
       if (w === undefined) return;
       this.reels.light(isFeatureWin(this.t, w) ? [] : [w], r.window);
-      this.text('.why', this.describe(w, r.wins));
+      this.text('.why', lines(this.describe(w, r.wins), tail));
     }, CYCLE_MS);
+  }
+
+  /** 短演出（收集條）接在一般的局的提示後面的一行（滿格時的付出）；接管的流程與沒有的是空字串。 */
+  private tail(r: Round): string {
+    const f = this.feature;
+    return f === null || f.takeover ? '' : f.endText(r);
   }
 
   private countUp(r: Round): void {
@@ -393,7 +411,8 @@ export class View {
   private renderStatus(s: State): void {
     const why = blocked(s);
     const restart = this.canRestart(s);
-    const playing = this.playing;
+    // 主鍵換成快停、提示交給播放自己寫，只有接管的流程；停輪後的短演出期間照停輪中（主鍵停用）
+    const playing = this.playing && this.takeover !== null;
     const reconnect = canReconnect(s);
     let label = '旋轉';
     if (playing) label = '快停';
@@ -435,12 +454,17 @@ export class View {
     const r = s.round;
     if (r === null) return startText(s);
     if (s.replay) return replayText(r);
-    // 鎖定重轉全滿時滿盤獎另起一行（§12.5）；.why 是 pre-line，換行照樣顯示。
-    if (this.plays(r)) return this.feature?.endText(r) ?? '';
+    // 鎖定重轉全滿時滿盤獎另起一行（§12.5）；收集條滿格時付出另起一行（§12.7）。.why 是 pre-line，換行照樣顯示。
+    const take = this.takeover;
+    if (take?.plays(r) === true) return take.endText(r);
+    const tail = this.tail(r);
     const first = r.wins[0];
-    if (first === undefined) return '沒有中獎';
-    if (r.wins.length === 1) return this.describe(first, r.wins);
-    return `${r.wins.length} ${this.t.evaluation.kind === 'lines' ? '條線' : '組'}中獎`;
+    if (first === undefined) return tail === '' ? '沒有中獎' : tail;
+    if (r.wins.length === 1) return lines(this.describe(first, r.wins), tail);
+    return lines(
+      `${r.wins.length} ${this.t.evaluation.kind === 'lines' ? '條線' : '組'}中獎`,
+      tail,
+    );
   }
 
   private renderHalt(s: State): void {
@@ -530,6 +554,9 @@ export class View {
     if (e.textContent !== t) e.textContent = t;
   }
 }
+
+/** 提示行另起一行接上第二句；第二句是空的就只有第一句。 */
+const lines = (head: string, tail: string): string => (tail === '' ? head : `${head}\n${tail}`);
 
 /** 判獎的贏分；收集與滿盤獎不在轉輪上標格子。路數的贏分線號也是 0，所以用符號分（isFeatureWin）。 */
 function baseWins(t: TitleView, r: Round): readonly Win[] {

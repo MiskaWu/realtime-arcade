@@ -2,11 +2,11 @@
 // 用詞（D-2026-12-11-C-01 決定 4）：只說這一局能不能重算、重算的結果相不相符；
 // 不說「伺服器不能挑選結果」或「已通過數學複核」，也不提自訂玩家種子（還沒有這個功能）。
 import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
-import { holdPlan, isFeatureWin } from '../shared/respin';
+import { holdOf, holdPlan, isFeatureWin } from '../shared/respin';
 import { symbolName } from '../shared/title';
 import { canReseed } from '../state/game';
 import type { State } from '../state/game';
-import { verifiable } from '../state/verify';
+import { CHAIN_UNKNOWN, verifiable } from '../state/verify';
 import type { Diff, StepKey, Verdict } from '../state/verify';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
@@ -69,6 +69,7 @@ export const STEP: Readonly<Record<StepKey, string>> = {
   nonce: '序號',
   seed: '玩家種子',
   balance: '總押注與餘額',
+  chain: '收集條的前後局',
 };
 
 /** 總結論裡的值最多寫幾個字；雜湊、種子這類長值只寫開頭，完整的列在下面。 */
@@ -83,9 +84,14 @@ const INT = /^-?\d+$/;
 export function verdictText(v: Verdict): string {
   if (v.ok) {
     const same = '相符：停點、盤面和贏分，都和用公開的種子與款式資料重算的相同。';
-    return v.sentSeedKnown
-      ? same
-      : `${same}但這個瀏覽器沒有這一期的紀錄，玩家種子是不是你送出的，這局驗不到。`;
+    const seed = v.sentSeedKnown
+      ? ''
+      : '但這個瀏覽器沒有這一期的紀錄，玩家種子是不是你送出的，這局驗不到。';
+    // 收集條的上一局不在紀錄頁時，第 8 步只能說驗不到（§9.4）
+    const chain = v.steps.some((s) => s.key === 'chain' && s.note === CHAIN_UNKNOWN)
+      ? `${CHAIN_UNKNOWN}（上一局不在紀錄頁上）。`
+      : '';
+    return same + seed + chain;
   }
   const bad = v.steps.find((s) => !s.ok);
   const d = bad?.diffs[0];
@@ -117,6 +123,15 @@ const SINGLE: Readonly<Record<string, string>> = {
   'sent.client_seed': '這個瀏覽器送出的玩家種子',
   wins: '中獎筆數',
   nonce: '序號',
+  meter: '收集條',
+  meter_drops: '花蜜數',
+  meter_paid: '蜂巢付出',
+  'meter_after.cells': '局後格數',
+  'meter_after.banked': '局後存量',
+  'meter_after.last_round_id': '局後記的局號',
+  'meter_before.cells': '局前格數',
+  'meter_before.banked': '局前存量',
+  'meter_before.last_round_id': '記的上一局',
 };
 
 const WIN_FIELD: Readonly<Record<string, string>> = {
@@ -188,9 +203,9 @@ export interface RespinRow {
 
 /** 展開一局時，基本局之後的觸發與每一轉；沒有觸發、或這一款沒有鎖定重轉時是空的。收集與總贏分照常寫在贏分明細。 */
 export function respinRows(t: TitleView, r: Round): readonly RespinRow[] {
-  const f = t.feature;
-  const plan = f === undefined ? null : holdPlan(r, f);
-  if (f === undefined || plan === null) return [];
+  const f = holdOf(t);
+  const plan = f === null ? null : holdPlan(r, f);
+  if (f === null || plan === null) return [];
   const name = symbolName(t, f.symbol);
   return [
     {

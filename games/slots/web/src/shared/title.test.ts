@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { meterOf } from './meter';
+import { holdOf } from './respin';
 import { TITLES, pickTitle, stripIds, symbolName } from './title';
 
 const files = import.meta.glob<string>('../../../titles/*/**/*.yaml', {
@@ -52,9 +53,9 @@ describe.each(TITLES)('$id', (t) => {
     expect(t.evaluation.minCount).toBe(Number(params?.[1]));
     if (t.evaluation.kind === 'ways') expect(t.evaluation.units).toBe(Number(params?.[2]));
 
-    const f = t.feature;
-    expect(title.includes('- id: hold-respin\n')).toBe(f !== undefined);
-    if (f !== undefined) {
+    const f = holdOf(t);
+    expect(title.includes('- id: hold-respin\n')).toBe(f !== null);
+    if (f !== null) {
       expect(title).toContain(
         `params: {symbol: ${f.symbol}, trigger: ${f.trigger}, respins: ${f.respins}, odds: "${f.odds}", values: [${f.values.join(', ')}], full: ${f.full}}`,
       );

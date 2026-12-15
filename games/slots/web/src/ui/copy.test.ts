@@ -375,3 +375,15 @@ describe('換種子時待啟用種子的版本不對（game-rules §2.3 第 2.1 
     expect(d.balance).toBe('');
   });
 });
+
+// Welcome 的收集條和這個瀏覽器上次看到的不同（game-rules §9.4、驗收 H12）：只寫一句、列出兩邊，不是警示。
+test('收集條和上次看到的不同：開始提示寫一句並列出兩邊的格數與存量', () => {
+  const M = (cells: number, banked: number) => ({ cells, banked, lastRoundId: '' });
+  const s: State = { ...INITIAL, meterNote: { seen: M(7, 56), now: M(9, 1072) } };
+  expect(startText(s)).toBe(
+    '蜂巢和這個瀏覽器上次看到的不同：上次 7 格、存了 56，現在 9 格、存了 1,072',
+  );
+  expect(startText({ ...s, foreign: true })).toBe(
+    '這一期的種子不是在這個瀏覽器啟用的，無法核對玩家種子\n蜂巢和這個瀏覽器上次看到的不同：上次 7 格、存了 56，現在 9 格、存了 1,072',
+  );
+});

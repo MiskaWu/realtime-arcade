@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'vitest';
 import type { Round, SubRound } from './domain';
-import { holdPlan, isFeatureWin } from './respin';
+import { holdOf, holdPlan, isFeatureWin } from './respin';
 import { NEON_QUARRY } from './titles/neon-quarry';
 import { NEON_GEODE } from './titles/neon-geode';
 
-const f = NEON_GEODE.feature;
+const f = holdOf(NEON_GEODE) ?? undefined;
 if (f === undefined) throw new Error('第三款要有鎖定重轉');
 
 /** 15 格；給定的格子放面額（線注倍數），其他是 0。 */

@@ -45,7 +45,7 @@ export function decodeLogin(b: Uint8Array): Login {
 }
 
 /** 盤面大小、核對符號用的符號清單與 Hello、Spin 帶的款式。 */
-type Title = Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols'>;
+type Title = Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols' | 'feature'>;
 
 export function encode(m: ClientMsg, t: Title): Uint8Array<ArrayBuffer> {
   return toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload: payload(m, t.id) }));
