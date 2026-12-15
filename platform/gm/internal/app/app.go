@@ -43,6 +43,9 @@ func Policy(c Config) gm.Policy {
 		if g.Link != nil && c.Ports[g.Link.Game] != 0 {
 			p.NoDemo = append(p.NoDemo, g.ID)
 		}
+		if !g.has(featurePoints) {
+			p.NoPoints = append(p.NoPoints, g.ID)
+		}
 	}
 	return p
 }
@@ -69,19 +72,25 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 	ledgers := map[gm.GameID]gm.Ledger{}
 	games := make([]api.Game, 0, len(table))
 	for _, g := range table {
-		l, ok := links[g.ID]
-		if !ok {
-			l = memstore.NewLedger()
+		connected := g.Link != nil && cfg.Ports[g.Link.Game] != 0
+		if g.has(featurePoints) {
+			l, ok := links.Ledgers[g.ID]
+			if !ok {
+				l = memstore.NewLedger()
+			}
+			ledgers[g.ID] = l
 		}
-		ledgers[g.ID] = l
-		games = append(games, api.Game{ID: g.ID, Name: strings.TrimSpace(g.Name), Connected: ok})
+		games = append(games, api.Game{
+			ID: g.ID, Name: strings.TrimSpace(g.Name), Connected: connected,
+			Features: featureNames(g.features()), Note: strings.TrimSpace(g.Note),
+		})
 	}
 	p := Policy(cfg)
 	for i := range games {
 		games[i].Demo = !slices.Contains(p.NoDemo, games[i].ID)
 	}
 	audit := memstore.NewAudit()
-	svc, err := gm.New(p, gm.Deps{Ledgers: ledgers, Audit: audit, Clock: clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: ledgers, Matches: links.Matches, Audit: audit, Clock: clock})
 	if err != nil {
 		return nil, fmt.Errorf("組服務：%w", err)
 	}
@@ -102,6 +111,15 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 		cfg: cfg, log: log, api: h, chain: &chainWatch{audit: audit, log: log},
 		public: server(withPage(h, page), cfg.LedgerTimeout), admin: server(metrics, 0),
 	}, nil
+}
+
+// featureNames 是功能的名稱（/v1/info 給畫面）。
+func featureNames(fs []feature) []string {
+	out := make([]string, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, string(f))
+	}
+	return out
 }
 
 // withPage 讓 API 與頁面共用公開埠：/v1/ 與健康檢查是 API（停止時就緒檢查轉 503），其他路徑是頁面。

@@ -15,11 +15,17 @@ import (
 // 不整份輪替：那會刪掉稽核紀錄，同一個指令編號重送也不再回同一個結果。重新部署（程序重開）才清空。
 const MaxRecords = 40000
 
+// MaxLookups 是查局紀錄的紀錄（gm.ActionViewMatches）另算的上限，不吃 MaxRecords（#308 審查 (3)）：查詢灌不滿指令的額度、
+// 擋不住調整；示範身分灌滿指令也擋不住查詢。一筆查詢最多約 1 KB（原因 500 位元組、玩家碼與局號或游標各 128），1 萬筆約 10 MB。
+// 能查的只有部署注入的正式帳號（示範身分查不到接上遊戲的局），每個帳號每小時 60 次。滿了回 gm.ErrStoreFull、不查，重新部署才清空。
+const MaxLookups = 10000
+
 // Audit 是記憶體版的稽核紀錄：只能附加。存進去與拿出來的都是副本，呼叫端改了不影響已經存下的紀錄。
 type Audit struct {
 	mu       sync.Mutex
 	records  []gm.Record
 	commands map[gm.CommandID]phase
+	lookups  int // records 裡查局紀錄的筆數（另算上限 MaxLookups）
 }
 
 // phase 是一個指令編號已經寫了哪幾筆。
@@ -39,8 +45,12 @@ func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	if seen.result || (intent && seen.intent) {
 		return gm.Record{}, fmt.Errorf("指令 %q：%w", r.Command, gm.ErrDuplicateCommand)
 	}
-	if len(a.records) >= MaxRecords && (intent || !seen.intent) {
-		return gm.Record{}, fmt.Errorf("稽核紀錄已有 %d 筆：%w", len(a.records), gm.ErrStoreFull)
+	lookup := r.Action == gm.ActionViewMatches
+	switch {
+	case lookup && a.lookups >= MaxLookups:
+		return gm.Record{}, fmt.Errorf("查局紀錄的紀錄已有 %d 筆：%w", a.lookups, gm.ErrStoreFull)
+	case !lookup && len(a.records)-a.lookups >= MaxRecords && (intent || !seen.intent):
+		return gm.Record{}, fmt.Errorf("稽核紀錄已有 %d 筆指令：%w", len(a.records)-a.lookups, gm.ErrStoreFull)
 	}
 	prev := ""
 	if n := len(a.records); n > 0 {
@@ -56,6 +66,9 @@ func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 		seen.result = true
 	}
 	a.commands[r.Command] = seen
+	if lookup {
+		a.lookups++
+	}
 	return clone(r), nil
 }
 

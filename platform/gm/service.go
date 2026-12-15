@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type Policy struct {
 	RequestTTL      time.Duration // 申請多久沒人決定就失效
 	Writes          bool          // false 時一切寫入動作都拒絕（正式環境），帳本不會有新的寫入：連中斷時留下的意圖也不完成
 	NoDemo          []GameID      // 接上遊戲真帳本的遊戲：示範身分不能調整、核准、駁回，也查不到（ADR-0006 決策 6 的驗收）
+	NoPoints        []GameID      // 沒有跨局積分的遊戲（ADR-0005 決策 11）：沒有帳本，調整一律拒絕（ErrNotAdjustable）
 }
 
 // MaxAdjustLimit 是 AdjustLimit 能設的最大值：遠小於 int64 的範圍，加總不會溢位。
@@ -30,7 +32,8 @@ const MaxAdjustLimit = 1_000_000_000_000
 
 // Deps 是服務用到的連接埠。
 type Deps struct {
-	Ledgers map[GameID]Ledger // 每款遊戲一本帳；Policy.Games 的每一款都要有
+	Ledgers map[GameID]Ledger       // 每款有積分的遊戲一本帳；Policy.Games 除了 NoPoints 的每一款都要有，NoPoints 的不能有
+	Matches map[GameID]MatchRecords // 接上局紀錄查詢的遊戲；只能給 Policy.Games 裡、而且在 NoDemo 的（示範身分查不到真人的局紀錄）
 	Audit   Audit
 	Clock   Clock
 }
@@ -58,8 +61,10 @@ type Service struct {
 	mu      sync.Mutex
 	policy  Policy
 	ledgers map[GameID]Ledger
+	matches map[GameID]MatchRecords
 	audit   Audit
 	clock   Clock
+	lookups atomic.Uint64 // 查詢編號的流水號
 }
 
 // New 檢查規定與連接埠後建立服務。
@@ -70,12 +75,13 @@ func New(p Policy, d Deps) (*Service, error) {
 	if len(p.Games) == 0 || slices.ContainsFunc(p.Games, func(g GameID) bool { return !ValidID(string(g)) }) {
 		return nil, fmt.Errorf("遊戲清單 %v：%w", p.Games, ErrInvalid)
 	}
-	ledgers := make(map[GameID]Ledger, len(p.Games))
-	for _, g := range p.Games {
-		if d.Ledgers[g] == nil {
-			return nil, fmt.Errorf("%s 沒有接帳本：%w", g, ErrInvalid)
-		}
-		ledgers[g] = d.Ledgers[g]
+	ledgers, err := ledgersOf(p, d)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := matchesOf(p, d)
+	if err != nil {
+		return nil, err
 	}
 	if p.AdjustThreshold < 0 || p.AdjustLimit <= p.AdjustThreshold || p.AdjustLimit > MaxAdjustLimit || p.AdjustWindow <= 0 || p.RequestTTL <= 0 {
 		return nil, fmt.Errorf("門檻 %d、時間範圍 %s、上限 %d、有效期限 %s：%w", p.AdjustThreshold, p.AdjustWindow, p.AdjustLimit, p.RequestTTL, ErrInvalid)
@@ -85,8 +91,42 @@ func New(p Policy, d Deps) (*Service, error) {
 			return nil, fmt.Errorf("示範身分不能動的遊戲 %q 不在遊戲清單裡：%w", g, ErrInvalid)
 		}
 	}
-	p.Games, p.NoDemo = slices.Clone(p.Games), slices.Clone(p.NoDemo)
-	return &Service{policy: p, ledgers: ledgers, audit: d.Audit, clock: d.Clock}, nil
+	p.Games, p.NoDemo, p.NoPoints = slices.Clone(p.Games), slices.Clone(p.NoDemo), slices.Clone(p.NoPoints)
+	return &Service{policy: p, ledgers: ledgers, matches: matches, audit: d.Audit, clock: d.Clock}, nil
+}
+
+// ledgersOf 是有積分的遊戲各一本帳：NoPoints 要在清單上、不能有帳本；其他每一款都要有。
+func ledgersOf(p Policy, d Deps) (map[GameID]Ledger, error) {
+	for _, g := range p.NoPoints {
+		if !slices.Contains(p.Games, g) {
+			return nil, fmt.Errorf("沒有積分的遊戲 %q 不在遊戲清單裡：%w", g, ErrInvalid)
+		}
+	}
+	out := make(map[GameID]Ledger, len(p.Games))
+	for _, g := range p.Games {
+		l, given := d.Ledgers[g]
+		switch points := !slices.Contains(p.NoPoints, g); {
+		case points && l == nil:
+			return nil, fmt.Errorf("%s 沒有接帳本：%w", g, ErrInvalid)
+		case !points && given:
+			return nil, fmt.Errorf("%s 沒有積分，不接帳本：%w", g, ErrInvalid)
+		case points:
+			out[g] = l
+		}
+	}
+	return out, nil
+}
+
+// matchesOf 是接上局紀錄的遊戲：要在清單上、在 NoDemo（示範登入人人可用，查不到真人的局紀錄，審查 #308 (1)），轉接器不能是 nil。
+func matchesOf(p Policy, d Deps) (map[GameID]MatchRecords, error) {
+	out := make(map[GameID]MatchRecords, len(d.Matches))
+	for g, m := range d.Matches {
+		if m == nil || !slices.Contains(p.Games, g) || !slices.Contains(p.NoDemo, g) {
+			return nil, fmt.Errorf("%s 的局紀錄：要在遊戲清單與 NoDemo 裡、不能是空的：%w", g, ErrInvalid)
+		}
+		out[g] = m
+	}
+	return out, nil
 }
 
 // Do 執行一道寫入指令。決定先落地，副作用照決定做：

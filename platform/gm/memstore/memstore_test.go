@@ -77,3 +77,48 @@ func TestLedgerFull(t *testing.T) {
 		t.Fatalf("餘額：要 %d，得到 %d、%v", memstore.MaxTx, b, err)
 	}
 }
+
+// 審查 (3)：查局紀錄的紀錄另算上限（MaxLookups），不吃指令的 MaxRecords：查詢灌不滿指令的額度、擋不住百家樂的調整；
+// 指令滿了照樣能查（反過來也一樣）。查詢到了自己的上限回 ErrStoreFull、不寫。
+func TestLookupsHaveTheirOwnCap(t *testing.T) {
+	ctx := t.Context()
+	a := memstore.NewAudit()
+	lookup := func(i int) gm.Record {
+		return gm.Record{Actor: "support-1", Roles: []gm.Role{gm.RoleSupport}, Command: gm.CommandID(fmt.Sprintf("q-%d", i)), Action: gm.ActionViewMatches, Outcome: gm.OutcomeDone}
+	}
+	cmd := func(i int) gm.Record {
+		return gm.Record{Actor: "operator-1", Roles: []gm.Role{gm.RoleOperator}, Command: gm.CommandID(fmt.Sprintf("c-%d", i)), Action: gm.ActionAdjust, Outcome: gm.OutcomeRefused}
+	}
+	for i := range memstore.MaxLookups {
+		if _, err := a.Append(ctx, lookup(i)); err != nil {
+			t.Fatalf("第 %d 筆查詢：%v", i+1, err)
+		}
+	}
+	if _, err := a.Append(ctx, lookup(memstore.MaxLookups)); !errors.Is(err, gm.ErrStoreFull) {
+		t.Fatalf("查詢滿了：要 ErrStoreFull，得到 %v", err)
+	}
+	for i := range memstore.MaxRecords {
+		if _, err := a.Append(ctx, cmd(i)); err != nil {
+			t.Fatalf("查詢滿了之後第 %d 筆指令：%v（查詢吃掉了指令的額度）", i+1, err)
+		}
+	}
+	if _, err := a.Append(ctx, cmd(memstore.MaxRecords)); !errors.Is(err, gm.ErrStoreFull) {
+		t.Fatalf("指令滿了：要 ErrStoreFull，得到 %v", err)
+	}
+	all, err := a.List(ctx, gm.Filter{})
+	if err != nil || len(all) != memstore.MaxLookups+memstore.MaxRecords {
+		t.Fatalf("要 %d 筆，得到 %d、%v", memstore.MaxLookups+memstore.MaxRecords, len(all), err)
+	}
+	if err := gm.VerifyChain(all); err != nil {
+		t.Fatalf("查詢與指令在同一條鏈上：%v", err)
+	}
+	b := memstore.NewAudit()
+	for i := range memstore.MaxRecords {
+		if _, err := b.Append(ctx, cmd(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Append(ctx, lookup(0)); err != nil {
+		t.Fatalf("指令滿了之後查詢：%v（指令吃掉了查詢的額度）", err)
+	}
+}

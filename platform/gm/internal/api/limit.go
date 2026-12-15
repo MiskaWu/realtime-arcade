@@ -12,6 +12,7 @@ import (
 )
 
 // 限流（每分鐘）。示範登入不用密碼，任何人都能拿到權杖，所以寫入另有全體的上限，擋住大量灌資料。
+// 查局紀錄另有每個帳號每小時的上限（LookupsPerHour）。
 const (
 	SessionsPerMinute     = 10  // 同一個來源登入
 	ReadsPerMinute        = 300 // 同一個來源讀取（含權杖錯誤的請求）
@@ -19,13 +20,18 @@ const (
 	WritesGlobalPerMinute = 600 // 所有來源合計的寫入
 )
 
+// LookupsPerHour 是每個帳號每小時查局紀錄的次數（ADR-0005 決策 11）：清單的每一頁、每一局的明細各算一次。
+// 超過回 429，不進服務，所以不寫稽核紀錄、不問遊戲。遊戲那邊另有自己的上限（ADR-0006 決策 6）。
+const LookupsPerHour = 60
+
 // maxBuckets 是限流表的上限：滿了先清掉已補滿的桶。
 const maxBuckets = 10_000
 
-// limiter 是每個 key 一個權杖桶：容量 n，每分鐘補滿。
+// limiter 是每個 key 一個權杖桶：容量 n，每 per 補滿（平均每 per/n 補一個）。
 type limiter struct {
 	mu      sync.Mutex
 	n       float64
+	per     time.Duration
 	buckets map[string]*bucket
 }
 
@@ -34,7 +40,12 @@ type bucket struct {
 	last   time.Time
 }
 
-func newLimiter(n int) *limiter { return &limiter{n: float64(n), buckets: map[string]*bucket{}} }
+func newLimiter(n int, per time.Duration) *limiter {
+	return &limiter{n: float64(n), per: per, buckets: map[string]*bucket{}}
+}
+
+// refill 是補回一個權杖要多久（429 的 Retry-After）。
+func (l *limiter) refill() time.Duration { return l.per / time.Duration(l.n) }
 
 func (l *limiter) allow(key string, now time.Time) bool {
 	l.mu.Lock()
@@ -43,7 +54,7 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	if !ok {
 		if len(l.buckets) >= maxBuckets {
 			for k, v := range l.buckets {
-				if now.Sub(v.last) >= time.Minute {
+				if now.Sub(v.last) >= l.per {
 					delete(l.buckets, k)
 				}
 			}
@@ -51,7 +62,7 @@ func (l *limiter) allow(key string, now time.Time) bool {
 		b = &bucket{tokens: l.n, last: now}
 		l.buckets[key] = b
 	}
-	b.tokens = min(l.n, b.tokens+l.n*now.Sub(b.last).Minutes())
+	b.tokens = min(l.n, b.tokens+l.n*float64(now.Sub(b.last))/float64(l.per))
 	b.last = now
 	if b.tokens < 1 {
 		return false

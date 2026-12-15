@@ -37,6 +37,7 @@ type page struct {
 var actionLabels = map[gm.Action]string{
 	gm.ActionViewGames:    "看遊戲狀態",
 	gm.ActionViewPlayer:   "玩家查詢",
+	gm.ActionViewMatches:  "查局紀錄",
 	gm.ActionViewRequests: "看申請",
 	gm.ActionViewAudit:    "看稽核紀錄",
 	gm.ActionAdjust:       "積分調整",
@@ -93,6 +94,7 @@ var codeLabels = map[gm.Code]string{
 	"game_cap":         "超過遊戲自己的調整上限",
 	"demo_game":        "示範身分不能動接上遊戲的帳",
 	"demo_request":     "正式帳號不能決定示範身分提出的申請",
+	"not_adjustable":   "這款沒有跨局的積分可以調整",
 }
 
 // stateLabels 是申請狀態的名稱（主控台的 data-states）。

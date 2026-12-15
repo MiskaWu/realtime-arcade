@@ -72,6 +72,9 @@ func (c Adjust) check(p Policy) error {
 }
 
 func (c Adjust) run(ctx context.Context, x *execution) verdict {
+	if slices.Contains(x.policy.NoPoints, c.Game) {
+		return refused(ErrNotAdjustable)
+	}
 	if x.demoBlocked(c.Game) {
 		return refused(ErrDemoGame)
 	}

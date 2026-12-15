@@ -40,6 +40,11 @@ type Input struct {
 	Amount  int64     `json:"amount,omitempty"`
 	Reason  string    `json:"reason,omitempty"`
 	Request RequestID `json:"request,omitempty"`
+	// 查局紀錄的範圍或局號（ADR-0005 決策 11）；只有查詢紀錄有，雜湊只在有值時才算進去。
+	From   string  `json:"from,omitempty"`
+	To     string  `json:"to,omitempty"`
+	Before string  `json:"before,omitempty"`
+	Match  MatchID `json:"match,omitempty"`
 }
 
 // Record 是一筆稽核紀錄，前後以雜湊串起來（Chain）。不記帳的指令一道一筆（成為申請、被拒、駁回）；要記帳的指令兩筆：
@@ -114,6 +119,13 @@ func digest(r Record) string {
 	put(strconv.FormatInt(r.Input.Amount, 10))
 	put(r.Input.Reason)
 	put(string(r.Input.Request))
+	// 查詢的欄位在 2026-12 才加：只在有值時連同名稱寫進去，之前的紀錄雜湊不變（TestOldRecordHashesUnchanged）。
+	for _, f := range [...]struct{ name, v string }{{"from", r.Input.From}, {"to", r.Input.To}, {"before", r.Input.Before}, {"match", string(r.Input.Match)}} {
+		if f.v != "" {
+			put(f.name)
+			put(f.v)
+		}
+	}
 	put(string(r.Outcome))
 	put(string(r.Code))
 	put(string(r.Request))

@@ -25,3 +25,6 @@ func SlotsTitles() []string {
 	}
 	return out
 }
+
+// PortVar 給測試對照服務名稱與埠變數的換法（ML4，和 deploy/bundle/per-env.sh 同一組例子）。
+var PortVar = portVar

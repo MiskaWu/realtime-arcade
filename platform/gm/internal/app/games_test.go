@@ -3,6 +3,8 @@ package app_test
 import (
 	"errors"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/app"
@@ -15,7 +17,10 @@ func TestParseGames(t *testing.T) {
   - {id: baccarat, name: 百家樂, link: {game: baccarat}}
   - {id: slots-a, name: 老虎機・甲, link: {game: slots, title: a}}
   - {id: slots-b, name: 老虎機・乙, link: {game: slots, title: b}}
-  - {id: memory-rush, name: 搶記憶體}
+  - {id: memory-rush, name: 搶記憶體, link: {game: memory-rush}, features: [matches], note: '每局從 1,000 起算'}
+  - {id: both, name: 兩者都有, link: {game: x-1}, features: [points, matches]}
+  - {id: stub, name: 只在後台, features: [points]}
+  - {id: n9, name: 數字開頭, link: {game: 9lives}}
 `
 	if err := app.ParseGames([]byte(ok)); err != nil {
 		t.Fatalf("合格的表被拒：%v", err)
@@ -34,6 +39,16 @@ func TestParseGames(t *testing.T) {
 		"同一個服務一列有款式一列沒有": "games:\n  - {id: a, name: 甲, link: {game: slots, title: x}}\n  - {id: b, name: 乙, link: {game: slots}}\n",
 		"同一個服務款式重複":      "games:\n  - {id: a, name: 甲, link: {game: slots, title: x}}\n  - {id: b, name: 乙, link: {game: slots, title: x}}\n",
 		"不認得的欄位":         "games:\n  - {id: a, name: 甲, port: 9200}\n",
+		"不認得的功能":         "games:\n  - {id: a, name: 甲, features: [wallet]}\n",
+		"功能重複":           "games:\n  - {id: a, name: 甲, features: [points, points]}\n",
+		"功能是空的":          "games:\n  - {id: a, name: 甲, features: []}\n",
+		"查局紀錄卻沒有 link":   "games:\n  - {id: a, name: 甲, features: [points, matches]}\n",
+		"沒有積分卻沒寫說明":      "games:\n  - {id: a, name: 甲, link: {game: a}, features: [matches]}\n",
+		"說明是空白":          "games:\n  - {id: a, name: 甲, link: {game: a}, features: [matches], note: ' '}\n",
+		"服務名稱連字號開頭":      "games:\n  - {id: a, name: 甲, link: {game: -rush}}\n",
+		"服務名稱連字號結尾":      "games:\n  - {id: a, name: 甲, link: {game: rush-}}\n",
+		"服務名稱有底線":        "games:\n  - {id: a, name: 甲, link: {game: memory_rush}}\n",
+		"服務名稱超過 40 字":    "games:\n  - {id: a, name: 甲, link: {game: " + strings.Repeat("a", 41) + "}}\n",
 		"不是 YAML":        "games: [\n",
 		"兩份文件":           "games:\n  - {id: a, name: 甲}\n---\ngames:\n  - {id: b, name: 乙}\n",
 	} {
@@ -87,5 +102,38 @@ func TestMaskedLogsEachServicePort(t *testing.T) {
 	}
 	if got["slots_port"] != uint16(9200) || got["baccarat_port"] != uint16(0) {
 		t.Errorf("日誌的埠 slots_port=%v baccarat_port=%v，要 9200 與 0", got["slots_port"], got["baccarat_port"])
+	}
+}
+
+// 驗收 ML4：服務名稱收連字號；埠變數是 MR_GM_<大寫、連字號換底線>_PORT。例子和 deploy/bundle/per-env.sh 的測試讀同一份。
+func TestPortVarMatchesDeploy(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../testdata/port_vars.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for line := range strings.Lines(string(raw)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		svc, want, ok := strings.Cut(line, "\t")
+		if !ok {
+			t.Fatalf("例子 %q 要是「服務<tab>變數」", line)
+		}
+		if got := app.PortVar(svc); got != want {
+			t.Errorf("%s 的埠變數 %s，要 %s", svc, got, want)
+		}
+		n++
+	}
+	if n < 3 {
+		t.Fatalf("例子只有 %d 筆", n)
+	}
+	if app.PortVar("40-chars-"+strings.Repeat("a", 31)) != "MR_GM_40_CHARS_"+strings.Repeat("A", 31)+"_PORT" {
+		t.Error("40 字的名稱換錯")
+	}
+	if err := app.ParseGames([]byte("games:\n  - {id: a, name: 甲, link: {game: " + strings.Repeat("a", 40) + "}}\n")); err != nil {
+		t.Errorf("剛好 40 字的服務名稱被拒：%v", err)
 	}
 }
