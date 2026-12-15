@@ -2,7 +2,8 @@
 # 由 deploy/bundle/build.sh 產生：只在 backoffice 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__、__BUILD__ 會換成實際值。
 # 檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，check.sh 擋）。
 # 模式看 MR_STAGE（platform/backoffice/README.md）：prod 是示範資料（契約替身與演練 bot 的數字）；next 讀內嵌的預備站設定、跑正式模式，
-# 開關打開的遊戲才經 svclink 去問（這一版三款都關，所以不連遊戲、不拿秘密）。兩種都不連資料庫，狀態放容器的暫存資料夾，重啟就重來。
+# 開關打開的遊戲才經 svclink 去問（這一版三款都關，所以不連遊戲、不拿秘密）。兩種都不連資料庫；狀態檔放自己的卷（__PROJECT__-x-backoffice.volume），
+# 重啟、換位子都還在（驗收 BR12）。界線倒退的標記要人工清除：podman exec __PROJECT__-backoffice-a /app/backoffice/server clear-regressed <遊戲>
 [Unit]
 Description=realtime-arcade 營運後台（__PROJECT__，位子 %i）
 
@@ -23,6 +24,9 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 Environment=MR_STAGE=__STAGE__
 Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
+# 狀態檔的資料夾：自己的卷的掛載點（check.sh 的 plat_volume）。根目錄唯讀，只有這裡寫得進去
+Environment=MR_STATE_DIR=/var/lib/backoffice
+Volume=__PROJECT__-x-backoffice.volume:/var/lib/backoffice
 __PER_ENV__
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s

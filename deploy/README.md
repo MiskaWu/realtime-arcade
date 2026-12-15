@@ -190,7 +190,7 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫、不掛卷；秘密只掛「依環境的設定」列給它的（預備站是正式帳號的設定檔與內部連線憑據，正式站什麼都不掛）；
 環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT` 與 `MR_STAGE`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
-營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；這一版不拿秘密、不連遊戲與資料庫、不掛卷（狀態在容器的暫存資料夾，重啟就重來；接上第一款遊戲時才加憑據與營運金鑰）；
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；這一版不拿秘密、不連遊戲與資料庫（接上第一款遊戲時才加憑據與營運金鑰）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `check.sh` 的 `plat_volume` 的能掛卷，而且只掛自己的（驗收 d-backoffice-real BR12）；
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
 `check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就開了寫入與登入，預備環境漏寫就只剩唯讀頁）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 

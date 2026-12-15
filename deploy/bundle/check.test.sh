@@ -148,17 +148,17 @@ s=$tmp/gm/$project/site.caddy
 if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$s"; then echo "通過：大廳的 GM 後台連到 /gm/"; else echo "失敗：大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 if grep -qE '^[[:space:]]*handle_path /gm/\*' "$s"; then echo "通過：/gm/ 轉送給 GM"; else echo "失敗：/gm/ 沒有轉送"; fail=1; fi
 if grep -qE 'lobby-tool-backoffice|/backoffice/|建置中|@building-' "$s"; then echo "失敗：沒部署的營運後台還列在大廳或站台設定"; fail=1; else echo "通過：沒部署的營運後台不列、不預留"; fi
-# 營運後台（deploy/services.json 的 backoffice）：放了就是大廳的「開啟」連到 /backoffice/、站台照遊戲一樣轉送；單元只有它自己的一個
+# 營運後台（deploy/services.json 的 backoffice）：放了就是大廳的「開啟」連到 /backoffice/、站台照遊戲一樣轉送；單元只有它自己的範本單元與狀態卷（BR12）
 s=$tmp/plat/$project/site.caddy
 if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$s"; then echo "通過：大廳的營運後台連到 /backoffice/"; else echo "失敗：大廳的營運後台沒連到 /backoffice/"; fail=1; fi
 if grep -qE '^[[:space:]]*handle_path /backoffice/\*' "$s"; then echo "通過：/backoffice/ 轉送給營運後台"; else echo "失敗：/backoffice/ 沒有轉送"; fail=1; fi
 bo_found=("$tmp/plat/$project/quadlet/"*backoffice*)
 bo_units=0
 for u in "${bo_found[@]}"; do [[ -e "$u" ]] && bo_units=$((bo_units + 1)); done
-if [[ "$bo_units" == 1 && -f "$tmp/plat/$project/quadlet/$project-x-backoffice@.container" ]]; then
-  echo "通過：營運後台只有自己的一個範本單元"
+if [[ "$bo_units" == 2 && -f "$tmp/plat/$project/quadlet/$project-x-backoffice@.container" && -f "$tmp/plat/$project/quadlet/$project-x-backoffice.volume" ]]; then
+  echo "通過：營運後台只有自己的範本單元與狀態卷"
 else
-  echo "失敗：營運後台的單元應該恰好一個（$project-x-backoffice@.container），現在 $bo_units 個"; fail=1
+  echo "失敗：營運後台的單元應該恰好兩個（$project-x-backoffice@.container 與 $project-x-backoffice.volume），現在 $bo_units 個"; fail=1
 fi
 if grep -qE 'lobby-tools|lobby-tool-|建置中|@building-' "$tmp/multi/$project/site.caddy"; then echo "失敗：沒部署後台的部署包還有後台區或預留"; fail=1; else echo "通過：沒部署後台時大廳沒有後台區、站台沒有預留"; fi
 # 正式環境放 GM 後台（envs 有 prod，裁決 D-2026-12-11-B-01）：這一版是唯讀示範頁，伺服器只收讀取、沒有任何寫入路徑（GM 線 GR5）。
@@ -209,7 +209,7 @@ if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-bo" baccarat
 else
   pb="$tmp/prod-bo/arcade"
   pb_units=("$pb/quadlet/"*backoffice*)
-  if [[ ${#pb_units[@]} == 1 && -f "$pb/quadlet/arcade-x-backoffice@.container" ]]; then echo "通過：正式包有營運後台的單元，恰好一個"; else echo "失敗：正式包的營運後台單元應該恰好一個（arcade-x-backoffice@.container）：${pb_units[*]}"; fail=1; fi
+  if [[ ${#pb_units[@]} == 2 && -f "$pb/quadlet/arcade-x-backoffice@.container" && -f "$pb/quadlet/arcade-x-backoffice.volume" ]]; then echo "通過：正式包有營運後台的範本單元與狀態卷"; else echo "失敗：正式包的營運後台應該恰好有範本單元與狀態卷（arcade-x-backoffice@.container、arcade-x-backoffice.volume）：${pb_units[*]}"; fail=1; fi
   if grep -qx 'Environment=MR_TRUSTED_PROXIES=172.30.0.2' "$pb/quadlet/arcade-x-backoffice@.container"; then echo "通過：正式包的營運後台帶 edge 的固定位址（限流照來源算）"; else echo "失敗：正式包的營運後台沒帶 MR_TRUSTED_PROXIES=172.30.0.2"; fail=1; fi
   if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$pb/site.caddy"; then echo "通過：正式大廳的營運後台連到 /backoffice/"; else echo "失敗：正式大廳的營運後台沒連到 /backoffice/"; fail=1; fi
   if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（這一包沒放 GM，大廳只列放了的後台）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
@@ -746,7 +746,16 @@ bo_cases=(
   "營運後台掛了 GM 的帳號檔|add_to Container $u_bo 'Secret=${project}_gm_accounts,type=mount,target=gm_accounts'|掛成檔案的秘密只來自 deploy/bundle/secrets.tsv"
   "營運後台拿了統計端點的網址|add_to Container $u_bo 'Environment=MR_BACKOFFICE_STATS_URL=http://$project-memory-rush-a:9100'|不給平台服務 backoffice 的變數"
   "營運後台加入資料庫的網路|add_to Container $u_bo 'Network=$project.network'|平台服務的單元只加入 edge.network"
-  "營運後台掛了卷|add_to Container $u_bo 'Volume=$project-db.volume:/var/lib/backoffice'|平台服務的單元不收 Volume="
+  # 狀態卷（驗收 BR12）：營運後台只掛自己的卷、而且要掛、MR_STATE_DIR 指到掛載點；別的單元不掛它，沒列在 plat_volume 的服務不收卷
+  "營運後台掛了資料庫的卷|add_to Container $u_bo 'Volume=$project-db.volume:/data'|只掛自己的卷"
+  "營運後台把自己的卷掛到別的路徑|sed -i.bak 's#^Volume=.*#Volume=$project-x-backoffice.volume:/data#' $u_bo|只掛自己的卷"
+  "營運後台沒掛卷|sed -i.bak '/^Volume=/d' $u_bo|要掛自己的卷"
+  "營運後台的狀態資料夾不在卷上|sed -i.bak 's#^Environment=MR_STATE_DIR=.*#Environment=MR_STATE_DIR=/tmp#' $u_bo|MR_STATE_DIR=/var/lib/backoffice"
+  "營運後台少了狀態資料夾|sed -i.bak '/^Environment=MR_STATE_DIR=/d' $u_bo|MR_STATE_DIR=/var/lib/backoffice"
+  "營運後台的卷檔不見了|rm quadlet/$project-x-backoffice.volume|部署包裡要有"
+  "遊戲單元掛了營運後台的卷|add_to Container quadlet/$project-x-slots@.container 'Volume=$project-x-backoffice.volume:/data'|卷只給它自己的單元掛"
+  "GM 掛了營運後台的卷|add_to Container $u_gm 'Volume=$project-x-backoffice.volume:/var/lib/backoffice'|平台服務的單元不收 Volume="
+  "沒列卷的平台服務多了自己的卷檔|printf '[Volume]\nVolumeName=$project-x-gm\n' >quadlet/$project-x-gm.volume|單元檔名要照固定格式"
   "營運後台帶了啟動參數|add_to Container $u_bo 'Exec=-listen 0.0.0.0:8090'|平台服務的單元不收 Exec="
   "營運後台換了進入點|sed -i.bak 's#^Entrypoint=.*#Entrypoint=/app/gm/server#' $u_bo|Entrypoint=/app/gm/server"
   "營運後台沒有信任代理的位址|sed -i.bak '/^Environment=MR_TRUSTED_PROXIES=/d' $u_bo|MR_TRUSTED_PROXIES 要是 edge-caddy 的固定位址"
