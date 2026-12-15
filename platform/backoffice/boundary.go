@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -54,15 +56,37 @@ func OpenTracker(path string) (*Tracker, error) {
 		return nil, err
 	}
 	t.last = g
-	lf, err := t.lockFile()
-	if err != nil {
+	if err := t.removeStaleTemp(); err != nil {
 		return nil, err
-	}
-	if err := lf.Close(); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrStateFile, err)
 	}
 	return t, nil
 }
+
+// removeStaleTemp 建檔案鎖（建不了就是卷寫不進去，開檔就失敗），並在鎖裡清掉寫到一半當掉留下的暫存檔（save 的 .state-*.json）。
+// 暫存檔只在別人拿著鎖寫檔時存在，所以拿到鎖時還在的都是殘檔（#240 資安快審建議二）。
+func (t *Tracker) removeStaleTemp() error {
+	lf, err := t.lockFile()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lf.Close() }()
+	if ferr := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); ferr != nil {
+		return fmt.Errorf("%w: 檔案鎖: %w", ErrStateFile, ferr)
+	}
+	stale, err := filepath.Glob(filepath.Join(filepath.Dir(t.path), tempPattern))
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrStateFile, err)
+	}
+	for _, f := range stale {
+		if rerr := os.Remove(f); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return fmt.Errorf("%w: 清殘檔: %w", ErrStateFile, rerr)
+		}
+	}
+	return nil
+}
+
+// tempPattern 是 save 寫暫存檔的檔名樣式（os.CreateTemp 把 * 換成亂數）。
+const tempPattern = ".state-*.json"
 
 // load 讀檔；沒有檔是空的狀態。
 func (t *Tracker) load() (map[string]*trackState, error) {
@@ -140,7 +164,7 @@ func (t *Tracker) save(g map[string]*trackState) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStateFile, err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(t.path), ".state-*.json")
+	tmp, err := os.CreateTemp(filepath.Dir(t.path), tempPattern)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStateFile, err)
 	}
@@ -233,6 +257,16 @@ func (t *Tracker) Detail(game string) (known, regressed bool, detail string) {
 		return false, false, ""
 	}
 	return true, s.Regressed, s.Detail
+}
+
+// Games 是狀態檔裡有的遊戲代號（排序過）；清除指令打錯代號時列給人看。
+func (t *Tracker) Games() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if g, err := t.load(); err == nil {
+		t.last = g
+	}
+	return slices.Sorted(maps.Keys(t.last))
 }
 
 // Clear 是人工確認後清除「界線倒退」標記。M 保留。部署時由進入點的 clear-regressed 指令呼叫（另一個行程開同一個檔）。

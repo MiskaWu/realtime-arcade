@@ -78,6 +78,10 @@ func TestClearRegressedCommand(t *testing.T) {
 		t.Errorf("沒有標記的那款：不用清、照實說，得到 %q %v", out.String(), err)
 	}
 
+	// #240 資安快審的建議三：打錯代號時列出狀態檔裡有的代號，照著重打就好
+	if err := command([]string{"clear-regressed", "bacarat"}, env, &out); !errors.Is(err, errUnknownGame) || !strings.Contains(err.Error(), "baccarat、slots") {
+		t.Errorf("打錯代號時要列出狀態檔裡有的代號（baccarat、slots），得到 %v", err)
+	}
 	for name, args := range map[string][]string{
 		"狀態檔裡沒有這款（打錯字）": {"clear-regressed", "bacarat"},
 		"少了遊戲":   {"clear-regressed"},
