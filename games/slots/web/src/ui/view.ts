@@ -10,6 +10,7 @@ import {
   linkText,
   replayText,
   restartText,
+  resultShow,
   startText,
   stopDialog,
 } from './copy';
@@ -44,8 +45,6 @@ export interface Actions {
 
 const COUNT_UP_MS = 500;
 const CYCLE_MS = 1300;
-/** 贏分是總押注的幾倍以上，數字會跳動。 */
-const BIG_WIN = 10;
 
 /** 離線時旋轉鍵換成「重新連線」（§12.1 條件 2：「已離線」與重新連線按鈕）。 */
 const canReconnect = (s: State): boolean => s.link === 'offline' && s.phase !== 'halted';
@@ -348,24 +347,17 @@ export class View {
   /** 補看的局（斷線期間完成）只標出結果，不演慶祝：不跳數字、不亮框，玩家才不會以為剛剛才贏（#85 U3）。 */
   private showResult(r: Round): void {
     this.shown = r;
-    const replay = this.state?.replay === true;
-    const won = r.totalWin >= r.totalBet;
+    const show = resultShow(r, this.state?.replay === true);
     const plan = this.plan(r);
-    const cheer = won && !replay;
-    this.text(
-      '.win .lb',
-      plan !== null ? holdLabel(plan) : r.totalWin > 0 && !won ? '回收' : '贏分',
-    );
-    let said = r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`;
-    if (replay) said = replayText(r);
-    this.text('.sr', said);
+    this.text('.win .lb', plan !== null ? holdLabel(plan) : show.label);
+    this.text('.sr', show.said);
     // 收集與滿盤獎畫在鎖定重轉的格子上；觸發的局連路數贏分也不在轉輪上標（播放層蓋著，框會透出來），寫在面板上。
     this.reels.light(plan === null ? baseWins(this.t, r) : [], r.window);
     if (plan !== null) this.hold?.show(plan);
-    this.main.classList.toggle('won', cheer);
-    this.main.classList.toggle('big', cheer && r.totalWin >= r.totalBet * BIG_WIN);
+    this.main.classList.toggle('won', show.cheer);
+    this.main.classList.toggle('big', show.big);
     // 鎖定重轉播放時贏分已經一路累計上來，不再從 0 數。
-    if (cheer && !this.still.matches && plan === null) this.countUp(r);
+    if (show.cheer && !this.still.matches && plan === null) this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
     if (plan !== null) {
       // 結束的那一行固定：路數與收下分開寫、相加等於贏分，不輪播（輪播到「收下」那一筆時會對不上大字）

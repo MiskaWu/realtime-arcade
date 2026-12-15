@@ -128,7 +128,7 @@ func TestVersionHashCoverage(t *testing.T) {
 	}
 }
 
-// neon-orchard §6：每輪 30 格、符號數、相鄰不同、三版的 Wild 與 7 在同一個索引、第 2–4 輪三版相同。
+// neon-orchard §6：每輪 30 格、符號數、相鄰不同（含頭尾）、每個視窗最多一個 Wild、三版的 Wild 與 7 在同一個索引、第 2–4 輪三版相同。
 func TestNeonOrchardReels(t *testing.T) {
 	t.Parallel()
 	tl := loadNeon(t, titles.FS)
@@ -151,6 +151,17 @@ func TestNeonOrchardReels(t *testing.T) {
 				}
 				if special := s <= 1 || base[reel][i] <= 1; special && s != base[reel][i] { // 0 = WILD、1 = SEVEN
 					t.Errorf("%s 第 %d 輪索引 %d 的 Wild 或 7 與 %s 不同位置", v.ID, reel+1, i, tl.Versions[0].ID)
+				}
+			}
+			for i := range strip { // 視窗是連續 Rows 格（含頭尾相接）：每一個視窗裡 Wild 最多一個
+				wilds := 0
+				for k := range tl.Model.Rows {
+					if strip[(i+k)%len(strip)] == 0 {
+						wilds++
+					}
+				}
+				if wilds > 1 {
+					t.Errorf("%s 第 %d 輪從索引 %d 起的 %d 格有 %d 個 Wild", v.ID, reel+1, i, tl.Model.Rows, wilds)
 				}
 			}
 			if got != counts[v.ID][reel] {

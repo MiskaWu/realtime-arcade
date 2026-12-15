@@ -175,6 +175,29 @@ export function replayText(r: Round): string {
   return `${head}：${r.totalWin >= r.totalBet ? '贏' : '回收'} ${fmt(r.totalWin)}`;
 }
 
+/** 贏分是總押注的幾倍以上算大獎，數字會跳動。 */
+const BIG_WIN = 10;
+
+/**
+ * 一局結果怎麼呈現：贏分欄的標籤、念給讀屏軟體的那一句、要不要演中獎與大獎。
+ * 贏分不到總押注叫回收、不演中獎，不把淨輸呈現成贏；補看的局只標結果、不演（#85 U3）。
+ * 鎖定重轉觸發的局，贏分欄的標籤由畫面層換成鎖定重轉的標籤。
+ */
+export function resultShow(
+  r: Round,
+  replay: boolean,
+): { label: string; said: string; cheer: boolean; big: boolean } {
+  const won = r.totalWin >= r.totalBet;
+  const cheer = won && !replay;
+  const plain = r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`;
+  return {
+    label: r.totalWin > 0 && !won ? '回收' : '贏分',
+    said: replay ? replayText(r) : plain,
+    cheer,
+    big: cheer && r.totalWin >= r.totalBet * BIG_WIN,
+  };
+}
+
 /** 連線膠囊的文字（§12.1 條件 2 的四級）；還沒進場時的重連中說「連線中」。 */
 /** 送出後重送過、或伺服器忙碌而退避過，就算「確認中」（§2.1、§12.2）。 */
 const CONFIRMING_TRIES = 1;

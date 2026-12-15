@@ -10,6 +10,7 @@ import {
   linkText,
   replayText,
   restartText,
+  resultShow,
   startText,
   stopDialog,
 } from './copy';
@@ -270,6 +271,49 @@ describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', (
     [1250, '斷線期間完成的局：贏 1,250'],
   ])('贏分 %i：%s', (win, text) => {
     expect(replayText(r(win))).toBe(text);
+  });
+});
+
+// 規章「贏分大於 0 但小於總押注時呈現為『回收』，不用中獎演出」：不把淨輸呈現成贏。
+describe('結果呈現：贏分欄、念出的那一句、要不要演中獎', () => {
+  const r = (totalWin: number): Round => ({
+    roundId: 'r1',
+    titleId: 'neon-orchard',
+    versionId: 'rtp96',
+    versionHash: 'h',
+    rulesVersion: 1,
+    lineBet: 5,
+    totalBet: 50,
+    commit: 'c1',
+    clientSeed: 'mine',
+    nonce: 3,
+    stops: [0, 0, 0, 0, 0],
+    window: [],
+    wins:
+      totalWin > 0
+        ? [{ line: 1, symbol: 'CHERRY', count: 3, multiplier: totalWin / 5, amount: totalWin }]
+        : [],
+    totalWin,
+    balanceBefore: 1000,
+    balanceAfter: 1000 - 50 + totalWin,
+    timeMs: 0,
+    values: [],
+    subs: [],
+  });
+
+  test.each([
+    // 贏分、補看、贏分欄、念出的那一句、演中獎、演大獎（總押注 50）
+    [0, false, '贏分', '沒有中獎', false, false],
+    [5, false, '回收', '回收 5', false, false],
+    [49, false, '回收', '回收 49', false, false],
+    [50, false, '贏分', '贏 50', true, false],
+    [499, false, '贏分', '贏 499', true, false],
+    [500, false, '贏分', '贏 500', true, true],
+    [0, true, '贏分', '斷線期間完成的局：沒有中獎', false, false],
+    [20, true, '回收', '斷線期間完成的局：回收 20', false, false],
+    [500, true, '贏分', '斷線期間完成的局：贏 500', false, false],
+  ])('贏分 %i、補看 %s：%s／%s，演中獎 %s、大獎 %s', (win, replay, label, said, cheer, big) => {
+    expect(resultShow(r(win), replay)).toEqual({ label, said, cheer, big });
   });
 });
 
