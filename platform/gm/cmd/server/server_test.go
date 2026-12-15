@@ -109,6 +109,30 @@ func TestEveryActionAndRoleHasLabel(t *testing.T) {
 	}
 }
 
+// 每個拒絕原因、結果、申請事件與申請狀態都有中文名稱：服務加了新的拒絕原因，這裡會先紅（gm.Codes 列出全部）。
+func TestEveryCodeAndStateHasLabel(t *testing.T) {
+	for _, c := range gm.Codes() {
+		if codeLabels[c] == "" {
+			t.Errorf("拒絕原因 %s 沒有名稱", c)
+		}
+	}
+	for _, o := range []gm.Outcome{gm.OutcomeDone, gm.OutcomePending, gm.OutcomeRefused, gm.OutcomeApplying} {
+		if outcomeLabels[o] == "" {
+			t.Errorf("結果 %s 沒有名稱", o)
+		}
+	}
+	for _, e := range []gm.Event{gm.EventApproving, gm.EventApproved, gm.EventRejected, gm.EventFailed, gm.EventExpired} {
+		if eventLabels[e] == "" {
+			t.Errorf("申請事件 %s 沒有名稱", e)
+		}
+	}
+	for _, s := range []gm.RequestState{gm.StatePending, gm.StateApproving, gm.StateApproved, gm.StateRejected, gm.StateFailed, gm.StateExpired} {
+		if stateLabels[s] == "" {
+			t.Errorf("申請狀態 %s 沒有名稱", s)
+		}
+	}
+}
+
 // 示範稽核紀錄是服務真的寫出來的：鏈驗得過、每一筆都在頁面上；鏈被改過時頁面寫驗證失敗，不是寫死的「通過」。
 func TestPageShowsDemoAuditChain(t *testing.T) {
 	h, v := testHandler(t)

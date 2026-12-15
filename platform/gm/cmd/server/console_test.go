@@ -111,13 +111,91 @@ func TestConsoleScriptStaysSafe(t *testing.T) {
 	}
 }
 
-// 角色與動作的名稱由伺服器的對照表給腳本（data-* 屬性），腳本裡不另抄一份。
+// 登入後的工作台（驗收 g-gm-console-ops O1–O3）：左側導覽三項、待決筆數掛在導覽上；查玩家的表單；
+// 調整積分是右側的強制回應對話框，動作列在本體之後（固定在底部），次要在左、主要在右；重複的列用 template 複製。
+func TestConsoleWorkbench(t *testing.T) {
+	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	for _, want := range []string{
+		`<div class="bench" id="bench" hidden>`,
+		`<nav class="side" aria-label="功能">`,
+		`data-view="player"`, `data-view="requests"`, `data-view="audit"`,
+		`<span class="count" id="open-count">`,
+		`<form id="search" class="search" role="search" method="post" novalidate>`,
+		`<input id="player-id" name="player" type="text"`,
+		`<select id="game" name="game">`,
+		`<button type="button" class="btn primary" id="open-adjust" aria-haspopup="dialog">調整積分</button>`,
+		`<dialog class="drawer" id="drawer" aria-labelledby="drawer-title">`,
+		`<form id="adjust" method="post" novalidate>`,
+		`<input type="radio" name="dir" value="credit" checked>`,
+		`<input type="radio" name="dir" value="debit">`,
+		`<input id="amount" name="amount" type="text" inputmode="numeric"`,
+		`<input id="reason" name="reason" type="text" maxlength="166"`,
+		`<template id="tpl-adj">`, `<template id="tpl-req">`, `<template id="tpl-done">`, `<template id="tpl-audit">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("工作台少了 %s", want)
+		}
+	}
+	order := func(where string, parts ...string) {
+		t.Helper()
+		at := -1
+		for _, p := range parts {
+			i := strings.Index(where, p)
+			if i < 0 || i < at {
+				t.Errorf("%q 要依序出現：%v", p, parts)
+				return
+			}
+			at = i
+		}
+	}
+	order(between(t, body, `<dialog`, `</dialog>`), `class="drawer-body"`, `class="drawer-foot actions"`,
+		`class="btn secondary" id="adjust-cancel"`, `class="btn primary" id="adjust-submit"`)
+	order(between(t, body, `<template id="tpl-req">`, `</template>`),
+		`data-act="ask-reject"`, `data-act="ask-approve"`, `data-act="cancel"`, `data-act="confirm"`)
+}
+
+// between 是 s 裡從 start 到其後第一個 end 的一段；找不到時記一個錯誤、回空字串。
+func between(t *testing.T, s, start, end string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(s, start)
+	if !ok {
+		t.Errorf("找不到 %s", start)
+		return ""
+	}
+	part, _, ok := strings.Cut(rest, end)
+	if !ok {
+		t.Errorf("%s 之後找不到 %s", start, end)
+	}
+	return part
+}
+
+// 主控台的頁面接的是這個環境的服務：示範的權限表與示範稽核紀錄只留在正式環境的唯讀示範頁。
+func TestConsoleHasNoDemoData(t *testing.T) {
+	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	for _, bad := range []string{`class="perm"`, "示範資料", "雜湊鏈"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("主控台的頁面不該有示範資料：找到 %s", bad)
+		}
+	}
+}
+
+// 角色、動作、結果、申請事件、拒絕原因、申請狀態的名稱由伺服器的對照表給腳本（data-* 屬性），腳本裡不另抄一份：
+// 腳本可以拿代碼做判斷，但不能有以代碼為鍵的名稱表。
 func TestConsoleLabelsComeFromServer(t *testing.T) {
 	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
-	for attr, keys := range map[string][]string{
-		"data-roles":   rolesOf(),
-		"data-actions": actionsOf(),
-	} {
+	codes := make([]string, 0, len(gm.Codes()))
+	for _, c := range gm.Codes() {
+		codes = append(codes, string(c))
+	}
+	lists := map[string][]string{
+		"data-roles":    rolesOf(),
+		"data-actions":  actionsOf(),
+		"data-outcomes": {"done", "pending", "refused", "applying"},
+		"data-events":   {"approving", "approved", "rejected", "failed", "expired"},
+		"data-codes":    codes,
+		"data-states":   {"pending", "approving", "approved", "rejected", "failed", "expired"},
+	}
+	for attr, keys := range lists {
 		m := regexp.MustCompile(attr + `="([^"]*)"`).FindStringSubmatch(body)
 		if m == nil {
 			t.Errorf("頁面少了 %s", attr)
@@ -137,9 +215,11 @@ func TestConsoleLabelsComeFromServer(t *testing.T) {
 			}
 		}
 	}
-	for _, code := range append(rolesOf(), actionsOf()...) {
-		if strings.Contains(string(consoleJS), `"`+code+`"`) {
-			t.Errorf("腳本裡抄了 %s 的名稱", code)
+	for _, keys := range lists {
+		for _, code := range keys {
+			if regexp.MustCompile(`[{,]\s*["']?` + regexp.QuoteMeta(code) + `["']?\s*:`).MatchString(string(consoleJS)) {
+				t.Errorf("腳本裡有以 %s 為鍵的名稱表", code)
+			}
 		}
 	}
 }
@@ -186,5 +266,25 @@ func TestStagingPageSignsIn(t *testing.T) {
 	}
 	if code, _, _ := do(t, prod.handler, http.MethodGet, "/gm/v1/info"); code != http.StatusNotFound {
 		t.Errorf("正式環境的 /gm/v1/info %d，要 404", code)
+	}
+}
+
+// 伺服器給的值（結果、狀態、代碼）不當樣式名：樣式名只有一個名稱空間，
+// 「done」曾同時是稽核紀錄的結果與「已處理」清單的版面樣式，生效的那幾格內距被清掉、和別格錯開。
+// 結果的顏色改掛在 data-outcome 屬性上，版面樣式怎麼取名都撞不到。
+func TestServerValuesAreNotClassNames(t *testing.T) {
+	js := string(consoleJS)
+	asClass := regexp.MustCompile(`class(?:List\.(?:add|toggle)\(|Name\s*=)[^;\n]*\b(?:rec|q|a|out|data|me|r)\.[a-z_]+`)
+	for _, m := range asClass.FindAllString(js, -1) {
+		t.Errorf("腳本把伺服器給的值當樣式名：%s", m)
+	}
+	css := string(styleCSS)
+	for _, o := range []string{"done", "pending", "refused", "applying"} {
+		if !strings.Contains(css, `.out[data-outcome="`+o+`"]`) {
+			t.Errorf("樣式表沒有用屬性替結果 %s 著色", o)
+		}
+		if regexp.MustCompile(`\.out\.` + o + `\b`).MatchString(css) {
+			t.Errorf("樣式表還在用樣式名 .out.%s 著色", o)
+		}
 	}
 }

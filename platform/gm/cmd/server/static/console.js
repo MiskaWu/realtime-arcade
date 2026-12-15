@@ -1,48 +1,82 @@
 "use strict";
-// GM 後台的主控台腳本：只有本機與預備環境的頁面載入它（正式環境的頁面沒有腳本，CSP 也不准）。這一版管登入與登出。
+// GM 後台的主控台腳本：只有本機與預備環境的頁面載入它（正式環境的頁面沒有腳本，CSP 也不准）。
+// 管登入與登出，以及登入後的工作台：查玩家、調整積分（右側抽屜）、待決申請的核准與駁回、稽核紀錄。
 // - 金鑰只放進登入請求的本文，送出後清掉欄位；這支腳本不把它存在任何地方。
 // - 權杖只放在這個分頁的 sessionStorage：關掉分頁就沒了，別的分頁拿不到。API 只認 Authorization 標頭（不認 cookie）。
-// - 畫面上的字一律用 textContent 寫，伺服器回的名稱不會變成 HTML。角色與動作的名稱由頁面的 data-* 給（和權限表同一份）。
+// - 畫面上的字一律用 textContent 寫，重複的列從頁面的 <template> 複製；伺服器回的名稱與原因不會變成 HTML。
+// - 角色、動作、結果、申請事件、拒絕原因、申請狀態的名稱由頁面的 data-* 給（和唯讀頁同一份），這裡不另抄。
+// - 寫入的指令編號由這裡產生；結果不明時保留編號、鎖住內容，重送用同一個編號，服務保證不會做兩次。
+// - 門檻、單筆上限、時間範圍、申請的有效期限都取自 GET /v1/me 的 limits；畫面上的預估只是提示，結果以服務回的為準。
 (() => {
   const root = document.getElementById("console");
   if (!root) {
     return;
   }
   const byId = (id) => document.getElementById(id);
+  const parse = (s) => {
+    try {
+      return JSON.parse(s || "{}");
+    } catch {
+      return {};
+    }
+  };
+  const names = {
+    role: parse(root.dataset.roles),
+    action: parse(root.dataset.actions),
+    outcome: parse(root.dataset.outcomes),
+    event: parse(root.dataset.events),
+    code: parse(root.dataset.codes),
+    state: parse(root.dataset.states),
+  };
+  const label = (table, code) => (code && table[code]) || code || "";
   const apiBase = root.dataset.api;
-  const roleNames = JSON.parse(root.dataset.roles || "{}");
-  const actionNames = JSON.parse(root.dataset.actions || "{}");
-  const form = byId("signin");
-  const account = byId("account");
-  const key = byId("key");
-  const submit = form.querySelector('button[type="submit"]');
-  const msg = byId("signin-msg");
-  const signedIn = byId("signed-in");
-  const headline = byId("headline");
-  const signout = byId("signout");
-  const title = byId("signin-title");
-  const note = byId("signin-note");
   const store = "gm.session";
-  // 格式和服務端一樣（platform/gm/internal/api/accounts.go）：帳號是小寫英數與連字號，金鑰是 32 位元組的 base64url（43 字元）。
-  const accountPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
-  const keyPattern = /^[A-Za-z0-9_-]{43}$/;
-  const hints = {
-    account: { el: byId("account-hint"), text: byId("account-hint").textContent, bad: "帳號是小寫英數與連字號，例如 ops-ming" },
-    key: { el: byId("key-hint"), text: byId("key-hint").textContent, bad: "金鑰是 43 個字元（英數、- 與 _），請整段貼上" },
-  };
-  let expiryTimer = 0;
+  const maxText = 500; // 原因與備註的上限（位元組），和服務的 gm.MaxText 相同
 
-  const say = (text, tone) => {
-    msg.textContent = text;
-    msg.className = tone === "info" ? "msg info" : "msg";
-    msg.hidden = text === "";
+  // ---- 共用的小工具 ----
+  const num = (n) => Math.abs(n).toLocaleString("en-US");
+  const plain = (n) => n.toLocaleString("en-US");
+  const signed = (n) => (n > 0 ? "+" : n < 0 ? "−" : "") + num(n);
+  const toneOf = (n) => (n > 0 ? "pos" : n < 0 ? "neg" : "");
+  const taipei = (iso) =>
+    new Date(iso).toLocaleString("zh-TW", {
+      timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+  const span = (sec) => (sec % 3600 === 0 ? sec / 3600 + " 小時" : sec % 60 === 0 ? sec / 60 + " 分鐘" : sec + " 秒");
+  const bytes = (s) => new TextEncoder().encode(s).length;
+  const invisible = /[\p{Cc}\p{Cf}]/u; // 服務不收控制字元與格式字元（例如反轉文字方向）
+  // shortId 是申請編號給人看的短寫：編號是「帳號:畫面產生的 32 個十六進位字」，只顯示後半的前 8 個字，完整的放在 title。
+  const shortId = (id) => {
+    const s = id.slice(id.lastIndexOf(":") + 1);
+    return s.length > 8 ? s.slice(0, 8) : s;
   };
-
-  const mark = (name, input, ok) => {
-    const h = hints[name];
-    input.setAttribute("aria-invalid", ok ? "false" : "true");
-    h.el.textContent = ok ? h.text : h.bad;
-    h.el.className = ok ? "hint" : "hint bad";
+  const putId = (el, f, id, prefix) => {
+    const node = part(el, f);
+    node.textContent = (prefix || "") + shortId(id);
+    node.title = id;
+  };
+  const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const clone = (id) => byId(id).content.firstElementChild.cloneNode(true);
+  const part = (el, f) => el.querySelector('[data-f="' + f + '"]');
+  const put = (el, f, text) => {
+    part(el, f).textContent = text;
+  };
+  const tint = (el, n) => {
+    const t = toneOf(n);
+    if (t) {
+      el.classList.add(t);
+    }
+  };
+  // note 在訊息列寫一句：tone 空的是錯誤（紅），info 是說明，ok 是完成。
+  const note = (el, text, tone) => {
+    el.textContent = text;
+    el.className = "msg" + (tone ? " " + tone : "");
+    el.hidden = text === "";
+  };
+  const mark = (hint, input, bad, text) => {
+    input.setAttribute("aria-invalid", bad ? "true" : "false");
+    hint.textContent = bad || text;
+    hint.className = bad ? "hint bad" : "hint";
   };
 
   const call = async (method, path, token, body) => {
@@ -67,6 +101,7 @@
     return { status: res.status, data };
   };
 
+  const offline = "連不上 GM 服務，請檢查網路後再試。";
   // 登入失敗一律同一句：帳號不存在、金鑰錯、帳號停用，服務端回的都是同一個 401，畫面也不分。
   const failText = (status) => {
     switch (status) {
@@ -84,7 +119,66 @@
         return "GM 服務出了問題（" + status + "），請稍後再試。";
     }
   };
-  const offline = "連不上 GM 服務，請檢查網路後再試。";
+  const readFail = (status) => {
+    switch (status) {
+      case 403:
+        return "你的帳號不能看這一項。";
+      case 429:
+        return "操作太頻繁，請一分鐘後再試。";
+      default:
+        return "GM 服務暫時讀不到資料（" + status + "），請稍後再試。";
+    }
+  };
+  // 寫入沒有留下結果的錯誤（結果不明的另外處理）。
+  const writeFail = (status, data) => {
+    switch (status) {
+      case 503:
+        return "這個環境關閉了寫入，沒有生效。";
+      case 429:
+        return "操作太頻繁，請一分鐘後再試。";
+      case 400:
+      case 413:
+        return "內容不合規定（例如原因有看不見的字元或太長），沒有生效。";
+      case 409:
+        return "這個指令編號已經用在別的內容，沒有生效；請再送一次。";
+      case 403:
+        return "你的帳號不能做這件事。";
+      default:
+        return "GM 服務出了問題（" + status + (data && data.code ? "，" + data.code : "") + "），沒有生效。";
+    }
+  };
+  // unknown 是結果不明：連不上，或服務回「用同一個編號重送」。這時不知道有沒有生效，要保留編號重送。
+  const unknown = (r) => !r || (r.status === 503 && r.data && r.data.retry_same_id === true);
+
+  // ---- 狀態 ----
+  let session = null; // { token, expires_at }
+  let me = null; // GET /v1/me
+  let games = []; // GET /v1/info 的 games
+  let limits = { adjust_threshold: 0, adjust_limit: 0, adjust_window_seconds: 0, request_ttl_seconds: 0 };
+  let expiryTimer = 0;
+  let pollTimer = 0;
+  const can = (action) => !!me && (me.allowed || []).includes(action);
+  const gameName = (id) => (games.find((g) => g.id === id) || { name: id }).name;
+
+  // ---- 登入與登出 ----
+  const intro = byId("intro");
+  const signinArea = byId("signin-area");
+  const bench = byId("bench");
+  const form = byId("signin");
+  const account = byId("account");
+  const key = byId("key");
+  const submit = form.querySelector('button[type="submit"]');
+  const msg = byId("signin-msg");
+  const headline = byId("headline");
+  const signout = byId("signout");
+  // 格式和服務端一樣（platform/gm/internal/api/accounts.go）：帳號是小寫英數與連字號，金鑰是 32 位元組的 base64url（43 字元）。
+  const accountPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
+  const keyPattern = /^[A-Za-z0-9_-]{43}$/;
+  const hints = {
+    account: { el: byId("account-hint"), text: byId("account-hint").textContent, bad: "帳號是小寫英數與連字號，例如 ops-ming" },
+    key: { el: byId("key-hint"), text: byId("key-hint").textContent, bad: "金鑰是 43 個字元（英數、- 與 _），請整段貼上" },
+  };
+  const markSignIn = (name, input, ok) => mark(hints[name].el, input, ok ? "" : hints[name].bad, hints[name].text);
 
   const saved = () => {
     try {
@@ -99,43 +193,43 @@
     return null;
   };
 
-  const taipei = (iso) =>
-    new Date(iso).toLocaleString("zh-TW", {
-      timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-    }) + "（台北）";
-
-  const names = (codes, table) => (codes || []).map((c) => table[c] || c).join("、");
-
-  const showForm = (text, tone) => {
+  const stopTimers = () => {
     clearTimeout(expiryTimer);
-    signedIn.hidden = true;
-    form.hidden = false;
-    title.textContent = "登入";
-    note.hidden = false;
+    clearInterval(pollTimer);
+  };
+
+  const showSignIn = (text, tone) => {
+    stopTimers();
+    if (drawer.open) {
+      drawer.close();
+    }
+    resetWork();
+    bench.hidden = true;
+    intro.hidden = false;
+    signinArea.hidden = false;
     headline.textContent = "用帳號與金鑰登入";
-    say(text, tone);
+    note(msg, text || "", tone);
   };
 
-  const showSignedIn = (session, me) => {
-    form.hidden = true;
-    say("");
-    byId("who-name").textContent = me.name || me.id;
-    byId("who-id").textContent = me.id;
-    byId("who-roles").textContent = names(me.roles, roleNames);
-    byId("who-until").textContent = taipei(session.expires_at);
-    byId("who-can").textContent = names(me.allowed, actionNames) || "沒有任何動作";
-    headline.textContent = "已登入：" + (me.name || me.id);
-    title.textContent = "目前登入";
-    note.hidden = true;
-    signedIn.hidden = false;
-    clearTimeout(expiryTimer);
-    expiryTimer = setTimeout(() => {
-      sessionStorage.removeItem(store);
-      showForm("登入已過期，請重新登入。", "info");
-    }, Math.max(0, Date.parse(session.expires_at) - Date.now()));
+  // expire 是登入在操作途中失效（服務回 401 或到期）：回到登入表單並說明，填到一半的內容不留。
+  const expire = () => {
+    sessionStorage.removeItem(store);
+    session = null;
+    me = null;
+    showSignIn("登入已過期，請重新登入。", "info");
+    account.focus();
   };
 
-  const setBusy = (busy) => {
+  // send 是登入後的請求：帶權杖，服務回 401 時回到登入表單。連不上時丟出例外，由呼叫端處理。
+  const send = async (method, path, body) => {
+    const r = await call(method, path, session ? session.token : "", body);
+    if (r.status === 401) {
+      expire();
+    }
+    return r;
+  };
+
+  const setSigningIn = (busy) => {
     submit.disabled = busy;
     submit.textContent = busy ? "登入中…" : "登入";
   };
@@ -146,40 +240,43 @@
     const k = key.value.replace(/\s+/g, ""); // 貼上時常多帶空白或換行；金鑰本身沒有空白
     const okAccount = accountPattern.test(id);
     const okKey = keyPattern.test(k);
-    mark("account", account, okAccount);
-    mark("key", key, okKey);
+    markSignIn("account", account, okAccount);
+    markSignIn("key", key, okKey);
     if (!okAccount || !okKey) {
-      say("");
+      note(msg, "");
       (okAccount ? key : account).focus();
       return;
     }
-    setBusy(true);
-    say("");
+    setSigningIn(true);
+    note(msg, "");
     try {
       const { status, data } = await call("POST", "sessions", "", { account: id, key: k });
       if (status === 201 && data && data.token) {
         key.value = "";
-        const session = { token: data.token, expires_at: data.expires_at };
+        session = { token: data.token, expires_at: data.expires_at };
         sessionStorage.setItem(store, JSON.stringify(session));
-        showSignedIn(session, data.me);
-        signout.focus();
+        enterBench(data.me);
         return;
       }
       if (status === 401) {
         key.value = "";
         key.focus();
       }
-      say(failText(status));
+      note(msg, failText(status));
     } catch {
-      say(offline);
+      note(msg, offline);
     } finally {
-      setBusy(false);
+      setSigningIn(false);
     }
   });
 
   signout.addEventListener("click", async () => {
-    const s = saved();
+    const s = session;
     sessionStorage.removeItem(store);
+    session = null;
+    me = null;
+    showSignIn("已登出。", "info");
+    account.focus();
     if (s) {
       try {
         await call("DELETE", "session", s.token);
@@ -187,42 +284,914 @@
         // 連不上也照樣在這一頁登出；權杖到期就失效
       }
     }
-    showForm("已登出。", "info");
-    account.focus();
   });
 
+  // ---- 工作台：導覽 ----
+  const views = { player: byId("view-player"), requests: byId("view-requests"), audit: byId("view-audit") };
+  const navs = Array.from(document.querySelectorAll(".nav-item"));
+  const workMsg = byId("work-msg");
+  const viewAllowed = (v) => can(v === "player" ? "player.view" : v === "requests" ? "request.view" : "audit.view");
+  let current = "player";
+
+  const show = (v, focus) => {
+    current = v;
+    for (const b of navs) {
+      if (b.dataset.view === v) {
+        b.setAttribute("aria-current", "page");
+      } else {
+        b.removeAttribute("aria-current");
+      }
+    }
+    for (const [name, el] of Object.entries(views)) {
+      el.hidden = name !== v;
+    }
+    if (v === "requests") {
+      loadRequests(false);
+    }
+    if (v === "audit") {
+      loadAudit();
+    }
+    if (focus) {
+      views[v].querySelector("h2").focus();
+    }
+  };
+  for (const b of navs) {
+    b.addEventListener("click", () => show(b.dataset.view, false));
+  }
+
+  const enterBench = (who) => {
+    me = who;
+    limits = me.limits || limits;
+    byId("me-name").textContent = me.name || me.id;
+    const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
+    byId("me-roles").textContent = me.demo ? roles + "・示範" : roles;
+    byId("me-until").textContent = "登入到 " + taipei(session.expires_at) + "（台北）";
+    for (const b of navs) {
+      b.hidden = !viewAllowed(b.dataset.view);
+    }
+    byId("req-note").textContent =
+      "超過門檻的調整要另一位核准人決定；提出的人不能決定自己的申請。申請 " + span(limits.request_ttl_seconds) + "內沒有人決定就失效。";
+    amountText = "正整數，單筆最多 " + plain(limits.adjust_limit) + "；寫 1,000、1，000 或全形數字都可以";
+    intro.hidden = true;
+    signinArea.hidden = true;
+    bench.hidden = false;
+    const first = ["player", "requests", "audit"].find(viewAllowed);
+    if (!first) {
+      note(workMsg, "你的帳號沒有可以在這一頁做的事；需要權限請找管理者。", "info");
+      for (const el of Object.values(views)) {
+        el.hidden = true;
+      }
+    } else {
+      show(first, false);
+      if (first === "player") {
+        playerId.focus();
+      } else {
+        views[first].querySelector("h2").focus();
+      }
+    }
+    loadRequests(true);
+    clearTimeout(expiryTimer);
+    expiryTimer = setTimeout(expire, Math.max(0, Date.parse(session.expires_at) - Date.now()));
+    pollTimer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadRequests(true);
+      }
+    }, 30000);
+  };
+
+  // resetWork 清掉登入後的所有內容（登出、過期時），下一個登入的人看不到上一位的資料。
+  const resetWork = () => {
+    note(workMsg, "");
+    player = null;
+    playerBox.hidden = true;
+    note(playerMsg, "");
+    search.reset();
+    describeGame();
+    requests = [];
+    decisions.clear();
+    asking.clear();
+    reqList.textContent = "";
+    reqDone.textContent = "";
+    note(reqMsg, "");
+    audit = { records: [], next: 0 };
+    auditRows.textContent = "";
+    note(auditMsg, "");
+    held = null;
+    unlockAdjust();
+  };
+
+  // ---- 玩家查詢 ----
+  const search = byId("search");
+  const playerId = byId("player-id");
+  const playerHint = byId("player-hint");
+  const playerHintText = playerHint.textContent;
+  const gameSel = byId("game");
+  const gameHint = byId("game-hint");
+  const playerMsg = byId("player-msg");
+  const playerBox = byId("player");
+  const openBtn = byId("open-adjust");
+  const blocked = byId("adjust-blocked");
+  const idPattern = /^[A-Za-z0-9._:-]{1,128}$/; // 和服務的 gm.ValidID 相同
+  let player = null; // GET /v1/players/{game}/{player} 的回應
+
+  const fillGames = () => {
+    gameSel.textContent = "";
+    for (const g of games) {
+      const o = document.createElement("option");
+      o.value = g.id;
+      o.textContent = g.name + (g.connected ? "（已接上遊戲）" : "（只在後台）");
+      gameSel.append(o);
+    }
+    describeGame();
+  };
+  const describeGame = () => {
+    const g = games.find((x) => x.id === gameSel.value);
+    gameHint.textContent = !g ? "" : g.connected ? "調整直接記進遊戲的帳" : "還沒接上，調整只記在後台";
+  };
+  gameSel.addEventListener("change", describeGame);
+
+  const renderPlayer = (p) => {
+    player = p;
+    byId("p-label").textContent = "玩家・" + p.game_name;
+    byId("p-id").textContent = p.player;
+    byId("p-balance").textContent = plain(p.balance);
+    const kind = byId("p-kind");
+    kind.textContent = p.connected ? "已接上遊戲" : "只在後台";
+    kind.className = "pill " + (p.connected ? "real" : "stub");
+    byId("p-kind-note").textContent = p.connected
+      ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
+      : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。";
+    let why = "";
+    if (!can("points.adjust")) {
+      why = can("request.approve") ? "核准角色不能提出調整：提出與核准由不同的人做。" : "你的角色只能查詢，不能調整。";
+    } else if (me.demo && p.connected) {
+      why = "示範身分不能動接上遊戲的帳；要用正式帳號登入。";
+    }
+    blocked.textContent = why;
+    blocked.hidden = why === "";
+    openBtn.hidden = why !== "";
+    const rows = byId("adj-rows");
+    rows.textContent = "";
+    for (const a of p.adjustments || []) {
+      const tr = clone("tpl-adj");
+      put(tr, "at", taipei(a.at));
+      if (a.request) {
+        putId(tr, "src", a.request, "申請 ");
+      } else {
+        put(tr, "src", "直接調整");
+      }
+      const by = a.by_name || a.by;
+      const who = a.approved_by ? "提出：" + by + "，核准：" + (a.approved_by_name || a.approved_by) : by;
+      put(tr, "what", a.reason + "（" + who + "）" + (a.demo ? "・示範" : ""));
+      const amt = part(tr, "amount");
+      amt.textContent = signed(a.amount);
+      tint(amt, a.amount);
+      rows.append(tr);
+    }
+    const none = rows.childElementCount === 0;
+    const empty = byId("adj-empty");
+    empty.textContent = none ? "這位玩家在" + p.game_name + "還沒有後台調整。" : "";
+    empty.hidden = !none;
+    byId("adj-wrap").hidden = none;
+    playerBox.hidden = false;
+  };
+
+  const loadPlayer = async (game, id) => {
+    note(playerMsg, "查詢中…", "info");
+    let r;
+    try {
+      r = await send("GET", "players/" + encodeURIComponent(game) + "/" + encodeURIComponent(id));
+    } catch {
+      note(playerMsg, offline);
+      return false;
+    }
+    if (r.status === 401) {
+      return false;
+    }
+    if (r.status === 200 && r.data) {
+      note(playerMsg, "");
+      renderPlayer(r.data);
+      return true;
+    }
+    player = null;
+    playerBox.hidden = true;
+    switch (r.status) {
+      case 404:
+        note(playerMsg, "查無玩家「" + id + "」：" + gameName(game) + "裡沒有這位玩家，請確認識別碼與遊戲。");
+        break;
+      case 400:
+        note(playerMsg, "識別碼或遊戲的格式不對。");
+        break;
+      case 403:
+        note(playerMsg, r.data && r.data.code === "demo_game" ? "示範身分不能查接上遊戲的帳。" : "你的帳號不能查玩家。");
+        break;
+      default:
+        note(playerMsg, readFail(r.status));
+    }
+    return false;
+  };
+
+  search.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const id = playerId.value.trim();
+    const ok = idPattern.test(id);
+    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白", playerHintText);
+    if (!ok) {
+      playerId.focus();
+      return;
+    }
+    loadPlayer(gameSel.value, id);
+  });
+
+  const openPlayer = async (game, id) => {
+    playerId.value = id;
+    gameSel.value = game;
+    describeGame();
+    mark(playerHint, playerId, "", playerHintText);
+    show("player", true);
+    await loadPlayer(game, id);
+  };
+
+  // ---- 調整積分的抽屜 ----
+  const drawer = byId("drawer");
+  const adjust = byId("adjust");
+  const dirs = Array.from(adjust.querySelectorAll('input[name="dir"]'));
+  const amount = byId("amount");
+  const amountHint = byId("amount-hint");
+  const reason = byId("reason");
+  const reasonHint = byId("reason-hint");
+  const preview = byId("preview");
+  const threshold = byId("threshold");
+  const result = byId("adjust-result");
+  const submitBtn = byId("adjust-submit");
+  const cancelBtn = byId("adjust-cancel");
+  const closeBtn = byId("drawer-close");
+  let amountText = "";
+  let held = null; // 結果不明、要用同一個編號重送的那一筆：{ id, game, player, amount, reason }
+  let busy = false;
+
+  // 金額：只收正整數（補發或扣回用上面的選項），千分位可以用半形或全形逗號，數字可以是全形；不改使用者填的字。
+  const readAmount = (s) => {
+    const half = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/，/g, ",").trim();
+    if (half === "") {
+      return { n: 0, error: "" };
+    }
+    const raw = /^[0-9]{1,3}(,[0-9]{3})+$/.test(half) ? half.replace(/,/g, "") : half;
+    if (!/^[0-9]+$/.test(raw)) {
+      return { n: 0, error: "金額只能填正整數，例如 300 或 1,000；要扣回請選上面的「扣回」" };
+    }
+    const n = Number(raw);
+    if (n === 0) {
+      return { n: 0, error: "金額要大於 0" };
+    }
+    if (n > limits.adjust_limit) {
+      return { n: 0, error: "單筆最多 " + plain(limits.adjust_limit) };
+    }
+    return { n, error: "" };
+  };
+  const textProblem = (s, required, what) => {
+    if (s.trim() === "") {
+      return required ? "請寫" + what : "";
+    }
+    if (bytes(s) > maxText) {
+      return what + "太長，請刪短一些";
+    }
+    if (invisible.test(s)) {
+      return what + "裡有看不見的控制字元，請重打一次";
+    }
+    return "";
+  };
+
+  // usedQuota 估「我」在時間範圍內對這位玩家直接生效的調整合計（取絕對值）：服務用同一個規則決定要不要成為申請。
+  const usedQuota = () => {
+    const since = Date.now() - limits.adjust_window_seconds * 1000;
+    let used = 0;
+    for (const a of player.adjustments || []) {
+      if (a.by === me.id && !a.approved_by && Date.parse(a.at) > since) {
+        used += Math.abs(a.amount);
+      }
+    }
+    return used;
+  };
+
+  // refresh 依目前填的內容更新抽屜：欄位下的說明或問題、預覽、門檻說明、主要按鈕的字。tried 時空白也標成問題。
+  const refresh = (tried) => {
+    if (held || !player) {
+      return { ok: false };
+    }
+    const credit = dirs[0].checked;
+    const a = readAmount(amount.value);
+    let amountBad = a.error || (tried && a.n === 0 ? "請填金額" : "");
+    if (!amountBad && a.n > 0 && !credit && a.n > player.balance) {
+      amountBad = "扣回 " + plain(a.n) + " 之後餘額會小於 0（目前 " + plain(player.balance) + "）";
+    }
+    mark(amountHint, amount, amountBad, amountText);
+    const reasonBad = textProblem(reason.value, tried, "原因");
+    mark(reasonHint, reason, reasonBad, "必填，寫進帳本附註與稽核紀錄；還能寫 " + (reason.maxLength - reason.value.length) + " 字");
+    const ok = a.n > 0 && !amountBad;
+    const used = usedQuota();
+    const total = used + a.n;
+    const th = limits.adjust_threshold;
+    const over = ok && total > th;
+    const win = span(limits.adjust_window_seconds);
+    const sofar = used ? "你 " + win + "內已直接調整這位玩家 " + plain(used) + "，加上這筆合計 " + plain(total) : "這筆 " + plain(a.n);
+    if (!ok) {
+      threshold.textContent =
+        win + "內對同一位玩家直接生效的調整合計超過 " + plain(th) + " 時，那一筆要另一位核准人核准。" +
+        (used ? "你 " + win + "內已直接調整這位玩家 " + plain(used) + "。" : "");
+    } else if (over) {
+      threshold.textContent = sofar + "，超過門檻 " + plain(th) + "：送出後成為申請，要另一位核准人在 " + span(limits.request_ttl_seconds) + "內核准。";
+    } else {
+      threshold.textContent = sofar + "，在門檻 " + plain(th) + " 以內，送出後直接生效。";
+    }
+    threshold.classList.toggle("over", over);
+    const delta = credit ? a.n : -a.n;
+    preview.hidden = !ok;
+    preview.textContent = ok
+      ? "給 " + player.player + (credit ? " 補發 " : " 扣回 ") + plain(a.n) + "：餘額 " + plain(player.balance) + " → " +
+        plain(player.balance + delta) + (over ? "，核准後才生效。" : "，送出後直接生效。") + (player.connected ? "" : "只記在後台，遊戲畫面看不到。")
+      : "";
+    submitBtn.textContent = over ? "送出申請" : "送出調整";
+    return { ok: ok && !reasonBad, delta, amountBad, reasonBad };
+  };
+
+  const showResult = (kind, title, body) => {
+    result.className = "result" + (kind ? " " + kind : "");
+    byId("result-title").textContent = title;
+    byId("result-body").textContent = body;
+    result.hidden = false;
+  };
+
+  const fillTarget = (game, id, balance) => {
+    byId("d-player").textContent = id;
+    byId("d-game").textContent = gameName(game);
+    byId("d-balance").textContent = balance === undefined ? "" : "餘額 " + plain(balance);
+  };
+
+  const lockAdjust = () => {
+    for (const el of [amount, reason, ...dirs]) {
+      el.disabled = true;
+    }
+    submitBtn.textContent = "用同一個編號再送一次";
+    cancelBtn.textContent = "放棄這筆";
+  };
+  const unlockAdjust = () => {
+    for (const el of [amount, reason, ...dirs]) {
+      el.disabled = false;
+    }
+    cancelBtn.textContent = "取消";
+  };
+  const clearAdjust = () => {
+    amount.value = "";
+    reason.value = "";
+    dirs[0].checked = true;
+  };
+
+  const setBusy = (b) => {
+    busy = b;
+    for (const el of [submitBtn, cancelBtn, closeBtn]) {
+      el.disabled = b;
+    }
+    if (b) {
+      submitBtn.textContent = "送出中…";
+    }
+  };
+
+  const openDrawer = () => {
+    if (!player) {
+      return;
+    }
+    if (held) {
+      fillTarget(held.game, held.player);
+      lockAdjust();
+    } else {
+      result.hidden = true;
+      clearAdjust();
+      fillTarget(player.game, player.player, player.balance);
+      refresh(false);
+    }
+    drawer.showModal();
+    (held ? submitBtn : amount).focus();
+  };
+  openBtn.addEventListener("click", openDrawer);
+  drawer.addEventListener("cancel", (ev) => {
+    if (busy) {
+      ev.preventDefault();
+    }
+  });
+  drawer.addEventListener("close", () => {
+    if (!bench.hidden && !openBtn.hidden) {
+      openBtn.focus();
+    }
+  });
+  closeBtn.addEventListener("click", () => drawer.close());
+  // 點抽屜外面的遮罩也是關掉（對話框本身沒有內距，點到的對象是對話框就是點在遮罩上）。
+  drawer.addEventListener("click", (ev) => {
+    if (ev.target === drawer && !busy) {
+      drawer.close();
+    }
+  });
+  for (const el of [amount, reason, ...dirs]) {
+    el.addEventListener("input", () => {
+      result.hidden = true;
+      refresh(false);
+    });
+  }
+
+  cancelBtn.addEventListener("click", async () => {
+    if (!held) {
+      drawer.close();
+      return;
+    }
+    // 放棄結果不明的那一筆：不再重送；它可能其實生效了，重新讀玩家讓清單說了算。
+    const h = held;
+    held = null;
+    unlockAdjust();
+    clearAdjust();
+    await loadPlayer(h.game, h.player);
+    if (player) {
+      fillTarget(player.game, player.player, player.balance);
+      refresh(false);
+    }
+    showResult("pending", "已放棄這筆", "如果它其實生效了，會出現在玩家的後台調整清單；沒有出現就是沒有生效。");
+    amount.focus();
+  });
+
+  adjust.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (busy) {
+      return;
+    }
+    let body = held;
+    if (!body) {
+      if (!player) {
+        return;
+      }
+      const s = refresh(true);
+      if (!s.ok) {
+        (s.amountBad ? amount : reason).focus();
+        return;
+      }
+      body = { id: newId(), game: player.game, player: player.player, amount: s.delta, reason: reason.value.trim() };
+    }
+    setBusy(true);
+    let r = null;
+    try {
+      r = await send("POST", "adjust", body);
+    } catch {
+      r = null;
+    }
+    setBusy(false);
+    if (r && r.status === 401) {
+      return;
+    }
+    const out = r && r.status === 200 && r.data ? r.data : null;
+    const what = body.player + " " + signed(body.amount);
+    if (out && out.outcome === "done") {
+      held = null;
+      unlockAdjust();
+      clearAdjust();
+      const before = player && player.player === body.player && player.game === body.game ? player.balance : undefined;
+      await loadPlayer(body.game, body.player);
+      const after = player ? player.balance : undefined;
+      fillTarget(body.game, body.player, after);
+      refresh(false);
+      const move = before !== undefined && after !== undefined ? "餘額 " + plain(before) + " → " + plain(after) + "；" : "";
+      showResult(
+        "",
+        "已生效：" + what,
+        move + (gameOf(body.game).connected ? "遊戲的帳與稽核紀錄都已寫入，玩家重新整理或下一局就看得到。" : "已記在後台與稽核紀錄，遊戲畫面看不到。"),
+      );
+      return;
+    }
+    if (out && out.outcome === "pending") {
+      held = null;
+      unlockAdjust();
+      clearAdjust();
+      refresh(false);
+      showResult("pending", "已送出申請 " + shortId(out.request) + "（" + what + "）", "核准前餘額不變；要另一位核准人在 " + span(limits.request_ttl_seconds) + "內核准。");
+      loadRequests(true);
+      return;
+    }
+    if (out && out.outcome === "refused") {
+      held = null;
+      unlockAdjust();
+      refresh(false);
+      showResult("bad", "沒有生效：" + label(names.code, out.code), "內容留著，改了可以再送。");
+      return;
+    }
+    if (out || unknown(r)) {
+      held = body;
+      lockAdjust();
+      showResult(
+        "bad",
+        "不確定有沒有生效",
+        (r ? "GM 服務或遊戲的帳沒有回應。" : "連不上 GM 服務。") +
+          "按「用同一個編號再送一次」會重送同一筆，服務保證不會做兩次；也可以按「放棄這筆」，再看玩家的調整清單確認。",
+      );
+      submitBtn.focus();
+      return;
+    }
+    held = null;
+    unlockAdjust();
+    refresh(false);
+    showResult("bad", "沒有生效", writeFail(r.status, r.data));
+  });
+  const gameOf = (id) => games.find((g) => g.id === id) || { connected: false };
+
+  // ---- 待決申請 ----
+  const reqList = byId("req-list");
+  const reqDone = byId("req-done");
+  const doneTitle = byId("done-title");
+  const reqEmpty = byId("req-empty");
+  const reqMsg = byId("req-msg");
+  const openCount = byId("open-count");
+  let requests = []; // GET /v1/requests 的 requests
+  const decisions = new Map(); // 申請編號 → 結果不明、要用同一個編號重送的決定 { id, kind, note }
+  const asking = new Map(); // 申請編號 → 開著的確認步驟 { kind, note }（重新整理清單時保留）
+  const expiredAt = (q) => Date.parse(q.expires_at) <= Date.now();
+
+  const leftText = (q) => {
+    if (q.state !== "pending") {
+      return label(names.state, q.state);
+    }
+    const mins = Math.ceil((Date.parse(q.expires_at) - Date.now()) / 60000);
+    return mins > 0 ? "剩 " + mins + " 分" : "已過期";
+  };
+
+  const renderCount = () => {
+    const n = requests.filter((q) => q.state === "pending" && !expiredAt(q)).length;
+    openCount.textContent = String(n);
+    openCount.classList.toggle("zero", n === 0);
+  };
+
+  const renderRequests = () => {
+    renderCount();
+    const open = requests
+      .filter((q) => q.state === "pending" || q.state === "approving")
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at));
+    const done = requests
+      .filter((q) => q.state !== "pending" && q.state !== "approving")
+      .sort((a, b) => Date.parse(b.decided_at || b.expires_at) - Date.parse(a.decided_at || a.expires_at))
+      .slice(0, 20);
+    reqList.textContent = "";
+    for (const q of open) {
+      reqList.append(card(q));
+    }
+    reqEmpty.hidden = open.length > 0;
+    reqDone.textContent = "";
+    for (const q of done) {
+      const li = clone("tpl-done");
+      putId(li, "id", q.id);
+      const amt = part(li, "amount");
+      amt.textContent = signed(q.amount);
+      tint(amt, q.amount);
+      put(li, "player", q.player);
+      const by = q.decided_by ? "（" + (q.decided_by_name || q.decided_by) + "）" : "";
+      put(li, "line", label(names.state, q.state) + by + (q.note ? "：" + q.note : ""));
+      reqDone.append(li);
+    }
+    doneTitle.hidden = done.length === 0;
+  };
+
+  const card = (q) => {
+    const el = clone("tpl-req");
+    putId(el, "id", q.id);
+    put(el, "left", leftText(q));
+    const amt = part(el, "amount");
+    amt.textContent = signed(q.amount);
+    tint(amt, q.amount);
+    const link = part(el, "player");
+    link.textContent = q.player;
+    link.setAttribute("aria-label", "查看" + gameName(q.game) + "玩家 " + q.player);
+    link.addEventListener("click", () => openPlayer(q.game, q.player));
+    put(el, "game", gameName(q.game));
+    put(el, "by", q.requester_name || q.requester);
+    put(el, "reason", q.reason);
+    const own = q.requester === me.id;
+    const approve = can("request.approve");
+    const reject = can("request.reject");
+    let why = "";
+    if (q.state === "approving") {
+      why = "核准了、正在記帳；原本的核准人用同一個編號重送就會完成。";
+    } else if (expiredAt(q)) {
+      why = "過了有效期限：沒有人決定，不會生效。";
+    } else if (own) {
+      why = "這是你提出的申請，不能自己決定，要另一位核准人決定。";
+    } else if (!approve && !reject) {
+      why = "等核准角色決定；你的角色不能核准。";
+    }
+    const n = part(el, "note");
+    n.textContent = why;
+    n.hidden = why === "";
+    const decide = part(el, "decide");
+    const actionable = q.state === "pending" && !expiredAt(q) && !own && (approve || reject);
+    decide.hidden = !actionable;
+    el.querySelector('[data-act="ask-approve"]').hidden = !approve;
+    el.querySelector('[data-act="ask-reject"]').hidden = !reject;
+    if (!actionable) {
+      return el;
+    }
+    const confirm = part(el, "confirm");
+    const input = part(el, "note-input");
+    const err = part(el, "confirm-err");
+    const go = el.querySelector('[data-act="confirm"]');
+    const say = part(el, "msg");
+    const ask = (kind, focus) => {
+      const prior = decisions.get(q.id);
+      const s = asking.get(q.id) || { kind, note: "" };
+      s.kind = prior ? prior.kind : kind;
+      asking.set(q.id, s);
+      decide.hidden = true;
+      confirm.hidden = false;
+      const credit = q.amount > 0;
+      const base = "給 " + q.player + (credit ? " 補發 " : " 扣回 ") + plain(Math.abs(q.amount));
+      if (s.kind === "approve") {
+        put(el, "confirm-text", "確定核准？" + base + "。核准後不能撤回，要更正就另提一筆調整。");
+        put(el, "note-label", "備註（選填，寫進稽核紀錄）");
+        go.textContent = "確定核准";
+        balanceLine(q, el);
+      } else {
+        put(el, "confirm-text", "駁回 " + shortId(q.id) + "：" + base + " 的申請。");
+        put(el, "note-label", "駁回理由（必填，寫進稽核紀錄）");
+        go.textContent = "確定駁回";
+      }
+      input.value = prior ? prior.note : s.note;
+      input.disabled = !!prior;
+      if (prior) {
+        go.textContent = "用同一個編號再送一次";
+      }
+      err.hidden = true;
+      if (focus) {
+        input.focus();
+      }
+    };
+    el.querySelector('[data-act="ask-approve"]').addEventListener("click", () => ask("approve", true));
+    el.querySelector('[data-act="ask-reject"]').addEventListener("click", () => ask("reject", true));
+    input.addEventListener("input", () => {
+      const s = asking.get(q.id);
+      if (s) {
+        s.note = input.value;
+      }
+      err.hidden = true;
+      input.setAttribute("aria-invalid", "false");
+    });
+    el.querySelector('[data-act="cancel"]').addEventListener("click", () => {
+      const s = asking.get(q.id);
+      asking.delete(q.id);
+      decisions.delete(q.id);
+      confirm.hidden = true;
+      decide.hidden = false;
+      note(say, "");
+      el.querySelector('[data-act="' + (s && s.kind === "reject" ? "ask-reject" : "ask-approve") + '"]').focus();
+    });
+    go.addEventListener("click", async () => {
+      const s = asking.get(q.id);
+      if (!s || busy) {
+        return;
+      }
+      let d = decisions.get(q.id);
+      if (!d) {
+        const problem = textProblem(input.value, s.kind === "reject", s.kind === "reject" ? "駁回理由" : "備註");
+        if (problem) {
+          err.textContent = problem;
+          err.hidden = false;
+          input.setAttribute("aria-invalid", "true");
+          input.focus();
+          return;
+        }
+        d = { id: newId(), kind: s.kind, note: input.value.trim() };
+      }
+      go.disabled = true;
+      go.textContent = "送出中…";
+      let r = null;
+      try {
+        r = await send("POST", d.kind, { id: d.id, request: q.id, note: d.note });
+      } catch {
+        r = null;
+      }
+      go.disabled = false;
+      if (r && r.status === 401) {
+        return;
+      }
+      const out = r && r.status === 200 && r.data ? r.data : null;
+      const what = shortId(q.id) + "（" + q.player + " " + signed(q.amount) + "）";
+      if (out && (out.outcome === "done" || out.outcome === "refused")) {
+        decisions.delete(q.id);
+        asking.delete(q.id);
+        if (out.outcome === "done") {
+          note(reqMsg, d.kind === "approve" ? "已核准 " + what + "，帳已記上。" : "已駁回 " + what + "。", "ok");
+        } else {
+          note(reqMsg, (d.kind === "approve" ? "沒有核准 " : "沒有駁回 ") + what + "：" + label(names.code, out.code) + "。");
+        }
+        await loadRequests(false);
+        reqMsg.focus();
+        if (player && player.player === q.player && player.game === q.game) {
+          loadPlayer(q.game, q.player);
+        }
+        return;
+      }
+      if (out || unknown(r)) {
+        decisions.set(q.id, d);
+        input.disabled = true;
+        go.textContent = "用同一個編號再送一次";
+        note(say, (r ? "GM 服務或遊戲的帳沒有回應" : "連不上 GM 服務") + "，不確定有沒有生效。按「用同一個編號再送一次」重送同一個決定，服務保證不會做兩次。");
+        return;
+      }
+      decisions.delete(q.id);
+      go.textContent = d.kind === "approve" ? "確定核准" : "確定駁回";
+      note(say, writeFail(r.status, r.data));
+    });
+    if (asking.has(q.id)) {
+      ask(asking.get(q.id).kind, false);
+    }
+    return el;
+  };
+
+  // balanceLine 在核准的確認步驟補上玩家目前的餘額與核准後的餘額（看得到玩家的角色才讀）。
+  const balanceLine = async (q, el) => {
+    if (!can("player.view")) {
+      return;
+    }
+    try {
+      const r = await send("GET", "players/" + encodeURIComponent(q.game) + "/" + encodeURIComponent(q.player));
+      if (r.status === 200 && r.data && el.isConnected) {
+        const text = part(el, "confirm-text");
+        const b = r.data.balance;
+        text.textContent += "玩家目前餘額 " + plain(b) + "，核准後 " + plain(b + q.amount) + "。";
+      }
+    } catch {
+      // 讀不到餘額就只顯示金額
+    }
+  };
+
+  // loadRequests 讀申請清單。quiet 時（每 30 秒、送出調整後）只在沒有人正在填確認步驟時重畫清單，筆數一律更新。
+  const loadRequests = async (quiet) => {
+    if (!me || !can("request.view")) {
+      return;
+    }
+    let r;
+    try {
+      r = await send("GET", "requests");
+    } catch {
+      if (!quiet) {
+        note(reqMsg, offline);
+      }
+      return;
+    }
+    if (r.status === 401) {
+      return;
+    }
+    if (r.status !== 200 || !r.data) {
+      if (!quiet) {
+        note(reqMsg, readFail(r.status));
+      }
+      return;
+    }
+    requests = r.data.requests || [];
+    const typing = asking.size > 0 || reqList.contains(document.activeElement);
+    if (quiet && typing) {
+      renderCount();
+      return;
+    }
+    renderRequests();
+  };
+  byId("req-refresh").addEventListener("click", () => {
+    note(reqMsg, "");
+    loadRequests(false);
+  });
+  reqMsg.tabIndex = -1;
+
+  // ---- 稽核紀錄 ----
+  const auditRows = byId("audit-rows");
+  const auditMsg = byId("audit-msg");
+  const auditEmpty = byId("audit-empty");
+  const auditWrap = byId("audit-wrap");
+  const page = 200;
+  const shown = 500;
+  let audit = { records: [], next: 0 };
+  let auditBusy = false;
+
+  // loadAudit 從上次讀到的地方往後讀到最新（每頁 200 筆，一次最多 50 頁），新的排在上面。
+  const loadAudit = async () => {
+    if (!me || !can("audit.view") || auditBusy) {
+      return;
+    }
+    auditBusy = true;
+    try {
+      for (let i = 0; i < 50; i++) {
+        let r;
+        try {
+          r = await send("GET", "audit?after=" + audit.next + "&limit=" + page);
+        } catch {
+          note(auditMsg, offline);
+          return;
+        }
+        if (r.status === 401) {
+          return;
+        }
+        if (r.status !== 200 || !r.data) {
+          note(auditMsg, readFail(r.status));
+          return;
+        }
+        const got = r.data.records || [];
+        audit.records.push(...got);
+        audit.next = r.data.next;
+        if (got.length < page) {
+          break;
+        }
+      }
+      note(auditMsg, audit.records.length > shown ? "只列最新的 " + shown + " 筆。" : "", "info");
+      renderAudit();
+    } finally {
+      auditBusy = false;
+    }
+  };
+
+  const renderAudit = () => {
+    const seqs = new Map(); // 同一道指令的紀錄：要記帳的有「記帳中」與結果兩筆，互相標出來
+    for (const rec of audit.records) {
+      const list = seqs.get(rec.command) || [];
+      list.push(rec.seq);
+      seqs.set(rec.command, list);
+    }
+    auditRows.textContent = "";
+    for (const rec of audit.records.slice(-shown).reverse()) {
+      const tr = clone("tpl-audit");
+      put(tr, "seq", String(rec.seq));
+      put(tr, "at", taipei(rec.at));
+      put(tr, "actor", rec.actor_name || rec.actor);
+      put(tr, "roles", (rec.roles || []).map((r) => label(names.role, r)).join("、") + (rec.demo ? "・示範" : ""));
+      put(tr, "action", label(names.action, rec.action));
+      if (!rec.player && rec.request) {
+        putId(tr, "target", rec.request, "申請 ");
+      } else {
+        put(tr, "target", rec.player || "");
+      }
+      put(tr, "amount", rec.amount ? signed(rec.amount) : "");
+      put(tr, "reason", rec.reason || "");
+      let text = names.event[rec.event] || label(names.outcome, rec.outcome);
+      if (rec.outcome === "refused") {
+        text += "：" + label(names.code, rec.code);
+      }
+      const same = seqs.get(rec.command) || [];
+      if (rec.outcome === "applying") {
+        text += same.length < 2 ? "，還沒有結果" : "，結果在第 " + same[1] + " 筆";
+      } else if (same.length === 2 && same[0] !== rec.seq) {
+        text += "（接續第 " + same[0] + " 筆）";
+      }
+      const out = part(tr, "outcome");
+      out.textContent = text;
+      if (rec.outcome) {
+        out.dataset.outcome = rec.outcome;
+      }
+      auditRows.append(tr);
+    }
+    const none = audit.records.length === 0;
+    auditEmpty.hidden = !none;
+    auditWrap.hidden = none;
+  };
+  byId("audit-refresh").addEventListener("click", loadAudit);
+
+  // ---- 開頁 ----
   const start = async () => {
     try {
       const { status, data } = await call("GET", "info", "");
-      if (status === 200 && data && !data.sign_in) {
-        for (const el of form.elements) {
-          el.disabled = true;
+      if (status === 200 && data) {
+        games = data.games || [];
+        fillGames();
+        if (!data.sign_in) {
+          for (const el of form.elements) {
+            el.disabled = true;
+          }
+          showSignIn(failText(404), "info");
+          return;
         }
-        showForm(failText(404), "info");
-        return;
       }
     } catch {
-      showForm(offline);
+      showSignIn(offline);
       return;
     }
     const s = saved();
     if (!s) {
       return;
     }
+    session = s;
     try {
       const { status, data } = await call("GET", "me", s.token);
       if (status === 200 && data) {
-        showSignedIn(s, data);
+        enterBench(data);
         return;
       }
       if (status === 401) {
-        sessionStorage.removeItem(store);
-        showForm("登入已過期，請重新登入。", "info");
+        expire();
         return;
       }
-      showForm(failText(status));
+      session = null;
+      showSignIn(failText(status));
     } catch {
-      showForm(offline);
+      session = null;
+      showSignIn(offline);
     }
   };
 
