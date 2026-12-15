@@ -189,6 +189,8 @@ export class TableUi {
   /** 頂列右上的「紀錄」（不縮放的那一層）與路單：兩個打開驗算面板的入口。 */
   private readonly rec: HTMLButtonElement;
   private readonly road: HTMLButtonElement;
+  /** 頂列（有純積分聲明）：蓋在牌桌上的框從它的下緣開始。 */
+  private readonly bar: HTMLElement;
   private readonly panel: VerifyPanel;
   /** 路單打開的局；還沒看過開牌是 null。 */
   private roadRound: string | null = null;
@@ -229,6 +231,7 @@ export class TableUi {
     this.overAction = mustButton(this.stage, '[data-act=over]');
     this.rec = mustButton(this.hud, '[data-testid=records]');
     this.road = mustButton(this.stage, '[data-h=dots]');
+    this.bar = must(this.stage, '.top');
     this.bind();
     this.bindLeave();
     new ResizeObserver(() => {
@@ -264,8 +267,7 @@ export class TableUi {
   private renderPanel(v: View): void {
     if (!this.panel.render(v.panel)) return;
     const open = v.panel.open;
-    this.stage.inert = open;
-    this.link.inert = open;
+    this.lockTable(open);
     this.rec.inert = open;
     if (!open) this.panel.focusOpener();
   }
@@ -460,10 +462,21 @@ export class TableUi {
     });
   }
 
+  /**
+   * 框開著時鎖住後面的牌桌與回大廳：不能按、不能聚焦。頂列的聲明不鎖：整個舞台設 inert 的話，
+   * 聲明雖然看得到，卻不能被讀出（輔助技術略過 inert），也量不到它在最上層（L-819）。
+   */
+  private lockTable(open: boolean): void {
+    for (const el of this.stage.children) {
+      if (el instanceof HTMLElement && el !== this.bar) el.inert = open;
+    }
+    this.road.inert = open;
+    this.link.inert = open;
+  }
+
   private askLeave(open: boolean): void {
     this.leave.hidden = !open;
-    this.stage.inert = open;
-    this.link.inert = open;
+    this.lockTable(open);
     (open ? must(this.leave, '[data-leave=stay]') : this.link).focus();
   }
 
@@ -506,6 +519,8 @@ export class TableUi {
       '--top-h',
       px(Math.ceil(Math.max(TOP_MIN[desk ? 'desk' : 'phone'], tall))),
     );
+    // 蓋在牌桌上的框（.modal：離開確認、驗算面板）從頂列下緣開始，換成不縮放那一層的座標（L-819）。
+    this.hud.style.setProperty('--bar-b', px(top + this.bar.offsetHeight * s));
     // 兩邊讓位之後，路單剩下的寬度放得下幾顆珠（舞台座標；clientWidth 不受縮放影響）。
     const size = desk ? 'desk' : 'phone';
     const fits = Math.floor((this.road.clientWidth + BEAD_GAP) / (BEAD[size] + BEAD_GAP));

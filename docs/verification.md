@@ -156,8 +156,9 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 測試（百家樂） | 斷言 |
 |---|---|
 | `verify.spec.ts` | 驗算面板（docs/acceptance/h-verify.md V5、V7）：(1) 從一局開頭看起、押莊 100、等到開牌，從右上「紀錄」打開那一局按「驗算這一局」：整局「相符」、四項都相符、派彩寫「1 注照賠率都對」；按牌那一項（「看怎麼算」）只展開那一項；Esc 關閉、焦點回到「紀錄」。(2) 視窗 844×390（手機橫放的最小尺寸）：`page.routeWebSocket` 在瀏覽器和伺服器之間把那一局的發牌訊息換掉一張（莊的第 2 張），從路單打開：整局「不符」、結論說「莊的第 2 張被換過」與「勝負沒有變」、牌那一項排第一且框出兩張（字沒被裁，lessons L-817）、承諾仍相符；捲動位置是 0，結論與四項的底都在捲動區裡（第一屏看得完） |
+| `notice.spec.ts` | 每個畫面都看得到純積分聲明（docs/acceptance/h-points-notice.md）：U1 五種視窗尺寸各一位玩家同桌，依序量載入中、下注中（押了一注）、離開確認、發牌中、結果、驗算面板的清單與結果、網路不穩、本局作廢、牌桌暫停、重新連線中、在別的分頁開著、有新版本；判斷用 tools/uicheck 的 notice 規則（存在、看得見、在畫面內、中心點最上層是它自己、字級不小於 12px）。異常的畫面在瀏覽器和伺服器之間做：擋住伺服器訊息、丟掉 Pong、送假的作廢與暫停訊息、用關線碼關掉連線；遮罩類的在量之前和量之後標題都要是那個畫面 |
 
-百家樂的 L4 由 `games/baccarat/web/playwright.config.ts` 起 `bin/server`（`MR_TEST_MODE=1`、記憶體裡的積分；埠 18180、管理埠 9190，加 `PORT_OFFSET`，和搶記憶體錯開）。一局約 21 秒，兩個測試合計約 1.5 分。截圖不屬於 L4：`games/baccarat/web/playwright.shots.config.ts`（四種視窗尺寸加平板直拿）。
+百家樂的 L4 由 `games/baccarat/web/playwright.config.ts` 起 `bin/server`（`MR_TEST_MODE=1`、記憶體裡的積分；埠 18180、管理埠 9190，加 `PORT_OFFSET`，和搶記憶體錯開）。一局約 21 秒，三個測試合計約 1.6 分。截圖不屬於 L4：`games/baccarat/web/playwright.shots.config.ts`（四種視窗尺寸加平板直拿）。
 
 要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。兩條都有 ESLint 規則擋舊寫法（lessons L-040）。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。

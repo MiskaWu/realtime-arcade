@@ -13,7 +13,7 @@ export const LOBBY_LINK = `<a class="lobby-link" href="${LOBBY_HREF}" data-testi
 /** 照實寫：玩家離開後伺服器照常處理他的注（spec/table.md T-L），下次進來的第一份快照附上那局結果（protocol.md last_result）。 */
 export const LEAVE_ASK = '這局已下注，離開後會照常開牌結算，下次回來會看到結果。確定回大廳？';
 
-export const LEAVE_DIALOG = `<div class="leave" data-h="leave" hidden>
+export const LEAVE_DIALOG = `<div class="leave modal" data-h="leave" hidden>
   <div role="alertdialog" aria-modal="true" aria-labelledby="leave-ask">
     <p id="leave-ask">${LEAVE_ASK}</p>
     <div class="leave-acts">

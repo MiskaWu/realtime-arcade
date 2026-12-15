@@ -898,10 +898,21 @@ body {
     0 0 0 2px #0a0f14,
     0 0 0 4px #3b9eff;
 }
+/* 蓋在牌桌上的框（離開確認、驗算面板，以及之後新加的）一律掛 .modal：從頂列下緣開始，不蓋住頂列。
+   頂列有純積分聲明，每個畫面都要看得到（憲法第 12 條）；--bar-b 由 table.ts 的 fit() 依舞台的位置與縮放算出。
+   遮罩在舞台裡、疊在頂列下面（L-814）；這一層在舞台之上，只能讓出位置（L-819）。e2e/notice.spec.ts 逐個畫面量。 */
+.modal {
+  position: absolute;
+  inset: var(--bar-b, 0px) 0 0;
+}
+/* 框開著時頂列照樣看得到，但裡面的按鈕不能按（inert）：調暗表示暫時不能用；聲明不調暗。 */
+.top button[inert],
+.hud > [inert] {
+  opacity: 0.45;
+}
+
 /* 先問一次：右邊「回大廳」是主要動作，左邊「留在這局」比它弱；點背景等於留下。 */
 .leave {
-  position: absolute;
-  inset: 0;
   display: grid;
   place-items: center;
   padding: 16px;
@@ -980,8 +991,6 @@ body {
   --ng: var(--hurry);
   /* 相符用綠：黃銅和不符的橘太近（介面審查 2026-12-15）；部分相符留黃銅虛線，金色只給贏。 */
   --ok: #5cc98a;
-  position: absolute;
-  inset: 0;
   background: rgb(5 8 11 / 55%);
   pointer-events: auto;
 }
