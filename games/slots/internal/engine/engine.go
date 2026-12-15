@@ -1,4 +1,4 @@
-// Package engine 把款式資料檔變成可以開獎的模型（docs/spec/engine.md）：讀 YAML、結構驗證 V1–V13、算版本雜湊、核對理論 RTP。
+// Package engine 把款式資料檔變成可以開獎的模型（docs/spec/engine.md）：讀 YAML、結構驗證 V1–V14、算版本雜湊、核對理論 RTP。
 // 這裡不放判獎邏輯，也不依款式分支；款式之間的差異只來自資料與註冊的機制。
 package engine
 
@@ -23,6 +23,13 @@ var (
 	ErrVersion     = errors.New("RTP 版本不合規")
 	ErrReels       = errors.New("輪帶不合規")
 	ErrRTPMismatch = errors.New("理論 RTP 與宣告值不同")
+	ErrStage       = errors.New("部署環境沒有可以開的款式")
+)
+
+// 款式開放的部署環境（engine.md §3.2 的 stages；值和部署的 MR_STAGE 相同）。
+const (
+	StageNext = "next" // 預備環境
+	StageProd = "prod" // 正式環境
 )
 
 // Registry 是機制的註冊表：id → 機制。在 main 明確建立，不是全域變數。
@@ -49,7 +56,11 @@ type Title struct {
 	Mechanics []mech.Compiled
 	Versions  []*Version // 照資料檔的順序
 	Default   *Version
+	Stages    []string // 開放的部署環境（StageNext、StageProd），照資料檔的順序；沒寫是只有 StageNext
 }
+
+// OpenIn 回答這一款是否在部署環境 stage 開放。
+func (t *Title) OpenIn(stage string) bool { return slices.Contains(t.Stages, stage) }
 
 // Version 是一款的一個 RTP 版本。
 type Version struct {
@@ -101,6 +112,24 @@ func LoadAll(fsys fs.FS, reg *Registry) (*Catalog, error) {
 
 // Titles 是全部款式，照 id 排序。
 func (c *Catalog) Titles() []*Title { return c.titles }
+
+// OpenIn 是在部署環境 stage 開放的款式（engine.md §3.2）：伺服器只載入它們，其他款式的 Hello 就是款式不存在。
+// stage 不認得、或一款都沒開，回 ErrStage：伺服器不帶著空的款式清單啟動。
+func (c *Catalog) OpenIn(stage string) (*Catalog, error) {
+	if stage != StageNext && stage != StageProd {
+		return nil, fmt.Errorf("部署環境 %q 不是 %s 或 %s: %w", stage, StageNext, StageProd, ErrStage)
+	}
+	out := &Catalog{}
+	for _, t := range c.titles {
+		if t.OpenIn(stage) {
+			out.titles = append(out.titles, t)
+		}
+	}
+	if len(out.titles) == 0 {
+		return nil, fmt.Errorf("部署環境 %s 沒有開放任何款式: %w", stage, ErrStage)
+	}
+	return out, nil
+}
 
 // Title 依 id 找款式。
 func (c *Catalog) Title(id string) (*Title, bool) {

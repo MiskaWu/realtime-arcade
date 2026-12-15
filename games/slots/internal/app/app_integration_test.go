@@ -68,9 +68,9 @@ func start(t *testing.T) *server {
 }
 
 // startWith 同 start，設定用 cfg；wrap 非 nil 時公開埠的處理器先經過它。
-func startWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler) *server {
+func startWith(t *testing.T, cfg config.Config, wrap func(http.Handler) http.Handler, opts ...Option) *server {
 	t.Helper()
-	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
+	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestRetriedSpinSettlesOnce(t *testing.T) {
 	id := ids.UUID()
 	c := s.enter(t, tok, "")
 	c.send(spinMsg(id, 10, c.commit)) // 送出就斷線，不等結果
-	for s.app.stores[0].Entries() == nil || len(s.app.stores[0].Entries()) < 2 {
+	for s.app.stores[title].Entries() == nil || len(s.app.stores[title].Entries()) < 2 {
 		time.Sleep(time.Millisecond)
 	}
 	_ = c.ws.CloseNow()

@@ -91,7 +91,7 @@ type compiled struct {
 
 // Info 見 mech.Info：總押注 = units × 線注，不再抽樣。
 func (c *compiled) Info() mech.Info {
-	return mech.Info{Canonical: c.canonical, Units: c.units}
+	return mech.Info{Canonical: c.canonical, Units: c.units, Judge: Mechanic{}.ID()}
 }
 
 // Apply 對每個一般符號判獎（engine.md §5.4 第 1–3 步），照符號順序輸出；線號一律 0。

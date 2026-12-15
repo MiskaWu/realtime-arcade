@@ -43,7 +43,7 @@ type Bot struct {
 	Malicious  *Malicious `json:"malicious"`
 }
 
-// Play 是族群在老虎機的玩法：款式（空字串用內建款式資料的第一款）、會押的線注（要在款式的選項裡）、兩局之間隔多久（毫秒，含兩端）。
+// Play 是族群在老虎機的玩法：款式（空字串用預設款式 titles.Default）、會押的線注（要在款式的選項裡）、兩局之間隔多久（毫秒，含兩端）。
 // 積分不夠押某個線注時改押付得起的較小線注；一個都付不起就不再轉。
 type Play struct {
 	Title    string   `json:"title"`

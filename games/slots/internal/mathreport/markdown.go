@@ -28,6 +28,7 @@ func (r *Report) Markdown() []byte {
 	w.line("由 `go run ./games/slots/cmd/mathreport` 產生，不要手改；款式資料或判獎改了而沒有重新產生，`TestReportsUpToDate` 會失敗。")
 	w.line("分數是精確值，小數與百分比四捨五入到小數第 4 位。總押注是線注的 %d 倍；以總押注為單位的數字與線注大小無關。", r.Versions[0].Stats.Units)
 	r.summary(w)
+	r.feature(w)
 	r.distribution(w)
 	r.volatility(w)
 	r.shares(w)
@@ -71,33 +72,111 @@ func portion(match func(win, units int64) bool) func(v *Version) string {
 
 func (r *Report) summary(w *writer) {
 	w.section("## 摘要")
-	w.line("理論 RTP 由解析式算出，窮舉走過全部停輪組合、每個都跑真正的判獎；兩者與宣告值精確相等，不相等就不會有這份報告。")
+	variance := item{"變異數（總押注²）", func(v *Version) string {
+		return v.Stats.Variance().RatString() + " ≈ " + v.Stats.Variance().FloatString(decimals)
+	}}
+	deviation := item{"標準差（總押注）", func(v *Version) string { return "≈ " + squareRoot(v.Stats.Variance()) }}
+	hash := item{"版本雜湊", func(v *Version) string { return fmt.Sprintf("`%x`", v.Hash) }}
+	if r.Versions[0].Feature == nil {
+		w.line("理論 RTP 由解析式算出，窮舉走過全部停輪組合、每個都跑真正的判獎；兩者與宣告值精確相等，不相等就不會有這份報告。")
+		w.line("")
+		r.rows(w, "項目", []item{
+			{"宣告 RTP", func(v *Version) string { return fractionPercent(v.RTP) }},
+			{"理論 RTP", func(v *Version) string { return fractionPercent(v.Analytic) }},
+			{"窮舉 RTP", func(v *Version) string { return fractionPercent(v.Stats.RTP()) }},
+			{"停輪組合數", func(v *Version) string { return comma(v.Stats.Cycle) }},
+			{"Σ 贏分（線注）", func(v *Version) string { return group(v.Stats.Sum().String()) }},
+			{"Σ 贏分²（線注²）", func(v *Version) string { return group(v.Stats.SumSquares().String()) }},
+			{"命中頻率（贏分 > 0）", portion(func(win, _ int64) bool { return win > 0 })},
+			{"贏分 ≥ 總押注", portion(func(win, units int64) bool { return win >= units })},
+			{"0 < 贏分 < 總押注", portion(func(win, units int64) bool { return win > 0 && win < units })},
+			variance, deviation,
+			{"最大贏分", func(v *Version) string {
+				win, n := v.Stats.Max()
+				return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
+			}},
+			hash,
+		})
+		return
+	}
+	name, _, _ := r.Versions[0].Feature.Describe()
+	w.line("理論 RTP 是各機制解析式的和。窮舉走過全部停輪組合、每個都跑真正的判獎；%s只看基本局盤面，每組停點依盤面歸類，", name)
+	w.line("再乘上%s在那一類的條件期望值與二階動差（複合和，engine.md §11 第 3 項）。兩者與宣告值精確相等，不相等就不會有這份報告。", name)
+	w.line("命中頻率與「贏分 ≥ 總押注」把觸發的局整個算進去：觸發的局%s最少就贏到總押注，產生報告時檢查過。", name)
 	w.line("")
+	whole := func(rate func(s *Stats) *big.Rat) func(v *Version) string {
+		return func(v *Version) string {
+			p := rate(v.Stats)
+			return comma(new(big.Int).Quo(new(big.Int).Mul(p.Num(), big.NewInt(v.Stats.Cycle)), p.Denom()).Int64()) + " = " + fractionPercent(p)
+		}
+	}
 	r.rows(w, "項目", []item{
 		{"宣告 RTP", func(v *Version) string { return fractionPercent(v.RTP) }},
 		{"理論 RTP", func(v *Version) string { return fractionPercent(v.Analytic) }},
-		{"窮舉 RTP", func(v *Version) string { return fractionPercent(v.Stats.RTP()) }},
-		{"停輪組合數", func(v *Version) string { return comma(v.Stats.Cycle) }},
-		{"Σ 贏分（線注）", func(v *Version) string { return group(v.Stats.Sum().String()) }},
-		{"Σ 贏分²（線注²）", func(v *Version) string { return group(v.Stats.SumSquares().String()) }},
-		{"命中頻率（贏分 > 0）", portion(func(win, _ int64) bool { return win > 0 })},
-		{"贏分 ≥ 總押注", portion(func(win, units int64) bool { return win >= units })},
-		{"0 < 贏分 < 總押注", portion(func(win, units int64) bool { return win > 0 && win < units })},
-		{"變異數（總押注²）", func(v *Version) string {
-			return v.Stats.Variance().RatString() + " ≈ " + v.Stats.Variance().FloatString(decimals)
+		{"窮舉與複合和 RTP", func(v *Version) string { return fractionPercent(v.Stats.RTP()) }},
+		{"其中基本局", func(v *Version) string {
+			return fractionPercent(new(big.Rat).SetFrac(v.Stats.Sum(), big.NewInt(v.Stats.Cycle*v.Stats.Units)))
 		}},
-		{"標準差（總押注）", func(v *Version) string { return "≈ " + squareRoot(v.Stats.Variance()) }},
-		{"最大贏分", func(v *Version) string {
+		{"其中" + name, func(v *Version) string { return fractionPercent(v.FeatureShare()) }},
+		{"停輪組合數", func(v *Version) string { return comma(v.Stats.Cycle) }},
+		{"Σ 基本局贏分（線注）", func(v *Version) string { return group(v.Stats.Sum().String()) }},
+		{"Σ 基本局贏分²（線注²）", func(v *Version) string { return group(v.Stats.SumSquares().String()) }},
+		{"基本局命中（贏分 > 0）", portion(func(win, _ int64) bool { return win > 0 })},
+		{"基本局贏分 ≥ 總押注", portion(func(win, units int64) bool { return win >= units })},
+		{"觸發" + name, whole((*Stats).TriggerRate)},
+		{"命中頻率（整局贏分 > 0）", whole((*Stats).HitRate)},
+		{"整局贏分 ≥ 總押注", whole((*Stats).GeBetRate)},
+		variance, deviation,
+		{"最大基本局贏分", func(v *Version) string {
 			win, n := v.Stats.Max()
 			return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
 		}},
-		{"版本雜湊", func(v *Version) string { return fmt.Sprintf("`%x`", v.Hash) }},
+		{"最大整局贏分", func(v *Version) string {
+			win := v.Stats.MaxWin()
+			return fmt.Sprintf("%s 線注 = %s 總押注", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1))
+		}},
+		hash,
 	})
 }
 
+// feature 是追加流程每個類別的表：組合數、條件期望值（總押注），加上追加流程自己的欄（例如鎖定重轉的 E[L]）。
+func (r *Report) feature(w *writer) {
+	f := r.Versions[0].Feature
+	if f == nil {
+		return
+	}
+	name, columns, values := f.Describe()
+	w.section("## " + name)
+	w.line("每個類別：落在這一類的停輪組合數、追加贏分的條件期望值與上下限（總押注）。類別 0 是沒觸發。")
+	for i := range r.Versions {
+		v := &r.Versions[i]
+		w.section("### " + v.ID)
+		w.header(append([]string{"類別", "組合數", "E[追加贏分]", "最少", "最多"}, columns...))
+		units := big.NewRat(v.Stats.Units, 1)
+		for k, c := range v.Stats.Classes {
+			if k == 0 || c.Count == 0 {
+				continue
+			}
+			cells := []string{
+				strconv.Itoa(k), comma(c.Count), new(big.Rat).Quo(c.Mean, units).FloatString(decimals + 2),
+				big.NewRat(c.Low, v.Stats.Units).FloatString(1), big.NewRat(c.High, v.Stats.Units).FloatString(1),
+			}
+			for _, x := range values(k) {
+				cells = append(cells, x.FloatString(decimals+2))
+			}
+			w.row(cells)
+		}
+	}
+}
+
 func (r *Report) distribution(w *writer) {
-	w.section("## 贏分分布")
-	w.line("停輪組合數。")
+	if r.Versions[0].Feature == nil {
+		w.section("## 贏分分布")
+		w.line("停輪組合數。")
+	} else {
+		w.section("## 基本局贏分分布")
+		w.line("停輪組合數，只算基本局；追加流程的贏分是隨機的，不在這張表。")
+	}
 	w.line("")
 	items := make([]item, 0, len(r.Versions[0].Stats.Buckets()))
 	for i, b := range r.Versions[0].Stats.Buckets() {
@@ -124,8 +203,7 @@ func (r *Report) volatility(w *writer) {
 			return mark(v.Stats.HitRate().Cmp(lowHitRate) >= 0, percent(v.Stats.HitRate()))
 		}},
 		{"最大贏分 ≤ " + lowMaxWin.RatString() + " 總押注", func(v *Version) string {
-			win, _ := v.Stats.Max()
-			most := big.NewRat(win, v.Stats.Units)
+			most := big.NewRat(v.Stats.MaxWin(), v.Stats.Units)
 			return mark(most.Cmp(lowMaxWin) <= 0, most.FloatString(1))
 		}},
 	})
@@ -135,9 +213,13 @@ func (r *Report) shares(w *writer) {
 	w.section("## 各符號對 RTP 的貢獻")
 	w.line("窮舉裡每一筆中獎的倍數歸給它的符號（路數的一筆是賠付 × 路數）。")
 	w.line("")
-	items := make([]item, 0, len(r.Title.Model.Symbols))
+	items := make([]item, 0, len(r.Title.Model.Symbols)+1)
 	for i, s := range r.Title.Model.Symbols {
 		items = append(items, item{s.ID, func(v *Version) string { return fractionPercent(v.Shares()[i]) }})
+	}
+	if f := r.Versions[0].Feature; f != nil {
+		name, _, _ := f.Describe()
+		items = append(items, item{name, func(v *Version) string { return fractionPercent(v.FeatureShare()) }})
 	}
 	r.rows(w, "符號", items)
 }
@@ -176,15 +258,25 @@ func (r *Report) monteCarlo(w *writer) {
 	}
 	w.line("容許範圍是 5 個標準差。測試每次另外跑一個隨機種子，不列在這裡。")
 	w.line("")
-	w.header([]string{"版本", "種子", "RTP", "命中頻率", "結果"})
+	feature := r.Versions[0].Feature != nil
+	header := []string{"版本", "種子", "RTP", "命中頻率", "結果"}
+	if feature {
+		header = []string{"版本", "種子", "RTP", "命中頻率", "觸發頻率", "結果"}
+	}
+	w.header(header)
 	for i := range r.Versions {
 		v := &r.Versions[i]
 		for _, s := range v.Samples {
 			result := "在範圍內"
-			if rtp, hit := s.Check(v.Stats); !rtp || !hit {
+			// 沒有追加流程的款式也檢查觸發：窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額或子局的局。
+			if rtp, hit := s.Check(v.Stats); !rtp || !hit || !s.CheckTriggers(v.Stats) {
 				result = "超出範圍"
 			}
-			w.row([]string{v.ID, "`" + s.Seed + "`", percent(big.NewRat(s.Won, s.Spins*v.Stats.Units)), percent(big.NewRat(s.Hits, s.Spins)), result})
+			cells := []string{v.ID, "`" + s.Seed + "`", percent(big.NewRat(s.Won, s.Spins*v.Stats.Units)), percent(big.NewRat(s.Hits, s.Spins))}
+			if feature {
+				cells = append(cells, percent(big.NewRat(s.Triggers, s.Spins)))
+			}
+			w.row(append(cells, result))
 		}
 	}
 }

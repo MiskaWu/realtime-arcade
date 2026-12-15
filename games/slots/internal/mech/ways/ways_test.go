@@ -225,7 +225,7 @@ func TestExpectedReturnRejectsStrips(t *testing.T) {
 func TestLoadedParams(t *testing.T) {
 	t.Parallel()
 	got := neonQuarry(t).Mechanics[0].Info()
-	want := mech.Info{Canonical: "min_count=3;units=25", Units: 25}
+	want := mech.Info{Canonical: "min_count=3;units=25", Units: 25, Judge: "ways"}
 	if got != want {
 		t.Errorf("Info = %+v，要 %+v", got, want)
 	}

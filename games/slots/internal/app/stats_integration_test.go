@@ -51,9 +51,15 @@ type statsServer struct {
 
 func startWithoutStatsLink(t *testing.T) *statsServer {
 	t.Helper()
+	return startStatsIn(t, "")
+}
+
+// startStatsIn 同 startWithoutStatsLink，部署環境是 stage（空字串當正式環境，engine.md §3.2）。
+func startStatsIn(t *testing.T, stage string) *statsServer {
+	t.Helper()
 	cfg := config.Config{
 		JWTSecret: []byte(l3Secret), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second, Build: "l3-build", Conn: looseConn,
-		DrillKeys: [][]byte{[]byte(l3DrillKey), []byte(l3OldDrillKey)},
+		DrillKeys: [][]byte{[]byte(l3DrillKey), []byte(l3OldDrillKey)}, Stage: stage,
 	}
 	a, err := New(cfg, slog.New(slog.DiscardHandler), clock.Real{})
 	if err != nil {
@@ -119,14 +125,26 @@ func TestStatsEndpointsAreNotOnThePublicPort(t *testing.T) {
 	}
 }
 
-// 驗收 S9：Describe 的部署版本是設定給的，理論 RTP 就是款式資料的，每一款的每一個版本都在、都有變異數。
+// 驗收 S9：Describe 的部署版本是設定給的，理論 RTP 就是款式資料的，在這個部署環境開放的每一款的每一個版本都在、都有變異數；
+// 沒開放的款式不在（engine.md §3.2）。
 func TestDescribeMatchesTitleData(t *testing.T) {
-	s := startWithoutStatsLink(t)
+	for _, stage := range []string{engine.StageProd, engine.StageNext} {
+		describeMatches(t, stage)
+	}
+}
+
+func describeMatches(t *testing.T, stage string) {
+	t.Helper()
+	s := startStatsIn(t, stage)
 	reg, err := engine.NewRegistry(mechset.All()...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cat, err := engine.LoadAll(titles.FS, reg)
+	all, err := engine.LoadAll(titles.FS, reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := all.OpenIn(stage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +163,13 @@ func TestDescribeMatchesTitleData(t *testing.T) {
 				}
 			}
 			if found == nil || found.GetRtp() != want || found.PayoutVariancePerUnit == nil {
-				t.Fatalf("%s %s 的理論 RTP：%v（款式資料 %v）", title.Model.ID, v.ID, found, want)
+				t.Fatalf("%s：%s %s 的理論 RTP：%v（款式資料 %v）", stage, title.Model.ID, v.ID, found, want)
 			}
 			n++
 		}
 	}
 	if len(d.GetTheoreticalRtps()) != n {
-		t.Fatalf("理論 RTP 有 %d 筆，款式資料有 %d 個版本", len(d.GetTheoreticalRtps()), n)
+		t.Fatalf("%s：理論 RTP 有 %d 筆，開放的款式有 %d 個版本", stage, len(d.GetTheoreticalRtps()), n)
 	}
 }
 

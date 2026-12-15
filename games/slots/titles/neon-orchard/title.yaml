@@ -23,3 +23,5 @@ versions:
   - {id: rtp94, reels: reels/rtp94.yaml, rtp: "47/50"}
   - {id: rtp92, reels: reels/rtp92.yaml, rtp: "23/25"}
 default_version: rtp96
+# 開放的部署環境（engine.md §3.2）：不進版本雜湊。
+stages: [next, prod]

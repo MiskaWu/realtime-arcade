@@ -144,14 +144,21 @@ func (c *compiled) Info() mech.Info {
 }
 
 // Bind 記下判獎機制的 units：面額與滿盤獎是總押注的倍數，存成線注的倍數要乘它（engine.md §5.6）。
+// 判獎機制只接 ways 或 lines（V8 最後一項）：鎖定重轉只看盤面收集，不呼叫判獎機制，別種判獎的 units 意思未定。
 func (c *compiled) Bind(evaluator mech.Compiled) error {
-	u := evaluator.Info().Units
-	if u < 1 {
+	info := evaluator.Info()
+	if !slices.Contains(judges(), info.Judge) {
+		return fmt.Errorf("%w: 判獎機制是 %q，只接 %v", ErrParams, info.Judge, judges())
+	}
+	if info.Units < 1 {
 		return fmt.Errorf("%w: 判獎機制沒有 units", ErrParams)
 	}
-	c.units = u
+	c.units = info.Units
 	return nil
 }
+
+// judges 是鎖定重轉接得上的判獎機制（engine.md §5.6 V8）；機制不留套件層狀態，所以寫成函式。
+func judges() []string { return []string{"lines", "ways"} }
 
 // Apply 照 engine.md §5.6 的步驟，接在判獎機制之後；亂數照 game-rules §4 接在停點之後。
 func (c *compiled) Apply(s *sim.Spin) error {

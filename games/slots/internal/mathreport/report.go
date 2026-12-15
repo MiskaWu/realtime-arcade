@@ -25,10 +25,21 @@ type Report struct {
 // Version 是一個 RTP 版本的數學。
 type Version struct {
 	*engine.Version
-	Analytic *big.Rat     // 解析式的理論 RTP
+	Analytic *big.Rat     // 解析式的理論 RTP（全部機制的期望值加總）
 	Combos   []mech.Combo // 單一條線的賠付組合表；判獎機制沒有提供時（例如路數）是空的
-	Stats    *Stats       // 全窮舉
+	Stats    *Stats       // 全窮舉；有追加流程時是基本局的窮舉加上複合和
+	Feature  Compound     // 追加流程；只有判獎機制時是 nil
 	Samples  []Sample     // 固定種子的蒙地卡羅
+}
+
+// Compound 是只看基本局盤面的追加流程（engine.md §11 第 3 項，例如鎖定重轉）：盤面先歸成類別，同一類別的追加贏分同分布、
+// 與基本局的贏分只透過類別相關；類別 0 是沒觸發，追加贏分恆為 0。單位是線注。
+type Compound interface {
+	Classifier
+	Moments(class int) (mean, second *big.Rat) // 追加贏分的條件期望值與二階動差
+	Bounds(class int) (low, high int64)        // 追加贏分的下限與上限，兩者都要碰得到
+	// Describe 是報告裡這個追加流程的名稱，以及「每個類別」那張表多的欄名與值（例如鎖定重轉每個起始顆數的 E[L]）。
+	Describe() (name string, columns []string, values func(class int) []*big.Rat)
 }
 
 // comboTable 是判獎機制可以另外提供的賠付組合表（固定線有、路數沒有）。
@@ -37,27 +48,21 @@ type comboTable interface {
 }
 
 // Analyze 算出一款每個版本的數學，並以窮舉核對解析式；兩者不一致就是 ErrCrossCheck。
-// 目前只支援單一判獎機制：有追加流程的款式無法全窮舉（engine.md §10 第 3 項）。
+// 支援一個判獎機制，或判獎機制加一個只看基本局盤面的追加流程（Compound）：基本局全窮舉，追加流程以複合和合成（engine.md §11 第 3 項）。
 // load 每次交出一份新載入的同一款（理由見 Machines）。
 func Analyze(load func() (*engine.Title, error), run Runner) (*Report, error) {
 	t, err := load()
 	if err != nil {
 		return nil, err
 	}
-	if len(t.Mechanics) != 1 {
-		return nil, fmt.Errorf("%s 有 %d 個機制，只支援一個判獎機制: %w", t.Model.ID, len(t.Mechanics), ErrUnsupported)
+	feature, err := compound(t)
+	if err != nil {
+		return nil, err
 	}
 	table, _ := t.Mechanics[0].(comboTable)
 	r := &Report{Title: t, Versions: make([]Version, len(t.Versions))}
 	for i, v := range t.Versions {
-		machines := func() (*sim.Machine, error) {
-			fresh, err := load()
-			if err != nil {
-				return nil, err
-			}
-			return fresh.Versions[i].Machine, nil
-		}
-		out, err := analyze(v, t.Mechanics[0], table, machines, run)
+		out, err := analyze(v, t.Mechanics, table, feature, source{load, i}, run)
 		if err != nil {
 			return nil, fmt.Errorf("%s 的版本 %s: %w", t.Model.ID, v.ID, err)
 		}
@@ -66,30 +71,105 @@ func Analyze(load func() (*engine.Title, error), run Runner) (*Report, error) {
 	return r, nil
 }
 
-func analyze(v *engine.Version, m mech.Compiled, table comboTable, machines Machines, run Runner) (Version, error) {
-	strips := v.Machine.Strips()
-	analytic, err := m.ExpectedReturn(strips)
-	if err != nil {
-		return Version{}, fmt.Errorf("理論期望值: %w", err)
+// compound 是款式的追加流程；只有判獎機制時是 nil。其他組合還不支援。
+func compound(t *engine.Title) (Compound, error) {
+	switch len(t.Mechanics) {
+	case 1:
+		return nil, nil
+	case 2:
+		if c, ok := t.Mechanics[1].(Compound); ok {
+			return c, nil
+		}
 	}
-	out := Version{Version: v, Analytic: analytic}
+	return nil, fmt.Errorf("%s 有 %d 個機制，只支援判獎機制，或再加一個只看基本局盤面的追加流程: %w", t.Model.ID, len(t.Mechanics), ErrUnsupported)
+}
+
+// source 從新載入的一份款式交出第 i 個版本要的 Machine；每個工作各要一份（理由見 Machines）。
+type source struct {
+	load func() (*engine.Title, error)
+	i    int
+}
+
+// full 是開獎用的 Machine。
+func (s source) full() (*sim.Machine, error) {
+	t, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	return t.Versions[s.i].Machine, nil
+}
+
+// base 是窮舉基本局用的：只有判獎機制的 Machine（追加流程要抽亂數，不能放進窮舉）。
+func (s source) base() (*sim.Machine, error) {
+	t, err := s.load()
+	if err != nil {
+		return nil, err
+	}
+	m := t.Versions[s.i].Machine
+	base, err := sim.NewMachine(sim.Config{Title: m.Title(), Version: m.Version(), Hash: m.Hash(), Strips: m.Strips(), Units: m.Units(), Steps: []sim.Step{t.Mechanics[0]}})
+	if err != nil {
+		return nil, fmt.Errorf("只有判獎機制的 Machine: %w", err)
+	}
+	return base, nil
+}
+
+func analyze(v *engine.Version, mechanics []mech.Compiled, table comboTable, feature Compound, src source, run Runner) (Version, error) {
+	strips := v.Machine.Strips()
+	analytic := new(big.Rat)
+	for _, m := range mechanics {
+		er, err := m.ExpectedReturn(strips)
+		if err != nil {
+			return Version{}, fmt.Errorf("理論期望值: %w", err)
+		}
+		analytic.Add(analytic, er)
+	}
+	out := Version{Version: v, Analytic: analytic, Feature: feature}
 	if table != nil {
 		out.Combos = table.Combos(strips)
 	}
-	if out.Stats, err = Exhaust(machines, run); err != nil {
+	var err error
+	if feature == nil {
+		out.Stats, err = Exhaust(src.full, run)
+	} else {
+		out.Stats, err = exhaust(src.base, feature, run)
+	}
+	if err != nil {
+		return Version{}, err
+	}
+	if err = out.compound(); err != nil {
 		return Version{}, err
 	}
 	if err = out.crossCheck(); err != nil {
 		return Version{}, err
 	}
 	for _, seed := range fixedSeeds() {
-		s, err := Simulate(machines, seed, SpinsFor(out.Stats.Variance()), run)
+		s, err := Simulate(src.full, seed, SpinsFor(out.Stats.Variance()), run)
 		if err != nil {
 			return Version{}, err
 		}
 		out.Samples = append(out.Samples, s)
 	}
 	return out, nil
+}
+
+// compound 把追加流程每個類別的條件分布填進窮舉的類別。觸發的局要一定贏到總押注（下限 ≥ 總押注），
+// 命中頻率與「贏分 ≥ 總押注」才能把觸發的局整個算進去；不成立就拒絕產生報告（engine.md §11 第 3 項）。
+func (v *Version) compound() error {
+	if v.Feature == nil {
+		return nil
+	}
+	for i := range v.Stats.Classes {
+		c := &v.Stats.Classes[i]
+		if c.Count == 0 { // 沒有停輪組合落在這一類（例如鎖定重轉 1 … trigger−1 顆），不用它的分布
+			continue
+		}
+		c.Mean, c.Second = v.Feature.Moments(i)
+		c.Low, c.High = v.Feature.Bounds(i)
+		if i > 0 && c.Count > 0 && c.Low < v.Stats.Units {
+			return fmt.Errorf("類別 %d 的追加贏分最少 %d 線注，小於總押注 %d: %w", i, c.Low, v.Stats.Units, ErrUnsupported)
+		}
+	}
+	return nil
 }
 
 // crossCheck：窮舉的 RTP 等於解析式；每筆中獎的倍數加總等於贏分總和；有賠付組合表時，
@@ -129,7 +209,17 @@ func (v *Version) crossCheck() error {
 	return nil
 }
 
-// Shares 是每個符號對 RTP 的貢獻，照符號的順序；窮舉裡每筆中獎的倍數歸給它的符號。
+// FeatureShare 是追加流程對 RTP 的貢獻；沒有追加流程時是 nil。
+func (v *Version) FeatureShare() *big.Rat {
+	if v.Feature == nil {
+		return nil
+	}
+	whole := v.Stats.WholeSum()
+	whole.Sub(whole, new(big.Rat).SetInt(v.Stats.Sum()))
+	return whole.Quo(whole, big.NewRat(v.Stats.Cycle*v.Stats.Units, 1))
+}
+
+// Shares 是每個符號在基本局對 RTP 的貢獻，照符號的順序；窮舉裡每筆中獎的倍數歸給它的符號。
 // 用倍數而不是「筆數 × 賠付表」：路數的一筆是賠付 × 路數。
 func (v *Version) Shares() []*big.Rat {
 	out := make([]*big.Rat, len(v.Stats.Pays))

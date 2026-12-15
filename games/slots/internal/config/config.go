@@ -23,6 +23,7 @@ type Config struct {
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	Version         string       // 生效中的 RTP 版本 id；空 = 款式的預設版本
+	Stage           string       // 部署環境（MR_STAGE：next 或 prod；沒設是 prod）：只載入在這裡開放的款式（engine.md §3.2 的 stages）
 	Build           string       // 部署版本（統計的 build_version）；沒給是 dev
 	StatsPort       uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
 	EdgeNet         netip.Prefix // edge 網段：統計監聽綁在自己在這裡的位址，也只收這個網段的來源
@@ -54,6 +55,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c := Config{
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), WebDir: get("MR_WEB_DIR", ""),
 		Version: get("MR_SLOTS_RTP_VERSION", ""), AllowedOrigins: list(get("MR_ALLOWED_ORIGINS", "")),
+	}
+	// 沒設就當正式環境：部署包漏給時寧可少開只開預備環境的款式，不在正式站多開。
+	if c.Stage = get("MR_STAGE", "prod"); !stages[c.Stage] {
+		return c, fmt.Errorf("MR_STAGE %q 只能是 next 或 prod: %w", c.Stage, ErrInvalid)
 	}
 	if _, ok := addrPort(c.Addr); !ok {
 		return c, fmt.Errorf("MR_ADDR %q 要是「主機:埠」，埠寫 0 到 65535 的數字，不收服務名稱: %w", c.Addr, ErrInvalid)
@@ -100,6 +105,9 @@ const minKeyBytes = 32
 
 // SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
 const SvcBundleFile = "/run/secrets/svc"
+
+// stages 是部署環境（和 engine.StageNext、engine.StageProd 相同；營運後台的 MR_STAGE 也是這兩個值）。
+var stages = map[string]bool{"next": true, "prod": true}
 
 // slots 是部署的兩個位子（單元的 %i）。
 var slots = map[string]bool{"a": true, "b": true}

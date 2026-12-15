@@ -28,11 +28,20 @@ func (f fakeParams) Decode(v any) error {
 
 func (fakeParams) DecodeFile(name string, _ any) error { return fmt.Errorf("讀了 %q", name) }
 
-// fakeEval 是判獎機制的替身：不付錢，只宣告 units。
-type fakeEval struct{ units int64 }
+// fakeEval 是判獎機制的替身：不付錢，只宣告 units 與判獎種類（空字串當成 ways）。
+type fakeEval struct {
+	units int64
+	judge string
+}
 
-func (fakeEval) Apply(*sim.Spin) error                           { return nil }
-func (e fakeEval) Info() mech.Info                               { return mech.Info{Units: e.units} }
+func (fakeEval) Apply(*sim.Spin) error { return nil }
+func (e fakeEval) Info() mech.Info {
+	j := e.judge
+	if j == "" {
+		j = "ways"
+	}
+	return mech.Info{Units: e.units, Judge: j}
+}
 func (fakeEval) ExpectedReturn([][]sim.Symbol) (*big.Rat, error) { return new(big.Rat), nil }
 
 // script 是照順序吐出 u 的亂數來源（game-rules §4 的 u；draw 編號不看）。
@@ -73,7 +82,7 @@ func compile(tb testing.TB, p params) *compiled {
 func machine(tb testing.TB, c *compiled) *sim.Machine {
 	tb.Helper()
 	strip := []sim.Symbol{1, 1, 0, 0}
-	m, err := sim.NewMachine(sim.Config{Title: title(), Version: "v", Units: 10, Strips: [][]sim.Symbol{strip, strip, strip}, Steps: []sim.Step{fakeEval{10}, c}})
+	m, err := sim.NewMachine(sim.Config{Title: title(), Version: "v", Units: 10, Strips: [][]sim.Symbol{strip, strip, strip}, Steps: []sim.Step{fakeEval{units: 10}, c}})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -113,6 +122,64 @@ func TestApplyFollowsSteps(t *testing.T) {
 		}
 	}
 }
+
+// 名目抽樣上限（V13）蓋得住最壞的情況：每一段補回都在最後一轉才出一顆，每一轉都走過全部空格。
+// 3 顆觸發、2 次：空格 3 → 2 → 1，每段 2 × 空格 + 1 次面額；加上觸發時的 3 次面額與 3 個停點，共 21 次。
+func TestWorstCaseDraws(t *testing.T) {
+	t.Parallel()
+	c := compile(t, base)
+	us := []uint64{
+		0, 1, 2, // 停點：C C ／ C A ／ A A
+		0, 0, 0, // 觸發時的面額
+		1, 1, 1, 1, 1, 0, 0, // 空格 3：第 1 轉都沒出，第 2 轉最後一格出、抽面額
+		1, 1, 1, 0, 0, // 空格 2
+		1, 0, 0, // 空格 1：全滿結束
+	}
+	r, err := machine(t, c).Spin(&script{us: us}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Draws != len(us) || len(r.Subs) != 6 {
+		t.Fatalf("抽樣 %d 次、%d 轉；應為 %d 次、6 轉", r.Draws, len(r.Subs), len(us))
+	}
+	if extra := r.Draws - 3; extra > c.Info().MaxDraws {
+		t.Errorf("停點之外抽了 %d 次，超過宣告的名目上限 %d", extra, c.Info().MaxDraws)
+	}
+	wins := []sim.Win{{Symbol: 1, Count: 6, Multiplier: 60, Amount: 60}, {Symbol: 1, Count: 6, Multiplier: 70, Amount: 70}}
+	if !slices.Equal(r.Wins, wins) {
+		t.Errorf("贏分 %+v，應為 %+v", r.Wins, wins)
+	}
+}
+
+// V8 最後一項：判獎機制只接 ways 或 lines；別的判獎（或沒有宣告種類）整款載入失敗。
+func TestBindOnlyWaysOrLines(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		judge string
+		ok    bool
+	}{{"ways", true}, {"lines", true}, {"cascade", false}, {"hold-respin", false}} {
+		c, err := New().Compile(title(), fakeParams{p: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = c.(mech.Binder).Bind(fakeEval{units: 10, judge: tc.judge})
+		if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, ErrParams)) {
+			t.Errorf("判獎 %q：%v", tc.judge, err)
+		}
+	}
+	c, err := New().Compile(title(), fakeParams{p: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.(mech.Binder).Bind(noJudge{}); !errors.Is(err, ErrParams) {
+		t.Errorf("沒宣告判獎種類：%v", err)
+	}
+}
+
+// noJudge 是沒有宣告判獎種類的判獎機制。
+type noJudge struct{ fakeEval }
+
+func (noJudge) Info() mech.Info { return mech.Info{Units: 10} }
 
 // 沒觸發時不抽亂數、不記面額與子局；次數用完時只付收集、不付滿盤獎。
 func TestNoTriggerAndRunOut(t *testing.T) {
