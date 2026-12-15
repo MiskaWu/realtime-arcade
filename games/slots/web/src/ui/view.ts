@@ -65,7 +65,10 @@ function must(root: ParentNode, sel: string): HTMLElement {
   return e;
 }
 
-const shell = (t: TitleView): string => `<main class="g">
+// data-feature：有追加流程的款式，直拿時從閒置就替「略過全部」留位置（styles.css 直拿那一段；L-1601）
+const shell = (
+  t: TitleView,
+): string => `<main class="g"${t.feature === undefined ? '' : ` data-feature="${t.feature.kind}"`}>
 <header class="hd">${LOBBY_LINK}<h1 class="sign">${t.name}</h1><p class="pts"><span class="notice" data-testid="points-only-notice"></span><span>測試版，更新時積分會重設</span></p><span class="conn" role="status"></span><button class="tool rec" type="button">紀錄</button><button class="tool help" type="button">說明</button></header>
 <div class="mach"></div>
 <div class="box bal"><span class="lb">餘額</span><span class="num" data-testid="balance"></span></div>

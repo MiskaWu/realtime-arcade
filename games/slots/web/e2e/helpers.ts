@@ -7,6 +7,16 @@ export const TEST_CLIENT_SEED = '0123456789abcdef0123456789abcdef';
 
 const READY = 'button.spin:not([aria-disabled="true"])';
 
+/** 追加流程播放中：主鈕是能按的「快停」，「略過全部」看得到也能按（game-rules §12.5）。開始播放的頭一段不收輸入，這裡會等它過去。 */
+export async function expectPlaying(page: Page): Promise<void> {
+  const spin = page.locator('button.spin');
+  await expect(spin).toHaveText('快停');
+  await expect(spin).toHaveAttribute('aria-disabled', 'false');
+  const skip = page.getByTestId('skip');
+  await expect(skip).toBeVisible();
+  await expect(skip).toHaveAttribute('aria-disabled', 'false');
+}
+
 /** 打開一款，等到「旋轉」可以按。 */
 export async function open(page: Page, query = ''): Promise<void> {
   await page.goto(`/${query}`);
@@ -36,6 +46,69 @@ export async function lastRound(
       facts: text('.facts'),
       seeds: text('.seeds'),
       board: document.querySelector('.hdt .board')?.innerHTML ?? '',
+    };
+  });
+}
+
+/** 紀錄頁明細的事實欄，逐列讀成 [名稱, 內容]。 */
+export async function facts(page: Page): Promise<[string, string][]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.hdt .facts dt')].map((dt): [string, string] => [
+      dt.textContent,
+      dt.nextElementSibling?.textContent ?? '',
+    ]),
+  );
+}
+
+/** 主畫面的版面量測（L-1601）：哪些元件超出畫面、上列哪些元件互相重疊、招牌的字超出框幾 px、轉輪頂端在哪。 */
+export interface Layout {
+  readonly outside: readonly string[];
+  readonly headerHits: readonly string[];
+  readonly signCut: number;
+  readonly reelTop: number;
+}
+
+export async function layout(page: Page): Promise<Layout> {
+  return page.evaluate(() => {
+    const box = (e: Element): DOMRect => e.getBoundingClientRect();
+    const shown = (e: Element): boolean => e instanceof HTMLElement && e.offsetParent !== null;
+    const name = (e: Element): string => e.className || e.tagName.toLowerCase();
+    const parts = [...document.querySelectorAll('.g > *, .g .skip, .g .chips button')].filter(
+      shown,
+    );
+    const outside = parts
+      .filter((e) => {
+        const r = box(e);
+        return (
+          r.left < -0.5 ||
+          r.top < -0.5 ||
+          r.right > innerWidth + 0.5 ||
+          r.bottom > innerHeight + 0.5
+        );
+      })
+      .map(name);
+    const head = [...(document.querySelector('.hd')?.children ?? [])].filter(shown);
+    const headerHits: string[] = [];
+    head.forEach((a, i) => {
+      for (const b of head.slice(i + 1)) {
+        const p = box(a);
+        const q = box(b);
+        if (
+          p.left < q.right - 0.5 &&
+          q.left < p.right - 0.5 &&
+          p.top < q.bottom - 0.5 &&
+          q.top < p.bottom - 0.5
+        )
+          headerHits.push(`${name(a)} × ${name(b)}`);
+      }
+    });
+    const sign = document.querySelector('.sign');
+    const mach = document.querySelector('.mach');
+    return {
+      outside,
+      headerHits,
+      signCut: sign === null ? 0 : sign.scrollWidth - sign.clientWidth,
+      reelTop: mach === null ? Number.NaN : Math.round(box(mach).top),
     };
   });
 }
