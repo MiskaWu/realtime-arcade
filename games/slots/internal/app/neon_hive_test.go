@@ -41,27 +41,7 @@ type hiveStep struct {
 // 每一局的花蜜數、局前、局後、付出與總贏分都和規格相同；沒列在表裡的局沒有花蜜，局前等於局後。
 func TestNeonHiveChainVectors(t *testing.T) {
 	t.Parallel()
-	reg, err := engine.NewRegistry(mechset.All()...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tl, err := engine.Load(titles.FS, "neon-hive", reg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := func() time.Time { return time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC) }
-	c := settle.Config{
-		Effective: tl.Default.ID, LineBets: tl.LineBets, Fair: vectorFair{}, Store: settle.NewMemory(1 << 20), Now: now,
-		Stamp: func() (time.Time, func()) { return now(), func() {} },
-	}
-	for _, v := range tl.Versions {
-		c.Versions = append(c.Versions, settle.Version{ID: v.ID, RTP: v.RTP.String(), Combo: settle.Combo{Hash: v.Hash, Rules: sim.RulesVersion}})
-		c.Machines = append(c.Machines, v.Machine)
-	}
-	svc, err := settle.New(c)
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc := hiveService(t, vectorFair{})
 	ctx := t.Context()
 	st, err := svc.Open(ctx, "p")
 	if err != nil {
@@ -136,5 +116,74 @@ func TestNeonHiveChainVectors(t *testing.T) {
 	}
 	if got := strings.Trim(fmt.Sprint(r.Stops), "[]"); got != "9 27 12 21 14" || len(r.Wins) != 1 || r.Wins[0].Symbol != "KING" || r.Wins[0].Count != 4 || r.Wins[0].Amount != 40 {
 		t.Errorf("重送第 37 局：停點 %s、贏分 %+v", got, r.Wins)
+	}
+}
+
+// hiveService 是第五款的結算：資料檔載入、記憶體帳本、固定時鐘；f 決定 server_seed。
+func hiveService(t *testing.T, f settle.Fair) *settle.Service {
+	t.Helper()
+	reg, err := engine.NewRegistry(mechset.All()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, err := engine.Load(titles.FS, "neon-hive", reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC) }
+	c := settle.Config{
+		Effective: tl.Default.ID, LineBets: tl.LineBets, Fair: f, Store: settle.NewMemory(1 << 20), Now: now,
+		Stamp: func() (time.Time, func()) { return now(), func() {} },
+	}
+	for _, v := range tl.Versions {
+		c.Versions = append(c.Versions, settle.Version{ID: v.ID, RTP: v.RTP.String(), Combo: settle.Combo{Hash: v.Hash, Rules: sim.RulesVersion}})
+		c.Machines = append(c.Machines, v.Machine)
+	}
+	svc, err := settle.New(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+// L4 的第五款 e2e（games/slots/web/e2e/staging/neon-hive.spec.ts，驗收 H15）靠固定種子讓滿格落在前幾局：伺服器種子是
+// playwright.config.ts 的 MR_TEST_SERVER_SEED（5e × 32），玩家種子是 e2e 的 HIVE_SEED。這裡走同一條結算釘住前提：
+// 線注 1、從空蜂巢開始，第 11 局滿格，付出 152、總贏分 192（路數 40），前 10 局沒滿，第 10 局局後 17 格、存 136。
+// 資料檔或開獎改了這條就紅，e2e 不會變成要轉幾十局，或默默測不到滿格。
+func TestNeonHiveL4Seed(t *testing.T) {
+	t.Parallel()
+	var seed [32]byte
+	for i := range seed {
+		seed[i] = 0x5e
+	}
+	svc := hiveService(t, fairness{seed: &seed})
+	ctx := t.Context()
+	st, err := svc.Open(ctx, "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := svc.Activate(ctx, "p", "00000000000000000000000000047bec", st.Account.Pending.Commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 11 {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012x", n)
+		r, err := svc.Spin(ctx, "p", settle.SpinRequest{RoundID: id, Title: "neon-hive", LineBet: 1, Commit: acc.Active.Commit})
+		if err != nil {
+			t.Fatalf("第 %d 局：%v", n+1, err)
+		}
+		if _, err := svc.Ack(ctx, "p", id); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case r.MeterAfter == nil:
+			t.Fatalf("第 %d 局沒有收集條", n+1)
+		case n < 10 && r.MeterPaid != 0:
+			t.Fatalf("第 %d 局就滿格（付出 %d）：e2e 的前提變了", n+1, r.MeterPaid)
+		case n == 9 && (r.MeterAfter.Cells != 17 || r.MeterAfter.Banked != 136):
+			t.Errorf("第 10 局局後 %d 格、存 %d，e2e 寫的是 17 格、136", r.MeterAfter.Cells, r.MeterAfter.Banked)
+		case n == 10 && (r.MeterPaid != 152 || r.TotalWin != 192 || r.MeterAfter.Cells != 0):
+			t.Errorf("第 11 局付出 %d、總贏分 %d、局後 %d 格，e2e 寫的是 152、192、0", r.MeterPaid, r.TotalWin, r.MeterAfter.Cells)
+		}
 	}
 }
