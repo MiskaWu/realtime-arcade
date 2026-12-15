@@ -151,7 +151,7 @@ describe('一局的驗算', () => {
     expect(d).toMatchObject({ canRun: false, busy: true });
   });
 
-  it('驗完：結論在最上面，四項各一行、算式收起；按「看算式」只展開那一項', async () => {
+  it('驗完：結論在最上面，四項各一行、算式收起；按「看怎麼算」只展開那一項', async () => {
     const r = await played('t1-x-1');
     let s = panel(withRounds([r]), { type: 'pick', roundId: r.roundId });
     s = panel(s, { type: 'run', record: r });
@@ -248,6 +248,21 @@ describe('一局的驗算', () => {
     s = panel(s, { type: 'seeds' });
     const rows = panelOf(s).detail?.seeds.rows ?? [];
     expect(rows.map((x) => x.value)).toEqual(expect.arrayContaining([r.roundId, commit, seed]));
+  });
+
+  it('沒收到發牌（重連時錯過）：標「缺資料」，不說作廢、不判不符；清單也寫缺資料', async () => {
+    const r = { ...(await played('t1-x-1')), dealt: null };
+    let s = panel(withRounds([r]), { type: 'pick', roundId: r.roundId });
+    s = panel(s, { type: 'run', record: r });
+    s = panel(s, { type: 'done', record: r, report: await verifyRound(r) });
+    const d = panelOf(s).detail;
+    expect(d?.hands).toBeNull();
+    expect(d?.voidNote).toBeNull();
+    expect(d?.verdict).toMatchObject({ mark: 'part', markText: '缺資料' });
+    expect(d?.items.find((i) => i.key === 'deal')?.markText).toBe('缺資料');
+    expect(d?.items.some((i) => i.mark === 'ng')).toBe(false);
+    s = panel(s, { type: 'back' });
+    expect(panelOf(s).list?.[0]).toMatchObject({ status: '缺資料', tone: 'part' });
   });
 
   it('作廢的局：沒有兩手牌，寫作廢退回', async () => {

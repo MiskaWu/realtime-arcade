@@ -37,7 +37,7 @@ function mini(card: number, differs: boolean): HTMLElement {
   const red = suit === 1 || suit === 2;
   const e = h(
     'span',
-    `cd${red ? ' r' : ''}${differs ? ' x' : ''}`,
+    `cd${red ? ' r' : ''}${differs ? ' dif' : ''}`,
     (RANKS[rankOf(card) - 1] ?? '') + (SUITS[suit] ?? '') + TEXT_STYLE,
   );
   if (differs) e.setAttribute('aria-label', `${e.textContent}（這張不同）`);
@@ -78,6 +78,18 @@ function compareOf(c: CardCompare): HTMLElement {
     'cmp',
     compareRow('畫面上翻開的', c.shown, c.shownResult, c.shownResult !== c.recalcResult),
     compareRow('用種子重算的', c.recalc, c.recalcResult, false),
+  );
+}
+
+/** 矮的視窗用的一行版：只列不同的那幾張，畫面上的在前、種子算的在後（放在標題列裡，style.css 決定何時顯示）。 */
+function compareLine(c: CardCompare): HTMLElement {
+  return h(
+    'span',
+    'cmp1',
+    h('span', 'lab', '畫面'),
+    ...c.shown.filter((x) => x.differs).map((x) => mini(x.card, true)),
+    h('span', 'lab', '種子'),
+    ...c.recalc.filter((x) => x.differs).map((x) => mini(x.card, true)),
   );
 }
 
@@ -276,30 +288,30 @@ export class VerifyPanel {
     return [this.head(d.label, true, d.past), h('div', 'scr', ...body)];
   }
 
+  /** 一項：標題列（標記、名稱、一句短的）；有算式的整列是展開算式的按鈕。不符時下面列出差在哪。 */
   private item(i: ItemView): HTMLElement {
     const line: Child[] = [markOf(i.mark, i.markText), h('b', '', i.name), h('span', 'br', i.head)];
+    if (i.compare !== null) line.push(compareLine(i.compare));
     const calc = i.calc;
-    const toggle =
-      calc === null
-        ? null
-        : btn('more', `calc:${i.key}`, calc.open ? '收起算式' : '看算式', () => {
-            this.ask({ type: 'calc', key: i.key });
-          });
-    toggle?.setAttribute('aria-expanded', String(calc?.open ?? false));
-    const kids: Child[] = [];
+    let head: HTMLElement;
+    if (calc === null) head = h('div', 'st', ...line);
+    else {
+      head = btn('st', `calc:${i.key}`, '', () => {
+        this.ask({ type: 'calc', key: i.key });
+      });
+      head.append(...line, h('span', 'go', calc.open ? '收起' : '看怎麼算'));
+      head.setAttribute('aria-expanded', String(calc.open));
+    }
+    const kids: Child[] = [head];
     if (i.mark === 'ng') {
-      kids.push(h('div', 'st', ...line));
       if (i.compare !== null) kids.push(compareOf(i.compare));
       else if (i.diffs.length > 0) kids.push(diffTable(i.diffs));
-      if (toggle !== null) kids.push(toggle);
-    } else {
-      kids.push(h('div', 'st', ...line, ...(toggle === null ? [] : [toggle])));
     }
     if (calc?.open === true) {
       if (calc.note !== '') kids.push(h('p', 'nt', calc.note));
       kids.push(h('ul', 'dt', ...calc.lines.map((l) => h('li', '', l))));
     }
-    const li = h('li', i.mark, ...kids);
+    const li = h('li', calc?.open === true ? `${i.mark} open` : i.mark, ...kids);
     li.dataset['key'] = i.key;
     return li;
   }

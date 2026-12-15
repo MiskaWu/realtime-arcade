@@ -386,3 +386,156 @@ describe('面板要的欄位', () => {
     expect(r.verdict).toBe(item(r, 'commit').summary);
   });
 });
+
+// 介面審查（2026-12-15）擋交付的兩件：不符的整局結論要寫出後果（勝負與派彩有沒有變，照設計稿的標題）；
+// 重連時錯過發牌訊息的局（種子公開了、不是作廢、沒有牌）是缺資料，不能說成作廢、也不能判不符。
+describe('不符的結論寫出後果', () => {
+  /** 把莊的第 2 張（翻牌順序第 4 張）換掉；回傳畫面上的與種子算出的。 */
+  function swapBanker2(r: RoundRecord): { rec: RoundRecord; shown: number; recalc: number } {
+    if (r.dealt === null) throw new Error('沒有牌');
+    const recalc = r.dealt.cards[3]?.card ?? 0;
+    const shown = (recalc + 1) % 416;
+    const cards = r.dealt.cards.map((c, i) => (i === 3 ? { ...c, card: shown } : c));
+    return { rec: { ...r, dealt: { ...r.dealt, cards } }, shown, recalc };
+  }
+  const head = (shown: number, recalc: number): string =>
+    `莊的第 2 張被換過：畫面上是 ${cardName(shown)}，種子算出是 ${cardName(recalc)}`;
+
+  it('只有牌被換、勝負沒變、沒押：說勝負沒有變，還是莊勝；這局你沒押', async () => {
+    const { rec, shown, recalc } = swapBanker2(await goodRecord());
+    const r = await verifyRound(rec);
+    expect(r.mark).toBe('ng');
+    expect(r.verdict).toBe(`${head(shown, recalc)}；勝負沒有變，還是莊勝；這局你沒押。`);
+  });
+
+  it('只有牌被換、派彩照賠率都對：說勝負和你的派彩都沒有變', async () => {
+    const { rec, shown, recalc } = swapBanker2(
+      await goodRecord([{ id: 'a1', area: 'B', amount: 100 }]),
+    );
+    const r = await verifyRound(rec);
+    expect(r.verdict).toBe(`${head(shown, recalc)}；勝負和你的派彩都沒有變，還是莊勝。`);
+  });
+
+  it('牌被換、勝負被改、派彩照改過的勝負給：和設計稿的標題同一個句型', async () => {
+    const good = await goodRecord([{ id: 'a1', area: 'B', amount: 500 }]);
+    const { rec, shown, recalc } = swapBanker2(good);
+    if (rec.dealt === null) throw new Error('沒有牌');
+    const r = await verifyRound({
+      ...rec,
+      winner: 'P',
+      dealt: { ...rec.dealt, winner: 'P' },
+      returns: [{ betId: 'a1', area: 'B', amount: 500, returned: returnOf('B', 500, 'P') }],
+    });
+    expect(r.verdict).toBe(
+      `${head(shown, recalc)}，勝負從莊勝變成閒勝；押莊 500 少拿 ${fmt(returnOf('B', 500, 'B'))}。`,
+    );
+  });
+
+  it('牌被換、結算還沒到：說勝負沒有變，結算還沒收到', async () => {
+    const good = await goodRecord([{ id: 'a1', area: 'B', amount: 100 }]);
+    const { rec, shown, recalc } = swapBanker2({ ...good, returns: null });
+    const r = await verifyRound(rec);
+    expect(r.verdict).toBe(`${head(shown, recalc)}；勝負沒有變，還是莊勝；你這局的結算還沒收到。`);
+  });
+
+  it('只有派彩不對：先說牌和勝負都對得上，再說少拿多少', async () => {
+    const good = await goodRecord([{ id: 'a1', area: 'B', amount: 100 }]);
+    const returns = (good.returns ?? []).map((b) => ({ ...b, returned: b.returned - 5 }));
+    const r = await verifyRound({ ...good, returns });
+    expect(r.verdict).toBe('牌和勝負都對得上，但押莊 100 少拿 5。');
+  });
+
+  it('牌對、只有勝方被改：先說牌都對得上，再說勝負從哪一方變成哪一方', async () => {
+    const good = await goodRecord();
+    if (good.dealt === null) throw new Error('沒有牌');
+    const r = await verifyRound({ ...good, winner: 'P', dealt: { ...good.dealt, winner: 'P' } });
+    expect(r.verdict).toBe('牌都對得上，但勝負從莊勝變成閒勝；這局你沒押。');
+  });
+});
+
+describe('沒收到發牌（重連時錯過）', () => {
+  const missed = async (bets: RoundRecord['bets'] = []): Promise<RoundRecord> => ({
+    ...(await goodRecord(bets)),
+    dealt: null,
+  });
+  const it2 = (r: Awaited<ReturnType<typeof verifyRound>>, key: string) =>
+    r.items.find((i) => i.key === key);
+
+  it('公布的勝方收到了：牌標缺資料，勝方照比；整局不判不符，也不說作廢', async () => {
+    const r = await verifyRound(await missed());
+    expect(r.ok).toBe(true);
+    expect(r.mark).toBe('part');
+    expect(r.items.map((i) => i.key)).toEqual(['commit', 'deal', 'outcome', 'settle']);
+    expect(it2(r, 'deal')).toMatchObject({ title: '牌', ok: true, mark: 'part' });
+    expect(it2(r, 'deal')?.brief).toContain('沒收到這局的發牌');
+    expect(it2(r, 'outcome')).toMatchObject({ ok: true, mark: 'ok' });
+    for (const i of r.items) expect(i.summary).not.toContain('作廢');
+    expect(r.verdict).not.toContain('作廢');
+    expect(r.verdict).toContain('沒收到這局的發牌');
+    expect(r.verdict).toContain('還是莊勝');
+  });
+
+  it('勝方也沒收到、結算也還沒到：牌與勝負都是缺資料，不判不符', async () => {
+    const r = await verifyRound({
+      ...(await missed([{ id: 'a1', area: 'B', amount: 100 }])),
+      winner: null,
+      returns: null,
+    });
+    expect(r.ok).toBe(true);
+    expect(r.mark).toBe('part');
+    expect(it2(r, 'outcome')).toMatchObject({ ok: true, mark: 'part' });
+    expect(it2(r, 'settle')).toMatchObject({ ok: true, mark: 'part' });
+  });
+
+  it('收到的勝方和種子算的不同：那是真的不符', async () => {
+    const r = await verifyRound({ ...(await missed()), winner: 'P' });
+    expect(r.mark).toBe('ng');
+    expect(it2(r, 'outcome')?.mark).toBe('ng');
+    expect(r.verdict).toContain('勝負從莊勝變成閒勝');
+    expect(r.verdict).not.toContain('牌都對得上');
+  });
+
+  it('結算收到了：派彩照種子算出的勝方核對', async () => {
+    const r = await verifyRound(await missed([{ id: 'a1', area: 'B', amount: 100 }]));
+    expect(it2(r, 'settle')).toMatchObject({ ok: true, mark: 'ok' });
+  });
+});
+
+describe('作廢的局核對退回', () => {
+  const voided = async (returned: number | null): Promise<RoundRecord> => ({
+    ...(await goodRecord([{ id: 'a1', area: 'B', amount: 100 }])),
+    voided: true,
+    dealt: null,
+    winner: null,
+    returns: returned === null ? null : [{ betId: 'a1', area: 'B', amount: 100, returned }],
+  });
+
+  it('全數退回：多一項「退回」，相符', async () => {
+    const r = await verifyRound(await voided(100));
+    expect(r.items.map((i) => i.key)).toEqual(['commit', 'deal', 'settle']);
+    expect(r.items.find((i) => i.key === 'settle')).toMatchObject({
+      title: '退回',
+      ok: true,
+      mark: 'ok',
+    });
+    expect(r.ok).toBe(true);
+    expect(r.verdict).toBe(
+      '種子和承諾相符；這局作廢沒有開牌，用種子算出本來會發的牌；你押的 1 注都全數退回。',
+    );
+  });
+
+  it('退回少於押注：不符，說少退多少', async () => {
+    const r = await verifyRound(await voided(90));
+    const s = r.items.find((i) => i.key === 'settle');
+    expect(s?.mark).toBe('ng');
+    expect(s?.diffs).toEqual([{ where: '押莊 100 退回', shown: '90', recalc: '100' }]);
+    expect(r.mark).toBe('ng');
+    expect(r.verdict).toBe('這局作廢，押莊 100 少退 10。');
+  });
+
+  it('退回還沒收到：先不比對', async () => {
+    const r = await verifyRound(await voided(null));
+    expect(r.items.find((i) => i.key === 'settle')).toMatchObject({ ok: true, mark: 'part' });
+    expect(r.mark).toBe('part');
+  });
+});

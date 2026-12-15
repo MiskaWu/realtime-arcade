@@ -299,7 +299,7 @@ function checkCommit(seedOk: boolean, gotCommit: string, r: RoundRecord): Verify
 function checkDeal(cards: readonly number[], hand: Hand, r: RoundRecord): VerifyItem {
   const order = revealOrder(hand);
   const recalcResult = winText(hand.winner, hand.playerPoint, hand.bankerPoint);
-  if (r.voided || r.dealt === null) {
+  if (r.voided) {
     return item('deal', {
       title: '本來的牌',
       ok: true,
@@ -307,6 +307,20 @@ function checkDeal(cards: readonly number[], hand: Hand, r: RoundRecord): Verify
       brief: `閒 ${names(hand.player)}；莊 ${names(hand.banker)}`,
       summary: `這局作廢沒有開牌；用種子算出本來會發的牌：閒 ${names(hand.player)}，莊 ${names(hand.banker)}。`,
       details: [`發牌位置 0–5：${names(cards)}`],
+    });
+  }
+  if (r.dealt === null) {
+    // 不是作廢、種子也公開了，卻沒有牌：發牌訊息沒收到（多半是斷線重連時錯過）。缺資料不能判不符，也不是作廢。
+    return item('deal', {
+      title: '牌',
+      ok: true,
+      mark: 'part',
+      brief: '沒收到這局的發牌，牌無法比對',
+      summary: `沒收到這局的發牌訊息（多半是斷線重連時錯過），畫面上沒有牌可以比對；用種子算出的牌是：閒 ${names(hand.player)}，莊 ${names(hand.banker)}。`,
+      details: [
+        `重算的翻牌順序：${names(order.map((c) => c.card))}`,
+        `發牌位置 0–5：${names(cards)}`,
+      ],
     });
   }
   const shown = r.dealt.cards;
@@ -364,25 +378,56 @@ function checkDeal(cards: readonly number[], hand: Hand, r: RoundRecord): Verify
   });
 }
 
+/** 沒收到發牌：沒有點數可比，只比收到的勝方；勝方也沒收到就是缺資料。 */
+function checkWinnerOnly(hand: Hand, r: RoundRecord): VerifyItem {
+  const want = `閒 ${String(hand.playerPoint)} 點、莊 ${String(hand.bankerPoint)} 點，${WIN_NAME[hand.winner]}`;
+  const details = [`閒的牌：${names(hand.player)}`, `莊的牌：${names(hand.banker)}`];
+  const got = r.winner;
+  if (got === null) {
+    return item('outcome', {
+      title: '勝負',
+      ok: true,
+      mark: 'part',
+      brief: '沒收到公布的勝負，無法比對',
+      summary: `沒收到這局公布的點數與勝負；照補牌規則重算是${want}。`,
+      details,
+    });
+  }
+  const ok = got === hand.winner;
+  return item('outcome', {
+    title: '勝負',
+    ok,
+    mark: ok ? 'ok' : 'ng',
+    brief: ok ? `公布的${WIN_NAME[got]}和重算的相同` : '勝方不同',
+    summary: ok
+      ? `沒收到點數，只比勝方：照補牌規則重算是${want}，和公布的勝方相同。`
+      : `照補牌規則重算是${want}；公布的是${WIN_NAME[got]}。`,
+    details,
+    diffs: ok ? [] : [{ where: '勝方', shown: WIN_NAME[got], recalc: WIN_NAME[hand.winner] }],
+    verdict: `勝負從${WIN_NAME[hand.winner]}變成${WIN_NAME[got]}`,
+  });
+}
+
 function checkOutcome(hand: Hand, r: RoundRecord): VerifyItem {
   const dealt = r.dealt;
+  if (dealt === null) return checkWinnerOnly(hand, r);
   const diffs: Diff[] = [];
-  if (dealt?.playerPoints !== hand.playerPoint) {
+  if (dealt.playerPoints !== hand.playerPoint) {
     diffs.push({
       where: '閒的點數',
-      shown: String(dealt?.playerPoints ?? '?'),
+      shown: String(dealt.playerPoints),
       recalc: String(hand.playerPoint),
     });
   }
-  if (dealt?.bankerPoints !== hand.bankerPoint) {
+  if (dealt.bankerPoints !== hand.bankerPoint) {
     diffs.push({
       where: '莊的點數',
-      shown: String(dealt?.bankerPoints ?? '?'),
+      shown: String(dealt.bankerPoints),
       recalc: String(hand.bankerPoint),
     });
   }
   // 公布的勝方：勝方的廣播與發牌訊息裡的勝方都要對（兩者不一致時列出不對的那個）。
-  const announced = r.winner !== hand.winner ? r.winner : (dealt?.winner ?? null);
+  const announced = r.winner !== hand.winner ? r.winner : dealt.winner;
   if (announced !== hand.winner) {
     diffs.push({
       where: '勝方',
@@ -392,7 +437,7 @@ function checkOutcome(hand: Hand, r: RoundRecord): VerifyItem {
   }
   const ok = diffs.length === 0;
   const want = `閒 ${String(hand.playerPoint)} 點、莊 ${String(hand.bankerPoint)} 點，${AREA_NAME[hand.winner]}${hand.winner === 'T' ? '局' : '勝'}`;
-  const got = `閒 ${String(dealt?.playerPoints ?? '?')} 點、莊 ${String(dealt?.bankerPoints ?? '?')} 點，${r.winner === null ? '?' : AREA_NAME[r.winner] + (r.winner === 'T' ? '局' : '勝')}`;
+  const got = `閒 ${String(dealt.playerPoints)} 點、莊 ${String(dealt.bankerPoints)} 點，${r.winner === null ? '?' : AREA_NAME[r.winner] + (r.winner === 'T' ? '局' : '勝')}`;
   const recalc = winText(hand.winner, hand.playerPoint, hand.bankerPoint);
   const winDiff = diffs.find((d) => d.where === '勝方');
   return item('outcome', {
@@ -505,26 +550,131 @@ function checkSettle(hand: Hand, r: RoundRecord): VerifyItem {
   });
 }
 
-/** 整局的一句結論：不符的照項目說差在哪；相符的說驗到了什麼、哪一段驗不到。 */
-function verdictOf(r: RoundRecord, items: readonly VerifyItem[]): string {
+/** 作廢的局：每一注都要全數退回（game-rules §6，作廢退回是純退款 `a`）。 */
+function checkRefund(r: RoundRecord): VerifyItem {
+  const title = '退回';
+  const label = (area: Area, amount: number): string => `押${AREA_NAME[area]} ${fmt(amount)}`;
+  if (r.returns === null) {
+    return item('settle', {
+      title,
+      ok: true,
+      mark: 'part',
+      brief: '還沒收到你這局的退回，先不比對',
+      summary: `你押了 ${String(r.bets.length)} 注，但還沒收到這局的退回：這一項等收到再驗。`,
+      details: r.bets.map((b) => label(b.area, b.amount)),
+    });
+  }
+  const returns = r.returns;
+  const diffs: Diff[] = [];
+  const problems: string[] = [];
+  const parts: string[] = [];
+  for (const b of r.bets) {
+    if (returns.some((x) => x.betId === b.id)) continue;
+    const l = label(b.area, b.amount);
+    diffs.push({ where: l, shown: '沒有退回', recalc: '全數退回' });
+    problems.push(`${l} 沒有退回。`);
+    parts.push(`${l} 沒有退回`);
+  }
+  for (const b of returns) {
+    if (b.returned === b.amount) continue;
+    const l = label(b.area, b.amount);
+    diffs.push({ where: `${l} 退回`, shown: fmt(b.returned), recalc: fmt(b.amount) });
+    problems.push(
+      b.returned < b.amount
+        ? `${l}：只退回 ${fmt(b.returned)}，作廢應該全數退回 ${fmt(b.amount)}。`
+        : `${l}：退回 ${fmt(b.returned)}，作廢只該退回押注的 ${fmt(b.amount)}。`,
+    );
+    parts.push(
+      `${l} ${b.returned < b.amount ? '少退' : '多退'} ${fmt(Math.abs(b.amount - b.returned))}`,
+    );
+  }
+  const ok = problems.length === 0;
+  const back = returns.reduce((n, b) => n + b.returned, 0);
+  return item('settle', {
+    title,
+    ok,
+    mark: ok ? 'ok' : 'ng',
+    brief: ok
+      ? `${String(returns.length)} 注都全數退回`
+      : `${diffs.map((d) => d.where).join('、')}不同`,
+    summary: ok
+      ? `這局作廢，你的 ${String(returns.length)} 注都全數退回（合計 ${fmt(back)}）。`
+      : problems.length === 1
+        ? (problems[0] ?? '')
+        : `有 ${String(problems.length)} 處不同：${problems[0] ?? ''}`,
+    details: returns.map(
+      (b) => `${label(b.area, b.amount)}：退回 ${fmt(b.returned)}，應退 ${fmt(b.amount)}`,
+    ),
+    diffs,
+    verdict: parts.join('，'),
+  });
+}
+
+function voidVerdict(r: RoundRecord, late: boolean, refund: VerifyItem | undefined): string {
+  if (refund !== undefined && !refund.ok) return `這局作廢，${refund.verdictPart}。`;
+  const base = `${late ? '從你進桌到開牌，種子沒有被換過' : '種子和承諾相符'}；這局作廢沒有開牌，用種子算出本來會發的牌`;
+  if (refund === undefined) return `${base}。`;
+  if (refund.mark === 'part') return `${base}；你這局的退回還沒收到。`;
+  return `${base}；你押的 ${String((r.returns ?? []).length)} 注都全數退回。`;
+}
+
+/** 幾段用「；」接成一句，空的段略過。 */
+const sentence = (...parts: readonly string[]): string =>
+  `${parts.filter((p) => p !== '').join('；')}。`;
+
+/**
+ * 整局的一句結論。不符時先說差在哪，再說後果：勝負與派彩有沒有變（設計稿的標題，例如
+ * 「莊的第 2 張被換過：…，勝負從閒勝變成莊勝；押閒 500 少拿 1,000。」）；相符的說驗到了什麼、哪一段驗不到。
+ */
+function verdictOf(r: RoundRecord, items: readonly VerifyItem[], hand: Hand | null): string {
   const by = (k: VerifyKey): VerifyItem | undefined => items.find((i) => i.key === k);
   const commit = by('commit');
   if (commit !== undefined && !commit.ok) return commit.summary;
-  const bad = items.filter((i) => !i.ok);
-  if (bad.length > 0) {
-    const head = bad.filter((i) => i.key !== 'settle').map((i) => i.verdictPart);
-    const settle = bad.find((i) => i.key === 'settle')?.verdictPart;
-    const lead = head.join('，');
-    if (settle === undefined) return `${lead}。`;
-    return lead === '' ? `${settle}。` : `${lead}；${settle}。`;
-  }
+  // 種子算不出牌時承諾那一項一定不符，上一行就回了；這行只是讓型別收斂。
+  if (hand === null) return commit?.summary ?? '';
   const late = commit?.mark === 'part';
-  const noResult = by('settle')?.mark === 'part';
-  if (r.voided) {
-    return late
-      ? '從你進桌到開牌，種子沒有被換過；這局作廢沒有開牌，用種子算出本來會發的牌。'
-      : '種子和承諾相符；這局作廢沒有開牌，用種子算出本來會發的牌。';
+  const deal = by('deal');
+  const outcome = by('outcome');
+  const settle = by('settle');
+  if (r.voided) return voidVerdict(r, late, settle);
+  const win = WIN_NAME[hand.winner];
+  const mine = r.bets.length > 0 || (r.returns ?? []).length > 0;
+  const paid = mine && settle?.mark === 'ok';
+  /** 派彩那一段：不對說差多少、沒到說沒到、沒押說沒押；對的時候說什麼由呼叫端給。 */
+  const settleText = (whenPaid: string): string => {
+    if (settle !== undefined && !settle.ok) return settle.verdictPart;
+    if (settle?.mark === 'part') return '你這局的結算還沒收到';
+    return mine ? whenPaid : '這局你沒押';
+  };
+  if (items.some((i) => !i.ok)) {
+    if (outcome !== undefined && !outcome.ok) {
+      let lead = '牌都對得上，但';
+      if (deal?.mark === 'ng') lead = `${deal.verdictPart}，`;
+      else if (deal?.mark === 'part') lead = '沒收到這局的發牌，';
+      return sentence(
+        `${lead}${outcome.verdictPart}`,
+        settleText('你的派彩照重算的勝負給，沒有算錯'),
+      );
+    }
+    if (deal?.mark === 'ng') {
+      const same = paid ? '勝負和你的派彩都沒有變' : '勝負沒有變';
+      return sentence(deal.verdictPart, `${same}，還是${win}`, settleText(''));
+    }
+    // 牌與勝負都對（或沒收到牌、勝負對）：只剩派彩不對。
+    const lead =
+      deal?.mark === 'part'
+        ? '沒收到這局的發牌，牌無法比對；公布的勝負和重算的相同，但'
+        : '牌和勝負都對得上，但';
+    return `${lead}${settle?.verdictPart ?? ''}。`;
   }
+  if (deal?.mark === 'part') {
+    return sentence(
+      '沒收到這局的發牌（多半是斷線重連時錯過），牌無法比對',
+      outcome?.mark === 'ok' ? `公布的勝負和重算的相同，還是${win}` : '公布的勝負也沒收到',
+      settleText('你的派彩照賠率都對'),
+    );
+  }
+  const noResult = settle?.mark === 'part';
   if (late) {
     const rest = noResult ? '牌和勝負都對得上（你這局的結算還沒收到）' : '牌、勝負和派彩都對得上';
     return `從你進桌到開牌，種子沒有被換過，${rest}；但你是發牌後才進桌的，押注前有沒有換過，這局驗不到。`;
@@ -547,19 +697,23 @@ export async function verifyRound(r: RoundRecord): Promise<VerifyReport> {
   const gotCommit = seedOk ? toHex(await commitOf(seed)) : '';
   const commit = checkCommit(seedOk, gotCommit, r);
   let items: VerifyItem[] = [commit];
+  let hand: Hand | null = null;
   if (seedOk) {
     const cards = await deal(seed);
-    const hand = play(cards);
+    const h = play(cards);
+    hand = h;
+    // 作廢的局有押注（或收到退回）才多一項「退回」。
+    const refund = r.bets.length > 0 || (r.returns ?? []).length > 0 ? [checkRefund(r)] : [];
     items = r.voided
-      ? [commit, checkDeal(cards, hand, r)]
-      : [commit, checkDeal(cards, hand, r), checkOutcome(hand, r), checkSettle(hand, r)];
+      ? [commit, checkDeal(cards, h, r), ...refund]
+      : [commit, checkDeal(cards, h, r), checkOutcome(h, r), checkSettle(h, r)];
   }
   const sorted = [...items.filter((i) => !i.ok), ...items.filter((i) => i.ok)];
   return {
     roundId: r.roundId,
     ok: items.every((i) => i.ok),
     mark: markOf(items),
-    verdict: verdictOf(r, items),
+    verdict: verdictOf(r, items, hand),
     items: sorted,
   };
 }
