@@ -17,6 +17,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // ProtocolVersion 是協定語意版本（proto/slots/v1）。
@@ -200,6 +201,11 @@ func (h *Hub) hello(ctx context.Context, c *conn) bool {
 	game, ok := h.cfg.Games[hello.GetTitleId()]
 	if !ok {
 		c.close(CloseTitle, "TITLE_UNAVAILABLE")
+		return false
+	}
+	// 握手完成（game-rules §16，platform/sourcelimit）：歸還未完成握手的名額、把來源算進來源數。這條連線在驗憑證的同時
+	// 被擠掉，或這時完成握手的來源數已滿，就回錯誤；底層連線已經被關掉，照斷線收尾：不進場、不頂掉同（玩家、款式）的舊連線。
+	if sourcelimit.FromContext(ctx).Established() != nil {
 		return false
 	}
 	c.game, c.key = game, key{player, hello.GetTitleId()}

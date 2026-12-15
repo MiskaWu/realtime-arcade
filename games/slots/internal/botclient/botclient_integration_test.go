@@ -19,8 +19,10 @@ import (
 // serve 起完整的伺服器，掛在 /slots/ 前綴底下（和部署時剝掉前綴的反向代理相同），回傳服務根。
 func serve(t *testing.T) string {
 	t.Helper()
-	a, err := app.New(config.Config{JWTSecret: []byte("bot-integration-secret-0123456789abcdef"), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second},
-		slog.New(slog.DiscardHandler), clock.Real{})
+	a, err := app.New(config.Config{
+		JWTSecret: []byte("bot-integration-secret-0123456789abcdef"), GuestPerMin: 1000, ShutdownTimeout: 5 * time.Second,
+		Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14}, // 所有 bot 都從同一個位址連
+	}, slog.New(slog.DiscardHandler), clock.Real{})
 	if err != nil {
 		t.Fatal(err)
 	}

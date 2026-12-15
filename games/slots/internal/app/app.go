@@ -50,17 +50,22 @@ type App struct {
 	statsSvc   *opsstats.Service // 統計的查詢：紀錄一直在記，查詢一直在（L3 直接呼叫它對帳）
 	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；nil = 沒設定 MR_STATS_PORT，不開
 	edgeLookup EdgeLookup
+	limits     sourceLimits // 公開埠的每來源上限（game-rules §16）
+	clk        clock.Clock
 }
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
 func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option) (*App, error) {
-	a := &App{cfg: cfg, logger: logger, edgeLookup: svclink.EdgeAddr}
+	a := &App{cfg: cfg, logger: logger, clk: clk, edgeLookup: svclink.EdgeAddr}
 	for _, o := range opts {
 		o(a)
 	}
-	// 簽發器最先建：密鑰不合格就直接回錯誤，不先載款式、開前端目錄。
+	// 簽發器與每來源上限最先建：密鑰或上限不合格就直接回錯誤，不先載款式、開前端目錄。
 	signer, err := newAccess(cfg.JWTSecret)
 	if err != nil {
+		return nil, err
+	}
+	if a.limits, err = newSourceLimits(cfg); err != nil {
 		return nil, err
 	}
 	reg, err := engine.NewRegistry(mechset.All()...)
@@ -112,7 +117,8 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	}
 	a.hub = wsconn.New(wsconn.Config{Games: games, Verifier: signer, Clock: clk, Logger: logger, Origins: cfg.AllowedOrigins})
 	a.api = api.New(api.Config{
-		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, GuestPerMin: cfg.GuestPerMin, Proxies: cfg.TrustedProxies, Drill: drills,
+		Signer: signer, WS: a.hub, Web: web, Clock: clk, Logger: logger, Proxies: cfg.TrustedProxies, Drill: drills,
+		Guests: a.limits.guests, DrillFails: a.limits.drillFails, Conns: a.limits.conns,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	return a, nil
@@ -173,6 +179,15 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	errc := make(chan error, 1)
 	go func() { errc <- fmt.Errorf("serve %s: %w", ln.Addr(), a.public.Serve(ln)) }()
 	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
+	if len(a.cfg.TrustedProxies) == 0 {
+		// 部署在 edge-caddy 後面卻沒設：全站訪客都算成 edge 一個來源，連線上限會讓全站只剩 PerSource 條連線
+		a.logger.WarnContext(ctx, "沒有設定受信任的代理（MR_TRUSTED_PROXIES）：來源一律是 TCP 對端；在 edge 後面時全站會算成同一個來源")
+	}
+	tick := a.clk.NewTicker(reportEvery)
+	defer tick.Stop()
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	go a.limits.watch(watchCtx, a.logger, tick.C)
 	var serveErr error
 	select {
 	case <-ctx.Done():
