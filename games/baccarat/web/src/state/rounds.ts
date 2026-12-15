@@ -99,6 +99,7 @@ export function trackRound(rounds: readonly RoundRecord[], m: ServerMsg): readon
       return update(rounds, m.result.roundId, (r) => ({
         ...r,
         seed: m.result.seed,
+        voided: r.voided || m.result.voided,
         returns: m.result.returns,
       }));
     case 'voided':

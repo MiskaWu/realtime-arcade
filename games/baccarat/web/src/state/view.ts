@@ -18,6 +18,8 @@ import {
   spendable,
 } from './game';
 import { serverNow } from './clock';
+import type { PanelView } from './panel';
+import { panelOf } from './panel';
 
 /** 押注區上的一個籌碼標籤。 */
 export interface ChipTag {
@@ -68,6 +70,8 @@ export interface View {
   readonly cards: Readonly<Record<Side, readonly ShownCard[]>>;
   readonly points: Readonly<Record<Side, string>>;
   readonly history: readonly Area[];
+  /** 驗算面板與路單的入口（state/panel.ts）。 */
+  readonly panel: PanelView;
   readonly canBet: boolean;
   readonly chip: number;
   readonly chipOn: readonly boolean[];
@@ -265,6 +269,7 @@ export function viewOf(s: GameState, now: number): View {
     cards,
     points: { P: pointText(cards.P), B: pointText(cards.B) },
     history: s.history,
+    panel: panelOf(s),
     canBet: can,
     chip: s.chip,
     chipOn: CHIPS.map((c) => can && c <= spend),

@@ -2,16 +2,19 @@
 import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
 import { AREA_NAME, AREAS, CHIPS, oddsText, rankOf, suitOf } from '../shared/rules';
+import type { PanelAsk } from '../state/panel';
 import type { AreaView, ChipTag, ShownCard, View } from '../state/view';
 import { layoutOf } from './layout';
 import { LEAVE_DIALOG, LOBBY_LINK, leaveNeedsConfirm } from './lobby';
 import { balanceGlows, chipFlies, draftAmount, flyingChip } from './motion';
 import { NOTICE } from './notice';
+import { VerifyPanel } from './panel';
 
 export type Intent =
   | { readonly type: 'place'; readonly area: Area }
   | { readonly type: 'chip'; readonly value: number }
-  | { readonly type: 'clear' | 'again' | 'confirm' | 'refill' | 'resume' | 'reload' };
+  | { readonly type: 'clear' | 'again' | 'confirm' | 'refill' | 'resume' | 'reload' | 'verify' }
+  | { readonly type: 'panel'; readonly ask: PanelAsk };
 
 const ODDS: Readonly<Record<Area, string>> = {
   P: oddsText('P'),
@@ -39,7 +42,7 @@ function half(side: Side): string {
 const HTML = `
   <div class="top">
     <div class="notice" data-testid="points-only-notice"><span>${NOTICE}</span><span>測試版，更新時積分會重設</span></div>
-    <div class="dots" data-h="dots" aria-label="最近的結果"></div>
+    <button type="button" class="dots" data-h="dots" aria-label="最近的結果"></button>
     <span class="net" data-h="net"></span>
   </div>
   <div class="duel">
@@ -74,6 +77,9 @@ const HTML = `
   <div class="over" data-h="over" hidden><div role="alertdialog" aria-live="polite">
     <b data-h="over-title"></b><p data-h="over-text"></p><button data-act="over" hidden></button>
   </div></div>`;
+
+/** 右上的「紀錄」：和回大廳的膠囊同一層、同樣高，打開驗算面板（設計稿 verify-drafts.html 第二題）。 */
+const RECORDS = '<button type="button" class="rec" data-testid="records">紀錄</button>';
 
 const NET_TEXT: Readonly<Record<View['net'], string>> = {
   ok: '連線良好',
@@ -131,6 +137,10 @@ const SIZE = { phone: [844, 390], desk: [1280, 720] } as const;
 const TOP_MIN = { phone: 44, desk: 64 } as const;
 /** 膠囊和頂列內容之間留的空隙（螢幕上的 px）。 */
 const LOBBY_GAP = 10;
+/** 路單的珠（舞台座標）：直徑與間距，和 style.css 的 .dots 一致；最多幾顆。 */
+const BEAD = { phone: 26, desk: 32 } as const;
+const BEAD_GAP = 4;
+const BEADS_MAX = { phone: 14, desk: 20 } as const;
 /** 押注時籌碼飛過去的時間（art/styles/baccarat/tokens.json 的 motion.slow）。 */
 const FLY_MS = 320;
 
@@ -176,6 +186,14 @@ export class TableUi {
   private readonly leave: HTMLElement;
   private readonly main: HTMLButtonElement;
   private readonly overAction: HTMLButtonElement;
+  /** 頂列右上的「紀錄」（不縮放的那一層）與路單：兩個打開驗算面板的入口。 */
+  private readonly rec: HTMLButtonElement;
+  private readonly road: HTMLButtonElement;
+  private readonly panel: VerifyPanel;
+  /** 路單打開的局；還沒看過開牌是 null。 */
+  private roadRound: string | null = null;
+  /** 頂列兩邊讓給膠囊之後，路單放得下幾顆珠（fit 算）。 */
+  private beads: number = BEADS_MAX.phone;
   private mainAction: View['main']['action'] = null;
   private overKind: 'resume' | 'reload' | null = null;
   /** 上一次畫的草稿金額；null 是還沒畫過（第一次畫不飛）。動效看的是變化，不是狀態本身。 */
@@ -192,7 +210,16 @@ export class TableUi {
     this.stage.className = 'stage';
     this.stage.innerHTML = HTML;
     this.hud.className = 'hud';
-    this.hud.innerHTML = LOBBY_LINK + LEAVE_DIALOG;
+    this.hud.innerHTML = LOBBY_LINK + LEAVE_DIALOG + RECORDS;
+    this.panel = new VerifyPanel(
+      (ask) => {
+        onIntent({ type: 'panel', ask });
+      },
+      () => {
+        onIntent({ type: 'verify' });
+      },
+    );
+    this.hud.append(this.panel.root);
     frame.replaceChildren(this.stage, this.hud);
     const link = must(this.hud, '[data-testid=lobby-link]');
     if (!(link instanceof HTMLAnchorElement)) throw new Error('回大廳不是連結');
@@ -200,6 +227,8 @@ export class TableUi {
     this.leave = must(this.hud, '[data-h=leave]');
     this.main = mustButton(this.stage, '[data-act=main]');
     this.overAction = mustButton(this.stage, '[data-act=over]');
+    this.rec = mustButton(this.hud, '[data-testid=records]');
+    this.road = mustButton(this.stage, '[data-h=dots]');
     this.bind();
     this.bindLeave();
     new ResizeObserver(() => {
@@ -224,10 +253,21 @@ export class TableUi {
     this.put('toast', v.toast);
     for (const area of AREAS) this.renderArea(area, v.areas[area], v);
     for (const side of SIDES) this.renderHand(side, v);
-    this.renderHistory(v.history);
+    this.renderHistory(v);
     this.renderControls(v);
     this.renderOverlay(v.overlay);
     this.leaveAsk = leaveNeedsConfirm(v);
+    this.renderPanel(v);
+  }
+
+  /** 驗算面板開著時牌桌與兩個入口都鎖住（焦點只在面板裡）；開關有變才動，不蓋掉回大廳對話框的鎖。 */
+  private renderPanel(v: View): void {
+    if (!this.panel.render(v.panel)) return;
+    const open = v.panel.open;
+    this.stage.inert = open;
+    this.link.inert = open;
+    this.rec.inert = open;
+    if (!open) this.panel.focusOpener();
   }
 
   /** 積分；這局贏了而且積分變了，就閃一下金色。 */
@@ -309,8 +349,16 @@ export class TableUi {
     });
   }
 
-  private renderHistory(history: readonly Area[]): void {
-    const shown = history.slice(this.frame.classList.contains('desk') ? -20 : -14);
+  /** 路單：整條是一個按鈕（珠太小，不能一顆一顆按），按了打開剛開完牌的那一局。 */
+  private renderHistory(v: View): void {
+    const road = v.panel.road;
+    this.roadRound = road?.roundId ?? null;
+    this.road.disabled = road === null;
+    this.road.setAttribute(
+      'aria-label',
+      road === null ? '最近的結果' : `最近的結果；${road.label}`,
+    );
+    const shown = this.beads === 0 ? [] : v.history.slice(-this.beads);
     list(this.slot('dots'), shown.join(''), () =>
       shown.map((a) => {
         const e = document.createElement('i');
@@ -367,6 +415,15 @@ export class TableUi {
     });
     this.overAction.addEventListener('click', () => {
       if (this.overKind !== null) this.onIntent({ type: this.overKind });
+    });
+    this.rec.addEventListener('click', () => {
+      this.panel.openedBy(this.rec);
+      this.onIntent({ type: 'panel', ask: { type: 'open' } });
+    });
+    this.road.addEventListener('click', () => {
+      if (this.roadRound === null) return;
+      this.panel.openedBy(this.road);
+      this.onIntent({ type: 'panel', ask: { type: 'pick', roundId: this.roadRound } });
     });
   }
 
@@ -441,10 +498,18 @@ export class TableUi {
     const room = (l.offsetLeft + l.offsetWidth + LOBBY_GAP - left) / s;
     const tall = (l.offsetTop + l.offsetHeight + LOBBY_GAP / 2 - top) / s;
     this.stage.style.setProperty('--lobby-w', px(Math.ceil(Math.max(0, room))));
+    // 右上的「紀錄」也一樣：頂列右邊讓到它的左緣再空一格。
+    const r = this.rec;
+    const right = (left + W * s - r.offsetLeft + LOBBY_GAP) / s;
+    this.stage.style.setProperty('--rec-w', px(Math.ceil(Math.max(0, right))));
     this.stage.style.setProperty(
       '--top-h',
       px(Math.ceil(Math.max(TOP_MIN[desk ? 'desk' : 'phone'], tall))),
     );
+    // 兩邊讓位之後，路單剩下的寬度放得下幾顆珠（舞台座標；clientWidth 不受縮放影響）。
+    const size = desk ? 'desk' : 'phone';
+    const fits = Math.floor((this.road.clientWidth + BEAD_GAP) / (BEAD[size] + BEAD_GAP));
+    this.beads = Math.max(0, Math.min(BEADS_MAX[size], fits));
   }
 }
 

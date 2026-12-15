@@ -1,8 +1,8 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "project": ["src/**/*.ts"],
+  "project": ["src/**/*.ts", "e2e/**/*.ts"],
   "ignore": ["src/gen/**"],
-  "ignoreDependencies": ["@bufbuild/protoc-gen-es", "@playwright/test", "prettier"],
+  "ignoreDependencies": ["@bufbuild/protoc-gen-es", "prettier"],
   "ignoreExportsUsedInFile": {
     "interface": true,
     "type": true
