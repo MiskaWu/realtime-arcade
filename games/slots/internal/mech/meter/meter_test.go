@@ -343,3 +343,147 @@ func (s *splitmix) IntN(n int) int { return int(s.next() % uint64(n)) }
 
 // Int64N 是 0 … n−1。
 func (s *splitmix) Int64N(n int64) int64 { return int64(s.next() % uint64(n)) }
+
+// 數學報告看收集條的方式（engine.md §13 第 3 項）：類別是盤面上的收集符號數 d，這一類的「追加」是存入的 d × value 線注（固定）；
+// 一局最多付出「差一格就滿的存量 + 這一局存入」，沒有收集符號的局不會滿。
+func TestReportView(t *testing.T) {
+	t.Parallel()
+	c := compile(t, base, 25)
+	n, a := sim.Symbol(1), sim.Symbol(0)
+	if c.Classes() != 7 || c.Class([]sim.Symbol{n, a, n, a, a, n}) != 3 || c.Class([]sim.Symbol{a, a, a, a, a, a}) != 0 {
+		t.Fatalf("類別：%d 個，三顆 %d，沒有 %d", c.Classes(), c.Class([]sim.Symbol{n, a, n, a, a, n}), c.Class([]sim.Symbol{a, a, a, a, a, a}))
+	}
+	for d := range 7 {
+		mean, second := c.Moments(d)
+		low, high := c.Bounds(d)
+		v := int64(d) * 8
+		if mean.Cmp(big.NewRat(v, 1)) != 0 || second.Cmp(big.NewRat(v*v, 1)) != 0 || low != v || high != v {
+			t.Errorf("d = %d：動差 %s、%s，上下限 %d、%d，要 %d、%d、%d、%d", d, mean, second, low, high, v, v*v, v, v)
+		}
+		want := int64(0)
+		if d > 0 {
+			want = int64(18+d) * 8
+		}
+		if c.Paid(d) != want {
+			t.Errorf("d = %d：最多付出 %d，要 %d", d, c.Paid(d), want)
+		}
+	}
+	if name, _, _ := c.Describe(); name != "收集條" {
+		t.Errorf("名稱 %q", name)
+	}
+}
+
+// 手算的節奏：門檻 2 格、每局一半機率存 1 格，兩局滿一次、每次滿 2 格；門檻 3 格、每局一半機率存 2 格，
+// 兩次存入就滿（共 4 格），平均 4 局滿一次。
+func TestFillByHand(t *testing.T) {
+	t.Parallel()
+	half := big.NewRat(1, 2)
+	zero := func() *big.Rat { return new(big.Rat) }
+	for _, tc := range []struct {
+		name  string
+		cells int
+		p     []*big.Rat
+		rate  *big.Rat
+		total int
+	}{
+		{"每局存 1 格", 2, []*big.Rat{half, half, zero(), zero(), zero(), zero(), zero()}, big.NewRat(1, 4), 2},
+		{"每局存 2 格", 3, []*big.Rat{half, zero(), half, zero(), zero(), zero(), zero()}, big.NewRat(1, 4), 4},
+	} {
+		c := compile(t, params{Symbol: "NECTAR", Cells: tc.cells, Value: 8}, 25)
+		rate, at, err := c.Fill(tc.p)
+		if err != nil {
+			t.Fatalf("%s：%v", tc.name, err)
+		}
+		if rate.Cmp(tc.rate) != 0 || len(at) != tc.cells+6 || at[tc.total].Cmp(big.NewRat(1, 1)) != 0 {
+			t.Errorf("%s：每局滿格 %s（要 %s），滿格時的格數分布 %v（要全在 %d）", tc.name, rate, tc.rate, at, tc.total)
+		}
+	}
+}
+
+// 機率不合、或收集符號永遠不出現（永遠不會滿）時，算不出節奏。
+func TestFillRejects(t *testing.T) {
+	t.Parallel()
+	c := compile(t, base, 25)
+	r := big.NewRat
+	for name, p := range map[string][]*big.Rat{
+		"長度不對":  {r(1, 2), r(1, 2)},
+		"和不是 1": {r(1, 2), r(1, 3), r(0, 1), r(0, 1), r(0, 1), r(0, 1), r(0, 1)},
+		"有負的":   {r(3, 2), r(-1, 2), r(0, 1), r(0, 1), r(0, 1), r(0, 1), r(0, 1)},
+		"永遠不出現": {r(1, 1), r(0, 1), r(0, 1), r(0, 1), r(0, 1), r(0, 1), r(0, 1)},
+	} {
+		if _, _, err := c.Fill(p); !errors.Is(err, ErrChain) {
+			t.Errorf("%s：%v，要 ErrChain", name, err)
+		}
+	}
+}
+
+// 節奏的兩個獨立核對（隨機的門檻與存入機率）：
+// 每局平均存入的格數 = 每局滿格的機率 × 滿格時平均的總格數（每一輪存進去的格數全部在滿格時付出），而且滿格時的格數分布加起來是 1；
+// 從 0 格起照轉移逐局推格數的分布（浮點數），夠多局之後每局滿格的機率趨近精確值。
+func TestFillProperties(t *testing.T) {
+	t.Parallel()
+	var b [8]byte
+	_, _ = crand.Read(b[:])
+	for _, seed := range []uint64{1, 2, 3, 20261216, binary.LittleEndian.Uint64(b[:])} {
+		rng := &splitmix{x: seed}
+		cells := 2 + rng.IntN(29)
+		weights := make([]int64, 7)
+		var total int64
+		for d := range weights {
+			if d == 0 || rng.IntN(3) > 0 {
+				weights[d] = 1 + rng.Int64N(20)
+				total += weights[d]
+			}
+		}
+		p := make([]*big.Rat, len(weights))
+		ed := new(big.Rat)
+		for d, w := range weights {
+			p[d] = big.NewRat(w, total)
+			ed.Add(ed, big.NewRat(int64(d)*w, total))
+		}
+		c := compile(t, params{Symbol: "NECTAR", Cells: cells, Value: 8}, 25)
+		rate, at, err := c.Fill(p)
+		if err != nil {
+			if weights[0] == total {
+				continue
+			}
+			t.Fatalf("種子 %d：%v", seed, err)
+		}
+		sum, mean := new(big.Rat), new(big.Rat)
+		for j, x := range at {
+			sum.Add(sum, x)
+			mean.Add(mean, new(big.Rat).Mul(x, big.NewRat(int64(j), 1)))
+			if j < cells && x.Sign() != 0 {
+				t.Fatalf("種子 %d：沒滿的 %d 格有機率 %s", seed, j, x)
+			}
+		}
+		if sum.Cmp(big.NewRat(1, 1)) != 0 || new(big.Rat).Mul(rate, mean).Cmp(ed) != 0 {
+			t.Fatalf("種子 %d（門檻 %d、權重 %v）：分布和 %s，滿格機率 × 平均格數 %s，每局平均存入 %s", seed, cells, weights, sum, new(big.Rat).Mul(rate, mean), ed)
+		}
+		pf := make([]float64, len(p))
+		for d := range p {
+			pf[d], _ = p[d].Float64()
+		}
+		dist := make([]float64, cells)
+		dist[0] = 1
+		var fill float64
+		for range 20_000 {
+			next := make([]float64, cells)
+			fill = 0
+			for m, x := range dist {
+				for d, q := range pf {
+					if m+d >= cells {
+						fill += x * q
+						next[0] += x * q
+					} else {
+						next[m+d] += x * q
+					}
+				}
+			}
+			dist = next
+		}
+		if exact, _ := rate.Float64(); fill-exact > 1e-9 || exact-fill > 1e-9 {
+			t.Fatalf("種子 %d（門檻 %d、權重 %v）：逐局推 %.12f，精確 %.12f", seed, cells, weights, fill, exact)
+		}
+	}
+}

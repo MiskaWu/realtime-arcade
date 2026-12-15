@@ -30,6 +30,9 @@ type Version struct {
 	Stats    *Stats       // 全窮舉；有追加流程時是基本局的窮舉加上複合和
 	Feature  Compound     // 追加流程；只有判獎機制時是 nil
 	Samples  []Sample     // 固定種子的蒙地卡羅
+	// Fill 與 AtFill 是存起來的追加流程（Banked）的節奏：長期下每局滿格的機率、滿格時總格數的分布；其他時候是 nil。
+	Fill   *big.Rat
+	AtFill []*big.Rat
 }
 
 // Compound 是只看基本局盤面的追加流程（engine.md §11 第 3 項，例如鎖定重轉）：盤面先歸成類別，同一類別的追加贏分同分布、
@@ -40,6 +43,16 @@ type Compound interface {
 	Bounds(class int) (low, high int64)        // 追加贏分的下限與上限，兩者都要碰得到
 	// Describe 是報告裡這個追加流程的名稱，以及「每個類別」那張表多的欄名與值（例如鎖定重轉每個起始顆數的 E[L]）。
 	Describe() (name string, columns []string, values func(class int) []*big.Rat)
+}
+
+// Banked 是存起來、之後才付的追加流程（第五款的收集條，engine.md §5.8、§13 第 3 項）。類別的「追加贏分」是這一局存入的值，
+// 固定（Bounds 的上下限相同），不是這一局入帳的贏分：整局的和、平方和、RTP 與變異數是每局的回報（基本局贏分 + 存入的值）；
+// 命中頻率與「贏分 ≥ 總押注」只算基本局；一局最多入帳用 Paid；開獎結果的存入格數（sim.Result.Collected）就是盤面的類別。
+type Banked interface {
+	Compound
+	Paid(class int) int64 // 這一類的局最多付出多少（線注，全程同線注）
+	// Fill 是節奏：p[k] 是一局落在類別 k 的機率；回答長期下每局滿格的機率，以及滿格時總格數 j 的分布 at[j]。
+	Fill(p []*big.Rat) (rate *big.Rat, at []*big.Rat, err error)
 }
 
 // comboTable 是判獎機制可以另外提供的賠付組合表（固定線有、路數沒有）。
@@ -154,10 +167,13 @@ func analyze(v *engine.Version, mechanics []mech.Compiled, table comboTable, fea
 
 // compound 把追加流程每個類別的條件分布填進窮舉的類別。觸發的局要一定贏到總押注（下限 ≥ 總押注），
 // 命中頻率與「贏分 ≥ 總押注」才能把觸發的局整個算進去；不成立就拒絕產生報告（engine.md §11 第 3 項）。
+// 存起來的追加流程（Banked）不付在這一局，命中只算基本局，所以不要求下限；改成要求存入固定，再算節奏（§13 第 3 項）。
 func (v *Version) compound() error {
 	if v.Feature == nil {
 		return nil
 	}
+	banked, _ := v.Feature.(Banked)
+	v.Stats.Banked = banked != nil
 	for i := range v.Stats.Classes {
 		c := &v.Stats.Classes[i]
 		if c.Count == 0 { // 沒有停輪組合落在這一類（例如鎖定重轉 1 … trigger−1 顆），不用它的分布
@@ -165,11 +181,41 @@ func (v *Version) compound() error {
 		}
 		c.Mean, c.Second = v.Feature.Moments(i)
 		c.Low, c.High = v.Feature.Bounds(i)
-		if i > 0 && c.Count > 0 && c.Low < v.Stats.Units {
+		switch {
+		case banked != nil && c.Low != c.High:
+			return fmt.Errorf("類別 %d 的存入不固定（%d … %d 線注），蒙地卡羅算不出回報: %w", i, c.Low, c.High, ErrUnsupported)
+		case banked != nil:
+			c.Pay = banked.Paid(i)
+		case i > 0 && c.Low < v.Stats.Units:
 			return fmt.Errorf("類別 %d 的追加贏分最少 %d 線注，小於總押注 %d: %w", i, c.Low, v.Stats.Units, ErrUnsupported)
 		}
 	}
+	if banked == nil {
+		return nil
+	}
+	p := make([]*big.Rat, len(v.Stats.Classes))
+	for i, c := range v.Stats.Classes {
+		p[i] = big.NewRat(c.Count, v.Stats.Cycle)
+	}
+	var err error
+	if v.Fill, v.AtFill, err = banked.Fill(p); err != nil {
+		return fmt.Errorf("節奏: %w", err)
+	}
 	return nil
+}
+
+// Stored 是存起來的追加流程每局平均存入的值（線注）；其他時候是 nil。
+func (v *Version) Stored() *big.Rat {
+	if !v.Stats.Banked {
+		return nil
+	}
+	out := new(big.Rat)
+	for _, c := range v.Stats.Classes {
+		if c.Count > 0 {
+			out.Add(out, new(big.Rat).Mul(big.NewRat(c.Count, v.Stats.Cycle), c.Mean))
+		}
+	}
+	return out
 }
 
 // crossCheck：窮舉的 RTP 等於解析式；每筆中獎的倍數加總等於贏分總和；有賠付組合表時，
