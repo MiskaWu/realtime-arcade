@@ -103,7 +103,7 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 		}
 	}
 	for _, t := range cat.Titles() {
-		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
+		store := settle.NewMemory(storeLimit(len(cat.Titles())))
 		store.SetJournal(journal)
 		svc, err := service(t, cfg.Version, store, clk, journal.Stamp)
 		if err != nil {
@@ -134,6 +134,9 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	return a, nil
 }
+
+// storeLimit 是開了 n 款時每一款的記憶體儲存上限：平分 memoryLimit，合計不超過它（TestMemoryStoreFitsTheContainer 照這個分法量）。
+func storeLimit(n int) int { return memoryLimit / n }
 
 // service 建立一款的結算。第一版只開一個 RTP 版本（裁決 D-2026-12-09-C-01）：version 空字串就用款式的預設版本。
 // stamp 給局的時刻並占住到寫完（統計紀錄的 Stamp：完整界線停在還沒寫完的局之前）。
