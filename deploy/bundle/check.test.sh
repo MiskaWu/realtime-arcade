@@ -337,8 +337,11 @@ bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統
 # 範本本來就有的秘密（check.sh 的 tmpl_secrets）不進表：表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過。
 # 名稱寫在兩處（per-env.sh 的 tmpl_names、check.sh 的 tmpl_secrets），這裡比對兩邊是同一組
 tn_env=$(sed -n 's/^tmpl_names="\(.*\)"$/\1/p' "$here/per-env.sh" | tr ' ' '\n' | sort -u | tr '\n' ' ')
-tn_chk=$(sed -n '/^declare -A tmpl_secrets=(/,/^)/p' "$here/check.sh" | grep -oE '\${project}_[a-z0-9_]+,' | sed -E 's/^\${project}_//; s/,$//' | sort -u | tr '\n' ' ')
-if [[ -n "$tn_env" && "$tn_env" == "$tn_chk" ]]; then
+# 大括號要跳脫：GNU 的 sed、grep 把沒跳脫的 {project} 當成次數區間（sed 直接報錯、抽出空的），BSD 卻照字面放過（L-1302）
+tn_chk=$(sed -n '/^declare -A tmpl_secrets=(/,/^)/p' "$here/check.sh" | grep -oE '\$\{project\}_[a-z0-9_]+,' | sed -E 's/^\$\{project\}_//; s/,$//' | sort -u | tr '\n' ' ')
+if [[ -z "$tn_env" || -z "$tn_chk" ]]; then
+  echo "失敗：範本秘密的名稱有一邊抽不出來（per-env.sh：「$tn_env」、check.sh：「$tn_chk」），先修抽取的寫法"; fail=1
+elif [[ "$tn_env" == "$tn_chk" ]]; then
   echo "通過：範本秘密的名稱兩處一致（$tn_env）"
 else
   echo "失敗：per-env.sh 的 tmpl_names（$tn_env）和 check.sh 的 tmpl_secrets（$tn_chk）不是同一組"; fail=1
