@@ -75,7 +75,7 @@ func newService(_ context.Context, logger *slog.Logger, lookup func(string) (str
 	if err != nil {
 		return service{}, fmt.Errorf("設定：%w", err)
 	}
-	p, err := renderPage()
+	p, err := renderPage(cfg.Env)
 	if err != nil {
 		return service{}, fmt.Errorf("頁面：%w", err)
 	}

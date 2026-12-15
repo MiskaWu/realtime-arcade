@@ -59,6 +59,34 @@ test.describe('版面', () => {
       expect(s.x + s.width).toBeLessThanOrEqual(size.width);
       expect(cancel!.x + cancel!.width).toBeLessThanOrEqual(s.x);
     });
+
+    // 介面審查擋交付的那一項（D8）：示範身分送出申請後，結果框整個在畫面內、在按鈕正上方（橫放 844×390 也是），
+    // 右下的主按鈕換成「換成老周去核准」，「關閉」在它左邊
+    test(`${size.name}：示範身分送出申請後，結果框在按鈕上方，換人的主按鈕在右下`, async ({
+      page,
+      gm,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.goto(gm.url + '/gm/');
+      await page.locator('#personas .persona').filter({ hasText: 'Mia' }).click();
+      await findPlayer(page, PLAYER);
+      await page.click('#open-adjust');
+      await page.fill('#amount', '2,000');
+      await page.fill('#reason', '連線中斷補償');
+      await page.click('#adjust-submit');
+      await expect(page.locator('#result-title')).toContainText('已送出申請');
+      await expect(page.locator('#adjust-submit')).toHaveText('換成老周去核准');
+      await settled(page);
+      const result = (await page.locator('#adjust-result').boundingBox())!;
+      const submit = (await page.locator('#adjust-submit').boundingBox())!;
+      const close = (await page.locator('#adjust-cancel').boundingBox())!;
+      expect(result.y, '結果框的上緣在畫面內').toBeGreaterThanOrEqual(0);
+      expect(result.y + result.height, '結果框在按鈕上方').toBeLessThanOrEqual(submit.y);
+      expect(submit.y + submit.height).toBeLessThanOrEqual(size.height);
+      expect(submit.x + submit.width).toBeLessThanOrEqual(size.width);
+      expect(close.x + close.width, '關閉在主按鈕左邊').toBeLessThanOrEqual(submit.x);
+      await expect(page.locator('#adjust-cancel')).toHaveText('關閉');
+    });
   }
 });
 

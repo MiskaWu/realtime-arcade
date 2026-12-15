@@ -10,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 )
 
 // 頁面的處理者（每個環境同一份）：edge 把 /gm 前綴剝掉再轉進來，健康檢查打根路徑的 /readyz、/healthz（部署的接法照營運後台 #160）。
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
-	p, err := renderPage()
+	p, err := renderPage(api.EnvNext)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +141,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 // 關機的約定和遊戲伺服器相同（docs/backend.md §8 第 1 步）：排空時 /readyz 回 503，/healthz 與頁面照常。
 func TestReadyzFailsWhileDraining(t *testing.T) {
-	p, err := renderPage()
+	p, err := renderPage(api.EnvNext)
 	if err != nil {
 		t.Fatal(err)
 	}

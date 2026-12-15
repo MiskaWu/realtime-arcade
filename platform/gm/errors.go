@@ -44,6 +44,7 @@ var ErrIntentHeld = errors.New("意圖留著，寫入打開後用同一個編號
 var (
 	ErrDuplicateCommand = errors.New("這個指令編號已經有稽核紀錄")
 	ErrCorrupt          = errors.New("稽核紀錄壞了")
+	ErrStoreFull        = errors.New("記憶體裡的紀錄到了筆數上限") // 記憶體版的儲存（memstore）：新的指令與交易不收，重新部署後清空
 )
 
 // Code 是被拒的原因寫進稽核紀錄時的代碼。

@@ -14,6 +14,7 @@
     <a class="lobby-link" href="/" aria-label="回大廳"><svg class="lobby-ico" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg>大廳</a>
     <p class="brand"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect class="sq-a" x="1" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="13" y="1" width="10" height="10" rx="2.5"/><rect class="sq-b" x="1" y="13" width="10" height="10" rx="2.5"/><rect class="sq-c" x="13" y="13" width="10" height="10" rx="2.5"/></svg><span>Realtime Arcade</span></p>
     <span class="where">GM 後台</span>
+    <p class="env" id="env">{{.EnvLabel}}</p>
   </div></div>
   <div class="stage" id="intro">
   <div class="hero" aria-hidden="true"></div>
@@ -28,7 +29,7 @@
 <main class="wrap" id="signin-area">
   <section id="demo-entry" aria-labelledby="demo-title">
     <h2 id="demo-title">用示範身分進入</h2>
-    <p class="note">不用帳號，點一位就進去；四位各是一個角色，登入後頂列可以直接換人，自己走完「提出申請、另一個人核准」。示範身分做的事都標成示範，不能動已接上遊戲的真帳。</p>
+    <p class="note">不用帳號，點一位就進去；四位各是一個角色，登入後頂列可以直接換人，自己走完「提出申請、另一個人核准」。示範身分做的事都標成示範，不能動已接上遊戲的真帳。這是共用示範資料，請不要填真實個資。</p>
     <div class="personas" id="personas"></div>
     <p class="msg" id="demo-msg" role="alert" hidden></p>
     <noscript><p class="msg">要開啟 JavaScript 才能進入。</p></noscript>
@@ -162,8 +163,8 @@
         <input id="reason" name="reason" type="text" maxlength="166" autocomplete="off" aria-describedby="reason-hint">
         <span class="hint" id="reason-hint"></span>
       </p>
-      <div class="result" id="adjust-result" role="status" hidden><strong id="result-title"></strong><span id="result-body"></span></div>
     </div>
+    <div class="result" id="adjust-result" role="status" hidden><strong id="result-title"></strong><span id="result-body"></span></div>
     <div class="drawer-foot actions">
       <button type="button" class="btn secondary" id="adjust-cancel">取消</button>
       <button type="submit" class="btn primary" id="adjust-submit">送出調整</button>

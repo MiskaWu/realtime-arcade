@@ -299,6 +299,7 @@ var commandErrors = [...]struct {
 	{gm.ErrIntentHeld, http.StatusServiceUnavailable, "writes_disabled", retrySame},
 	{gm.ErrWritesDisabled, http.StatusServiceUnavailable, "writes_disabled", noRetry},
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal", noRetry},
+	{gm.ErrStoreFull, http.StatusServiceUnavailable, "store_full", noRetry}, // 記憶體版的儲存滿了：沒寫任何紀錄，重新部署後清空
 }
 
 // do 送出一道指令。寫了稽核紀錄的結果（生效、成為申請、確定的拒絕）一律 200，拒絕的原因在 code；

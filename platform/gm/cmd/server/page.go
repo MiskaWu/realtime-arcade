@@ -4,10 +4,12 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 )
 
 //go:embed templates/page.html
@@ -103,9 +105,20 @@ var stateLabels = map[gm.RequestState]string{
 	gm.StateExpired:   "已過期",
 }
 
+// envLabels 是頁首的環境標示（驗收 D9）：正式站也是示範身分，所以寫明資料是示範用、不會動到玩家帳。
+// api.ParseEnv 認得的每個環境都要有（TestConsoleEnvBanner）。
+var envLabels = map[api.Env]string{
+	api.EnvProd: "示範站：資料是示範用，不會動到玩家帳",
+	api.EnvNext: "預備環境",
+}
+
+// errNoEnvLabel 是環境沒有頁首的標示：新增環境時要在 envLabels 補一句，否則服務起不來。
+var errNoEnvLabel = errors.New("這個環境沒有頁首的標示")
+
 // pageData 是頁面的資料：*Names 與 RoleNotes 是給腳本的名稱對照（JSON，放在 data-* 屬性），腳本裡不另抄。
 type pageData struct {
 	Base         string
+	EnvLabel     string
 	RoleNames    string
 	RoleNotes    string
 	ActionNames  string
@@ -117,9 +130,13 @@ type pageData struct {
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
 
-// renderPage 產生頁面：每個環境同一份（示範身分入口、帳號＋金鑰登入、工作台）；名稱對照由上面的表轉成 JSON。
-func renderPage() (*page, error) {
-	d := pageData{Base: base}
+// renderPage 產生頁面：每個環境同一份（示範身分入口、帳號＋金鑰登入、工作台），只有頁首的環境標示不同；名稱對照由上面的表轉成 JSON。
+func renderPage(env api.Env) (*page, error) {
+	label, ok := envLabels[env]
+	if !ok {
+		return nil, fmt.Errorf("環境 %q：%w", env, errNoEnvLabel)
+	}
+	d := pageData{Base: base, EnvLabel: label}
 	roles, actions := map[gm.Role]string{}, map[gm.Action]string{}
 	for _, r := range gm.Roles() {
 		roles[r] = roleLabels[r]

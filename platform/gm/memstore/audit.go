@@ -9,6 +9,12 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 )
 
+// MaxRecords 是記憶體版稽核紀錄的筆數上限（#289 審查：正式站人人能用示範身分寫，沒有上限會撐爆記憶體）。
+// 一筆最多約 750 位元組（原因 166 字、玩家碼 122 字時量的），4 萬筆約 30 MB；GM 單元的記憶體上限是 128 MB（GOMEMLIMIT 96 MiB）。
+// 到了上限，新的指令回 gm.ErrStoreFull、不寫；已經寫了意圖的指令照收結果，意圖才不會卡在半路，所以最多 2×MaxRecords 筆。
+// 不整份輪替：那會刪掉稽核紀錄，同一個指令編號重送也不再回同一個結果。重新部署（程序重開）才清空。
+const MaxRecords = 40000
+
 // Audit 是記憶體版的稽核紀錄：只能附加。存進去與拿出來的都是副本，呼叫端改了不影響已經存下的紀錄。
 type Audit struct {
 	mu       sync.Mutex
@@ -32,6 +38,9 @@ func (a *Audit) Append(_ context.Context, r gm.Record) (gm.Record, error) {
 	intent := r.Outcome == gm.OutcomeApplying
 	if seen.result || (intent && seen.intent) {
 		return gm.Record{}, fmt.Errorf("指令 %q：%w", r.Command, gm.ErrDuplicateCommand)
+	}
+	if len(a.records) >= MaxRecords && (intent || !seen.intent) {
+		return gm.Record{}, fmt.Errorf("稽核紀錄已有 %d 筆：%w", len(a.records), gm.ErrStoreFull)
 	}
 	prev := ""
 	if n := len(a.records); n > 0 {
