@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 project=arcade-next
-image=registry.example.com/arcade-next:0123456789abcdef0123456789abcdef01234567
+image=registry.example.com/arcade-next:sha-0123456 # 部署用的標籤：sha- 加 commit 前 7 碼（deploy/ci/push-image.sh）
 domain=arcade-next.example.com
 fail=0
 
@@ -216,6 +216,29 @@ if "$here/build.sh" "$project" "${image%:*}:sha-1a2b3c4@sha256:0123456789abcdef0
   has_line "標籤加摘要的映像：部署版本只取標籤" "$tmp/tag-digest/$project/quadlet/$project-x-backoffice@.container" "Environment=MR_BUILD_VERSION=sha-1a2b3c4"
 else
   echo "失敗：標籤加摘要的映像產生不出部署包："; sed "s/^/  /" "$tmp/build.log"; fail=1
+fi
+# 預備環境的部署版本要是 sha- 加 7 位十六進位：營運後台的允許版本照這個格式，不合就不啟動（裁決 D-2026-12-11-D-01）。
+# 打包時就擋，不等部署上去才發現後台起不來（B 顆快審）。正式環境的後台是示範資料、不讀它，不限格式
+sha40=0123456789abcdef0123456789abcdef01234567
+if "$here/build.sh" "$project" "${image%:*}:$sha40" "$domain" "$tmp/next-sha40" memory-rush backoffice >"$tmp/bad.log" 2>&1; then
+  echo "失敗：預備環境的映像標籤是 40 位的提交編號，部署包照樣產生（營運後台會拒絕啟動）"; fail=1
+elif ! grep -q "MR_BUILD_VERSION=$sha40.*sha-" "$tmp/bad.log"; then
+  echo "失敗：預備環境 40 位的標籤被擋下了，但訊息沒講要 sha- 的格式："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：預備環境的部署版本不是 sha- 加 7 位十六進位就不收"
+fi
+if "$here/build.sh" arcade "${image%:*}:$sha40" arcade.example.com "$tmp/prod-sha40" memory-rush backoffice >"$tmp/build.log" 2>&1; then
+  has_line "正式環境的部署版本不限格式" "$tmp/prod-sha40/arcade/quadlet/arcade-x-backoffice@.container" "Environment=MR_BUILD_VERSION=$sha40"
+else
+  echo "失敗：正式環境 40 位的標籤產生不出部署包："; sed "s/^/  /" "$tmp/build.log"; fail=1
+fi
+# 標籤裡有兩個連續底線就不收：範本的佔位符都是 __名字__，標籤會原樣填進單元（B 顆快審）
+if "$here/build.sh" arcade "${image%:*}:v1__PROJECT__" arcade.example.com "$tmp/dunder" memory-rush >"$tmp/bad.log" 2>&1; then
+  echo "失敗：標籤含 __ 的映像產生了部署包"; fail=1
+elif ! grep -q '__' "$tmp/bad.log"; then
+  echo "失敗：標籤含 __ 被擋下了，但訊息沒講原因："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+else
+  echo "通過：標籤含兩個連續底線（範本的佔位符）就不收"
 fi
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1

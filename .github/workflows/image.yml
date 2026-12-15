@@ -153,20 +153,20 @@ jobs:
         run: web-lobby/render.test.sh
       - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、部署文件的名稱與等待、部署後檢查）
         run: deploy/ci/ci.test.sh
-      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱）
+      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱，標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，check.sh 就擋）
         env:
           SHA: ${{ github.sha }}
         run: |
           list=$(deploy/ci/services.sh next list) # 先存起來：失敗時這一步才會停
           read -r -a services <<<"$list"
-          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${services[@]}"
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${services[@]}"
           # 正式環境：遊戲沿用預備環境的（上架清單還沒有時也驗得到），平台服務只收 envs 列了 prod 的（deploy/services.json）
           games=$(deploy/ci/services.sh next games)
           platform=$(deploy/ci/services.sh prod platform)
           read -r -a prod <<<"$games $platform"
-          deploy/bundle/build.sh arcade "localhost/realtime-arcade:$SHA" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${prod[@]}"
+          deploy/bundle/build.sh arcade "localhost/realtime-arcade:sha-${SHA::7}" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${prod[@]}"
           # 每個服務都放的一包：之後新加的服務在宣告 server 之前也先用名字放進來，宣告的那一天才不會第一次跑
-          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:$SHA" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm backoffice
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm backoffice
       - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
         run: |
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade" "$RUNNER_TEMP/bundle-all/arcade-next"; do
