@@ -3,6 +3,8 @@
 package config
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -34,6 +36,7 @@ type Config struct {
 	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
 	BuildVersion    string       // 部署版本（映像標籤，MR_BUILD_VERSION）；空 = 進入點退回 git 版本
+	DrillKeys       [][]byte     // 演練憑證：目前與上一把（輪替）；空 = 不開演練登入（SPEC §3）
 }
 
 // ConnLimits 是 /v1/ws 的每來源連線上限（protocol.md §5.3；欄位與順序同 platform/sourcelimit 的 ConnConfig，app 直接轉型）。
@@ -97,6 +100,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadStats(get); err != nil {
 		return c, err
 	}
+	// 演練憑證（platform/opsmetrics/SPEC.md §3）：有才開演練登入，和統計監聽無關。
+	drillKeys, drillErr := keyPair(get, "MR_DRILL_KEY")
+	if drillErr != nil {
+		return c, drillErr
+	}
+	c.DrillKeys = drillKeys
 	// 部署版本（營運後台 D 線 2026-12-11）：統計的 build_version、Describe 與 Welcome.server_build 共用這一個值。
 	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
 		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
@@ -116,7 +125,23 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, fmt.Errorf("MR_JWT_SECRET 至少 32 位元組: %w", ErrInvalid)
 	}
 	c.JWTSecret = []byte(secret)
+	// 演練憑證和營運金鑰、登入密鑰互不相同：同一把外洩時，演練登入、統計查詢與簽登入憑證會一起被打開。
+	if sharesKey(c.DrillKeys, append(append([][]byte{}, c.OpsKeys...), c.JWTSecret)) {
+		return c, fmt.Errorf("MR_DRILL_KEY、MR_DRILL_KEY_PREVIOUS 不得與 MR_OPS_KEY、MR_OPS_KEY_PREVIOUS、MR_JWT_SECRET 相同: %w", ErrInvalid)
+	}
 	return c, nil
+}
+
+// sharesKey 回報 a 裡有沒有一把和 b 裡的某一把相同。
+func sharesKey(a, b [][]byte) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if bytes.Equal(x, y) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
@@ -132,17 +157,9 @@ var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // 有的話監聽走 platform/svclink 的雙向憑證，綁在自己在 edge 網段的位址；營運金鑰、edge 網段、專案與位子都要給，
 // 憑據固定讀 SvcBundleFile。埠不和公開埠、管理埠相同；營運金鑰收目前與上一把（輪替）。
 func (c *Config) loadStats(get func(k, def string) string) error {
-	cur, prev := get("MR_OPS_KEY", ""), get("MR_OPS_KEY_PREVIOUS", "")
-	if cur == "" && prev != "" {
-		return fmt.Errorf("給了 MR_OPS_KEY_PREVIOUS 卻沒有 MR_OPS_KEY: %w", ErrMissing)
-	}
-	for _, k := range []string{cur, prev} {
-		if k != "" {
-			if len(k) < minKeyBytes {
-				return fmt.Errorf("MR_OPS_KEY 與 MR_OPS_KEY_PREVIOUS 至少 %d 位元組: %w", minKeyBytes, ErrInvalid)
-			}
-			c.OpsKeys = append(c.OpsKeys, []byte(k))
-		}
+	var err error
+	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
+		return err
 	}
 	port := get("MR_STATS_PORT", "")
 	if port == "" {
@@ -151,16 +168,17 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 		}
 		return nil
 	}
-	n, err := strconv.ParseUint(port, 10, 16)
-	if err != nil || n == 0 {
+	n, perr := strconv.ParseUint(port, 10, 16)
+	if perr != nil || n == 0 {
 		return fmt.Errorf("MR_STATS_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
 	}
 	c.StatsPort = uint16(n)
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
+	// 比埠號、不比字串（#195 快審）：「08080」與「8080」、服務名稱「http」與「80」是同一個埠
 	for _, a := range []string{c.Addr, c.AdminAddr} {
-		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && p == port {
+		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && portOf(p) == int(n) {
 			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
 		}
 	}
@@ -290,6 +308,35 @@ func (c Config) Masked() []any {
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot,
-		"ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
+		"ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
 	}
+}
+
+// portOf 是位址裡的埠號：數字（含前導零）或服務名稱（http 之類）都換成數字；認不得回 -1。
+// 服務名稱查的是本機的服務表（沒有就用標準函式庫內建的那份），不連網路；讀設定還沒有 context，用 Background。
+func portOf(p string) int {
+	n, err := net.DefaultResolver.LookupPort(context.Background(), "tcp", p)
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// keyPair 讀一組可以輪替的金鑰：name 是目前那把，name_PREVIOUS 是上一把；每把至少 minKeyBytes 位元組。
+// 只給上一把是設定錯誤。錯誤訊息只寫變數名稱，不帶金鑰。
+func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
+	cur, prev := get(name, ""), get(name+"_PREVIOUS", "")
+	if cur == "" && prev != "" {
+		return nil, fmt.Errorf("給了 %s_PREVIOUS 卻沒有 %s: %w", name, name, ErrMissing)
+	}
+	var out [][]byte
+	for _, k := range []string{cur, prev} {
+		if k != "" {
+			if len(k) < minKeyBytes {
+				return nil, fmt.Errorf("%s 與 %s_PREVIOUS 至少 %d 位元組: %w", name, name, minKeyBytes, ErrInvalid)
+			}
+			out = append(out, []byte(k))
+		}
+	}
+	return out, nil
 }

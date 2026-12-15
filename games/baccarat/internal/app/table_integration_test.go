@@ -110,13 +110,22 @@ func (r *rig) get(path string) int {
 
 func (r *rig) login(name string) *pb.GuestLoginResponse {
 	r.t.Helper()
+	return r.loginAt("/v1/auth/guest", "", name)
+}
+
+// loginAt 送登入請求到 path（訪客或演練登入），auth 非空時帶 Authorization 標頭。
+func (r *rig) loginAt(path, auth, name string) *pb.GuestLoginResponse {
+	r.t.Helper()
 	body, err := proto.Marshal(&pb.GuestLoginRequest{DisplayName: name})
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(r.t.Context(), http.MethodPost, r.srv.URL+prefix+"/v1/auth/guest", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(r.t.Context(), http.MethodPost, r.srv.URL+prefix+path, bytes.NewReader(body))
 	if err != nil {
 		r.t.Fatal(err)
+	}
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
 	}
 	resp, err := r.srv.Client().Do(req)
 	if err != nil {

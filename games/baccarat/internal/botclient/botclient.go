@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -29,8 +30,8 @@ const (
 )
 
 var (
-	// ErrLogin 是訪客登入失敗。
-	ErrLogin = errors.New("訪客登入失敗")
+	// ErrLogin 是登入失敗（訪客或演練）。
+	ErrLogin = errors.New("登入失敗")
 	// ErrClosed 是還沒等到結算連線就結束了。
 	ErrClosed = errors.New("連線在結算前結束")
 	// ErrRejected 是連續幾局的注都被退回。
@@ -39,6 +40,8 @@ var (
 	ErrServer = errors.New("伺服器回錯誤")
 	// ErrVoided 是押注的那一局作廢：注已退回，但這一局沒有打完，冒煙不算通過。
 	ErrVoided = errors.New("這一局作廢")
+	// ErrInsecure 是要把演練憑證送到不是 https、也不是本機的服務根。
+	ErrInsecure = errors.New("演練憑證只能送到 https 或本機")
 )
 
 // Client 連到一個百家樂服務。
@@ -47,6 +50,14 @@ type Client struct {
 	Base string
 	// HTTP 用來登入與建立 WebSocket；nil 用 http.DefaultClient。
 	HTTP *http.Client
+	// Drill 不是 nil 時用演練登入（統計依演練與族群分得出這個 bot）；nil 是訪客登入（真人）。
+	Drill *Drill
+}
+
+// Drill 是演練登入要帶的東西（platform/opsmetrics/SPEC.md §3）：演練憑證只送到 https 或本機。
+type Drill struct {
+	Key        string // 演練憑證（秘密：從環境變數讀，不放命令列、不寫日誌）
+	ID, Cohort string // 演練編號、bot 族群
 }
 
 // Result 是一局的結果。
@@ -104,19 +115,33 @@ func (c *Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
-// Login 以訪客登入；base 是服務根（結尾帶斜線，見 BaseURL）。
+// Login 登入：有 Drill 時用演練登入，否則是訪客登入；base 是服務根（結尾帶斜線，見 BaseURL）。
 func (c *Client) Login(ctx context.Context, base *url.URL, name string) (*pb.GuestLoginResponse, error) {
 	body, err := proto.Marshal(&pb.GuestLoginRequest{DisplayName: name})
 	if err != nil {
 		return nil, fmt.Errorf("編碼登入請求: %w", err)
 	}
 	u := base.ResolveReference(&url.URL{Path: "v1/auth/guest"})
+	if c.Drill != nil {
+		if !safeForSecret(base) {
+			return nil, fmt.Errorf("服務根 %s: %w", base.Redacted(), ErrInsecure)
+		}
+		u = base.ResolveReference(&url.URL{Path: "v1/auth/drill", RawQuery: url.Values{"drill_id": {c.Drill.ID}, "bot_cohort": {c.Drill.Cohort}}.Encode()})
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("建立登入請求: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-protobuf")
-	resp, err := c.httpClient().Do(req)
+	hc := c.httpClient()
+	if c.Drill != nil {
+		req.Header.Set("Authorization", "Bearer "+c.Drill.Key)
+		// 不跟轉址：Go 轉到同一台主機時照樣帶 Authorization（https 轉成 http 也是），收到轉址就當登入失敗。
+		noRedirect := *hc
+		noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		hc = &noRedirect
+	}
+	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrLogin, err)
 	}
@@ -274,4 +299,20 @@ func (s *session) bet(ctx context.Context, round string) error {
 	return s.send(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_PlaceBet{
 		PlaceBet: &pb.PlaceBet{RoundId: round, BetId: id, Area: s.area, Amount: s.amount},
 	}})
+}
+
+// safeForSecret：演練憑證只走 https，或送到本機（測試與本機演練），不以明文送到別台機器。
+func safeForSecret(base *url.URL) bool {
+	if base.Scheme == "https" {
+		return true
+	}
+	if base.Scheme != "http" {
+		return false
+	}
+	h := base.Hostname()
+	if h == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(h)
+	return err == nil && ip.Unmap().IsLoopback()
 }

@@ -1,6 +1,6 @@
 # H 百家樂的 arcadeops 統計端點：驗收條件
 
-來源：[platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §9「各遊戲要做的事」與 §10 給 H 線的那一列（#93）。這一版是最小集，協調線同意的三個預設：資料放記憶體、完整界線照 §4 過渡規則（記憶體儲存的做法見 [h-ops-boundary.md](h-ops-boundary.md)）；全部玩家是真人（訪客登入沒有 bot 身分，玩家維度經一個小介面取，之後換演練憑證只換它）；公開頁 /ops/ 不放百家樂。工作階段、在線取樣、延遲、用戶端回報標 `SOURCE_KIND_NOT_PROVIDED`。看得到數字的只有內部途徑（營運金鑰直接打統計端點）與演練對帳。
+來源：[platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §9「各遊戲要做的事」與 §10 給 H 線的那一列（#93）。這一版是最小集，協調線同意的三個預設：資料放記憶體、完整界線照 §4 過渡規則（記憶體儲存的做法見 [h-ops-boundary.md](h-ops-boundary.md)）；玩家維度從簽發的玩家編號讀，演練 bot 只能經演練登入取得（見 [h-ops-drill.md](h-ops-drill.md)），訪客永遠是真人；公開頁 /ops/ 不放百家樂。工作階段、在線取樣、延遲、用戶端回報標 `SOURCE_KIND_NOT_PROVIDED`。看得到數字的只有內部途徑（營運金鑰直接打統計端點）與演練對帳。
 
 規格：[RULES.md](../../games/baccarat/RULES.md)「營運統計」一節；[game-rules.md](../../games/baccarat/docs/spec/game-rules.md) §10 的 `rtp_version`。
 
