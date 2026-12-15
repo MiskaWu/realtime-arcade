@@ -47,8 +47,18 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// otherListeners 是別的監聽的路徑第一段：管理埠的 /debug/、/metrics，GM 監聽的 /gm/（protocol §8）。誤打到公開埠時回 404，不回首頁。
+// 比清理過的路徑的第一段，不比字串開頭：清理會去掉結尾斜線，「/gm」「/gm/」「/metrics/x」都算，「/gmail」不算。
+var otherListeners = map[string]bool{"debug": true, "metrics": true, "gm": true}
+
+// firstSegment 是清理過的路徑（以「/」開頭）的第一段。
+func firstSegment(p string) string {
+	seg, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+	return seg
+}
+
 // staticHandler 提供 games/baccarat/web/dist：檔案存在就送檔；沒有副檔名的路徑回 index.html（前端路由）；其餘 404。
-// /v1/、/debug/、/metrics 不會退回首頁，避免公開埠誤回首頁。
+// 第一段是 v1（API）或 otherListeners 的路徑不會退回首頁，避免公開埠誤回首頁。
 // root 由呼叫端以 os.OpenRoot 開好（Config.Web）：「..」與指到目錄外的符號連結都打不開，
 // 讀不到 dist 以外是 root 的性質，不靠這裡檢查路徑。root 為 nil 時不提供靜態檔。
 // apiNotFound 是 /v1/ 底下未知路徑的回應。
@@ -60,11 +70,12 @@ func staticHandler(root fs.FS, apiNotFound http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// ServeMux 依原始路徑比對，「/v1%2fx」不會進 /v1/ 的路由；這裡用解碼後的路徑再分一次。
 		p := path.Clean("/" + r.URL.Path)
-		if strings.HasPrefix(p, "/v1/") {
+		seg := firstSegment(p)
+		if seg == "v1" {
 			apiNotFound.ServeHTTP(w, r)
 			return
 		}
-		if root == nil || strings.HasPrefix(p, "/debug/") || p == "/metrics" {
+		if root == nil || otherListeners[seg] {
 			http.NotFound(w, r)
 			return
 		}
