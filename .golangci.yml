@@ -101,6 +101,7 @@ linters:
             - github.com/MiskaWu/realtime-arcade/platform/fairness/
         room-no-store-baccarat:
           files:
+            - "**/games/baccarat/internal/room/*.go"
             - "**/games/baccarat/internal/room/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/store
@@ -109,12 +110,14 @@ linters:
               desc: "room 不依賴 api"
         api-no-sim-baccarat:
           files:
+            - "**/games/baccarat/internal/api/*.go"
             - "**/games/baccarat/internal/api/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim
               desc: "api 只能透過 room/match"
         match-no-store-baccarat:
           files:
+            - "**/games/baccarat/internal/match/*.go"
             - "**/games/baccarat/internal/match/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/store
@@ -123,6 +126,7 @@ linters:
               desc: "match 不依賴 api"
         store-leaf-baccarat:
           files:
+            - "**/games/baccarat/internal/store/*.go"
             - "**/games/baccarat/internal/store/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/baccarat/internal/room
@@ -131,6 +135,7 @@ linters:
               desc: "store 是葉節點"
         platform-no-protocol-baccarat:
           files:
+            - "**/platform/*.go"
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/baccarat/
@@ -206,6 +211,7 @@ linters:
             - github.com/MiskaWu/realtime-arcade/platform/fairness/
         room-no-store-memory-rush:
           files:
+            - "**/games/memory-rush/internal/room/*.go"
             - "**/games/memory-rush/internal/room/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
@@ -214,12 +220,14 @@ linters:
               desc: "room 不依賴 api"
         api-no-sim-memory-rush:
           files:
+            - "**/games/memory-rush/internal/api/*.go"
             - "**/games/memory-rush/internal/api/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim
               desc: "api 只能透過 room/match"
         match-no-store-memory-rush:
           files:
+            - "**/games/memory-rush/internal/match/*.go"
             - "**/games/memory-rush/internal/match/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store
@@ -228,6 +236,7 @@ linters:
               desc: "match 不依賴 api"
         store-leaf-memory-rush:
           files:
+            - "**/games/memory-rush/internal/store/*.go"
             - "**/games/memory-rush/internal/store/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
@@ -236,6 +245,7 @@ linters:
               desc: "store 是葉節點"
         platform-no-protocol-memory-rush:
           files:
+            - "**/platform/*.go"
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/
@@ -311,6 +321,7 @@ linters:
             - github.com/MiskaWu/realtime-arcade/platform/fairness/
         room-no-store-slots:
           files:
+            - "**/games/slots/internal/room/*.go"
             - "**/games/slots/internal/room/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/store
@@ -319,12 +330,14 @@ linters:
               desc: "room 不依賴 api"
         api-no-sim-slots:
           files:
+            - "**/games/slots/internal/api/*.go"
             - "**/games/slots/internal/api/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/sim
               desc: "api 只能透過 room/match"
         match-no-store-slots:
           files:
+            - "**/games/slots/internal/match/*.go"
             - "**/games/slots/internal/match/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/store
@@ -333,6 +346,7 @@ linters:
               desc: "match 不依賴 api"
         store-leaf-slots:
           files:
+            - "**/games/slots/internal/store/*.go"
             - "**/games/slots/internal/store/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/slots/internal/room
@@ -341,6 +355,7 @@ linters:
               desc: "store 是葉節點"
         platform-no-protocol-slots:
           files:
+            - "**/platform/*.go"
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/gen/go/slots/
@@ -384,13 +399,16 @@ linters:
         # 以下是搶記憶體自己的設計規則（子套件層次），不通用。
         ledger-no-market:
           files:
+            - "**/games/memory-rush/internal/sim/ledger/*.go"
             - "**/games/memory-rush/internal/sim/ledger/**/*.go"
+            - "**/games/memory-rush/internal/sim/combat/*.go"
             - "**/games/memory-rush/internal/sim/combat/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/market
               desc: "行情不得影響籌碼帳本（game-rules 定理 4）"
         botai-public-only:
           files:
+            - "**/games/memory-rush/internal/botai/*.go"
             - "**/games/memory-rush/internal/botai/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/ledger
@@ -414,9 +432,15 @@ linters:
         client-public-only:
           # 無頭用戶端與壓測只能看伺服器送出的公開資訊，跟瀏覽器一樣。
           files:
+            - "**/games/memory-rush/internal/botclient/*.go"
             - "**/games/memory-rush/internal/botclient/**/*.go"
+            - "**/games/memory-rush/internal/loadtest/*.go"
             - "**/games/memory-rush/internal/loadtest/**/*.go"
+            - "**/games/memory-rush/cmd/bot/*.go"
             - "**/games/memory-rush/cmd/bot/**/*.go"
+            # 例外：gameday.go 是演練結束後的對帳（#91），讀資料庫的 match_players 和 bot 的總帳逐筆比，不是上桌的用戶端。
+            # #186 補上頂層樣式後才看到；拆成獨立指令前先只排除這一個檔（其餘 cmd/bot 的檔照樣受管）。
+            - "!**/games/memory-rush/cmd/bot/gameday.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room
               desc: "用戶端只走 WebSocket"
@@ -439,6 +463,7 @@ linters:
         platform-no-games:
           # 憲法第 13 條：平台不依賴任何遊戲。遊戲之間的隔離靠 Go 的 internal 規則與 games 區塊的 games-isolation、platform-no-protocol（ADR-0001）。
           files:
+            - "**/platform/*.go"
             - "**/platform/**/*.go"
           deny:
             - pkg: github.com/MiskaWu/realtime-arcade/games

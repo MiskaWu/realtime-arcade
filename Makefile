@@ -191,7 +191,7 @@ fmt-check-web-%:
 fmt-check-tool-%:
 	$(PNPM) -C tools/$* exec prettier --check .
 
-lint-go: lint-games ## golangci-lint（先確認逐款規則與 games/* 同步，CI 的 lint-go 因此也會檢查）
+lint-go: lint-games lint-depguard ## golangci-lint（先確認逐款規則與 games/* 同步、每條分層規則真的擋得到，CI 的 lint-go 因此也會檢查）
 	$(GOTOOL) golangci-lint run $(GO_PKGS)
 
 lint-sim: ## sim 純度補充檢查
@@ -209,6 +209,9 @@ vuln: ## govulncheck：主模組，與每個工具模組宣告的工具（tools/
 
 lint-games: ## 逐款 depguard 規則與 games/* 同步（改了 games/ 的目錄要先 make gen-lint）
 	scripts/gen-golangci.sh --check
+
+lint-depguard: ## depguard 每條分層規則對頂層與子目錄的檔都擋得到：樣式檢查加探針（lessons L-605）
+	scripts/check-depguard.sh --probe
 
 lint-web: $(addprefix lint-web-,$(GAMES_web)) $(addprefix lint-tool-,$(TOOLS_web)) ## tsc + eslint + dependency-cruiser + knip（宣告了 web 的遊戲）；tools/* 的 tsc + eslint
 
@@ -283,7 +286,7 @@ web-build-check-%:
 verify-fast: ## L0 子集 + 受影響套件單元測試（< 60 秒，收工前必跑）
 	scripts/verify-fast.sh
 
-verify-l0: check-sim-tests check-commit-msgs fmt-check lint-go lint-games lint-sim staticcheck vuln lint-web lint-py lint-ci proto-check gen-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
+verify-l0: check-sim-tests check-commit-msgs fmt-check lint-go lint-games lint-depguard lint-sim staticcheck vuln lint-web lint-py lint-ci proto-check gen-check check-versions check-no-payment check-docs test-scripts check-governance check-public check-secrets-history web-build-check ## 全部靜態檢查
 
 # 每層只走訪宣告了對應能力的遊戲（GAMES_<能力>）；一個指令一行，失敗由 make 停下並回非 0。
 verify-l1: test-py $(addprefix l1-sim-,$(GAMES_sim)) $(addprefix l1-botai-,$(GAMES_botai)) $(addprefix l1-web-,$(GAMES_web)) $(addprefix l1-tool-,$(TOOLS_web)) ## sim 單元與性質測試（-race）+ 前端與 Python bot 單元測試 + tools/* 的單元測試
