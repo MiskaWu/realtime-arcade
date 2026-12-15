@@ -143,6 +143,21 @@ describe('每局的驗算紀錄', () => {
     expect(await okOf(s)).toEqual({ commit: true, deal: true });
   });
 
+  it('只從自己的結算得知作廢（沒收到作廢的廣播）：一樣記成作廢', () => {
+    let s = msg(initialState, snapshot({}));
+    s = msg(s, {
+      type: 'my-result',
+      result: {
+        roundId: 't-1',
+        seed,
+        balance: 0,
+        voided: true,
+        returns: [{ betId: 'p1', area: 'P', amount: 100, returned: 100 }],
+      },
+    });
+    expect(s.rounds[0]).toMatchObject({ voided: true, seed });
+  });
+
   it('發牌後斷線、下一局才重連：快照附的上一局結果補進那一局，四項都過', async () => {
     const dealt = await dealtOf('t-1');
     let s = msg(initialState, snapshot({}));

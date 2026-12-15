@@ -153,6 +153,12 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | `placeholder-visual.spec.ts` | `?gallery=1` 靜態畫面截圖比對（容許 1%）；基準圖在 `games/memory-rush/web/e2e/placeholder-visual.spec.ts-snapshots/`，素材刻意改變時以 `--update-snapshots=all` 重產並審過 |
 | `prefix.spec.ts` | `prefix` 專案：頁面開在 `/memory-rush/`，中間經過剝前綴代理（`games/memory-rush/cmd/stripprefix`，模擬 edge-caddy 的 `handle_path`，前綴以外一律 404）。打完一局、驗牌六項全過、去同步 0、錯誤計數 0；沒有任何請求打到前綴以外，WebSocket 連到 `/memory-rush/v1/ws`（protocol.md §4「網址的基準」） |
 
+| 測試（百家樂） | 斷言 |
+|---|---|
+| `verify.spec.ts` | 驗算面板（docs/acceptance/h-verify.md V5、V7）：(1) 從一局開頭看起、押莊 100、等到開牌，從右上「紀錄」打開那一局按「驗算這一局」：整局「相符」、四項都相符、派彩寫「1 注照賠率都對」；「看算式」只展開那一項；Esc 關閉、焦點回到「紀錄」。(2) `page.routeWebSocket` 在瀏覽器和伺服器之間把那一局的發牌訊息換掉一張（莊的第 2 張），從路單打開：整局「不符」、結論說「莊的第 2 張被換過」、牌那一項排第一且兩排各框出一張、承諾仍相符 |
+
+百家樂的 L4 由 `games/baccarat/web/playwright.config.ts` 起 `bin/server`（`MR_TEST_MODE=1`、記憶體裡的積分；埠 18180、管理埠 9190，加 `PORT_OFFSET`，和搶記憶體錯開）。一局約 21 秒，兩個測試合計約 1.5 分。截圖不屬於 L4：`games/baccarat/web/playwright.shots.config.ts`（四種視窗尺寸加平板直拿）。
+
 要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。兩條都有 ESLint 規則擋舊寫法（lessons L-040）。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
 指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
