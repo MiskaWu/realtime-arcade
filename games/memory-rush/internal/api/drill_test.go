@@ -222,3 +222,24 @@ func TestDrillLoginLimitHoldsUnderConcurrency(t *testing.T) {
 		}
 	})
 }
+
+// 資安快審（#229）：沒給失敗上限（Config.DrillFails 為 nil）時演練登入關著。
+// 不 panic，也不會變成沒有上限、可以一直猜憑證的入口：連正確的憑證也和不存在的路徑一樣，不建玩家。
+func TestDrillLoginOffWithoutFailLimit(t *testing.T) {
+	f := newFixture(t, "")
+	k, err := opsmetrics.NewKeys([]byte(testDrillKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv = New(Config{
+		Signer: f.signer, Matcher: f.matcher, Store: f.store, Clock: f.srv.cfg.Clock, Logger: f.srv.cfg.Logger,
+		Guests: testGuests(t, 10), Conns: testConns(t, looseConns), Drill: k,
+	})
+	f.h = f.srv.Handler()
+	for range 2 * drillFailsPerMin {
+		sameAsUnknownPath(t, f, f.drillDo(t, "POST", "192.0.2.30", "?drill_id=d1&bot_cohort=a", testDrillKey))
+	}
+	if n := len(f.store.Players()); n != 0 {
+		t.Errorf("沒給失敗上限時不得建立玩家，建了 %d 位", n)
+	}
+}

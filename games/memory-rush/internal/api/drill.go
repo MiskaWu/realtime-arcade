@@ -51,12 +51,16 @@ type accessClaims struct {
 func (s *Server) drillLogin(w http.ResponseWriter, r *http.Request) {
 	ip, now := s.clientIP(r), s.cfg.Clock.Now()
 	notFound := func() { s.fail(w, r, pb.ErrorCode_ERROR_CODE_NOT_FOUND) }
+	if s.cfg.Drill == nil { // 沒開演練登入（New 在沒給失敗上限時也會關掉）：沒有憑證可猜，不用計次
+		notFound()
+		return
+	}
 	if !s.cfg.DrillFails.Allow(ip, now) {
 		notFound()
 		return
 	}
 	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if r.Method != http.MethodPost || !ok || s.cfg.Drill == nil || !s.cfg.Drill.Match(tok) {
+	if r.Method != http.MethodPost || !ok || !s.cfg.Drill.Match(tok) {
 		notFound()
 		return
 	}

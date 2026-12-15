@@ -97,8 +97,12 @@ type lbEntry struct {
 	resp *pb.GetDailyLeaderboardResponse
 }
 
-// New 建立處理器。
+// New 建立處理器。沒給演練登入的失敗上限（DrillFails 為 nil）時把演練登入關掉：
+// 不給上限就不讓人猜演練憑證，回應和沒開演練登入一樣（404）。
 func New(cfg Config) *Server {
+	if cfg.DrillFails == nil {
+		cfg.Drill = nil
+	}
 	return &Server{cfg: cfg, lbCache: map[string]lbEntry{}}
 }
 
