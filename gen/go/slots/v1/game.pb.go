@@ -1174,8 +1174,10 @@ type Round struct {
 	BalanceAfter  int64 `protobuf:"varint,14,opt,name=balance_after,json=balanceAfter,proto3" json:"balance_after,omitempty"`
 	// 伺服器時間（Unix 毫秒）。
 	TimeMs int64 `protobuf:"varint,15,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
-	// 免費遊戲的每一轉，照轉次；沒有免費遊戲的局是空的（game-rules §9.1）。
-	FreeSpins     []*FreeSpin `protobuf:"bytes,16,rep,name=free_spins,json=freeSpins,proto3" json:"free_spins,omitempty"`
+	// 追加流程的每一轉，照轉次：免費遊戲（game-rules §9.1）或鎖定重轉（§9.2）；都沒有的局是空的。
+	FreeSpins []*FreeSpin `protobuf:"bytes,16,rep,name=free_spins,json=freeSpins,proto3" json:"free_spins,omitempty"`
+	// 鎖定重轉觸發時每格的面額（線注倍數），與 window 對齊、空格 0；沒有觸發的局是空的（game-rules §9.2）。
+	Values        []int64 `protobuf:"varint,17,rep,packed,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1322,6 +1324,13 @@ func (x *Round) GetFreeSpins() []*FreeSpin {
 	return nil
 }
 
+func (x *Round) GetValues() []int64 {
+	if x != nil {
+		return x.Values
+	}
+	return nil
+}
+
 // 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。
 type FreeSpin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1331,7 +1340,9 @@ type FreeSpin struct {
 	// 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
 	Window []string `protobuf:"bytes,3,rep,name=window,proto3" json:"window,omitempty"`
 	// 贏分已乘上免費遊戲的倍數。
-	Wins          []*Win `protobuf:"bytes,4,rep,name=wins,proto3" json:"wins,omitempty"`
+	Wins []*Win `protobuf:"bytes,4,rep,name=wins,proto3" json:"wins,omitempty"`
+	// 鎖定重轉：這一轉結束時每格的面額（線注倍數），與盤面對齊、空格 0；這時 stops、window、wins 是空的（game-rules §9.2）。
+	Values        []int64 `protobuf:"varint,5,rep,packed,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1390,6 +1401,13 @@ func (x *FreeSpin) GetWindow() []string {
 func (x *FreeSpin) GetWins() []*Win {
 	if x != nil {
 		return x.Wins
+	}
+	return nil
+}
+
+func (x *FreeSpin) GetValues() []int64 {
+	if x != nil {
+		return x.Values
 	}
 	return nil
 }
@@ -1874,7 +1892,7 @@ const file_slots_v1_game_proto_rawDesc = "" +
 	"\n" +
 	"multiplier\x18\x04 \x01(\x03R\n" +
 	"multiplier\x12\x16\n" +
-	"\x06amount\x18\x05 \x01(\x03R\x06amount\"\xf7\x03\n" +
+	"\x06amount\x18\x05 \x01(\x03R\x06amount\"\x8f\x04\n" +
 	"\x05Round\x12\x19\n" +
 	"\bround_id\x18\x01 \x01(\tR\aroundId\x12\x19\n" +
 	"\btitle_id\x18\x02 \x01(\tR\atitleId\x12+\n" +
@@ -1894,12 +1912,14 @@ const file_slots_v1_game_proto_rawDesc = "" +
 	"\rbalance_after\x18\x0e \x01(\x03R\fbalanceAfter\x12\x17\n" +
 	"\atime_ms\x18\x0f \x01(\x03R\x06timeMs\x121\n" +
 	"\n" +
-	"free_spins\x18\x10 \x03(\v2\x12.slots.v1.FreeSpinR\tfreeSpins\"q\n" +
+	"free_spins\x18\x10 \x03(\v2\x12.slots.v1.FreeSpinR\tfreeSpins\x12\x16\n" +
+	"\x06values\x18\x11 \x03(\x03R\x06values\"\x89\x01\n" +
 	"\bFreeSpin\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x14\n" +
 	"\x05stops\x18\x02 \x03(\x05R\x05stops\x12\x16\n" +
 	"\x06window\x18\x03 \x03(\tR\x06window\x12!\n" +
-	"\x04wins\x18\x04 \x03(\v2\r.slots.v1.WinR\x04wins\"3\n" +
+	"\x04wins\x18\x04 \x03(\v2\r.slots.v1.WinR\x04wins\x12\x16\n" +
+	"\x06values\x18\x05 \x03(\x03R\x06values\"3\n" +
 	"\n" +
 	"SpinResult\x12%\n" +
 	"\x05round\x18\x01 \x01(\v2\x0f.slots.v1.RoundR\x05round\"\x9d\x01\n" +

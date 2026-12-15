@@ -69,7 +69,8 @@ type Sub struct {
 	Index  int // 轉次，1 起
 	Stops  []int
 	Window []string
-	Wins   []Win // 贏分已乘上免費遊戲的倍數
+	Wins   []Win   // 贏分已乘上免費遊戲的倍數
+	Values []int64 // 鎖定重轉這一轉結束時每格的面額（線注倍數，與盤面對齊、空格 0）；免費遊戲是 nil（game-rules §9.2）
 }
 
 // Round 是局紀錄（game-rules §9）。寫入後不再改變；確認另記為 Ack。
@@ -85,8 +86,9 @@ type Round struct {
 	Nonce         uint64
 	Stops         []int
 	Window        []string // 盤面的符號 id：第 1 輪由上到下，再第 2 輪…
-	Wins          []Win    // 基本局的贏分（含 scatter 那一筆）
-	Subs          []Sub    // 免費遊戲的每一轉；沒有免費遊戲時是空的（game-rules §9.1）
+	Wins          []Win    // 基本局的贏分（含 scatter 那一筆；鎖定重轉的收集與滿盤獎也在這裡）
+	Values        []int64  // 鎖定重轉觸發時每格的面額（線注倍數，與盤面對齊、空格 0）；沒有觸發時是 nil（game-rules §9.2）
+	Subs          []Sub    // 免費遊戲或鎖定重轉的每一轉；都沒有時是空的（game-rules §9.1、§9.2）
 	TotalWin      int64    // 基本局加全部子局
 	BalanceBefore int64
 	BalanceAfter  int64

@@ -1,6 +1,7 @@
 package wsconn
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -36,5 +37,29 @@ func TestRoundCarriesFreeSpins(t *testing.T) {
 	r.Subs = nil
 	if got := round(r); len(got.GetFreeSpins()) != 0 {
 		t.Errorf("沒有免費遊戲的局帶了 %d 轉", len(got.GetFreeSpins()))
+	}
+}
+
+// game-rules §9.2、engine.md §11：鎖定重轉的局帶著基本局的面額（values）與每一轉的面額（free_spins 的 values，沒有停點、盤面與贏分）；
+// 沒有面額的局兩處都是空的，舊用戶端忽略也不會錯。
+func TestRoundCarriesValues(t *testing.T) {
+	t.Parallel()
+	r := &settle.Round{
+		ID: "r2", Title: "neon-geode", LineBet: 1, TotalBet: 25, Stops: []int{1, 2, 3, 4, 5}, Window: []string{"CLUSTER", "ACE"},
+		Wins:     []settle.Win{{Symbol: "CLUSTER", Count: 2, Multiplier: 75, Amount: 75}},
+		Values:   []int64{50, 0},
+		Subs:     []settle.Sub{{Index: 1, Values: []int64{50, 0}}, {Index: 2, Values: []int64{50, 25}}},
+		TotalWin: 75, At: time.UnixMilli(2),
+	}
+	got := round(r)
+	if !slices.Equal(got.GetValues(), []int64{50, 0}) || len(got.GetFreeSpins()) != 2 {
+		t.Fatalf("局訊息的面額 %v、%d 轉", got.GetValues(), len(got.GetFreeSpins()))
+	}
+	if f := got.GetFreeSpins()[1]; f.GetIndex() != 2 || !slices.Equal(f.GetValues(), []int64{50, 25}) || len(f.GetStops()) != 0 || len(f.GetWindow()) != 0 || len(f.GetWins()) != 0 {
+		t.Errorf("第 2 轉 %v", f)
+	}
+	r.Values, r.Subs = nil, nil
+	if got := round(r); len(got.GetValues()) != 0 || len(got.GetFreeSpins()) != 0 {
+		t.Errorf("沒有面額的局帶了 %v、%d 轉", got.GetValues(), len(got.GetFreeSpins()))
 	}
 }

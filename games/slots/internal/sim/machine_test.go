@@ -292,3 +292,54 @@ func TestSubSpinsAreRecorded(t *testing.T) {
 		}
 	}
 }
+
+// valueStep 是測試用的追加流程：記下基本局每格的面額，再記兩轉只有面額的子局（engine.md §5.6、§11 第 1、2 項）。
+type valueStep struct{}
+
+func (valueStep) Apply(s *Spin) error {
+	base := make([]int64, len(s.Window()))
+	base[0], base[4] = 50, 25
+	s.SetValues(base)
+	base[0] = 999 // SetValues 要複製：之後改呼叫端的切片不影響已記下的
+	s.AddSub(Sub{Values: []int64{50, 0, 0, 0, 25, 0, 0, 75, 0}})
+	s.AddSub(Sub{Values: []int64{50, 0, 0, 0, 25, 0, 0, 75, 0}})
+	s.AddWin(Win{Symbol: 1, Count: 3, Multiplier: 150})
+	return nil
+}
+
+// 面額照盤面對齊記進結果與子局；沒有記面額的款式永遠是空的；同一個工作區重算會清掉上一次的面額。
+func TestValuesAreRecorded(t *testing.T) {
+	t.Parallel()
+	plain, valued := newTestMachine(t, countStep{}), newTestMachine(t, countStep{}, valueStep{})
+	for seed := range hashSource(20) {
+		a, errA := plain.Spin(seed, 2)
+		b, errB := valued.Spin(seed, 2)
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		if a.Values != nil || len(a.Subs) != 0 {
+			t.Fatalf("種子 %d：沒有面額的款式記了 %v、%d 轉", seed, a.Values, len(a.Subs))
+		}
+		if want := []int64{50, 0, 0, 0, 25, 0, 0, 0, 0}; !slices.Equal(b.Values, want) {
+			t.Fatalf("種子 %d：基本局面額 %v，要 %v", seed, b.Values, want)
+		}
+		if len(b.Subs) != 2 || b.Subs[1].Values[7] != 75 || b.Subs[1].Stops != nil || b.Subs[1].Window != nil {
+			t.Fatalf("種子 %d：子局 %+v", seed, b.Subs)
+		}
+		if b.TotalWin != a.TotalWin+300 {
+			t.Fatalf("種子 %d：總贏分 %d，要 %d + 300（面額本身不算贏分，收集那一筆才算）", seed, b.TotalWin, a.TotalWin)
+		}
+	}
+	s := valued.NewSpin(nil)
+	if _, err := s.Evaluate(); err != nil {
+		t.Fatal(err)
+	}
+	s2 := plain.NewSpin(nil)
+	if _, err := s2.Evaluate(); err != nil || s2.Values() != nil {
+		t.Fatalf("沒有面額的款式：%v、%v", s2.Values(), err)
+	}
+	s.m = plain // 同一個工作區改套沒有面額的機制：上一次的面額要清掉
+	if _, err := s.Evaluate(); err != nil || s.Values() != nil {
+		t.Fatalf("重算後面額沒清掉：%v、%v", s.Values(), err)
+	}
+}
