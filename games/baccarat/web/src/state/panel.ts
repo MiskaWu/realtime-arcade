@@ -109,16 +109,29 @@ export function roundLabel(roundId: string): string {
   return `第 ${n ?? roundId} 局`;
 }
 
-const MARK_TEXT: Readonly<Record<Mark, string>> = { ok: '相符', part: '進桌後相符', ng: '不符' };
+const MARK_TEXT: Readonly<Record<Exclude<Mark, 'part'>, string>> = { ok: '相符', ng: '不符' };
 
-/** 一項的標記字：部分相符分兩種，發牌後才進桌是「進桌後相符」，結算還沒到是「結算未到」。 */
+/**
+ * 部分相符的標記字照是哪一項：發牌後才進桌是「進桌後相符」；沒收到發牌或公布的勝負（多半是斷線重連時錯過）是
+ * 「缺資料」，驗不了、不判不符；結算還沒到是「結算未到」。
+ */
+const PART_TEXT: Readonly<Record<VerifyKey, string>> = {
+  commit: '進桌後相符',
+  deal: '缺資料',
+  outcome: '缺資料',
+  settle: '結算未到',
+};
+/** 整局部分相符時標哪一個：缺資料最要緊，其次進桌後相符，最後結算未到。 */
+const PART_ORDER: readonly VerifyKey[] = ['deal', 'outcome', 'commit', 'settle'];
+
 function markText(mark: Mark, key: VerifyKey): string {
-  return mark === 'part' && key === 'settle' ? '結算未到' : MARK_TEXT[mark];
+  return mark === 'part' ? PART_TEXT[key] : MARK_TEXT[mark];
 }
 
 function reportMarkText(r: VerifyReport): string {
   if (r.mark !== 'part') return MARK_TEXT[r.mark];
-  return r.items.some((i) => i.key === 'commit' && i.mark === 'part') ? '進桌後相符' : '結算未到';
+  const key = PART_ORDER.find((k) => r.items.some((i) => i.key === k && i.mark === 'part'));
+  return PART_TEXT[key ?? 'settle'];
 }
 
 /** 這局自己的輸贏，和設計稿同一套字。 */
@@ -182,7 +195,7 @@ export interface ItemView {
   readonly head: string;
   readonly diffs: readonly Diff[];
   readonly compare: CardCompare | null;
-  /** 「看算式」：相符時另附完整的那句結論；沒有算式的項目是 null。 */
+  /** 「看怎麼算」：相符時另附完整的那句結論；沒有算式的項目是 null。 */
   readonly calc: {
     readonly open: boolean;
     readonly note: string;

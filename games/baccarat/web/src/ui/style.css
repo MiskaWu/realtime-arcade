@@ -978,6 +978,8 @@ body {
 .vpanel {
   --dim: color-mix(in srgb, var(--ink) 72%, var(--panel));
   --ng: var(--hurry);
+  /* 相符用綠：黃銅和不符的橘太近（介面審查 2026-12-15）；部分相符留黃銅虛線，金色只給贏。 */
+  --ok: #5cc98a;
   position: absolute;
   inset: 0;
   background: rgb(5 8 11 / 55%);
@@ -1043,6 +1045,10 @@ body {
   border: 0;
   background: none;
 }
+/* 關閉有框：看得出整個 44px 都按得到，不只是兩個字（介面審查 2026-12-15）。 */
+.vsheet .x {
+  border: 1px solid var(--line);
+}
 .vsheet .lk {
   margin-left: -8px;
   color: var(--brass);
@@ -1090,6 +1096,9 @@ body {
 }
 .vsheet .st2.wait {
   color: var(--dim);
+}
+.vsheet .st2.ok {
+  color: var(--ok);
 }
 .vsheet .st2.ng {
   color: var(--ng);
@@ -1141,7 +1150,7 @@ body {
 .vsheet .cd.r {
   color: var(--card-red);
 }
-.vsheet .cd.x {
+.vsheet .cd.dif {
   outline: 3px solid var(--ng);
   outline-offset: 2px;
 }
@@ -1193,8 +1202,8 @@ body {
   white-space: nowrap;
 }
 .vsheet .mk.ok {
-  border: 1px solid var(--brass);
-  color: var(--brass);
+  border: 1px solid var(--ok);
+  color: var(--ok);
 }
 .vsheet .mk.part {
   border: 1px dashed var(--brass);
@@ -1216,8 +1225,8 @@ body {
   font-weight: 600;
 }
 .vsheet .verdict.ok {
-  border-color: var(--brass-dim);
-  background: color-mix(in srgb, var(--brass) 12%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
 .vsheet .verdict.part {
   border: 1px dashed var(--brass);
@@ -1250,9 +1259,32 @@ body {
   gap: 8px;
   min-height: 44px;
 }
+/* 有算式的項目整列是一顆按鈕（展開算式），右邊的「看怎麼算」只是提示，觸控目標是整列。 */
+.vsheet button.st {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+}
+.vsheet .go {
+  flex: none;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 34px;
+  white-space: nowrap;
+}
 .vsheet .st > b {
   flex: none;
   min-width: 3.2em;
+}
+/* 牌面對照的一行版（只列不同的那幾張）：只在矮的視窗用，見檔尾。 */
+.vsheet .cmp1 {
+  display: none;
 }
 .vsheet .br {
   flex: 1;
@@ -1355,11 +1387,67 @@ body {
   .vsheet .rows button:hover,
   .vsheet .more:hover,
   .vsheet .fold:hover,
-  .vsheet .x:hover {
+  .vsheet .x:hover,
+  .vsheet button.st:hover .go {
     background: var(--line);
   }
   .vsheet .run:not(:disabled):hover {
     background: var(--primary-hover);
+  }
+}
+/*
+ * 矮的視窗（手機橫放 844×390、915×412）：不符的局第一屏要看得到結論與四項（介面審查 2026-12-15）。
+ * 不符的那一項牌面對照縮成標題列裡的一行（只列不同的那幾張）；其餘沒展開的項目排成一列小標籤（標記、名稱、▾），
+ * 點了照樣展開算式，展開的那一項佔滿一列。平板直拿整片轉 90 度後視窗仍是高的，不走這一段。
+ */
+@media (max-height: 480px) {
+  .vsheet .steps {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .vsheet .steps > li {
+    flex: 1 1 auto;
+  }
+  .vsheet .steps > li.ng,
+  .vsheet .steps > li.open {
+    flex-basis: 100%;
+  }
+  .vsheet .steps > li.ng {
+    padding-bottom: 4px;
+  }
+  .vsheet li.ng .cmp {
+    display: none;
+  }
+  .vsheet li.ng .br {
+    flex: none;
+  }
+  .vsheet li.ng .cmp1 {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: auto;
+  }
+  .vsheet .cmp1 .lab {
+    width: auto;
+    margin-left: 6px;
+  }
+  .vsheet .cmp1 .cd {
+    flex: none;
+  }
+  .vsheet li:not(.ng, .open) .br,
+  .vsheet li:not(.ng, .open) .go {
+    display: none;
+  }
+  .vsheet li:not(.ng, .open) .st {
+    white-space: nowrap;
+  }
+  .vsheet li:not(.ng, .open) .st > b {
+    min-width: 0;
+  }
+  .vsheet li:not(.ng, .open) button.st::after {
+    content: '▾';
+    margin-left: auto;
+    color: var(--dim);
   }
 }
 
