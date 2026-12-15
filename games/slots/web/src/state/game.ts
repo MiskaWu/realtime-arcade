@@ -20,7 +20,8 @@ export type Phase =
   | 'halted'; // 停下來，玩家重新整理才會繼續
 
 /** seed 一定帶著 State.warning，說明是哪一種種子警示。 */
-export type HaltReason = 'replaced' | 'outdated' | 'seed' | 'reset';
+/** closed：款式沒有在這個部署環境開放（Hello 被以 TITLE_UNAVAILABLE 關線，engine.md §3.2）。 */
+export type HaltReason = 'replaced' | 'outdated' | 'closed' | 'seed' | 'reset';
 
 /**
  * 連線狀態（game-rules §12.1 條件 2）：正常、不穩、重連中、離線。Welcome 才回正常；斷線是重連中；

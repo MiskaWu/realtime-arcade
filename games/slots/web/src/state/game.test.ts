@@ -60,6 +60,8 @@ function round(id: string, over: Partial<Round> = {}): Round {
     balanceBefore: 5000,
     balanceAfter: 4990,
     timeMs: 0,
+    values: [],
+    subs: [],
     ...over,
   };
 }

@@ -2,18 +2,21 @@
 // 列表與詳細頁在同一張頁面上切換，各種畫面尺寸都一樣。伺服器來的文字一律放 textContent；
 // 盤面的符號 id 已經在 net/codec 檢查過是這一款的符號，才交給 symbolImg。
 import type { HistoryEntry, Round, TitleView } from '../shared/domain';
+import { isFeatureWin } from '../shared/respin';
 import { knownSeeds } from '../state/game';
 import type { State } from '../state/game';
-import { verify } from '../state/verify';
+import { verifiable, verify } from '../state/verify';
 import type { Verdict } from '../state/verify';
 import {
   FOREIGN,
   RESEED_HELP,
   STEP,
+  NO_REPLAY,
   UNREVEALED,
   diffText,
   listHead,
   reseedBlocked,
+  respinRows,
   rowStatus,
   rowText,
   timeText,
@@ -21,6 +24,7 @@ import {
   versionText,
   winText,
 } from './historyCopy';
+import { creditBoard } from './holdHelp';
 import { lit } from './lit';
 import { symbolImg } from './symbols';
 
@@ -50,6 +54,7 @@ export const HISTORY_SHELL = `<section class="sheet hist" hidden role="dialog" a
 <button type="button" class="back">回到紀錄</button>
 <h3 class="dt"></h3><p class="past">這是過去的局的重現，不是現在的盤面。</p>
 <div class="board" role="img"></div>
+<section class="rsp" hidden aria-labelledby="rsp-title"><h4 id="rsp-title">鎖定重轉</h4><ol></ol></section>
 <dl class="facts"></dl>
 <dl class="sd seeds"></dl>
 <section class="verify" aria-labelledby="verify-title"><h3 id="verify-title">驗算</h3><p class="vh"></p><div class="act"><button type="button" class="run">驗算這一局</button></div><p class="verdict" role="status"></p><ol class="steps"></ol></section>
@@ -188,7 +193,11 @@ export class HistorySheet {
           el('span', bet),
           el('span', win, e.round.totalWin > 0 ? 'w' : ''),
           el('span', `序號 ${fmt(e.round.nonce)}`, 'nc'),
-          el('span', rowStatus(e), e.serverSeed === '' ? 'st' : 'st ok'),
+          el(
+            'span',
+            rowStatus(this.t, e),
+            e.serverSeed !== '' && verifiable(this.t) ? 'st ok' : 'st',
+          ),
         );
         b.addEventListener('click', () => {
           this.select(e.round.roundId);
@@ -228,13 +237,14 @@ export class HistorySheet {
     const r = e.round;
     must(this.el, '.dt').textContent = `序號 ${fmt(r.nonce)}・${timeText(r.timeMs)}`;
     this.renderBoard(r);
+    this.renderRespins(r);
     pairs(must(this.el, '.facts'), [
       ['款式', `${this.t.name}（轉輪）`],
       ['版本', versionText(this.t, r.versionId)],
       ['線注與總押注', `${fmt(r.lineBet)}／${fmt(r.totalBet)}`],
       ['餘額', `${fmt(r.balanceBefore)} → ${fmt(r.balanceAfter)}`],
       ['總贏分', fmt(r.totalWin)],
-      ...r.wins.map((w, i): [string, string] => [`中獎 ${i + 1}`, winText(this.t, w)]),
+      ...r.wins.map((w, i): [string, string] => [`中獎 ${i + 1}`, winText(this.t, w, r.wins)]),
     ]);
     pairs(must(this.el, '.seeds'), [
       ['承諾', r.commit],
@@ -242,14 +252,33 @@ export class HistorySheet {
       ['序號', String(r.nonce)],
       ['伺服器種子', e.serverSeed === '' ? '還沒公開' : e.serverSeed],
     ]);
-    must(this.el, '.vh').textContent = e.serverSeed === '' ? UNREVEALED : '';
-    must(this.el, '.run').hidden = e.serverSeed === '';
+    const can = verifiable(this.t);
+    must(this.el, '.vh').textContent = !can ? NO_REPLAY : e.serverSeed === '' ? UNREVEALED : '';
+    must(this.el, '.run').hidden = !can || e.serverSeed === '';
     this.renderVerdict();
+  }
+
+  /** 基本局之後的觸發與每一轉（game-rules §9.2）；收集與總贏分在下面的贏分明細。 */
+  private renderRespins(r: Round): void {
+    const rows = respinRows(this.t, r);
+    const box = must(this.el, '.rsp');
+    box.hidden = rows.length === 0;
+    const ol = must(box, 'ol');
+    ol.style.setProperty('--rows', String(this.t.rows));
+    // 文字只來自款式資料與數字，沒有玩家輸入
+    ol.innerHTML = rows
+      .map(
+        (x) =>
+          `<li>${creditBoard(x.credits, x.fresh, `${x.label}：${x.note}`)}<p class="rn"><b>${x.label}</b><span>${x.note}</span></p></li>`,
+      )
+      .join('');
   }
 
   private renderBoard(r: Round): void {
     const t = this.t;
-    const on = new Set(lit(t, r.wins, r.window).cells.map(([reel, row]) => reel * t.rows + row));
+    // 鎖定重轉的收集與滿盤獎不標在基本局的盤面上：那是重轉之後的事，下面的明細另外畫
+    const base = r.wins.filter((w) => !isFeatureWin(t, w));
+    const on = new Set(lit(t, base, r.window).cells.map(([reel, row]) => reel * t.rows + row));
     const board = must(this.el, '.board');
     board.style.setProperty('--reels', String(t.reels));
     board.style.setProperty('--rows', String(t.rows));

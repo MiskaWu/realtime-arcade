@@ -215,6 +215,14 @@ function betUnits(t: TitleView): number {
 
 // ───────────── 整局驗算 ─────────────
 
+/**
+ * 這個面板會不會重算這一款。追加流程（鎖定重轉）的重算還沒做（第三款驗收 G11）：有追加流程的款式不提供重算，
+ * 紀錄頁明說還不支援，不顯示會誤導的「不符」（game-rules §12.5）。
+ */
+export function verifiable(t: TitleView): boolean {
+  return t.feature === undefined;
+}
+
 /** §9 的五個步驟：承諾、開獎亂數、款式資料、結果、序號。 */
 export type StepKey = 'commit' | 'draw' | 'data' | 'result' | 'nonce' | 'seed' | 'balance';
 

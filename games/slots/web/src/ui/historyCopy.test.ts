@@ -1,6 +1,7 @@
 // 紀錄頁與驗算面板的文字：驗算回報的每個欄位都要有玩家看得懂的名稱，用詞照 D-2026-12-11-C-01 決定 4。
 import { describe, expect, test } from 'vitest';
 import type { HistoryEntry, Round } from '../shared/domain';
+import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { INITIAL, canReseed } from '../state/game';
 import type { State } from '../state/game';
@@ -14,12 +15,14 @@ import {
   fieldText,
   listHead,
   reseedBlocked,
+  respinRows,
   rowStatus,
   rowText,
   rtpText,
   timeText,
   verdictText,
   versionText,
+  winText,
 } from './historyCopy';
 
 const round = (over: Partial<Round> = {}): Round => ({
@@ -40,6 +43,8 @@ const round = (over: Partial<Round> = {}): Round => ({
   balanceBefore: 5000,
   balanceAfter: 6490,
   timeMs: Date.UTC(2026, 11, 11, 3, 4, 5),
+  values: [],
+  subs: [],
   ...over,
 });
 const entry = (serverSeed: string): HistoryEntry => ({ round: round(), acked: true, serverSeed });
@@ -105,8 +110,10 @@ describe('紀錄頁的文字', () => {
   test('列表一列：時間、總押注、贏分；種子期公開了才可驗算', () => {
     const [, bet, win] = rowText(entry(''));
     expect([bet, win]).toEqual(['總押注 10', '贏分 1,500']);
-    expect(rowStatus(entry(''))).toBe('換種子後可驗算');
-    expect(rowStatus(entry('ab'))).toBe('可驗算');
+    expect(rowStatus(NEON_ORCHARD, entry(''))).toBe('換種子後可驗算');
+    expect(rowStatus(NEON_ORCHARD, entry('ab'))).toBe('可驗算');
+    // 鎖定重轉的重算還沒做：第三款不管種子公開了沒都寫「還不能驗算」，不讓人點了看到「不符」。
+    expect(rowStatus(NEON_GEODE, entry('ab'))).toBe('還不能驗算');
     expect(listHead(3, 50)).toContain('過去的局的重現');
   });
 
@@ -235,5 +242,70 @@ describe('驗算的總結論', () => {
       ),
     );
     for (const t of all) expect(t).not.toContain('驗算失敗');
+  });
+});
+
+describe('鎖定重轉的兩筆贏分（game-rules §9.2）', () => {
+  const ways = { line: 0, symbol: 'JACK', count: 3, multiplier: 2, amount: 4 };
+  const collect = { line: 0, symbol: 'CLUSTER', count: 15, multiplier: 375, amount: 750 };
+  const bonus = { line: 0, symbol: 'CLUSTER', count: 15, multiplier: 3000, amount: 6000 };
+  test('第一筆是收下幾顆，第二筆是滿盤獎；路數的贏分線號也是 0，照路數寫', () => {
+    const all = [ways, collect, bonus];
+    expect(all.map((w) => winText(NEON_GEODE, w, all))).toEqual([
+      'J 3 連・4',
+      '收下 15 顆・750',
+      '滿盤獎・6,000',
+    ]);
+  });
+  test('沒全滿只有收集一筆', () => {
+    expect(winText(NEON_GEODE, { ...collect, count: 8 }, [ways, { ...collect, count: 8 }])).toBe(
+      '收下 8 顆・750',
+    );
+  });
+});
+
+// 紀錄頁展開一局：基本局之後依序是觸發、每一轉的面額盤面（新鎖住的標出）與剩餘次數，最後是收集與總贏分（game-rules §9.2，第三款 G10）。
+describe('紀錄頁的鎖定重轉明細', () => {
+  const start = [1, 0, 2, 0, 3, 0, 1, 0, 0, 0, 0, 5, 0, 8, 0];
+  const more = start.map((v, i) => (i === 1 ? 2 : v));
+  const sub = (values: number[], index: number) => ({
+    index,
+    stops: [0, 0, 0, 0, 0],
+    window: [],
+    wins: [],
+    values,
+  });
+  const geode = round({
+    titleId: 'neon-geode',
+    lineBet: 2,
+    totalBet: 50,
+    values: start,
+    subs: [sub(more, 1), sub(more, 2), sub(more, 3), sub(more, 4)],
+    wins: [{ line: 0, symbol: 'CLUSTER', count: 7, multiplier: 22, amount: 44 }],
+    totalWin: 44,
+  });
+
+  test('觸發一列，之後每一轉一列；積分是面額乘線注，新鎖住的格子標出', () => {
+    const rows = respinRows(NEON_GEODE, geode);
+    expect(rows.map((r) => r.label)).toEqual(['觸發', '第 1 轉', '第 2 轉', '第 3 轉', '第 4 轉']);
+    expect(rows[0]?.credits).toEqual(start.map((v) => v * 2));
+    expect(rows[0]?.fresh).toEqual([0, 2, 4, 6, 11, 13]);
+    expect(rows[1]?.fresh).toEqual([1]);
+    expect(rows[2]?.fresh).toEqual([]);
+  });
+
+  test('每一列寫剩幾次、鎖住幾格與累計；出新的那一轉次數補回', () => {
+    expect(respinRows(NEON_GEODE, geode).map((r) => r.note)).toEqual([
+      '6 顆晶簇，鎖定重轉 3 次・累計 40',
+      '新鎖住 1 格・剩 3 次・鎖住 7／15・累計 44',
+      '剩 2 次・鎖住 7／15・累計 44',
+      '剩 1 次・鎖住 7／15・累計 44',
+      '剩 0 次・鎖住 7／15・累計 44',
+    ]);
+  });
+
+  test('沒有觸發的局、沒有鎖定重轉的款式都沒有明細', () => {
+    expect(respinRows(NEON_GEODE, round({ titleId: 'neon-geode' }))).toEqual([]);
+    expect(respinRows(NEON_ORCHARD, geode)).toEqual([]);
   });
 });

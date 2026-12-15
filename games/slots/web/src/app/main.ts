@@ -4,6 +4,7 @@ import { Connection } from '../net/connection';
 import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
 import { LoginFailed, guestLogin, wsUrl } from '../net/login';
 import { pickTitle } from '../shared/title';
+import { LOBBY_HREF } from '../ui/lobby';
 import { INITIAL, inflightChange, resume, step } from '../state/game';
 import type { HistoryEntry } from '../shared/domain';
 import type { Effect, Event, Fresh, State } from '../state/game';
@@ -88,6 +89,9 @@ class App {
         },
         reload: () => {
           location.reload();
+        },
+        lobby: () => {
+          location.assign(LOBBY_HREF);
         },
         restart: () => {
           clearLogin();

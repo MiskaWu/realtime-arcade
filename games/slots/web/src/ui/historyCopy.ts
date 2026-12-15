@@ -1,10 +1,12 @@
 // 紀錄頁、驗算面板與換種子的文字（game-rules §9、企劃書第 6 節）。純函式：畫面層只把它放進 DOM。
 // 用詞（D-2026-12-11-C-01 決定 4）：只說這一局能不能重算、重算的結果相不相符；
 // 不說「伺服器不能挑選結果」或「已通過數學複核」，也不提自訂玩家種子（還沒有這個功能）。
-import type { HistoryEntry, TitleView, Win } from '../shared/domain';
+import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
+import { holdPlan, isFeatureWin } from '../shared/respin';
 import { symbolName } from '../shared/title';
 import { canReseed } from '../state/game';
 import type { State } from '../state/game';
+import { verifiable } from '../state/verify';
 import type { Diff, StepKey, Verdict } from '../state/verify';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
@@ -30,8 +32,15 @@ export function versionText(t: TitleView, versionId: string): string {
   return v === undefined ? versionId : `${versionId}（理論回報率 ${rtpText(v.rtp)}）`;
 }
 
-/** 一筆贏分的說明：固定線寫線號；路數只寫符號與連幾輪（路數不在紀錄裡，game-rules §9.1）。 */
-export function winText(t: TitleView, w: Win): string {
+/**
+ * 一筆贏分的說明：固定線寫線號；路數只寫符號與連幾輪（路數不在紀錄裡，game-rules §9.1）。
+ * 鎖定重轉的兩筆（§9.2）：第一筆是收集（連線數 = 鎖住的格數），第二筆是滿盤獎；要看同一局的全部贏分才分得出來。
+ */
+export function winText(t: TitleView, w: Win, all: readonly Win[] = [w]): string {
+  if (isFeatureWin(t, w)) {
+    const extra = all.filter((x) => isFeatureWin(t, x));
+    return w === extra[1] ? `滿盤獎・${fmt(w.amount)}` : `收下 ${w.count} 顆・${fmt(w.amount)}`;
+  }
   const name = symbolName(t, w.symbol);
   if (t.evaluation.kind === 'lines')
     return `第 ${w.line} 線・${name} ${w.count} 連・${fmt(w.amount)}`;
@@ -46,7 +55,8 @@ export function rowText(e: HistoryEntry): readonly [time: string, bet: string, w
 }
 
 /** 列表上每一局能不能驗算。 */
-export function rowStatus(e: HistoryEntry): string {
+export function rowStatus(t: TitleView, e: HistoryEntry): string {
+  if (!verifiable(t)) return '還不能驗算';
   return e.serverSeed === '' ? '換種子後可驗算' : '可驗算';
 }
 
@@ -158,7 +168,47 @@ export const FOREIGN =
 /** 局的伺服器種子還沒公開時，詳細頁的說明。 */
 export const UNREVEALED = '這一期的伺服器種子還沒公開。換種子之後，這一期的每一局都能驗算。';
 
+/** 有追加流程、面板還不會重算的款式，詳細頁的說明（game-rules §12.5）。 */
+export const NO_REPLAY = '這一款的鎖定重轉還不能在這裡重算。上面的盤面、面額與贏分是伺服器的紀錄。';
+
 /** 紀錄頁列表上方的說明。 */
 export function listHead(count: number, limit: number): string {
   return `最近 ${fmt(Math.min(count, limit))} 局（最多 ${fmt(limit)} 局）。點一局看當時的盤面，這是過去的局的重現。`;
+}
+
+/** 紀錄頁鎖定重轉明細的一列：觸發時，或某一轉結束時（game-rules §9.2）。 */
+export interface RespinRow {
+  readonly label: string;
+  readonly note: string;
+  /** 每格的積分（面額 × 線注），空格 0。 */
+  readonly credits: readonly number[];
+  /** 這一列新鎖住的格子；觸發那一列是全部。 */
+  readonly fresh: readonly number[];
+}
+
+/** 展開一局時，基本局之後的觸發與每一轉；沒有觸發、或這一款沒有鎖定重轉時是空的。收集與總贏分照常寫在贏分明細。 */
+export function respinRows(t: TitleView, r: Round): readonly RespinRow[] {
+  const f = t.feature;
+  const plan = f === undefined ? null : holdPlan(r, f);
+  if (f === undefined || plan === null) return [];
+  const name = symbolName(t, f.symbol);
+  return [
+    {
+      label: '觸發',
+      note: `${String(plan.start.locked)} 顆${name}，鎖定重轉 ${String(f.respins)} 次・累計 ${fmt(plan.start.sum)}`,
+      credits: plan.start.credits,
+      fresh: plan.start.fresh,
+    },
+    ...plan.spins.map((s, i) => ({
+      label: `第 ${String(i + 1)} 轉`,
+      note: [
+        ...(s.fresh.length > 0 ? [`新鎖住 ${String(s.fresh.length)} 格`] : []),
+        `剩 ${String(s.left)} 次`,
+        `鎖住 ${String(s.locked)}／${String(plan.cells)}`,
+        `累計 ${fmt(s.sum)}`,
+      ].join('・'),
+      credits: s.credits,
+      fresh: s.fresh,
+    })),
+  ];
 }
