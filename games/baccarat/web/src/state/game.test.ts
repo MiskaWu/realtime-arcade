@@ -202,6 +202,38 @@ describe('餘額只信伺服器', () => {
     expect(end([{ area: 'B', amount: 100, returned: 0 }], 'P')).toBe('你輸 100');
     expect(end([{ area: 'B', amount: 100, returned: 100 }], 'T')).toBe('退回本金 100');
   });
+
+  // #79：兩邊都押、淨輸時，結算金額顯示成贏的金色。字與顏色都由同一個淨額決定。
+  it('淨額決定字與金色：有一注贏、合計輸時說輸、不亮金色', () => {
+    const end = (returns: MyResult['returns']) => {
+      let s = msg(seated(), {
+        type: 'result',
+        roundId: 't-1',
+        winner: 'P',
+        resultUntilMs: CLOSES + 7_000,
+      });
+      s = msg(s, { type: 'my-result', result: { ...won, returns } });
+      const v = viewOf(s, 0);
+      return [v.amount, v.up];
+    };
+    const bothSides = [
+      { area: 'P' as const, amount: 100, returned: 200 },
+      { area: 'B' as const, amount: 500, returned: 0 },
+    ];
+    expect(end(bothSides)).toEqual(['你輸 400', false]);
+    expect(
+      end([
+        { area: 'P', amount: 500, returned: 1_000 },
+        { area: 'B', amount: 100, returned: 0 },
+      ]),
+    ).toEqual(['你贏 400', true]);
+    expect(
+      end([
+        { area: 'P', amount: 100, returned: 200 },
+        { area: 'B', amount: 100, returned: 0 },
+      ]),
+    ).toEqual(['不輸不贏', false]);
+  });
 });
 
 describe('下注', () => {
@@ -269,6 +301,57 @@ describe('下注', () => {
     });
     expect(viewOf(s, 0).areas.B.chips).toEqual([]);
     expect(viewOf(s, 0).toast).toBe('莊 100 晚到，已退回，沒有扣積分');
+  });
+
+  // #79：同一局多注同時晚到，提示只有一格、後一則蓋掉前一則，其他注沒有說明就消失。提示期間被退回的注都要說到。
+  it('同一局幾注一起被退回，每一注都說到', () => {
+    let s = confirm(place(place(seated(), 'P'), 'B'));
+    const reject = (st: GameState, betId: string, reason: 'late' | 'over-limit', now = 0) =>
+      msg(st, { type: 'rejected', roundId: 't-1', betId, reason }, now);
+    s = reject(s, 'p1', 'late');
+    s = reject(s, 'b1', 'late', 100);
+    expect(viewOf(s, 100).toast).toBe('閒 100、莊 100 晚到，已退回，沒有扣積分');
+    expect(viewOf(s, 100).areas.P.chips).toEqual([]);
+    expect(viewOf(s, 100).areas.B.chips).toEqual([]);
+
+    let mixed = confirm(place(place(seated(), 'P'), 'T'));
+    mixed = reject(mixed, 'p1', 'late');
+    mixed = reject(mixed, 't1', 'over-limit');
+    expect(viewOf(mixed, 0).toast).toBe(
+      '閒 100 晚到，已退回，沒有扣積分；和一局最多押 2,000，這注沒有扣積分',
+    );
+
+    let caps = confirm(place(place(seated(), 'P'), 'B'));
+    caps = reject(caps, 'p1', 'over-limit');
+    caps = reject(caps, 'b1', 'over-limit');
+    expect(viewOf(caps, 0).toast).toBe(
+      '閒一局最多押 10,000、莊一局最多押 10,000，這幾注沒有扣積分',
+    );
+
+    // 前一則提示已經收掉之後才被退回的，只說新的那一注。
+    let later = confirm(place(place(seated(), 'P'), 'B'));
+    later = reject(later, 'p1', 'late');
+    later = reduce(later, { type: 'tick', now: 60_000 });
+    later = reject(later, 'b1', 'late', 60_000);
+    expect(viewOf(later, 60_000).toast).toBe('莊 100 晚到，已退回，沒有扣積分');
+  });
+
+  it('退回的說明不會被之後的一般提示蓋掉', () => {
+    let s = confirm(place(place(seated(), 'P'), 'B'));
+    s = msg(s, { type: 'rejected', roundId: 't-1', betId: 'p1', reason: 'late' });
+    // 截止時收回還沒確認的籌碼：一般提示，接在退回的說明後面。
+    s = msg(place(s, 'T', 100), { type: 'closed', roundId: 't-1' }, 200);
+    expect(viewOf(s, 200).toast).toBe('閒 100 晚到，已退回，沒有扣積分；未確認的籌碼已收回');
+    s = msg(s, { type: 'rejected', roundId: 't-1', betId: 'b1', reason: 'late' }, 300);
+    expect(viewOf(s, 300).toast).toBe('閒 100、莊 100 晚到，已退回，沒有扣積分');
+  });
+
+  it('連線中斷沒送出的幾注也都說到', () => {
+    let s = confirm(place(place(seated(), 'P'), 'B'));
+    s = reduce(s, { type: 'unsent', betId: 'p1', now: 0 });
+    s = reduce(s, { type: 'unsent', betId: 'b1', now: 10 });
+    expect(viewOf(s, 10).toast).toBe('連線中斷，閒 100、莊 100 沒有送出');
+    expect(viewOf(s, 10).areas.P.chips).toEqual([]);
   });
 
   it('局號不符不說「沒有扣積分」', () => {

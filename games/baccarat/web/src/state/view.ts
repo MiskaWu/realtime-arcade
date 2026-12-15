@@ -11,7 +11,9 @@ import {
   draftTotal,
   isWeak,
   msToCutoff,
+  netOf,
   resultText,
+  toastText,
   sendingTotal,
   spendable,
 } from './game';
@@ -252,8 +254,8 @@ export function viewOf(s: GameState, now: number): View {
     balance: fmt(s.balance),
     ...centerOf(s, now, cutoffMs),
     amount: mine !== null && mine.returns.length > 0 ? resultText(mine) : '',
-    up: mine?.returns.some((b) => b.returned > b.amount) ?? false,
-    toast: s.toast !== null && now < s.toast.until ? s.toast.text : '',
+    up: mine !== null && netOf(mine) > 0,
+    toast: toastText(s.toast, now),
     overlay: overlayOf(s),
     areas: {
       P: areaView(s, 'P', betting && !can),

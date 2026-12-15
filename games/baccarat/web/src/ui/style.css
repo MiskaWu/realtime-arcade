@@ -93,8 +93,10 @@ body {
   display: none !important;
 }
 
-/* 上列：霧面深色底條。 */
+/* 上列：霧面深色底條。疊在遮罩之上：純積分聲明在每個畫面都要看得到（憲法第 12 條、L-814），這一列沒有可以按的東西。 */
 .top {
+  position: relative;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -601,19 +603,34 @@ body {
   text-align: center;
 }
 
-/* 提示的專用位置：不蓋聲明、路單與牌。 */
+/* 提示的專用位置：不蓋聲明、路單與牌。一行時置中；換成兩行時往上長、蓋到桌面下緣，不被下方的操作列蓋住（L-812）。 */
 .say {
-  display: grid;
-  place-items: center;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* 靠下對齊：提示比這一列高時往上溢出。 */
+  justify-content: flex-end;
+  /* (列高 34 - 一行 27) / 2 */
+  padding-bottom: 3px;
+}
+.desk .say {
+  /* (列高 50 - 一行 27) / 2 */
+  padding-bottom: 11px;
 }
 .toast {
+  flex: none;
   background: var(--card);
   color: var(--card-ink);
   border-radius: 8px;
   padding: 3px 16px;
   font-size: 17px;
   font-weight: 600;
-  white-space: nowrap;
+  /* 好幾注一起退回時句子會長（L-812）：換行，不超出畫面。 */
+  max-width: calc(100% - 28px);
+  line-height: 1.25;
+  text-align: center;
 }
 .toast:empty {
   display: none;
