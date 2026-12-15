@@ -93,19 +93,19 @@ func TestTitlesOpenOnlyInTheirStages(t *testing.T) {
 	}
 }
 
-// 第三款與第五款只開預備環境（裁決 D-2026-12-15-S2-01 決定 4、5；第五款見驗收 c-neon-hive H18；資料檔不寫 stages）：
-// 用內建的款式資料，正式環境與沒設環境時送它們的 id 被拒，預備環境進得去；前兩款兩邊都進得去。
-func TestGeodeOnlyOnStaging(t *testing.T) {
+// 第三、四、五款只開預備環境（裁決 D-2026-12-15-S2-01 決定 4、5，D-2026-12-16-S2-01；第五款見驗收 c-neon-hive H18；
+// 資料檔不寫 stages）：用內建的款式資料，正式環境與沒設環境時送它們的 id 被拒，預備環境進得去；前兩款兩邊都進得去。
+func TestStagingOnlyTitles(t *testing.T) {
+	stagingOnly := map[string]bool{"neon-geode": true, "neon-glacier": true, "neon-hive": true}
 	for _, stage := range []string{"prod", "", "next"} {
 		cfg := l3Config()
 		cfg.Stage = stage
 		s := startWith(t, cfg, nil)
 		tok := s.login(t)
-		staging := map[string]bool{"neon-geode": true, "neon-hive": true}
-		for _, id := range []string{"neon-geode", "neon-hive", "neon-orchard", "neon-quarry"} {
+		for _, id := range []string{"neon-geode", "neon-glacier", "neon-hive", "neon-orchard", "neon-quarry"} {
 			c := s.dial(t)
 			c.send(&pb.ClientMessage{Payload: &pb.ClientMessage_Hello{Hello: &pb.Hello{ProtocolVersion: 1, AccessToken: tok, TitleId: id}}})
-			if staging[id] && stage != "next" {
+			if stagingOnly[id] && stage != "next" {
 				if got := c.closed(); got != wsconn.CloseTitle {
 					t.Errorf("環境 %q：%s 的關線碼 %d，要 %d（款式不存在）", stage, id, got, wsconn.CloseTitle)
 				}
