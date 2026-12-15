@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// 定理 1、2（game-rules §6）：隨機操作序列的每一步之後，加總等於累計發放、每局分錄加總為 0、玩家餘額非負且等於分錄。
+// 定理 1、2（game-rules §6）：隨機操作序列的每一步之後，加總等於累計發放加 GM 調整的淨額、每局分錄加總為 0、玩家餘額非負且等於分錄。
+// 序列裡有 GM 調整（驗收 c-slots-gm-link G8）：補發與扣回、重送與換內容；淨額只算第一次生效的那一筆。
 func TestLedgerConservation(t *testing.T) {
 	t.Parallel()
 	var b [8]byte
@@ -24,9 +25,11 @@ func TestLedgerConservation(t *testing.T) {
 			t.Parallel()
 			rng := prng(seed)
 			w := newWorld(t, "v1", nil)
+			gm := adjusterFor(w, MaxAdjustKeys)
+			w.gmApplied = map[string]bool{}
 			players := []string{"p1", "p2", "p3"}
 			opened := map[string]bool{}
-			next, settled := 0, 0
+			next, settled, adjusted := 0, 0, 0
 			for step := range 1500 {
 				p := players[rng.intn(len(players))]
 				w.advance(time.Duration(rng.intn(20)) * time.Second)
@@ -36,13 +39,25 @@ func TestLedgerConservation(t *testing.T) {
 					_, _ = w.Ack(t.Context(), p, acc.Unacked)
 				}
 				req := SpinRequest{RoundID: rid(next), Title: "test", LineBet: []int64{1, 2, 5, 10, 10, 3}[rng.intn(6)], Commit: acc.Active.Commit}
-				switch rng.intn(6) {
+				switch rng.intn(7) {
 				case 0: // 重送以前的局（可能是別人的局號）
 					req.RoundID = rid(rng.intn(next + 1))
 				case 1:
 					req.Commit[0]++
 				case 2:
 					_, _ = w.Activate(t.Context(), p, "c", acc.Pending.Commit)
+					req = SpinRequest{}
+				case 3: // GM 調整：鍵從小的集合裡挑，會重送、換內容；金額可正可負，扣回可能超過錢包
+					key := fmt.Sprint("g", rng.intn(40))
+					x := Adjustment{Key: key, Title: "test", Player: p, Amount: int64(rng.intn(6001) - 3000), Note: "隨機"}
+					if x.Amount == 0 {
+						x.Amount = 1
+					}
+					if _, err := gm.Adjust(t.Context(), x, nil); err == nil && !w.gmApplied[key] {
+						w.gmApplied[key] = true
+						w.gmNet += x.Amount
+						adjusted++
+					}
 					req = SpinRequest{}
 				default:
 					next++
@@ -57,8 +72,8 @@ func TestLedgerConservation(t *testing.T) {
 				}
 				checkLedger(t, w, opened, step)
 			}
-			if settled < 100 {
-				t.Fatalf("只結算了 %d 局，序列沒有測到東西", settled)
+			if settled < 100 || adjusted < 10 {
+				t.Fatalf("只結算了 %d 局、GM 調整生效 %d 筆，序列沒有測到東西", settled, adjusted)
 			}
 		})
 	}
@@ -83,12 +98,12 @@ func checkLedger(t *testing.T, w *world, opened map[string]bool, step int) {
 	bal := balances(all)
 	var sum int64
 	for name, v := range bal {
-		if name != platformAccount {
+		if name != platformAccount && name != GMAccount {
 			sum += v
 		}
 	}
-	if want := int64(len(opened)) * OpeningGrant; sum != want || bal[platformAccount] != -want {
-		t.Fatalf("第 %d 步：帳戶加總 %d、平台 %d，累計發放 %d", step, sum, bal[platformAccount], want)
+	if want := int64(len(opened)) * OpeningGrant; sum != want+w.gmNet || bal[platformAccount] != -want || bal[GMAccount] != -w.gmNet {
+		t.Fatalf("第 %d 步：帳戶加總 %d、平台 %d、GM 調整 %d，累計發放 %d、GM 淨額 %d", step, sum, bal[platformAccount], bal[GMAccount], want, w.gmNet)
 	}
 	for p := range opened {
 		if got := w.state(t, p).Account.Balance; got < 0 || got != bal[playerAccount(p)] {

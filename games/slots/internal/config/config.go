@@ -31,6 +31,10 @@ type Config struct {
 	Slot            string       // 部署的位子（a 或 b）
 	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
+	GMPort          uint16       // GM 監聽的埠（platform/svclink 的控制範圍；game-rules §18）；0 = 不開
+	GMCapPerAdjust  int64        // GM 調整的單筆上限（gmapi.Caps）；和 GMPort 一起給
+	GMCapPerWindow  int64        // GM 調整每小時的合計上限
+	GMSkipped       string       // 給了 MR_GM_PORT 卻不開的原因（正式環境或沒設 MR_STAGE）；啟動時記一筆警告
 	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
 	Conn            ConnLimits   // 每來源的連線上限（game-rules §16）
 }
@@ -94,6 +98,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadOps(get); err != nil {
 		return c, err
 	}
+	if err := c.loadGM(get); err != nil {
+		return c, err
+	}
+	if c.StatsPort != 0 || c.GMPort != 0 {
+		if err := c.loadLink(get); err != nil {
+			return c, err
+		}
+	}
 	return c, nil
 }
 
@@ -125,7 +137,7 @@ func addrPort(addr string) (uint16, bool) {
 
 // loadOps 讀統計與演練的設定。營運金鑰與演練憑證各收目前與上一把（輪替）。
 // 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）沒有 MR_STATS_PORT 就不開；有的話走 platform/svclink 的雙向憑證，
-// 綁在自己在 edge 網段的位址，營運金鑰、edge 網段、專案與位子都要給，憑據固定讀 SvcBundleFile；埠不和公開埠相同。
+// 要配營運金鑰，連線設定見 loadLink；埠不和公開埠相同。
 func (c *Config) loadOps(get func(k, def string) string) error {
 	c.Build = get("MR_BUILD_VERSION", "dev")
 	if !buildPattern.MatchString(c.Build) {
@@ -156,12 +168,19 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if p, _ := addrPort(c.Addr); p == c.StatsPort { // Load 已確認 MR_ADDR 的埠是數字
 		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR 的埠相同: %w", ErrInvalid)
 	}
+	return nil
+}
+
+// loadLink 讀 svclink 監聽共用的連線設定（ADR-0006）：統計與 GM 的監聽各開一個 svclink.Server，綁在自己在 edge 網段的位址，
+// 用同一份憑據（固定讀 SvcBundleFile）、同一個身分 slots.<專案>.internal。edge 網段、專案與位子都要給。
+func (c *Config) loadLink(get func(k, def string) string) error {
+	var err error
 	edge := get("MR_EDGE_NET", "")
 	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
 		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
 	if c.Project = get("MR_PROJECT", ""); c.Project == "" {
-		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+		return fmt.Errorf("MR_STATS_PORT、MR_GM_PORT 要配 MR_PROJECT: %w", ErrMissing)
 	}
 	if c.Slot = get("MR_SLOT", ""); !slots[c.Slot] {
 		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
@@ -232,6 +251,7 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
 		"build", c.Build, "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
+		"stage", c.Stage, "gm_port", c.GMPort, "gm_cap_per_adjust", c.GMCapPerAdjust, "gm_cap_per_hour", c.GMCapPerWindow,
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 	}

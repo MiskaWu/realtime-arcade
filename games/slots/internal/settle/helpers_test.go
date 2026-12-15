@@ -76,6 +76,9 @@ type world struct {
 	store *Memory
 	mu    sync.Mutex
 	now   time.Time
+	// GM 調整的帳（TestLedgerConservation）：生效過的鍵與淨額。
+	gmApplied map[string]bool
+	gmNet     int64
 }
 
 func (w *world) advance(d time.Duration) {
