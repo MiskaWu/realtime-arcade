@@ -1,27 +1,31 @@
 // 鎖定重轉的播放（game-rules §12.5，時間照 §16）：蓋在轉輪上的一層格子。鎖住的格子是晶簇與它值多少積分，
 // 空格一起轉、由左到右逐輪停。每一轉都一樣長，沒有慢停或「差一格」的演出；結果早就定了，快停與略過只讓演出提早結束。
-import type { TitleView } from '../shared/domain';
+import type { HoldRespin, Round, TitleView } from '../shared/domain';
+import { holdPlan } from '../shared/respin';
 import type { HoldPlan, HoldStep } from '../shared/respin';
+import type { FeatureHooks, FeaturePlayer } from './player';
+import { holdCounterText, holdEndText, holdLabel, holdTriggerText } from './holdCopy';
+import { holdHelpHtml } from './holdHelp';
 import { symbolImg } from './symbols';
 
 /** 觸發後的展示。 */
-export const SHOW_MS = 1200;
+const SHOW_MS = 1200;
 const SPIN_MS = 600;
 const STAGGER_MS = 100;
 const GAP_MS = 400;
 const FRESH_MS = 600;
 const FADE_MS = 300;
-
-export interface HoldHooks {
-  /** 一步播完：0 是觸發的展示，1 起是第幾轉。 */
-  step(n: number, s: HoldStep): void;
-  done(): void;
-}
+/** 播完或略過之後，結果先留在畫面上才收下一局（§16）。 */
+const AFTER_MS = 2000;
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
-export class Hold {
+export class Hold implements FeaturePlayer {
   readonly el: HTMLElement;
+  readonly panel = null;
+  readonly lockMs = SHOW_MS;
+  readonly afterMs = AFTER_MS;
+  readonly betLock = '重轉中不能改押注';
   private readonly cells: readonly HTMLElement[];
   /** 推進播放的計時；快停與略過會取消。 */
   private timers: number[] = [];
@@ -30,14 +34,14 @@ export class Hold {
   /** 這一轉還沒停下的空格。 */
   private readonly pending = new Set<number>();
   private plan: HoldPlan | null = null;
-  private hooks: HoldHooks | null = null;
+  private hooks: FeatureHooks | null = null;
   /** 正在播第幾轉（0 是觸發的展示）；-1 是沒有在播。 */
   private at = -1;
   private spinning = false;
 
   constructor(
     private readonly t: TitleView,
-    private readonly symbol: string,
+    private readonly f: HoldRespin,
     private readonly still: () => boolean,
   ) {
     this.el = document.createElement('div');
@@ -66,7 +70,13 @@ export class Hold {
     return this.spinning;
   }
 
-  play(plan: HoldPlan, hooks: HoldHooks): void {
+  plays(r: Round): boolean {
+    return holdPlan(r, this.f) !== null;
+  }
+
+  play(r: Round, hooks: FeatureHooks): void {
+    const plan = holdPlan(r, this.f);
+    if (plan === null) return;
     this.clear();
     this.plan = plan;
     this.hooks = hooks;
@@ -74,7 +84,7 @@ export class Hold {
     this.el.classList.toggle('still', this.still());
     this.paint(plan.start, plan.start.fresh);
     this.at = 0;
-    hooks.step(0, plan.start);
+    this.report(0, plan.start);
     this.later(SHOW_MS, () => {
       this.next();
     });
@@ -101,10 +111,40 @@ export class Hold {
   }
 
   /** 不播，直接畫出最後的盤面（重連後帶回的局）。 */
-  show(plan: HoldPlan): void {
+  show(r: Round): void {
+    const plan = holdPlan(r, this.f);
     this.clear();
+    if (plan === null) return;
     this.el.hidden = false;
     this.paint(plan.spins.at(-1) ?? plan.start, []);
+  }
+
+  label(r: Round): string {
+    const plan = holdPlan(r, this.f);
+    return plan === null ? '贏分' : holdLabel(plan);
+  }
+
+  endText(r: Round): string {
+    const plan = holdPlan(r, this.f);
+    return plan === null ? '' : holdEndText(plan);
+  }
+
+  help(lineBet: number, units: number): string {
+    return holdHelpHtml(this.t, this.f, lineBet, units);
+  }
+
+  /**
+   * 一步播完，交給主畫面：大字是路數贏分加鎖住的積分；觸發那一步寫觸發的一行，之後寫剩幾次與鎖住幾格。
+   * 出新的就補回次數，提示行閃一下；用「這一轉有新鎖住的格子」判斷，不比剩餘次數：第一轉就出新的時次數是 3 → 3，數字沒變也要標。
+   */
+  private report(n: number, s: HoldStep): void {
+    const p = this.plan;
+    if (p === null) return;
+    this.hooks?.step(
+      p.base + s.sum,
+      n === 0 ? holdTriggerText(this.t, s) : holdCounterText(this.t, s, p),
+      n > 0 && s.fresh.length > 0,
+    );
   }
 
   clear(): void {
@@ -165,7 +205,7 @@ export class Hold {
   private landed(s: HoldStep): void {
     this.spinning = false;
     for (let r = 0; r < this.t.reels; r++) this.stopReel(r, s);
-    this.hooks?.step(this.at, s);
+    this.report(this.at, s);
     this.later(GAP_MS, () => {
       this.next();
     });
@@ -173,8 +213,8 @@ export class Hold {
 
   private end(n: number, last: HoldStep): void {
     const hooks = this.hooks;
+    this.report(n, last);
     this.at = -1;
-    hooks?.step(n, last);
     hooks?.done();
   }
 
@@ -203,7 +243,7 @@ export class Hold {
       return;
     }
     if (c.dataset['v'] !== String(credits) || c.childElementCount === 0) {
-      c.innerHTML = `${symbolImg(this.t.id, this.symbol)}<b>${fmt(credits)}</b>`;
+      c.innerHTML = `${symbolImg(this.t.id, this.f.symbol)}<b>${fmt(credits)}</b>`;
       c.dataset['v'] = String(credits);
     }
     if (!fresh) return;
