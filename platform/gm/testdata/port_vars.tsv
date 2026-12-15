@@ -1,0 +1,6 @@
+# 遊戲服務的名稱 → GM 連它的 GM 監聽用的埠變數（ADR-0005 決策 11、驗收 g-mr-gm-lookup ML4）：大寫、連字號換成底線。
+# 兩邊的換法用這同一組例子綁住：platform/gm/internal/app 的 portVar（games_test.go）與 deploy/bundle/per-env.sh 的成對檢查（check.test.sh）。
+# 欄位以 tab 分隔；# 開頭與空行略過。
+baccarat	MR_GM_BACCARAT_PORT
+slots	MR_GM_SLOTS_PORT
+memory-rush	MR_GM_MEMORY_RUSH_PORT

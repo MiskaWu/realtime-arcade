@@ -42,6 +42,10 @@ var readErrors = [...]struct {
 	{gm.ErrForbidden, http.StatusForbidden, "forbidden"},
 	{gm.ErrDemoGame, http.StatusForbidden, "demo_game"},
 	{gm.ErrNoPlayer, http.StatusNotFound, "no_player"},
+	{gm.ErrNoLookup, http.StatusNotFound, "no_lookup"},
+	{gm.ErrMatchNotFound, http.StatusNotFound, "no_match"},
+	{gm.ErrMatchesBusy, http.StatusServiceUnavailable, "busy"},
+	{gm.ErrStoreFull, http.StatusServiceUnavailable, "store_full"}, // 記憶體版的稽核紀錄滿了：查詢寫不進紀錄就不查
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal"},
 }
 
@@ -69,6 +73,8 @@ type gameBody struct {
 	Name      string    `json:"name"`
 	Connected bool      `json:"connected"` // 調整直接記進遊戲的帳；false 是只記在後台（替身）
 	Demo      bool      `json:"demo"`      // 示範身分能動這一款
+	Features  []string  `json:"features"`
+	Note      string    `json:"note,omitempty"`
 }
 
 type adjustmentBody struct {
@@ -89,12 +95,13 @@ type playerBody struct {
 	GameName    string           `json:"game_name"`
 	Connected   bool             `json:"connected"`
 	Player      gm.PlayerID      `json:"player"`
+	Points      bool             `json:"points"` // false：這款沒有跨局的積分，沒有餘額、不能調整
 	Balance     int64            `json:"balance"`
 	Adjustments []adjustmentBody `json:"adjustments"`
 }
 
 func (a *API) playerOf(v gm.PlayerView, g Game) playerBody {
-	out := playerBody{Game: v.Game, GameName: g.Name, Connected: g.Connected, Player: v.Player, Balance: v.Balance, Adjustments: []adjustmentBody{}}
+	out := playerBody{Game: v.Game, GameName: g.Name, Connected: g.Connected, Player: v.Player, Points: !v.NoPoints, Balance: v.Balance, Adjustments: []adjustmentBody{}}
 	for _, adj := range v.Adjustments {
 		out.Adjustments = append(out.Adjustments, adjustmentBody{
 			At: adj.At, Command: string(adj.Command), Request: string(adj.Request), Amount: adj.Amount, Reason: adj.Reason,
@@ -143,6 +150,10 @@ type recordBody struct {
 	Player    string    `json:"player,omitempty"`
 	Amount    int64     `json:"amount,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
+	From      string    `json:"from,omitempty"` // 查局紀錄的範圍、游標或局號
+	To        string    `json:"to,omitempty"`
+	Before    string    `json:"before,omitempty"`
+	Match     string    `json:"match,omitempty"`
 	Outcome   string    `json:"outcome"`
 	Code      string    `json:"code,omitempty"`
 	Request   string    `json:"request,omitempty"`
@@ -159,7 +170,8 @@ func (a *API) recordsOf(rs []gm.Record) []recordBody {
 		out = append(out, recordBody{
 			Seq: r.Seq, At: r.At, Actor: string(r.Actor), ActorName: a.nameOf(r.Actor), Roles: r.Roles, Demo: r.Demo,
 			Command: string(r.Command), Action: string(r.Action), Game: r.Input.Game, Player: string(r.Input.Player),
-			Amount: r.Input.Amount, Reason: r.Input.Reason, Outcome: string(r.Outcome), Code: string(r.Code),
+			Amount: r.Input.Amount, Reason: r.Input.Reason, From: r.Input.From, To: r.Input.To, Before: r.Input.Before, Match: string(r.Input.Match),
+			Outcome: string(r.Outcome), Code: string(r.Code),
 			Request: string(req), Event: string(r.Event),
 		})
 	}

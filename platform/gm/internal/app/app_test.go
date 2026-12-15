@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,8 +113,12 @@ func TestProductionIsDemoOnly(t *testing.T) {
 			code, res := send(t, h, http.MethodPost, "/v1/adjust", tok, map[string]any{
 				"id": fmt.Sprintf("c0ffee00c0ffee%02d", i), "game": m["id"], "player": "p-1024", "amount": 300, "reason": "斷線補償",
 			})
-			if code != http.StatusOK || res["outcome"] != "done" {
-				t.Errorf("%v：示範身分調整 %v：%d %v，要生效", kv, m["id"], code, res)
+			want, wantCode := "done", ""
+			if !slices.Contains(anyStrings(m["features"]), "points") { // 沒有積分的遊戲（搶記憶體）：調整一律被拒
+				want, wantCode = "refused", "not_adjustable"
+			}
+			if gotCode, _ := res["code"].(string); code != http.StatusOK || res["outcome"] != want || gotCode != wantCode {
+				t.Errorf("%v：示範身分調整 %v：%d %v，要 %s %s", kv, m["id"], code, res, want, wantCode)
 			}
 		}
 	}

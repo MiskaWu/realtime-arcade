@@ -1,6 +1,6 @@
 // E11 README 與驗收條件 O10 的截圖（make gm-shots；不屬於 L4）：寫進 platform/gm/screens/。
 // 示範身分入口（登入頁、Mia 送出申請、換成老周核准；照正式站截，面試官看到的是它）、登入表單（問題標在欄位下方）、
-// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、稽核紀錄，各三種尺寸。
+// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、稽核紀錄、沒有積分的遊戲（搶記憶體），各三種尺寸。
 import type { Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
@@ -84,6 +84,15 @@ for (const size of SIZES) {
       await page.click('#nav-audit');
       await expect(page.locator('#audit-rows tr').first()).toBeVisible();
       await shot(page, 'gm-ops-audit', !phone);
+    });
+
+    // 沒有積分的遊戲（驗收 g-mr-gm-lookup ML3）：沒有調整按鈕與抽屜，原地顯示說明。
+    test('沒有積分的遊戲', async ({ page, gm }) => {
+      await openAs(page, gm, 'sup');
+      await page.selectOption('#game', 'memory-rush');
+      await findPlayer(page, '0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f');
+      await expect(page.locator('#open-adjust')).toHaveCount(0);
+      await shot(page, 'gm-no-points', true);
     });
   });
 }

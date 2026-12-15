@@ -24,12 +24,35 @@ var gamesYAML []byte
 // table 是載入時驗過的遊戲清單；表錯時 Load 回 tableErr，服務起不來。
 var table, tableErr = parseGames(gamesYAML)
 
-// game 是表上的一列：一本帳。
+// game 是表上的一列：一款遊戲（有積分的是一本帳）。
 type game struct {
-	ID   gm.GameID `yaml:"id"`
-	Name string    `yaml:"name"`
-	Link *link     `yaml:"link"` // nil：只記在替身
+	ID       gm.GameID `yaml:"id"`
+	Name     string    `yaml:"name"`
+	Link     *link     `yaml:"link"`     // nil：只記在替身
+	Features []feature `yaml:"features"` // 沒寫是 [points]（ADR-0005 決策 11）
+	Note     string    `yaml:"note"`     // 沒有 points 的列一定要有：畫面在調整的位置顯示它
 }
+
+// feature 是一款遊戲在後台有哪些功能（ADR-0005 決策 11）。畫面與 API 照這一欄走，不寫「如果是某款遊戲」的分支。
+type feature string
+
+const (
+	featurePoints  feature = "points"  // 跨局的積分：餘額與調整
+	featureMatches feature = "matches" // 局紀錄查詢（要有 link：接上遊戲的 GM 監聽才查得到）
+)
+
+// features 是這一列的功能；沒寫是 [points]。
+func (g game) features() []feature {
+	if g.Features == nil {
+		return []feature{featurePoints}
+	}
+	return g.Features
+}
+
+func (g game) has(f feature) bool { return slices.Contains(g.features(), f) }
+
+// maxNote 是說明的上限（位元組）：畫面一兩行。
+const maxNote = 300
 
 // link 是這本帳在哪個遊戲服務的 GM 監聽上。Title 空的是那個服務唯一的一本帳（路徑根 /gm/v1）。
 type link struct {
@@ -47,8 +70,9 @@ func (l link) base() gamelink.Base {
 }
 
 // serviceName 是遊戲服務的名稱：組出環境變數 MR_GM_<大寫>_PORT、位子別名 <專案>-<服務>-a 與身分 <服務>.<專案>.internal，
-// 所以只能是小寫英數、字母開頭（連字號進不了環境變數名）。
-var serviceName = regexp.MustCompile(`^[a-z][a-z0-9]{0,30}$`)
+// 所以格式和 svclink 身分的一段相同：小寫英數與連字號、英數開頭結尾，最多 40 字（ADR-0005 決策 11）。
+// 底線不收：環境變數把連字號換成底線，收了底線兩個名稱會換成同一個變數。
+var serviceName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$`)
 
 // parseGames 讀遊戲清單並驗：至少一列；編號合 gm.ValidID、不重複；名稱不空、不重複；服務名稱與款式合格式；
 // 同一個服務要嘛只有一列沒寫款式、要嘛每一列各寫一款；不認得的欄位與多份文件都拒絕。
@@ -82,11 +106,14 @@ func parseGames(b []byte) ([]game, error) {
 			return nil, fmt.Errorf("遊戲名稱 %q 重複：%w", name, ErrConfig)
 		}
 		ids[g.ID], names[name] = true, true
+		if err := checkFeatures(g); err != nil {
+			return nil, err
+		}
 		if g.Link == nil {
 			continue
 		}
 		if !serviceName.MatchString(g.Link.Game) {
-			return nil, fmt.Errorf("遊戲 %q 的服務名稱 %q 要是小寫英數、字母開頭：%w", g.ID, g.Link.Game, ErrConfig)
+			return nil, fmt.Errorf("遊戲 %q 的服務名稱 %q 要是小寫英數與連字號、英數開頭結尾、最多 40 字：%w", g.ID, g.Link.Game, ErrConfig)
 		}
 		if g.Link.Title != "" {
 			if _, err := gamelink.Title(g.Link.Title); err != nil {
@@ -106,6 +133,30 @@ func parseGames(b []byte) ([]game, error) {
 	return f.Games, nil
 }
 
+// checkFeatures 驗一列的功能與說明：功能只收 points、matches，不重複、不空；matches 要有 link；沒有 points 的列要有說明。
+func checkFeatures(g game) error {
+	fs := g.features()
+	seen := map[feature]bool{}
+	for _, f := range fs {
+		if (f != featurePoints && f != featureMatches) || seen[f] {
+			return fmt.Errorf("遊戲 %q 的功能 %v：只收 points、matches，不重複：%w", g.ID, fs, ErrConfig)
+		}
+		seen[f] = true
+	}
+	note := strings.TrimSpace(g.Note)
+	switch {
+	case len(fs) == 0:
+		return fmt.Errorf("遊戲 %q 的功能是空的：%w", g.ID, ErrConfig)
+	case seen[featureMatches] && g.Link == nil:
+		return fmt.Errorf("遊戲 %q 查局紀錄要有 link：%w", g.ID, ErrConfig)
+	case !seen[featurePoints] && note == "":
+		return fmt.Errorf("遊戲 %q 沒有積分，要寫說明（畫面在調整的位置顯示）：%w", g.ID, ErrConfig)
+	case len(g.Note) > maxNote:
+		return fmt.Errorf("遊戲 %q 的說明超過 %d 位元組：%w", g.ID, maxNote, ErrConfig)
+	}
+	return nil
+}
+
 func unique(s []string) []string {
 	c := slices.Clone(s)
 	slices.Sort(c)
@@ -123,5 +174,8 @@ func services(t []game) []string {
 	return out
 }
 
-// portVar 是服務的埠的環境變數 MR_GM_<大寫>_PORT。
-func portVar(service string) string { return "MR_GM_" + strings.ToUpper(service) + "_PORT" }
+// portVar 是服務的埠的環境變數 MR_GM_<大寫、連字號換底線>_PORT，和 deploy/bundle/per-env.sh 的換法相同
+// （例子在 platform/gm/testdata/port_vars.tsv，兩邊的測試都讀）。
+func portVar(service string) string {
+	return "MR_GM_" + strings.ReplaceAll(strings.ToUpper(service), "-", "_") + "_PORT"
+}

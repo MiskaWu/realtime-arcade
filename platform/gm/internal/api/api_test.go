@@ -208,8 +208,8 @@ func TestProductionIsDemoOnly(t *testing.T) {
 	if info.body["env"] != "prod" || info.body["sign_in"] != false || writes || demo {
 		t.Errorf("正式環境的 info %s", info.raw)
 	}
-	if !strings.Contains(info.raw, `{"id":"baccarat","name":"百家樂","connected":true,"demo":false}`) ||
-		!strings.Contains(info.raw, `{"id":"slots","name":"老虎機","connected":false,"demo":true}`) {
+	if !strings.Contains(info.raw, `{"id":"baccarat","name":"百家樂","connected":true,"demo":false,"features":["points"]}`) ||
+		!strings.Contains(info.raw, `{"id":"slots","name":"老虎機","connected":false,"demo":true,"features":["points"]}`) {
 		t.Errorf("遊戲清單要照實寫接上了沒有、示範身分能不能動：%s", info.raw)
 	}
 	if !api.EnvProd.DemoOnly() || !api.Env("").DemoOnly() || api.EnvNext.DemoOnly() {

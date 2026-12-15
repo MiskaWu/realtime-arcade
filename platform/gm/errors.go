@@ -27,6 +27,14 @@ var (
 	ErrGameCap         = errors.New("超過遊戲自己的調整上限")       // ADR-0006 決策 6：遊戲不信 GM 已經檢查過，自己再擋一道
 	ErrDemoGame        = errors.New("示範身分不能動接上真帳本的遊戲")   // 示範登入人人可用（Policy.NoDemo）
 	ErrDemoRequest     = errors.New("正式帳號不能決定示範身分提出的申請") // 示範提出者人人可登，雙人核准要兩個真的人
+	ErrNotAdjustable   = errors.New("這款遊戲沒有跨局的積分可以調整")   // Policy.NoPoints（ADR-0005 決策 11）
+)
+
+// 查局紀錄的錯（ADR-0005 決策 11）：都沒有寫稽核紀錄，或寫了查詢紀錄之後遊戲那邊回的。
+var (
+	ErrNoLookup      = errors.New("這款遊戲沒有接上局紀錄查詢")       // 沒有轉接器：清單沒宣告 matches、沒設埠，或正式環境
+	ErrMatchNotFound = errors.New("這位玩家沒有坐這一局，或那一局太舊")   // 遊戲回的
+	ErrMatchesBusy   = errors.New("遊戲那邊的查詢到了同時數或每小時的上限") // 遊戲回的；稍後再查
 )
 
 // ErrGameUnreachable 是連不上遊戲：寫意圖之前取不到位子標記（Pinner）。沒有寫稽核紀錄、指令編號沒用掉，稍後用同一個編號再送。
@@ -68,6 +76,7 @@ var codes = [...]struct {
 	{"game_cap", ErrGameCap},
 	{"demo_game", ErrDemoGame},
 	{"demo_request", ErrDemoRequest},
+	{"not_adjustable", ErrNotAdjustable},
 }
 
 // Codes 是所有拒絕原因的代碼（副本），照對照表的順序；畫面靠它確認每個代碼都有名稱。
