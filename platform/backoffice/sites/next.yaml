@@ -5,7 +5,9 @@
 #   2. 那款的 RULES.md 有指向測試的「演練與真人不同房」條目（SPEC §11；後台的 TestSiteOpenGamesHaveIsolationRule 擋）；
 #   3. 同一個 PR 在部署的依環境設定表加那款的列（deploy/bundle/vars.tsv 的 MR_STATS_PORT、secrets.tsv 的那款與後台的營運金鑰；
 #      後台的 TestSiteStatsLinkMatchesDeploy 綁住兩邊），
-#      而且合併前擁有者已把 /arcade-next/svc_<遊戲>、svc_backoffice、ops_key_<遊戲> 放進 Parameter Store（少一個，預備站部署整次失敗）。
+#      而且合併前擁有者已把 /arcade-next/svc_<遊戲>、svc_backoffice、ops_key_<遊戲> 放進 Parameter Store（少一個，預備站部署整次失敗）；
+#      要跑部署後演練的遊戲另有 secrets.tsv 的 drill_key_<遊戲>，同一把值放 /arcade-next/drill_key_<遊戲> 與 GitHub 的 ARCADE_NEXT_DRILL_KEY_<遊戲>
+#      （驗收 d-backoffice-real BR14；只放一處，部署或部署後的演練會失敗）。
 # 允許的版本用本次部署的版本（allow_deployed_build，裁決 D-2026-12-11-D-01）：部署單元給的 MR_BUILD_VERSION。
 # 老虎機、百家樂的統計只在伺服器記憶體裡（memory_store，SPEC §4、裁決 D-2026-12-11-D-02）：伺服器重啟後從零重算，
 # 打開開關前那款的 RULES.md 也要寫明「記憶體儲存」與界線的做法。
