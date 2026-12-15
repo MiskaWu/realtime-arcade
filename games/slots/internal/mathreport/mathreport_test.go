@@ -360,7 +360,7 @@ func TestSimulateIsReproducible(t *testing.T) {
 	if err := errors.Join(errA, errB, errC); err != nil {
 		t.Fatal(err)
 	}
-	if a != b {
+	if !reflect.DeepEqual(a, b) {
 		t.Errorf("分工不同結果就不同：%+v、%+v", a, b)
 	}
 	if a.Won == c.Won && a.Hits == c.Hits {

@@ -27,6 +27,8 @@ type Stats struct {
 	// Classes 是追加流程把基本局盤面歸成的類別（engine.md §11 第 3 項，例如鎖定重轉的起始顆數）；沒有這種追加流程時是 nil。
 	// 有的時候，上面的欄位只是基本局；RTP、命中頻率、變異數與最大贏分是整局，以複合和合成。
 	Classes []Class
+	// Banked 是追加流程存起來、之後才付（見 Banked 介面）：類別的追加是存入的值；命中與「贏分 ≥ 總押注」只算基本局，最大入帳用 Class.Pay。
+	Banked bool
 }
 
 // Class 是落在同一個類別的停輪組合：基本局的統計，加上追加流程在這一類的條件分布（單位都是線注）。
@@ -39,6 +41,8 @@ type Class struct {
 	// 追加贏分的條件期望值、二階動差、下限與上限；類別 0 是沒觸發，全部是 0。由 Analyze 依追加流程填入。
 	Mean, Second *big.Rat
 	Low, High    int64
+	// Pay 是存起來的追加流程在這一類最多付出多少（線注）；其他時候是 0。
+	Pay int64
 }
 
 // Exhaust 走過全部停輪組合，每一個都跑真正的判獎。還要抽樣的機制不能窮舉，會得到 sim.ErrNoSource。
@@ -214,12 +218,12 @@ func (s *Stats) RTP() *big.Rat {
 	return new(big.Rat).Quo(s.WholeSum(), big.NewRat(s.Cycle*s.Units, 1))
 }
 
-// HitRate 是整局贏分大於 0 的機率。觸發的類別一定有贏分（追加贏分的下限大於 0，Analyze 檢查過）。
+// HitRate 是整局贏分大於 0 的機率。觸發的類別一定有贏分（追加贏分的下限大於 0，Analyze 檢查過）；存起來的追加流程只算基本局。
 func (s *Stats) HitRate() *big.Rat {
 	return big.NewRat(s.wholeCount(func(c Class) int64 { return c.Hits }, func(win int64) bool { return win > 0 }), s.Cycle)
 }
 
-// GeBetRate 是整局贏分 ≥ 總押注的機率。觸發的類別一定算（追加贏分的下限 ≥ 總押注，Analyze 檢查過）。
+// GeBetRate 是整局贏分 ≥ 總押注的機率。觸發的類別一定算（追加贏分的下限 ≥ 總押注，Analyze 檢查過）；存起來的追加流程只算基本局。
 func (s *Stats) GeBetRate() *big.Rat {
 	return big.NewRat(s.wholeCount(func(c Class) int64 { return c.GeBet }, func(win int64) bool { return win >= s.Units }), s.Cycle)
 }
@@ -235,9 +239,9 @@ func (s *Stats) TriggerRate() *big.Rat {
 	return big.NewRat(n, s.Cycle)
 }
 
-// wholeCount：沒有類別時照基本局的分布數；有的時候，類別 0 數基本局，其他類別全部算。
+// wholeCount：沒有類別、或追加流程是存起來的時候，照基本局的分布數；其他時候，類別 0 數基本局，其他類別全部算。
 func (s *Stats) wholeCount(base func(Class) int64, match func(win int64) bool) int64 {
-	if s.Classes == nil {
+	if s.Classes == nil || s.Banked {
 		return s.Count(match)
 	}
 	n := base(s.Classes[0])
@@ -263,11 +267,15 @@ func (s *Stats) Max() (win, count int64) {
 }
 
 // MaxWin 是整局贏分的最大值（線注）：沒有類別時是基本局的最大值；有的時候是每個類別「最大基本局贏分 + 追加贏分上限」的最大值，
-// 兩者都碰得到（同一組停點、追加流程走到上限的機率大於 0）。
+// 兩者都碰得到（同一組停點、追加流程走到上限的機率大於 0）。存起來的追加流程是每個類別「最大基本局贏分 + 最多付出」的最大值。
 func (s *Stats) MaxWin() int64 {
 	win, _ := s.Max()
 	for _, c := range s.Classes {
-		if c.Count > 0 {
+		switch {
+		case c.Count == 0:
+		case s.Banked:
+			win = max(win, c.Max+c.Pay)
+		default:
 			win = max(win, c.Max+c.High)
 		}
 	}

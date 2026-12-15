@@ -99,6 +99,10 @@ func (r *Report) summary(w *writer) {
 		})
 		return
 	}
+	if r.Versions[0].Stats.Banked {
+		r.bankedSummary(w, variance, deviation, hash)
+		return
+	}
 	name, _, _ := r.Versions[0].Feature.Describe()
 	w.line("理論 RTP 是各機制解析式的和。窮舉走過全部停輪組合、每個都跑真正的判獎；%s只看基本局盤面，每組停點依盤面歸類，", name)
 	w.line("再乘上%s在那一類的條件期望值與二階動差（複合和，engine.md §11 第 3 項）。兩者與宣告值精確相等，不相等就不會有這份報告。", name)
@@ -139,10 +143,53 @@ func (r *Report) summary(w *writer) {
 	})
 }
 
+// bankedSummary 是存起來的追加流程（收集條）的摘要：RTP 與變異數是每局的回報，命中只算基本局，另列滿格的節奏與一局最多入帳。
+func (r *Report) bankedSummary(w *writer, variance, deviation, hash item) {
+	name, _, _ := r.Versions[0].Feature.Describe()
+	w.line("理論 RTP 是各機制解析式的和。窮舉走過全部停輪組合、每個都跑真正的判獎，並數盤面上的收集符號；%s把這一局存入的值記下、滿格才付出，", name)
+	w.line("所以這裡的 RTP、變異數是每局的**回報**（基本局贏分 + 這一局存入的值，engine.md §5.8）：回報只由這一局的停點決定、每局同分布；")
+	w.line("入帳和%s的狀態有關，長期平均與回報相同（存量有界）。兩者與宣告值精確相等，不相等就不會有這份報告。", name)
+	w.line("存入不是這一局的贏分，命中頻率與「贏分 ≥ 總押注」只算基本局。")
+	w.line("")
+	r.rows(w, "項目", []item{
+		{"宣告 RTP", func(v *Version) string { return fractionPercent(v.RTP) }},
+		{"理論 RTP", func(v *Version) string { return fractionPercent(v.Analytic) }},
+		{"窮舉與複合和 RTP（每局回報）", func(v *Version) string { return fractionPercent(v.Stats.RTP()) }},
+		{"其中基本局", func(v *Version) string {
+			return fractionPercent(new(big.Rat).SetFrac(v.Stats.Sum(), big.NewInt(v.Stats.Cycle*v.Stats.Units)))
+		}},
+		{"其中" + name, func(v *Version) string { return fractionPercent(v.FeatureShare()) }},
+		{"停輪組合數", func(v *Version) string { return comma(v.Stats.Cycle) }},
+		{"Σ 基本局贏分（線注）", func(v *Version) string { return group(v.Stats.Sum().String()) }},
+		{"Σ 基本局贏分²（線注²）", func(v *Version) string { return group(v.Stats.SumSquares().String()) }},
+		{"基本局命中（贏分 > 0）", portion(func(win, _ int64) bool { return win > 0 })},
+		{"基本局贏分 ≥ 總押注", portion(func(win, units int64) bool { return win >= units })},
+		{"有收集符號的局", func(v *Version) string {
+			p := v.Stats.TriggerRate()
+			return comma(new(big.Int).Quo(new(big.Int).Mul(p.Num(), big.NewInt(v.Stats.Cycle)), p.Denom()).Int64()) + " = " + fractionPercent(p)
+		}},
+		{"每局滿格（長期）", func(v *Version) string { return "≈ 1/" + new(big.Rat).Inv(v.Fill).FloatString(decimals) }},
+		variance, deviation, // 列名不變：營運統計照列名讀變異數（opsstats.Variances），這裡的值是回報的
+		{"最大基本局贏分", func(v *Version) string {
+			win, n := v.Stats.Max()
+			return fmt.Sprintf("%s 線注 = %s 總押注；%s 個組合", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1), comma(n))
+		}},
+		{"一局最多入帳（上限，全程同線注）", func(v *Version) string {
+			win := v.Stats.MaxWin()
+			return fmt.Sprintf("%s 線注 = %s 總押注", comma(win), big.NewRat(win, v.Stats.Units).FloatString(1))
+		}},
+		hash,
+	})
+}
+
 // feature 是追加流程每個類別的表：組合數、條件期望值（總押注），加上追加流程自己的欄（例如鎖定重轉的 E[L]）。
 func (r *Report) feature(w *writer) {
 	f := r.Versions[0].Feature
 	if f == nil {
+		return
+	}
+	if r.Versions[0].Stats.Banked {
+		r.banked(w)
 		return
 	}
 	name, columns, values := f.Describe()
@@ -169,11 +216,51 @@ func (r *Report) feature(w *writer) {
 	}
 }
 
+// banked 是存起來的追加流程的表：每個類別（收集符號數）的組合數、機率與存入的值，以及滿格的節奏（engine.md §13 第 3 項）。
+func (r *Report) banked(w *writer) {
+	name, _, _ := r.Versions[0].Feature.Describe()
+	w.section("## " + name)
+	w.line("每局盤面上的收集符號數：落在這一類的停輪組合數、機率與存入的值（總押注）。滿格的節奏由這個分布精確算出：")
+	w.line("每次滿格後歸零，兩次滿格之間是獨立同分布的一輪，每局滿格的機率是一輪平均局數（含滿格那一局）的倒數；")
+	w.line("每次滿格平均付出 = 每局平均存入 ÷ 每局滿格的機率（全程同線注）。")
+	for i := range r.Versions {
+		v := &r.Versions[i]
+		w.section("### " + v.ID)
+		units := big.NewRat(v.Stats.Units, 1)
+		w.header([]string{"收集符號數", "組合數", "機率", "存入（總押注）"})
+		for k, c := range v.Stats.Classes {
+			if c.Count > 0 {
+				w.row([]string{strconv.Itoa(k), comma(c.Count), fractionPercent(big.NewRat(c.Count, v.Stats.Cycle)), new(big.Rat).Quo(c.Mean, units).FloatString(decimals)})
+			}
+		}
+		w.line("")
+		w.line("每局滿格的機率（精確值）：")
+		w.line("")
+		w.line("```text")
+		w.line("%s", v.Fill.RatString())
+		w.line("```")
+		w.line("")
+		payout := new(big.Rat).Quo(v.Stored(), v.Fill)
+		w.line("約每 %s 局滿一次；每次滿格平均付出 %s 總押注。", new(big.Rat).Inv(v.Fill).FloatString(decimals), payout.Quo(payout, units).FloatString(decimals))
+		w.line("")
+		w.header([]string{"滿格時的總格數", "比例"})
+		for j, x := range v.AtFill {
+			if x.Sign() > 0 {
+				w.row([]string{strconv.Itoa(j), percent(x)})
+			}
+		}
+	}
+}
+
 func (r *Report) distribution(w *writer) {
-	if r.Versions[0].Feature == nil {
+	switch {
+	case r.Versions[0].Feature == nil:
 		w.section("## 贏分分布")
 		w.line("停輪組合數。")
-	} else {
+	case r.Versions[0].Stats.Banked:
+		w.section("## 基本局贏分分布")
+		w.line("停輪組合數，只算基本局；存入收集條的值不是這一局的贏分，不在這張表。")
+	default:
 		w.section("## 基本局贏分分布")
 		w.line("停輪組合數，只算基本局；追加流程的贏分是隨機的，不在這張表。")
 	}
@@ -258,9 +345,14 @@ func (r *Report) monteCarlo(w *writer) {
 	}
 	w.line("容許範圍是 5 個標準差。測試每次另外跑一個隨機種子，不列在這裡。")
 	w.line("")
-	feature := r.Versions[0].Feature != nil
+	feature, banked := r.Versions[0].Feature != nil, r.Versions[0].Stats.Banked
 	header := []string{"版本", "種子", "RTP", "命中頻率", "結果"}
-	if feature {
+	switch {
+	case banked:
+		w.line("存起來的追加流程：RTP 用每局回報（入帳的基本局贏分 + 存入的值），另核對收集符號數的總和（第五款規格 §9）。")
+		w.line("")
+		header = []string{"版本", "種子", "回報 RTP", "基本局命中", "有收集符號", "平均收集符號數", "結果"}
+	case feature:
 		header = []string{"版本", "種子", "RTP", "命中頻率", "觸發頻率", "結果"}
 	}
 	w.header(header)
@@ -268,13 +360,21 @@ func (r *Report) monteCarlo(w *writer) {
 		v := &r.Versions[i]
 		for _, s := range v.Samples {
 			result := "在範圍內"
-			// 沒有追加流程的款式也檢查觸發：窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額或子局的局。
-			if rtp, hit := s.Check(v.Stats); !rtp || !hit || !s.CheckTriggers(v.Stats) {
+			// 沒有追加流程的款式也檢查觸發與存入：窮舉的觸發頻率是 0，CheckTriggers 等於要求樣本裡沒有帶面額、子局或存入的局。
+			if rtp, hit := s.Check(v.Stats); !rtp || !hit || !s.CheckTriggers(v.Stats) || !s.CheckCollected(v.Stats) {
 				result = "超出範圍"
 			}
-			cells := []string{v.ID, "`" + s.Seed + "`", percent(big.NewRat(s.Won, s.Spins*v.Stats.Units)), percent(big.NewRat(s.Hits, s.Spins))}
+			returned, _ := s.Returned(v.Stats)
+			cells := []string{v.ID, "`" + s.Seed + "`", percent(returned.Quo(returned, big.NewRat(s.Spins*v.Stats.Units, 1))), percent(big.NewRat(s.Hits, s.Spins))}
 			if feature {
 				cells = append(cells, percent(big.NewRat(s.Triggers, s.Spins)))
+			}
+			if banked {
+				drops := new(big.Rat)
+				for k, n := range s.Collected {
+					drops.Add(drops, big.NewRat(int64(k)*n, 1))
+				}
+				cells = append(cells, drops.Quo(drops, big.NewRat(s.Spins, 1)).FloatString(decimals))
 			}
 			w.row(append(cells, result))
 		}
