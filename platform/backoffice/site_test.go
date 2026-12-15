@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -266,4 +267,66 @@ func TestLinkClientsFromConfig(t *testing.T) {
 	if cl, err := backoffice.Clients(closed, noFile); err != nil || len(cl) != 0 {
 		t.Errorf("一款都沒打開時不讀憑據、不連任何遊戲，得到 %v %v", cl, err)
 	}
+}
+
+// 驗收 BR13（C 顆、ADR-0006、裁決 D-2026-12-15-D-01）：預備站設定打開公開開關的遊戲，就是部署的依環境設定
+// （deploy/bundle/vars.tsv、secrets.tsv）接上統計連線的遊戲：遊戲開了統計監聽（MR_STATS_PORT），營運後台掛了它的營運金鑰。
+// 後台只對打開的那幾款讀憑據與營運金鑰；部署多接一款是多開一個沒人問的監聽，少接一款是後台啟動就失敗（找不到金鑰）。
+// 部署包只讀那兩張表（部署的 job 沒有 Go，不解析這份 YAML），所以兩邊由這條綁住；統計監聽的埠和預備站設定的 link.port 一樣。
+func TestSiteStatsLinkMatchesDeploy(t *testing.T) {
+	c, err := backoffice.Site("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Link.Project != "arcade-next" {
+		t.Errorf("預備站的 link.project 是 %s，預備環境的專案是 arcade-next", c.Link.Project)
+	}
+	var open []string
+	for _, g := range c.Games {
+		if g.Public.Enabled {
+			open = append(open, g.ID)
+		}
+	}
+	var listening, keyed []string
+	for _, f := range tsvRows(t, "vars.tsv") {
+		if f[0] != "next" || f[2] != "MR_STATS_PORT" {
+			continue
+		}
+		listening = append(listening, f[1])
+		if f[3] != strconv.FormatUint(uint64(c.Link.Port), 10) {
+			t.Errorf("%s 的統計監聽開在 %s，預備站設定的 link.port 是 %d：兩邊要一樣", f[1], f[3], c.Link.Port)
+		}
+	}
+	for _, f := range tsvRows(t, "secrets.tsv") {
+		if f[0] == "next" && f[1] == "backoffice" && strings.HasPrefix(f[2], "ops_key_") {
+			keyed = append(keyed, strings.ReplaceAll(strings.TrimPrefix(f[2], "ops_key_"), "_", "-"))
+		}
+	}
+	for _, s := range [][]string{open, listening, keyed} {
+		slices.Sort(s)
+	}
+	if !slices.Equal(open, listening) || !slices.Equal(open, keyed) {
+		t.Errorf("預備站設定打開的是 %v；依環境的設定裡開了統計監聽的是 %v、營運後台掛了營運金鑰的是 %v：三邊要一樣", open, listening, keyed)
+	}
+}
+
+// tsvRows 讀 deploy/bundle/ 底下一張依環境的設定表，跳過說明與空行，每列以 tab 分欄。
+func tsvRows(t *testing.T, name string) [][]string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "bundle", name)) //nolint:gosec // 只讀 repo 裡的兩張表，檔名是測試裡的常數
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][]string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) < 4 {
+			t.Fatalf("%s 的這一列欄位不夠：%q", name, line)
+		}
+		rows = append(rows, f)
+	}
+	return rows
 }

@@ -15,6 +15,9 @@
 #   - 內部連線憑據每個服務只掛自己那一份（svc_<服務>，連字號換成底線），掛成檔案（ADR-0006 決策 10）
 #   - 有 _PORT 變數（自己開內部監聽，或連別人的監聽）的服務，在同一個環境要掛自己的內部連線憑據
 #   - GM 連一款遊戲的埠（gm 的 MR_GM_<遊戲>_PORT）和那款的 GM 監聽（<遊戲> 的 MR_GM_PORT）在同一個環境成對、值相同
+#   - 營運後台的統計連線：營運金鑰 ops_key_<遊戲> 放進環境變數；自己的放 MR_OPS_KEY，別款的只給 backoffice、放 MR_OPS_KEY_<遊戲>，
+#     那款要開統計監聽、backoffice 要掛自己的內部連線憑據；MR_OPS_KEY 開頭的變數只來自 ops_key_ 秘密、不寫進 vars.tsv；
+#     MR_STATS_PORT 只給遊戲，開了就要掛自己的營運金鑰、backoffice 也要掛它的
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -116,6 +119,43 @@ for r in "${vrows[@]}"; do
     [[ "${vals[$env/gm/$gv]-}" == "$value" ]] ||
       die "$where：$svc 在 $env 開了 GM 監聽（MR_GM_PORT=$value），GM 要用同一個埠連它（gm 的 $gv=${vals[$env/gm/$gv]-（沒列）}）"
   fi
+done
+
+# 營運後台的統計連線（ADR-0006；裁決 D-2026-12-15-D-01）：營運金鑰 ops_key_<遊戲> 與統計監聽 MR_STATS_PORT 成對。
+# 名稱與目標逐字綁定：改名、掛成檔案、換一個變數名或把金鑰寫進 vars.tsv 都擋（check.sh 再擋單元裡不是表給的營運金鑰）
+stats_client=backoffice # 統計的用戶端：唯一掛別款營運金鑰的服務
+for r in "${srows[@]}"; do
+  IFS=$'\t' read -r env svc name mode target _ <<<"$r"
+  if [[ "$target" =~ ^MR_OPS_KEY($|_) && ! "$name" =~ ^ops_key_ ]]; then
+    die "${stable#"$root/"}：$svc 在 $env 的 $target 是營運金鑰的變數，只收 ops_key_<遊戲> 這個秘密（現在是 $name）"
+  fi
+  [[ "$name" =~ ^ops_key_(.+)$ ]] || continue
+  g=${BASH_REMATCH[1]}
+  [[ "$mode" == env ]] || die "${stable#"$root/"}：營運金鑰 $name 放進環境變數（env），不掛成檔案（$svc 在 $env）"
+  if [[ "$g" == "${svc//-/_}" ]]; then
+    [[ "$target" == MR_OPS_KEY ]] || die "${stable#"$root/"}：$svc 自己的營運金鑰放進 MR_OPS_KEY（現在是 $target，$env）"
+    continue
+  fi
+  [[ "$svc" == "$stats_client" ]] ||
+    die "${stable#"$root/"}：$svc 掛了 $name：別款的營運金鑰只給統計的用戶端 $stats_client（$env）"
+  [[ "$target" == "MR_OPS_KEY_${g^^}" ]] ||
+    die "${stable#"$root/"}：$stats_client 的 $name 放進 MR_OPS_KEY_${g^^}（變數名和遊戲對得上；現在是 $target，$env）"
+  gid=${g//_/-}
+  [[ -n "${vals[$env/$gid/MR_STATS_PORT]-}" ]] ||
+    die "${stable#"$root/"}：$stats_client 在 $env 掛了 $gid 的營運金鑰，$gid 卻沒有開統計監聽（vars.tsv 的 MR_STATS_PORT）"
+  [[ -n "${seen[$env/$stats_client/name/svc_${stats_client//-/_}]-}" ]] ||
+    die "${stable#"$root/"}：$stats_client 在 $env 掛了營運金鑰，要掛自己的內部連線憑據 svc_${stats_client//-/_}"
+done
+for r in "${vrows[@]}"; do
+  IFS=$'\t' read -r env svc var _ <<<"$r"
+  [[ ! "$var" =~ ^MR_OPS_KEY($|_) ]] || die "$where：$var 是營運金鑰，只從 ${stable#"$root/"} 掛（秘密），不寫成變數"
+  [[ "$var" == MR_STATS_PORT ]] || continue
+  [[ "${kinds[$svc]}" == game ]] || die "$where：統計監聽 MR_STATS_PORT 只給遊戲（$svc 不是遊戲）"
+  g=${svc//-/_}
+  [[ -n "${seen[$env/$svc/name/ops_key_$g]-}" ]] ||
+    die "$where：$svc 在 $env 開了統計監聽，要在 ${stable#"$root/"} 掛自己的營運金鑰 ops_key_$g（MR_OPS_KEY）"
+  [[ -n "${seen[$env/$stats_client/name/ops_key_$g]-}" ]] ||
+    die "$where：$svc 在 $env 開了統計監聽，$stats_client 要掛它的營運金鑰 ops_key_$g（MR_OPS_KEY_${g^^}）"
 done
 
 case "${1-}:$#" in

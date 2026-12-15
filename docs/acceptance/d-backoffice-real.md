@@ -3,7 +3,7 @@
 來源：協調線 2026-12-11 指派（擁有者：「不太可能用演的，缺的功能都要趕快補上」），[ADR-0002](../adr/0002-ops-backoffice.md) 決策 2、8，[ADR-0006](../adr/0006-platform-to-game-link.md) 決策 2、3、5、7，
 統計介面規格 [platform/opsmetrics/SPEC.md](../../platform/opsmetrics/SPEC.md) §2、§4、§10 D 列、§11，裁決 [D-2026-12-11-D-01](../decisions/2026-12-11-D-01.md)（預備站的允許版本）、[D-2026-12-11-D-02](../decisions/2026-12-11-D-02.md)（記憶體儲存的遊戲）。
 
-分四顆交：A 後台程式（BR1–BR6、BR8）；B 部署包讓預備站的後台跑正式模式（BR7）；記憶體儲存的界線（BR9–BR11）；C 接上第一款遊戲（等遊戲線與擁有者的秘密，其餘另寫）；BR12（狀態檔放進卷、人工清除指令）在接第一款之前單獨交。
+分四顆交：A 後台程式（BR1–BR6、BR8）；B 部署包讓預備站的後台跑正式模式（BR7）；記憶體儲存的界線（BR9–BR11）；C 接上第一款遊戲（百家樂，BR13）；BR12（狀態檔放進卷、人工清除指令）在接第一款之前單獨交。
 不在這裡：各遊戲的統計監聽改用 `svclink`＋`opsmetrics` 外殼、完整界線、演練登入與不同房契約測試（各遊戲線）；ADR-0006 決策 4 的整棵比對。
 
 | # | 條件 | 檢查方式 |
@@ -20,3 +20,4 @@
 | BR10 | 設定標 `memory_store` 的遊戲（預備站的老虎機、百家樂）：換了開機編號就把 M 從零重記、不標倒退；同一個開機編號之內倒退照標；標記不因換了開機編號而清掉；回應沒帶開機編號照舊比較；一次刷新的回應來自不同的開機編號，這次「暫時無法判斷」；頁面寫明「伺服器重啟後從零重算」；打開開關時 `RULES.md` 要寫明「記憶體儲存」。落庫的遊戲照舊 | `TestMemoryStoreBootResetsBoundary`、`TestMemoryStoreMixedBootsHidden`、`TestSiteConfigs`、`TestSiteOpenGamesHaveIsolationRule` |
 | BR11 | 遊戲的用戶端 `Describe` 回空值而且沒有錯誤時，那款這次「暫時無法判斷」，刷新不當掉 | `TestNilDescribeUnavailable` |
 | BR12 | 接上第一款之前：界線倒退的標記改寫進部署給的卷（現在寫在暫存資料夾，後台重啟就清掉），進入點補上人工清除標記的指令（#181 審查提出） | `TestTrackerSharesStateFile`（兩個位子與清除指令開同一個檔：看得到彼此的標記、不互相蓋掉、同時寫不掉更新）、`TestOpenTrackerRemovesStaleTemp`（開檔時在鎖裡清掉寫到一半留下的暫存檔）、`TestStateDir`、`TestClearRegressedCommand`（打錯代號時列出狀態檔裡有的代號）；部署：`deploy/bundle/check.test.sh` 的狀態卷案例（只掛自己的卷、一定要掛、`MR_STATE_DIR` 指到掛載點、別的單元不掛它） |
+| BR13 | 預備站接上百家樂的統計連線（ADR-0006 決策 5、裁決 [D-2026-12-15-D-01](../decisions/2026-12-15-D-01.md)）：統計連線是依環境的設定表的列（`deploy/bundle/secrets.tsv`、`vars.tsv`）：百家樂多 `MR_STATS_PORT=9100` 與自己的營運金鑰 `MR_OPS_KEY`，營運後台多自己的內部連線憑據與百家樂的營運金鑰 `MR_OPS_KEY_BACCARAT`；表的規則把營運金鑰與統計監聽綁成對、名稱與變數名逐字綁定，表沒給的憑據與營運金鑰在任何單元都擋；正式環境任何單元都沒有；表上接上統計的遊戲與預備站設定打開公開開關的遊戲相同、埠相同；後台打開了遊戲卻少了憑據或金鑰就不啟動；預備站部署後從外面確認後台就緒（憑據、營運金鑰與狀態檔的卷都要可用才會就緒） | `deploy/bundle/check.test.sh`、`TestSiteStatsLinkMatchesDeploy`、`TestLiveModeHasNoDemoLabel`、`TestOpenTrackerFailsOnReadOnlyDir`；部署後：`image.yml` deploy-next 的「營運後台經 edge 就緒」 |
