@@ -55,7 +55,8 @@ type App struct {
 	edgeLookup EdgeLookup
 	limits     sourceLimits // 公開埠的每來源上限（game-rules §16）
 	clk        clock.Clock
-	titles     fs.FS // 款式資料；nil 是內建的 titles.FS（測試換成只開預備環境的款式）
+	titles     fs.FS                                         // 款式資料；nil 是內建的 titles.FS（測試換成只開預備環境的款式）
+	wrapGame   func(title string, g wsconn.Game) wsconn.Game // 只給 L3 用：包住每一款的結算，控制連線與結算的先後；nil 不包
 }
 
 // New 載入款式並組裝；款式資料不合規或版本不存在就回錯誤，不會帶著錯的數值啟動。
@@ -117,6 +118,9 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 		a.services = append(a.services, svc)
 		a.stores[t.Model.ID] = store
 		games[t.Model.ID] = svc
+		if a.wrapGame != nil {
+			games[t.Model.ID] = a.wrapGame(t.Model.ID, svc)
+		}
 	}
 	// GM 監聽（game-rules §18；ADR-0006 決策 2、5、6）：和轉輪同一份儲存（a.stores 只有這個環境載入的款式，其他款式 GM 回內容不合規定）；組不起來就直接回錯誤（同統計監聽），在開前端目錄之前。
 	if cfg.GMPort != 0 {

@@ -162,6 +162,10 @@ func TestVariancesComeFromTheMathReport(t *testing.T) {
 		if title.Model.ID == "neon-orchard" && got["rtp96"].Cmp(rat(t, "137338633/15187500")) != 0 {
 			t.Errorf("neon-orchard rtp96 的 σ² 是 %v，報告寫的是 137338633/15187500", got["rtp96"])
 		}
+		// 有收集條的款式：σ² 是每局回報的（game-rules §17、neon-hive §7），不是路數贏分的 14761941851012653/379687500000000。
+		if title.Model.ID == "neon-hive" && got["rtp96"].Cmp(rat(t, "14787006361412653/379687500000000")) != 0 {
+			t.Errorf("neon-hive rtp96 的 σ² 是 %v，應為回報的變異數 14787006361412653/379687500000000", got["rtp96"])
+		}
 		for id, h := range hashes {
 			h[0] ^= 0xff
 			if v := Variances(titles.Reports, title.Model.ID, map[string][32]byte{id: h}); v[id] != nil {

@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file slots/v1/game.proto.
  */
 export const file_slots_v1_game: GenFile = /*@__PURE__*/
-  fileDesc("ChNzbG90cy92MS9nYW1lLnByb3RvEghzbG90cy52MSLxAQoNQ2xpZW50TWVzc2FnZRIgCgVoZWxsbxgBIAEoCzIPLnNsb3RzLnYxLkhlbGxvSAASHgoEc3BpbhgCIAEoCzIOLnNsb3RzLnYxLlNwaW5IABIcCgNhY2sYAyABKAsyDS5zbG90cy52MS5BY2tIABIvCg1hY3RpdmF0ZV9zZWVkGAQgASgLMhYuc2xvdHMudjEuQWN0aXZhdGVTZWVkSAASJAoHaGlzdG9yeRgFIAEoCzIRLnNsb3RzLnYxLkhpc3RvcnlIABIeCgRwaW5nGAYgASgLMg4uc2xvdHMudjEuUGluZ0gAQgkKB3BheWxvYWQiagoFSGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRIUCgxhY2Nlc3NfdG9rZW4YAiABKAkSEAoIdGl0bGVfaWQYAyABKAkSHwoXbGFzdF9wcmVzZW50ZWRfcm91bmRfaWQYBCABKAkiVQoEU3BpbhIQCghyb3VuZF9pZBgBIAEoCRIQCgh0aXRsZV9pZBgCIAEoCRIQCghsaW5lX2JldBgDIAEoAxIXCg9leHBlY3RlZF9jb21taXQYBCABKAkiFwoDQWNrEhAKCHJvdW5kX2lkGAEgASgJIjwKDEFjdGl2YXRlU2VlZBITCgtjbGllbnRfc2VlZBgBIAEoCRIXCg9leHBlY3RlZF9jb21taXQYAiABKAkiGAoHSGlzdG9yeRINCgVsaW1pdBgBIAEoBSIeCgRQaW5nEhYKDmNsaWVudF90aW1lX21zGAEgASgEIswCCg1TZXJ2ZXJNZXNzYWdlEiQKB3dlbGNvbWUYASABKAsyES5zbG90cy52MS5XZWxjb21lSAASKwoLc3Bpbl9yZXN1bHQYAiABKAsyFC5zbG90cy52MS5TcGluUmVzdWx0SAASMQoOc2VlZF9hY3RpdmF0ZWQYAyABKAsyFy5zbG90cy52MS5TZWVkQWN0aXZhdGVkSAASLQoMaGlzdG9yeV9wYWdlGAQgASgLMhUuc2xvdHMudjEuSGlzdG9yeVBhZ2VIABImCghyZWplY3RlZBgFIAEoCzISLnNsb3RzLnYxLlJlamVjdGVkSAASMwoPdmVyc2lvbl9jaGFuZ2VkGAYgASgLMhguc2xvdHMudjEuVmVyc2lvbkNoYW5nZWRIABIeCgRwb25nGAcgASgLMg4uc2xvdHMudjEuUG9uZ0gAQgkKB3BheWxvYWQiRwoHVmVyc2lvbhIKCgJpZBgBIAEoCRILCgNydHAYAiABKAkSDAoEaGFzaBgDIAEoCRIVCg1ydWxlc192ZXJzaW9uGAQgASgNIkEKC1BlbmRpbmdTZWVkEg4KBmNvbW1pdBgBIAEoCRIiCgd2ZXJzaW9uGAIgASgLMhEuc2xvdHMudjEuVmVyc2lvbiJpCgpBY3RpdmVTZWVkEg4KBmNvbW1pdBgBIAEoCRITCgtjbGllbnRfc2VlZBgCIAEoCRIiCgd2ZXJzaW9uGAMgASgLMhEuc2xvdHMudjEuVmVyc2lvbhISCgpuZXh0X25vbmNlGAQgASgEIlkKCVNlZWRTdGF0ZRIkCgZhY3RpdmUYASABKAsyFC5zbG90cy52MS5BY3RpdmVTZWVkEiYKB3BlbmRpbmcYAiABKAsyFS5zbG90cy52MS5QZW5kaW5nU2VlZCKzAQoHV2VsY29tZRIPCgdiYWxhbmNlGAEgASgDEhgKEGxpbmVfYmV0X29wdGlvbnMYAiADKAMSEQoJYmV0X3VuaXRzGAMgASgDEiQKCWVmZmVjdGl2ZRgEIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24SIgoFc2VlZHMYBSABKAsyEy5zbG90cy52MS5TZWVkU3RhdGUSIAoHdW5hY2tlZBgGIAEoCzIPLnNsb3RzLnYxLlJvdW5kIlYKA1dpbhIMCgRsaW5lGAEgASgFEg4KBnN5bWJvbBgCIAEoCRINCgVjb3VudBgDIAEoBRISCgptdWx0aXBsaWVyGAQgASgDEg4KBmFtb3VudBgFIAEoAyLvAgoFUm91bmQSEAoIcm91bmRfaWQYASABKAkSEAoIdGl0bGVfaWQYAiABKAkSIgoHdmVyc2lvbhgDIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24SEAoIbGluZV9iZXQYBCABKAMSEQoJdG90YWxfYmV0GAUgASgDEg4KBmNvbW1pdBgGIAEoCRITCgtjbGllbnRfc2VlZBgHIAEoCRINCgVub25jZRgIIAEoBBINCgVzdG9wcxgJIAMoBRIOCgZ3aW5kb3cYCiADKAkSGwoEd2lucxgLIAMoCzINLnNsb3RzLnYxLldpbhIRCgl0b3RhbF93aW4YDCABKAMSFgoOYmFsYW5jZV9iZWZvcmUYDSABKAMSFQoNYmFsYW5jZV9hZnRlchgOIAEoAxIPCgd0aW1lX21zGA8gASgDEiYKCmZyZWVfc3BpbnMYECADKAsyEi5zbG90cy52MS5GcmVlU3BpbhIOCgZ2YWx1ZXMYESADKAMiZQoIRnJlZVNwaW4SDQoFaW5kZXgYASABKAUSDQoFc3RvcHMYAiADKAUSDgoGd2luZG93GAMgAygJEhsKBHdpbnMYBCADKAsyDS5zbG90cy52MS5XaW4SDgoGdmFsdWVzGAUgAygDIiwKClNwaW5SZXN1bHQSHgoFcm91bmQYASABKAsyDy5zbG90cy52MS5Sb3VuZCJ3Cg1TZWVkQWN0aXZhdGVkEhwKFHJldmVhbGVkX3NlcnZlcl9zZWVkGAEgASgJEiIKBXNlZWRzGAIgASgLMhMuc2xvdHMudjEuU2VlZFN0YXRlEiQKCWVmZmVjdGl2ZRgDIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24iNgoLSGlzdG9yeVBhZ2USJwoHZW50cmllcxgBIAMoCzIWLnNsb3RzLnYxLkhpc3RvcnlFbnRyeSJSCgxIaXN0b3J5RW50cnkSHgoFcm91bmQYASABKAsyDy5zbG90cy52MS5Sb3VuZBINCgVhY2tlZBgCIAEoCBITCgtzZXJ2ZXJfc2VlZBgDIAEoCSLUAQoIUmVqZWN0ZWQSEAoIcm91bmRfaWQYASABKAkSIgoEY29kZRgCIAEoDjIULnNsb3RzLnYxLlJlamVjdENvZGUSFgoOcmV0cnlfYWZ0ZXJfbXMYAyABKAMSDwoHYmFsYW5jZRgEIAEoAxIiCgVzZWVkcxgFIAEoCzITLnNsb3RzLnYxLlNlZWRTdGF0ZRIkCgllZmZlY3RpdmUYBiABKAsyES5zbG90cy52MS5WZXJzaW9uEh8KBnVuc2VlbhgHIAEoCzIPLnNsb3RzLnYxLlJvdW5kIl4KDlZlcnNpb25DaGFuZ2VkEiQKCWVmZmVjdGl2ZRgBIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24SJgoHcGVuZGluZxgCIAEoCzIVLnNsb3RzLnYxLlBlbmRpbmdTZWVkIh4KBFBvbmcSFgoOY2xpZW50X3RpbWVfbXMYASABKAQq+AIKClJlamVjdENvZGUSGwoXUkVKRUNUX0NPREVfVU5TUEVDSUZJRUQQABIfChtSRUpFQ1RfQ09ERV9JTlZBTElEX1JFUVVFU1QQARIhCh1SRUpFQ1RfQ09ERV9ST1VORF9JRF9DT05GTElDVBACEiEKHVJFSkVDVF9DT0RFX1RJVExFX1VOQVZBSUxBQkxFEAMSJAogUkVKRUNUX0NPREVfU0VFRF9DT01NSVRfTUlTTUFUQ0gQBBIeChpSRUpFQ1RfQ09ERV9TRUVEX0VYSEFVU1RFRBAFEh8KG1JFSkVDVF9DT0RFX1ZFUlNJT05fQ0hBTkdFRBAGEh4KGlJFSkVDVF9DT0RFX1VOU0VFTl9SRVNVTFRTEAcSJAogUkVKRUNUX0NPREVfSU5TVUZGSUNJRU5UX0NSRURJVFMQCBIcChhSRUpFQ1RfQ09ERV9SQVRFX0xJTUlURUQQCRIbChdSRUpFQ1RfQ09ERV9VTkFWQUlMQUJMRRAKQpYBCgxjb20uc2xvdHMudjFCCUdhbWVQcm90b1ABWjpnaXRodWIuY29tL01pc2thV3UvcmVhbHRpbWUtYXJjYWRlL2dlbi9nby9zbG90cy92MTtzbG90c3YxogIDU1hYqgIIU2xvdHMuVjHKAghTbG90c1xWMeICFFNsb3RzXFYxXEdQQk1ldGFkYXRh6gIJU2xvdHM6OlYxYgZwcm90bzM");
+  fileDesc("ChNzbG90cy92MS9nYW1lLnByb3RvEghzbG90cy52MSLxAQoNQ2xpZW50TWVzc2FnZRIgCgVoZWxsbxgBIAEoCzIPLnNsb3RzLnYxLkhlbGxvSAASHgoEc3BpbhgCIAEoCzIOLnNsb3RzLnYxLlNwaW5IABIcCgNhY2sYAyABKAsyDS5zbG90cy52MS5BY2tIABIvCg1hY3RpdmF0ZV9zZWVkGAQgASgLMhYuc2xvdHMudjEuQWN0aXZhdGVTZWVkSAASJAoHaGlzdG9yeRgFIAEoCzIRLnNsb3RzLnYxLkhpc3RvcnlIABIeCgRwaW5nGAYgASgLMg4uc2xvdHMudjEuUGluZ0gAQgkKB3BheWxvYWQiagoFSGVsbG8SGAoQcHJvdG9jb2xfdmVyc2lvbhgBIAEoDRIUCgxhY2Nlc3NfdG9rZW4YAiABKAkSEAoIdGl0bGVfaWQYAyABKAkSHwoXbGFzdF9wcmVzZW50ZWRfcm91bmRfaWQYBCABKAkiVQoEU3BpbhIQCghyb3VuZF9pZBgBIAEoCRIQCgh0aXRsZV9pZBgCIAEoCRIQCghsaW5lX2JldBgDIAEoAxIXCg9leHBlY3RlZF9jb21taXQYBCABKAkiFwoDQWNrEhAKCHJvdW5kX2lkGAEgASgJIjwKDEFjdGl2YXRlU2VlZBITCgtjbGllbnRfc2VlZBgBIAEoCRIXCg9leHBlY3RlZF9jb21taXQYAiABKAkiGAoHSGlzdG9yeRINCgVsaW1pdBgBIAEoBSIeCgRQaW5nEhYKDmNsaWVudF90aW1lX21zGAEgASgEIswCCg1TZXJ2ZXJNZXNzYWdlEiQKB3dlbGNvbWUYASABKAsyES5zbG90cy52MS5XZWxjb21lSAASKwoLc3Bpbl9yZXN1bHQYAiABKAsyFC5zbG90cy52MS5TcGluUmVzdWx0SAASMQoOc2VlZF9hY3RpdmF0ZWQYAyABKAsyFy5zbG90cy52MS5TZWVkQWN0aXZhdGVkSAASLQoMaGlzdG9yeV9wYWdlGAQgASgLMhUuc2xvdHMudjEuSGlzdG9yeVBhZ2VIABImCghyZWplY3RlZBgFIAEoCzISLnNsb3RzLnYxLlJlamVjdGVkSAASMwoPdmVyc2lvbl9jaGFuZ2VkGAYgASgLMhguc2xvdHMudjEuVmVyc2lvbkNoYW5nZWRIABIeCgRwb25nGAcgASgLMg4uc2xvdHMudjEuUG9uZ0gAQgkKB3BheWxvYWQiRwoHVmVyc2lvbhIKCgJpZBgBIAEoCRILCgNydHAYAiABKAkSDAoEaGFzaBgDIAEoCRIVCg1ydWxlc192ZXJzaW9uGAQgASgNIkEKC1BlbmRpbmdTZWVkEg4KBmNvbW1pdBgBIAEoCRIiCgd2ZXJzaW9uGAIgASgLMhEuc2xvdHMudjEuVmVyc2lvbiJpCgpBY3RpdmVTZWVkEg4KBmNvbW1pdBgBIAEoCRITCgtjbGllbnRfc2VlZBgCIAEoCRIiCgd2ZXJzaW9uGAMgASgLMhEuc2xvdHMudjEuVmVyc2lvbhISCgpuZXh0X25vbmNlGAQgASgEIlkKCVNlZWRTdGF0ZRIkCgZhY3RpdmUYASABKAsyFC5zbG90cy52MS5BY3RpdmVTZWVkEiYKB3BlbmRpbmcYAiABKAsyFS5zbG90cy52MS5QZW5kaW5nU2VlZCLTAQoHV2VsY29tZRIPCgdiYWxhbmNlGAEgASgDEhgKEGxpbmVfYmV0X29wdGlvbnMYAiADKAMSEQoJYmV0X3VuaXRzGAMgASgDEiQKCWVmZmVjdGl2ZRgEIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24SIgoFc2VlZHMYBSABKAsyEy5zbG90cy52MS5TZWVkU3RhdGUSIAoHdW5hY2tlZBgGIAEoCzIPLnNsb3RzLnYxLlJvdW5kEh4KBW1ldGVyGAcgASgLMg8uc2xvdHMudjEuTWV0ZXIiVgoDV2luEgwKBGxpbmUYASABKAUSDgoGc3ltYm9sGAIgASgJEg0KBWNvdW50GAMgASgFEhIKCm11bHRpcGxpZXIYBCABKAMSDgoGYW1vdW50GAUgASgDIuUDCgVSb3VuZBIQCghyb3VuZF9pZBgBIAEoCRIQCgh0aXRsZV9pZBgCIAEoCRIiCgd2ZXJzaW9uGAMgASgLMhEuc2xvdHMudjEuVmVyc2lvbhIQCghsaW5lX2JldBgEIAEoAxIRCgl0b3RhbF9iZXQYBSABKAMSDgoGY29tbWl0GAYgASgJEhMKC2NsaWVudF9zZWVkGAcgASgJEg0KBW5vbmNlGAggASgEEg0KBXN0b3BzGAkgAygFEg4KBndpbmRvdxgKIAMoCRIbCgR3aW5zGAsgAygLMg0uc2xvdHMudjEuV2luEhEKCXRvdGFsX3dpbhgMIAEoAxIWCg5iYWxhbmNlX2JlZm9yZRgNIAEoAxIVCg1iYWxhbmNlX2FmdGVyGA4gASgDEg8KB3RpbWVfbXMYDyABKAMSJgoKZnJlZV9zcGlucxgQIAMoCzISLnNsb3RzLnYxLkZyZWVTcGluEg4KBnZhbHVlcxgRIAMoAxIlCgxtZXRlcl9iZWZvcmUYEiABKAsyDy5zbG90cy52MS5NZXRlchIkCgttZXRlcl9hZnRlchgTIAEoCzIPLnNsb3RzLnYxLk1ldGVyEhMKC21ldGVyX2Ryb3BzGBQgASgFEhIKCm1ldGVyX3BhaWQYFSABKAMiPQoFTWV0ZXISDQoFY2VsbHMYASABKAUSDgoGYmFua2VkGAIgASgDEhUKDWxhc3Rfcm91bmRfaWQYAyABKAkiZQoIRnJlZVNwaW4SDQoFaW5kZXgYASABKAUSDQoFc3RvcHMYAiADKAUSDgoGd2luZG93GAMgAygJEhsKBHdpbnMYBCADKAsyDS5zbG90cy52MS5XaW4SDgoGdmFsdWVzGAUgAygDIiwKClNwaW5SZXN1bHQSHgoFcm91bmQYASABKAsyDy5zbG90cy52MS5Sb3VuZCJ3Cg1TZWVkQWN0aXZhdGVkEhwKFHJldmVhbGVkX3NlcnZlcl9zZWVkGAEgASgJEiIKBXNlZWRzGAIgASgLMhMuc2xvdHMudjEuU2VlZFN0YXRlEiQKCWVmZmVjdGl2ZRgDIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24iNgoLSGlzdG9yeVBhZ2USJwoHZW50cmllcxgBIAMoCzIWLnNsb3RzLnYxLkhpc3RvcnlFbnRyeSJSCgxIaXN0b3J5RW50cnkSHgoFcm91bmQYASABKAsyDy5zbG90cy52MS5Sb3VuZBINCgVhY2tlZBgCIAEoCBITCgtzZXJ2ZXJfc2VlZBgDIAEoCSLUAQoIUmVqZWN0ZWQSEAoIcm91bmRfaWQYASABKAkSIgoEY29kZRgCIAEoDjIULnNsb3RzLnYxLlJlamVjdENvZGUSFgoOcmV0cnlfYWZ0ZXJfbXMYAyABKAMSDwoHYmFsYW5jZRgEIAEoAxIiCgVzZWVkcxgFIAEoCzITLnNsb3RzLnYxLlNlZWRTdGF0ZRIkCgllZmZlY3RpdmUYBiABKAsyES5zbG90cy52MS5WZXJzaW9uEh8KBnVuc2VlbhgHIAEoCzIPLnNsb3RzLnYxLlJvdW5kIl4KDlZlcnNpb25DaGFuZ2VkEiQKCWVmZmVjdGl2ZRgBIAEoCzIRLnNsb3RzLnYxLlZlcnNpb24SJgoHcGVuZGluZxgCIAEoCzIVLnNsb3RzLnYxLlBlbmRpbmdTZWVkIh4KBFBvbmcSFgoOY2xpZW50X3RpbWVfbXMYASABKAQq+AIKClJlamVjdENvZGUSGwoXUkVKRUNUX0NPREVfVU5TUEVDSUZJRUQQABIfChtSRUpFQ1RfQ09ERV9JTlZBTElEX1JFUVVFU1QQARIhCh1SRUpFQ1RfQ09ERV9ST1VORF9JRF9DT05GTElDVBACEiEKHVJFSkVDVF9DT0RFX1RJVExFX1VOQVZBSUxBQkxFEAMSJAogUkVKRUNUX0NPREVfU0VFRF9DT01NSVRfTUlTTUFUQ0gQBBIeChpSRUpFQ1RfQ09ERV9TRUVEX0VYSEFVU1RFRBAFEh8KG1JFSkVDVF9DT0RFX1ZFUlNJT05fQ0hBTkdFRBAGEh4KGlJFSkVDVF9DT0RFX1VOU0VFTl9SRVNVTFRTEAcSJAogUkVKRUNUX0NPREVfSU5TVUZGSUNJRU5UX0NSRURJVFMQCBIcChhSRUpFQ1RfQ09ERV9SQVRFX0xJTUlURUQQCRIbChdSRUpFQ1RfQ09ERV9VTkFWQUlMQUJMRRAKQpYBCgxjb20uc2xvdHMudjFCCUdhbWVQcm90b1ABWjpnaXRodWIuY29tL01pc2thV3UvcmVhbHRpbWUtYXJjYWRlL2dlbi9nby9zbG90cy92MTtzbG90c3YxogIDU1hYqgIIU2xvdHMuVjHKAghTbG90c1xWMeICFFNsb3RzXFYxXEdQQk1ldGFkYXRh6gIJU2xvdHM6OlYxYgZwcm90bzM");
 
 /**
  * @generated from message slots.v1.ClientMessage
@@ -444,6 +444,13 @@ export type Welcome = Message<"slots.v1.Welcome"> & {
    * @generated from field: slots.v1.Round unacked = 6;
    */
   unacked?: Round | undefined;
+
+  /**
+   * 目前的跨局收集條；沒有收集條的款式沒有這個欄位（game-rules §9.4）。
+   *
+   * @generated from field: slots.v1.Meter meter = 7;
+   */
+  meter?: Meter | undefined;
 };
 
 /**
@@ -568,7 +575,7 @@ export type Round = Message<"slots.v1.Round"> & {
   wins: Win[];
 
   /**
-   * 基本局加全部免費遊戲的贏分。
+   * 基本局加全部免費遊戲的贏分，再加收集條的付出。
    *
    * @generated from field: int64 total_win = 12;
    */
@@ -604,6 +611,32 @@ export type Round = Message<"slots.v1.Round"> & {
    * @generated from field: repeated int64 values = 17;
    */
   values: bigint[];
+
+  /**
+   * 跨局收集條（game-rules §9.4）：沒有收集條的款式這四個欄位都沒有。局前的 last_round_id 是上一局，局後的是這一局。
+   *
+   * @generated from field: slots.v1.Meter meter_before = 18;
+   */
+  meterBefore?: Meter | undefined;
+
+  /**
+   * @generated from field: slots.v1.Meter meter_after = 19;
+   */
+  meterAfter?: Meter | undefined;
+
+  /**
+   * 盤面上收集符號的格數。
+   *
+   * @generated from field: int32 meter_drops = 20;
+   */
+  meterDrops: number;
+
+  /**
+   * 滿格時付出的積分（含在 total_win）；沒滿是 0。
+   *
+   * @generated from field: int64 meter_paid = 21;
+   */
+  meterPaid: bigint;
 };
 
 /**
@@ -612,6 +645,41 @@ export type Round = Message<"slots.v1.Round"> & {
  */
 export const RoundSchema: GenMessage<Round> = /*@__PURE__*/
   messageDesc(file_slots_v1_game, 14);
+
+/**
+ * 一條跨局收集條（game-rules §9.4）：每（玩家、款式）一份，不屬於任何種子期。
+ *
+ * @generated from message slots.v1.Meter
+ */
+export type Meter = Message<"slots.v1.Meter"> & {
+  /**
+   * 格數。
+   *
+   * @generated from field: int32 cells = 1;
+   */
+  cells: number;
+
+  /**
+   * 存量（積分）。
+   *
+   * @generated from field: int64 banked = 2;
+   */
+  banked: bigint;
+
+  /**
+   * 最後一局的局號；還沒玩過是空的。
+   *
+   * @generated from field: string last_round_id = 3;
+   */
+  lastRoundId: string;
+};
+
+/**
+ * Describes the message slots.v1.Meter.
+ * Use `create(MeterSchema)` to create a new message.
+ */
+export const MeterSchema: GenMessage<Meter> = /*@__PURE__*/
+  messageDesc(file_slots_v1_game, 15);
 
 /**
  * 免費遊戲的一轉（子局）。停點接著同一局的亂數序列算，驗算時一起比對。
@@ -658,7 +726,7 @@ export type FreeSpin = Message<"slots.v1.FreeSpin"> & {
  * Use `create(FreeSpinSchema)` to create a new message.
  */
 export const FreeSpinSchema: GenMessage<FreeSpin> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 15);
+  messageDesc(file_slots_v1_game, 16);
 
 /**
  * @generated from message slots.v1.SpinResult
@@ -675,7 +743,7 @@ export type SpinResult = Message<"slots.v1.SpinResult"> & {
  * Use `create(SpinResultSchema)` to create a new message.
  */
 export const SpinResultSchema: GenMessage<SpinResult> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 16);
+  messageDesc(file_slots_v1_game, 17);
 
 /**
  * @generated from message slots.v1.SeedActivated
@@ -704,7 +772,7 @@ export type SeedActivated = Message<"slots.v1.SeedActivated"> & {
  * Use `create(SeedActivatedSchema)` to create a new message.
  */
 export const SeedActivatedSchema: GenMessage<SeedActivated> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 17);
+  messageDesc(file_slots_v1_game, 18);
 
 /**
  * @generated from message slots.v1.HistoryPage
@@ -723,7 +791,7 @@ export type HistoryPage = Message<"slots.v1.HistoryPage"> & {
  * Use `create(HistoryPageSchema)` to create a new message.
  */
 export const HistoryPageSchema: GenMessage<HistoryPage> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 18);
+  messageDesc(file_slots_v1_game, 19);
 
 /**
  * @generated from message slots.v1.HistoryEntry
@@ -752,7 +820,7 @@ export type HistoryEntry = Message<"slots.v1.HistoryEntry"> & {
  * Use `create(HistoryEntrySchema)` to create a new message.
  */
 export const HistoryEntrySchema: GenMessage<HistoryEntry> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 19);
+  messageDesc(file_slots_v1_game, 20);
 
 /**
  * 一個請求被拒。積分、已啟用的種子期與序號都不變。
@@ -809,7 +877,7 @@ export type Rejected = Message<"slots.v1.Rejected"> & {
  * Use `create(RejectedSchema)` to create a new message.
  */
 export const RejectedSchema: GenMessage<Rejected> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 20);
+  messageDesc(file_slots_v1_game, 21);
 
 /**
  * @generated from message slots.v1.VersionChanged
@@ -831,7 +899,7 @@ export type VersionChanged = Message<"slots.v1.VersionChanged"> & {
  * Use `create(VersionChangedSchema)` to create a new message.
  */
 export const VersionChangedSchema: GenMessage<VersionChanged> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 21);
+  messageDesc(file_slots_v1_game, 22);
 
 /**
  * @generated from message slots.v1.Pong
@@ -848,7 +916,7 @@ export type Pong = Message<"slots.v1.Pong"> & {
  * Use `create(PongSchema)` to create a new message.
  */
 export const PongSchema: GenMessage<Pong> = /*@__PURE__*/
-  messageDesc(file_slots_v1_game, 22);
+  messageDesc(file_slots_v1_game, 23);
 
 /**
  * 拒絕的原因（game-rules §11.3）。

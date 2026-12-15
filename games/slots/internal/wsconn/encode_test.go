@@ -63,3 +63,39 @@ func TestRoundCarriesValues(t *testing.T) {
 		t.Errorf("沒有面額的局帶了 %v、%d 轉", got.GetValues(), len(got.GetFreeSpins()))
 	}
 }
+
+// game-rules §9.4：有收集條的局帶局前、局後、花蜜數與付出（局前的上一局是前一局、局後的是這一局）；
+// 沒有收集條的局四個欄位都沒有，舊用戶端忽略也不會錯。
+func TestRoundCarriesMeter(t *testing.T) {
+	t.Parallel()
+	r := &settle.Round{
+		ID: "r3", Title: "neon-hive", LineBet: 10, TotalBet: 250, Stops: []int{1, 2, 3, 4, 5}, Window: []string{"NECTAR", "ACE"},
+		TotalWin: 672, At: time.UnixMilli(3),
+		MeterBefore: &settle.Meter{Cells: 17, Banked: 512, Last: "r2"}, MeterAfter: &settle.Meter{Last: "r3"}, MeterDrops: 2, MeterPaid: 672,
+	}
+	got := round(r)
+	if !proto.Equal(got.GetMeterBefore(), &pb.Meter{Cells: 17, Banked: 512, LastRoundId: "r2"}) || !proto.Equal(got.GetMeterAfter(), &pb.Meter{LastRoundId: "r3"}) ||
+		got.GetMeterDrops() != 2 || got.GetMeterPaid() != 672 || got.GetTotalWin() != 672 {
+		t.Fatalf("局訊息的收集條 %v、%v、%d、%d", got.GetMeterBefore(), got.GetMeterAfter(), got.GetMeterDrops(), got.GetMeterPaid())
+	}
+	r.MeterBefore, r.MeterAfter, r.MeterDrops, r.MeterPaid = nil, nil, 0, 0
+	if got := round(r); got.MeterBefore != nil || got.MeterAfter != nil || got.MeterDrops != 0 || got.MeterPaid != 0 {
+		t.Errorf("沒有收集條的局帶了 %v、%v、%d、%d", got.MeterBefore, got.MeterAfter, got.MeterDrops, got.MeterPaid)
+	}
+}
+
+// game-rules §9.4：Welcome 帶目前的收集條（重新整理、重連後畫面從它恢復），空的收集條也要帶（0 格和「沒有收集條」不同）；
+// 沒有收集條的款式沒有這個欄位。
+func TestWelcomeCarriesMeter(t *testing.T) {
+	t.Parallel()
+	st := settle.State{Account: settle.Account{Balance: 100, Meter: settle.Meter{Cells: 5, Banked: 40, Last: "r9"}}}
+	if got := welcome(st, settle.Info{Meter: true}).GetMeter(); !proto.Equal(got, &pb.Meter{Cells: 5, Banked: 40, LastRoundId: "r9"}) {
+		t.Errorf("Welcome 的收集條 %v", got)
+	}
+	if got := welcome(settle.State{}, settle.Info{Meter: true}).Meter; got == nil || got.GetCells() != 0 {
+		t.Errorf("空的收集條沒帶：%v", got)
+	}
+	if got := welcome(st, settle.Info{}).Meter; got != nil {
+		t.Errorf("沒有收集條的款式帶了 %v", got)
+	}
+}

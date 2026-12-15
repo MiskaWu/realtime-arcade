@@ -47,7 +47,7 @@ func serial(n int, job func(i int)) {
 // heavyTitles 是蒙地卡羅每個種子超過 MinSpins 局的款式（變異數大，SpinsFor）：-race 下要好幾分鐘，
 // 所以 -race 與 -short 跳過，L1 另跑一次不開 -race 的完整測試（game.mk 的 l1-sim-slots）。
 // 沒列在這裡的款式要真的只跑 MinSpins 局，TestHeavyTitlesListed 檢查。
-var heavyTitles = map[string]bool{"neon-quarry": true, "neon-geode": true}
+var heavyTitles = map[string]bool{"neon-quarry": true, "neon-geode": true, "neon-hive": true}
 
 // heavy 在 -race 或 -short 時跳過大款式的分析。
 func heavy(tb testing.TB, id string) {
@@ -360,7 +360,7 @@ func TestSimulateIsReproducible(t *testing.T) {
 	if err := errors.Join(errA, errB, errC); err != nil {
 		t.Fatal(err)
 	}
-	if a != b {
+	if !reflect.DeepEqual(a, b) {
 		t.Errorf("分工不同結果就不同：%+v、%+v", a, b)
 	}
 	if a.Won == c.Won && a.Hits == c.Hits {

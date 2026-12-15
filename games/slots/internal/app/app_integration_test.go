@@ -194,9 +194,15 @@ func (c *client) spin(id string, lineBet int64) *pb.ServerMessage {
 	return c.recv()
 }
 
+// ack 送確認，等伺服器處理完才回來：同一條連線的訊息照順序處理，Ping 的回覆到了，前面的確認就處理過了。
+// 只送不等的話，接著開的新連線會頂掉這一條，還沒讀到的確認跟著丟掉（lessons L-506）。伺服器不主動推訊息，下一則一定是 Pong。
 func (c *client) ack(id string) {
 	c.t.Helper()
 	c.send(&pb.ClientMessage{Payload: &pb.ClientMessage_Ack{Ack: &pb.Ack{RoundId: id}}})
+	c.send(&pb.ClientMessage{Payload: &pb.ClientMessage_Ping{Ping: &pb.Ping{}}})
+	if c.recv().GetPong() == nil {
+		c.t.Fatal("送確認之後的 Ping 沒有收到 Pong")
+	}
 }
 
 func (c *client) history() []*pb.HistoryEntry {
@@ -386,6 +392,33 @@ func TestSessionReplaced(t *testing.T) {
 	fresh.ack(r.GetRoundId())
 	if fresh.spin(ids.UUID(), 1).GetSpinResult() == nil {
 		t.Fatal("新連線不能玩")
+	}
+}
+
+// slowAck 讓確認多花一段時間才寫進去（慢的 CI 機器上，讀到確認到寫完之間比本機長）。
+type slowAck struct {
+	wsconn.Game
+	d time.Duration
+}
+
+func (g slowAck) Ack(ctx context.Context, player, roundID string) (bool, error) {
+	time.Sleep(g.d)
+	return g.Game.Ack(context.WithoutCancel(ctx), player, roundID) //nolint:wrapcheck // 測試替身照原樣轉交
+}
+
+// lessons L-506：測試的 ack 要等伺服器處理完才回來。只送不等的話，接著開的新連線（頂掉這一條）的 Welcome
+// 還帶著那一局；第五款的 TestHiveWelcomeBeforeOldSpinSettles 在 CI 上就是這樣失敗的。確認慢 200 毫秒讓先後固定下來。
+func TestAckWaitsForServer(t *testing.T) {
+	slow := func(a *App) {
+		a.wrapGame = func(_ string, g wsconn.Game) wsconn.Game { return slowAck{Game: g, d: 200 * time.Millisecond} }
+	}
+	s := startWith(t, l3Config(), nil, slow)
+	tok := s.login(t)
+	c := s.enter(t, tok, "")
+	id := c.spin(ids.UUID(), 1).GetSpinResult().GetRound().GetRoundId()
+	c.ack(id)
+	if u := s.enter(t, tok, "").welcome.GetUnacked(); u != nil {
+		t.Fatalf("ack 回來之後開的新連線還看到未確認的局 %s", u.GetRoundId())
 	}
 }
 
