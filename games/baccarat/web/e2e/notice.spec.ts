@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import type { Page, TestInfo, WebSocketRoute } from '@playwright/test';
 import { PauseReason, VoidReason } from '../src/gen/baccarat/v1/common_pb';
 import { ServerMessageSchema } from '../src/gen/baccarat/v1/realtime_pb';
-import { betBanker, waitPhase } from './helpers';
+import { betBanker, reachableOutsideModal, waitPhase } from './helpers';
 
 // tsconfig 沒有 Node 型別，只宣告用到的：Playwright 送二進位的框要 Node 的 Buffer。
 declare const Buffer: { from(bytes: Uint8Array): Uint8Array };
@@ -114,6 +114,13 @@ async function noticeEverywhere(players: readonly Player[], info: TestInfo, stat
   }
 }
 
+/** 框開著時，框外沒有按得到或 Tab 得到的東西（L-820）。 */
+async function onlyModalReachable(players: readonly Player[], state: string) {
+  for (const p of players) {
+    expect(await reachableOutsideModal(p.page), `${state}@${p.v.name}`).toEqual([]);
+  }
+}
+
 /** 遮罩的標題；量之前和量之後都要是這個，確定量到的是這個畫面（重連會在幾種遮罩之間切換）。 */
 async function noticeOnOverlay(players: readonly Player[], info: TestInfo, title: string) {
   for (const p of players) {
@@ -157,6 +164,7 @@ test('每個畫面都看得到純積分聲明：五種視窗尺寸 × 企劃書 
     await expect(p.page.getByRole('alertdialog')).toBeVisible();
   });
   await noticeEverywhere(players, info, '離開確認');
+  await onlyModalReachable(players, '離開確認');
   await all(async (p) => {
     await p.page.getByRole('button', { name: '留在這局' }).click();
     await expect(p.page.getByRole('alertdialog')).toBeHidden();
@@ -174,6 +182,7 @@ test('每個畫面都看得到純積分聲明：五種視窗尺寸 × 企劃書 
     ).toBeVisible();
   });
   await noticeEverywhere(players, info, '驗算面板清單');
+  await onlyModalReachable(players, '驗算面板清單');
   await all(async (p) => {
     const panel = p.page.getByTestId('verify-panel');
     await panel.locator('.rows button').filter({ hasText: '可驗算' }).first().click();
@@ -181,6 +190,7 @@ test('每個畫面都看得到純積分聲明：五種視窗尺寸 × 企劃書 
     await expect(panel.getByTestId('verdict')).toContainText('相符');
   });
   await noticeEverywhere(players, info, '驗算結果');
+  await onlyModalReachable(players, '驗算結果');
   await all(async (p) => {
     await p.page.keyboard.press('Escape');
     await expect(p.page.getByTestId('verify-panel')).toBeHidden();
