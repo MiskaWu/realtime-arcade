@@ -80,3 +80,22 @@ export async function swapBankerSecond(page: Page): Promise<CardSwap> {
     swapped: () => swapped,
   };
 }
+
+/**
+ * 框（`.modal`：離開確認、驗算面板）開著時，框外還按得到或 Tab 得到的元件（L-820）。應該是空的：
+ * 框開著時只能操作框裡的東西。看得見、沒被 inert 擋住、沒停用的連結、按鈕、表單元件與可聚焦元素都算。
+ */
+export function reachableOutsideModal(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const open = Array.from(document.querySelectorAll<HTMLElement>('.modal')).filter(
+      (m) => !m.hidden && m.getClientRects().length > 0,
+    );
+    if (open.length === 0) return ['（沒有開著的框）'];
+    const sel = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+    return Array.from(document.querySelectorAll<HTMLElement>(sel))
+      .filter((e) => !open.some((m) => m.contains(e)))
+      .filter((e) => e.closest('[inert]') === null && e.getClientRects().length > 0)
+      .filter((e) => !(e instanceof HTMLButtonElement && e.disabled))
+      .map((e) => e.dataset['testid'] ?? e.getAttribute('aria-label') ?? e.textContent.trim());
+  });
+}

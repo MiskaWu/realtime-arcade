@@ -263,12 +263,11 @@ export class TableUi {
     this.renderPanel(v);
   }
 
-  /** 驗算面板開著時牌桌與兩個入口都鎖住（焦點只在面板裡）；開關有變才動，不蓋掉回大廳對話框的鎖。 */
+  /** 驗算面板開著時鎖住框外（焦點只在面板裡）；開關有變才動，不蓋掉回大廳對話框的鎖。 */
   private renderPanel(v: View): void {
     if (!this.panel.render(v.panel)) return;
     const open = v.panel.open;
-    this.lockTable(open);
-    this.rec.inert = open;
+    this.lockOutside(open ? this.panel.root : null);
     if (!open) this.panel.focusOpener();
   }
 
@@ -463,20 +462,24 @@ export class TableUi {
   }
 
   /**
-   * 框開著時鎖住後面的牌桌與回大廳：不能按、不能聚焦。頂列的聲明不鎖：整個舞台設 inert 的話，
-   * 聲明雖然看得到，卻不能被讀出（輔助技術略過 inert），也量不到它在最上層（L-819）。
+   * 框（離開確認、驗算面板）開著時，框外一律鎖住：不能按、不能聚焦。不列清單，照位置鎖，之後加的元件自動跟著鎖（L-820）：
+   * 頂層（不縮放的那一層）除了這個框都鎖；舞台裡除了頂列整塊鎖；頂列只鎖按鈕與連結，聲明不鎖：
+   * 設 inert 的話聲明雖然看得到，卻不能被讀出（輔助技術略過 inert），也量不到它在最上層（L-819）。
    */
-  private lockTable(open: boolean): void {
+  private lockOutside(modal: HTMLElement | null): void {
+    const open = modal !== null;
+    for (const el of this.hud.children) {
+      if (el instanceof HTMLElement && el !== modal) el.inert = open;
+    }
     for (const el of this.stage.children) {
       if (el instanceof HTMLElement && el !== this.bar) el.inert = open;
     }
-    this.road.inert = open;
-    this.link.inert = open;
+    for (const el of this.bar.querySelectorAll<HTMLElement>('button, a[href]')) el.inert = open;
   }
 
   private askLeave(open: boolean): void {
     this.leave.hidden = !open;
-    this.lockTable(open);
+    this.lockOutside(open ? this.leave : null);
     (open ? must(this.leave, '[data-leave=stay]') : this.link).focus();
   }
 
