@@ -235,3 +235,50 @@ func (s *splitmix) intn(n int) int {
 	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
 	return int((z ^ (z >> 31)) % uint64(n))
 }
+
+// roomOf 回傳坐著 player 的那間房的編號。
+func roomOf(t *testing.T, f *fakeRooms, player string) string {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.started {
+		for _, s := range r.Seats() {
+			if s.PlayerID == player {
+				return r.ID()
+			}
+		}
+	}
+	t.Fatalf("找不到 %s 的房間", player)
+	return ""
+}
+
+// 資安快審（演練那張）：持演練憑證的人用很多個演練編號，最多只能占到房間上限的四分之一（打著的加排隊中的），真人不受影響；
+// 演練的房間結束後才空出名額。
+func TestDrillRoomsCapped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rooms := &fakeRooms{}
+		m := newManager(t, rooms, 8) // 演練最多 2 間
+		stop := run(m)
+		defer stop()
+		d1 := joinAs(t.Context(), m, Player{ID: "a", Name: "a", Drill: "d1"})
+		d2 := joinAs(t.Context(), m, Player{ID: "b", Name: "b", Drill: "d2"})
+		synctest.Wait()
+		if j := <-joinAs(t.Context(), m, Player{ID: "c", Name: "c", Drill: "d3"}); !errors.Is(j.err, ErrBusy) {
+			t.Errorf("兩組演練排隊中：第三個演練應回 ErrBusy，得 %v", j.err)
+		}
+		human := joinAs(t.Context(), m, Player{ID: "h", Name: "h"})
+		for _, ch := range []<-chan joined{d1, d2, human} {
+			if j := <-ch; j.err != nil {
+				t.Fatalf("演練占滿名額時，排隊中的組與真人照常開房：%v", j.err)
+			}
+		}
+		if j := <-joinAs(t.Context(), m, Player{ID: "c", Name: "c", Drill: "d3"}); !errors.Is(j.err, ErrBusy) {
+			t.Errorf("兩間演練房還在打：第三個演練應回 ErrBusy，得 %v", j.err)
+		}
+		rooms.end(roomOf(t, rooms, "a"))
+		d3 := joinAs(t.Context(), m, Player{ID: "c", Name: "c", Drill: "d3"})
+		if j := <-d3; j.err != nil {
+			t.Errorf("一間演練房結束後應空出名額，得 %v", j.err)
+		}
+	})
+}

@@ -2,6 +2,8 @@
 package config
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -101,6 +103,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		return c, keyErr
 	}
 	c.DrillKeys = drillKeys
+	// 同一把不能同時是營運金鑰與演練憑證：外洩一處，統計與演練身分兩扇門一起開。
+	for _, d := range c.DrillKeys {
+		for _, o := range c.OpsKeys {
+			if bytes.Equal(d, o) {
+				return c, fmt.Errorf("MR_DRILL_KEY（含上一把）不得和 MR_OPS_KEY（含上一把）相同: %w", ErrInvalid)
+			}
+		}
+	}
 	// 部署版本（D 線 2026-12-11、裁決 D-2026-12-11-D-01）：統計的 build_version、Describe、Welcome.server_build 與重播檔共用這一個值。
 	if c.BuildVersion = get("MR_BUILD_VERSION", ""); c.BuildVersion != "" && !buildPattern.MatchString(c.BuildVersion) {
 		return c, fmt.Errorf("MR_BUILD_VERSION %q 只能是 1 到 64 個英數、點、底線或連字號: %w", c.BuildVersion, ErrInvalid)
@@ -244,14 +254,15 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
+	// 比埠號、不比字串（L-912）：「08080」與「8080」、服務名稱「http」與「80」是同一個埠。
 	for _, a := range []string{c.Addr, c.AdminAddr} {
-		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && p == port {
+		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && portOf(p) == int(n) {
 			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
 		}
 	}
 	edge := get("MR_EDGE_NET", "")
-	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
-		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
+	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet || !c.EdgeNet.Addr().IsPrivate() {
+		return fmt.Errorf("MR_EDGE_NET %q 要是私有位址的 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
 	c.Project = get("MR_PROJECT", "")
 	if c.Project == "" {
@@ -284,4 +295,14 @@ func keyPair(get func(k, def string) string, name string) ([][]byte, error) {
 		}
 	}
 	return out, nil
+}
+
+// portOf 是位址裡的埠號：數字（含前導零）或服務名稱（http 之類）都換成數字；認不得回 -1。
+// 服務名稱查的是本機的服務表（沒有就用標準函式庫內建的那份），不連網路；讀設定還沒有 context，用 Background。
+func portOf(p string) int {
+	n, err := net.DefaultResolver.LookupPort(context.Background(), "tcp", p)
+	if err != nil {
+		return -1
+	}
+	return n
 }

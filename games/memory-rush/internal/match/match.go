@@ -91,19 +91,46 @@ type Manager struct {
 	lobbies []*lobby          // 依開組順序；每組的到期時刻 = 開組時刻 + Wait，所以最前面的最早到期
 	timer   *time.Timer       // 對準最早到期的那一組
 	seated  map[string]Ticket // player_id → 已分到的座位（房間結束後在開新房時清掉）
+
+	drillRooms map[string]struct{} // 演練開的房（還在打的；數名額時清掉已結束的）
+}
+
+// DrillRoomShare 是分母：全部演練合計（打著的房加排隊中的組）最多占房間上限的幾分之一，至少 1 間（game-rules §2 MATCHING）。
+// 持演練憑證的人用很多個演練編號也占不滿房間，真人照常配對（資安快審，演練那張）。
+const DrillRoomShare = 4
+
+func (m *Manager) drillRoomLimit() int { return max(1, m.cfg.MaxRooms/DrillRoomShare) }
+
+// drillRoomsInUse 是還在打的演練房加排隊中的演練組；順手清掉已結束的房。
+func (m *Manager) drillRoomsInUse() int {
+	n := 0
+	for id := range m.drillRooms {
+		if !m.cfg.Rooms.Active(id) {
+			delete(m.drillRooms, id)
+			continue
+		}
+		n++
+	}
+	for _, l := range m.lobbies {
+		if l.drill != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // New 建立配對器；reg 為 nil 時不註冊指標。
 func New(cfg Config, reg prometheus.Registerer) *Manager {
 	m := &Manager{
-		cfg:      cfg,
-		reqs:     make(chan *joinReq),
-		cancels:  make(chan *joinReq),
-		drain:    make(chan struct{}),
-		drained:  make(chan struct{}),
-		done:     make(chan struct{}),
-		seated:   map[string]Ticket{},
-		rejected: prometheus.NewCounter(prometheus.CounterOpts{Name: "mr_match_rejected_total", Help: "配對被拒（容量或關機）"}),
+		cfg:        cfg,
+		reqs:       make(chan *joinReq),
+		cancels:    make(chan *joinReq),
+		drain:      make(chan struct{}),
+		drained:    make(chan struct{}),
+		done:       make(chan struct{}),
+		seated:     map[string]Ticket{},
+		drillRooms: map[string]struct{}{},
+		rejected:   prometheus.NewCounter(prometheus.CounterOpts{Name: "mr_match_rejected_total", Help: "配對被拒（容量或關機）"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.rejected)
@@ -211,6 +238,11 @@ func (m *Manager) admit(ctx context.Context, req *joinReq) {
 		req.reply <- result{err: ErrBusy}
 		return
 	}
+	if l == nil && req.p.Drill != "" && m.drillRoomsInUse() >= m.drillRoomLimit() {
+		m.rejected.Inc()
+		req.reply <- result{err: ErrBusy}
+		return
+	}
 	if l == nil {
 		l = &lobby{drill: req.p.Drill, deadline: m.cfg.Clock.Now().Add(m.cfg.Wait)}
 		m.lobbies = append(m.lobbies, l)
@@ -314,6 +346,9 @@ func (m *Manager) startRoom(ctx context.Context, l *lobby) {
 		Logger: m.cfg.Logger, ServerBuild: m.cfg.ServerBuild,
 	})
 	m.cfg.Rooms.Start(ctx, r)
+	if l.drill != "" {
+		m.drillRooms[roomID] = struct{}{}
+	}
 	m.cfg.Logger.InfoContext(ctx, "房間建立", "room_id", roomID, "match_id", matchID, "humans", len(l.reqs), "drill", l.drill)
 	for id, t := range m.seated {
 		if !m.cfg.Rooms.Active(t.RoomID) {

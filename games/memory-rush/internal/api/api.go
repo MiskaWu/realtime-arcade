@@ -26,7 +26,6 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/memoryrush/v1"
-	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
 	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
@@ -75,8 +74,13 @@ type Config struct {
 	Guests     *sourcelimit.Rate  // 訪客登入的每來源限流（protocol.md §4）
 	Conns      *sourcelimit.Conns // /v1/ws 的每來源連線上限（protocol.md §5）：升級之前就擋
 	Proxies    []netip.Addr       // 受信任的反向代理（部署平台的 edge-caddy）；空表示不在代理後面，來源一律是 TCP 對端
-	Drill      *opsmetrics.Keys   // 演練憑證（MR_DRILL_KEY）；nil 或空表示沒開演練登入，一律 404
-	DrillFails *sourcelimit.Rate  // 演練登入失敗的每來源上限（protocol.md §4；NewDrillFails）：來源和訪客登入相同
+	Drill      KeyMatcher         // 演練憑證（MR_DRILL_KEY，opsmetrics.Keys）；nil 或空表示沒開演練登入，一律 404
+	DrillFails *sourcelimit.Rate  // 演練登入失敗的每來源上限（protocol.md §4；NewDrillFails）：來源和訪客登入相同；nil 時 New 把演練登入關掉（不給上限就不讓人猜憑證）
+}
+
+// KeyMatcher 比對請求帶來的憑證（opsmetrics.Keys 的 Match：常數時間、空的一律不符）。
+type KeyMatcher interface {
+	Match(presented string) bool
 }
 
 // Server 是 HTTP 處理器。
@@ -93,8 +97,12 @@ type lbEntry struct {
 	resp *pb.GetDailyLeaderboardResponse
 }
 
-// New 建立處理器。
+// New 建立處理器。沒給演練登入的失敗上限（DrillFails 為 nil）時把演練登入關掉：
+// 不給上限就不讓人猜演練憑證，回應和沒開演練登入一樣（404）。
 func New(cfg Config) *Server {
+	if cfg.DrillFails == nil {
+		cfg.Drill = nil
+	}
 	return &Server{cfg: cfg, lbCache: map[string]lbEntry{}}
 }
 

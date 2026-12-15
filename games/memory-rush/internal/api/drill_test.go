@@ -3,10 +3,15 @@ package api
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -60,9 +65,9 @@ func (f *fixture) drillDo(t *testing.T, method, ip, query, key string) *httptest
 func sameAsUnknownPath(t *testing.T, f *fixture, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	want := f.do(t, "POST", "/v1/no-such-endpoint", nil, nil)
-	if rec.Code != want.Code || !bytes.Equal(rec.Body.Bytes(), want.Body.Bytes()) ||
-		rec.Header().Get("Content-Type") != want.Header().Get("Content-Type") || rec.Header().Get("Allow") != "" {
-		t.Fatalf("應和不存在的路徑一樣（%d %q），得 %d %q Allow=%q", want.Code, want.Body.Bytes(), rec.Code, rec.Body.Bytes(), rec.Header().Get("Allow"))
+	// 狀態碼、本文與整組標頭都逐一相同（資安快審：只比幾個標頭時，多出一個標頭就看得出端點存在）。
+	if rec.Code != want.Code || !bytes.Equal(rec.Body.Bytes(), want.Body.Bytes()) || !maps.EqualFunc(rec.Header(), want.Header(), slices.Equal[[]string]) {
+		t.Fatalf("應和不存在的路徑一樣（%d %q %v），得 %d %q %v", want.Code, want.Body.Bytes(), want.Header(), rec.Code, rec.Body.Bytes(), rec.Header())
 	}
 }
 
@@ -175,5 +180,66 @@ func (f *fixture) joinWith(t *testing.T, token string) {
 		map[string]string{"Authorization": "Bearer " + token})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("配對失敗：%d", rec.Code)
+	}
+}
+
+// countingKeys 數憑證比對被呼叫幾次；每次先停 1 毫秒（synctest 的假時鐘），讓同時送出的請求都有機會走到比對。
+type countingKeys struct {
+	n  atomic.Int32
+	ok string
+}
+
+func (c *countingKeys) Match(presented string) bool {
+	c.n.Add(1)
+	time.Sleep(time.Millisecond)
+	return presented == c.ok
+}
+
+// 驗收 m-drill D3（L-908）：失敗上限在同時送來的請求下也成立。同一個來源同時送 50 個錯的憑證，
+// 一分鐘內真正拿去比對的不超過上限；憑證對了不扣次（連續成功超過上限也照常登入）。
+func TestDrillLoginLimitHoldsUnderConcurrency(t *testing.T) {
+	const ip = "192.0.2.20"
+	synctest.Test(t, func(t *testing.T) {
+		f := drillFixture(t)
+		keys := &countingKeys{ok: testDrillKey}
+		f.srv.cfg.Drill = keys
+		var wg sync.WaitGroup
+		for range 50 {
+			wg.Go(func() { f.drillDo(t, "POST", ip, "?drill_id=d1&bot_cohort=a", "wrong") })
+		}
+		wg.Wait()
+		if n := keys.n.Load(); n > drillFailsPerMin {
+			t.Errorf("同時送 50 個錯的憑證：拿去比對的應不超過 %d 次，得 %d 次", drillFailsPerMin, n)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		f := drillFixture(t)
+		f.srv.cfg.Drill = &countingKeys{ok: testDrillKey}
+		for k := range 2 * drillFailsPerMin {
+			if rec := f.drillDo(t, "POST", ip, "?drill_id=d1&bot_cohort=a", testDrillKey); rec.Code != http.StatusOK {
+				t.Fatalf("第 %d 次正確的演練登入應成功（對了不扣次），得 %d", k+1, rec.Code)
+			}
+		}
+	})
+}
+
+// 資安快審（#229）：沒給失敗上限（Config.DrillFails 為 nil）時演練登入關著。
+// 不 panic，也不會變成沒有上限、可以一直猜憑證的入口：連正確的憑證也和不存在的路徑一樣，不建玩家。
+func TestDrillLoginOffWithoutFailLimit(t *testing.T) {
+	f := newFixture(t, "")
+	k, err := opsmetrics.NewKeys([]byte(testDrillKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv = New(Config{
+		Signer: f.signer, Matcher: f.matcher, Store: f.store, Clock: f.srv.cfg.Clock, Logger: f.srv.cfg.Logger,
+		Guests: testGuests(t, 10), Conns: testConns(t, looseConns), Drill: k,
+	})
+	f.h = f.srv.Handler()
+	for range 2 * drillFailsPerMin {
+		sameAsUnknownPath(t, f, f.drillDo(t, "POST", "192.0.2.30", "?drill_id=d1&bot_cohort=a", testDrillKey))
+	}
+	if n := len(f.store.Players()); n != 0 {
+		t.Errorf("沒給失敗上限時不得建立玩家，建了 %d 位", n)
 	}
 }

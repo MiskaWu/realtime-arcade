@@ -12,6 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
 )
 
 type flakySaver struct {
@@ -229,6 +230,39 @@ func TestWriterPendingCountsInFlight(t *testing.T) {
 		}
 		if got := w.Pending(); got != 0 {
 			t.Errorf("全部放棄後應為 0，實際 %d", got)
+		}
+	})
+}
+
+// 完整界線的水位（fence.go）：還沒寫完的場（排隊中、寫到一半、同步寫入中）擋住水位，寫完（成功或放棄）才放開；
+// 擋住的值是那一場最早的歸屬時刻。
+func TestWriterFloorHoldsUntilSaved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		at := time.UnixMilli
+		s := &hangingSaver{}
+		w := newTestWriter(s)
+		if _, ok := w.Floor(); ok {
+			t.Fatal("沒有排隊的場時不應有下限")
+		}
+		go w.Run(t.Context())
+		a := &Match{ID: "a", StartedAt: at(5_000), EndedAt: at(95_000)}
+		a.Ops.Settlements = append(a.Ops.Settlements, opsrec.Settlement{AtMS: 4_000})
+		b := &Match{ID: "b", StartedAt: at(3_000), EndedAt: at(93_000)}
+		w.Enqueue(a)
+		w.Enqueue(b)
+		synctest.Wait()
+		if f, ok := w.Floor(); !ok || f != 3_000 {
+			t.Errorf("a 寫到一半、b 排隊：下限應是 b 的開局 3000，得 %d %v", f, ok)
+		}
+		w.Close()
+		if err := w.Wait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if f, ok := w.Floor(); ok {
+			t.Errorf("全部寫完（放棄）之後不應有下限，得 %d", f)
+		}
+		if got := a.OpsFloorMS(); got != 4_000 {
+			t.Errorf("一場最早的歸屬時刻取開局、結束與每筆紀錄最早的，應為 4000，得 %d", got)
 		}
 	})
 }

@@ -51,6 +51,22 @@ type Match struct {
 	Ops                opsrec.Records // 營運統計的逐筆紀錄，和局在同一次寫入落庫
 }
 
+// OpsFloorMS 是這一場統計資料最早的歸屬時刻（毫秒）：開局、結束與每一筆營運紀錄的時刻取最早的。
+// 寫入守門與水位都用它（fence.go），兩邊的定義一定相同。
+func (m *Match) OpsFloorMS() int64 {
+	f := min(m.StartedAt.UnixMilli(), m.EndedAt.UnixMilli())
+	for _, s := range m.Ops.Settlements {
+		f = min(f, s.AtMS)
+	}
+	for _, r := range m.Ops.Refunds {
+		f = min(f, r.AtMS)
+	}
+	for _, l := range m.Ops.Ledger {
+		f = min(f, l.AtMS)
+	}
+	return f
+}
+
 // LeaderRow 是排行榜一列。
 type LeaderRow struct {
 	PlayerID, Name string

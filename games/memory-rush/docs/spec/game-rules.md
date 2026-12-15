@@ -36,7 +36,7 @@ stateDiagram-v2
 
 | 階段 | 長度 | 可開火 | 說明 |
 |---|---|---|---|
-| MATCHING | ≤ 3 秒 | 否 | 屬於 `match` 模組，房間尚未建立。不足 4 人由伺服器 bot 補位。真人一組、每個演練（演練登入的工作階段，[protocol.md](protocol.md) §4）各一組，各自湊人與計時，不同組永遠不同房（platform/opsmetrics/SPEC.md §9）。 |
+| MATCHING | ≤ 3 秒 | 否 | 屬於 `match` 模組，房間尚未建立。不足 4 人由伺服器 bot 補位。真人一組、每個演練（演練登入的工作階段，[protocol.md](protocol.md) §4）各一組，各自湊人與計時，不同組永遠不同房（platform/opsmetrics/SPEC.md §9）。全部演練合計（進行中的房加排隊中的組）最多占房間上限的四分之一（至少 1 間），超過回 `BUSY`。 |
 | WAITING | ≤ 5 秒 | 否 | 房間已建立並產生種子與承諾。逾時未連上的真人座位標記為離線，保留座位。逾時時若沒有任何真人送達過 Hello，房間直接關閉：不開局、不落庫（2026-12-05，避免配對後不連線也佔一間房打滿 90 秒）。 |
 | COUNTDOWN | 60 tick | 否 | 模擬尚未開始（sim tick 仍為 0）。 |
 | PLAYING | tick 0–1199 | 是 | |
@@ -324,8 +324,9 @@ score_i   = chips_i（期末，含局終退還） + 庫存估值_i
 | 純退款 | 子彈逾時或局終仍在飛（§7），押注全額退回；`bet_type` 是空字串 |
 | `bet_type` | 目標種類：`memory-card`、`memory-module`、`ssd`、`refurb`、`gpu-boss`（每種的派彩分佈不同，§6.1 不能合併） |
 | `rtp_version` | 等於 `rules_version`（§13），目前 `"1"` |
-| `build_version` | 伺服器的 git 版本（和 Welcome 的 `server_build` 相同） |
-| `player_kind`、`bot_cohort` | 真人是有帳號的座位；補位 bot 是 `BOT`、族群 `fill`。演練 bot 還沒有，演練憑證帶出種類之前會算成真人 |
+| `build_version` | 部署版本：`MR_BUILD_VERSION`（映像標籤），沒給時是 git 版本；和 Welcome 的 `server_build` 相同 |
+| `player_kind`、`bot_cohort` | 真人是有帳號的座位；補位 bot 是 `BOT`、族群 `fill`；演練登入（protocol §4）的玩家是 `BOT`，族群照登入時給的 |
+| 完整界線 | 落庫版照規章（RULES.md「營運統計」的完整界線三列）回非 0；記憶體版回 0 |
 | 帳本那一側 | §10 的籌碼帳（sim）在押注、派彩、輸、純退款時各記一筆分錄；結算與退款紀錄由房間從事件另組，兩條程式路徑 |
 
 查詢範圍兩端要在 0 到 2^53 毫秒之間（前端的 number 也能精確表示），否則 `ERROR_CODE_INVALID_ARGUMENT`：先限值域，之後的相減、時區位移與分桶才不會溢位。`Describe` 的理論 RTP 與變異數由 §5、§7 的賠率表推導（RTP = M·p、Var = M²·p − RTP²），和 §10 的表逐位相等。

@@ -60,12 +60,54 @@ func saveOps(ctx context.Context, q *sqlc.Queries, id pgtype.UUID, ops *opsrec.R
 	return nil
 }
 
-// EachOpsMatch 實作 OpsReader。找場與讀場在同一個 REPEATABLE READ 的唯讀交易裡：同一次呼叫的資料來自同一個快照。
-// 場依編號排序，每次讀 opsBatch 場。
-func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error {
+// EachOpsMatch 實作 OpsReader。先把租約過期的行程標成下線，再用一個短交易算完整界線、寫回已發布界線並提交（publish），
+// 之後另開唯讀交易找場與讀場（fence.go 說明為什麼晚讀仍是同一個讀取點）。場依編號排序，每次讀 opsBatch 場。
+func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) (int64, error) {
 	ctx, cancel := context.WithTimeout(ctx, opsQueryTimeout)
 	defer cancel()
-	err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	if err := p.markExpired(ctx); err != nil {
+		return 0, fmt.Errorf("each ops match: %w", err)
+	}
+	p.fence.hook("marked")
+	c, err := p.publish(ctx)
+	if err != nil {
+		return 0, err
+	}
+	p.fence.hook("read")
+	if err := p.eachOpsMatch(ctx, fromMS, toMS, fn); err != nil {
+		return 0, fmt.Errorf("each ops match: %w", err)
+	}
+	return c, nil
+}
+
+// publish 在一個短的 REPEATABLE READ 交易裡發布界線（boundary）並提交。登記在同一列加計數，
+// 和發布交易的快照交錯時發布會序列化衝突，重試幾次；等鎖逾時或一直衝突就回 ErrBusy（統計回「請稍後重試」）。
+func (p *Postgres) publish(ctx context.Context) (int64, error) {
+	for attempt := 1; ; attempt++ {
+		var c int64
+		err := pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+			var berr error
+			c, berr = p.boundary(ctx, tx)
+			return berr
+		})
+		switch {
+		case err == nil:
+			return c, nil
+		case pgCode(err) == lockNotAvailable:
+			return 0, fmt.Errorf("each ops match: %w", ErrBusy)
+		case pgCode(err) == serializationFailure && attempt < boundaryRetries:
+			continue
+		case pgCode(err) == serializationFailure:
+			return 0, fmt.Errorf("each ops match: %w: %w", ErrBusy, err)
+		default:
+			return 0, fmt.Errorf("each ops match: %w", err)
+		}
+	}
+}
+
+// eachOpsMatch 在一個唯讀的 REPEATABLE READ 交易裡讀資料（找場與分批讀同一個快照），不拿任何鎖。
+func (p *Postgres) eachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func(*OpsMatch) error) error {
+	return pgx.BeginTxFunc(ctx, p.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error { //nolint:wrapcheck // 呼叫端包裝
 		q := p.q.WithTx(tx)
 		ids, err := q.OpsMatchIDs(ctx, sqlc.OpsMatchIDsParams{
 			FromAt: pgtype.Timestamptz{Time: time.UnixMilli(fromMS), Valid: true},
@@ -89,10 +131,6 @@ func (p *Postgres) EachOpsMatch(ctx context.Context, fromMS, toMS int64, fn func
 		}
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("each ops match: %w", err)
-	}
-	return nil
 }
 
 // readOps 讀一批場的全部紀錄，依場次編號排序；每張表的列依寫入順序（id）。

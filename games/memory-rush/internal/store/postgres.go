@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,8 +32,9 @@ const requireAuth = "scram-sha-256"
 
 // Postgres 是 PostgreSQL 版的儲存。
 type Postgres struct {
-	pool *pgxpool.Pool
-	q    *sqlc.Queries
+	pool  *pgxpool.Pool
+	q     *sqlc.Queries
+	fence fence // 完整界線的寫入登記（fence.go）
 }
 
 // OpenPostgres 建立連線池並確認連得上。只接受 SCRAM 驗證（requireAuth）。
@@ -42,6 +44,8 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 		return nil, fmt.Errorf("parse postgres url: %w", err)
 	}
 	cfg.ConnConfig.RequireAuth = requireAuth
+	// 行程凍住、連線停在交易開著時，資料庫結束那條連線、放掉寫入守門的共享鎖（fence.go）。
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = strconv.FormatInt(FenceIdleInTx.Milliseconds(), 10)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres pool: %w", err)
@@ -52,7 +56,7 @@ func OpenPostgres(ctx context.Context, url string) (*Postgres, error) {
 		pool.Close()
 		return nil, fmt.Errorf("ping postgres: %w", err)
 	}
-	return &Postgres{pool: pool, q: sqlc.New(pool)}, nil
+	return &Postgres{pool: pool, q: sqlc.New(pool), fence: fence{lease: FenceLease}}, nil
 }
 
 // CreatePlayer 新增玩家。
@@ -72,7 +76,8 @@ func (p *Postgres) CreatePlayer(ctx context.Context, pl Player) error {
 	return nil
 }
 
-// SaveMatch 在單一交易內寫入 matches → match_players → replays（backend.md §5）。
+// SaveMatch 在單一交易內寫入 matches → match_players → 營運紀錄 → replays（backend.md §5）。
+// 交易一開始過寫入守門（fence.go）：沒過的場照寫，但標 ops_fenced、不寫營運紀錄，統計整場不讀。
 func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 	id, err := parseUUID(rec.ID)
 	if err != nil {
@@ -80,13 +85,21 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
+	var fenced bool // 計數在提交之後：交易失敗、落庫器重試時不多算
 	err = pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
 		q := p.q.WithTx(tx)
+		var gerr error
+		fenced, gerr = p.guard(ctx, q, rec)
+		if gerr != nil {
+			return gerr
+		}
+		p.fence.hook("guarded")
 		if ierr := q.InsertMatch(ctx, sqlc.InsertMatchParams{
 			ID: id, RulesVersion: int32(rec.RulesVersion), Seed: rec.Seed[:], SeedCommit: rec.Commit[:],
 			FinalHash: int64(rec.FinalHash), // uint64 以位元原樣存成 bigint
 			StartedAt: pgtype.Timestamptz{Time: rec.StartedAt, Valid: true},
 			EndedAt:   pgtype.Timestamptz{Time: rec.EndedAt, Valid: true},
+			OpsFenced: fenced,
 		}); ierr != nil {
 			return fmt.Errorf("insert match: %w", ierr)
 		}
@@ -105,8 +118,10 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 				return fmt.Errorf("insert match player %d: %w", mp.Seat, ierr)
 			}
 		}
-		if oerr := saveOps(ctx, q, id, &rec.Ops); oerr != nil {
-			return oerr
+		if !fenced {
+			if oerr := saveOps(ctx, q, id, &rec.Ops); oerr != nil {
+				return oerr
+			}
 		}
 		if rec.Replay != nil {
 			if ierr := q.InsertReplay(ctx, sqlc.InsertReplayParams{MatchID: id, Log: rec.Replay, Result: rec.Result}); ierr != nil {
@@ -120,6 +135,9 @@ func (p *Postgres) SaveMatch(ctx context.Context, rec *Match) error {
 	}
 	if err != nil {
 		return fmt.Errorf("save match: %w", err)
+	}
+	if fenced {
+		p.fence.fenced.Add(1)
 	}
 	return nil
 }
