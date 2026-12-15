@@ -1,10 +1,11 @@
 "use strict";
-// GM 後台的主控台腳本：只有本機與預備環境的頁面載入它（正式環境的頁面沒有腳本，CSP 也不准）。
-// 管登入與登出，以及登入後的工作台：查玩家、調整積分（右側抽屜）、待決申請的核准與駁回、稽核紀錄。
+// GM 後台的主控台腳本：每個環境的頁面都載入它。
+// 管登入（示範身分一鍵進入、帳號＋金鑰）、示範身分之間換人與登出，以及登入後的工作台：查玩家、調整積分（右側抽屜）、
+// 待決申請的核准與駁回、稽核紀錄。
 // - 金鑰只放進登入請求的本文，送出後清掉欄位；這支腳本不把它存在任何地方。
 // - 權杖只放在這個分頁的 sessionStorage：關掉分頁就沒了，別的分頁拿不到。API 只認 Authorization 標頭（不認 cookie）。
 // - 畫面上的字一律用 textContent 寫，重複的列從頁面的 <template> 複製；伺服器回的名稱與原因不會變成 HTML。
-// - 角色、動作、結果、申請事件、拒絕原因、申請狀態的名稱由頁面的 data-* 給（和唯讀頁同一份），這裡不另抄。
+// - 角色、角色能做什麼、動作、結果、申請事件、拒絕原因、申請狀態的名稱由頁面的 data-* 給，這裡不另抄。
 // - 寫入的指令編號由這裡產生；結果不明時保留編號、鎖住內容，重送用同一個編號，服務保證不會做兩次。
 // - 門檻、單筆上限、時間範圍、申請的有效期限都取自 GET /v1/me 的 limits；畫面上的預估只是提示，結果以服務回的為準。
 (() => {
@@ -22,6 +23,7 @@
   };
   const names = {
     role: parse(root.dataset.roles),
+    roleNote: parse(root.dataset.roleNotes),
     action: parse(root.dataset.actions),
     outcome: parse(root.dataset.outcomes),
     event: parse(root.dataset.events),
@@ -119,6 +121,8 @@
         return "GM 服務出了問題（" + status + "），請稍後再試。";
     }
   };
+  // 示範身分進不去：沒有密碼可錯，只剩限流、服務忙與其他錯誤。
+  const demoFail = (status) => (status === 401 || status === 400 || status === 404 ? failText(503) : failText(status));
   const readFail = (status) => {
     switch (status) {
       case 403:
@@ -133,7 +137,9 @@
   const writeFail = (status, data) => {
     switch (status) {
       case 503:
-        return "這個環境關閉了寫入，沒有生效。";
+        return data && data.code === "store_full"
+          ? "示範資料存滿了，這次沒有生效；要等下一次部署清空才能再寫，查詢照常可以用。"
+          : "這個環境關閉了寫入，沒有生效。";
       case 429:
         return "操作太頻繁，請一分鐘後再試。";
       case 400:
@@ -151,9 +157,10 @@
   const unknown = (r) => !r || (r.status === 503 && r.data && r.data.retry_same_id === true);
 
   // ---- 狀態 ----
-  let session = null; // { token, expires_at }
+  let session = null; // { token, expires_at, demo }：demo 是示範身分的權杖，重新整理後權杖失效時靠它決定回到哪一段
   let me = null; // GET /v1/me
   let games = []; // GET /v1/info 的 games
+  let personas = []; // GET /v1/demo/personas
   // 上限由服務給（GET /v1/me 的 limits）。少了任何一項、或不是該有的整數時，頁面不知道該擋多少：
   // limitsOk 為 false，金額一律擋下並寫明原因，不拿缺的欄位去比大小（undefined 比什麼都是 false，等於放行）。
   const noLimits = { adjust_threshold: 0, adjust_limit: 0, adjust_window_seconds: 0, request_ttl_seconds: 0 };
@@ -181,6 +188,13 @@
   const msg = byId("signin-msg");
   const headline = byId("headline");
   const signout = byId("signout");
+  const signinMore = byId("signin-more");
+  const personaBox = byId("personas");
+  const demoMsg = byId("demo-msg");
+  const switchBox = byId("switch");
+  const switchList = byId("switch-list");
+  // focusEntry 把焦點放回登入頁：正式帳號回到帳號欄，示範身分回到第一位示範身分（還沒載入時放在帳號欄）。
+  const focusEntry = (formal) => (formal ? account : personaBox.querySelector("button") || account).focus();
   // 格式和服務端一樣（platform/gm/internal/api/accounts.go）：帳號是小寫英數與連字號，金鑰是 32 位元組的 base64url（43 字元）。
   const accountPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
   const keyPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -208,7 +222,8 @@
     clearInterval(pollTimer);
   };
 
-  const showSignIn = (text, tone) => {
+  // showSignIn 回到登入頁。formal 是剛才登入的是正式帳號：說明寫在帳號＋金鑰的表單裡、表單打開；其他時候寫在示範身分那一段。
+  const showSignIn = (text, tone, formal) => {
     stopTimers();
     if (drawer.open) {
       drawer.close();
@@ -217,17 +232,23 @@
     bench.hidden = true;
     intro.hidden = false;
     signinArea.hidden = false;
-    headline.textContent = "用帳號與金鑰登入";
-    note(msg, text || "", tone);
+    headline.textContent = "選一位示範身分進入";
+    note(msg, formal ? text || "" : "", tone);
+    note(demoMsg, formal ? "" : text || "", tone);
+    if (formal) {
+      signinMore.open = true;
+    }
   };
 
   // expire 是登入在操作途中失效（服務回 401 或到期）：回到登入表單並說明，填到一半的內容不留。
   const expire = () => {
+    // 還沒進工作台（重新整理時權杖已失效）就看存下的權杖是不是示範身分的
+    const formal = me ? !me.demo : !(session && session.demo);
     sessionStorage.removeItem(store);
     session = null;
     me = null;
-    showSignIn("登入已過期，請重新登入。", "info");
-    account.focus();
+    showSignIn("登入已過期，請重新登入。", "info", formal);
+    focusEntry(formal);
   };
 
   // send 是登入後的請求：帶權杖，服務回 401 時回到登入表單。連不上時丟出例外，由呼叫端處理。
@@ -282,11 +303,12 @@
 
   signout.addEventListener("click", async () => {
     const s = session;
+    const formal = !!me && !me.demo;
     sessionStorage.removeItem(store);
     session = null;
     me = null;
-    showSignIn("已登出。", "info");
-    account.focus();
+    showSignIn("已登出。", "info", formal);
+    focusEntry(formal);
     if (s) {
       try {
         await call("DELETE", "session", s.token);
@@ -295,6 +317,105 @@
       }
     }
   });
+
+  // ---- 示範身分：一鍵進入、頂列換人 ----
+  // begin 存下新的權杖並進工作台；prefer 是換人時原本在看的檢視。
+  const begin = (data, prefer) => {
+    session = { token: data.token, expires_at: data.expires_at, demo: true };
+    sessionStorage.setItem(store, JSON.stringify(session));
+    enterBench(data.me, prefer);
+  };
+
+  const renderPersonas = () => {
+    personaBox.textContent = "";
+    for (const p of personas) {
+      const b = clone("tpl-persona");
+      put(b, "name", p.name);
+      put(b, "role", label(names.role, p.role));
+      put(b, "note", label(names.roleNote, p.role));
+      b.addEventListener("click", () => demoSignIn(p, b));
+      personaBox.append(b);
+    }
+  };
+
+  const demoSignIn = async (p, btn) => {
+    const all = Array.from(personaBox.querySelectorAll("button"));
+    for (const b of all) {
+      b.disabled = true;
+    }
+    btn.setAttribute("aria-busy", "true");
+    note(demoMsg, "");
+    try {
+      const { status, data } = await call("POST", "demo/sessions", "", { persona: p.persona });
+      if (status === 201 && data && data.token) {
+        begin(data);
+        return;
+      }
+      note(demoMsg, demoFail(status));
+    } catch {
+      note(demoMsg, offline);
+    } finally {
+      for (const b of all) {
+        b.disabled = false;
+      }
+      btn.removeAttribute("aria-busy");
+    }
+  };
+
+  // renderSwitch 在頂列列出另外幾位示範身分（只有示範身分登入時）：點了就換人，不用回登入頁。
+  const renderSwitch = () => {
+    switchList.textContent = "";
+    const others = me && me.demo ? personas.filter((p) => p.id !== me.id) : [];
+    switchBox.hidden = others.length === 0;
+    for (const p of others) {
+      const b = clone("tpl-switch");
+      const role = label(names.role, p.role);
+      put(b, "name", p.name);
+      put(b, "role", role);
+      b.setAttribute("aria-label", "換成 " + p.name + "（" + role + "）");
+      b.addEventListener("click", () => switchTo(p));
+      switchList.append(b);
+    }
+  };
+
+  // switchTo 換成另一位示範身分：先登入新的那一位，成功了才清掉畫面、登出舊的權杖；沒換成就留在原本的人。
+  // 回沒換成的原因（換成了回空字串）：抽屜裡的「換成…去核准」要把原因寫在結果框，頁面上的訊息被抽屜擋住。
+  const switchTo = async (p) => {
+    const old = session;
+    const buttons = Array.from(switchList.querySelectorAll("button"));
+    for (const b of buttons) {
+      b.disabled = true;
+    }
+    note(workMsg, "");
+    let fail = "";
+    try {
+      const { status, data } = await call("POST", "demo/sessions", "", { persona: p.persona });
+      if (status === 201 && data && data.token) {
+        const keep = current;
+        stopTimers();
+        if (drawer.open) {
+          drawer.close();
+        }
+        resetWork();
+        begin(data, keep);
+        note(workMsg, "已換成 " + p.name + "（" + label(names.role, p.role) + "）。", "ok");
+        if (old) {
+          call("DELETE", "session", old.token).catch(() => {
+            // 連不上也照樣換人；舊的權杖到期就失效
+          });
+        }
+        return "";
+      }
+      fail = demoFail(status);
+    } catch {
+      fail = offline;
+    }
+    note(workMsg, fail);
+    for (const b of buttons) {
+      b.disabled = false;
+    }
+    return fail;
+  };
 
   // ---- 工作台：導覽 ----
   const views = { player: byId("view-player"), requests: byId("view-requests"), audit: byId("view-audit") };
@@ -326,11 +447,28 @@
     }
   };
   for (const b of navs) {
-    b.addEventListener("click", () => show(b.dataset.view, false));
+    b.addEventListener("click", () => {
+      note(workMsg, ""); // 換身分的確認只留到下一次切換檢視
+      show(b.dataset.view, false);
+    });
   }
 
-  const enterBench = (who) => {
+  // pickView 是換人之後要看的檢視：能核准的人看待決申請，其他人留在原本的檢視，不能看的就到第一個能看的。
+  const pickView = (prefer) => {
+    const first = ["player", "requests", "audit"].find(viewAllowed);
+    if (prefer === undefined) {
+      return first;
+    }
+    if (can("request.approve") && viewAllowed("requests")) {
+      return "requests";
+    }
+    return viewAllowed(prefer) ? prefer : first;
+  };
+
+  const enterBench = (who, prefer) => {
     me = who;
+    fillGames();
+    renderSwitch();
     readLimits(me.limits);
     byId("me-name").textContent = me.name || me.id;
     const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
@@ -346,7 +484,7 @@
     intro.hidden = true;
     signinArea.hidden = true;
     bench.hidden = false;
-    const first = ["player", "requests", "audit"].find(viewAllowed);
+    const first = pickView(prefer);
     if (!first) {
       note(workMsg, "你的帳號沒有可以在這一頁做的事；需要權限請找管理者。", "info");
       for (const el of Object.values(views)) {
@@ -405,14 +543,24 @@
   const idPattern = /^[A-Za-z0-9._:-]{1,128}$/; // 和服務的 gm.ValidID 相同
   let player = null; // GET /v1/players/{game}/{player} 的回應
 
+  // fillGames 列出遊戲：示範身分登入時，示範身分不能動的款式（已接上遊戲的真帳）寫明並停用，預設選第一款能動的。
   const fillGames = () => {
+    const demo = !!me && me.demo;
+    let picked = false;
     gameSel.textContent = "";
     for (const g of games) {
       const o = document.createElement("option");
+      const off = demo && !g.demo;
       o.value = g.id;
-      o.textContent = g.name + (g.connected ? "（已接上遊戲）" : "（只在後台）");
+      o.textContent = g.name + (off ? "（已接上遊戲，示範身分不能動）" : g.connected ? "（已接上遊戲）" : "（只在後台）");
+      o.disabled = off;
+      if (!off && !picked) {
+        o.defaultSelected = true;
+        picked = true;
+      }
       gameSel.append(o);
     }
+    search.reset();
     describeGame();
   };
   const describeGame = () => {
@@ -539,7 +687,19 @@
   const closeBtn = byId("drawer-close");
   let amountText = "";
   let held = null; // 結果不明、要用同一個編號重送的那一筆：{ id, game, player, amount, reason }
+  let handoff = null; // 示範身分送出申請後，主按鈕改成換到這位核准人（驗收 D8）；改了欄位或重開抽屜就回到送出
   let busy = false;
+
+  // approver 是示範身分送出申請後要換去核准的那一位：另一位能核准的示範身分。正式帳號沒有，按鈕照舊。
+  const approver = () => (me && me.demo ? personas.find((p) => p.id !== me.id && p.role === "approver") : undefined);
+  const handoffText = (p) => "換成" + p.name + "去核准";
+  const setHandoff = (p) => {
+    handoff = p || null;
+    cancelBtn.textContent = handoff ? "關閉" : "取消";
+    if (handoff) {
+      submitBtn.textContent = handoffText(handoff);
+    }
+  };
 
   // 金額：只收正整數（補發或扣回用上面的選項），千分位可以用半形或全形逗號，數字可以是全形；不改使用者填的字。
   const readAmount = (s) => {
@@ -601,7 +761,13 @@
     }
     mark(amountHint, amount, amountBad, amountText);
     const reasonBad = textProblem(reason.value, tried, "原因");
-    mark(reasonHint, reason, reasonBad, "必填，寫進帳本附註與稽核紀錄；還能寫 " + (reason.maxLength - reason.value.length) + " 字");
+    mark(
+      reasonHint,
+      reason,
+      reasonBad,
+      "必填，寫進帳本附註與稽核紀錄；還能寫 " + (reason.maxLength - reason.value.length) + " 字" +
+        (me && me.demo ? "。這是共用示範資料，請不要填真實個資" : ""),
+    );
     const ok = a.n > 0 && !amountBad;
     const used = usedQuota();
     const total = used + a.n;
@@ -627,7 +793,7 @@
       ? "給 " + player.player + (credit ? " 補發 " : " 扣回 ") + plain(a.n) + "：餘額 " + plain(player.balance) + " → " +
         plain(player.balance + delta) + (over ? "，核准後才生效。" : "，送出後直接生效。") + (player.connected ? "" : "只記在後台，遊戲畫面看不到。")
       : "";
-    submitBtn.textContent = over ? "送出申請" : "送出調整";
+    submitBtn.textContent = handoff ? handoffText(handoff) : over ? "送出申請" : "送出調整";
     return { ok: ok && !reasonBad, delta, amountBad, reasonBad };
   };
 
@@ -679,6 +845,7 @@
     if (!player) {
       return;
     }
+    setHandoff(null);
     if (held) {
       fillTarget(held.game, held.player);
       lockAdjust();
@@ -712,6 +879,7 @@
   for (const el of [amount, reason, ...dirs]) {
     el.addEventListener("input", () => {
       result.hidden = true;
+      setHandoff(null);
       refresh(false);
     });
   }
@@ -738,6 +906,20 @@
   adjust.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     if (busy) {
+      return;
+    }
+    if (handoff) {
+      // 「換成老周去核准」：換成核准人並打開待決申請（switchTo）；沒換成就留在抽屜，原因寫在結果框
+      const p = handoff;
+      const who = me ? me.name : "";
+      setBusy(true);
+      submitBtn.textContent = "換人中…";
+      const fail = await switchTo(p);
+      setBusy(false);
+      if (fail) {
+        submitBtn.textContent = handoffText(p);
+        showResult("bad", "沒有換成" + p.name + "，還是 " + who, fail);
+      }
       return;
     }
     let body = held;
@@ -788,6 +970,7 @@
       clearAdjust();
       refresh(false);
       showResult("pending", "已送出申請 " + shortId(out.request) + "（" + what + "）", "核准前餘額不變；要另一位核准人在 " + span(limits.request_ttl_seconds) + "內核准。");
+      setHandoff(approver());
       loadRequests(true);
       return;
     }
@@ -1196,13 +1379,14 @@
       if (status === 200 && data) {
         games = data.games || [];
         fillGames();
-        if (!data.sign_in) {
-          for (const el of form.elements) {
-            el.disabled = true;
-          }
-          showSignIn(failText(404), "info");
-          return;
-        }
+        signinMore.hidden = !data.sign_in;
+      }
+      const r = await call("GET", "demo/personas", "");
+      if (r.status === 200 && Array.isArray(r.data)) {
+        personas = r.data;
+        renderPersonas();
+      } else {
+        note(demoMsg, demoFail(r.status));
       }
     } catch {
       showSignIn(offline);

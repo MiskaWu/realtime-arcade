@@ -16,7 +16,7 @@ import (
 // 檔案是平台 ui-kit 那張的複本（Go 的嵌入讀不到套件目錄外），一個位元組都不能差：
 // 素材只由 art/tools/platformart.py build 產生到 platform/web/ui-kit/assets/，改了要重新複製到 static/。
 func TestHeaderIllustrationServedFromUIKit(t *testing.T) {
-	h, _ := testHandler(t)
+	h := testHandler(t)
 	want, err := fs.ReadFile(os.DirFS("../../../web/ui-kit/assets"), "office-header.webp")
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestHeaderIllustrationServedFromUIKit(t *testing.T) {
 
 // 樣式表引用的每一張圖都送得出來；頁首插圖的位置用的就是平台的頁首圖。
 func TestStyleIllustration(t *testing.T) {
-	h, _ := testHandler(t)
+	h := testHandler(t)
 	css := string(styleCSS)
 	for _, m := range regexp.MustCompile(`url\(\s*['"]?([^'")\s]+)['"]?\s*\)`).FindAllStringSubmatch(css, -1) {
 		if code, _, _ := do(t, h, http.MethodGet, "/gm/static/"+m[1]); code != http.StatusOK {

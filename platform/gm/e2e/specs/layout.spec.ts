@@ -1,5 +1,5 @@
 // E10 版面量測：三種尺寸的玩家查詢、待決申請、稽核紀錄整頁不用左右捲；每段看得到的字對實際背景的對比到門檻。
-import { expect, findPlayer, openAs, settled, SIZES, test } from './gm';
+import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
 import { contrast, seedDemo, sideways } from './measure';
 
 for (const size of SIZES) {
@@ -11,8 +11,28 @@ for (const size of SIZES) {
       hasTouch: phone,
     });
 
+    test('示範身分入口：不用左右捲，對比到門檻；換人的按鈕在頂列', async ({ page, gm }) => {
+      await page.goto(gm.url + '/gm/');
+      await expect(page.locator('#personas .persona')).toHaveCount(4);
+      // 頁首的環境標示每個尺寸都看得到（D9）
+      await expect(page.locator('#env')).toBeInViewport({ ratio: 1 });
+      const entry = await contrast(page);
+      expect(entry.bad, `登入頁 最低 ${String(entry.min)}`).toEqual([]);
+      expect(await sideways(page), '登入頁').toBe(false);
+      await page.locator('#personas .persona').filter({ hasText: 'Mia' }).click();
+      await expect(page.locator('#switch-list button')).toHaveCount(3);
+      const bench = await contrast(page);
+      expect(bench.bad, `工作台 最低 ${String(bench.min)}`).toEqual([]);
+      expect(await sideways(page), '工作台').toBe(false);
+      // 手機上名字與登出同一行，換人排在下一行；登出不會被擠成單獨一行
+      const out = await page.locator('#signout').boundingBox();
+      const name = await page.locator('#me-name').boundingBox();
+      expect(out && name && Math.abs(out.y - name.y) < out.height, '登出和名字同一行').toBe(true);
+    });
+
     test('登入表單：問題標在欄位下方時對比到門檻', async ({ page, gm }) => {
       await page.goto(gm.url + '/gm/');
+      await openForm(page);
       await page.fill('#account', 'Ops Ming');
       await page.click('#signin button[type="submit"]');
       await expect(page.locator('#account')).toHaveAttribute('aria-invalid', 'true');

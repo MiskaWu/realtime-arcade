@@ -59,13 +59,13 @@ func newHarness(t *testing.T, env api.Env, mutate ...func(*api.Config)) *harness
 		t: t, clock: &clock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}, audit: memstore.NewAudit(),
 		books: map[gm.GameID]*memstore.Ledger{baccarat: memstore.NewLedger(), slots: memstore.NewLedger()},
 	}
-	svc, err := gm.New(policy(env.Writes()), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: h.books[baccarat], slots: h.books[slots]}, Audit: h.audit, Clock: h.clock})
+	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: h.books[baccarat], slots: h.books[slots]}, Audit: h.audit, Clock: h.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := api.Config{
 		Service: svc,
-		Games:   []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機"}},
+		Games:   []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機", Demo: true}},
 		Env:     env,
 		Limits:  api.Limits{Threshold: 1_000, Limit: 100_000, Window: time.Hour, TTL: time.Hour},
 		Proxies: []netip.Addr{netip.MustParseAddr("172.30.0.2")},
@@ -192,18 +192,28 @@ func TestDemoPersonasAreDistinctPeople(t *testing.T) {
 	wantStatus(t, h.call(http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "admin"}), http.StatusBadRequest, "invalid")
 }
 
-// 正式環境：示範入口不存在（404），寫入關閉；設定要在正式環境開示範直接拒絕。
-func TestProductionHasNoDemoAndNoWrites(t *testing.T) {
+// 正式環境只有示範身分（ADR-0005 決策 5、9，2026-12-15 改）：示範入口照常，正式帳號登入不存在（404）；
+// info 不回寫入與示範的開關（每個環境都開，沒有要分的），遊戲清單照實寫示範身分能不能動那一款。
+func TestProductionIsDemoOnly(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, api.EnvProd)
-	wantStatus(t, h.call(http.MethodGet, "/v1/demo/personas", "", nil), http.StatusNotFound, "not_found")
-	wantStatus(t, h.call(http.MethodPost, "/v1/demo/sessions", "", map[string]string{"persona": "support"}), http.StatusNotFound, "not_found")
+	if r := h.call(http.MethodGet, "/v1/demo/personas", "", nil); r.status != http.StatusOK {
+		t.Errorf("正式環境的示範身分 %d %s", r.status, r.raw)
+	}
+	h.login("support")
+	wantStatus(t, h.call(http.MethodPost, "/v1/sessions", "", map[string]string{"account": "ops-ming", "key": strings.Repeat("A", 43)}), http.StatusNotFound, "not_found")
 	info := h.call(http.MethodGet, "/v1/info", "", nil)
-	if info.body["env"] != "prod" || info.body["writes"] != false || info.body["demo"] != false {
+	_, writes := info.body["writes"]
+	_, demo := info.body["demo"]
+	if info.body["env"] != "prod" || info.body["sign_in"] != false || writes || demo {
 		t.Errorf("正式環境的 info %s", info.raw)
 	}
-	if api.EnvProd.Writes() || api.EnvProd.Demo() {
-		t.Error("正式環境不能寫、不能開示範")
+	if !strings.Contains(info.raw, `{"id":"baccarat","name":"百家樂","connected":true,"demo":false}`) ||
+		!strings.Contains(info.raw, `{"id":"slots","name":"老虎機","connected":false,"demo":true}`) {
+		t.Errorf("遊戲清單要照實寫接上了沒有、示範身分能不能動：%s", info.raw)
+	}
+	if !api.EnvProd.DemoOnly() || !api.Env("").DemoOnly() || api.EnvNext.DemoOnly() {
+		t.Error("正式環境（含零值）只有示範身分，預備環境不是")
 	}
 	for _, s := range []string{"", "PROD", "production", "dev", "staging", "local", "NEXT"} {
 		env, err := api.ParseEnv(s)
@@ -395,6 +405,7 @@ func TestRetryHints(t *testing.T) {
 		{"寫入關閉、懸著的意圖", fmt.Errorf("x：%w：%w", gm.ErrWritesDisabled, gm.ErrIntentHeld), "writes_disabled", true},
 		{"帳本結果不明", errors.New("逾時"), "unavailable", true},
 		{"紀錄壞了", gm.ErrCorrupt, "internal", false},
+		{"記憶體儲存滿了", fmt.Errorf("x：%w", gm.ErrStoreFull), "store_full", false},
 	} {
 		h := newHarness(t, api.EnvNext, func(cfg *api.Config) { cfg.Service = failing{Service: cfg.Service, err: c.err} })
 		r := h.call(http.MethodPost, "/v1/adjust", h.login("support"), adjust(1, "p1", 1))

@@ -1,7 +1,7 @@
 // E3 登入：格式錯誤不送出、金鑰錯一律同一句、成功進工作台、重新整理仍登入、登出、操作途中失效回到表單。
 import { randomBytes } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { ACCOUNTS, expect, openAs, test } from './gm';
+import { ACCOUNTS, expect, openAs, openForm, test } from './gm';
 
 const stored = (page: Page): Promise<string | null> =>
   page.evaluate(() => sessionStorage.getItem('gm.session'));
@@ -14,6 +14,7 @@ test('格式錯誤標在欄位下方，不送出', async ({ page, gm }) => {
     }
   });
   await page.goto(gm.url + '/gm/');
+  await openForm(page);
   await page.fill('#account', 'Ops Ming');
   await page.fill('#key', 'short');
   await page.click('#signin button[type="submit"]');
@@ -29,6 +30,7 @@ test('格式錯誤標在欄位下方，不送出', async ({ page, gm }) => {
 
 test('金鑰錯一律「帳號或金鑰不對」，清掉金鑰欄', async ({ page, gm }) => {
   await page.goto(gm.url + '/gm/');
+  await openForm(page);
   for (const account of [ACCOUNTS.ops.id, 'no-such-account']) {
     await page.fill('#account', account);
     await page.fill('#key', randomBytes(32).toString('base64url'));
@@ -42,6 +44,7 @@ test('金鑰錯一律「帳號或金鑰不對」，清掉金鑰欄', async ({ pa
 
 test('登入後進工作台，重新整理仍登入；登出後分頁裡沒有權杖、權杖也失效', async ({ page, gm }) => {
   await page.goto(gm.url + '/gm/');
+  await openForm(page);
   await page.fill('#account', ACCOUNTS.ops.id);
   // 貼上時常帶換行與空白，頁面要自己去掉
   await page.fill('#key', ' ' + gm.key('ops') + '\n');

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,12 +30,13 @@ const (
 	requestTTL      = time.Hour
 )
 
-// Policy 是服務的規定；遊戲是遊戲清單（games.yaml）上的每一本帳，寫入只在本機與預備環境打開。接上遊戲真帳本的遊戲，
+// Policy 是服務的規定；遊戲是遊戲清單（games.yaml）上的每一本帳。寫入每個環境都打開（ADR-0005 決策 5，2026-12-15 改）：
+// 正式站只有示範身分、所有遊戲記在後台自己的帳本（Load 擋下正式環境的正式帳號與接遊戲）。接上遊戲真帳本的遊戲，
 // 示範身分不能動（示範登入人人可用，ADR-0006 決策 6 的驗收）：這一本帳的調整要等正式帳號（部署注入的帳號）。
 func Policy(c Config) gm.Policy {
 	p := gm.Policy{
 		AdjustThreshold: adjustThreshold, AdjustWindow: adjustWindow, AdjustLimit: adjustLimit, RequestTTL: requestTTL,
-		Writes: c.Env.Writes(),
+		Writes: true,
 	}
 	for _, g := range table {
 		p.Games = append(p.Games, g.ID)
@@ -75,6 +77,9 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 		games = append(games, api.Game{ID: g.ID, Name: strings.TrimSpace(g.Name), Connected: ok})
 	}
 	p := Policy(cfg)
+	for i := range games {
+		games[i].Demo = !slices.Contains(p.NoDemo, games[i].ID)
+	}
 	audit := memstore.NewAudit()
 	svc, err := gm.New(p, gm.Deps{Ledgers: ledgers, Audit: audit, Clock: clock})
 	if err != nil {

@@ -99,6 +99,16 @@ a:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-ra
 .sq-c { fill: var(--color-secondary); }
 .where { padding-left: var(--space-3); border-left: 1px solid var(--color-border); color: var(--color-text-2); font-size: var(--font-size-sm); white-space: nowrap; }
 @media (max-width: 479px) { .where { display: none; } }
+/* 環境標示（驗收 D9）：正式站也只有示範身分，寫明資料是示範用。每個尺寸都在頁首，手機排到第二行整行。 */
+.env {
+  margin: 0 0 0 auto; padding: 6px var(--space-3);
+  border: 1px solid var(--color-warning); border-radius: var(--radius-pill); background: var(--warning-soft);
+  color: var(--color-warning); font-size: var(--font-size-sm); font-weight: 700; line-height: 1.3;
+}
+@media (max-width: 719px) {
+  .topbar-in { flex-wrap: wrap; row-gap: var(--space-2); padding-top: var(--space-2); padding-bottom: var(--space-2); }
+  .env { flex: 1 1 100%; margin-left: 0; text-align: center; }
+}
 
 /* 頁首：插圖整塊當背景（右側是控制室，左側暗區留給標題）；圖讀不到時只剩底色。 */
 .stage { position: relative; isolation: isolate; padding: 80px 0 var(--space-6); border-bottom: 1px solid var(--color-border); }
@@ -114,27 +124,12 @@ a:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-ra
 /* 頁名小、頁首大標放這頁的一句話狀態：和營運後台同一種層級（介面審查 2026-12-11） */
 h1 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; color: var(--color-text-2); font-size: var(--font-size-md); font-weight: 700; line-height: 1.3; }
 .headline { margin: var(--space-1) 0 var(--space-2); font-size: 22px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
-.tone-danger { color: var(--color-danger); }
 h2 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0 0 var(--space-2); font-size: var(--font-size-lg); font-weight: 800; letter-spacing: -0.01em; line-height: 1.2; }
 .lead { margin: 0; max-width: 60ch; color: var(--color-text-2); }
 
-/* 示範資料：和營運後台的「示範」膠囊同一個元件（警示色外框＋淡底）。 */
-.badge {
-  display: inline-block;
-  padding: 0 10px; border: 1px solid var(--color-warning); border-radius: var(--radius-pill);
-  background: var(--warning-soft); color: var(--color-warning);
-  font-size: var(--font-size-xs); font-weight: 700; letter-spacing: 0; line-height: 22px;
-}
-
-/* 區塊和營運後台同一種排法：標題與說明在外面，表格放在大卡片裡。 */
+/* 區塊和營運後台同一種排法：標題與說明在外面，表格與表單放在大卡片裡。 */
 section { margin: var(--space-8) 0 0; }
 .note { margin: 0 0 var(--space-3); color: var(--color-text-3); font-size: var(--font-size-sm); max-width: 80ch; }
-.chain { display: flex; gap: var(--space-2); width: fit-content; max-width: 100%; margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); font-size: var(--font-size-sm); }
-.chain::before { flex: none; font-weight: 700; }
-.chain.ok { background: var(--success-soft); color: var(--color-success); border: 1px solid var(--success-line); }
-.chain.ok::before { content: "✓"; content: "✓" / ""; }
-.chain.bad { background: var(--danger-soft); color: var(--color-danger); border: 1px solid var(--danger-line); }
-.chain.bad::before { content: "✕"; content: "✕" / ""; }
 
 .scroll {
   margin-top: var(--space-4);
@@ -149,17 +144,8 @@ section { margin: var(--space-8) 0 0; }
 table { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
 th, td { padding: var(--space-3); text-align: left; vertical-align: top; border-top: 1px solid var(--color-border); }
 thead th { padding-top: var(--space-3); border-top: 0; color: var(--color-text-3); font-size: var(--font-size-xs); font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; }
-tbody th { font-weight: 700; white-space: nowrap; }
-tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); font-family: var(--font-family-mono); font-size: var(--font-size-xs); font-weight: 400; }
-/* 「寫入」：中性色的標籤（警示黃留給「示範」），和營運後台的「模擬族群」標籤同一種 */
+/* 角色標籤：中性色（警示黃留給「示範」），和營運後台的「模擬族群」標籤同一種 */
 .tag { display: inline-block; margin-left: var(--space-1); padding: 0 var(--space-2); background: var(--color-bg-2); border: 1px solid var(--color-border); border-radius: var(--radius-pill); color: var(--color-text-2); font-size: var(--font-size-xs); font-weight: 700; line-height: 20px; vertical-align: 1px; }
-.desc { color: var(--color-text-2); min-width: 16ch; }
-.perm td.yes, .perm td.no { white-space: nowrap; }
-.perm td.yes { color: var(--color-success); font-weight: 700; }
-.perm td.no { color: var(--color-text-3); }
-.perm td.yes::before, .perm td.no::before { display: inline-block; width: 1.2em; font-weight: 700; }
-.perm td.yes::before { content: "✓"; content: "✓" / ""; }
-.perm td.no::before { content: "–"; content: "–" / ""; }
 
 .mono { font-family: var(--font-family-mono); font-size: var(--font-size-xs); }
 .num { text-align: right; }
@@ -172,7 +158,7 @@ tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); fon
 .out[data-outcome="refused"] { color: var(--color-danger); }
 .out[data-outcome="applying"] { color: var(--color-text-2); }
 
-/* 登入區塊（本機與預備環境才有）：和表格同一種大卡片；按鈕照平台元件稿（platform/web/ui-kit/design/drafts/Kit.dc.html）：
+/* 帳號＋金鑰的登入區塊：和表格同一種大卡片；按鈕照平台元件稿（platform/web/ui-kit/design/drafts/Kit.dc.html）：
    高 44、主要是實心的 primaryFill、次要是外框；動作列靠右，主要動作在最右（screens-and-states.md「主要動作在右下」）。
    輸入框的邊框用 --border-strong（對卡片底色 3:1 以上，符記檔：border 只當裝飾分隔）。 */
 [hidden] { display: none !important; }
@@ -218,11 +204,35 @@ tbody th code { display: block; margin-top: 2px; color: var(--color-text-3); fon
 .btn.danger:active { background: var(--color-bg-2); }
 
 /* 之後會補的功能：虛線框，和營運後台的空狀態同一種外觀 */
-.later { margin: var(--space-8) 0; padding: var(--space-3) var(--space-4); border: 1px dashed var(--color-border); border-radius: var(--radius-md); color: var(--color-text-3); font-size: var(--font-size-sm); }
 
 /* 頁尾：和大廳、營運後台的頁尾同一條帶子，放積分聲明。 */
 .notes { padding: var(--space-6) 0 var(--space-8); background: var(--color-bg-1); border-top: 1px solid var(--color-border); color: var(--color-text-2); font-size: var(--font-size-sm); }
 .declare { margin: 0; }
+
+/* 示範身分入口（驗收 g-gm-demo-entry D1）：每位一張卡片、整張是按鈕，名字與角色在上、能做什麼一句在下；
+   寬的螢幕一排四張，窄了自動換成兩欄、一欄。卡片框線用 --border-strong，看得出是可以按的。 */
+.personas { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
+.persona {
+  display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2);
+  min-height: 44px; padding: var(--space-4); text-align: left;
+  background: var(--color-bg-1); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-panel);
+  color: var(--color-text-1); font: inherit; cursor: pointer;
+}
+.persona:hover { border-color: var(--color-primary); }
+.persona:focus-visible { outline: none; box-shadow: var(--ring-lobby); }
+.persona:disabled { opacity: 0.6; cursor: progress; }
+.persona-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+.persona-name { font-size: var(--font-size-lg); font-weight: 800; }
+.persona .tag { margin-left: 0; }
+.persona-note { color: var(--color-text-2); font-size: var(--font-size-sm); }
+/* 帳號＋金鑰：次要位置，收在示範身分下面，點開才看到表單。 */
+.more { margin-top: var(--space-8); }
+.more summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--color-text-2); font-weight: 700; cursor: pointer; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary::before { content: "▸"; display: inline-block; width: 1em; margin-right: var(--space-1); color: var(--color-text-3); }
+.more[open] summary::before { content: "▾"; }
+.more summary:hover { color: var(--color-text-1); }
+.more summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
 
 /* 登入後的工作台（本機與預備環境）：擁有者挑的「方向一工作台」——上方一條登入的人、左側導覽（手機在上方排成一排）、右側內容；
    調整積分是右側拉出的抽屜（強制回應的對話框：Tab 不會跑到抽屜外、Esc 關掉），動作列固定在抽屜底部，主要動作在右下。 */
@@ -233,6 +243,17 @@ h2[tabindex="-1"]:focus { outline: none; }
 .me-name { font-weight: 800; }
 .me .tag { margin-left: 0; }
 .me-until { color: var(--color-text-3); font-size: var(--font-size-xs); }
+/* 換身分（驗收 D2）：示範身分登入時才有，和登出同一種次要按鈕，排在登出左邊。 */
+.switch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.switch-label { color: var(--color-text-3); font-size: var(--font-size-xs); }
+.switch-list { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.btn.chip { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3); }
+.chip-role { color: var(--color-text-3); font-size: var(--font-size-xs); }
+/* 手機：名字和登出同一行，換身分排在下一行，登出不會被擠成單獨一行。 */
+@media (max-width: 719px) {
+  .me { flex: 1 1 0; }
+  .switch { order: 1; flex: 1 1 100%; margin-left: 0; }
+}
 .side { display: flex; gap: var(--space-1); padding: var(--space-3) 0; overflow-x: auto; border-bottom: 1px solid var(--color-border); }
 .nav-item {
   flex: none; display: inline-flex; align-items: center; gap: var(--space-2);
@@ -312,6 +333,8 @@ body:has(.drawer[open]) { overflow: hidden; }
 .btn.icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4) var(--space-6); }
 .drawer-foot { flex: none; margin: 0; padding: var(--space-3) var(--space-6); border-top: 1px solid var(--color-border); background: var(--color-bg-1); }
+/* 結果框不跟著欄位捲：固定在按鈕正上方，送出後不用捲就看得到（驗收 D8；橫放 844×390 時欄位要捲）。 */
+.drawer form > .result { flex: none; margin: var(--space-3) var(--space-6); }
 .target { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; color: var(--color-text-2); font-size: var(--font-size-sm); }
 .target .mono { color: var(--color-text-1); font-size: var(--font-size-sm); }
 .seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 280px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -340,20 +363,6 @@ body:has(.drawer[open]) { overflow: hidden; }
 }
 @keyframes drawer-in { from { translate: 100% 0; } }
 
-@media (max-width: 719px) {
-  .perm .desc { display: none; }
-  /* 手機：卡片左右內距縮小、格子內距縮小、允許與拒絕不加符號，權限表四個角色一屏看得完（同改版前）。 */
-  .scroll { padding: 0 var(--space-1); }
-  .perm th, .perm td { padding: var(--space-2); }
-  .perm td.yes::before, .perm td.no::before { display: none; }
-}
-/* 小手機（320、360 寬）：「寫入」標籤換到動作名下一行、動作代碼可以折行、格子再窄一點，「核准」欄才不被切掉（介面審查 2026-12-11）。 */
-@media (max-width: 419px) {
-  .perm th, .perm td { padding: var(--space-2) 6px; }
-  .perm tbody th { white-space: normal; }
-  .perm tbody th .tag { display: table; margin: 2px 0 0; }
-  .perm tbody th code { overflow-wrap: anywhere; }
-}
 /* 手機與平板（1023 寬以下）：稽核紀錄一筆一張卡片，每一格前面寫欄名，不用左右捲就看得到積分、結果與雜湊。
    九欄的表在 720–940 寬會把「結果」擠成直條、「雜湊」推出卡片外（介面審查 2026-12-11 擋交付）。 */
 @media (max-width: 1023px) {
@@ -426,4 +435,5 @@ body:has(.drawer[open]) { overflow: hidden; }
   .drawer { border-left: 0; }
   .drawer-head { padding-left: var(--space-4); }
   .drawer-body, .drawer-foot { padding-left: var(--space-4); padding-right: var(--space-4); }
+  .drawer form > .result { margin-left: var(--space-4); margin-right: var(--space-4); }
 }

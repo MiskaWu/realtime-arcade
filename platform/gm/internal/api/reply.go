@@ -68,6 +68,7 @@ type gameBody struct {
 	ID        gm.GameID `json:"id"`
 	Name      string    `json:"name"`
 	Connected bool      `json:"connected"` // 調整直接記進遊戲的帳；false 是只記在後台（替身）
+	Demo      bool      `json:"demo"`      // 示範身分能動這一款
 }
 
 type adjustmentBody struct {

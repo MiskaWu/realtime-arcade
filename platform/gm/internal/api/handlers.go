@@ -22,19 +22,18 @@ const (
 
 type infoBody struct {
 	Env    Env        `json:"env"`
-	Writes bool       `json:"writes"`
-	Demo   bool       `json:"demo"`
 	SignIn bool       `json:"sign_in"` // 有沒有正式帳號的登入（POST /v1/sessions）
 	Games  []gameBody `json:"games"`
 }
 
-// info 是登入前就能看的：環境、能不能寫、有沒有示範登入與正式帳號登入、有哪些遊戲。不含任何玩家或帳號資料。
+// info 是登入前就能看的：環境、有沒有正式帳號登入、有哪些遊戲（接上了沒有、示範身分能不能動）。不含任何玩家或帳號資料。
+// 示範登入與寫入每個環境都開（ADR-0005 決策 5），不另外回開關。
 func (a *API) info(w http.ResponseWriter, _ *http.Request, _ caller) {
 	games := make([]gameBody, 0, len(a.cfg.Games))
 	for _, g := range a.cfg.Games {
 		games = append(games, gameBody(g))
 	}
-	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, Writes: a.cfg.Env.Writes(), Demo: a.cfg.Env.Demo(), SignIn: len(a.accounts) > 0, Games: games})
+	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, SignIn: len(a.accounts) > 0, Games: games})
 }
 
 type personaBody struct {
@@ -300,6 +299,7 @@ var commandErrors = [...]struct {
 	{gm.ErrIntentHeld, http.StatusServiceUnavailable, "writes_disabled", retrySame},
 	{gm.ErrWritesDisabled, http.StatusServiceUnavailable, "writes_disabled", noRetry},
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal", noRetry},
+	{gm.ErrStoreFull, http.StatusServiceUnavailable, "store_full", noRetry}, // 記憶體版的儲存滿了：沒寫任何紀錄，重新部署後清空
 }
 
 // do 送出一道指令。寫了稽核紀錄的結果（生效、成為申請、確定的拒絕）一律 200，拒絕的原因在 code；

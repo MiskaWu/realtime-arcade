@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"html"
 	"log/slog"
 	"net/http"
@@ -12,25 +13,12 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 )
 
-// 本機與預備環境的頁面多一個「帳號＋金鑰」登入區塊與主控台腳本；正式環境的頁面照舊沒有腳本與表單（TestSecurityHeaders）。
+// 每個環境的頁面都一樣：示範身分入口、收在後面的「帳號＋金鑰」登入、登入後的工作台與主控台腳本。
 
-func consoleHandler(t *testing.T) http.Handler {
-	t.Helper()
-	v, err := seedDemo(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, err := renderPage(v, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return newHandler(p, func() bool { return false })
-}
-
-// 登入表單：帳號與金鑰兩欄、送出交給腳本。沒有腳本時表單送不出去（method=post 加 CSP 的 form-action 'none'），
+// 帳號＋金鑰的登入表單：兩欄、送出交給腳本。沒有腳本時表單送不出去（method=post 加 CSP 的 form-action 'none'），
 // 金鑰不會因為退回瀏覽器預設的 GET 送出而進到網址與日誌。
 func TestConsolePageHasSignInForm(t *testing.T) {
-	code, hdr, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	code, hdr, body := do(t, testHandler(t), http.MethodGet, "/gm/")
 	if code != http.StatusOK {
 		t.Fatalf("頁面 %d", code)
 	}
@@ -55,15 +43,15 @@ func TestConsolePageHasSignInForm(t *testing.T) {
 	if strings.Contains(body, " style=") || regexp.MustCompile(`\son[a-z]+=`).MatchString(body) {
 		t.Error("頁面不該有內嵌樣式或事件屬性")
 	}
-	if got := hdr.Get("Content-Security-Policy"); got != consoleCSP {
+	if got := hdr.Get("Content-Security-Policy"); got != csp {
 		t.Errorf("CSP 是 %q", got)
 	}
 }
 
-// 主控台的 CSP：腳本與連線只准同源，其餘和唯讀頁一樣全關；不准內嵌腳本與 eval。
+// 頁面的 CSP：腳本與連線只准同源，其餘全關；不准內嵌腳本與 eval。
 func TestConsoleCSP(t *testing.T) {
 	dirs := map[string]string{}
-	for d := range strings.SplitSeq(consoleCSP, ";") {
+	for d := range strings.SplitSeq(csp, ";") {
 		name, val, _ := strings.Cut(strings.TrimSpace(d), " ")
 		dirs[name] = val
 	}
@@ -81,20 +69,14 @@ func TestConsoleCSP(t *testing.T) {
 	}
 }
 
-// 腳本只在有主控台的頁面送；正式環境的處理者沒有這條路徑。
-func TestConsoleScriptOnlyWithConsole(t *testing.T) {
-	code, hdr, body := do(t, consoleHandler(t), http.MethodGet, "/gm/static/console.js")
+// 主控台腳本照樣帶安全標頭。
+func TestConsoleScriptServed(t *testing.T) {
+	code, hdr, body := do(t, testHandler(t), http.MethodGet, "/gm/static/console.js")
 	if code != http.StatusOK || hdr.Get("Content-Type") != "text/javascript; charset=utf-8" || body != string(consoleJS) || len(consoleJS) == 0 {
 		t.Errorf("主控台腳本 %d %q（%d 位元組）", code, hdr.Get("Content-Type"), len(body))
 	}
-	if hdr.Get("Content-Security-Policy") != consoleCSP || hdr.Get("X-Content-Type-Options") != "nosniff" {
+	if hdr.Get("Content-Security-Policy") != csp || hdr.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("腳本少了安全標頭：%v", hdr)
-	}
-	prod, _ := testHandler(t)
-	for _, p := range []string{"/gm/static/console.js", "/static/console.js"} {
-		if code, _, _ := do(t, prod, http.MethodGet, p); code != http.StatusNotFound {
-			t.Errorf("正式環境的 %s 是 %d，要 404", p, code)
-		}
 	}
 }
 
@@ -114,7 +96,7 @@ func TestConsoleScriptStaysSafe(t *testing.T) {
 // 登入後的工作台（驗收 g-gm-console-ops O1–O3）：左側導覽三項、待決筆數掛在導覽上；查玩家的表單；
 // 調整積分是右側的強制回應對話框，動作列在本體之後（固定在底部），次要在左、主要在右；重複的列用 template 複製。
 func TestConsoleWorkbench(t *testing.T) {
-	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	_, _, body := do(t, testHandler(t), http.MethodGet, "/gm/")
 	for _, want := range []string{
 		`<div class="bench" id="bench" hidden>`,
 		`<nav class="side" aria-label="功能">`,
@@ -157,7 +139,7 @@ func TestConsoleWorkbench(t *testing.T) {
 // 介面審查（#263）不擋交付的四條：扣回選中時有勾號與警示色、「確定駁回」和核准不同樣式、
 // 一次只確認一筆（其他卡片的按鈕收起來並寫明）。對比由截圖腳本量。
 func TestConsoleDecisionCues(t *testing.T) {
-	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	_, _, body := do(t, testHandler(t), http.MethodGet, "/gm/")
 	req := between(t, body, `<template id="tpl-req">`, `</template>`)
 	if !strings.Contains(req, `<p class="req-note" data-f="wait" hidden>`) {
 		t.Error("申請卡片少了「先完成另一筆」的說明")
@@ -195,31 +177,22 @@ func between(t *testing.T, s, start, end string) string {
 	return part
 }
 
-// 主控台的頁面接的是這個環境的服務：示範的權限表與示範稽核紀錄只留在正式環境的唯讀示範頁。
-func TestConsoleHasNoDemoData(t *testing.T) {
-	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
-	for _, bad := range []string{`class="perm"`, "示範資料", "雜湊鏈"} {
-		if strings.Contains(body, bad) {
-			t.Errorf("主控台的頁面不該有示範資料：找到 %s", bad)
-		}
-	}
-}
-
 // 角色、動作、結果、申請事件、拒絕原因、申請狀態的名稱由伺服器的對照表給腳本（data-* 屬性），腳本裡不另抄一份：
 // 腳本可以拿代碼做判斷，但不能有以代碼為鍵的名稱表。
 func TestConsoleLabelsComeFromServer(t *testing.T) {
-	_, _, body := do(t, consoleHandler(t), http.MethodGet, "/gm/")
+	_, _, body := do(t, testHandler(t), http.MethodGet, "/gm/")
 	codes := make([]string, 0, len(gm.Codes()))
 	for _, c := range gm.Codes() {
 		codes = append(codes, string(c))
 	}
 	lists := map[string][]string{
-		"data-roles":    rolesOf(),
-		"data-actions":  actionsOf(),
-		"data-outcomes": {"done", "pending", "refused", "applying"},
-		"data-events":   {"approving", "approved", "rejected", "failed", "expired"},
-		"data-codes":    codes,
-		"data-states":   {"pending", "approving", "approved", "rejected", "failed", "expired"},
+		"data-roles":      rolesOf(),
+		"data-role-notes": rolesOf(),
+		"data-actions":    actionsOf(),
+		"data-outcomes":   {"done", "pending", "refused", "applying"},
+		"data-events":     {"approving", "approved", "rejected", "failed", "expired"},
+		"data-codes":      codes,
+		"data-states":     {"pending", "approving", "approved", "rejected", "failed", "expired"},
 	}
 	for attr, keys := range lists {
 		m := regexp.MustCompile(attr + `="([^"]*)"`).FindStringSubmatch(body)
@@ -266,32 +239,58 @@ func actionsOf() []string {
 	return s
 }
 
-// 預備環境的服務：頁面帶登入區塊；直接連服務（本機）時頁面在 /gm/，腳本打的 /gm/v1/ 也要到得了 API。
-func TestStagingPageSignsIn(t *testing.T) {
-	s, err := newService(t.Context(), slog.Default(), lookupOf(map[string]string{"MR_STAGE": "next"}))
-	if err != nil {
-		t.Fatal(err)
+// 示範身分入口在登入頁最上面（驗收 D1）：先是示範身分的區塊與一句說明，帳號＋金鑰收在後面的次要位置（沒有正式帳號的環境由腳本藏起來）；
+// 每個角色能做什麼一句由伺服器給（data-role-notes，TestConsoleLabelsComeFromServer 逐一核對），按鈕由腳本照示範身分清單複製樣板。
+// 登入後頂列有換身分的位置（驗收 D2）。
+func TestConsoleDemoEntry(t *testing.T) {
+	_, _, body := do(t, testHandler(t), http.MethodGet, "/gm/")
+	at := -1
+	for _, p := range []string{`<section id="demo-entry" aria-labelledby="demo-title">`, `<details class="more" id="signin-more" hidden>`, `<form id="signin"`} {
+		i := strings.Index(body, p)
+		if i < at {
+			t.Errorf("%s 要在前一段之後（示範身分在前、帳號＋金鑰在後）", p)
+		}
+		at = i
 	}
-	if _, hdr, body := do(t, s.handler, http.MethodGet, "/gm/"); !strings.Contains(body, `id="signin"`) || hdr.Get("Content-Security-Policy") != consoleCSP {
-		t.Error("預備環境的頁面要有登入區塊與主控台的 CSP")
-	}
-	if code, _, _ := do(t, s.handler, http.MethodGet, "/gm/static/console.js"); code != http.StatusOK {
-		t.Errorf("主控台腳本 %d", code)
-	}
-	for _, p := range []string{"/v1/info", "/gm/v1/info"} {
-		if code, _, body := do(t, s.handler, http.MethodGet, p); code != http.StatusOK || !strings.Contains(body, `"sign_in":false`) {
-			t.Errorf("%s：%d %s", p, code, body)
+	for _, want := range []string{
+		`<h2 id="demo-title">用示範身分進入</h2>`,
+		"示範身分做的事都標成示範，不能動已接上遊戲的真帳",
+		`<div class="personas" id="personas"></div>`,
+		`<template id="tpl-persona">`,
+		`<summary>用帳號與金鑰登入</summary>`,
+		`<div class="switch" id="switch" hidden>`,
+		`<template id="tpl-switch">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("頁面少了 %s", want)
 		}
 	}
-	prod, err := newService(t.Context(), slog.Default(), lookupOf(map[string]string{}))
-	if err != nil {
-		t.Fatal(err)
+	js := string(consoleJS)
+	for _, want := range []string{`call("GET", "demo/personas", "")`, `call("POST", "demo/sessions", "", { persona: `, `call("DELETE", "session", `} {
+		if !strings.Contains(js, want) {
+			t.Errorf("腳本少了 %s", want)
+		}
 	}
-	if _, _, body := do(t, prod.handler, http.MethodGet, "/gm/"); strings.Contains(body, "signin") || strings.Contains(body, "<script") {
-		t.Error("正式環境的頁面不該有登入區塊與腳本")
-	}
-	if code, _, _ := do(t, prod.handler, http.MethodGet, "/gm/v1/info"); code != http.StatusNotFound {
-		t.Errorf("正式環境的 /gm/v1/info %d，要 404", code)
+}
+
+// 每個環境起的都是 GM 服務：頁面、主控台腳本與 API 在同一個埠；直接連服務（本機）時頁面在 /gm/，腳本打的 /gm/v1/ 也要到得了 API。
+func TestPageReachesAPI(t *testing.T) {
+	for _, kv := range []map[string]string{{"MR_STAGE": "next"}, {}} {
+		s, err := newService(t.Context(), slog.Default(), lookupOf(kv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, hdr, body := do(t, s.handler, http.MethodGet, "/gm/"); !strings.Contains(body, `id="demo-entry"`) || hdr.Get("Content-Security-Policy") != csp {
+			t.Errorf("%v：頁面要有示範身分入口與主控台的 CSP", kv)
+		}
+		if code, _, _ := do(t, s.handler, http.MethodGet, "/gm/static/console.js"); code != http.StatusOK {
+			t.Errorf("%v：主控台腳本 %d", kv, code)
+		}
+		for _, p := range []string{"/v1/info", "/gm/v1/info", "/gm/v1/demo/personas"} {
+			if code, _, body := do(t, s.handler, http.MethodGet, p); code != http.StatusOK {
+				t.Errorf("%v %s：%d %s", kv, p, code, body)
+			}
+		}
 	}
 }
 
@@ -331,5 +330,38 @@ func TestClassNamesAreConstants(t *testing.T) {
 		if regexp.MustCompile(`\.out\.` + o + `\b`).MatchString(css) {
 			t.Errorf("樣式表還在用樣式名 .out.%s 著色", o)
 		}
+	}
+}
+
+// 頁首的環境標示（介面審查擋交付後補，驗收 D9）：正式站寫明是示範站、不會動到玩家帳，預備站寫「預備環境」；
+// 由伺服器照環境寫進頁首，腳本沒跑也看得到。登入頁提醒不要填真實個資（驗收 D10）。
+func TestConsoleEnvBanner(t *testing.T) {
+	const prod, next = "示範站：資料是示範用，不會動到玩家帳", "預備環境"
+	for _, c := range []struct {
+		kv        map[string]string
+		want, not string
+	}{
+		{map[string]string{"MR_STAGE": "next"}, next, prod},
+		{map[string]string{}, prod, next},
+		{map[string]string{"MR_STAGE": "prod"}, prod, next},
+	} {
+		s, err := newService(t.Context(), slog.Default(), lookupOf(c.kv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, body := do(t, s.handler, http.MethodGet, "/gm/")
+		top := body[:max(strings.Index(body, `<div class="stage" id="intro">`), 0)]
+		if !strings.Contains(top, `<p class="env" id="env">`+c.want+`</p>`) {
+			t.Errorf("%v：頁首要寫「%s」", c.kv, c.want)
+		}
+		if strings.Contains(body, c.not) {
+			t.Errorf("%v：頁面不該出現另一個環境的「%s」", c.kv, c.not)
+		}
+		if !strings.Contains(body, "這是共用示範資料，請不要填真實個資") {
+			t.Errorf("%v：登入頁要提醒不要填真實個資", c.kv)
+		}
+	}
+	if _, err := renderPage("staging"); !errors.Is(err, errNoEnvLabel) {
+		t.Errorf("沒有標示的環境：要 errNoEnvLabel，得到 %v", err)
 	}
 }

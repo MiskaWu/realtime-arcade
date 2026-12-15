@@ -1,4 +1,5 @@
-// 測試共用：每個測試自己起一個 GM 服務（MR_STAGE=next、記憶體替身的帳本）。
+// 測試共用：每個測試自己起一個 GM 服務（記憶體替身的帳本）。預設是預備站的設定（MR_STAGE=next、掛測試帳號）；
+// 測試用 test.use({ stage: 'prod' }) 換成正式站的設定（MR_STAGE=prod、只有示範身分、不給帳號設定）。
 // 服務每個來源每分鐘只收 10 次登入、30 次寫入，資料也會互相影響，所以不共用一個服務。
 // 測試帳號的金鑰每次現場產生、只留在這個行程的記憶體；寫到磁碟的只有雜湊（帳號設定檔），測試結束就刪。
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -22,6 +23,8 @@ export const ACCOUNTS = {
   view: { id: 'view-test', name: '檢視測試', role: 'viewer' },
 } as const;
 export type Who = keyof typeof ACCOUNTS;
+/** 服務的環境：預備站收正式帳號；正式站只有示範身分，給了帳號設定就起不來（ADR-0005 決策 5）。 */
+export type Stage = 'next' | 'prod';
 const WHO = Object.keys(ACCOUNTS) as Who[];
 
 /** 服務的上限（platform/gm 的預設；GET /v1/me 的 limits）。 */
@@ -57,7 +60,10 @@ export class Gm {
   private proc: ChildProcess | undefined;
   private log = '';
 
-  constructor(private readonly port: number) {
+  constructor(
+    private readonly port: number,
+    private readonly stage: Stage = 'next',
+  ) {
     this.url = `http://127.0.0.1:${String(port)}`;
     this.dir = mkdtempSync(join(tmpdir(), 'gm-e2e-'));
     const lines = ['accounts:'];
@@ -85,10 +91,10 @@ export class Gm {
     }
     const env = {
       PATH: process.env['PATH'] ?? '',
-      MR_STAGE: 'next',
+      MR_STAGE: this.stage,
       MR_ADDR: `127.0.0.1:${String(this.port)}`,
       MR_ADMIN_ADDR: `127.0.0.1:${String(this.port + 1)}`,
-      MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml'),
+      ...(this.stage === 'next' ? { MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml') } : {}),
     };
     const proc = spawn(BINARY, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
@@ -239,6 +245,12 @@ export const openAs = async (page: Page, gm: Gm, who: Who): Promise<Session> => 
   return s;
 };
 
+/** 帳號＋金鑰收在示範身分下面（驗收 g-gm-demo-entry D1）：打開「用帳號與金鑰登入」才填得到。 */
+export const openForm = async (page: Page): Promise<void> => {
+  await page.click('#signin-more summary');
+  await expect(page.locator('#account')).toBeVisible();
+};
+
 /** 在玩家查詢填玩家編號送出，等玩家卡片出來。 */
 export const findPlayer = async (page: Page, player: string): Promise<void> => {
   await page.fill('#player-id', player);
@@ -262,11 +274,12 @@ export const SIZES = [
   { name: '1280x800', width: 1280, height: 800 },
 ] as const;
 
-export const test = base.extend<{ gm: Gm }>({
-  gm: async ({ page }, use, testInfo) => {
+export const test = base.extend<{ stage: Stage; gm: Gm }>({
+  stage: ['next', { option: true }],
+  gm: async ({ page, stage }, use, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const gm = new Gm(portFor(testInfo.parallelIndex));
+    const gm = new Gm(portFor(testInfo.parallelIndex), stage);
     try {
       await gm.start();
       await use(gm);
