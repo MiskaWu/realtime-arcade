@@ -13,6 +13,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsapi"
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice/statsfake"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 const (
@@ -72,12 +73,12 @@ func describe(id, name, build string, theos []*opsv1.TheoreticalRtp) *opsv1.Desc
 		GameId: id, DisplayName: name, BuildVersion: build, InterfaceVersion: statsapi.InterfaceVersion,
 		SettlementScope: opsv1.SettlementScope_SETTLEMENT_SCOPE_PER_WAGER, TheoreticalRtps: theos,
 		MetricSources: []*opsv1.MetricSource{
-			{Field: "wager_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的押注合計（替身）", Query: "SELECT sum(wager) FROM settlements WHERE settled_at >= $1 AND settled_at < $2 …"},
-			{Field: "payout_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的派彩合計（替身）", Query: "SELECT sum(payout) FROM settlements WHERE settled_at >= $1 AND settled_at < $2 …"},
-			{Field: "event_wager_sq_sum", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "每個結算事件押注合計的平方和（替身）"},
-			{Field: "rounds", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "有押注開出結果的局數（替身）"},
-			{Field: "online_peak", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣（替身）"},
-			{Field: "online_sample_sum", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣（替身）"},
+			{Field: opsmetrics.Key(&opsv1.EconomyValues{}, "wager_total"), Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的押注合計（替身）", Query: "SELECT sum(wager) FROM settlements WHERE settled_at >= $1 AND settled_at < $2 …"},
+			{Field: opsmetrics.Key(&opsv1.EconomyValues{}, "payout_total"), Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的派彩合計（替身）", Query: "SELECT sum(payout) FROM settlements WHERE settled_at >= $1 AND settled_at < $2 …"},
+			{Field: opsmetrics.Key(&opsv1.EconomyValues{}, "event_wager_sq_sum"), Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "每個結算事件押注合計的平方和（替身）"},
+			{Field: opsmetrics.Key(&opsv1.OperationsValues{}, "rounds"), Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "有押注開出結果的局數（替身）"},
+			{Field: opsmetrics.Key(&opsv1.OperationsValues{}, "online_peak"), Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣（替身）"},
+			{Field: opsmetrics.Key(&opsv1.OperationsValues{}, "online_sample_sum"), Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣（替身）"},
 		},
 	}
 }

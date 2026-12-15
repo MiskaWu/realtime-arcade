@@ -18,7 +18,6 @@ import (
 )
 
 // 公開頁顯示的欄位；只把這些欄位的來源放進頁面（F1）。
-var shownFields = []string{"wager_total", "payout_total", "return_total", "refund_total", "settlements", "event_wager_sq_sum", "rounds", "online_peak", "online_sample_sum"}
 
 // rangeSpan 是每個時間範圍往回看多久；全部是 BUCKET_ALL 一次的上限 366 天。
 var rangeSpan = map[RangeKey]int64{Range24h: dayMs, Range7d: 7 * dayMs, RangeAll: allRangeLimitMs}
@@ -132,12 +131,7 @@ func (r *Refresher) buildGame(ctx context.Context, g GameConfig) GameView {
 	gv.Status = StatusOK
 	gv.MemoryStore = g.MemoryStore
 	gv.CompleteUntil = j.c
-	gv.Sources = map[string]*opsv1.MetricSource{}
-	for _, s := range desc.GetMetricSources() {
-		if slices.Contains(shownFields, s.GetField()) {
-			gv.Sources[s.GetField()] = s
-		}
-	}
+	gv.Sources = IndexSources(desc)
 	return gv
 }
 

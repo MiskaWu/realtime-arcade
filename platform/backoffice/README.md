@@ -69,7 +69,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 公開頁第一版只用到下面這些；完整介面見 SPEC，這裡是「讓這一頁有數字」的最小集。
 
 1. **統計監聽**：用 `platform/svclink` 開一個 `backoffice` 範圍的監聽，路由交給 `platform/opsmetrics` 的外殼（`NewShell(...).Routes(keys)`），不自己寫 HTTP 處理與金鑰比較。部署給的變數與秘密見 ADR-0006 與部署包；`POST /arcadeops/v1/describe`、`POST /arcadeops/v1/stats`，`application/x-protobuf`，`Authorization: Bearer <營運金鑰>`（SPEC §2）。
-2. **`Describe`**：`game_id`、`display_name`、`build_version`、`interface_version = 1`、`settlement_scope`；`theoretical_rtps` 列出每個（RTP 版本, 下注種類）的 `rtp`、`payout_variance_per_unit`、`math_report_path`；`metric_sources` 至少列出 `wager_total`、`payout_total`、`refund_total`、`settlements`、`event_wager_sq_sum`、`rounds`、`online_peak`、`online_sample_sum`（沒做的標 `SOURCE_KIND_NOT_PROVIDED`，頁面顯示「無資料」）。
+2. **`Describe`**：`game_id`、`display_name`、`build_version`、`interface_version = 1`、`settlement_scope`；`theoretical_rtps` 列出每個（RTP 版本, 下注種類）的 `rtp`、`payout_variance_per_unit`、`math_report_path`；`metric_sources` 涵蓋 SPEC §9 第 2 項的每個欄位，`field` 寫成「訊息名.欄位名」（`EconomyValues.wager_total`）；公開頁查的是 `ShownFields()` 那幾個（沒做的標 `SOURCE_KIND_NOT_PROVIDED`，頁面顯示「無資料」；同一欄位列多筆都會列出；回報總額沒列時用派彩的來源）。各款的 `TestBackofficeFindsEverySource` 拿真實的 `Describe` 走後台的查法（`IndexSources`、`SourcesOf`）。
    **`metric_sources` 的 `description`、`query` 與 `math_report_path` 會原樣放上公開頁**（點開數字就看得到），所以只能寫給訪客看也無妨的內容：不放內部主機名稱或位址、資料庫或服務帳號、連線字串、金鑰與內部網址。查詢原文寫表與欄位就好，參數用 `$1` 之類的佔位。
 3. **`QueryStats`**，第一版只需要：
    - `bucket = BUCKET_ALL`，範圍對齊分鐘、最長 366 天（後台會分段）。

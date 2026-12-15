@@ -23,6 +23,7 @@
 | `Exclusion.EmptyDrill()` | 要不要排除 `drill_id` 為空的紀錄（補位 bot 與真人）。只作用在帶玩家維度的紀錄，§6.4 的取樣時刻不受影響 |
 | `CheckScope(scope, req) error` | 範圍檢查本身（`errors.Is(err, ErrOutOfScope)`），營運後台的白名單測試直接呼叫（SPEC §11） |
 | `Error` | 對外的錯誤：狀態碼、錯誤碼、訊息、重試毫秒 |
+| `Key(訊息, 欄位)`、`SourceFields()`、`DefaultOf(欄位)`、`ReturnOf(*EconomyValues)` | 欄位名（`metric_sources` 的「訊息名.欄位名」，SPEC §9 第 2 項）：取用端與替身經 `Key` 取名字、不手寫，拼錯在套件載入時 panic；`SourceFields` 是各款一定要列來源的欄位，`DefaultOf` 是有預設值的欄位（回報總額），各款的 Describe 測試讀這兩個；`ReturnOf` 是一列的回報總額（SPEC §6.1） |
 
 `Backend` 兩個方法、`Keys` 兩個、`Shell` 一個（ADR-0003「模組的規矩」第 2 條）。
 

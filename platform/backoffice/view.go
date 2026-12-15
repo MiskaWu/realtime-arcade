@@ -51,8 +51,8 @@ type GameView struct {
 	Status        GameStatus
 	CompleteUntil int64 // 這次刷新用的 C（SPEC §11）；Status 不是 OK 時為 0
 	Ranges        map[RangeKey]*RangeView
-	Sources       map[string]*opsv1.MetricSource // 只放公開頁用到的欄位
-	MemoryStore   bool                           // 統計只在伺服器記憶體裡（GameConfig.MemoryStore）；頁面寫明重啟後從零重算
+	Sources       map[string][]*opsv1.MetricSource // 只放公開頁用到的欄位；鍵是「訊息名.欄位名」，同一欄位可以列多筆
+	MemoryStore   bool                             // 統計只在伺服器記憶體裡（GameConfig.MemoryStore）；頁面寫明重啟後從零重算
 }
 
 // RangeView 是一個時間範圍。
