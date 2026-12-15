@@ -18,7 +18,8 @@ games:
     name: 搶記憶體
     launch_day: "2026-12-11"
     public:
-      enabled: false
+      enabled: true
+      opened_at: "2026-12-16T05:19:00+08:00"
       allow_deployed_build: true
   - id: slots
     name: 老虎機
