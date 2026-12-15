@@ -163,19 +163,27 @@ function toCard(c: PbDealtCard): DealtCard {
 }
 
 function toDealt(d: PbDealt): Dealt {
-  return { roundId: d.roundId, cards: d.cards.map(toCard), winner: area(d.winner) };
+  return {
+    roundId: d.roundId,
+    cards: d.cards.map(toCard),
+    winner: area(d.winner),
+    playerPoints: d.playerPoints,
+    bankerPoints: d.bankerPoints,
+  };
 }
 
 function toMyResult(r: PbMyResult): MyResult {
   return {
     roundId: r.roundId,
     returns: r.returns.map((b) => ({
+      betId: toHex(b.betId),
       area: area(b.area),
       amount: b.amount,
       returned: b.returned,
     })),
     balance: num(r.balance),
     voided: r.voided,
+    seed: toHex(r.seed),
   };
 }
 
@@ -195,6 +203,7 @@ function toSnapshot(s: TableSnapshot): SnapshotMsg {
     serverTimeMs: num(s.serverTimeMs),
     phase: PHASE[s.phase] ?? 'paused',
     roundId: s.roundId,
+    seedCommit: toHex(s.seedCommit),
     closesAtMs: num(s.closesAtMs),
     resultUntilMs: num(s.resultUntilMs),
     myBets: s.myBets.map(toBet),
@@ -212,7 +221,12 @@ function toServerMsg(p: ServerMessage['payload']): ServerMsg | null {
     case 'tableSnapshot':
       return toSnapshot(p.value);
     case 'roundOpened':
-      return { type: 'opened', roundId: p.value.roundId, closesAtMs: num(p.value.closesAtMs) };
+      return {
+        type: 'opened',
+        roundId: p.value.roundId,
+        seedCommit: toHex(p.value.seedCommit),
+        closesAtMs: num(p.value.closesAtMs),
+      };
     case 'betAccepted':
       if (p.value.bet === undefined) throw new CodecError('BetAccepted 沒有帶注');
       return {
@@ -240,13 +254,14 @@ function toServerMsg(p: ServerMessage['payload']): ServerMsg | null {
       return {
         type: 'result',
         roundId: p.value.roundId,
+        seed: toHex(p.value.seed),
         winner: area(p.value.winner),
         resultUntilMs: num(p.value.resultUntilMs),
       };
     case 'myResult':
       return { type: 'my-result', result: toMyResult(p.value) };
     case 'roundVoided':
-      return { type: 'voided', roundId: p.value.roundId };
+      return { type: 'voided', roundId: p.value.roundId, seed: toHex(p.value.seed) };
     case 'tablePaused':
       return { type: 'paused', reason: PAUSE[p.value.reason] ?? 'unknown' };
     case 'pong':

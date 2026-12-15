@@ -16,6 +16,8 @@ import type { Area } from '../shared/rules';
 import { AREA_NAME, AREAS, HISTORY_MAX, LIMITS } from '../shared/rules';
 import type { Clock } from './clock';
 import { addSample, initialClock, leadMs, serverNow, startClock } from './clock';
+import { trackRound } from './rounds';
+import type { RoundRecord } from './verify';
 
 export type Conn = 'connecting' | 'open' | 'reconnecting' | 'replaced' | 'outdated';
 
@@ -86,6 +88,8 @@ export interface GameState {
   readonly mine: MyResult | null;
   readonly totals: Totals;
   readonly history: readonly Area[];
+  /** 最近幾局驗算要用的紀錄（game-rules §5.4），舊的在前。 */
+  readonly rounds: readonly RoundRecord[];
   readonly toast: Toast | null;
 }
 
@@ -110,6 +114,7 @@ export const initialState: GameState = {
   mine: null,
   totals: NO_TOTALS,
   history: [],
+  rounds: [],
   toast: null,
 };
 
@@ -456,8 +461,11 @@ function onConfirm(s: GameState, ids: Readonly<Record<Area, string>>, now: numbe
 
 export function reduce(s: GameState, ev: GameEvent): GameState {
   switch (ev.type) {
-    case 'msg':
-      return onMsg(s, ev.msg, ev.now);
+    case 'msg': {
+      // 驗算紀錄另外記，不受畫面狀態的分支影響：每一則訊息都經過 trackRound。
+      const next = onMsg(s, ev.msg, ev.now);
+      return { ...next, rounds: trackRound(s.rounds, ev.msg) };
+    }
     case 'conn': {
       const base: GameState = { ...s, conn: ev.conn, connNote: ev.note, synced: false };
       return ev.conn === 'open' ? base : takeBack(base, ev.now);
