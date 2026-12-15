@@ -20,6 +20,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/engine"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/gmapi"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/keyring"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mechset"
@@ -49,6 +50,8 @@ type App struct {
 	public     *http.Server
 	statsSvc   *opsstats.Service // 統計的查詢：紀錄一直在記，查詢一直在（L3 直接呼叫它對帳）
 	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；nil = 沒設定 MR_STATS_PORT，不開
+	gm         *gmapi.Handler    // GM 監聽背後的兩個端點（game-rules §18）；nil = 沒設定 MR_GM_PORT 或正式環境，不開
+	gmLink     *svclink.Server   // GM 監聽（platform/svclink 的控制範圍）；和 gm 一起有或一起沒有
 	edgeLookup EdgeLookup
 	limits     sourceLimits // 公開埠的每來源上限（game-rules §16）
 	clk        clock.Clock
@@ -83,24 +86,39 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	// 統計（platform/opsmetrics/SPEC.md §2、ADR-0006）：查詢一直在；監聽有 MR_STATS_PORT 才開（預備站接上了的那款），沒有就不開、啟動照常。
 	// 在建結算與開前端目錄之前組：監聽組不起來就直接回錯誤，沒有東西要收。
 	a.statsSvc = opsstats.NewService(journal, build, clk.Now(), variants(cat))
-	if cfg.StatsPort != 0 {
-		edge, err := a.edgeLookup(cfg.EdgeNet)
-		if err != nil {
+	var edge netip.Addr
+	if cfg.StatsPort != 0 || cfg.GMPort != 0 {
+		if edge, err = a.edgeLookup(cfg.EdgeNet); err != nil {
 			return nil, fmt.Errorf("找 edge 網段裡自己的位址: %w", err)
 		}
+	}
+	if cfg.StatsPort != 0 {
 		if a.statsLink, err = newStatsLink(cfg, a.statsSvc, netip.AddrPortFrom(edge, cfg.StatsPort), clk.Now, logger); err != nil {
 			return nil, err
 		}
 	}
+	// stores 是這次載入的款式各自的儲存（GM 調整照款式 id 找；沒載入的款式不在裡面，GM 回內容不合規定）。
+	stores := map[string]settle.Store{}
 	for _, t := range cat.Titles() {
 		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
 		store.SetJournal(journal)
-		svc, err := service(t, cfg.Version, store, clk, journal.Stamp)
-		if err != nil {
+		var svc *settle.Service
+		if svc, err = service(t, cfg.Version, store, clk, journal.Stamp); err != nil {
 			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
 		}
 		a.services, a.stores = append(a.services, svc), append(a.stores, store)
 		games[t.Model.ID] = svc
+		stores[t.Model.ID] = store
+	}
+	// GM 監聽（game-rules §18；ADR-0006 決策 2、5、6）：和轉輪同一份儲存；組不起來就直接回錯誤（同統計監聽），在開前端目錄之前。
+	if cfg.GMPort != 0 {
+		gmLogger := logger.With("link", "gm")
+		if a.gm, err = newGM(cfg, stores, clk.Now, gmLogger); err != nil {
+			return nil, err
+		}
+		if a.gmLink, err = newGMLink(cfg, a.gm, netip.AddrPortFrom(edge, cfg.GMPort), clk.Now, gmLogger); err != nil {
+			return nil, err
+		}
 	}
 	var web fs.FS
 	if cfg.WebDir != "" {
@@ -177,12 +195,26 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		}
 		attrs = append(attrs, "stats_listen", addr.String())
 	}
+	if a.gmLink != nil {
+		addr, err := a.gmLink.Start() //nolint:contextcheck // 同統計監聽：生命週期由關機時的 closeGM 結束
+		if err != nil {
+			err = fmt.Errorf("開 GM 監聽: %w", err)
+			if a.statsLink != nil {
+				err = errors.Join(err, a.statsLink.Shutdown(context.WithoutCancel(ctx)))
+			}
+			return err
+		}
+		attrs = append(attrs, "gm_listen", addr.String())
+	}
 	errc := make(chan error, 1)
 	go func() { errc <- fmt.Errorf("serve %s: %w", ln.Addr(), a.public.Serve(ln)) }()
 	a.logger.InfoContext(ctx, "伺服器啟動", attrs...)
 	if len(a.cfg.TrustedProxies) == 0 {
 		// 部署在 edge-caddy 後面卻沒設：全站訪客都算成 edge 一個來源，連線上限會讓全站只剩 PerSource 條連線
 		a.logger.WarnContext(ctx, "沒有設定受信任的代理（MR_TRUSTED_PROXIES）：來源一律是 TCP 對端；在 edge 後面時全站會算成同一個來源")
+	}
+	if a.cfg.GMSkipped != "" { // 正式環境給了 MR_GM_PORT：照設計不開（ADR-0006 決策 5），記下來讓部署的人看得到
+		a.logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", a.cfg.GMSkipped)
 	}
 	tick := a.clk.NewTicker(reportEvery)
 	defer tick.Stop()
@@ -198,7 +230,9 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 	}
 	stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(serveErr, a.Shutdown(stop))
+	// 先關 GM 監聽：排空期間不再收調整。記憶體儲存在程序結束時就沒了，GM 收到連不上，不會以為這段時間記上了（game-rules §18）。
+	gmErr := a.closeGM(stop)
+	err := errors.Join(serveErr, gmErr, a.Shutdown(stop))
 	if herr := a.public.Shutdown(stop); herr != nil {
 		err = errors.Join(err, fmt.Errorf("http shutdown: %w", herr), a.public.Close())
 	}

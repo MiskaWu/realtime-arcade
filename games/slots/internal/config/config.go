@@ -23,6 +23,7 @@ type Config struct {
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	Version         string       // 生效中的 RTP 版本 id；空 = 款式的預設版本
+	Stage           string       // 部署環境（MR_STAGE：next 或 prod；沒設是 prod）：只載入在這裡開放的款式（engine.md §3.2 的 stages）
 	Build           string       // 部署版本（統計的 build_version）；沒給是 dev
 	StatsPort       uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
 	EdgeNet         netip.Prefix // edge 網段：統計監聽綁在自己在這裡的位址，也只收這個網段的來源
@@ -30,6 +31,10 @@ type Config struct {
 	Slot            string       // 部署的位子（a 或 b）
 	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
 	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
+	GMPort          uint16       // GM 監聽的埠（platform/svclink 的控制範圍；game-rules §18）；0 = 不開
+	GMCapPerAdjust  int64        // GM 調整的單筆上限（gmapi.Caps）；和 GMPort 一起給
+	GMCapPerWindow  int64        // GM 調整每小時的合計上限
+	GMSkipped       string       // 給了 MR_GM_PORT 卻不開的原因（正式環境或沒設 MR_STAGE）；啟動時記一筆警告
 	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
 	Conn            ConnLimits   // 每來源的連線上限（game-rules §16）
 }
@@ -54,6 +59,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c := Config{
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), WebDir: get("MR_WEB_DIR", ""),
 		Version: get("MR_SLOTS_RTP_VERSION", ""), AllowedOrigins: list(get("MR_ALLOWED_ORIGINS", "")),
+	}
+	// 沒設就當正式環境：部署包漏給時寧可少開只開預備環境的款式，不在正式站多開。
+	if c.Stage = get("MR_STAGE", "prod"); !stages[c.Stage] {
+		return c, fmt.Errorf("MR_STAGE %q 只能是 next 或 prod: %w", c.Stage, ErrInvalid)
 	}
 	if _, ok := addrPort(c.Addr); !ok {
 		return c, fmt.Errorf("MR_ADDR %q 要是「主機:埠」，埠寫 0 到 65535 的數字，不收服務名稱: %w", c.Addr, ErrInvalid)
@@ -89,6 +98,14 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := c.loadOps(get); err != nil {
 		return c, err
 	}
+	if err := c.loadGM(get); err != nil {
+		return c, err
+	}
+	if c.StatsPort != 0 || c.GMPort != 0 {
+		if err := c.loadLink(get); err != nil {
+			return c, err
+		}
+	}
 	return c, nil
 }
 
@@ -100,6 +117,9 @@ const minKeyBytes = 32
 
 // SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
 const SvcBundleFile = "/run/secrets/svc"
+
+// stages 是部署環境（和 engine.StageNext、engine.StageProd 相同；營運後台的 MR_STAGE 也是這兩個值）。
+var stages = map[string]bool{"next": true, "prod": true}
 
 // slots 是部署的兩個位子（單元的 %i）。
 var slots = map[string]bool{"a": true, "b": true}
@@ -117,7 +137,7 @@ func addrPort(addr string) (uint16, bool) {
 
 // loadOps 讀統計與演練的設定。營運金鑰與演練憑證各收目前與上一把（輪替）。
 // 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）沒有 MR_STATS_PORT 就不開；有的話走 platform/svclink 的雙向憑證，
-// 綁在自己在 edge 網段的位址，營運金鑰、edge 網段、專案與位子都要給，憑據固定讀 SvcBundleFile；埠不和公開埠相同。
+// 要配營運金鑰，連線設定見 loadLink；埠不和公開埠相同。
 func (c *Config) loadOps(get func(k, def string) string) error {
 	c.Build = get("MR_BUILD_VERSION", "dev")
 	if !buildPattern.MatchString(c.Build) {
@@ -148,12 +168,19 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if p, _ := addrPort(c.Addr); p == c.StatsPort { // Load 已確認 MR_ADDR 的埠是數字
 		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR 的埠相同: %w", ErrInvalid)
 	}
+	return nil
+}
+
+// loadLink 讀 svclink 監聽共用的連線設定（ADR-0006）：統計與 GM 的監聽各開一個 svclink.Server，綁在自己在 edge 網段的位址，
+// 用同一份憑據（固定讀 SvcBundleFile）、同一個身分 slots.<專案>.internal。edge 網段、專案與位子都要給。
+func (c *Config) loadLink(get func(k, def string) string) error {
+	var err error
 	edge := get("MR_EDGE_NET", "")
 	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
 		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
 	if c.Project = get("MR_PROJECT", ""); c.Project == "" {
-		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+		return fmt.Errorf("MR_STATS_PORT、MR_GM_PORT 要配 MR_PROJECT: %w", ErrMissing)
 	}
 	if c.Slot = get("MR_SLOT", ""); !slots[c.Slot] {
 		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
@@ -224,6 +251,7 @@ func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
 		"build", c.Build, "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
+		"stage", c.Stage, "gm_port", c.GMPort, "gm_cap_per_adjust", c.GMCapPerAdjust, "gm_cap_per_hour", c.GMCapPerWindow,
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 	}

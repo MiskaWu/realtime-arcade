@@ -507,6 +507,23 @@ func TestLedgerReconciliation(t *testing.T) {
 	})
 }
 
+// 驗收 c-slots-gm-link G8：GM 調整（補發與扣回）和開戶發放一樣是 SPEC §6.3 的「調整」，不進任何統計列，
+// 也不讓對帳出現差額。帳戶名稱取 settle 的常數：GM 帳戶改名成會被當成莊家或玩家的名字時這裡紅。
+func TestJournalSkipsAdjustments(t *testing.T) {
+	j := newJournal("b1", 0)
+	j.Record(human1, nil, []settle.Entry{
+		{From: settle.GMAccount, To: "player/" + human1, Amount: 700, At: hms(0, 1)},
+		{From: "player/" + human1, To: settle.GMAccount, Amount: 200, At: hms(0, 2)},
+	})
+	if res := query(t, j, nil); len(res.GetEconomyRows()) != 0 || len(res.GetOperationsRows()) != 0 {
+		t.Fatalf("GM 調整是調整，不得出現在任何列：%v", res)
+	}
+	recordAll(j, amountData())
+	if d := reconcile(t, j); len(d) != 0 {
+		t.Fatalf("GM 調整不得讓對帳出現差額，得 %v", d)
+	}
+}
+
 // 驗收 S7：真人、兩次演練、兩個族群跨演練分布，四種過濾各等於手算的子集。
 func TestPlayerDimensionFilters(t *testing.T) {
 	j := newJournal("b1", 0)
