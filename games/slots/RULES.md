@@ -12,7 +12,7 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 ## 基本資料
 
 - 類型：**請求回應**。每局一個下注請求、一個結果；沒有房間、沒有 tick、玩家之間沒有互動。
-- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款「霓虹礦坑」`neon-quarry`（純路數，暫名，見 [企劃書](docs/design-brief-neon-quarry.md) §7），只加了資料與 `ways` 機制。
+- 款式：第一款「霓虹果園」`neon-orchard`（暫名，見 [企劃書](docs/design-brief.md) §8）；第二款「霓虹礦坑」`neon-quarry`（純路數，暫名，見 [企劃書](docs/design-brief-neon-quarry.md) §7），只加了資料與 `ways` 機制；第三款「霓虹晶洞」`neon-geode`（路數加鎖定重轉，暫名，見 [企劃書](docs/design-brief-neon-geode.md) §7），目前只有規格（[docs/spec/titles/neon-geode.md](docs/spec/titles/neon-geode.md)、[engine §5.6、§11](docs/spec/engine.md)、[game-rules §9.2、§12.5](docs/spec/game-rules.md)），程式照 [驗收條件](../../docs/acceptance/s2-neon-geode.md) 分批交付，上正式站前要先過專利檢視（[D-2026-12-15-S2-01](../../docs/decisions/2026-12-15-S2-01.md) 決定 5）。
 - 規格：[docs/spec/game-rules.md](docs/spec/game-rules.md)（玩家規則、亂數、結算、斷線、前端）、[docs/spec/engine.md](docs/spec/engine.md)（資料格式、結構驗證、機制介面）、[docs/spec/titles/neon-orchard.md](docs/spec/titles/neon-orchard.md)（第一款數學）。
 - 企劃書：[docs/design-brief.md](docs/design-brief.md)　路線圖：[docs/roadmap.md](docs/roadmap.md)　設計產物：[docs/design/](docs/design/)（主畫面三個方向的稿，等擁有者挑）
 - 使用的 platform 模組（未就緒時用介面替身，PR 標記待遷移）：
@@ -176,3 +176,4 @@ conformance 只看參照存不存在，看不出測試有沒有真的斷言那�
 - 複核通過前只能以試營運上架（裁決 [D-2026-12-09-C-01](../../docs/decisions/2026-12-09-C-01.md)；2026-12-10 擁有者決定放寬為試營運，[D-2026-12-10-Z-02](../../docs/decisions/2026-12-10-Z-02.md)），頁面與文件也不得寫「伺服器不能挑選結果」或「已通過數學複核」。
 - 對象：[neon-orchard.md](docs/spec/titles/neon-orchard.md) 全文，加上 [game-rules §2.3、§4、§6（含定理 4 的殘留通道）、§8、§16 的版本切換頻率](docs/spec/game-rules.md) 與 [engine §5.3、§7](docs/spec/engine.md)；版本雜湊見 neon-orchard §11.1。
 - 複核者：`math-reviewer`（模型與等級見 [docs/ai-workflow.md](../../docs/ai-workflow.md)），由專案擁有者安排。結論檔：`docs/math-review/<YYYY-MM-DD>-neon-orchard-r<輪次>.md`（conformance 取檔名排序最後的一份），記下被複核的三個版本雜湊。
+- 第三款 `neon-geode`：**待複核**。對象是 [neon-geode.md](docs/spec/titles/neon-geode.md) 全文，加上 [engine §5.6、§11](docs/spec/engine.md) 與 [game-rules §9.2](docs/spec/game-rules.md)；版本雜湊見 neon-geode §10.1。複核通過前只上預備站。
