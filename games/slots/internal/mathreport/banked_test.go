@@ -122,7 +122,7 @@ func TestBankedMatchesPerStop(t *testing.T) {
 		}
 	}
 	if st.MaxWin() != most {
-		t.Errorf("一局最多入帳 %d，逐組停點 %d", st.MaxWin(), most)
+		t.Errorf("最大整局贏分（一局最多入帳）%d，逐組停點 %d", st.MaxWin(), most)
 	}
 	for _, s := range v.Samples {
 		if rtp, hit := s.Check(st); !rtp || !hit || !s.CheckTriggers(st) || !s.CheckCollected(st) || s.Triggers == 0 {
@@ -130,7 +130,7 @@ func TestBankedMatchesPerStop(t *testing.T) {
 		}
 	}
 	md := r.Markdown()
-	for _, want := range []string{"## 收集條", "| 其中收集條 |", "| 有收集符號的局 |", "| 每局滿格（長期） |", "| 一局最多入帳（上限，全程同線注） |", "6859/22869", "| 平均收集符號數 |"} {
+	for _, want := range []string{"## 收集條", "| 其中收集條 |", "| 有收集符號的局 |", "| 每局滿格（長期） |", "| 最大整局贏分 |", "6859/22869", "| 平均收集符號數 |"} {
 		if !bytes.Contains(md, []byte(want)) {
 			t.Errorf("報告沒有 %q", want)
 		}
