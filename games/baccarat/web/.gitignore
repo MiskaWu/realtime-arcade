@@ -1,0 +1,2 @@
+# 測試建置輸出（make verify-l4 建置到這裡）；Playwright 的產物由根目錄的 .gitignore 忽略
+dist-test/
