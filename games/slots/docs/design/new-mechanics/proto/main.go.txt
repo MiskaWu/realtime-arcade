@@ -1,0 +1,565 @@
+// 老虎機新玩法的離線試算（S2 研究線，2026-12-15）。不是遊戲程式，不進 repo 的 games/slots/internal。
+// 三個示意共用同一套 5×3 輪帶（第二款 rtp96 的輪帶換掉幾格成礦石 O 與礦車 C），各自算精確 RTP：
+//
+//	hold    鎖定重轉：基本局路數 + 盤面礦石 ≥ 6 觸發、3 次重轉、每次新礦石重設為 3；馬可夫鏈精確期望值
+//	cascade 連消掉落＋倍數軌：中獎格消除、輪帶接著往下掉（不另抽亂數）；窮舉全部停點組合
+//	meter   跨局收集條（每個押注一條）：礦車進條、滿 N 格發獎；馬可夫鏈的長期 RTP
+package main
+
+import (
+	"fmt"
+	"math/big"
+	"math/bits"
+	"os"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 示意輪帶：第二款 rtp96 的第 1–5 輪，部分 J、Q、K 換成 O（礦石）與 C（礦車）。
+var stripsText = []string{
+	"K O R O B D D D A C K Q K E J B O A O R K J Q E K B A C Q J",
+	"W R B E A K D D D O Q O A C R E J W Q O A O J R E B C K Q J",
+	"W R O E O K D D D J Q B A K R C J W O B O K J R E B A C Q J",
+	"W R B O A O D D D J W B C Q K R E J B A K W J R C B A O K O",
+	"R B O K O D D D Q J C B A R Q E J K B A Q J C R E B O K O J",
+}
+
+const rows = 3
+
+var paying = []byte("DREBAKQJ")
+
+// 第二款的路數賠付（線注倍數），連線數 3、4、5。
+var pays = map[byte][3]int64{
+	'D': {20, 75, 300}, 'R': {15, 45, 150}, 'E': {10, 30, 90}, 'B': {8, 20, 60},
+	'A': {4, 10, 40}, 'K': {4, 9, 30}, 'Q': {3, 8, 25}, 'J': {2, 6, 20},
+}
+
+const units = 25 // 總押注 = 25 × 線注
+
+var strips [][]byte
+
+func init() {
+	for _, t := range stripsText {
+		s := []byte(strings.ReplaceAll(t, " ", ""))
+		if len(s) != 30 {
+			panic(fmt.Sprintf("輪帶長度 %d", len(s)))
+		}
+		strips = append(strips, s)
+	}
+}
+
+// ways 判獎：回傳線注倍數的贏分與中獎格（位元 r*3+row）。
+func ways(win *[5][3]byte) (int64, uint16) {
+	var total int64
+	var mask uint16
+	for _, s := range paying {
+		n := 0
+		prod := int64(1)
+		var m uint16
+		for r := 0; r < 5; r++ {
+			c := 0
+			for y := 0; y < rows; y++ {
+				if win[r][y] == s || win[r][y] == 'W' {
+					c++
+					m |= 1 << (r*3 + y)
+				}
+			}
+			if c == 0 {
+				break
+			}
+			n++
+			prod *= int64(c)
+		}
+		if n >= 3 {
+			total += pays[s][n-3] * prod
+			// 只留前 n 輪的格
+			var keep uint16
+			for r := 0; r < n; r++ {
+				keep |= 7 << (r * 3)
+			}
+			mask |= m & keep
+		}
+	}
+	return total, mask
+}
+
+type u128 struct{ hi, lo uint64 }
+
+func (a *u128) add(x uint64) {
+	var c uint64
+	a.lo, c = bits.Add64(a.lo, x, 0)
+	a.hi += c
+}
+
+func (a *u128) addSq(x uint64) {
+	hi, lo := bits.Mul64(x, x)
+	var c uint64
+	a.lo, c = bits.Add64(a.lo, lo, 0)
+	a.hi += hi + c
+}
+
+func (a u128) big() *big.Int {
+	b := new(big.Int).SetUint64(a.hi)
+	b.Lsh(b, 64)
+	return b.Add(b, new(big.Int).SetUint64(a.lo))
+}
+
+// 倍數軌：第 i 次判獎（0 起）的倍數。
+var ladder = []int64{1, 3, 6, 12, 24, 48}
+
+const maxCascades = 50
+
+type acc struct {
+	combos      uint64
+	baseSum     u128 // 基本局路數贏分（線注）
+	baseSq      u128
+	coinHist    [16]uint64 // 盤面礦石數的分布
+	cartHist    [16]uint64 // 盤面礦車數的分布
+	casSum      u128       // 連消總贏分（線注）
+	casSq       u128
+	casMax      uint64
+	casMaxSteps int
+	stepsHist   [maxCascades + 2]uint64
+	casHit      uint64
+}
+
+func (a *acc) merge(b *acc) {
+	a.combos += b.combos
+	for _, p := range []struct{ d, s *u128 }{{&a.baseSum, &b.baseSum}, {&a.baseSq, &b.baseSq}, {&a.casSum, &b.casSum}, {&a.casSq, &b.casSq}} {
+		var c uint64
+		p.d.lo, c = bits.Add64(p.d.lo, p.s.lo, 0)
+		p.d.hi += p.s.hi + c
+	}
+	for i := range a.coinHist {
+		a.coinHist[i] += b.coinHist[i]
+		a.cartHist[i] += b.cartHist[i]
+	}
+	if b.casMax > a.casMax {
+		a.casMax = b.casMax
+	}
+	if b.casMaxSteps > a.casMaxSteps {
+		a.casMaxSteps = b.casMaxSteps
+	}
+	for i := range a.stepsHist {
+		a.stepsHist[i] += b.stepsHist[i]
+	}
+	a.casHit += b.casHit
+}
+
+// cascade：從停點開始連消，回傳總贏分（線注）與判獎次數。
+func cascade(stops [5]int) (int64, int) {
+	var win [5][3]byte
+	var top [5]int
+	for r := 0; r < 5; r++ {
+		top[r] = stops[r]
+		for y := 0; y < 3; y++ {
+			win[r][y] = strips[r][(stops[r]+y)%30]
+		}
+	}
+	var total int64
+	for step := 0; ; step++ {
+		w, mask := ways(&win)
+		if w == 0 {
+			return total, step
+		}
+		if step >= maxCascades {
+			panic("連消超過上限")
+		}
+		mul := ladder[min(step, len(ladder)-1)]
+		total += w * mul
+		for r := 0; r < 5; r++ {
+			var keep []byte
+			k := 0
+			for y := 0; y < 3; y++ {
+				if mask&(1<<(r*3+y)) != 0 {
+					k++
+				} else {
+					keep = append(keep, win[r][y])
+				}
+			}
+			if k == 0 {
+				continue
+			}
+			top[r] = ((top[r]-k)%30 + 30) % 30
+			col := make([]byte, 0, 3)
+			for i := 0; i < k; i++ {
+				col = append(col, strips[r][(top[r]+i)%30])
+			}
+			col = append(col, keep...)
+			copy(win[r][:], col)
+		}
+	}
+}
+
+func exhaust() *acc {
+	var wg sync.WaitGroup
+	res := make([]*acc, 30)
+	sem := make(chan struct{}, runtime.NumCPU())
+	for s0 := 0; s0 < 30; s0++ {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(s0 int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			a := &acc{}
+			var stops [5]int
+			stops[0] = s0
+			var win [5][3]byte
+			for s1 := 0; s1 < 30; s1++ {
+				for s2 := 0; s2 < 30; s2++ {
+					for s3 := 0; s3 < 30; s3++ {
+						for s4 := 0; s4 < 30; s4++ {
+							stops = [5]int{s0, s1, s2, s3, s4}
+							coins, carts := 0, 0
+							for r := 0; r < 5; r++ {
+								for y := 0; y < 3; y++ {
+									c := strips[r][(stops[r]+y)%30]
+									win[r][y] = c
+									if c == 'O' {
+										coins++
+									} else if c == 'C' {
+										carts++
+									}
+								}
+							}
+							a.combos++
+							b, _ := ways(&win)
+							a.baseSum.add(uint64(b))
+							a.baseSq.addSq(uint64(b))
+							a.coinHist[coins]++
+							a.cartHist[carts]++
+							cw, steps := cascade(stops)
+							a.casSum.add(uint64(cw))
+							a.casSq.addSq(uint64(cw))
+							if uint64(cw) > a.casMax {
+								a.casMax = uint64(cw)
+							}
+							if steps > a.casMaxSteps {
+								a.casMaxSteps = steps
+							}
+							a.stepsHist[steps]++
+							if cw > 0 {
+								a.casHit++
+							}
+						}
+					}
+				}
+			}
+			res[s0] = a
+		}(s0)
+	}
+	wg.Wait()
+	all := &acc{}
+	for _, a := range res {
+		all.merge(a)
+	}
+	return all
+}
+
+func rat(a, b *big.Int) *big.Rat { return new(big.Rat).SetFrac(a, b) }
+func f(r *big.Rat) string        { x, _ := r.Float64(); return fmt.Sprintf("%.4f%%", x*100) }
+
+// ---- 鎖定重轉 ----
+
+// 重轉時每個空格抽一次 cellStrip，抽到 0 號是礦石（機率 1/cellLen）。
+const cellLen = 12
+
+// 礦石的值（總押注的倍數），每個礦石各抽一次，等機率。
+var coinValues = []int64{1, 1, 1, 2, 2, 2, 3, 3, 4, 6}
+
+const (
+	grand   = 100 // 15 格全滿另加（總押注）
+	trigger = 6
+)
+
+// holdEV：從 k 顆鎖定開始，結束時的期望礦石數 E[K] 與全滿機率，精確分數。
+func holdEV(k0 int) (*big.Rat, *big.Rat) {
+	p := big.NewRat(1, cellLen)
+	q := new(big.Rat).Sub(big.NewRat(1, 1), p)
+	// memo[k][r]
+	type key struct{ k, r int }
+	memoE := map[key]*big.Rat{}
+	memoF := map[key]*big.Rat{}
+	var rec func(k, r int) (*big.Rat, *big.Rat)
+	rec = func(k, r int) (*big.Rat, *big.Rat) {
+		if k == 15 {
+			return big.NewRat(15, 1), big.NewRat(1, 1)
+		}
+		if r == 0 {
+			return big.NewRat(int64(k), 1), big.NewRat(0, 1)
+		}
+		if e, ok := memoE[key{k, r}]; ok {
+			return e, memoF[key{k, r}]
+		}
+		n := 15 - k
+		e := new(big.Rat)
+		fl := new(big.Rat)
+		for j := 0; j <= n; j++ {
+			pr := new(big.Rat).SetInt(new(big.Int).Binomial(int64(n), int64(j)))
+			pr.Mul(pr, pow(p, j))
+			pr.Mul(pr, pow(q, n-j))
+			var ee, ff *big.Rat
+			if j == 0 {
+				ee, ff = rec(k, r-1)
+			} else {
+				ee, ff = rec(k+j, 3)
+			}
+			e.Add(e, new(big.Rat).Mul(pr, ee))
+			fl.Add(fl, new(big.Rat).Mul(pr, ff))
+		}
+		memoE[key{k, r}] = e
+		memoF[key{k, r}] = fl
+		return e, fl
+	}
+	return rec(k0, 3)
+}
+
+func pow(x *big.Rat, n int) *big.Rat {
+	r := big.NewRat(1, 1)
+	for i := 0; i < n; i++ {
+		r.Mul(r, x)
+	}
+	return r
+}
+
+// ---- 跨局收集條 ----
+
+const meterN = 30
+
+// 收集條滿時發的獎（總押注的倍數），抽一次，等機率。
+var meterPrizes = []int64{3, 4, 5, 6, 8, 10, 10, 12, 15, 24}
+
+// meterRate：每局礦車數的分布 h（h[c] / total），條滿 meterN 發獎、溢出的格數留著；回傳每局觸發機率（穩態）與一圈的期望局數。
+func meterRate(h []uint64, total uint64) (*big.Rat, *big.Rat) {
+	// 穩態 π 解 π = πP，m ∈ 0..N−1。用高斯消去（big.Rat）。
+	N := meterN
+	P := make([][]*big.Rat, N)
+	trig := make([]*big.Rat, N)
+	for m := 0; m < N; m++ {
+		P[m] = make([]*big.Rat, N)
+		for j := range P[m] {
+			P[m][j] = new(big.Rat)
+		}
+		trig[m] = new(big.Rat)
+		for c, cnt := range h {
+			if cnt == 0 {
+				continue
+			}
+			pr := rat(new(big.Int).SetUint64(cnt), new(big.Int).SetUint64(total))
+			to := m + c
+			if to >= N {
+				trig[m].Add(trig[m], pr)
+				to -= N
+			}
+			P[m][to].Add(P[m][to], pr)
+		}
+	}
+	// (P^T − I) π = 0，Σπ = 1：把最後一條方程換成 Σπ = 1。
+	A := make([][]*big.Rat, N)
+	for i := 0; i < N; i++ {
+		A[i] = make([]*big.Rat, N+1)
+		for j := 0; j < N; j++ {
+			A[i][j] = new(big.Rat).Set(P[j][i])
+			if i == j {
+				A[i][j].Sub(A[i][j], big.NewRat(1, 1))
+			}
+		}
+		A[i][N] = new(big.Rat)
+	}
+	for j := 0; j <= N; j++ {
+		A[N-1][j] = big.NewRat(1, 1)
+	}
+	pi := solve(A)
+	rate := new(big.Rat)
+	for m := 0; m < N; m++ {
+		rate.Add(rate, new(big.Rat).Mul(pi[m], trig[m]))
+	}
+	cycle := new(big.Rat).Inv(rate)
+	return rate, cycle
+}
+
+func solve(A [][]*big.Rat) []*big.Rat {
+	n := len(A)
+	for c := 0; c < n; c++ {
+		p := c
+		for p < n && A[p][c].Sign() == 0 {
+			p++
+		}
+		A[c], A[p] = A[p], A[c]
+		inv := new(big.Rat).Inv(A[c][c])
+		for j := c; j <= n; j++ {
+			A[c][j].Mul(A[c][j], inv)
+		}
+		for i := 0; i < n; i++ {
+			if i == c || A[i][c].Sign() == 0 {
+				continue
+			}
+			fct := new(big.Rat).Set(A[i][c])
+			for j := c; j <= n; j++ {
+				A[i][j].Sub(A[i][j], new(big.Rat).Mul(fct, A[c][j]))
+			}
+		}
+	}
+	x := make([]*big.Rat, n)
+	for i := range x {
+		x[i] = A[i][n]
+	}
+	return x
+}
+
+func meanOf(v []int64) *big.Rat {
+	var s int64
+	for _, x := range v {
+		s += x
+	}
+	return big.NewRat(s, int64(len(v)))
+}
+
+func main() {
+	t0 := time.Now()
+	a := exhaust()
+	el := time.Since(t0)
+	total := new(big.Int).SetUint64(a.combos)
+	U := big.NewInt(units)
+	den := new(big.Int).Mul(total, U)
+
+	fmt.Printf("窮舉 %d 個停點組合（每個跑基本局判獎＋完整連消），%d 核心，%.1f 秒\n", a.combos, runtime.NumCPU(), el.Seconds())
+
+	base := rat(a.baseSum.big(), den)
+	fmt.Printf("\n基本局路數 RTP（示意輪帶）：%s ≈ %s\n", base.RatString(), f(base))
+
+	// 鎖定重轉
+	fmt.Println("\n== 鎖定重轉 ==")
+	fmt.Printf("盤面礦石數分布：%v\n", a.coinHist[:10])
+	ev := meanOf(coinValues)
+	trig := new(big.Rat)
+	feat := new(big.Rat)
+	for k := trigger; k <= 15; k++ {
+		if a.coinHist[k] == 0 {
+			continue
+		}
+		pk := rat(new(big.Int).SetUint64(a.coinHist[k]), total)
+		trig.Add(trig, pk)
+		e, full := holdEV(k)
+		v := new(big.Rat).Mul(e, ev)
+		v.Add(v, new(big.Rat).Mul(full, big.NewRat(grand, 1)))
+		feat.Add(feat, new(big.Rat).Mul(pk, v))
+		if k <= 8 {
+			ef, _ := e.Float64()
+			ff, _ := full.Float64()
+			fmt.Printf("  從 %d 顆開始：結束時期望 %.4f 顆，全滿機率 %.3e\n", k, ef, ff)
+		}
+	}
+	tf, _ := trig.Float64()
+	fmt.Printf("觸發機率 %s ≈ 1/%.1f\n", trig.RatString(), 1/tf)
+	{
+		sk, sf := new(big.Rat), new(big.Rat)
+		for k := trigger; k <= 15; k++ {
+			if a.coinHist[k] == 0 {
+				continue
+			}
+			pk := rat(new(big.Int).SetUint64(a.coinHist[k]), total)
+			e, full := holdEV(k)
+			sk.Add(sk, new(big.Rat).Mul(pk, e))
+			sf.Add(sf, new(big.Rat).Mul(pk, full))
+		}
+		skf, _ := sk.Float64()
+		sff, _ := sf.Float64()
+		evf, _ := ev.Float64()
+		fmt.Printf("Σ P(k)E[K|k] = %.6f；Σ P(k)P(全滿|k) = %.3e；礦石平均值 %.4f；每次觸發平均 %.2f 顆\n", skf, sff, evf, skf/tf)
+	}
+	fmt.Printf("重轉部分 RTP：%s ≈ %s\n", feat.RatString(), f(feat))
+	holdTotal := new(big.Rat).Add(base, feat)
+	fmt.Printf("鎖定重轉總 RTP：%s ≈ %s\n", holdTotal.RatString(), f(holdTotal))
+
+	// 連消
+	fmt.Println("\n== 連消掉落＋倍數軌（倍數 1,3,6,12,24,48）==")
+	cas := rat(a.casSum.big(), den)
+	fmt.Printf("RTP：%s ≈ %s\n", cas.RatString(), f(cas))
+	fmt.Printf("命中頻率 %.4f%%；最大贏分 %d 線注 = %.1f 總押注；最多連 %d 次判獎\n",
+		float64(a.casHit)/float64(a.combos)*100, a.casMax, float64(a.casMax)/units, a.casMaxSteps)
+	fmt.Printf("有贏分的判獎次數分布（0 = 沒中、1 = 中一次沒連下去）：%v\n", a.stepsHist[:min(a.casMaxSteps+1, len(a.stepsHist))])
+	// 變異數（總押注²）
+	n := new(big.Rat).SetInt(total)
+	m2 := new(big.Rat).Quo(new(big.Rat).SetInt(a.casSq.big()), n)
+	m2.Quo(m2, big.NewRat(units*units, 1))
+	vr := new(big.Rat).Sub(m2, new(big.Rat).Mul(cas, cas))
+	vf, _ := vr.Float64()
+	fmt.Printf("變異數（總押注²）≈ %.4f\n", vf)
+	// 要調到 96% 需要的單位數
+	cf, _ := cas.Float64()
+	fmt.Printf("若只改單位數，%d × %.4f / 0.96 ≈ %.2f\n", units, cf, units*cf/0.96)
+
+	// 收集條
+	fmt.Println("\n== 跨局收集條（每個押注一條，滿 30 格）==")
+	fmt.Printf("每局礦車數分布：%v\n", a.cartHist[:8])
+	rate, cycle := meterRate(a.cartHist[:], a.combos)
+	rf, _ := rate.Float64()
+	cyf, _ := cycle.Float64()
+	fmt.Printf("每局觸發機率（穩態）%s ≈ 1/%.2f；一圈期望 %.2f 局\n", rate.RatString(), 1/rf, cyf)
+	prize := meanOf(meterPrizes)
+	bonus := new(big.Rat).Mul(rate, prize)
+	fmt.Printf("收集獎 RTP：%s ≈ %s\n", bonus.RatString(), f(bonus))
+	vals := meterValue(a.cartHist[:], a.combos, prize)
+	for _, m := range []int{10, 20, 29} {
+		vf, _ := vals[m].Float64()
+		fmt.Printf("  收集條在 %d 格時，比 0 格多值 %.3f 個總押注\n", m, vf)
+	}
+	mt := new(big.Rat).Add(base, bonus)
+	fmt.Printf("收集條總 RTP：%s ≈ %s\n", mt.RatString(), f(mt))
+	if len(os.Args) > 1 {
+		fmt.Println(os.Args[1:])
+	}
+}
+
+// meterValue：收集條在 m 格時，比 0 格多值多少（總押注），解 h(m) = r(m) − g + Σ P(m,m') h(m')，h(0) = 0。
+func meterValue(h []uint64, total uint64, prize *big.Rat) []*big.Rat {
+	N := meterN
+	P := make([][]*big.Rat, N)
+	r := make([]*big.Rat, N)
+	for m := 0; m < N; m++ {
+		P[m] = make([]*big.Rat, N)
+		for j := range P[m] {
+			P[m][j] = new(big.Rat)
+		}
+		r[m] = new(big.Rat)
+		for c, cnt := range h {
+			if cnt == 0 {
+				continue
+			}
+			pr := rat(new(big.Int).SetUint64(cnt), new(big.Int).SetUint64(total))
+			to := m + c
+			if to >= N {
+				r[m].Add(r[m], new(big.Rat).Mul(pr, prize))
+				to -= N
+			}
+			P[m][to].Add(P[m][to], pr)
+		}
+	}
+	// 未知數：h(1..N−1) 與 g；方程 m = 0..N−1：h(m) − Σ P h + g = r(m)，h(0) = 0。
+	A := make([][]*big.Rat, N)
+	for m := 0; m < N; m++ {
+		A[m] = make([]*big.Rat, N+1)
+		for j := range A[m] {
+			A[m][j] = new(big.Rat)
+		}
+		// 欄 0 放 g，欄 j（1..N−1）放 h(j)
+		A[m][0].SetInt64(1)
+		for j := 1; j < N; j++ {
+			A[m][j].Neg(P[m][j])
+			if j == m {
+				A[m][j].Add(A[m][j], big.NewRat(1, 1))
+			}
+		}
+		A[m][N].Set(r[m])
+	}
+	x := solve(A)
+	out := make([]*big.Rat, N)
+	out[0] = new(big.Rat)
+	for j := 1; j < N; j++ {
+		out[j] = x[j]
+	}
+	return out
+}
