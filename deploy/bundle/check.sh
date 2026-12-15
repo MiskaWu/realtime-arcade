@@ -679,9 +679,12 @@ for f in "$dir"/quadlet/*.container; do
     wanted "$n" "Secret=$v" && continue
     [[ "$v" != *,type=mount,* ]] ||
       err "$n" "Secret=$v：掛成檔案的秘密只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
-    # 統計連線的憑據與營運金鑰（裁決 D-2026-12-15-D-01）：名稱或目標像它們的，不分大小寫，只收表給的（範本直接寫、改名、換變數名都擋）
+    # 統計連線的憑據與營運金鑰（裁決 D-2026-12-15-D-01）：名稱或目標像它們的，不分大小寫，只收表給的（範本直接寫、改名、換變數名都擋）。
+    # 名稱去掉專案前綴後含 SVC、OPSKEY、OPS-KEY、OPS_KEY 就算；目標在選項的哪個位置都算（target 後面多參數、排在 type 前面）
     u=${v^^}
-    [[ ! "$u" =~ ^[A-Z0-9_-]+_(SVC|OPS_KEY)_ && ! "$u" =~ ,TARGET=MR_OPS_KEY($|_) ]] ||
+    sn=${u%%,*}
+    sn=${sn#"${project^^}_"}
+    [[ ! "$sn" =~ (SVC|OPS[-_]?KEY) && ! "$u" =~ (^|,)TARGET=MR_OPS_KEY(,|_|$) ]] ||
       err "$n" "Secret=$v：內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
   done < <(vals "$f" Container Secret)
   while IFS='=' read -r k v; do

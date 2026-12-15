@@ -806,6 +806,13 @@ bo_cases=(
   "營運金鑰的名稱改大寫|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_OPS_KEY_slots,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
   "內部連線憑據改放環境變數|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc_slots,type=env,target=MR_SVC'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
   "營運金鑰寫成明文變數|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_OPS_KEY=abc'|不寫成 Environment="
+  # 換寫法（資安快審 #2 C 顆）：目標後面多參數、目標排在掛法前面、名稱用連字號或黏在一起、前綴後直接是 svc
+  "營運金鑰的目標後面多參數|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_x_admin,type=env,target=MR_OPS_KEY,mode=0400'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的目標排在掛法前面|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_x_admin,target=MR_OPS_KEY,type=env'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的名稱用連字號|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_ops-key,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "營運金鑰的名稱黏在一起|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_opskey,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "內部連線憑據的名稱用連字號|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc-slots,type=mount,target=svc'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
+  "內部連線憑據的名稱前綴後直接是 svc|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_svc,type=env,target=MR_X'|內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv"
 )
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
