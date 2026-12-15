@@ -61,6 +61,43 @@ for s in "$@"; do
 done
 [[ "$seen" == *" memory-rush "* ]] || die "遊戲清單一定要有 memory-rush：資料庫、遷移、備份是它的"
 
+# 營運後台的統計連線（驗收 d-backoffice-real C 顆、ADR-0006）：接上的遊戲列在 deploy/next-stats-games.txt，
+# 只有預備環境有；正式環境永遠不接（ADR-0006 決策 5）。那張清單和營運後台預備站設定打開公開開關的那幾款相同（後台的測試綁住），
+# 後台只對打開的那幾款讀憑據與營運金鑰，所以「部署接上」和「後台會去問」是同一張清單。
+#   接上的遊戲的單元：__STATS_LINK__ 換成統計監聽的變數與秘密（內部連線憑證掛成檔案、營運金鑰）；沒接上的換成空字串
+#   營運後台的單元：__STATS_CLIENT__ 換成後台自己的內部連線憑證與每款的營運金鑰
+STATS_PORT=9100 # 等於後台預備站設定的 link.port（後台的測試綁住）
+stats_links=()
+if [[ "$env" == next ]]; then
+  list=${NEXT_STATS_GAMES:-$root/deploy/next-stats-games.txt} # 測試可以換一份（同 DEPLOY_SERVICES）
+  [[ -f "$list" ]] || die "找不到 $list"
+  mapfile -t stats_links < <(sed 's/#.*//' "$list" | tr -s '[:space:]' '\n' | sed '/^$/d')
+  for g in "${stats_links[@]}"; do
+    k=$(svc kind "$g") || die "deploy/next-stats-games.txt 寫了「$g」，查不到它是什麼服務"
+    [[ "$k" == game ]] || die "deploy/next-stats-games.txt 寫了「$g」，它不是遊戲（是 $k）"
+  done
+fi
+# stats_lines <遊戲>：接上了就印那款單元要加的幾行，沒接上印空字串
+stats_lines() {
+  local g=$1 u=${1//-/_} x
+  for x in "${stats_links[@]}"; do
+    [[ "$x" == "$g" ]] || continue
+    printf '%s\n' "Environment=MR_STATS_PORT=$STATS_PORT" "Environment=MR_EDGE_NET=172.30.0.0/24" "Environment=MR_PROJECT=$project" \
+      "Environment=MR_SLOT=%i" "Secret=${project}_svc_$u,type=mount,target=/run/secrets/svc" "Secret=${project}_ops_key_$u,type=env,target=MR_OPS_KEY"
+    return 0
+  done
+}
+# client_lines：營運後台要加的幾行（有接上任何一款才有）。暫停中（next-skip-games）的那款照樣給金鑰：後台照設定去問、問不到就顯示「暫時無法判斷」
+client_lines() {
+  local g u
+  ((${#stats_links[@]})) || return 0
+  echo "Secret=${project}_svc_backoffice,type=mount,target=/run/secrets/svc"
+  for g in "${stats_links[@]}"; do
+    u=${g//-/_}
+    echo "Secret=${project}_ops_key_$u,type=env,target=MR_OPS_KEY_${u^^}"
+  done
+}
+
 # 大廳頁：上架清單決定哪幾款標「預覽版」（正式環境只放上架的，所以不會出現）；放了的後台是連結
 released=$(svc released) || die "讀不到上架清單（deploy/ci/services.sh released）"
 trial=$(svc trial) || die "讀不到試營運的遊戲（deploy/ci/services.sh trial）"
@@ -80,7 +117,9 @@ fill() {
   if [[ -n "${2-}" ]]; then
     filled=${filled//__GAME__/"$2"}
     filled=${filled//__GAME_COOKIE__/"${2//-/_}_slot"}
+    [[ "$filled" != *__STATS_LINK__* ]] || filled=${filled//__STATS_LINK__/"$(stats_lines "$2")"}
   fi
+  [[ "$filled" != *__STATS_CLIENT__* ]] || filled=${filled//__STATS_CLIENT__/"$(client_lines)"}
   filled=${filled//__GAME_BLOCKS__/"$blocks"}
   filled=${filled//__GAME_PREFIXES__/"$prefixes"}
   filled=${filled//__PROJECT__/"$project"}

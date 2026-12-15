@@ -2,7 +2,7 @@
 # 由 deploy/bundle/build.sh 產生：只在 backoffice 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__、__BUILD__ 會換成實際值。
 # 檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，check.sh 擋）。
 # 模式看 MR_STAGE（platform/backoffice/README.md）：prod 是示範資料（契約替身與演練 bot 的數字）；next 讀內嵌的預備站設定、跑正式模式，
-# 開關打開的遊戲才經 svclink 去問（這一版三款都關，所以不連遊戲、不拿秘密）。兩種都不連資料庫，狀態放容器的暫存資料夾，重啟就重來。
+# 開關打開的遊戲才經 svclink 去問（憑據是下面「統計連線的憑據」那幾行，只有預備環境有；正式環境不連遊戲、不拿秘密）。兩種都不連資料庫，狀態放容器的暫存資料夾，重啟就重來。
 [Unit]
 Description=realtime-arcade 營運後台（__PROJECT__，位子 %i）
 
@@ -23,6 +23,9 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 Environment=MR_STAGE=__STAGE__
 Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
+# 統計連線的憑據（ADR-0006）：deploy/next-stats-games.txt 列了任何一款時（只有預備環境），build.sh 換成後台自己的內部連線憑證（掛成檔案）與每款的營運金鑰 MR_OPS_KEY_<遊戲>；
+# 沒列任何一款、或正式環境時換成空行，後台不讀憑據
+__STATS_CLIENT__
 HealthCmd=CMD /app/bin/healthcheck
 HealthInterval=5s
 HealthTimeout=4s

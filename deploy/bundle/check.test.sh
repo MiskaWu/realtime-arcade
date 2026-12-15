@@ -203,6 +203,44 @@ if grep -q 'MR_STAGE' "$qp/$project-x-slots@.container" "$qp/$project-memory-rus
 else
   echo "通過：只有營運後台的單元帶 MR_STAGE"
 fi
+# 營運後台的統計連線（驗收 d-backoffice-real BR13、ADR-0006）：預備包裡 deploy/next-stats-games.txt 列的百家樂帶統計監聽的六行，
+# 營運後台帶自己的內部連線憑證與百家樂的營運金鑰；沒列的遊戲與 GM 一行都沒有。正式包裡任何單元都沒有
+for l in "Environment=MR_STATS_PORT=9100" "Environment=MR_EDGE_NET=172.30.0.0/24" "Environment=MR_PROJECT=$project" "Environment=MR_SLOT=%i" \
+  "Secret=${project}_svc_baccarat,type=mount,target=/run/secrets/svc" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY"; do
+  has_line "預備包的百家樂接上統計：$l" "$qp/$project-x-baccarat@.container" "$l"
+done
+has_line "預備包的營運後台掛自己的內部連線憑證" "$qp/$project-x-backoffice@.container" "Secret=${project}_svc_backoffice,type=mount,target=/run/secrets/svc"
+has_line "預備包的營運後台拿百家樂的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT"
+stats_re='^(Environment|Secret)=.*(MR_STATS_PORT|MR_EDGE_NET|MR_PROJECT|MR_SLOT|MR_OPS_KEY|_svc_|_ops_key_|type=mount)' # 只看設定行：範本的註解會提到這些名字
+if grep -qE "$stats_re" "$qp/$project-x-slots@.container" "$qp/$project-memory-rush@.container" "$qp/$project-x-gm@.container"; then
+  echo "失敗：沒列在清單的遊戲或 GM 帶了統計連線的行"; fail=1
+else
+  echo "通過：沒列在清單的遊戲與 GM 沒有統計連線的行"
+fi
+for b in prod-bo prod-gm; do
+  if [[ -d "$tmp/$b/arcade" ]] && ! grep -rqE "$stats_re" "$tmp/$b/arcade/quadlet"; then
+    echo "通過：正式包（$b）沒有統計連線的行與內部連線憑證（ADR-0006 決策 5）"
+  else
+    echo "失敗：正式包（$b）有統計連線的行，或沒產生出來"; fail=1
+  fi
+done
+# 清單換一份（NEXT_STATS_GAMES，同 DEPLOY_SERVICES）：空的就誰都不接、後台不拿秘密；寫了不是遊戲的就不產生；
+# 寫了搶記憶體（它自己的範本沒有統計連線的佔位）就被 check.sh 擋，不會默默少接
+: >"$tmp/stats-none.txt"
+if NEXT_STATS_GAMES="$tmp/stats-none.txt" "$here/build.sh" "$project" "$image" "$domain" "$tmp/stats-none" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1 &&
+  ! grep -rqE "$stats_re" "$tmp/stats-none/$project/quadlet"; then
+  echo "通過：清單是空的時誰都不接，營運後台不拿秘密"
+else
+  echo "失敗：清單是空的時應該產生得出來、而且沒有統計連線的行："; sed 's/^/  /' "$tmp/build.log"; fail=1
+fi
+printf 'gm\n' >"$tmp/stats-gm.txt"
+if NEXT_STATS_GAMES="$tmp/stats-gm.txt" "$here/build.sh" "$project" "$image" "$domain" "$tmp/stats-gm" baccarat memory-rush gm backoffice >"$tmp/bad.log" 2>&1; then
+  echo "失敗：清單寫了不是遊戲的 gm 卻產生出來了"; fail=1
+elif grep -q '它不是遊戲' "$tmp/bad.log"; then echo "通過：清單寫了不是遊戲的服務就不產生"; else echo "失敗：清單寫了 gm，訊息沒提到「它不是遊戲」："; sed 's/^/  /' "$tmp/bad.log"; fail=1; fi
+printf 'baccarat\nmemory-rush\n' >"$tmp/stats-mr.txt"
+if NEXT_STATS_GAMES="$tmp/stats-mr.txt" "$here/build.sh" "$project" "$image" "$domain" "$tmp/stats-mr" baccarat memory-rush backoffice >"$tmp/bad.log" 2>&1; then
+  echo "失敗：清單寫了範本沒有佔位的搶記憶體卻產生出來了"; fail=1
+elif grep -q 'memory-rush 列在 deploy/next-stats-games.txt，單元卻沒有統計連線的行' "$tmp/bad.log"; then echo "通過：清單上的遊戲沒接上就擋"; else echo "失敗：清單寫了搶記憶體，訊息不對："; sed 's/^/  /' "$tmp/bad.log"; fail=1; fi
 # 部署版本取自標籤：只有摘要、沒有標籤的映像不收（不然遊戲回報的版本與後台允許的版本對不起來）
 digest_only="${image%:*}@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 if "$here/build.sh" "$project" "$digest_only" "$domain" "$tmp/digest-only" memory-rush >"$tmp/bad.log" 2>&1; then
@@ -537,7 +575,7 @@ bo_cases=(
   "營運後台拿了 GM 的變數|add_to Container $u_bo 'Environment=MR_GM_ENV=staging'|不給平台服務 gm 的變數"
   "營運後台多了範本沒有的變數|add_to Container $u_bo 'Environment=MR_WEB_DIR=/app/backoffice/web'|只收範本的環境變數"
   "營運後台拿了自己的權杖|add_to Container $u_bo 'Secret=${project}_backoffice_token,type=env,target=MR_BACKOFFICE_TOKEN'|不給平台服務 backoffice 的權杖"
-  "營運後台拿了遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|平台服務的單元不收 Secret="
+  "營運後台拿了遊戲的秘密|add_to Container $u_bo 'Secret=${project}_jwt_secret,type=env,target=MR_JWT_SECRET'|的統計連線只收自己的內部連線憑證"
   "營運後台拿了統計端點的網址|add_to Container $u_bo 'Environment=MR_BACKOFFICE_STATS_URL=http://$project-memory-rush-a:9100'|不給平台服務 backoffice 的變數"
   "營運後台加入資料庫的網路|add_to Container $u_bo 'Network=$project.network'|平台服務的單元只加入 edge.network"
   "營運後台掛了卷|add_to Container $u_bo 'Volume=$project-db.volume:/var/lib/backoffice'|平台服務的單元不收 Volume="
@@ -554,6 +592,28 @@ bo_cases=(
   "遊戲單元寫了營運後台的環境|add_to Container quadlet/$project-x-slots@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
   "GM 帶了部署版本|add_to Container $u_gm 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   "資料庫帶了部署版本|add_to Container quadlet/$project-db.container 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
+  # 營運後台的統計連線（驗收 BR13）：接上的遊戲恰好六行、憑證與金鑰是自己的；營運後台只收自己的憑證與各款的金鑰；別的單元一行都沒有
+  "百家樂的統計埠改了|sed -i.bak 's/^Environment=MR_STATS_PORT=9100\$/Environment=MR_STATS_PORT=9200/' $u_bac|恰好是這六行"
+  "百家樂少了位子|sed -i.bak '/^Environment=MR_SLOT=/d' $u_bac|恰好是這六行"
+  "百家樂的專案寫成正式環境|sed -i.bak 's/^Environment=MR_PROJECT=.*/Environment=MR_PROJECT=arcade/' $u_bac|恰好是這六行"
+  "百家樂掛了老虎機的內部連線憑證|sed -i.bak 's/_svc_baccarat,/_svc_slots,/' $u_bac|恰好是這六行"
+  "百家樂拿了營運後台的內部連線憑證|sed -i.bak 's/_svc_baccarat,/_svc_backoffice,/' $u_bac|恰好是這六行"
+  "百家樂多拿一把別款的營運金鑰|add_to Container $u_bac 'Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS'|恰好是這六行"
+  "百家樂把憑證掛到別的路徑|sed -i.bak 's#,type=mount,target=/run/secrets/svc#,type=mount,target=/etc/svc#' $u_bac|Secret="
+  "百家樂的憑證改成環境變數|sed -i.bak 's#_svc_baccarat,type=mount,target=/run/secrets/svc#_svc_baccarat,type=env,target=MR_SVC#' $u_bac|恰好是這六行"
+  "沒列在清單的老虎機也接上|for l in 'Environment=MR_STATS_PORT=9100' 'Environment=MR_EDGE_NET=172.30.0.0/24' 'Environment=MR_PROJECT=$project' 'Environment=MR_SLOT=%i' 'Secret=${project}_svc_slots,type=mount,target=/run/secrets/svc' 'Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY'; do add_to Container quadlet/$project-x-slots@.container \"\$l\"; done|slots 不在 deploy/next-stats-games.txt"
+  "搶記憶體開了統計監聽|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_STATS_PORT=9100'|memory-rush 不在 deploy/next-stats-games.txt"
+  "老虎機拿了百家樂的營運金鑰|add_to Container quadlet/$project-x-slots@.container 'Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY'|slots 不在 deploy/next-stats-games.txt"
+  "資料庫掛了內部連線憑證|add_to Container quadlet/$project-db.container 'Secret=${project}_svc_backoffice,type=mount,target=/run/secrets/svc'|統計連線的行只給接上的遊戲"
+  "遷移拿了營運金鑰|add_to Container quadlet/$project-migrate.container 'Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY'|統計連線的行只給接上的遊戲"
+  "GM 掛了營運後台的內部連線憑證|add_to Container $u_gm 'Secret=${project}_svc_backoffice,type=mount,target=/run/secrets/svc'|平台服務的單元不收 Secret="
+  "GM 拿了百家樂的營運金鑰|add_to Container $u_gm 'Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT'|平台服務的單元不收 Secret="
+  "營運後台少了自己的內部連線憑證|sed -i.bak '/_svc_backoffice,/d' $u_bo|卻沒掛自己的內部連線憑證"
+  "營運後台少了百家樂的營運金鑰|sed -i.bak '/_ops_key_baccarat,/d' $u_bo|baccarat 接上了統計，backoffice 卻沒有它的營運金鑰"
+  "營運後台掛了百家樂的內部連線憑證|sed -i.bak 's/_svc_backoffice,/_svc_baccarat,/' $u_bo|的統計連線只收自己的內部連線憑證"
+  "營運後台的金鑰變數對不上遊戲|sed -i.bak 's/target=MR_OPS_KEY_BACCARAT/target=MR_OPS_KEY_SLOTS/' $u_bo|的統計連線只收自己的內部連線憑證"
+  "營運後台拿了不存在的遊戲的金鑰|add_to Container $u_bo 'Secret=${project}_ops_key_poker,type=env,target=MR_OPS_KEY_POKER'|營運金鑰的 poker 不是認得的遊戲"
+  "營運後台開了統計監聽|add_to Container $u_bo 'Environment=MR_STATS_PORT=9100'|只收範本的環境變數"
 )
 prod_cases=(
   "正式包的容器名稱用預備環境的名稱|sed -i.bak 's#^ContainerName=.*#ContainerName=arcade-next-baccarat-%i#' quadlet/arcade-x-baccarat@.container|ContainerName="
@@ -565,6 +625,11 @@ prod_cases=(
 # 放了營運後台的正式包才看得出來的案例：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲
 prod_bo_cases=(
   "正式包的營運後台跑預備的正式模式|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=next/' quadlet/arcade-x-backoffice@.container|MR_STAGE=next"
+  # 正式環境沒有到遊戲的連線（ADR-0006 決策 5）：統計連線的行一行都不收
+  "正式包的營運後台掛了內部連線憑證|add_to Container quadlet/arcade-x-backoffice@.container 'Secret=arcade_svc_backoffice,type=mount,target=/run/secrets/svc'|統計連線的行只在預備環境"
+  "正式包的營運後台拿了營運金鑰|add_to Container quadlet/arcade-x-backoffice@.container 'Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT'|統計連線的行只在預備環境"
+  "正式包的百家樂開了統計監聽|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_STATS_PORT=9100'|統計連線的行只在預備環境"
+  "正式包的百家樂掛了內部連線憑證|add_to Container quadlet/arcade-x-baccarat@.container 'Secret=arcade_svc_baccarat,type=mount,target=/run/secrets/svc'|統計連線的行只在預備環境"
 )
 
 for c in "${cases[@]/#/good|}" "${multi_cases[@]/#/multi|}" "${gm_cases[@]/#/gm|}" "${bo_cases[@]/#/plat|}" "${prod_cases[@]/#/prod|}" "${prod_bo_cases[@]/#/prod-bo|}"; do

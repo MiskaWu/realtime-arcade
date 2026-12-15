@@ -1,0 +1,6 @@
+# 預備環境接上營運後台統計連線的遊戲，一行一款，# 後面是註解。deploy/bundle/build.sh 讀它（ADR-0006；正式環境一律不接，沒有這種檔）。
+# 這張清單要和營運後台預備站設定（platform/backoffice/sites/next.yaml）打開公開開關的那幾款一模一樣：
+# 後台只對打開的那幾款讀憑據與營運金鑰，部署也只給那幾款，兩邊是同一件事。不一樣時後台的 TestSiteStatsLinkMatchesDeploy 紅。
+# 加一款之前，擁有者要先把那款的內部連線憑證（/arcade-next/svc_<遊戲>）與營運金鑰（/arcade-next/ops_key_<遊戲>）放進 Parameter Store：
+# 單元引用不存在的秘密，整次部署會失敗。
+baccarat

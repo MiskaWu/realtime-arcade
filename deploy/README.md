@@ -190,9 +190,12 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`：伺服器是 GM 線
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不拿秘密、不連遊戲與資料庫、不掛卷；
 環境變數只放伺服器讀的 `MR_ADDR`、照程式實際寫的 `MR_SHUTDOWN_TIMEOUT_MS`（10 秒）與對外服務都要的 `MR_TRUSTED_PROXIES`、`GOMEMLIMIT`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
-營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；這一版不拿秘密、不連遊戲與資料庫、不掛卷（狀態在容器的暫存資料夾，重啟就重來；接上第一款遊戲時才加憑據與營運金鑰）；
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫、不掛卷（狀態在容器的暫存資料夾，重啟就重來）；秘密只有預備環境的統計連線那幾個（下面「營運後台的統計連線」）；
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
 `check.sh` 另外擋：營運後台的 `MR_STAGE` 不等於這個專案的環境（正式環境寫成 `next` 就會去連遊戲；預備環境漏寫就一直是示範）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+
+**營運後台的統計連線**（ADR-0006、裁決 [D-2026-12-15-D-01](../docs/decisions/2026-12-15-D-01.md)）：只有預備環境；接上的遊戲列在 [`next-stats-games.txt`](next-stats-games.txt)（一行一款，要和營運後台預備站設定打開公開開關的那幾款相同，後台的 `TestSiteStatsLinkMatchesDeploy` 綁住）。`build.sh` 把遊戲範本的 `__STATS_LINK__` 換成六行：`MR_STATS_PORT=9100`、`MR_EDGE_NET=172.30.0.0/24`、`MR_PROJECT=<專案>`、`MR_SLOT=%i`、`Secret=<專案>_svc_<遊戲>,type=mount,target=/run/secrets/svc`、`Secret=<專案>_ops_key_<遊戲>,type=env,target=MR_OPS_KEY`（遊戲代號的連字號換底線）；營運後台範本的 `__STATS_CLIENT__` 換成自己的憑證（`<專案>_svc_backoffice` 掛到 `/run/secrets/svc`）加清單上每款一把 `MR_OPS_KEY_<遊戲>`。沒列的、正式環境，都換成空行。
+`check.sh` 逐字核對：接上的遊戲恰好那六行、不在清單的遊戲一行都沒有、清單上放進部署包的遊戲一定接上；營運後台恰好是自己的憑證加各款的金鑰、接上的每一款都要有；其他平台服務、資料庫與遷移一行都沒有；正式環境任何單元都沒有；秘密的檔案掛載只收 `/run/secrets/svc`。秘密由擁有者放進 Parameter Store（`/<專案>/svc_<遊戲>` 等），**清單加一款之前要先放好**，單元引用不存在的秘密會讓整次部署失敗。搶記憶體自己的範本還沒有 `__STATS_LINK__`，列進清單就擋。
 
 **不呼叫遊戲**：GM 呼叫百家樂的內部端點（私有網路與權杖）依裁決 [D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md) 的丙拆出這次的範圍，交件後從新的 main 另開。
 這次的 GM 不拿百家樂的網址與權杖，顯示百家樂沒部署。

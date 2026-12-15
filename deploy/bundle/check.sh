@@ -29,8 +29,10 @@
 #   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙；服務清單照 deploy/services.json）：任何單元都不拿平台服務的權杖
 #     （秘密名稱 <專案>_<服務>_token 不分大小寫、target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數（自己的單元也不寫），
 #     也不開內部端點（MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR）；
-#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=、Volume=、Exec=、Requires=、After=、
+#     平台服務自己的單元只放進 envs 列了的環境、只加入 edge.network、不收 Secret=（stats_client 的統計連線例外，見下一條）、Volume=、Exec=、Requires=、After=、
 #     Environment 只收範本的鍵（plat_env）、值不含 ://，Image 是專案的映像，Entrypoint 是 /app/<服務>/server
+#   - 營運後台的統計連線（ADR-0006）：只在預備環境；接上的遊戲恰好六行（統計埠、edge 網段、專案、位子、自己的內部連線憑證掛成檔案、自己的營運金鑰），
+#     stats_client 列的平台服務恰好是自己的內部連線憑證加各款的營運金鑰、接上的每一款都要有；其他單元一行都沒有。秘密的檔案掛載只收 /run/secrets/svc
 #   - 環境與部署版本（裁決 D-2026-12-11-D-01）：遊戲與營運後台的範本單元帶 MR_BUILD_VERSION，等於自己映像的標籤，
 #     預備環境另外要是 sha- 加 7 位十六進位（營運後台照這個格式核對，不合就不啟動）；
 #     營運後台的單元帶 MR_STAGE，等於這個專案的環境（next 或 prod）；其他單元兩個都不帶
@@ -96,7 +98,7 @@ declare -A val_re=(
   [container:Container:NoNewPrivileges]='^true$'
   [container:Container:Notify]='^healthy$'
   [container:Container:ReadOnly]='^true$'
-  [container:Container:Secret]="^${P}_[A-Za-z0-9_]+,type=env,target=[A-Z][A-Z0-9_]*$"
+  [container:Container:Secret]="^${P}_[A-Za-z0-9_]+,type=(env,target=[A-Z][A-Z0-9_]*|mount,target=/run/secrets/svc)$"
   [container:Container:ShmSize]='^[0-9]+[kmg]$'
   [container:Container:StopTimeout]='^[0-9]+$'
   [container:Container:Volume]="^$P-[a-z0-9]+(-[a-z0-9]+)*\.volume:/[a-z0-9_]+(/[a-z0-9_]+)*$"
@@ -115,7 +117,7 @@ declare -A val_re=(
 multi_keys=" Environment Network Secret " # 可以寫好幾行的鍵（清單，podman 累加）；其他鍵只能出現一次
 # 值不合格式時的說明（沒列的用通用的那句）。理由一律寫「範本就是這樣」，不寫別的寫法會造成什麼
 declare -A val_hint=(
-  [Secret]="一行一個秘密，整串是 ${P}_<名稱>,type=env,target=<變數>；平台建的 podman secret 叫 ${P}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$P/<名稱>）"
+  [Secret]="一行一個秘密，整串是 ${P}_<名稱>,type=env,target=<變數>（統計連線的內部連線憑證是 ${P}_svc_<服務>,type=mount,target=/run/secrets/svc）；平台建的 podman secret 叫 ${P}_<名稱>（名稱只有英數與底線，對應 Parameter Store 的 /$P/<名稱>）"
   [Environment]="一行一個 KEY=VALUE：鍵是大寫英數與底線，值不加引號、不含空白、反斜線與 \$，% 只收 %i"
   [Network]="只收 <網路>.network，選項只收 alias=，別名只收 $P-<小寫英數與連字號>[-%i]"
   [NetworkAlias]="別名只收 $P-<小寫英數與連字號>[-%i]"
@@ -509,7 +511,9 @@ declare -A plat_env=(
   [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT"
   [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION"
 )
-plat_unit_none="Container:Secret Container:Volume Container:Exec Unit:Requires Unit:After"
+plat_unit_none="Container:Volume Container:Exec Unit:Requires Unit:After"
+# 收秘密的平台服務：只收統計連線的那幾個（內部連線憑證與各款的營運金鑰），逐行規則在下面「統計連線」那段。其他平台服務照舊不收 Secret=
+stats_client=" backoffice "
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
   pids=''
@@ -546,6 +550,15 @@ for pc in $pids; do
   for sk in $plat_unit_none; do
     [[ -z "$(vals "$f" "${sk%%:*}" "${sk#*:}")" ]] || err "$own" "平台服務的單元不收 ${sk#*:}=（範本沒有）"
   done
+  if [[ "$stats_client" != *" $pc "* ]]; then
+    [[ -z "$(vals "$f" Container Secret)" ]] || err "$own" "平台服務的單元不收 Secret=（範本沒有；只有 stats_client 列的服務收統計連線的秘密）"
+  else
+    # 統計連線那段只看統計連線的秘密；其他秘密（例如遊戲的登入密鑰）在這裡擋，格式和下面「統計連線」那段一致
+    while IFS= read -r v; do
+      [[ "$v" =~ ^${project}_(svc_${pc//-/_},type=mount,target=/run/secrets/svc|ops_key_[a-z0-9_]+,type=env,target=MR_OPS_KEY_[A-Z0-9_]+)$ ]] ||
+        err "$own" "Secret=$v：$pc 的統計連線只收自己的內部連線憑證與各款的營運金鑰（範本沒有別的秘密）"
+    done < <(vals "$f" Container Secret)
+  fi
   while IFS='=' read -r k v; do
     [[ " ${plat_env[$pc]-} " == *" $k "* ]] || err "$own" "Environment=$k=$v：平台服務的單元只收範本的環境變數（${plat_env[$pc]:-沒有}）"
     [[ "$v" != *://* ]] || err "$own" "Environment=$k=$v：平台服務的單元不帶網址（範本沒有）"
@@ -595,6 +608,93 @@ for f in "$dir"/quadlet/*.container; do
   elif [[ -n "$st" ]]; then
     err "$n" "MR_STAGE=$st：範本只給${stage_units}的單元"
   fi
+done
+
+# 營運後台的統計連線（ADR-0006、驗收 d-backoffice-real C 顆）：build.sh 只替 deploy/next-stats-games.txt 列的遊戲與營運後台產生這些行。
+#   - 統計連線的行：Environment 的 MR_STATS_PORT、MR_EDGE_NET、MR_PROJECT、MR_SLOT、MR_OPS_KEY…，
+#     以及名稱帶 svc_ 或 ops_key_（不分大小寫）、掛成檔案、或 target 是 MR_OPS_KEY… 的 Secret
+#   - 一律只在預備環境（ADR-0006 決策 5：正式環境沒有到遊戲的連線）
+#   - 接上的遊戲（範本單元）：統計連線的行恰好是 build.sh 那六行，憑證與金鑰是自己的、專案是這個專案、位子是 %i
+#   - stats_client 列的平台服務：恰好是自己的內部連線憑證加每款一把營運金鑰（<專案>_ops_key_<遊戲> → MR_OPS_KEY_<遊戲>），
+#     金鑰的遊戲是認得的遊戲；部署包裡接上的每一款都要有它的金鑰（不然後台啟動時就失敗）
+#   - 其他單元：一行都沒有
+STATS_PORT=9100 STATS_EDGE_NET=172.30.0.0/24
+# 預備環境接上的遊戲清單（build.sh 讀同一份）：接上的遊戲要在清單上，清單上的遊戲放進部署包時要接上
+stats_list=" "
+if [[ "$env_now" == next ]]; then
+  sl=${NEXT_STATS_GAMES:-$root/deploy/next-stats-games.txt}
+  if [[ -f "$sl" ]]; then
+    stats_list+="$(sed 's/#.*//' "$sl" | tr -s '[:space:]' ' ') "
+  else
+    err "$sl" "讀不到預備環境接上統計的遊戲清單"
+  fi
+fi
+# stats_of <單元檔>：印出統計連線的行（照原樣、排序）
+stats_of() {
+  {
+    vals "$1" Container Environment | grep -E '^(MR_STATS_PORT|MR_EDGE_NET|MR_PROJECT|MR_SLOT|MR_OPS_KEY[A-Z0-9_]*)=' | sed 's/^/Environment=/'
+    vals "$1" Container Secret | grep -iE '(^|_)(svc|ops_key)_|type=mount|target=MR_OPS_KEY' | sed 's/^/Secret=/'
+  } | sort
+}
+linked='' # 部署包裡接上統計的遊戲
+declare -A client_keys=() # stats_client 的單元檔 → 有金鑰的遊戲
+for f in "$dir"/quadlet/*.container; do
+  n=${f##*/}
+  got=$(stats_of "$f")
+  [[ -n "$got" ]] || continue
+  one=$(tr '\n' ' ' <<<"$got")
+  if [[ "$env_now" != next ]]; then
+    err "$n" "統計連線的行只在預備環境（ADR-0006 決策 5：正式環境沒有到遊戲的連線）：$one"
+    continue
+  fi
+  id=${n#"$project"-}
+  id=${id#x-}
+  id=${id%@.container}
+  u=${id//-/_} kind=''
+  if [[ "$n" == *@.container ]]; then kind=$(svc kind "$id" 2>&1) || kind=''; fi
+  if [[ "$kind" == game ]]; then
+    want=$(printf '%s\n' "Environment=MR_STATS_PORT=$STATS_PORT" "Environment=MR_EDGE_NET=$STATS_EDGE_NET" "Environment=MR_PROJECT=$project" \
+      "Environment=MR_SLOT=%i" "Secret=${project}_svc_$u,type=mount,target=/run/secrets/svc" "Secret=${project}_ops_key_$u,type=env,target=MR_OPS_KEY" | sort)
+    if [[ "$stats_list" != *" $id "* ]]; then
+      err "$n" "$id 不在 deploy/next-stats-games.txt，不接統計連線：$one"
+    elif [[ "$got" == "$want" ]]; then
+      linked+=" $id"
+    else
+      err "$n" "統計連線的行要恰好是這六行（build.sh 的 stats_lines）：$(tr '\n' ' ' <<<"$want")；現在是：$one"
+    fi
+  elif [[ "$kind" == platform && "$stats_client" == *" $id "* ]]; then
+    own=0 keys=''
+    while IFS= read -r l; do
+      if [[ "$l" == "Secret=${project}_svc_$u,type=mount,target=/run/secrets/svc" ]]; then
+        own=1
+      elif [[ "$l" =~ ^Secret=${project}_ops_key_([a-z0-9_]+),type=env,target=MR_OPS_KEY_([A-Z0-9_]+)$ && "${BASH_REMATCH[1]^^}" == "${BASH_REMATCH[2]}" ]]; then
+        g=${BASH_REMATCH[1]//_/-}
+        k=$(svc kind "$g" 2>&1) || k=''
+        [[ "$k" == game ]] || err "$n" "$l：營運金鑰的 $g 不是認得的遊戲"
+        keys+=" $g"
+      else
+        err "$n" "$l：$id 的統計連線只收自己的內部連線憑證（${project}_svc_$u 掛到 /run/secrets/svc）與各款的營運金鑰（${project}_ops_key_<遊戲> → MR_OPS_KEY_<遊戲>）"
+      fi
+    done <<<"$got"
+    ((own)) || err "$n" "$id 有統計連線的秘密，卻沒掛自己的內部連線憑證（${project}_svc_$u,type=mount,target=/run/secrets/svc）"
+    [[ -n "$keys" ]] || err "$n" "$id 掛了內部連線憑證，卻沒有任何一款的營運金鑰"
+    client_keys[$n]=$keys
+  else
+    err "$n" "統計連線的行只給接上的遊戲與 stats_client 列的平台服務（build.sh 照 deploy/next-stats-games.txt 產生）：$one"
+  fi
+done
+# 清單上的遊戲放進了部署包，就要接上（漏了表示範本沒有統計連線的佔位，例如搶記憶體自己的範本）
+for g in $stats_list; do
+  for n in "$project-$g@.container" "$project-x-$g@.container"; do
+    [[ ! -f "$dir/quadlet/$n" || " $linked " == *" $g "* ]] || err "$n" "$g 列在 deploy/next-stats-games.txt，單元卻沒有統計連線的行（範本要有統計連線的佔位）"
+  done
+done
+for pc in $stats_client; do
+  n="$project-x-$pc@.container"
+  [[ -f "$dir/quadlet/$n" ]] || continue
+  for g in $linked; do
+    [[ " ${client_keys[$n]-} " == *" $g "* ]] || err "$n" "$g 接上了統計，$pc 卻沒有它的營運金鑰（${project}_ops_key_${g//-/_}）"
+  done
 done
 
 caddy=()

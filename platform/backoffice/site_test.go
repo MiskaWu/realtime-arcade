@@ -267,3 +267,36 @@ func TestLinkClientsFromConfig(t *testing.T) {
 		t.Errorf("一款都沒打開時不讀憑據、不連任何遊戲，得到 %v %v", cl, err)
 	}
 }
+
+// 驗收 BR13（C 顆、ADR-0006）：預備站設定打開公開開關的遊戲，就是部署接上統計連線的遊戲（deploy/next-stats-games.txt）。
+// 後台只對打開的那幾款讀憑據與營運金鑰；部署多接一款是多開一個沒人問的監聽，少接一款是後台啟動就失敗（找不到金鑰）。
+// 部署包只讀那張清單（部署的 job 沒有 Go，不解析這份 YAML），所以兩邊由這條綁住；埠與專案也和 build.sh 寫死的值一樣。
+func TestSiteStatsLinkMatchesDeploy(t *testing.T) {
+	c, err := backoffice.Site("next")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Link.Project != "arcade-next" || c.Link.Port != 9100 {
+		t.Errorf("預備站的 link 是 %s:%d，build.sh 與 check.sh 給的是 arcade-next:9100", c.Link.Project, c.Link.Port)
+	}
+	var open []string
+	for _, g := range c.Games {
+		if g.Public.Enabled {
+			open = append(open, g.ID)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "next-stats-games.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		listed = append(listed, strings.Fields(line)...)
+	}
+	slices.Sort(open)
+	slices.Sort(listed)
+	if !slices.Equal(open, listed) {
+		t.Errorf("預備站設定打開的是 %v，deploy/next-stats-games.txt 列的是 %v：兩邊要一樣", open, listed)
+	}
+}

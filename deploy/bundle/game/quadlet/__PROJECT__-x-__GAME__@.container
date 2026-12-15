@@ -24,6 +24,9 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 Environment=MR_BUILD_VERSION=__BUILD__
 # 讓 Go 在碰到 MemoryMax 之前先回收
 Environment=GOMEMLIMIT=96MiB
+# 營運後台的統計連線（ADR-0006）：只有預備站、而且 deploy/next-stats-games.txt 列了這款時，build.sh 換成統計監聽的變數與秘密
+# （MR_STATS_PORT、MR_EDGE_NET、MR_PROJECT、MR_SLOT、掛成檔案的內部連線憑證、MR_OPS_KEY）；其他時候換成空行
+__STATS_LINK__
 # 登入密鑰和搶記憶體同一把；憑證要標明是哪一款、別款的不收，由各款的伺服器做
 Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
 # 映像沒有 shell：只有「CMD <程式>」會直接執行，理由同搶記憶體的單元

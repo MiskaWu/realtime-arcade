@@ -63,7 +63,7 @@ func run(logger *slog.Logger, listen string, getenv func(string) string) error {
 		return fmt.Errorf("暫存資料夾: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	a, err := newApp(logger, getenv, dir)
+	a, err := newApp(logger, backoffice.LinkEnv{Getenv: getenv, ReadFile: os.ReadFile, Now: backoffice.RealNow}, dir)
 	if err != nil {
 		return err
 	}
@@ -80,13 +80,14 @@ type app struct {
 	ref *backoffice.Refresher
 }
 
-// newApp 讀環境變數組出服務：受信任的代理、限流、資料來源（MR_STAGE）都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
-func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (app, error) {
-	trusted, err := trustedProxies(getenv)
+// newApp 讀主機給的環境組出服務：受信任的代理、限流、資料來源（MR_STAGE）都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
+// host 是環境變數、讀檔與時鐘（預備站讀內部連線的憑據、核對憑證期限）；Resolve 不設時用系統的名稱查詢。
+func newApp(logger *slog.Logger, host backoffice.LinkEnv, stateDir string) (app, error) {
+	trusted, err := trustedProxies(host.Getenv)
 	if err != nil {
 		return app{}, err
 	}
-	games, clients, err := source(getenv)
+	games, clients, err := source(host)
 	if err != nil {
 		return app{}, err
 	}
@@ -105,8 +106,8 @@ func newApp(logger *slog.Logger, getenv func(string) string, stateDir string) (a
 }
 
 // source 依 MR_STAGE 決定資料來源：預備站接真的統計監聽，其他（沒設、prod）用示範資料。
-func source(getenv func(string) string) ([]backoffice.GameConfig, map[string]statsapi.Client, error) {
-	switch stage := getenv("MR_STAGE"); stage {
+func source(host backoffice.LinkEnv) ([]backoffice.GameConfig, map[string]statsapi.Client, error) {
+	switch stage := host.Getenv("MR_STAGE"); stage {
 	case "", "prod":
 		games, clients := demo.Setup(backoffice.RealNow())
 		return games, clients, nil
@@ -115,10 +116,10 @@ func source(getenv func(string) string) ([]backoffice.GameConfig, map[string]sta
 		if err != nil {
 			return nil, nil, fmt.Errorf("預備站的設定: %w", err)
 		}
-		if err = cfg.ApplyDeployedBuild(getenv("MR_BUILD_VERSION")); err != nil {
+		if err = cfg.ApplyDeployedBuild(host.Getenv("MR_BUILD_VERSION")); err != nil {
 			return nil, nil, fmt.Errorf("預備站的允許版本: %w", err)
 		}
-		clients, err := backoffice.Clients(cfg, backoffice.LinkEnv{ReadFile: os.ReadFile, Getenv: getenv, Now: backoffice.RealNow})
+		clients, err := backoffice.Clients(cfg, host)
 		if err != nil {
 			return nil, nil, fmt.Errorf("預備站的用戶端: %w", err)
 		}
