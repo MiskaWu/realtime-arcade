@@ -102,7 +102,7 @@
 | `.github/`、`.claude/`、帳本、種子、api、token、連線限制、依賴、部署、信任邊界的文件（交接 02、03、憲法）、`scripts/` | `reviewer-security` | Opus 5.5（核心路徑 Fable 5.2） |
 | sim、帳本、結算、規則規格、賠付表與輪帶、公平性 | `reviewer-math`（同時碰到資安路徑是 `reviewer-security-math`） | Fable 5.2 |
 
-`scripts/review-prompt.sh` 把程式清單（`code-reviewer`）接上重點的清單（`security-reviewer`、`math-reviewer`），組成一份提示；清單只是要看的地方，什麼算必須修以範本 [`.github/review/prompt.md`](../.github/review/prompt.md) 的三類為準。不派畫面與架構審查，畫面由擁有者自己看。
+`scripts/review-prompt.sh` 把程式清單（`code-reviewer`）接上重點的清單（`security-reviewer`、`math-reviewer`），組成一份提示；清單只是要看的地方，什麼算必須修以範本 [`.github/review/prompt.md`](../.github/review/prompt.md) 的三類為準。不派畫面與架構審查，畫面由擁有者自己看；唯一的例外是新款式的美術，素材審查與介面審查各一輪、由協調線派、修完不重審（[docs/handoff/04](handoff/04-lanes.md)「審查流程」）。
 
 必須修只限不能玩、積分或機率會錯、資安三類，每條都要標類別：審查 workflow 的結構化輸出 `must_fix_kinds` 只收這三類，`scripts/review-gate.sh` 核對條數與類別，「必須修」為 0 才可合併。其他意見是建議，協調線開 issue，不擋合併。
 
