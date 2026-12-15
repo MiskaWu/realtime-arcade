@@ -1,0 +1,7 @@
+# 每輪一個字串：以單一空白分隔的符號代碼，索引從 0 起（neon-geode.md §5.2）
+strips:
+  - "K C B C S F F F A J K Q K M J S C A C B K J Q M K S A K Q J"
+  - "W B S M A K F F F C Q C A K B M J W Q C A C J B M S A K Q J"
+  - "W B C M C K F F F J Q S A K B M J W C S C K J B M S A K Q J"
+  - "W B S C A C F F F J W S A Q K B M J S A K W J B M S A C K C"
+  - "B S C K C F F F Q J K S A B Q M J K S A Q J K B M S C K C J"
