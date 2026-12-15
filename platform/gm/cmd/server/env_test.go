@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func lookupOf(kv map[string]string) func(string) (string, bool) {
@@ -16,7 +19,7 @@ func lookupOf(kv map[string]string) func(string) (string, bool) {
 
 // 正式環境（沒設 MR_GM_ENV，或明寫 prod）照舊只開唯讀示範頁：沒有 API、沒有登入、只收讀取（G5，正式站維持關閉寫入）。
 func TestProdKeepsReadOnlyPage(t *testing.T) {
-	prodUnit := map[string]string{"MR_ADDR": "0.0.0.0:8080", "MR_SHUTDOWN_TIMEOUT_MS": "10000", "MR_TRUSTED_PROXIES": "172.30.0.2"} // 現在的部署單元
+	prodUnit := map[string]string{"MR_ADDR": "0.0.0.0:8080", "MR_SHUTDOWN_TIMEOUT_MS": "15000", "MR_TRUSTED_PROXIES": "172.30.0.2"} // 現在的部署單元
 	for _, kv := range []map[string]string{{}, {"MR_GM_ENV": "prod"}, prodUnit} {
 		s, err := newService(t.Context(), slog.Default(), lookupOf(kv))
 		if err != nil {
@@ -57,6 +60,46 @@ func TestStagingServesAPIAndPage(t *testing.T) {
 	}
 	if code, _, _ := do(t, s.handler, http.MethodGet, "/readyz"); code != http.StatusOK {
 		t.Errorf("就緒 %d", code)
+	}
+}
+
+// 本機與預備環境：根路徑的 /readyz 歸 GM 服務，帶前綴直連的 /gm/readyz 落在頁面；兩個都跟著服務的排空狀態，停止後一起回 503。
+func TestStagingPageReadyzFollowsService(t *testing.T) {
+	s, err := newService(t.Context(), slog.New(slog.DiscardHandler), lookupOf(map[string]string{"MR_GM_ENV": "staging"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready := []string{"/readyz", "/gm/readyz"}
+	for _, p := range ready {
+		if code, _, _ := do(t, s.handler, http.MethodGet, p); code != http.StatusOK {
+			t.Fatalf("啟動後 %s %d，要 200", p, code)
+		}
+	}
+	var lc net.ListenConfig
+	pub, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adm, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.app.Serve(ctx, pub, adm) }()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Serve：%v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("停止之後 Serve 沒有返回")
+	}
+	for _, p := range ready {
+		if code, _, _ := do(t, s.handler, http.MethodGet, p); code != http.StatusServiceUnavailable {
+			t.Errorf("停止後 %s %d，要 503", p, code)
+		}
 	}
 }
 
