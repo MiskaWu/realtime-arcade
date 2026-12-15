@@ -38,3 +38,7 @@ deploy/helm/out/
 !.vscode/extensions.json
 
 # 注意：gen/、games/*/internal/gen/、games/*/web/src/gen/、games/*/bots/python/gen/、games/*/testdata/golden/、games/*/perf/results/ 要提交，不可忽略
+
+# Playwright 的基準截圖只收 CI（Linux）產的；macOS、Windows 本機跑 L4 缺基準圖時會自動寫一張，不能提交
+games/*/web/e2e/**/*-darwin.png
+games/*/web/e2e/**/*-win32.png
