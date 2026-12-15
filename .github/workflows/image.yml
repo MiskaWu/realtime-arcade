@@ -6,6 +6,7 @@
 #   push-next   扮演推映像角色，推到 arcade-next 的倉庫，輸出標籤與摘要
 #   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy-arcade-next、等結果；其他租戶健康與主機可用記憶體（E7）
 #   l6-next     對預備環境跑 L6（E3；不拿 id-token）
+#   drill-next  對預備環境跑一段演練 bot（d-backoffice-real BR14；不拿 id-token，演練憑證只給那一步）
 # arcade-next 角色的信任條件綁這個檔：sub 為 ref:refs/heads/main、job_workflow_ref 為 image.yml@refs/heads/main（docs/handoff/02「專案部署角色」）。
 #   所以推映像與部署的 job 都要在這個檔裡，不能拆成可重用 workflow，也不掛 environment（掛了 sub 會變成 environment:…，扮演不了 arcade-next）；
 #   觸發只有 pull_request 與 push（main），不得加 workflow_call、pull_request_target、workflow_run。改檔名或拆檔要先改 aws-infra。
@@ -112,6 +113,8 @@ jobs:
         with: { node-version: "${{ env.NODE_VERSION }}", cache: pnpm, cache-dependency-path: pnpm-lock.yaml }
       - name: L6 腳本本身的測試（替身，不連網）
         run: deploy/smoke/l6.test.sh
+      - name: 演練腳本本身的測試（替身，不連網；驗收 d-backoffice-real BR14）
+        run: deploy/smoke/drill.test.sh
       - name: 冒煙的相依（有伺服器又有前端的每款各裝自己版本的 Playwright chromium；bot 由 l6.sh 先建成執行檔）
         run: |
           pnpm install --frozen-lockfile
@@ -345,3 +348,26 @@ jobs:
           name: l6-arcade-next
           path: ${{ runner.temp }}/l6/
           retention-days: 14
+
+  drill-next:
+    # 部署後的演練流量（驗收 d-backoffice-real BR14）：對依環境設定表上給了演練憑證的每一款跑一段演練 bot，
+    # 營運後台才有這一版的數字（記憶體儲存的遊戲換版歸零）。和 l6-next 同時跑：演練 bot 坐演練桌，不占真人桌。
+    # 演練憑證是 repo secret ARCADE_NEXT_DRILL_KEY_<遊戲>，只在跑演練那一步用 env 給，drill.sh 只放進 bot 的 MR_DRILL_KEY（只送 https）。
+    # 表上多給一款演練憑證，這一步也要多接一個 DRILL_KEY_<遊戲>，否則 drill.sh 一輪都不跑就失敗（不會只跑一半）。
+    needs: deploy-next
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ARCADE_NEXT_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}" }
+      - name: 演練流量（驗收 d-backoffice-real BR14；演練編號帶這次 run）
+        env:
+          DRILL_KEY_BACCARAT: ${{ secrets.ARCADE_NEXT_DRILL_KEY_BACCARAT }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: deploy/smoke/drill.sh "$NEXT_DOMAIN" "ci-$RUN_ID-$RUN_ATTEMPT"

@@ -5,6 +5,9 @@
 #       部署識別碼（deployed 清單）：OIDC 要換的角色、映像倉庫、部署包儲存桶、主機、租戶健康檢查網址。它們不是憑證，
 #       拿到也換不到身分（角色的信任條件只收本 repo 的 OIDC），但含帳號編號與其他租戶的網址，不能進公開的執行紀錄
 #       （第 15 條）。用 vars 傳時，步驟標頭在 add-mask 之前就把值原樣印出；secrets 在標頭顯示 ***（D-2026-12-08-B-02）。
+#       演練憑證（drill 清單，驗收 d-backoffice-real BR14）：預備站的遊戲開演練登入用的憑證，image.yml 的 drill-next 拿它跑演練 bot。
+#       它是遊戲自己的登入憑證、不是雲端金鑰，拿到只能在預備站以演練 bot 登入（演練桌、不碰真人），換不到任何身分；
+#       每款一個確切的名稱，不用樣式放行，多接一款就要改這裡、PR 看得到。
 # 另外直接擋下長效雲端金鑰的常見名稱與輸入（即使不是經 secrets. 傳入），以及 API 金鑰（11：預設不設定）。不分大小寫：
 #   允許清單放寬後，金鑰可以借允許的名稱傳進來（aws configure set aws_access_key_id "${{ secrets.<允許的名稱> }}"），
 #   只靠「名稱不在允許清單」兜底的寫法就漏了（#62 第二輪 M-2，lessons L-303）。
@@ -16,7 +19,8 @@ root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
 cd "$root" || exit 1
 deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY
   DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS)
-allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}")
+drill=(ARCADE_NEXT_DRILL_KEY_BACCARAT)
+allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}" "${drill[@]}")
 secret_like="$(IFS='|'; echo "${allowed[*]}")|[A-Za-z0-9_]*(_ROLE|_REPOSITORY|_BUCKET|_HOST_ID|_HEALTH_URLS)"
 banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY' # 比對時不分大小寫
 
