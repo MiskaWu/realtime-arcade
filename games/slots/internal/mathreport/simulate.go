@@ -39,6 +39,7 @@ type Sample struct {
 	Won   int64 // 贏分總和，單位是線注
 	Hits  int64 // 贏分大於 0 的局數
 	// Triggers 是觸發追加流程的局數：結果帶面額或子局（第三款規格 §9 的觸發頻率）。
+	// 前提是沒觸發的局面額是 nil、子局是空的（engine.md §5.6 第 1 步不抽亂數也不記面額）；沒有追加流程的款式一定是 0。
 	Triggers int64
 }
 

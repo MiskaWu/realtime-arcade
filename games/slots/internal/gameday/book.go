@@ -398,7 +398,7 @@ func (b *book) unverified() {
 	}
 }
 
-// fairRound 把協定的局紀錄轉成驗算的輸入。
+// fairRound 把協定的局紀錄轉成驗算的輸入，含面額與每一轉（game-rules §9.1、§9.2）：少帶的話，有追加流程的局會被判成驗算不符。
 func fairRound(r *pb.Round) (fair.Round, error) {
 	v := r.GetVersion()
 	hash, err := hex32(v.GetHash())
@@ -413,16 +413,32 @@ func fairRound(r *pb.Round) (fair.Round, error) {
 		Input:   fair.Input{ClientSeed: r.GetClientSeed(), Nonce: r.GetNonce(), LineBet: r.GetLineBet()},
 		TitleID: r.GetTitleId(), VersionID: v.GetId(), VersionHash: hash, RulesVersion: v.GetRulesVersion(), Commit: commit,
 		Window: r.GetWindow(), TotalBet: r.GetTotalBet(), TotalWin: r.GetTotalWin(),
+		Stops: fairStops(r.GetStops()), Wins: fairWins(r.GetWins()), Values: r.GetValues(),
 	}
-	for _, s := range r.GetStops() {
-		out.Stops = append(out.Stops, int(s))
-	}
-	for _, w := range r.GetWins() {
-		out.Wins = append(out.Wins, fair.Win{
-			Line: int(w.GetLine()), Symbol: w.GetSymbol(), Count: int(w.GetCount()), Multiplier: w.GetMultiplier(), Amount: w.GetAmount(),
+	for _, s := range r.GetFreeSpins() {
+		out.Subs = append(out.Subs, fair.Sub{
+			Index: int(s.GetIndex()), Stops: fairStops(s.GetStops()), Window: s.GetWindow(), Wins: fairWins(s.GetWins()), Values: s.GetValues(),
 		})
 	}
 	return out, nil
+}
+
+func fairStops(in []int32) []int {
+	out := make([]int, 0, len(in))
+	for _, s := range in {
+		out = append(out, int(s))
+	}
+	return out
+}
+
+func fairWins(in []*pb.Win) []fair.Win {
+	out := make([]fair.Win, 0, len(in))
+	for _, w := range in {
+		out = append(out, fair.Win{
+			Line: int(w.GetLine()), Symbol: w.GetSymbol(), Count: int(w.GetCount()), Multiplier: w.GetMultiplier(), Amount: w.GetAmount(),
+		})
+	}
+	return out
 }
 
 func hex32(s string) ([32]byte, error) {

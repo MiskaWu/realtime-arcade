@@ -167,7 +167,7 @@ type Mechanic interface {
 }
 ```
 
-- **判獎機制**（`lines`、第二款的 `ways`）：`Apply` 依盤面產生基本局的贏分；`ExpectedReturn` 以解析式計算（`lines` 見 §5.3）。
+- **判獎機制**（`lines`、第二款的 `ways`）：`Apply` 依盤面產生基本局的贏分；`ExpectedReturn` 以解析式計算（`lines` 見 §5.3）。判獎機制在編譯結果的資訊裡宣告自己的種類（就是它的 ID），追加流程據此檢查接不接得上（例：§5.6 的 V8 最後一項）。
 - **追加流程**（第三款的 `hold-respin`；交件後的 `free-games`）：`Apply` 在判獎之後執行，可以再抽亂數、組新盤面、呼叫判獎機制計算子局的贏分，或記下每格的面額；`ExpectedReturn` 以解析式計算（款式的規格要寫出推導），並以蒙地卡羅交叉驗證。
 - 一個版本的理論 RTP = 所有機制的 `ExpectedReturn` 加總。
 
