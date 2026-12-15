@@ -74,9 +74,17 @@ func TestSourceLimitMetrics(t *testing.T) {
 	now := time.Now()
 	guests.Allow(src, now)
 	guests.Allow(src, now)
+	drillFails, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: 2, Per: time.Minute, MaxKeys: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		drillFails.Allow(src, now)
+	}
+	drillFails.Allow(netip.MustParseAddr("198.51.100.8"), now)
 
 	reg := prometheus.NewRegistry()
-	registerSourceLimit(reg, conns, guests)
+	registerSourceLimit(reg, conns, guests, drillFails)
 	mfs, err := reg.Gather()
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +114,9 @@ func TestSourceLimitMetrics(t *testing.T) {
 		"baccarat_guest_login_sources":                              1,
 		"baccarat_guest_login_limited_total":                        1,
 		"baccarat_guest_login_dropped_total":                        0,
+		"baccarat_drill_login_fail_sources":                         2,
+		"baccarat_drill_login_limited_total":                        1,
+		"baccarat_drill_login_dropped_total":                        0,
 	}
 	for k, v := range want {
 		if g, ok := got[k]; !ok || g != v {

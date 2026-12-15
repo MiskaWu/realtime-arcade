@@ -107,8 +107,13 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	if err != nil {
 		return nil, fmt.Errorf("建立訪客登入的限流: %w", err)
 	}
+	// 演練登入的失敗上限（platform/opsmetrics/SPEC.md §3）：數值是常數，這裡只會因為那幾個常數改成非正數才失敗。
+	drillFails, err := api.NewDrillFails()
+	if err != nil {
+		return nil, fmt.Errorf("演練登入: %w", err)
+	}
 	a.conns = conns
-	registerSourceLimit(reg, conns, guests)
+	registerSourceLimit(reg, conns, guests, drillFails)
 	if len(cfg.TrustedProxies) == 0 && !cfg.TestMode {
 		// 部署在 edge-caddy 後面卻沒設：全站訪客都算成 edge 一個來源，連線上限會讓全站只剩 PerSource 條連線
 		logger.WarnContext(ctx, "沒有設定受信任的代理（MR_TRUSTED_PROXIES）：來源一律是 TCP 對端；在 edge 後面時全站會算成同一個來源")
@@ -150,7 +155,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	}
 	a.api = api.New(api.Config{
 		Signer: signer, WS: humans, DrillWS: drillWS, Down: a.down, Web: web, Clock: clk, Logger: logger,
-		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies, Drill: drillKeys,
+		Guests: guests, Conns: conns, Proxies: cfg.TrustedProxies, Drill: drillKeys, DrillFails: drillFails,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: adminHandler(reg), ReadHeaderTimeout: 5 * time.Second}
@@ -176,7 +181,8 @@ func registerLedger(reg prometheus.Registerer, led *ledger.Memory) {
 
 // registerSourceLimit 把每來源上限的計數接成指標（protocol.md §5.3）：拒絕依原因、擠掉依範圍分開。
 // rejected_total{reason="block_sources"} 變多表示有人灌，或某個區塊（/24、/48）的人多到該調高上限。
-func registerSourceLimit(reg prometheus.Registerer, conns *sourcelimit.Conns, guests *sourcelimit.Rate) {
+// 演練登入的失敗表另外三個：drill_login_limited_total 變多表示有人在猜演練憑證。
+func registerSourceLimit(reg prometheus.Registerer, conns *sourcelimit.Conns, guests, drillFails *sourcelimit.Rate) {
 	gauge := func(name, help string, get func(sourcelimit.ConnStats) int) prometheus.Collector {
 		return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, func() float64 { return float64(get(conns.Stats())) })
 	}
@@ -203,6 +209,12 @@ func registerSourceLimit(reg prometheus.Registerer, conns *sourcelimit.Conns, gu
 			func() float64 { return float64(guests.Stats().Limited) }),
 		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "baccarat_guest_login_dropped_total", Help: "限流表滿了、擠掉還沒補滿的來源的次數"},
 			func() float64 { return float64(guests.Stats().Dropped) }),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "baccarat_drill_login_fail_sources", Help: "演練登入失敗表裡的來源數"},
+			func() float64 { return float64(drillFails.Stats().Keys) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "baccarat_drill_login_limited_total", Help: "演練登入失敗到上限、被擋下的次數"},
+			func() float64 { return float64(drillFails.Stats().Limited) }),
+		prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "baccarat_drill_login_dropped_total", Help: "演練登入失敗表滿了、擠掉還沒補滿的來源的次數"},
+			func() float64 { return float64(drillFails.Stats().Dropped) }),
 	)
 }
 

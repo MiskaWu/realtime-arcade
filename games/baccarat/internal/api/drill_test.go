@@ -145,34 +145,55 @@ func TestDrillLogin(t *testing.T) {
 	}
 }
 
-// 失敗計數的表有筆數上限：換很多來源灌不爆記憶體。表滿時擠掉最接近回滿的來源，被擋的來源不會因為別人灌表而解封。
-func TestDrillFailsBounded(t *testing.T) {
+// 演練登入的失敗上限是 platform/sourcelimit 的 Rate（NewDrillFails）：每個來源每分鐘 10 次，表有筆數上限，換很多來源灌不爆記憶體。
+// 表滿時擠掉哪一筆照模組的規則（先擠已經回滿的）；被擋的來源在灌表時可能被擠掉而解封，但要擠掉它得先帶進一萬個以上的新來源，
+// 每個新來源本來就各有 10 次，解封多拿到的 10 次比那些新來源少得多（驗收 D5）。
+func TestNewDrillFails(t *testing.T) {
 	t.Parallel()
-	f := newFailures(drillFailsPerMin, time.Minute, 4)
+	f, err := NewDrillFails()
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Unix(1_000_000, 0)
 	blocked := netip.MustParseAddr("198.51.100.1")
-	for range drillFailsPerMin {
-		if !f.take(blocked, now) {
-			t.Fatal("上限內要放行")
+	for i := range drillFailsPerMin {
+		if !f.Allow(blocked, now) {
+			t.Fatalf("第 %d 次在上限內要放行", i+1)
 		}
 	}
-	if f.take(blocked, now) {
+	if f.Allow(blocked, now) {
 		t.Fatal("失敗 10 次要擋")
 	}
-	for i := range 100 {
-		f.take(netip.AddrFrom4([4]byte{10, 0, byte(i / 256), byte(i)}), now.Add(time.Second))
-		if n := f.len(); n > 4 {
-			t.Fatalf("表有 %d 筆，上限 4", n)
-		}
-	}
-	if f.take(blocked, now.Add(time.Second)) {
-		t.Fatal("別的來源灌滿表之後，被擋的來源解封了")
-	}
-	if !f.take(blocked, now.Add(time.Minute)) {
+	if !f.Allow(blocked, now.Add(time.Minute)) {
 		t.Fatal("一分鐘後應該回滿")
 	}
-	if !f.take(netip.MustParseAddr("198.51.100.2"), now) {
-		t.Fatal("沒失敗過的來源不擋")
+	for i := range drillFailSources + 100 {
+		f.Allow(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), now.Add(time.Minute))
+	}
+	if n := f.Stats().Keys; n > drillFailSources {
+		t.Fatalf("表有 %d 筆，上限 %d", n, drillFailSources)
+	}
+}
+
+// 失敗上限由設定注入（app 用 NewDrillFails 建立，放進 Config.DrillFails）：伺服器用的是設定裡那一份，不是自己另建一份。
+func TestDrillLoginUsesConfiguredFails(t *testing.T) {
+	t.Parallel()
+	one, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: 1, Per: time.Hour, MaxKeys: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newServer(withDrill, func(c *Config) { c.DrillFails = one })
+	if w := drillLogin(t, s, "203.0.113.30", "Bearer wrong", "drill_id=d1&bot_cohort=a"); w.Code != http.StatusNotFound {
+		t.Fatalf("錯的憑證：%d，要 404", w.Code)
+	}
+	if w := drillLogin(t, s, "203.0.113.30", "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusNotFound {
+		t.Fatalf("設定的上限是 1 次：失敗一次之後連正確的憑證也要擋，得 %d", w.Code)
+	}
+	if st := one.Stats(); st.Keys != 1 || st.Limited != 1 {
+		t.Fatalf("設定裡那一份的計數：%+v，要 1 個來源、擋下 1 次", st)
+	}
+	if w := drillLogin(t, s, "203.0.113.31", "Bearer "+drillKey, "drill_id=d1&bot_cohort=a"); w.Code != http.StatusOK {
+		t.Fatalf("別的來源不受影響，得 %d", w.Code)
 	}
 }
 
