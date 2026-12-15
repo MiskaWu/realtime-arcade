@@ -49,12 +49,17 @@ func TestInfoListsGamesInTableOrder(t *testing.T) {
 	a := build(t, map[string]string{"MR_STAGE": "next"})
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
 	games, _ := info["games"].([]any)
-	want := [][2]string{
-		{"baccarat", "百家樂"},
-		{"slots-neon-orchard", "老虎機・霓虹果園"},
-		{"slots-neon-quarry", "老虎機・霓虹礦坑"},
-		{"slots-neon-geode", "老虎機・霓虹晶洞"},
-		{"memory-rush", "搶記憶體"},
+	// 照內建的資料表比對，新增老虎機款式只加表的一列（款式和 games/slots/titles/ 一一對上由 L0 的 check-gm-titles.sh 管）。
+	// 表本身的形狀另外釘住：百家樂在最前、搶記憶體在最後，中間是老虎機至少三款、每款編號是 slots-<款式>。
+	want := app.TableGames()
+	slots := app.SlotsTitles()
+	if len(want) != len(slots)+2 || len(slots) < 3 || want[0] != [2]string{"baccarat", "百家樂"} || want[len(want)-1] != [2]string{"memory-rush", "搶記憶體"} {
+		t.Fatalf("資料表 %v（老虎機 %v）", want, slots)
+	}
+	for i, title := range slots {
+		if want[i+1][0] != "slots-"+title {
+			t.Errorf("第 %d 列 %v，要 slots-%s", i+2, want[i+1], title)
+		}
 	}
 	if len(games) != len(want) {
 		t.Fatalf("遊戲 %v，要 %v", games, want)

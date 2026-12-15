@@ -1,0 +1,45 @@
+slots.title/v1
+id=neon-hive
+grid=5x3
+symbol=W,WILD,wild
+symbol=N,NECTAR,scatter
+symbol=D,DRAGONFLY,normal
+symbol=B,BUTTERFLY,normal
+symbol=F,FIREFLY,normal
+symbol=O,FLOWER,normal
+symbol=A,ACE,normal
+symbol=K,KING,normal
+symbol=Q,QUEEN,normal
+symbol=J,JACK,normal
+mechanic=ways;min_count=3;units=25
+mechanic=meter;symbol=NECTAR;cells=19;value=8
+pay=DRAGONFLY,3,15
+pay=DRAGONFLY,4,65
+pay=DRAGONFLY,5,280
+pay=BUTTERFLY,3,12
+pay=BUTTERFLY,4,42
+pay=BUTTERFLY,5,140
+pay=FIREFLY,3,8
+pay=FIREFLY,4,27
+pay=FIREFLY,5,80
+pay=FLOWER,3,6
+pay=FLOWER,4,16
+pay=FLOWER,5,55
+pay=ACE,3,3
+pay=ACE,4,8
+pay=ACE,5,30
+pay=KING,3,3
+pay=KING,4,8
+pay=KING,5,25
+pay=QUEEN,3,2
+pay=QUEEN,4,6
+pay=QUEEN,5,20
+pay=JACK,3,2
+pay=JACK,4,5
+pay=JACK,5,15
+version=rtp96;rtp=1200377/1250000
+strip=1,K F B Q O D D D A J K Q K F J O K A Q B K J Q F K O A K Q N
+strip=2,W B O F A K D D D J Q O A K B F J W Q O A K J B F O A K Q N
+strip=3,W B O F A K D D D J Q O A K B F J W Q O A K J B F O A K Q N
+strip=4,W B O F A K D D D J W O A Q K B F J O A K W J B F O A Q K N
+strip=5,B O F K A D D D Q J K O A B Q F J K O A Q J K B F O A K Q N

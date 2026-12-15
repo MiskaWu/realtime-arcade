@@ -8,4 +8,5 @@ games:
   - {id: slots-neon-orchard, name: 老虎機・霓虹果園, link: {game: slots, title: neon-orchard}}
   - {id: slots-neon-quarry, name: 老虎機・霓虹礦坑, link: {game: slots, title: neon-quarry}}
   - {id: slots-neon-geode, name: 老虎機・霓虹晶洞, link: {game: slots, title: neon-geode}}
+  - {id: slots-neon-hive, name: 老虎機・霓虹蜂巢, link: {game: slots, title: neon-hive}}
   - {id: memory-rush, name: 搶記憶體}
