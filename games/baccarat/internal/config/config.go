@@ -190,11 +190,11 @@ func loadConn(get func(k, def string) string) (ConnLimits, error) {
 		key, def string
 		dst      *int
 	}{
-		{"MR_CONN_PER_SOURCE", "4", &l.PerSource},
+		{"MR_CONN_PER_SOURCE", "16", &l.PerSource},
 		{"MR_CONN_PENDING", "1024", &l.Pending},
-		{"MR_CONN_MAX_SOURCES", "512", &l.MaxSources},
+		{"MR_CONN_MAX_SOURCES", "128", &l.MaxSources},
 		{"MR_CONN_BLOCK_PENDING", "128", &l.BlockPending},
-		{"MR_CONN_BLOCK_SOURCES", "64", &l.BlockSources},
+		{"MR_CONN_BLOCK_SOURCES", "16", &l.BlockSources},
 	} {
 		v, err := strconv.Atoi(get(f.key, f.def))
 		if err != nil || v < 1 {
