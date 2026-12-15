@@ -521,7 +521,7 @@ if ! env_now=$(svc env-of "$project" 2>&1); then
   env_now=''
 fi
 # 每個單元是哪個服務（unit_of，遊戲與平台服務的範本單元才有），以及依環境的設定給它哪幾行（unit_want，per-env.sh lines）
-declare -A unit_of=() unit_want=()
+declare -A unit_of=() unit_want=() unit_kind=()
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   [[ "$n" == "$project"-*@.container ]] || continue
@@ -530,7 +530,7 @@ for f in "$dir"/quadlet/*.container; do
   id=${id%@.container}
   k=$(svc kind "$id" 2>&1) || continue
   [[ "$k" == game || "$k" == platform ]] || continue
-  unit_of[$n]=$id
+  unit_of[$n]=$id unit_kind[$n]=$k
   [[ -n "$env_now" ]] || continue
   if ! unit_want[$n]=$("$root/deploy/bundle/per-env.sh" lines "$env_now" "$id" "$project" 2>&1); then
     err "$n" "讀不到 $id 在 $env_now 的依環境設定：${unit_want[$n]}"
@@ -538,19 +538,39 @@ for f in "$dir"/quadlet/*.container; do
   fi
 done
 # wanted <單元檔名> <整行>：依環境的設定給這個單元的行裡有這一行
+# 範本本來就有的秘密（L-1301）：單元的 Secret= 只能是依環境的設定給它的，或這張表列給它的角色的；名字取成什麼都一樣。
+# 角色：db、migrate、memory-rush 照單元檔名；game 是 x-<遊戲>@ 的遊戲單元；平台服務與其他單元沒有（只收表給的）。
+# 範本多了秘密就要改這張表，PR 說明為什麼安全
+declare -A tmpl_secrets=(
+  [db]="${project}_db_password,type=env,target=POSTGRES_PASSWORD"
+  [migrate]="${project}_database_url,type=env,target=GOOSE_DBSTRING"
+  [memory-rush]="${project}_jwt_secret,type=env,target=MR_JWT_SECRET
+${project}_database_url,type=env,target=MR_DATABASE_URL"
+  [game]="${project}_jwt_secret,type=env,target=MR_JWT_SECRET"
+)
+unit_role() {
+  local r=${1#"$project"-}
+  r=${r%.container}
+  case "$r" in
+  db | migrate) echo "$r" ;;
+  memory-rush@) echo memory-rush ;;
+  x-*@) [[ "${unit_kind[$1]-}" == game ]] && echo game || echo none ;;
+  *) echo none ;;
+  esac
+}
 wanted() { [[ -n "${unit_want[$1]-}" ]] && grep -qxF -- "$2" <<<"${unit_want[$1]}"; }
 
 # 平台服務（D-2026-12-10-B-01 丙：平台服務不呼叫遊戲）。服務清單照 deploy/services.json，規則照下面兩張表：
 #   - 任何單元（含那個服務自己的）：不拿平台服務的權杖（秘密名稱 <專案>_<服務>_token 不分大小寫，或 target 是 MR_<服務>_…），不寫 MR_<服務>_… 變數
 #     （依環境的設定給這個單元的變數除外：表上的每一列都經過審查）
 #   - 平台服務自己的單元：只放進 envs 列了的環境；只加入 edge.network；不收 plat_unit_none 列的鍵；秘密只掛表上給它的；
-#     Environment 只收 plat_env 列的鍵與依環境的設定給它的變數、值不含 ://；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；
+#     Environment 只收 plat_env 列的鍵與依環境的設定給它的變數、值不含 ://（秘密照下面依環境設定段的允許清單）；Image 和 <專案>-memory-rush@.container 的一樣（專案的映像）；
 #     Entrypoint 是 /app/<服務>/server。範本就是這樣；要放寬就改這幾張表，PR 說明為什麼安全
 declare -A plat_env=(
   [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE"
   [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION MR_STATE_DIR"
 )
-# Secret= 與 Volume= 各有自己的檢查（下面：秘密只掛依環境的設定給的、卷只照 plat_volume），不在這張「一律不收」的表裡
+# Secret= 與 Volume= 各有自己的檢查（秘密：依環境設定段的允許清單；卷：plat_volume），不在這張「一律不收」的表裡
 plat_unit_none="Container:Exec Unit:Requires Unit:After"
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
@@ -604,10 +624,6 @@ for pc in $pids; do
     [[ "$(vals "$f" Container Environment | grep '^MR_STATE_DIR=' | tail -n 1)" == "MR_STATE_DIR=${plat_volume[$pc]}" ]] ||
       err "$own" "要有 Environment=MR_STATE_DIR=${plat_volume[$pc]}（指到卷的掛載點，範本就是這樣）"
   fi
-  while IFS= read -r v; do
-    wanted "$own" "Secret=$v" ||
-      err "$own" "Secret=$v：平台服務的單元只掛 deploy/bundle/secrets.tsv 列給它的秘密（$pc 在 ${env_now:-（不知道的環境）}）"
-  done < <(vals "$f" Container Secret)
   while IFS='=' read -r k v; do
     wanted "$own" "Environment=$k=$v" && continue
     [[ " ${plat_env[$pc]-} " == *" $k "* ]] || err "$own" "Environment=$k=$v：平台服務的單元只收範本的環境變數（${plat_env[$pc]:-沒有}）與依環境的設定給它的變數"
@@ -664,8 +680,10 @@ done
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv；build.sh 把範本的 __PER_ENV__ 換成表上給這個服務在這個環境的行）：
 #   - 表上給這個單元的每一行（Secret=、Environment=）恰好一次
 #   - 表上列給這個服務、但不是這個環境的秘密與變數不在（正式包拿不到只給預備的秘密，也不開只給預備的監聽）
-#   - 掛成檔案（type=mount）的秘密只來自 secrets.tsv、_PORT 結尾的變數（內部監聽與連別人的監聽）只來自 vars.tsv：
-#     哪個單元都一樣，連資料庫與遷移的單元也是；表本身不收正式環境的任何列（per-env.sh，ADR-0006 決策 5）
+#   - 每個單元的 Secret= 只能是表給它的，或 tmpl_secrets 列給它的角色的（允許清單，L-1301）：名字、大小寫、選項順序怎麼換都一樣；
+#     只給別的環境的那一個，訊息會說表上只給哪個環境
+#   - _PORT 結尾的變數（內部監聽與連別人的監聽）只來自 vars.tsv：哪個單元都一樣，連資料庫與遷移的單元也是；
+#     表本身不收正式環境的任何列（per-env.sh，ADR-0006 決策 5）
 for f in "$dir"/quadlet/*.container; do
   n=${f##*/}
   id=${unit_of[$n]-}
@@ -675,17 +693,20 @@ for f in "$dir"/quadlet/*.container; do
     c=$(vals "$f" Container "$k" | grep -cxF -- "$v")
     ((c == 1)) || err "$n" "$w：依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）列給 $id 在 $env_now 的這一行要恰好一次（現在 $c 次）"
   done <<<"${unit_want[$n]-}"
+  keys=''
+  if [[ -n "$id" && -n "$env_now" ]] && ! keys=$("$root/deploy/bundle/per-env.sh" keys "$id" 2>&1); then
+    err "$n" "讀不到依環境的設定：$keys"
+    keys=''
+  fi
+  role=$(unit_role "$n")
   while IFS= read -r v; do
     wanted "$n" "Secret=$v" && continue
-    [[ "$v" != *,type=mount,* ]] ||
-      err "$n" "Secret=$v：掛成檔案的秘密只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
-    # 統計連線的憑據與營運金鑰（裁決 D-2026-12-15-D-01）：名稱或目標像它們的，不分大小寫，只收表給的（範本直接寫、改名、換變數名都擋）。
-    # 名稱去掉專案前綴後含 SVC、OPSKEY、OPS-KEY、OPS_KEY 就算；目標在選項的哪個位置都算（target 後面多參數、排在 type 前面）
-    u=${v^^}
-    sn=${u%%,*}
-    sn=${sn#"${project^^}_"}
-    [[ ! "$sn" =~ (SVC|OPS[-_]?KEY) && ! "$u" =~ (^|,)TARGET=MR_OPS_KEY(,|_|$) ]] ||
-      err "$n" "Secret=$v：內部連線憑據與營運金鑰只來自 deploy/bundle/secrets.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個）"
+    grep -qxF -- "$v" <<<"${tmpl_secrets[$role]-}" && continue
+    hint=''
+    while IFS=$'\t' read -r re rk rn; do
+      [[ "$rk" == secret && -n "$re" && "$re" != "$env_now" && "$v" == "${project}_$rn,"* ]] && hint+="；表上只給 $id 在 $re 掛"
+    done <<<"$keys"
+    err "$n" "Secret=$v：秘密只掛依環境的設定（deploy/bundle/secrets.tsv）給${id:+ $id}${env_now:+ 在 $env_now}的，或範本本來就有的（check.sh 的 tmpl_secrets，這個單元是 $role）$hint"
   done < <(vals "$f" Container Secret)
   while IFS='=' read -r k v; do
     [[ ! "${k^^}" =~ ^MR_OPS_KEY($|_) ]] ||
@@ -696,22 +717,12 @@ for f in "$dir"/quadlet/*.container; do
     wanted "$n" "Environment=$k=$v" ||
       err "$n" "$k=$v：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv（表上沒有給${id:+ $id}${env_now:+ 在 $env_now}的這一個；正式環境一律不給，ADR-0006 決策 5）"
   done < <(vals "$f" Container Environment)
-  [[ -n "$id" && -n "$env_now" ]] || continue
-  if ! keys=$("$root/deploy/bundle/per-env.sh" keys "$id" 2>&1); then
-    err "$n" "讀不到依環境的設定：$keys"
-    continue
-  fi
+  # 只給別的環境的變數不在（秘密已由上面的允許清單擋下）
   while IFS=$'\t' read -r re rk rn; do
-    [[ -n "$re" && "$re" != "$env_now" ]] || continue
-    if [[ "$rk" == secret ]]; then
-      while IFS= read -r v; do
-        [[ "$v" == "${project}_$rn,"* ]] && ! wanted "$n" "Secret=$v" && err "$n" "Secret=$v：表上只給 $id 在 $re 掛（deploy/bundle/secrets.tsv）"
-      done < <(vals "$f" Container Secret)
-    else
-      while IFS= read -r v; do
-        [[ "$v" == "$rn="* ]] && ! wanted "$n" "Environment=$v" && err "$n" "Environment=$v：$rn 是表上只給 $id 在 $re 的變數（deploy/bundle/secrets.tsv、vars.tsv）"
-      done < <(vals "$f" Container Environment)
-    fi
+    [[ -n "$re" && "$re" != "$env_now" && "$rk" != secret ]] || continue
+    while IFS= read -r v; do
+      [[ "$v" == "$rn="* ]] && ! wanted "$n" "Environment=$v" && err "$n" "Environment=$v：$rn 是表上只給 $id 在 $re 的變數（deploy/bundle/secrets.tsv、vars.tsv）"
+    done < <(vals "$f" Container Environment)
   done <<<"$keys"
 done
 
