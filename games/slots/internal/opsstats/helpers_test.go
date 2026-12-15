@@ -194,3 +194,11 @@ func only(t *testing.T, res *pb.QueryStatsResponse) *pb.EconomyValues {
 	}
 	return res.GetEconomyRows()[0].GetValues()
 }
+
+// testNow 是一般測試的統計紀錄時鐘：12:10:30，完整界線因此是 12:10（complete_test 自己控制時鐘）。
+var testNow = hms(10, 30)
+
+// newJournal 是時鐘固定在 testNow 的統計紀錄。
+func newJournal(build string, limit int) *Journal {
+	return NewJournal(build, limit, func() time.Time { return testNow })
+}

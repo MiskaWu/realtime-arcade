@@ -62,7 +62,7 @@ func TestQueryRejectsBadShapes(t *testing.T) {
 		{"bet_type 超過 64 字", filter(&pb.DimensionFilter{BetType: proto.String(strings.Repeat("x", 65))}), invalid},
 		{"介面版本不支援", func(r *pb.QueryStatsRequest) { r.InterfaceVersion = 2 }, pb.ErrorCode_ERROR_CODE_UNSUPPORTED_VERSION},
 	}
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e := queryErr(t, j, c.mod)
@@ -86,7 +86,7 @@ func TestQueryRejectsBadShapes(t *testing.T) {
 
 // 驗收 S2：列數超過 10,000 時整個拒絕，不截斷；營運列不分下注種類，所以同一個範圍不分組時收。
 func TestQueryRejectsTooManyRows(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	midnight := time.Date(2026, 12, 9, 0, 0, 0, 0, taipei)
 	titles := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7"} // 1,440 分鐘 × 7 款 = 10,080 列
 	n := 0
@@ -144,7 +144,7 @@ func sameRows(t *testing.T, what string, got, want []row) {
 
 // 驗收 S2：分組、零值、排序、全零的列、每個桶一筆、營運列沒有版本與下注種類、過濾版本時沒有營運列。
 func TestQueryShapes(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	shapeData(j)
 	human, bot := pb.PlayerKind_PLAYER_KIND_HUMAN, pb.PlayerKind_PLAYER_KIND_BOT
 	fiveMinutes := func(r *pb.QueryStatsRequest) { r.ToUnixMs = ms(hms(5, 0)) }
@@ -202,7 +202,7 @@ func TestQueryShapes(t *testing.T) {
 	})
 
 	t.Run("日桶依台北的午夜切", func(t *testing.T) {
-		k := NewJournal("b1", 0)
+		k := newJournal("b1", 0)
 		late := time.Date(2026, 12, 9, 23, 59, 0, 0, taipei)
 		early := time.Date(2026, 12, 10, 0, 1, 0, 0, taipei) // UTC 還是 12/9
 		spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(1), at: late, bet: 1}.record(k)
@@ -240,14 +240,14 @@ func recordAll(j *Journal, spins []spin) {
 
 // 驗收 S3、S9 的完整界線：金額與手算完全相等，分鐘桶相加等於整段；Q 只在列是單一（版本, 款式）時帶。
 func TestQueryAmounts(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	spins := amountData()
 	recordAll(j, spins)
 	want := total(spins, nil)
 
 	all := query(t, j, nil)
-	if all.GetCompleteUntilUnixMs() != 0 {
-		t.Fatalf("記憶體儲存重啟就清空，完整界線要回 0（SPEC §4 過渡規則），得 %d", all.GetCompleteUntilUnixMs())
+	if all.GetCompleteUntilUnixMs() != ms(hms(10, 0)) {
+		t.Fatalf("沒有還沒寫完的局，完整界線是現在（12:10:30）往前對齊到分鐘（SPEC §4 記憶體儲存的過渡規則），得 %d", all.GetCompleteUntilUnixMs())
 	}
 	v := only(t, all)
 	if v.GetWagerTotal() != want.wager || v.GetPayoutTotal() != want.payout || v.GetSettlements() != want.settlements ||
@@ -310,7 +310,7 @@ func TestQueryAmounts(t *testing.T) {
 
 // 驗收 S4：記憶體儲存修剪舊局、移除最久沒動的玩家之後，統計不變。
 func TestStatsSurviveTrimAndEviction(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	store := settle.NewMemory(200) // 四位玩家各 60 局：每位約占 52 筆，第四位寫入時移除最早的玩家
 	store.SetJournal(j)
 	players := []string{human1, human2, botD1A, botD2A}
@@ -357,7 +357,7 @@ func TestDuplicateSettlements(t *testing.T) {
 		}
 	}
 	t.Run("同一分鐘寫兩次", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		again := base
 		again.at = hms(0, 40)
@@ -365,7 +365,7 @@ func TestDuplicateSettlements(t *testing.T) {
 		check(t, j, 1)
 	})
 	t.Run("跨分鐘", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		again := base
 		again.at = hms(3, 5)
@@ -373,7 +373,7 @@ func TestDuplicateSettlements(t *testing.T) {
 		check(t, j, 1)
 	})
 	t.Run("跨部署版本", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		j.build = j.builds.id("b2") // 換版後的行程寫的
 		again := base
@@ -386,7 +386,7 @@ func TestDuplicateSettlements(t *testing.T) {
 		}
 	})
 	t.Run("兩位玩家同一個局號", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		other := base
 		other.player = human2
@@ -394,7 +394,7 @@ func TestDuplicateSettlements(t *testing.T) {
 		check(t, j, 0)
 	})
 	t.Run("兩款同一個局號", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		other := base
 		other.title = "neon-quarry"
@@ -402,13 +402,13 @@ func TestDuplicateSettlements(t *testing.T) {
 		check(t, j, 0)
 	})
 	t.Run("一筆押注加一筆派彩", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)
 		check(t, j, 0)
 	})
 	// SPEC §9 的來源換手：只取「筆數最多的那一種來源」的算法，會把 12:00 那一次搬到 12:05。
 	t.Run("來源換手", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		base.record(j)                                            // 結算紀錄 12:00:10、押注、派彩
 		j.Record(base.player, nil, []settle.Entry{base.payout()}) // 繞過寫入路徑：第二筆派彩
 		if got := dupsByMinute(query(t, j, minutes)); len(got) != 1 || got[0] != 1 {
@@ -464,14 +464,14 @@ func reconcile(t *testing.T, j *Journal) map[string][3]int64 {
 // 驗收 S6：帳本對帳照 SPEC §6.3。
 func TestLedgerReconciliation(t *testing.T) {
 	t.Run("正常資料三個差額逐桶為 0", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		recordAll(j, amountData())
 		if d := reconcile(t, j); len(d) != 0 {
 			t.Fatalf("差額應該全為 0，得 %v", d)
 		}
 	})
 	t.Run("少寫一筆派彩分錄", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		s := spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(1), at: hms(0, 10), bet: 10, win: 30}
 		j.Record(s.player, s.round(), []settle.Entry{s.wager()})
 		if d := reconcile(t, j); len(d) != 1 || d["12:00 PLAYER_KIND_HUMAN///b1"] != [3]int64{0, 30, 0} {
@@ -479,7 +479,7 @@ func TestLedgerReconciliation(t *testing.T) {
 		}
 	})
 	t.Run("多寫一筆找不到局的押注分錄", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		orphan := spin{player: human1, title: "neon-orchard", id: rid(9), at: hms(3, 0), bet: 7}
 		j.Record(orphan.player, nil, []settle.Entry{orphan.wager()})
 		if d := reconcile(t, j); len(d) != 1 || d["12:03 PLAYER_KIND_HUMAN///b1"] != [3]int64{-7, 0, 0} {
@@ -487,7 +487,7 @@ func TestLedgerReconciliation(t *testing.T) {
 		}
 	})
 	t.Run("派彩分錄對上沒有贏分的局", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		s := spin{player: human1, title: "neon-orchard", version: "rtp96", id: rid(1), at: hms(0, 10), bet: 10}
 		s.record(j)
 		wrong := s
@@ -498,7 +498,7 @@ func TestLedgerReconciliation(t *testing.T) {
 		}
 	})
 	t.Run("開戶發放不進任何帳本值", func(t *testing.T) {
-		j := NewJournal("b1", 0)
+		j := newJournal("b1", 0)
 		j.Record(human1, nil, []settle.Entry{{From: "platform", To: "player/" + human1, Amount: settle.OpeningGrant, At: hms(0, 1)}})
 		res := query(t, j, nil)
 		if len(res.GetEconomyRows()) != 0 || len(res.GetOperationsRows()) != 0 {
@@ -509,7 +509,7 @@ func TestLedgerReconciliation(t *testing.T) {
 
 // 驗收 S7：真人、兩次演練、兩個族群跨演練分布，四種過濾各等於手算的子集。
 func TestPlayerDimensionFilters(t *testing.T) {
-	j := NewJournal("b1", 0)
+	j := newJournal("b1", 0)
 	spins := make([]spin, 0, 18)
 	for i, p := range []string{human1, human2, botD1A, botD1B, botD2A, botD2X} {
 		for n := range 3 {

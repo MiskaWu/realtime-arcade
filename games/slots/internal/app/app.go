@@ -79,7 +79,7 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	games := map[string]wsconn.Game{}
 	// 統計紀錄全部款式共用一份：結算在記憶體儲存的同一個操作內寫進去，不跟著儲存修剪與移除（opsstats）。
 	build := cmp.Or(cfg.Build, "dev") // 直接組 Config 的測試沒給
-	journal := opsstats.NewJournal(build, 0)
+	journal := opsstats.NewJournal(build, 0, clk.Now)
 	// 統計（platform/opsmetrics/SPEC.md §2、ADR-0006）：查詢一直在；監聽有 MR_STATS_PORT 才開（預備站接上了的那款），沒有就不開、啟動照常。
 	// 在建結算與開前端目錄之前組：監聽組不起來就直接回錯誤，沒有東西要收。
 	a.statsSvc = opsstats.NewService(journal, build, clk.Now(), variants(cat))
@@ -95,7 +95,7 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	for _, t := range cat.Titles() {
 		store := settle.NewMemory(memoryLimit / len(cat.Titles()))
 		store.SetJournal(journal)
-		svc, err := service(t, cfg.Version, store, clk)
+		svc, err := service(t, cfg.Version, store, clk, journal.Stamp)
 		if err != nil {
 			return nil, fmt.Errorf("款式 %s: %w", t.Model.ID, err)
 		}
@@ -125,8 +125,9 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 }
 
 // service 建立一款的結算。第一版只開一個 RTP 版本（裁決 D-2026-12-09-C-01）：version 空字串就用款式的預設版本。
-func service(t *engine.Title, version string, store settle.Store, clk clock.Clock) (*settle.Service, error) {
-	c := settle.Config{Effective: version, LineBets: t.LineBets, Fair: fairness{}, Store: store, Now: clk.Now}
+// stamp 給局的時刻並占住到寫完（統計紀錄的 Stamp：完整界線停在還沒寫完的局之前）。
+func service(t *engine.Title, version string, store settle.Store, clk clock.Clock, stamp func() (time.Time, func())) (*settle.Service, error) {
+	c := settle.Config{Effective: version, LineBets: t.LineBets, Fair: fairness{}, Store: store, Now: clk.Now, Stamp: stamp}
 	if version == "" {
 		c.Effective = t.Default.ID
 	}

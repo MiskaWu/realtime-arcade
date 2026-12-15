@@ -3,7 +3,6 @@ package settle
 import (
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 )
@@ -30,7 +29,7 @@ func TestRoundRecordsFreeSpins(t *testing.T) {
 		Versions:  []Version{testVersion("v1", 1)},
 		Machines:  []*sim.Machine{testMachineWith(t, "v1", 1, tripleStep{}, bonusStep{})},
 		Effective: "v1", LineBets: []int64{1, 2, 5, 10}, Fair: &fakeFair{},
-		Store: store, Now: func() time.Time { return time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC) },
+		Store: store, Now: dec9, Stamp: unheld(dec9),
 	})
 	if err != nil {
 		t.Fatal(err)

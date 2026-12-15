@@ -1,8 +1,9 @@
 // Package opsstats 是老虎機的營運統計端點（platform/opsmetrics/SPEC.md、ADR-0002）：
-// 統計紀錄（Journal）收下每一局與每一筆分錄的副本，統計查詢只從它算；Describe 與 QueryStats 掛在獨立的統計監聽埠，要營運金鑰。
+// 統計紀錄（Journal）收下每一局與每一筆分錄的副本，統計查詢只從它算；Describe 與 QueryStats 經 platform/svclink 的統計監聽，要營運金鑰。
 //
 // 老虎機沒有資料庫：帳戶、局紀錄、分錄都在記憶體儲存（settle.Memory），它會修剪舊局、移除最久沒動的玩家，重啟就清空。
-// 所以統計另存一份只增不改的紀錄，不跟著修剪與移除；重啟一樣清空，完整界線因此回 0（SPEC §4 過渡規則）。
+// 所以統計另存一份只增不改的紀錄，不跟著修剪與移除；重啟一樣清空。完整界線照 SPEC §4 記憶體儲存的過渡規則，
+// 四條性質只在同一次啟動之內成立（Stamp、snapshot）。
 // 待遷移：MongoDB 轉接器或 platform/ledger 接上之後，查詢改對落庫資料下。
 package opsstats
 
@@ -12,6 +13,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/drill"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
@@ -49,11 +51,16 @@ const DefaultLimit = 48 * chunkSize
 
 // Journal 是只增不改的統計紀錄。超過上限時整塊丟掉最舊的紀錄（Describe 的來源說明寫明），重啟清空。
 type Journal struct {
-	mu       sync.Mutex
-	limit    int // 上限筆數（整塊計）
-	build    uint16
-	chunks   [][]rec
-	dropped  int64 // 因為上限丟掉的筆數（Describe 寫明統計從哪裡開始）
+	mu      sync.Mutex
+	limit   int // 上限筆數（整塊計）
+	build   uint16
+	chunks  [][]rec
+	dropped int64 // 因為上限丟掉的筆數（Describe 寫明統計從哪裡開始）
+	// 完整界線（SPEC §4）：holds 是已取時刻、還沒寫完的局（Stamp 發的號碼 → 時刻，毫秒）；reported 是這次啟動回報過的最大界線。
+	now      func() time.Time
+	holds    map[uint64]int64
+	nextHold uint64
+	reported int64
 	tags     []drill.Tags
 	tagIndex map[drill.Tags]uint32
 	titles   strTable
@@ -83,16 +90,37 @@ func (t *strTable) id(s string) uint16 {
 	return i
 }
 
-// NewJournal 建立空的統計紀錄；build 是這個行程的部署版本，limit 是上限筆數（0 用 DefaultLimit）。
-func NewJournal(build string, limit int) *Journal {
+// NewJournal 建立空的統計紀錄；build 是這個行程的部署版本，limit 是上限筆數（0 用 DefaultLimit），
+// now 是時鐘（局的時刻與完整界線都照它）。
+func NewJournal(build string, limit int, now func() time.Time) *Journal {
 	if limit <= 0 {
 		limit = DefaultLimit
 	}
-	j := &Journal{limit: max(limit, chunkSize), tagIndex: map[drill.Tags]uint32{}}
+	j := &Journal{limit: max(limit, chunkSize), tagIndex: map[drill.Tags]uint32{}, now: now, holds: map[uint64]int64{}}
 	j.versions.id("") // 索引 0 = 空字串：分錄沒有版本
 	j.titles.id("")
 	j.build = j.builds.id(build)
 	return j
+}
+
+// Stamp 給一局的時刻並占住它，直到回傳的 release 被呼叫（settle 在這一局寫完或被拒之後呼叫；多呼叫幾次也一樣）。
+// 占住期間完整界線停在它所在那一分鐘的開頭，所以這一局寫進來時，落的桶一定還沒回報成完成（性質 1、2）。
+// 時刻不早於回報過的界線：時鐘往回撥時，新的局不會落進已經回報成完成的桶。
+func (j *Journal) Stamp() (time.Time, func()) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	at := j.now()
+	if at.UnixMilli() < j.reported {
+		at = time.UnixMilli(j.reported)
+	}
+	j.nextHold++
+	id := j.nextHold
+	j.holds[id] = at.UnixMilli()
+	return at, func() {
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		delete(j.holds, id)
+	}
 }
 
 // Record 實作 settle.Journal：在記憶體儲存的同一個操作內呼叫，局與分錄一起生效。
@@ -194,8 +222,11 @@ type view struct {
 	titles   []string
 	versions []string
 	builds   []string
+	complete int64 // 完整界線（毫秒）；0 = 不提供
 }
 
+// snapshot 在同一把鎖底下取資料與完整界線（性質 3：同一個讀取點）。界線是「現在」與「最早一局還沒寫完的時刻」較早的那個，
+// 往前對齊到分鐘，且不早於回報過的（性質 4，同一次啟動之內）。丟過紀錄之後，之前回報過的桶已經變了，這次啟動不再提供界線。
 func (j *Journal) snapshot() view {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -203,6 +234,16 @@ func (j *Journal) snapshot() view {
 	for i, c := range j.chunks {
 		v.recs[i] = c[:len(c):len(c)]
 	}
+	if j.dropped > 0 {
+		return v
+	}
+	c := j.now().UnixMilli()
+	for _, at := range j.holds {
+		c = min(c, at)
+	}
+	c = max(c-c%minuteMS, j.reported)
+	j.reported = c
+	v.complete = c
 	return v
 }
 
