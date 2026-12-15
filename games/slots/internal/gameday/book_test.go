@@ -10,6 +10,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
+	"github.com/MiskaWu/realtime-arcade/games/slots/titles"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -41,7 +42,10 @@ func newTable(t *testing.T) *table {
 	return tb
 }
 
-func (tb *table) machine() *sim.Machine { return tb.cat.cat.Titles()[0].Versions[0].Machine }
+func (tb *table) machine() *sim.Machine {
+	t, _ := tb.cat.cat.Title(titles.Default)
+	return t.Versions[0].Machine
+}
 
 // round 照規格開第 nonce 局，回傳伺服器應回的局紀錄（結算前餘額是 before）。
 func (tb *table) round(id string, nonce uint64, lineBet, before int64) *pb.Round {
