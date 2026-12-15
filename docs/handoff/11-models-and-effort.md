@@ -51,19 +51,19 @@
 | UX：`ui-kit` 元件實作 | Sonnet 5.5 | medium | 依稿實作 |
 | ART：提示詞、自檢、素材審查 | Opus 5.5 | medium | 要看圖比對風格；圖本身由 Codex 產生，走另一份額度 |
 | `asset-reviewer` | Sonnet 5.5 | medium | 清單式檢查 |
-| `design-reviewer` | Opus 5.5 | high | 逐畫面比對設計稿，要看圖 |
+| `design-reviewer` | Opus 5.5 | high | 不再每張 PR 派；擁有者要逐畫面比對設計稿時才用，要看圖 |
 
 ### 審查、驗證、裁決
 
 | 工作 | 模型 | 等級 | 理由 |
 |---|---|---|---|
-| PR 獨立審查：sim、帳本、結算、協定、platform、同步 | Fable 5.2 | high | 核心路徑；與撰寫者（Opus）不同模型 |
-| PR 獨立審查：其餘程式 | Opus 5.5 | high | 不低於撰寫者 |
-| PR 獨立審查：純文件、素材清單 | Sonnet 5.5 | high | 風險低 |
-| 綜合審查 `general-reviewer`（只改文件或治理檢查的 PR；第二輪起沒有數學推導改動的差異複審） | 同 `code-reviewer`：核心路徑 Fable 5.2、其他程式 Opus 5.5、純文件 Sonnet 5.5 | high | 程式與架構兩份清單由一份審查做，省掉一份；派法見 `04`「審查流程」 |
-| `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 判斷模式與耦合 |
-| `math-reviewer` | Fable 5.2 | high | 推導錯誤最難發現；第二輪起有數學推導改動時，由它做唯一一份差異複審 |
-| `security-reviewer` | Opus 5.5 | high | 碰到帳本、種子、token、連線限制、workflow 與權限、對外 API、部署、依賴、信任邊界的文件時派；`scripts/` 全部派。第二輪起差異碰到這些路徑、或上一輪資安有必須修時也派（`04`「審查流程」） |
+| PR 獨立審查（每張一份，派法見 `04`「審查流程」）：帶數學重點，或核心路徑（sim、帳本、結算、協定、platform、同步） | Fable 5.2 | high | 錯了最貴；與撰寫者（Opus）不同模型 |
+| PR 獨立審查：其餘程式，或帶資安重點 | Opus 5.5 | high | 不低於撰寫者 |
+| PR 獨立審查：只改文件、沒有資安重點 | Sonnet 5.5 | high | 風險低；憲法第 6 條仍要一份 |
+| 第二輪複查（只在第一輪有必須修時） | 同第一輪 | high | 只看那幾條修好了沒有 |
+| `architecture-reviewer`（設計評分表） | Opus 5.5 | high | 不再每張 PR 派；擁有者要求架構檢查時用 |
+| `math-reviewer` | Fable 5.2 | high | 上架前的數學複核紀錄；每張 PR 的數學重點併進那一份審查 |
+| `security-reviewer` | Opus 5.5 | high | 專門的資安檢查；每張 PR 的資安重點併進那一份審查 |
 | 紅隊 | Opus 5.5 | xhigh | 要有創意地找破口。不用 Fable：它的安全防護可能拒絕攻擊性的測試請求【推論】 |
 | `test-verifier` | Haiku 5.5 | low | 只執行腳本並原樣轉貼 |
 | 裁決代理：一般 | Opus 5.5 | high | 要快、要一致 |
