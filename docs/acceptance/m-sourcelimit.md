@@ -6,7 +6,7 @@
 | # | 條件 | 檢查方式 |
 |---|---|---|
 | MS1 | 數值寫進規格：protocol.md §5 寫三列連線上限與說明（來源與區塊的定義、設定名稱、連線總數的上界），§4 的登入列改成以來源為鍵並寫限流表上限，§3 寫明超量在升級之前回 429／503、未完成握手被擠掉時直接斷線，用戶端照斷線（1006）退避重連，§6 註明這兩種回應的本文是純文字；規章 RULES.md 有一列指向測試 | `scripts/check-doc-tests.sh`；人工看 diff |
-| MS2 | 設定：五個上限讀 `MR_CONN_*` 環境變數，預設是規格的正式值（4、2,048、2,048、256、256）；零、負數、非數字、區塊的大於全站的都讓啟動失敗；生效的值印在啟動日誌的設定裡 | `TestConnLimits`；人工看 diff（`Masked` 的 `conn_*`） |
+| MS2 | 設定：五個上限讀 `MR_CONN_*` 環境變數，預設是規格的正式值（16、2,048、512、256、64；2026-12-15 每來源由 4 調成 16，來源數同步降到 1/4）；零、負數、非數字、區塊的大於全站的都讓啟動失敗；生效的值印在啟動日誌的設定裡；預設的最壞連線總數 `Pending + MaxSources × PerSource` 不超過 10,240，區塊的兩個值是全站的 1/8 | `TestConnLimits`、`TestConnLimitsKeepMemoryBound`；人工看 diff（`Masked` 的 `conn_*`） |
 | MS3 | 取來源照驗收 E4：連線的對端；對端是受信任的代理時才採用它的 `X-Real-IP`；直連的人自己帶的 `X-Real-IP` 不算；IPv6 取 /64 | `TestWSGoesThroughSourceLimit`、`TestGuestLimitKeyedByRealIPOnlyFromTrustedProxy` |
 | MS4 | 登入限流換成平台模組：同一個 /64 的不同 IPv6 位址共用一份額度，不同的 /64 各自一份；表最多 10,000 個來源；舊的權杖桶刪掉，不留兩份 | `TestGuestLimitIPv6Keyed64`；`git grep -n newLimiter games/memory-rush` 沒有結果 |
 | MS5 | 同一來源超過上限的連線在升級之前就被拒（429），不進房；別的來源照常進 | `TestWSPerSourceRejectedBeforeUpgrade`；L3 `TestSourceLimitWithLiveConnections` |
@@ -18,5 +18,5 @@
 | MS11 | 握手完成時才被拒（連上時來源數還沒滿、送 `Hello` 之前被別的來源占滿）：直接斷線、收不到 `Welcome`，算進 `mr_ws_close_total{code="1006"}` | L3 `TestEstablishRejectedIsCountedAsClose`（#209 審查建議；實作前紅在「沒有指標 mr_ws_close_total{code=1006}」） |
 | MS12 | 前端碰到升級之前就被拒（429／503，瀏覽器只看到 error 與 1006、沒有 open）：照斷線的退避節奏重連（250、500、1000、2000 ms），沒連上不送任何訊息，同一局最多 5 次 | `connection.test.ts` 的「升級之前就被拒」（#209 審查建議；改成「沒連上過就立刻重連」時只有這條紅） |
 
-部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 4 條連線。部署包的 `deploy/bundle/check.sh` 已經擋（驗收 E4）。
+部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 16 條連線。部署包的 `deploy/bundle/check.sh` 已經擋（驗收 E4）。
 Helm 圖表（`deploy/helm`）預設不設 `MR_TRUSTED_PROXIES`、Service 只開 ClusterIP，經 port-forward 進來的連線都是同一個來源：在叢集上用多個 bot 演練時要另外調高 `MR_CONN_*` 與 `MR_GUEST_PER_MIN`（這個分支不改圖表）。
