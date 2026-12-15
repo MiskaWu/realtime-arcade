@@ -34,6 +34,10 @@ const (
 	RateBurst     = 20
 )
 
+// MaxServerMessage 是伺服器送給用戶端的單則訊息上限：最大的局放滿一頁紀錄（History 的上限筆數）也不超過它（TestMaxMessageSizes）。
+// 用戶端（演練 bot、壓力 bot）的讀取上限照它設，不用連線函式庫的預設值（32 KiB，第三款的紀錄頁就超過；lessons L-1600）。
+const MaxServerMessage = 1 << 20
+
 // 關線碼。
 const (
 	CloseUnauthenticated websocket.StatusCode = 4001

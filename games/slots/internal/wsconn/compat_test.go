@@ -118,19 +118,51 @@ func maxRound() *settle.Round {
 	return r
 }
 
-// 資源（D-2026-12-09-S2-01 決定 3）：最大的一局與紀錄頁上限筆數時的訊息大小。
-// 數字寫進 PR；上限照量到的值留餘裕，之後欄位變多會在這裡被看見。
+// maxGeodeRound 是第三款最大的一局：鎖定重轉最多 respins × (格數 − trigger + 1) = 3 × 10 = 30 轉（engine.md §5.6），
+// 每一轉 15 格都帶面額；基本局每個一般符號都中 5 連，另加收集與滿盤獎兩筆。面額與贏分用付得出的最大數字。
+func maxGeodeRound() *settle.Round {
+	r := plainRound()
+	r.Title = "neon-geode"
+	r.Stops = []int{35, 35, 35, 35, 35}
+	values := func() []int64 {
+		v := make([]int64, 15)
+		for i := range v {
+			v[i] = 1 << 40
+		}
+		return v
+	}
+	r.Window = make([]string, 15)
+	for i := range r.Window {
+		r.Window[i] = "STALACTITE"
+	}
+	for _, s := range []string{"FOSSIL", "BAT", "MUSHROOM", "STALACTITE", "ACE", "KING", "QUEEN", "JACK"} {
+		r.Wins = append(r.Wins, settle.Win{Symbol: s, Count: 5, Multiplier: 1 << 40, Amount: 1 << 44})
+	}
+	r.Wins = append(r.Wins, settle.Win{Symbol: "CLUSTER", Count: 15, Multiplier: 1 << 40, Amount: 1 << 44}, settle.Win{Symbol: "CLUSTER", Count: 15, Multiplier: 1 << 40, Amount: 1 << 44})
+	r.Values = values()
+	for i := range 30 {
+		r.Subs = append(r.Subs, settle.Sub{Index: i + 1, Values: values()})
+	}
+	r.TotalWin, r.BalanceBefore, r.BalanceAfter = 1<<50, 1<<50, 1<<51
+	return r
+}
+
+// 資源（D-2026-12-09-S2-01 決定 3）：每一款最大的一局與紀錄頁上限筆數時的訊息大小。
+// 數字寫進 PR；紀錄頁要放得進 MaxServerMessage（用戶端的讀取上限照它設），之後欄位變多會在這裡被看見。
 func TestMaxMessageSizes(t *testing.T) {
 	t.Parallel()
-	one := len(marshal(t, &pb.ServerMessage{Payload: &pb.ServerMessage_SpinResult{SpinResult: &pb.SpinResult{Round: round(maxRound())}}}))
-	page := &pb.HistoryPage{}
-	for range settle.MaxHistory {
-		page.Entries = append(page.Entries, &pb.HistoryEntry{Round: round(maxRound()), Acked: true, ServerSeed: hexOf([32]byte{1})})
-	}
-	all := len(marshal(t, &pb.ServerMessage{Payload: &pb.ServerMessage_HistoryPage{HistoryPage: page}}))
 	plain := len(marshal(t, &pb.ServerMessage{Payload: &pb.ServerMessage_SpinResult{SpinResult: &pb.SpinResult{Round: round(plainRound())}}}))
-	t.Logf("一般局 %d 位元組；最大的一局 %d 位元組；紀錄頁 %d 局都是最大局 %d 位元組", plain, one, settle.MaxHistory, all)
-	if one > 16<<10 || all > 1<<20 {
-		t.Errorf("最大的一局 %d、紀錄頁 %d 位元組，超過 16 KiB／1 MiB", one, all)
+	t.Logf("一般局 %d 位元組", plain)
+	for name, max := range map[string]func() *settle.Round{"第二款（25 轉免費遊戲）": maxRound, "第三款（30 轉鎖定重轉）": maxGeodeRound} {
+		one := len(marshal(t, &pb.ServerMessage{Payload: &pb.ServerMessage_SpinResult{SpinResult: &pb.SpinResult{Round: round(max())}}}))
+		page := &pb.HistoryPage{}
+		for range settle.MaxHistory {
+			page.Entries = append(page.Entries, &pb.HistoryEntry{Round: round(max()), Acked: true, ServerSeed: hexOf([32]byte{1})})
+		}
+		all := len(marshal(t, &pb.ServerMessage{Payload: &pb.ServerMessage_HistoryPage{HistoryPage: page}}))
+		t.Logf("%s：最大的一局 %d 位元組；紀錄頁 %d 局都是最大局 %d 位元組", name, one, settle.MaxHistory, all)
+		if one > 16<<10 || all > MaxServerMessage {
+			t.Errorf("%s：最大的一局 %d、紀錄頁 %d 位元組，超過 16 KiB／%d", name, one, all, MaxServerMessage)
+		}
 	}
 }

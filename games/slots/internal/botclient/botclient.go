@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -90,6 +91,7 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 		return Result{}, fmt.Errorf("連線: %w", err)
 	}
 	defer func() { _ = ws.CloseNow() }()
+	ws.SetReadLimit(wsconn.MaxServerMessage) // 不用函式庫預設的 32 KiB（lessons L-1600）
 	s := &session{ws: ws}
 
 	m, err := s.call(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Hello{Hello: &pb.Hello{ProtocolVersion: protocolVersion, AccessToken: tok, TitleId: o.Title}}})
