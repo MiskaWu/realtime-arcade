@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import type { ServerMsg } from '../shared/domain';
 import { Connection } from './connection';
-import type { FatalReason, SocketLike } from './connection';
+import type { FatalReason, LinkStatus, SocketLike } from './connection';
 
 class FakeSocket implements SocketLike {
   binaryType: BinaryType = 'blob';
@@ -41,6 +41,7 @@ function setup() {
   const got: ServerMsg[] = [];
   const fatal: FatalReason[] = [];
   let downs = 0;
+  const links: LinkStatus[] = [];
   const conn = new Connection({
     title: { id: 'neon-orchard', reels: 5, rows: 3 },
     factory: () => {
@@ -60,6 +61,7 @@ function setup() {
     onMessage: (m) => got.push(m),
     onDown: () => downs++,
     onFatal: (r) => fatal.push(r),
+    onLink: (l) => links.push(l),
   });
   const advance = (ms: number) => {
     const end = now + ms;
@@ -74,7 +76,7 @@ function setup() {
     }
     now = end;
   };
-  return { conn, sockets, got, fatal, advance, downs: () => downs };
+  return { conn, sockets, got, fatal, links, advance, downs: () => downs };
 }
 
 describe('Connection', () => {
@@ -140,5 +142,66 @@ describe('Connection', () => {
     t.conn.connect();
     t.conn.send({ type: 'ack', roundId: 'x' });
     expect(t.sockets[0]!.sent).toHaveLength(0);
+  });
+});
+
+describe('連線狀態四級（game-rules §12.1 條件 2、§2.4；#85 U2）', () => {
+  test('正常 → 不穩 → 正常：連著但 8 秒以上沒收到任何訊息就是不穩，再收到就回正常', () => {
+    const t = setup();
+    t.conn.connect();
+    t.sockets[0]!.open();
+    t.sockets[0]!.pong();
+    t.advance(5000); // 5 秒的檢查：沒到門檻
+    expect(t.links).toEqual([]);
+    t.advance(5000); // 10 秒的檢查：10 秒沒收到
+    expect(t.links).toEqual(['unstable']);
+    t.sockets[0]!.pong();
+    expect(t.links).toEqual(['unstable', 'ok']);
+    expect(t.downs()).toBe(0);
+  });
+
+  test('不穩 → 重連中：12 秒沒收到就重建，交給斷線處理', () => {
+    const t = setup();
+    t.conn.connect();
+    t.sockets[0]!.open();
+    t.advance(10_000);
+    expect(t.links).toEqual(['unstable']);
+    t.advance(5000);
+    expect(t.downs()).toBe(1);
+    expect(t.sockets[0]!.closed).toBe(true);
+  });
+
+  test('重連中 → 離線：自動重連 5 次都沒接上就停，不再自動退避', () => {
+    const t = setup();
+    t.conn.connect();
+    for (let i = 0; i < 5; i++) {
+      t.sockets[i]!.drop(1006);
+      expect(t.links).toEqual([]);
+      t.advance(8000);
+    }
+    t.sockets[5]!.drop(1006);
+    expect(t.links).toEqual(['offline']);
+    expect(t.downs()).toBe(6);
+    t.advance(60_000);
+    expect(t.sockets).toHaveLength(6);
+  });
+
+  test('離線後按重新連線（或網路恢復）：馬上試一次；沒接上就回到離線，接上就重新算次數', () => {
+    const t = setup();
+    t.conn.connect();
+    for (let i = 0; i < 6; i++) {
+      t.sockets[i]!.drop(1006);
+      t.advance(8000);
+    }
+    t.conn.nudge();
+    expect(t.sockets).toHaveLength(7);
+    t.sockets[6]!.drop(1006);
+    expect(t.links).toEqual(['offline', 'offline']);
+    t.conn.nudge();
+    t.sockets[7]!.open();
+    t.sockets[7]!.pong();
+    t.sockets[7]!.drop(1006);
+    t.advance(500);
+    expect(t.sockets).toHaveLength(9); // 接上過：又有 5 次自動重連
   });
 });

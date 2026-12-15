@@ -2,18 +2,20 @@
 import '../ui/styles.css';
 import { Connection } from '../net/connection';
 import type { FatalReason, Scheduler, SocketLike } from '../net/connection';
-import { guestLogin, wsUrl } from '../net/login';
+import { LoginFailed, guestLogin, wsUrl } from '../net/login';
 import { pickTitle } from '../shared/title';
-import { INITIAL, step } from '../state/game';
+import { INITIAL, inflightChange, resume, step } from '../state/game';
 import type { Effect, Event, Fresh, State } from '../state/game';
 import { View } from '../ui/view';
 import {
   clearLogin,
   loadFlagged,
+  loadInflight,
   loadLogin,
   loadPresented,
   loadSeedRecord,
   saveFlagged,
+  saveInflight,
   saveLogin,
   savePresented,
   saveSeedRecord,
@@ -85,6 +87,9 @@ class App {
           clearLogin();
           location.reload();
         },
+        reconnect: () => {
+          this.nudge();
+        },
       },
       pointsOnlyNotice(),
     );
@@ -93,7 +98,7 @@ class App {
       title,
       factory: (): SocketLike => new WebSocket(url),
       sched,
-      hello: () => ({ type: 'hello', token: this.token, presented: loadPresented(title.id) }),
+      hello: () => ({ type: 'hello', token: this.token, presented: this.state.presented }),
       onMessage: (m) => {
         this.dispatch(m);
       },
@@ -102,6 +107,9 @@ class App {
       },
       onFatal: (r) => {
         this.fatal(r);
+      },
+      onLink: (l) => {
+        this.dispatch({ type: 'link', status: l });
       },
     });
     document.addEventListener('visibilitychange', () => {
@@ -115,12 +123,16 @@ class App {
 
   async start(): Promise<void> {
     this.token = await this.login();
-    // 登入之後才讀：換了訪客，上一個訪客的紀錄已經清掉。
+    // 登入之後才讀：換了訪客，上一個訪客的紀錄與待決的局已經清掉。
     this.state = {
       ...this.state,
       record: loadSeedRecord(title.id),
       flagged: loadFlagged(title.id),
+      presented: loadPresented(title.id),
     };
+    // 重新整理前送出的局（§2.2 第 2、3 步）：Welcome 帶回就核對後呈現，沒有就以同一局號重送。
+    const p = this.state.request === null ? loadInflight(title.id) : null;
+    if (p !== null) this.state = resume(this.state, p);
     this.view.render(this.state);
     this.conn.connect();
   }
@@ -132,15 +144,24 @@ class App {
       try {
         const l = await guestLogin(root);
         saveLogin(l);
+        if (this.state.loginError !== '') this.dispatch({ type: 'loginError', reason: '' });
         return l.token;
-      } catch {
-        await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS)); // 沒網路或登入太頻繁：畫面停在「連線中」
+      } catch (e) {
+        // 沒網路、登入太頻繁或伺服器的問題：訊息列說原因，過一下自己再試（#85 U2）。
+        this.dispatch({
+          type: 'loginError',
+          reason: e instanceof LoginFailed ? e.reason : 'server',
+        });
+        await new Promise((r) => setTimeout(r, LOGIN_RETRY_MS));
       }
     }
   }
 
+  /** 切回這一頁、網路恢復、按重新連線：沒接上就馬上試一次。離線時先回到重連中，畫面才不會停在「已離線」。 */
   private nudge(): void {
-    if (this.token !== '' && this.state.phase !== 'halted') this.conn.nudge();
+    if (this.token === '' || this.state.phase === 'halted') return;
+    if (this.state.link === 'offline') this.dispatch({ type: 'down' });
+    this.conn.nudge();
   }
 
   /** 伺服器不認得憑證（過期、換了密鑰）：重新登入一次；其他情況停下來等玩家重新整理。 */
@@ -166,6 +187,9 @@ class App {
     // 存的東西跟著狀態走，而且在送出這一步的訊息之前（§2.3 第 2 點：先寫紀錄再送 ActivateSeed）。
     if (this.state.record !== before.record) saveSeedRecord(title.id, this.state.record);
     if (this.state.flagged !== before.flagged) saveFlagged(title.id, this.state.flagged);
+    if (this.state.presented !== before.presented) savePresented(title.id, this.state.presented);
+    const p = inflightChange(before, this.state);
+    if (p !== undefined) saveInflight(title.id, p);
     if (this.state.request === null) sched.clearTimeout(this.timer);
     for (const f of next.effects) this.run(f);
     if (this.state.phase === 'halted' && before.phase !== 'halted') this.conn.stop();
@@ -175,7 +199,6 @@ class App {
   private run(f: Effect): void {
     switch (f.type) {
       case 'send':
-        if (f.msg.type === 'ack') savePresented(title.id, f.msg.roundId);
         this.conn.send(f.msg);
         return;
       case 'timeoutIn':

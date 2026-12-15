@@ -53,7 +53,10 @@ export type RejectCode =
   | 'version'
   | 'unseen'
   | 'insufficient'
-  | 'busy';
+  /** 伺服器暫時忙碌（UNAVAILABLE）。 */
+  | 'busy'
+  /** 限流（RATE_LIMITED）：照附帶的時間再試。 */
+  | 'limited';
 
 /**
  * 換種子紀錄的狀態（game-rules §2.1），也就是這次送出怎麼結束：進行中；已啟用（伺服器啟用了期望的承諾，
@@ -148,3 +151,6 @@ export interface TitleView {
   /** 說明頁的玩法段落。 */
   readonly rules: string;
 }
+
+/** 訪客登入失敗的原因：沒有網路、太頻繁、伺服器的問題；空字串是沒有失敗。登入會自己重試（#85 U2）。 */
+export type LoginError = '' | 'network' | 'limited' | 'server';

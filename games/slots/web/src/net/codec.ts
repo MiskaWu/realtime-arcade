@@ -132,7 +132,7 @@ const REJECT: Readonly<Record<Code, RejectCode>> = {
   [Code.VERSION_CHANGED]: 'version',
   [Code.UNSEEN_RESULTS]: 'unseen',
   [Code.INSUFFICIENT_CREDITS]: 'insufficient',
-  [Code.RATE_LIMITED]: 'busy',
+  [Code.RATE_LIMITED]: 'limited',
   [Code.UNAVAILABLE]: 'busy',
 };
 

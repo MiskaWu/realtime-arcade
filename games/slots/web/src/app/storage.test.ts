@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { SeedRecord } from '../shared/domain';
-import { loadSeedRecord, saveSeedRecord } from './storage';
+import type { Inflight } from '../state/game';
+import {
+  loadInflight,
+  loadPresented,
+  loadSeedRecord,
+  saveInflight,
+  saveLogin,
+  savePresented,
+  saveSeedRecord,
+} from './storage';
 
 /** 測試環境沒有 localStorage：換成一個看得到內容的替身，才分得出「真的移除」和「只是讀不到」。 */
 class FakeStorage {
@@ -54,5 +63,53 @@ describe('換種子紀錄的儲存（game-rules §2.1）', () => {
     store.setItem('slots.seeds', JSON.stringify({ a: old, b: { ...REC, state: 'done' } }));
     expect(loadSeedRecord('a')).toBeNull();
     expect(loadSeedRecord('b')).toBeNull();
+  });
+});
+
+describe('待決的局與最後一個已呈現的局號（game-rules §2.1 的 sessionStorage）', () => {
+  let tab: FakeStorage;
+  beforeEach(() => {
+    tab = new FakeStorage();
+    vi.stubGlobal('sessionStorage', tab);
+  });
+
+  const P: Inflight = {
+    request: { type: 'spin', roundId: 'r1', lineBet: 5, commit: 'p1' },
+    seed: { commit: 'p1', clientSeed: 'seed-1', version: 'v1', nextNonce: 3 },
+    betUnits: 10,
+  };
+
+  test('存在 sessionStorage：重新整理讀得回，關分頁就沒有（localStorage 裡沒有）', () => {
+    saveInflight('t', P);
+    savePresented('t', 'r0');
+    expect(loadInflight('t')).toEqual(P);
+    expect(loadPresented('t')).toBe('r0');
+    expect([...store.items.keys()]).toEqual([]);
+  });
+
+  test('存空值移除那一款，其他款不動', () => {
+    saveInflight('t', P);
+    saveInflight('other', { ...P, betUnits: 20 });
+    saveInflight('t', null);
+    expect(loadInflight('t')).toBeNull();
+    expect(loadInflight('other')).toEqual({ ...P, betUnits: 20 });
+  });
+
+  test.each([
+    ['不是旋轉請求', { ...P, request: { type: 'ack', roundId: 'r1' } }],
+    ['序號不是數字', { ...P, seed: { ...P.seed, nextNonce: '3' } }],
+    ['沒有總押注倍數', { request: P.request, seed: P.seed }],
+    ['總押注倍數不是正整數', { ...P, betUnits: 0 }],
+  ])('讀不懂的當成沒有：%s', (_, v) => {
+    tab.setItem('slots.inflight', JSON.stringify({ t: v }));
+    expect(loadInflight('t')).toBeNull();
+  });
+
+  test('換訪客：上一個訪客的待決局與已呈現局號一起清掉', () => {
+    saveInflight('t', P);
+    savePresented('t', 'r0');
+    saveLogin({ token: 'x', expiresAt: 1 });
+    expect(loadInflight('t')).toBeNull();
+    expect(loadPresented('t')).toBe('');
   });
 });
