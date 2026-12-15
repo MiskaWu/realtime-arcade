@@ -73,6 +73,7 @@
 | 配對中斷線再加入 | 已入座就回原座位，不另開房 | 同一間房、同一個座位 | `TestRejoinWhileSeatedReturnsSameSeat` |
 | 用戶端讀太慢 | 佇列滿就踢掉，讓它以快照重連；其他人不受影響 | 被踢的人重連後回到局中 | `TestSlowConsumerIsKickedWithoutHurtingOthers` |
 | 用戶端違反協定 | 只關掉違規的那條連線 | 其他玩家照常進行 | `TestProtocolViolationsCloseOnlyTheOffender` |
+| 同一來源同時開太多連線，或一個區塊灌大量不送 `Hello` 的連線 | 每個來源最多 4 條；完成握手的來源數與還沒完成握手的連線有全站與區塊上限，超量在升級之前回 429／503，還沒完成握手的滿了擠掉最舊的（[protocol §3、§5](docs/spec/protocol.md#5-訊息一覽與限制)，`platform/sourcelimit`）；訪客登入每來源每分鐘 10 次，IPv6 以 /64 為一個來源 | 被擋的人看到連線失敗並退避重連；別的來源照常進房 | `TestSourceLimitWithLiveConnections`、`TestWSPerSourceRejectedBeforeUpgrade`、`TestWSGoesThroughSourceLimit`、`TestGuestLimitIPv6Keyed64`、`TestConnLimits`、`TestSourceLimits` |
 
 ## UI 門檻
 

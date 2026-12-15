@@ -108,6 +108,8 @@ func runL3(t *testing.T, intercept func(bot string, m *pb.ServerMessage)) (*Resu
 	cfg := config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), TestMode: true, GuestPerMin: 100,
 		MatchWait: 3 * time.Second, HelloWait: 5 * time.Second, MaxRooms: 10, ShutdownTimeout: 120 * time.Second,
+		// bot 都從同一個位址連：每來源的連線上限放寬到不會擋（protocol.md §5）
+		Conn: config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSources: 1 << 14, BlockPending: 1 << 14, BlockSources: 1 << 14},
 	}
 	a, err := app.New(t.Context(), cfg, slog.New(slog.DiscardHandler), clock.Real{}, "l3", app.WithStore(st))
 	if err != nil {

@@ -33,6 +33,7 @@ func testConfig() config.Config {
 	return config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), TestMode: true,
 		MatchWait: 3 * time.Second, HelloWait: 5 * time.Second, MaxRooms: 50, ShutdownTimeout: 120 * time.Second,
+		GuestPerMin: 10, Conn: looseConn, // 所有用戶端都從同一個位址連（protocol.md §5 每來源上限）
 	}
 }
 

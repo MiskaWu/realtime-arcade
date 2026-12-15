@@ -22,8 +22,9 @@ type Config struct {
 	TestMode        bool          // 開啟 /debug/hash；公開埠綁本機時允許預設密鑰
 	MatchWait       time.Duration // 配對湊人上限
 	HelloWait       time.Duration // 房間等待真人 Hello 的上限（WAITING）
+	Conn            ConnLimits    // 每來源的連線上限（protocol.md §5）
 	MaxRooms        int
-	GuestPerMin     int // 每 IP 每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
+	GuestPerMin     int // 每個來源（IPv4 位址、IPv6 /64）每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
@@ -78,6 +79,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.GuestPerMin, err = strconv.Atoi(get("MR_GUEST_PER_MIN", "10")); err != nil || c.GuestPerMin < 1 {
 		return c, fmt.Errorf("MR_GUEST_PER_MIN: %w", ErrInvalid)
+	}
+	if c.Conn, err = loadConn(get); err != nil {
+		return c, err
 	}
 	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
 	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
@@ -194,6 +198,8 @@ func (c Config) Masked() []any {
 	}
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "database", db, "web_dir", c.WebDir, "test_mode", c.TestMode,
+		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
+		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion,
 	}

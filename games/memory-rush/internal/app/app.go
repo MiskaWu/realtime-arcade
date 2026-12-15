@@ -87,7 +87,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		o(a)
 	}
 	a.Registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	// 簽發器最先建：密鑰不合格就啟動失敗，還沒有東西要收。
+	// 每來源上限與簽發器都在開任何東西之前建：設定不合理就啟動失敗，還沒有東西要收。
+	conns, guests, err := newSourceLimits(cfg, a.Registry)
+	if err != nil {
+		return nil, err
+	}
 	signer, err := session.New(tokenIssuer, cfg.JWTSecret)
 	if err != nil {
 		return nil, fmt.Errorf("建立 token 簽發器: %w", err)
@@ -134,7 +138,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	}
 	a.api = api.New(api.Config{
 		Signer: signer, Matcher: a.match, Store: a.store, WS: http.HandlerFunc(a.Hub.ServeWS), Hash: hash,
-		Web: web, GuestCap: cfg.GuestPerMin, Clock: clk, Logger: logger,
+		Web: web, Guests: guests, Conns: conns, Clock: clk, Logger: logger,
 		Proxies: cfg.TrustedProxies,
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
