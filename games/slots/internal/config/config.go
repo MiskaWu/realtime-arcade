@@ -24,8 +24,12 @@ type Config struct {
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	Version         string       // 生效中的 RTP 版本 id；空 = 款式的預設版本
 	Build           string       // 部署版本（統計的 build_version）；沒給是 dev
-	StatsAddr       string       // 統計監聽埠；空 = 不開
-	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）
+	StatsPort       uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
+	EdgeNet         netip.Prefix // edge 網段：統計監聽綁在自己在這裡的位址，也只收這個網段的來源
+	Project         string       // 專案名稱：自己的身分 slots.<專案>.internal、呼叫端 backoffice.<專案>.internal
+	Slot            string       // 部署的位子（a 或 b）
+	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
+	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
 	DrillKeys       [][]byte     // 演練憑證：目前與上一把；空 = 演練登入關閉
 }
 
@@ -87,8 +91,15 @@ var buildPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 // minKeyBytes 是營運金鑰與演練憑證的最短長度（SPEC §2、§3）。
 const minKeyBytes = 32
 
-// loadOps 讀統計與演練的設定。統計監聽埠只綁本機或私有網段（網路層的隔離不由本專案單獨掌控，所以金鑰一定要有），
-// 不與公開埠共用；營運金鑰與演練憑證各收目前與上一把（輪替）。
+// SvcBundleFile 是服務連線憑據的檔案（podman secret 以檔案掛進來；ADR-0006）。
+const SvcBundleFile = "/run/secrets/svc"
+
+// slots 是部署的兩個位子（單元的 %i）。
+var slots = map[string]bool{"a": true, "b": true}
+
+// loadOps 讀統計與演練的設定。營運金鑰與演練憑證各收目前與上一把（輪替）。
+// 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）沒有 MR_STATS_PORT 就不開；有的話走 platform/svclink 的雙向憑證，
+// 綁在自己在 edge 網段的位址，營運金鑰、edge 網段、專案與位子都要給，憑據固定讀 SvcBundleFile；埠不和公開埠相同。
 func (c *Config) loadOps(get func(k, def string) string) error {
 	c.Build = get("MR_BUILD_VERSION", "dev")
 	if !buildPattern.MatchString(c.Build) {
@@ -101,40 +112,36 @@ func (c *Config) loadOps(get func(k, def string) string) error {
 	if c.DrillKeys, err = keyPair(get, "MR_DRILL_KEY"); err != nil {
 		return err
 	}
-	c.StatsAddr = get("MR_STATS_ADDR", "")
-	switch {
-	case c.StatsAddr == "" && len(c.OpsKeys) > 0:
-		return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_ADDR: %w", ErrMissing)
-	case c.StatsAddr == "":
+	port := get("MR_STATS_PORT", "")
+	if port == "" {
+		if len(c.OpsKeys) > 0 {
+			return fmt.Errorf("給了 MR_OPS_KEY 卻沒有 MR_STATS_PORT: %w", ErrMissing)
+		}
 		return nil
-	case len(c.OpsKeys) == 0:
-		return fmt.Errorf("MR_STATS_ADDR 要配 MR_OPS_KEY: %w", ErrMissing)
-	case c.StatsAddr == c.Addr:
-		return fmt.Errorf("MR_STATS_ADDR 不得與 MR_ADDR 相同: %w", ErrInvalid)
 	}
-	h, _, err := net.SplitHostPort(c.StatsAddr)
-	if err != nil || h == "" {
-		return fmt.Errorf("MR_STATS_ADDR %q 要寫明主機: %w", c.StatsAddr, ErrInvalid)
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("MR_STATS_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
 	}
-	if h == "localhost" {
-		return nil // 實際綁到的位址由 app.Serve 再驗一次
+	c.StatsPort = uint16(n)
+	if len(c.OpsKeys) == 0 {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
-	// 只收 IP 字面值：名稱與「0」這類縮寫綁到哪裡由解析與作業系統決定，這裡驗不到。
-	ip, err := netip.ParseAddr(h)
-	if err != nil {
-		return fmt.Errorf("MR_STATS_ADDR %q 的主機只收 IP 字面值或 localhost: %w", c.StatsAddr, ErrInvalid)
+	if _, p, splitErr := net.SplitHostPort(c.Addr); splitErr == nil && p == port {
+		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR 的埠相同: %w", ErrInvalid)
 	}
-	if !StatsHostAllowed(ip) {
-		return fmt.Errorf("MR_STATS_ADDR %q 只能綁本機或私有網段: %w", c.StatsAddr, ErrInvalid)
+	edge := get("MR_EDGE_NET", "")
+	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet {
+		return fmt.Errorf("MR_EDGE_NET %q 要是 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
+	if c.Project = get("MR_PROJECT", ""); c.Project == "" {
+		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+	}
+	if c.Slot = get("MR_SLOT", ""); !slots[c.Slot] {
+		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
+	}
+	c.SvcBundle = SvcBundleFile
 	return nil
-}
-
-// StatsHostAllowed 是統計監聽埠可以綁的位址：本機或私有網段（IPv4 對映的位址先還原）。
-// 設定檢查與啟動後對實際位址的檢查（app.Serve）共用這一個判斷（game-rules §17）。
-func StatsHostAllowed(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsLoopback() || ip.IsPrivate()
 }
 
 // keyPair 讀「目前」與「上一把」兩個秘密；上一把不能單獨給，兩把都至少 32 位元組。
@@ -198,6 +205,6 @@ func list(s string) []string {
 func (c Config) Masked() []any {
 	return []any{
 		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
-		"build", c.Build, "stats_addr", c.StatsAddr, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
+		"build", c.Build, "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
 	}
 }

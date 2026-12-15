@@ -8,7 +8,7 @@
 | # | 條件 | 檢查方式 |
 |---|---|---|
 | S1 | 統計端點只在獨立的統計監聽埠：公開埠打 `/arcadeops/v1/describe`、`/arcadeops/v1/stats` 得 404；統計埠沒有營運金鑰或金鑰錯得 401，兩種回應相同；目前與上一把金鑰都收；驗證在讀本文之前 | L3（`games/slots/internal/app`） |
-| S2 | 查詢形狀照 SPEC §4、§7：未對齊、超過範圍、列數超過上限被拒且不截斷；不認得的維度、分桶、玩家種類與重複的 `group_by` 被拒；維度字串格式不合被拒；不在 `group_by` 的維度回零值；`OperationsRow` 的版本與下注種類恆為空字串；`filter` 指定版本或下注種類時 `operations_rows` 是空的；全零的列不回；`buckets` 每桶一筆；排序照 §4；分桶依台北時間；本文超過 4 KiB 得 413；同時超過 2 個查詢得 503 並帶 `retry_after_ms` | L1（`games/slots/internal/opsstats`） |
+| S2 | 查詢形狀照 SPEC §4、§7：未對齊、超過範圍、列數超過上限被拒且不截斷；不認得的維度、分桶、玩家種類與重複的 `group_by` 被拒；維度字串格式不合被拒；不在 `group_by` 的維度回零值；`OperationsRow` 的版本與下注種類恆為空字串；`filter` 指定版本或下注種類時 `operations_rows` 是空的；全零的列不回；`buckets` 每桶一筆；排序照 §4；分桶依台北時間；本文超過 4 KiB 得 413；同時超過 2 個查詢得 503 並帶 `retry_after_ms` | L1（`games/slots/internal/opsstats`）；本文與並行的上限改由 platform/opsmetrics 的外殼負責（[c-slots-ops-svclink](c-slots-ops-svclink.md)） |
 | S3 | 金額：已知一組局寫入後，`wager_total`、`payout_total`、`settlements`、`event_wager_sq_sum`、`distinct_players` 與手算完全相等；`refund_total` 為 0；分鐘桶相加等於 `BUCKET_ALL`；同一局號重送不多算 | L1 |
 | S4 | 統計不受記憶體儲存的修剪與移除影響：玩家的舊局被修剪、玩家被整個移除之後，`BUCKET_ALL` 的數字不變 | L1（`games/slots/internal/settle` 接統計紀錄） |
 | S5 | 重複結算照 SPEC §6.2：繞過寫入路徑寫入的重複，同一分鐘、跨分鐘、跨部署版本各算 1；兩位玩家或兩款同一個局號算 0；一筆押注加一筆結果算 0；§9 的來源換手例子逐分鐘相符，照「取最多的那一種來源」寫的錯誤實作會失敗 | L1 |

@@ -8,6 +8,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 var taipei = time.FixedZone("Asia/Taipei", 8*3600)
@@ -77,17 +78,17 @@ func request(mod func(*pb.QueryStatsRequest)) *pb.QueryStatsRequest {
 
 func query(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *pb.QueryStatsResponse {
 	t.Helper()
-	res, err := NewService(j, "b1", noon, nil).Query(request(mod))
+	res, err := NewService(j, "b1", noon, nil).query(request(mod), false)
 	if err != nil {
 		t.Fatalf("查詢被拒：%v", err)
 	}
 	return res
 }
 
-func queryErr(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *Error {
+func queryErr(t *testing.T, j *Journal, mod func(*pb.QueryStatsRequest)) *opsmetrics.Error {
 	t.Helper()
-	res, err := NewService(j, "b1", noon, nil).Query(request(mod))
-	var e *Error
+	res, err := NewService(j, "b1", noon, nil).query(request(mod), false)
+	var e *opsmetrics.Error
 	if !errors.As(err, &e) {
 		t.Fatalf("應該被拒（*Error），得回應 %v、錯誤 %v", res, err)
 	}

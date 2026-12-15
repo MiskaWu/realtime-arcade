@@ -1,12 +1,14 @@
 package opsstats
 
 import (
+	"context"
 	"math/big"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
+	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
 )
 
 // displayName 是給人看的遊戲名稱。
@@ -53,12 +55,20 @@ func (s *Service) Describe() *pb.DescribeResponse {
 	return out
 }
 
-// Query 回答 QueryStats；錯誤一律是 *Error。
-func (s *Service) Query(req *pb.QueryStatsRequest) (*pb.QueryStatsResponse, error) {
+// Query 回答 QueryStats（opsmetrics.Backend）；錯誤一律是 *opsmetrics.Error。
+// ex 是外殼依監聽的範圍給的排除條件：backoffice 範圍排除 drill_id 為空的紀錄，在累加與列數上限之前。
+// 資料在記憶體裡，查詢不會停住，所以不看 ctx。
+func (s *Service) Query(_ context.Context, req *pb.QueryStatsRequest, ex opsmetrics.Exclusion) (*pb.QueryStatsResponse, error) {
+	return s.query(req, ex.EmptyDrill())
+}
+
+// query 是 Query 的本體；emptyDrill 單獨傳，測試才量得到「在累加與列數上限之前」排除（Exclusion 只有外殼建得出來）。
+func (s *Service) query(req *pb.QueryStatsRequest, emptyDrill bool) (*pb.QueryStatsResponse, error) {
 	p, err := validate(req)
 	if err != nil {
 		return nil, err
 	}
+	p.emptyDrill = emptyDrill
 	res, err := run(s.journal.snapshot(), p)
 	if err != nil {
 		return nil, err
