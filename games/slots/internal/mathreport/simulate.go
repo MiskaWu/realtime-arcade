@@ -167,7 +167,8 @@ func addCounts(a, b []int64) []int64 {
 	return a
 }
 
-// CheckTriggers 回答樣本的觸發頻率是否落在容許範圍（第三款規格 §9）；沒有追加流程的款式，觸發局數要是 0。
+// CheckTriggers 回答樣本的觸發頻率（結果帶面額或子局的局）是否落在容許範圍（第三款規格 §9、第四款規格 §9）；
+// 沒有追加流程也沒有連消的款式，觸發局數要是 0。
 func (s Sample) CheckTriggers(st *Stats) bool {
 	t := st.TriggerRate()
 	one := big.NewRat(1, 1)
