@@ -307,3 +307,83 @@ func TestDrillKey(t *testing.T) {
 		})
 	}
 }
+
+// GM 監聽（protocol.md §9；驗收 g-mr-gm-lookup ML9）：有 MR_GM_PORT、而且 MR_STAGE=next 才開；MR_STAGE=prod 或沒設，給了也不開、
+// 其他 GM 設定都不看（只記原因）；MR_STAGE 只收 next、prod 或不設；每小時上限預設 600、天花板 3,600，不是正整數或超過就不啟動。
+// 監聽的連線設定（edge 網段、專案、位子）和統計監聽共用；埠不和公開埠、管理埠、統計埠相同。
+func TestGMListener(t *testing.T) {
+	key := strings.Repeat("k", 33)
+	base := func(kv ...string) map[string]string {
+		m := map[string]string{"MR_TEST_MODE": "1"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	// full 是預備站給的一整組（沒有統計監聽）；kv 蓋掉其中幾個（值給空字串等於沒給）。
+	full := func(kv ...string) map[string]string {
+		m := base("MR_STAGE", "next", "MR_GM_PORT", "9200", "MR_EDGE_NET", "172.30.0.0/24", "MR_PROJECT", "arcade-next", "MR_SLOT", "a")
+		for i := 0; i+1 < len(kv); i += 2 {
+			if kv[i+1] == "" {
+				delete(m, kv[i])
+				continue
+			}
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	tests := []struct {
+		name    string
+		env     map[string]string
+		port    uint16
+		perHour int
+		skipped bool
+		err     error
+	}{
+		{"都沒給就不開", base(), 0, 0, false, nil},
+		{"只給環境不開", base("MR_STAGE", "next"), 0, 0, false, nil},
+		{"正式環境沒給埠", base("MR_STAGE", "prod"), 0, 0, false, nil},
+		{"預備站的一整組", full(), 9200, DefaultGMLookupsPerHour, false, nil},
+		{"和統計監聽一起開", full("MR_STATS_PORT", "9100", "MR_OPS_KEY", key), 9200, DefaultGMLookupsPerHour, false, nil},
+		{"每小時上限調低", full("MR_GM_LOOKUPS_PER_HOUR", "1"), 9200, 1, false, nil},
+		{"每小時上限到天花板", full("MR_GM_LOOKUPS_PER_HOUR", "3600"), 9200, MaxGMLookupsPerHour, false, nil},
+		{"每小時上限超過天花板", full("MR_GM_LOOKUPS_PER_HOUR", "3601"), 0, 0, false, ErrInvalid},
+		{"每小時上限是 0", full("MR_GM_LOOKUPS_PER_HOUR", "0"), 0, 0, false, ErrInvalid},
+		{"每小時上限是負數", full("MR_GM_LOOKUPS_PER_HOUR", "-1"), 0, 0, false, ErrInvalid},
+		{"每小時上限不是數字", full("MR_GM_LOOKUPS_PER_HOUR", "many"), 0, 0, false, ErrInvalid},
+		{"正式環境給了埠也不開，其他 GM 設定都不看", full("MR_STAGE", "prod", "MR_GM_LOOKUPS_PER_HOUR", "many", "MR_PROJECT", ""), 0, 0, true, nil},
+		{"沒設環境當正式，不開", full("MR_STAGE", "", "MR_GM_LOOKUPS_PER_HOUR", "many"), 0, 0, true, nil},
+		{"環境寫錯就不啟動", base("MR_STAGE", "staging"), 0, 0, false, ErrInvalid},
+		{"環境大寫也不收", full("MR_STAGE", "NEXT"), 0, 0, false, ErrInvalid},
+		{"埠不是數字", full("MR_GM_PORT", "gm"), 0, 0, false, ErrInvalid},
+		{"埠是 0", full("MR_GM_PORT", "0"), 0, 0, false, ErrInvalid},
+		{"埠超過 65535", full("MR_GM_PORT", "65536"), 0, 0, false, ErrInvalid},
+		{"和公開埠相同", full("MR_GM_PORT", "8080"), 0, 0, false, ErrInvalid},
+		{"和管理埠相同", full("MR_GM_PORT", "09090"), 0, 0, false, ErrInvalid},
+		{"和統計埠相同", full("MR_GM_PORT", "9100", "MR_STATS_PORT", "9100", "MR_OPS_KEY", key), 0, 0, false, ErrInvalid},
+		{"沒有專案", full("MR_PROJECT", ""), 0, 0, false, ErrMissing},
+		{"沒有 edge 網段", full("MR_EDGE_NET", ""), 0, 0, false, ErrInvalid},
+		{"edge 網段不是私有位址", full("MR_EDGE_NET", "203.0.113.0/24"), 0, 0, false, ErrInvalid},
+		{"沒有位子", full("MR_SLOT", ""), 0, 0, false, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := Load(lookup(tt.env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			if c.GMPort != tt.port || c.GMLookupsPerHour != tt.perHour || (c.GMSkipped != "") != tt.skipped {
+				t.Errorf("GMPort = %d、每小時 %d、不開的原因 %q，要 %d、%d、有原因 %v", c.GMPort, c.GMLookupsPerHour, c.GMSkipped, tt.port, tt.perHour, tt.skipped)
+			}
+			if tt.port != 0 && (c.SvcBundle != SvcBundleFile || c.Project != tt.env["MR_PROJECT"] || c.Slot != tt.env["MR_SLOT"] || c.EdgeNet.String() != tt.env["MR_EDGE_NET"]) {
+				t.Errorf("憑據 %q、專案 %q、位子 %q、edge %s 沒照設定", c.SvcBundle, c.Project, c.Slot, c.EdgeNet)
+			}
+			if !slices.Contains(c.Masked(), any("gm_port")) || !slices.Contains(c.Masked(), any("stage")) {
+				t.Error("啟動日誌要記 GM 埠與環境")
+			}
+		})
+	}
+}
