@@ -40,9 +40,11 @@ type Result struct {
 	GapRebases      int    `json:"gap_rebases"`           // 重連時以快照補上斷線期間的帳的次數
 	LostReplies     int    `json:"lost_replies"`          // 連線沒斷，等不到這一局的結果（伺服器沒回）
 
-	Wagered  uint64  `json:"wagered"`
-	Returned uint64  `json:"returned"`
-	RTP      float64 `json:"rtp"` // 實際 RTP = returned / wagered；沒有押注時是 0
+	Wagered  uint64 `json:"wagered"`
+	Returned uint64 `json:"returned"` // 回報總額：每局總贏分加收集條存量的變化（roundReturn），不是入帳
+	// RTP 是實際 RTP = returned / wagered，沒有押注時是 0。只記在結果檔、不進判定：驗收 H2 的「實際 RTP 在容許帶內」
+	// （platform/opsmetrics/SPEC.md §6.1.1，z = 3、樣本不足照實記）還沒有實作，演練的結果檔目前不能拿來判 H2 的這一項。
+	RTP float64 `json:"rtp"`
 
 	Malicious  MaliciousStats `json:"malicious"`
 	Reconnects int            `json:"reconnects"`

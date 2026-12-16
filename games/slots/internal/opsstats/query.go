@@ -288,6 +288,7 @@ type gkey struct {
 
 type econAcc struct {
 	wager, payout int64
+	ret           int64 // 回報總額（SPEC §6.1）：逐筆是總贏分加收集條存量的變化
 	settlements   uint64
 	sq            big.Int
 	players       map[uint64]struct{}
@@ -364,6 +365,7 @@ func run(v view, p *plan) (*pb.QueryStatsResponse, *opsmetrics.Error) {
 				}
 				a.wager += r.amount
 				a.payout += r.win
+				a.ret += r.win + int64(r.meter)
 				a.settlements++
 				var sq big.Int
 				sq.SetInt64(r.amount)
@@ -427,7 +429,8 @@ func economyRows(p *plan, m map[gkey]*econAcc) []*pb.EconomyRow {
 		if a.wager == 0 && a.payout == 0 && a.settlements == 0 {
 			continue
 		}
-		v := &pb.EconomyValues{WagerTotal: a.wager, PayoutTotal: a.payout, Settlements: a.settlements, DistinctPlayers: uint64(len(a.players))}
+		// 回報總額每一列都帶（SPEC §6.1）：統計列不一定照款式分組，一列可能混著有收集條與沒有的局，「不帶」只表達得了整列等於派彩。
+		v := &pb.EconomyValues{WagerTotal: a.wager, PayoutTotal: a.payout, ReturnTotal: proto.Int64(a.ret), Settlements: a.settlements, DistinctPlayers: uint64(len(a.players))}
 		if p.single {
 			f, _ := new(big.Float).SetInt(&a.sq).Float64()
 			v.EventWagerSqSum = &f

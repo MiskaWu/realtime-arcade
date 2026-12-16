@@ -18,7 +18,10 @@ const journalNote = "統計紀錄是記憶體內只增不改的紀錄：記憶�
 
 // 等價的查詢文字。統計紀錄有兩種表：settlements（結算紀錄）與 ledger（分錄，kind 是 wager 或 payout）。
 const (
-	qSettlements = `SELECT bucket(at), <group_by>, SUM(total_bet), SUM(total_win), COUNT(*), SUM(total_bet * total_bet), COUNT(DISTINCT player)
+	qSettlements = `-- meter_banked_before、meter_banked_after 是局紀錄的局前、局後存量（第五款的收集條）；沒有收集條的款式是 NULL
+SELECT bucket(at), <group_by>, SUM(total_bet), SUM(total_win),
+       SUM(total_win + COALESCE(meter_banked_after, 0) - COALESCE(meter_banked_before, 0)),
+       COUNT(*), SUM(total_bet * total_bet), COUNT(DISTINCT player)
 FROM settlements
 WHERE at >= :from AND at < :to AND <filter>
 GROUP BY bucket(at), <group_by>`
@@ -87,10 +90,12 @@ func sources(dropped int64) []*pb.MetricSource {
 	ledger := func(field, what, query string) *pb.MetricSource {
 		return &pb.MetricSource{Field: field, Kind: pb.SourceKind_SOURCE_KIND_LEDGER_QUERY, Description: what + note, Query: query, CodePath: queryPath}
 	}
-	out := make([]*pb.MetricSource, 0, 14+len(notProvided))
+	out := make([]*pb.MetricSource, 0, 15+len(notProvided))
 	out = append(out,
 		store("EconomyValues.wager_total", "結算紀錄的總押注加總（一局一筆，含它觸發的免費遊戲）。", qSettlements),
 		store("EconomyValues.payout_total", "結算紀錄的總贏分加總：玩家帳戶的入帳，含免費遊戲。", qSettlements),
+		store("EconomyValues.return_total", "每一局的回報加總（SPEC §6.1）：總贏分加這一局收集條存量的變化（局後 − 局前），也就是判獎贏分加這一局存入的值；"+
+			"滿格的付出是之前存入的值延後入帳，不再算一次。沒有收集條的款式等於總贏分。每一列都帶，因為一列可能混著有收集條與沒有的局。", qSettlements),
 		store("EconomyValues.settlements", "結算紀錄的筆數；重送同一局號拿回原結果，不產生新紀錄。", qSettlements),
 		store("EconomyValues.event_wager_sq_sum", "每一局的總押注平方和；一局就是一個結算事件（SETTLEMENT_SCOPE_PER_WAGER）。列不是單一（RTP 版本, 款式）時不帶。", qSettlements),
 		store("EconomyValues.refund_total", "恆為 0：老虎機一局是一個原子操作，扣注、開獎、派彩一起生效或一起不生效，沒有純退款。", "-- 沒有退款紀錄：恆為 0"),

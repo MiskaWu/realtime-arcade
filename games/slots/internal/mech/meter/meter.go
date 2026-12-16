@@ -21,11 +21,12 @@ var (
 	ErrChain = errors.New("收集條的節奏算不出來")
 )
 
-// 參數的範圍（engine.md §5.8）。
+// 參數的範圍（engine.md §5.8）。MaxCells、MaxValue 匯出給要靠上界的地方：營運統計把一局的存量變化存成 int32
+// （opsstats 的 rec），存量的上界 (MaxCells − 1) × MaxValue × sim.MaxLineBet 要放得進去，它在編譯時檢查。
 const (
 	minCells = 2
-	maxCells = 100
-	maxValue = 10_000
+	MaxCells = 100
+	MaxValue = 10_000
 )
 
 type params struct {
@@ -82,10 +83,10 @@ func (Mechanic) Compile(t *sim.Title, p mech.Params) (mech.Compiled, error) {
 		return nil, fmt.Errorf("%w: symbol %q 不是 scatter", ErrParams, ps.Symbol)
 	case slices.ContainsFunc(t.Pays[sym], func(v int64) bool { return v != 0 }):
 		return nil, fmt.Errorf("%w: %q 不經判獎付錢，賠付表那一列要全是 0", ErrParams, ps.Symbol)
-	case ps.Cells < minCells || ps.Cells > maxCells:
-		return nil, fmt.Errorf("%w: cells = %d，要在 %d 到 %d", ErrParams, ps.Cells, minCells, maxCells)
-	case ps.Value < 1 || ps.Value > maxValue:
-		return nil, fmt.Errorf("%w: value = %d，要在 1 到 %d", ErrParams, ps.Value, maxValue)
+	case ps.Cells < minCells || ps.Cells > MaxCells:
+		return nil, fmt.Errorf("%w: cells = %d，要在 %d 到 %d", ErrParams, ps.Cells, minCells, MaxCells)
+	case ps.Value < 1 || ps.Value > MaxValue:
+		return nil, fmt.Errorf("%w: value = %d，要在 1 到 %d", ErrParams, ps.Value, MaxValue)
 	}
 	return &compiled{
 		reels: t.Reels, rows: t.Rows, symbol: sim.Symbol(sym), rule: Rule{Cells: ps.Cells, Value: ps.Value},
