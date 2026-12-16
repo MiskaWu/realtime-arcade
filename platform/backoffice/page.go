@@ -117,7 +117,7 @@ type rtpRowData struct {
 	Tone     string
 	Note     string // 判定的白話說明
 	Wager    metricData
-	Bar      barData
+	Bar      *barData // 沒有實際值（無資料）時是 nil，不畫
 }
 
 // barData 是容許帶長條的位置（百分比字串）。CSP 不准內嵌樣式，所以畫成 SVG 的屬性。
@@ -164,7 +164,7 @@ var statusTexts = map[GameStatus][5]string{
 }
 
 // verdictCounts 數各種判定。
-type verdictCounts struct{ in, out, few, none int }
+type verdictCounts struct{ in, out, few, none, missing int }
 
 func (c *verdictCounts) add(v string) {
 	switch v {
@@ -174,16 +174,18 @@ func (c *verdictCounts) add(v string) {
 		c.out++
 	case "樣本不足":
 		c.few++
+	case "無資料":
+		c.missing++
 	default:
 		c.none++
 	}
 }
 
 func (c *verdictCounts) merge(o verdictCounts) {
-	c.in, c.out, c.few, c.none = c.in+o.in, c.out+o.out, c.few+o.few, c.none+o.none
+	c.in, c.out, c.few, c.none, c.missing = c.in+o.in, c.out+o.out, c.few+o.few, c.none+o.none, c.missing+o.missing
 }
 
-func (c verdictCounts) total() int { return c.in + c.out + c.few + c.none }
+func (c verdictCounts) total() int { return c.in + c.out + c.few + c.none + c.missing }
 
 // line 把判定寫成一句：「1 組在容許帶內、1 組超出」，零的不寫。
 func (c verdictCounts) line() string {
@@ -209,7 +211,7 @@ func (c verdictCounts) kinds(inside string) []partData {
 	for _, p := range []struct {
 		n          int
 		text, tone string
-	}{{c.in, inside, "ok"}, {c.out, "超出", "danger"}, {c.few, "樣本不足", "neutral"}, {c.none, "沒有容許帶", "neutral"}} {
+	}{{c.in, inside, "ok"}, {c.out, "超出", "danger"}, {c.few, "樣本不足", "neutral"}, {c.none, "沒有容許帶", "neutral"}, {c.missing, "無資料", "neutral"}} {
 		if p.n > 0 {
 			out = append(out, partData{Text: fmt.Sprintf("%d 組%s", p.n, p.text), Tone: p.tone})
 		}
@@ -303,7 +305,7 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 	default:
 		p.Summary = fmt.Sprintf("%d 款遊戲公開中；這段時間 %d 組 RTP 裡，%s。", len(open), all.total(), all.line())
 	}
-	p.Alert = alertOf(out, paused, open, firstOut, all.total())
+	p.Alert = alertOf(out, paused, open, firstOut, all.total()-all.missing) // 無資料的列沒有實際值，不算比對過，大標不說「沒有超出」
 	if p.Demo != "" {
 		p.Alert.Text = "示範：" + p.Alert.Text // 全頁最大的字，單獨截圖轉傳時也要看得出是示範
 	}
@@ -443,14 +445,7 @@ func (mk metricMaker) src(fields ...string) []sourceLine {
 
 // provided 是這幾個欄位都有提供：任一欄位有一筆來源標 NOT_PROVIDED 就是沒提供（SPEC §6「沒提供與 0」），頁面顯示「無資料」。
 func (mk metricMaker) provided(fields ...string) bool {
-	for _, f := range fields {
-		for _, s := range SourcesOf(mk.g.Sources, f) {
-			if s.GetKind() == opsv1.SourceKind_SOURCE_KIND_NOT_PROVIDED {
-				return false
-			}
-		}
-	}
-	return true
+	return NotProvided(mk.g.Sources, fields...) == ""
 }
 
 func (mk metricMaker) econ(value, formula string, fields ...string) metricData {
@@ -517,10 +512,10 @@ func buildDrillData(g GameView, rv *RangeView, d DrillView, idPrefix string) dri
 
 func buildRTPRow(r RTPRow, mk metricMaker, id string) rtpRowData {
 	row := rtpRowData{ID: id, Combo: r.RTPVersion + " · " + betLabel(r.BetType), Bet: betLabel(r.BetType), Version: r.RTPVersion, Out: r.Verdict == VerdictOutside}
-	row.Actual = mk.econ(formatPct(r.Actual), "派彩 ÷ 押注", fieldPayout, fieldWager)
+	row.Actual = mk.econ(formatPct(r.Actual), "派彩 ÷ 押注", rtpFields(false)...)
 	if r.ByReturn { // 回報和入帳不同的遊戲（例如跨局收集條）：RTP 與容許帶用回報，派彩照舊是入帳（SPEC §6.1）
 		row.ByReturn = true
-		row.Actual = mk.econ(formatPct(r.Actual), "回報 ÷ 押注（回報是這一局的派彩加上存進跨局收集的值；派彩照舊是實際入帳）", fieldReturn, fieldWager)
+		row.Actual = mk.econ(formatPct(r.Actual), "回報 ÷ 押注（回報是這一局的派彩加上存進跨局收集的值；派彩照舊是實際入帳）", rtpFields(true)...)
 	}
 	row.Wager = mk.econ(formatInt(r.WagerTotal), "", fieldWager)
 	if r.Theoretical != nil {
@@ -548,8 +543,12 @@ func buildRTPRow(r RTPRow, mk metricMaker, id string) rtpRowData {
 	case VerdictNoBand:
 		row.Band, row.Verdict, row.Tone = "—", "不畫帶", "muted"
 		row.Note = "遊戲沒有提供算容許帶需要的數字。"
+	case VerdictNotProvided:
+		row.Band, row.Verdict, row.Tone = "—", "無資料", "muted"
+		row.Note = fmt.Sprintf("遊戲沒有提供%s，算不出實際 RTP，也不判定。", fieldLabels[r.Missing])
+		return row // 沒有實際值，不畫長條
 	}
-	row.Bar = barOf(r, row.Verdict, row.Tone)
+	row.Bar = new(barOf(r, row.Verdict, row.Tone))
 	return row
 }
 
