@@ -545,11 +545,13 @@
   // points：這款有跨局的積分（功能 points）。沒有的（搶記憶體）沒有餘額、不能調整（驗收 g-mr-gm-lookup ML3）。
   const points = (g) => !!g && (g.features || []).includes("points");
 
-  // fillGames 列出遊戲：示範身分登入時，示範身分不能動的款式（已接上遊戲的真帳）寫明並停用，預設選第一款能動的。
+  // fillGames 列出遊戲：示範身分登入時，示範身分不能動的款式（已接上遊戲的真帳）寫明並停用，預設選第一款能調整的
+  // （能動、有積分；預備站全部接上之後是清單最後的示範帳本），一款都沒有才退回第一款能動的。
   const fillGames = () => {
     const demo = !!me && me.demo;
-    let picked = false;
     gameSel.textContent = "";
+    const usable = (g) => !(demo && !g.demo);
+    const first = games.find((g) => usable(g) && points(g)) || games.find(usable);
     for (const g of games) {
       const o = document.createElement("option");
       const off = demo && !g.demo;
@@ -557,10 +559,7 @@
       o.textContent =
         g.name + (off ? "（已接上遊戲，示範身分不能動）" : !points(g) ? "（沒有積分）" : g.connected ? "（已接上遊戲）" : "（只在後台）");
       o.disabled = off;
-      if (!off && !picked) {
-        o.defaultSelected = true;
-        picked = true;
-      }
+      o.defaultSelected = g === first;
       gameSel.append(o);
     }
     search.reset();
@@ -568,13 +567,16 @@
   };
   const describeGame = () => {
     const g = games.find((x) => x.id === gameSel.value);
+    // 清單那一列有說明就照說明講（示範帳本、搶記憶體），沒有才用通用的句子。
     gameHint.textContent = !g
       ? ""
-      : !points(g)
-        ? "沒有跨局的積分可以調整"
-        : g.connected
-          ? "調整直接記進遊戲的帳"
-          : "還沒接上，調整只記在後台";
+      : g.note
+        ? g.note
+        : !points(g)
+          ? "沒有跨局的積分可以調整"
+          : g.connected
+            ? "調整直接記進遊戲的帳"
+            : "還沒接上，調整只記在後台";
   };
   gameSel.addEventListener("change", describeGame);
 
@@ -608,9 +610,11 @@
     const kind = byId("p-kind");
     kind.textContent = p.connected ? "已接上遊戲" : "只在後台";
     kind.className = p.connected ? "pill real" : "pill stub";
-    byId("p-kind-note").textContent = p.connected
-      ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
-      : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。";
+    byId("p-kind-note").textContent =
+      gameOf(p.game).note ||
+      (p.connected
+        ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
+        : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。");
     let why = "";
     if (!can("points.adjust")) {
       why = can("request.approve") ? "核准角色不能提出調整：提出與核准由不同的人做。" : "你的角色只能查詢，不能調整。";

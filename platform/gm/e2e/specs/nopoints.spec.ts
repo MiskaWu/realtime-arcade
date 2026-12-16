@@ -11,7 +11,7 @@ test('搶記憶體：沒有調整按鈕與抽屜，原地顯示說明；換回�
     '搶記憶體（沒有積分）',
   );
   await page.selectOption('#game', 'memory-rush');
-  await expect(page.locator('#game-hint')).toHaveText('沒有跨局的積分可以調整');
+  await expect(page.locator('#game-hint')).toHaveText(NOTE);
   await findPlayer(page, PLAYER);
   await expect(page.locator('#p-label')).toHaveText('玩家・搶記憶體');
   await expect(page.locator('#p-kind-note')).toHaveText(NOTE);

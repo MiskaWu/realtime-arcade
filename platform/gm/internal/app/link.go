@@ -58,7 +58,7 @@ func Links(cfg Config, now func() time.Time) (Linked, error) {
 		}
 		clients[svc] = c
 	}
-	for _, g := range table {
+	for _, g := range rows(cfg.Env) {
 		if g.Link == nil {
 			continue
 		}

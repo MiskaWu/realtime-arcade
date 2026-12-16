@@ -14,6 +14,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/gamelink"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 )
 
 // gamesYAML 是 GM 認得的遊戲（資料表，格式寫在檔頭）。
@@ -30,7 +31,28 @@ type game struct {
 	Name     string    `yaml:"name"`
 	Link     *link     `yaml:"link"`     // nil：只記在替身
 	Features []feature `yaml:"features"` // 沒寫是 [points]（ADR-0005 決策 11）
-	Note     string    `yaml:"note"`     // 沒有 points 的列一定要有：畫面在調整的位置顯示它
+	Note     string    `yaml:"note"`     // 這一列的說明：畫面照它講這一款（沒有 points 的列一定要有）
+	Envs     []api.Env `yaml:"envs"`     // 只在這幾個環境出現（next、prod）；沒寫是每個環境都有
+}
+
+// in 是這一列在不在這個環境的清單上；空的環境是正式（同 api.Env 的零值）。
+func (g game) in(env api.Env) bool {
+	if env == "" {
+		env = api.EnvProd
+	}
+	return g.Envs == nil || slices.Contains(g.Envs, env)
+}
+
+// rows 是這個環境的遊戲清單，照表的順序。示範帳本只在預備站（ADR-0005 決策 5）：預備站的款一款一款接上遊戲之後，
+// 示範身分還有一本帳走得完示範流程；正式站每一款本來就記在後台，不需要它。
+func rows(env api.Env) []game {
+	out := make([]game, 0, len(table))
+	for _, g := range table {
+		if g.in(env) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // feature 是一款遊戲在後台有哪些功能（ADR-0005 決策 11）。畫面與 API 照這一欄走，不寫「如果是某款遊戲」的分支。
@@ -109,6 +131,9 @@ func parseGames(b []byte) ([]game, error) {
 		if err := checkFeatures(g); err != nil {
 			return nil, err
 		}
+		if err := checkEnvs(g); err != nil {
+			return nil, err
+		}
 		if g.Link == nil {
 			continue
 		}
@@ -130,7 +155,30 @@ func parseGames(b []byte) ([]game, error) {
 			return nil, fmt.Errorf("服務 %q 有 %d 列：每一列都要寫款式、款式不能重複：%w", svc, len(titles), ErrConfig)
 		}
 	}
+	for _, env := range []api.Env{api.EnvNext, api.EnvProd} {
+		if !slices.ContainsFunc(f.Games, func(g game) bool { return g.in(env) }) {
+			return nil, fmt.Errorf("遊戲清單在 %s 沒有遊戲：%w", env, ErrConfig)
+		}
+	}
 	return f.Games, nil
+}
+
+// checkEnvs 驗一列的環境：只收 next、prod，不重複；寫了就不能是空的（每個環境都有就不寫）。
+func checkEnvs(g game) error {
+	if g.Envs == nil {
+		return nil
+	}
+	if len(g.Envs) == 0 {
+		return fmt.Errorf("遊戲 %q 的環境是空的（每個環境都有就不要寫 envs）：%w", g.ID, ErrConfig)
+	}
+	seen := map[api.Env]bool{}
+	for _, e := range g.Envs {
+		if (e != api.EnvNext && e != api.EnvProd) || seen[e] {
+			return fmt.Errorf("遊戲 %q 的環境 %v：只收 next、prod，不重複：%w", g.ID, g.Envs, ErrConfig)
+		}
+		seen[e] = true
+	}
+	return nil
 }
 
 // checkFeatures 驗一列的功能與說明：功能只收 points、matches，不重複、不空；matches 要有 link；沒有 points 的列要有說明。

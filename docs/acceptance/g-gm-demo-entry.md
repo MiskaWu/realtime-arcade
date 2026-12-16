@@ -19,3 +19,4 @@ D8–D11 是 #289 的介面審查與資安審查之後補的（協調線 2026-12
 | D9 | 頁首有固定的環境標示：正式站「示範站：資料是示範用，不會動到玩家帳」，預備站「預備環境」；由伺服器照環境寫進頁面，手機上也看得到（排到頁首第二行） | `console_test.go` `TestConsoleEnvBanner`；L4 `demo.spec.ts`「登入頁」（兩種跑法），`layout.spec.ts`「示範身分入口」（三種尺寸都在畫面內、對比到門檻） |
 | D10 | 登入頁與示範身分的原因欄提醒「這是共用示範資料，請不要填真實個資」；正式帳號的原因欄沒有這句 | `TestConsoleEnvBanner`；L4 `demo.spec.ts`（登入頁、送出前的原因欄），`submit.spec.ts` |
 | D11 | 記憶體版的儲存有筆數上限：稽核紀錄 4 萬筆、替身帳本每本 4 萬個交易鍵；滿了新的指令與交易回 `ErrStoreFull`、不寫，API 回 503 `store_full`（不標重送），畫面寫明要等下一次部署清空；已寫了意圖的指令照收結果，用過的交易鍵照舊回第一次的結果 | `memstore_test.go` `TestAuditFull`、`TestLedgerFull`（寫到真的上限）；`api_test.go` `TestRetryHints` |
+| D12 | 預備站把清單上每個遊戲服務都接上之後，示範身分照樣走得完「Mia 補發 5,000 → 成為申請 → 換老周核准」：走只在預備站出現的「示範帳本」（只記在後台、不連任何遊戲，名稱與說明寫明示範），示範身分的遊戲選單預設選它；接上的款示範身分照舊不能動、遊戲什麼都沒收到；正式站沒有這一列（lessons L-1314） | `demo_test.go` `TestStagingDemoFlowWithEveryGameConnected`（拿掉那一列就紅）、`TestDemoLedgerOnlyOnStaging`；L4 `demo.spec.ts`「預備站全部接上」；`platform/gm/screens/gm-demo-ledger-*.png` 三個尺寸 |

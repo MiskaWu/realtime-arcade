@@ -38,7 +38,7 @@ func Policy(c Config) gm.Policy {
 		AdjustThreshold: adjustThreshold, AdjustWindow: adjustWindow, AdjustLimit: adjustLimit, RequestTTL: requestTTL,
 		Writes: true,
 	}
-	for _, g := range table {
+	for _, g := range rows(c.Env) {
 		p.Games = append(p.Games, g.ID)
 		if g.Link != nil && c.Ports[g.Link.Game] != 0 {
 			p.NoDemo = append(p.NoDemo, g.ID)
@@ -70,8 +70,9 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 		return nil, fmt.Errorf("接遊戲的帳本：%w", err)
 	}
 	ledgers := map[gm.GameID]gm.Ledger{}
-	games := make([]api.Game, 0, len(table))
-	for _, g := range table {
+	list := rows(cfg.Env)
+	games := make([]api.Game, 0, len(list))
+	for _, g := range list {
 		connected := g.Link != nil && cfg.Ports[g.Link.Game] != 0
 		if g.has(featurePoints) {
 			l, ok := links.Ledgers[g.ID]

@@ -18,6 +18,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/gamelink"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/app"
 	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 	"github.com/MiskaWu/realtime-arcade/platform/svclink/svclinktest"
@@ -215,7 +216,7 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 		connected[id], _ = m["connected"].(bool)
 		demo[id], _ = m["demo"].(bool)
 	}
-	if len(connected) != len(app.TableGames()) || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
+	if len(connected) != len(app.TableGames(api.EnvNext)) || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
 		t.Fatalf("遊戲 %v：只有百家樂接上", info["games"])
 	}
 	// 遊戲清單照實寫示範身分能不能動（畫面靠它標選單），和服務的規定（Policy.NoDemo）是同一份。
@@ -347,7 +348,7 @@ func TestStagingSlotsTitlesConnected(t *testing.T) {
 		id, _ := m["id"].(string)
 		connected[id], _ = m["connected"].(bool)
 	}
-	want := map[string]bool{"baccarat": false, "memory-rush": false}
+	want := map[string]bool{"baccarat": false, "memory-rush": false, "demo-ledger": false}
 	for _, title := range app.SlotsTitles() {
 		want["slots-"+title] = true
 	}

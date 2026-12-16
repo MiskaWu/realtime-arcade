@@ -5,6 +5,8 @@
 # link.title 是有款式的遊戲裡的一款（每一款一本帳，路徑 /gm/v1/titles/<款式>）；同一個服務要嘛只有一列沒寫款式，要嘛每一列各寫一款。
 # features 是這一款在後台有哪些功能（ADR-0005 決策 11，驗收 g-mr-gm-lookup ML2）：points 是跨局的積分（餘額與調整，沒寫時是這個），
 # matches 是局紀錄查詢（要有 link）。沒有 points 的列沒有帳本、不能調整，要寫 note：畫面在調整的位置顯示它。
+# note 是這一列的說明：畫面照它講這一款（選單下方的提示與玩家卡片）。envs 是這一列只在哪幾個環境出現（next、prod），沒寫是每個環境。
+# 示範帳本只在預備站：預備站的款一款一款接上遊戲、示範身分不能動，示範流程（Mia 申請、老周核准）走這一本（ADR-0005 決策 5）。
 # 老虎機的款式要和 games/slots/titles/ 一一對上：編號 slots-<款式>、名稱「老虎機・<款式名>」（scripts/check-gm-titles.sh，L0）。
 games:
   - {id: baccarat, name: 百家樂, link: {game: baccarat}}
@@ -13,3 +15,4 @@ games:
   - {id: slots-neon-geode, name: 老虎機・霓虹晶洞, link: {game: slots, title: neon-geode}}
   - {id: slots-neon-hive, name: 老虎機・霓虹蜂巢, link: {game: slots, title: neon-hive}}
   - {id: memory-rush, name: 搶記憶體, link: {game: memory-rush}, features: [matches], note: '這款每局每人從 1,000 起算，沒有跨局的積分可以調整。'}
+  - {id: demo-ledger, name: 示範帳本, envs: [next], note: 示範用：只記在後台，不連任何遊戲，玩家看不到。}

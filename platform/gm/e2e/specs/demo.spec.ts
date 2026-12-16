@@ -187,3 +187,54 @@ for (const stage of ['next', 'prod'] as const) {
     });
   });
 }
+
+// 預備站把每一款都接上之後（驗收 g-gm-demo-entry D12，lessons L-1314）：示範身分不能動接上的款，搶記憶體沒有積分，
+// 示範流程走只在預備站出現的示範帳本。本機沒有接遊戲，把示範帳本以外的每一款改成「已接上、示範身分不能動」，照預備站上線後的樣子走一遍。
+test.describe('預備站全部接上', () => {
+  test.use({ stage: 'next' });
+
+  test('示範身分預設示範帳本、標明示範，Mia 申請、老周核准走得完', async ({ page, gm }) => {
+    await page.route('**/v1/info', async (r) => {
+      const res = await r.fetch();
+      const body = (await res.json()) as {
+        games: { id: string; connected: boolean; demo: boolean }[];
+      };
+      for (const g of body.games) {
+        if (g.id !== 'demo-ledger') {
+          g.connected = true;
+          g.demo = false;
+        }
+      }
+      await r.fulfill({ response: res, json: body });
+    });
+    const note = '示範用：只記在後台，不連任何遊戲，玩家看不到。';
+    await page.goto(gm.url + '/gm/');
+    await persona(page, 'Mia').click();
+    await expect(page.locator('#bench')).toBeVisible();
+    await expect(page.locator('#game')).toHaveValue('demo-ledger');
+    await expect(page.locator('#game option:not([disabled])')).toHaveCount(1);
+    await expect(page.locator('#game option[value="demo-ledger"]')).toHaveText(
+      '示範帳本（只在後台）',
+    );
+    await expect(page.locator('#game-hint')).toHaveText(note);
+    await findPlayer(page, PLAYER);
+    await expect(page.locator('#p-label')).toHaveText('玩家・示範帳本');
+    await expect(page.locator('#p-kind-note')).toHaveText(note);
+    await page.click('#open-adjust');
+    await page.fill('#amount', '5000');
+    await page.fill('#reason', '週末活動獎勵');
+    await page.click('#adjust-submit');
+    await expect(page.locator('#result-title')).toContainText('已送出申請');
+    await expect(page.locator('#adjust-submit')).toHaveText('換成老周去核准');
+    await page.click('#adjust-submit');
+    await expect(page.locator('#me-name')).toHaveText('老周');
+    const c = page.locator('#req-list .req').first();
+    await expect(c.locator('[data-f="by"]')).toHaveText('Mia');
+    await c.locator('[data-act="ask-approve"]').click();
+    await c.locator('[data-act="confirm"]').click();
+    await expect(page.locator('#req-msg')).toContainText('已核准');
+    const p = await gm.call('GET', 'players/demo-ledger/' + PLAYER, await token(page));
+    expect(p.status).toBe(200);
+    expect(p.data['balance']).toBe(5000);
+  });
+});

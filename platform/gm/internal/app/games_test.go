@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/app"
 )
 
@@ -21,6 +22,8 @@ func TestParseGames(t *testing.T) {
   - {id: both, name: 兩者都有, link: {game: x-1}, features: [points, matches]}
   - {id: stub, name: 只在後台, features: [points]}
   - {id: n9, name: 數字開頭, link: {game: 9lives}}
+  - {id: demo-ledger, name: 示範帳本, envs: [next], note: 示範用}
+  - {id: both-envs, name: 兩個環境, envs: [prod, next]}
 `
 	if err := app.ParseGames([]byte(ok)); err != nil {
 		t.Fatalf("合格的表被拒：%v", err)
@@ -49,6 +52,10 @@ func TestParseGames(t *testing.T) {
 		"服務名稱連字號結尾":      "games:\n  - {id: a, name: 甲, link: {game: rush-}}\n",
 		"服務名稱有底線":        "games:\n  - {id: a, name: 甲, link: {game: memory_rush}}\n",
 		"服務名稱超過 40 字":    "games:\n  - {id: a, name: 甲, link: {game: " + strings.Repeat("a", 41) + "}}\n",
+		"環境是空的":          "games:\n  - {id: a, name: 甲}\n  - {id: b, name: 乙, envs: []}\n",
+		"不認得的環境":         "games:\n  - {id: a, name: 甲}\n  - {id: b, name: 乙, envs: [staging]}\n",
+		"環境重複":           "games:\n  - {id: a, name: 甲}\n  - {id: b, name: 乙, envs: [next, next]}\n",
+		"正式站一列都沒有":       "games:\n  - {id: a, name: 甲, envs: [next]}\n",
 		"不是 YAML":        "games: [\n",
 		"兩份文件":           "games:\n  - {id: a, name: 甲}\n---\ngames:\n  - {id: b, name: 乙}\n",
 	} {
@@ -65,10 +72,11 @@ func TestInfoListsGamesInTableOrder(t *testing.T) {
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
 	games, _ := info["games"].([]any)
 	// 照內建的資料表比對，新增老虎機款式只加表的一列（款式和 games/slots/titles/ 一一對上由 L0 的 check-gm-titles.sh 管）。
-	// 表本身的形狀另外釘住：百家樂在最前、搶記憶體在最後，中間是老虎機至少三款、每款編號是 slots-<款式>。
-	want := app.TableGames()
+	// 表本身的形狀另外釘住：百家樂在最前，接著老虎機至少三款、每款編號是 slots-<款式>，然後搶記憶體；預備站最後多一列示範帳本。
+	want := app.TableGames(api.EnvNext)
 	slots := app.SlotsTitles()
-	if len(want) != len(slots)+2 || len(slots) < 3 || want[0] != [2]string{"baccarat", "百家樂"} || want[len(want)-1] != [2]string{"memory-rush", "搶記憶體"} {
+	if len(want) != len(slots)+3 || len(slots) < 3 || want[0] != [2]string{"baccarat", "百家樂"} ||
+		want[len(want)-2] != [2]string{"memory-rush", "搶記憶體"} || want[len(want)-1] != [2]string{"demo-ledger", "示範帳本"} {
 		t.Fatalf("資料表 %v（老虎機 %v）", want, slots)
 	}
 	for i, title := range slots {
