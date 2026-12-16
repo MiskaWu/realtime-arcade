@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -91,7 +92,13 @@ type conn struct {
 	key    key
 	logger *slog.Logger
 
-	tokens float64
+	// turn 是處理請求的權利：進場時從登錄到讀完狀態、之後每處理一則請求都拿著。被頂掉時，頂掉它的連線先立 retired、
+	// 再等拿到 turn 才讀狀態：已經拿著 turn 的那一則做完才換手，之後才拿到 turn 的一律丟掉（game-rules §7「換連線的順序」）。
+	// retired 不放在 turn 裡：放在裡面時，舊連線做完手上那一則可能搶在新連線之前再拿到 turn，處理排在後面的請求。
+	turn    sync.Mutex
+	retired atomic.Bool
+
+	tokens float64 // tokens、last 由 turn 保護
 	last   time.Time
 }
 
@@ -130,15 +137,26 @@ func (h *Hub) Shutdown(ctx context.Context) error {
 	}
 }
 
-// enter 登錄連線；同一（玩家、款式）的舊連線以 SESSION_REPLACED 關閉。
+// enter 登錄連線；同一（玩家、款式）的舊連線以 SESSION_REPLACED 關閉。呼叫端拿著 c.turn。
+// 換連線的順序（game-rules §7）：舊連線手上那一則處理完、退場（之後讀到的不處理），enter 才回來、新連線才讀狀態。
 func (h *Hub) enter(c *conn) {
 	h.mu.Lock()
 	old := h.active[c.key]
 	h.active[c.key] = c
 	h.mu.Unlock()
 	if old != nil {
-		go old.close(CloseReplaced, "SESSION_REPLACED")
+		old.replace()
 	}
+}
+
+// replace 讓這條連線退場、以 SESSION_REPLACED 關閉：先立 retired（之後才拿到 turn 的請求一律丟掉），等拿到 turn
+// （手上那一則處理完）才送關線框，所以那一則不會被關線取消。等待的上限是那一則的處理上限（SettleTimeout）：
+// 處理時的 context 帶著它，結算照 context 結束。
+func (c *conn) replace() {
+	c.retired.Store(true)
+	c.turn.Lock()
+	defer c.turn.Unlock()
+	go c.close(CloseReplaced, "SESSION_REPLACED")
 }
 
 func (h *Hub) leave(c *conn) {
@@ -214,16 +232,11 @@ func (h *Hub) hello(ctx context.Context, c *conn) bool {
 	}
 	c.game, c.key = game, key{player, hello.GetTitleId()}
 	c.logger = h.cfg.Logger.With("player", player, "title", hello.GetTitleId())
+	// 從登錄到讀完狀態拿著 turn：這之間又被頂掉時，頂掉它的連線等這裡（連同這裡等的前一條）做完才讀狀態。
+	c.turn.Lock()
 	h.enter(c)
-	sctx, cancel := context.WithTimeout(ctx, SettleTimeout)
-	defer cancel()
-	// 最後一個已呈現的局號就是未確認的那一局時，等於補送 Ack。
-	st, err := game.Open(sctx, player)
-	if err == nil && st.Unacked != nil && st.Unacked.ID == hello.GetLastPresentedRoundId() {
-		if _, err = game.Ack(sctx, player, st.Unacked.ID); err == nil {
-			st, err = game.Open(sctx, player)
-		}
-	}
+	st, err := open(ctx, game, player, hello.GetLastPresentedRoundId())
+	c.turn.Unlock()
 	if err != nil {
 		c.logger.ErrorContext(ctx, "進場失敗", "err", err)
 		h.leave(c)
@@ -237,6 +250,19 @@ func (h *Hub) hello(ctx context.Context, c *conn) bool {
 	return true
 }
 
+// open 讀 Welcome 要的狀態；最後一個已呈現的局號就是未確認的那一局時，等於補送 Ack。
+func open(ctx context.Context, game Game, player, presented string) (settle.State, error) {
+	ctx, cancel := context.WithTimeout(ctx, SettleTimeout)
+	defer cancel()
+	st, err := game.Open(ctx, player)
+	if err == nil && st.Unacked != nil && st.Unacked.ID == presented {
+		if _, err = game.Ack(ctx, player, st.Unacked.ID); err == nil {
+			st, err = game.Open(ctx, player)
+		}
+	}
+	return st, err //nolint:wrapcheck // 呼叫端記日誌、對外只說 UNAVAILABLE
+}
+
 func (h *Hub) loop(ctx context.Context, c *conn) {
 	for {
 		m, ok := c.read(ctx, IdleTimeout)
@@ -244,23 +270,36 @@ func (h *Hub) loop(ctx context.Context, c *conn) {
 			c.close(websocket.StatusGoingAway, "IDLE")
 			return
 		}
-		if !c.allow(h.cfg.Clock.Now()) {
-			c.close(CloseRateLimited, "RATE_LIMITED")
-			return
-		}
-		if m == nil {
-			c.close(CloseInvalid, "INVALID_REQUEST")
-			return
-		}
-		reply, ok := h.handle(ctx, c, m)
-		if !ok {
-			c.close(CloseInvalid, "INVALID_REQUEST")
+		reply, code, reason := h.step(ctx, c, m)
+		if code != 0 {
+			c.close(code, reason)
 			return
 		}
 		if reply != nil && !c.send(ctx, reply) {
 			return
 		}
 	}
+}
+
+// step 拿著 turn 處理讀到的一則訊息，回傳要送的回覆；code 非 0 時改用它與 reason 關線。
+// 被頂掉之後讀到的一律丟掉、不回覆：新連線已經讀過狀態，這時再結算或換種子，結果就落在新連線的 Welcome 之後
+// （game-rules §7「換連線的順序」；#284）。關線框由頂掉它的連線送。
+func (h *Hub) step(ctx context.Context, c *conn, m *pb.ClientMessage) (*pb.ServerMessage, websocket.StatusCode, string) {
+	c.turn.Lock()
+	defer c.turn.Unlock()
+	switch {
+	case c.retired.Load():
+		return nil, 0, ""
+	case !c.allow(h.cfg.Clock.Now()):
+		return nil, CloseRateLimited, "RATE_LIMITED"
+	case m == nil:
+		return nil, CloseInvalid, "INVALID_REQUEST"
+	}
+	reply, ok := h.handle(ctx, c, m)
+	if !ok {
+		return nil, CloseInvalid, "INVALID_REQUEST"
+	}
+	return reply, 0, ""
 }
 
 // handle 處理一則訊息；回傳 (nil, true) 代表沒有回應，false 代表不合協定。
