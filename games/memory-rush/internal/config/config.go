@@ -16,28 +16,32 @@ import (
 
 // Config 是伺服器的全部設定。
 type Config struct {
-	Addr            string        // 公開埠
-	AdminAddr       string        // 管理埠（/metrics、/debug/pprof），只綁本機或私有網段
-	JWTSecret       []byte        // 至少 32 位元組
-	DatabaseURL     string        // 空字串 = 記憶體儲存（只適合開發與測試）
-	WebDir          string        // 非空時由同一個伺服器提供前端靜態檔
-	TestMode        bool          // 開啟 /debug/hash；公開埠綁本機時允許預設密鑰
-	MatchWait       time.Duration // 配對湊人上限
-	HelloWait       time.Duration // 房間等待真人 Hello 的上限（WAITING）
-	Conn            ConnLimits    // 每來源的連線上限（protocol.md §5）
-	MaxRooms        int
-	GuestPerMin     int // 每個來源（IPv4 位址、IPv6 /64）每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
-	ShutdownTimeout time.Duration
-	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
-	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
-	StatsPort       uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
-	EdgeNet         netip.Prefix // edge 網段：統計監聽綁在自己在這裡的位址，也只收這個網段的來源
-	Project         string       // 專案名稱：自己的身分 memory-rush.<專案>.internal、呼叫端 backoffice.<專案>.internal
-	Slot            string       // 部署的位子（a 或 b）
-	SvcBundle       string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
-	OpsKeys         [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
-	BuildVersion    string       // 部署版本（映像標籤）；空 = 進入點退回 git 版本
-	DrillKeys       [][]byte     // 演練憑證：目前與上一把（輪替）；空 = 沒開演練登入
+	Addr             string        // 公開埠
+	AdminAddr        string        // 管理埠（/metrics、/debug/pprof），只綁本機或私有網段
+	JWTSecret        []byte        // 至少 32 位元組
+	DatabaseURL      string        // 空字串 = 記憶體儲存（只適合開發與測試）
+	WebDir           string        // 非空時由同一個伺服器提供前端靜態檔
+	TestMode         bool          // 開啟 /debug/hash；公開埠綁本機時允許預設密鑰
+	MatchWait        time.Duration // 配對湊人上限
+	HelloWait        time.Duration // 房間等待真人 Hello 的上限（WAITING）
+	Conn             ConnLimits    // 每來源的連線上限（protocol.md §5）
+	MaxRooms         int
+	GuestPerMin      int // 每個來源（IPv4 位址、IPv6 /64）每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
+	ShutdownTimeout  time.Duration
+	AllowedOrigins   []string     // WebSocket Origin 白名單；空 = 只允許同源
+	TrustedProxies   []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
+	Stage            string       // 環境：StageNext、StageProd，或空字串（沒設，當正式）；只有預備站開 GM 監聽（ADR-0006 決策 5）
+	StatsPort        uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
+	GMPort           uint16       // GM 監聽的埠（protocol.md §9，唯讀的局紀錄查詢）；0 = 不開
+	GMLookupsPerHour int          // GM 監聽每小時最多幾次查詢（每個行程一份）；和 GMPort 一起給
+	GMSkipped        string       // 給了 MR_GM_PORT 卻不開的原因（正式環境或沒設 MR_STAGE）；啟動時記一筆警告
+	EdgeNet          netip.Prefix // edge 網段：統計與 GM 監聽綁在自己在這裡的位址，也只收這個網段的來源
+	Project          string       // 專案名稱：自己的身分 memory-rush.<專案>.internal、呼叫端 backoffice／gm.<專案>.internal
+	Slot             string       // 部署的位子（a 或 b）
+	SvcBundle        string       // 服務連線憑據的檔案（SvcBundleFile；測試換成暫存檔）
+	OpsKeys          [][]byte     // 營運金鑰：目前與上一把（輪替）；和 StatsPort 一起給
+	BuildVersion     string       // 部署版本（映像標籤）；空 = 進入點退回 git 版本
+	DrillKeys        [][]byte     // 演練憑證：目前與上一把（輪替）；空 = 沒開演練登入
 }
 
 // 讀設定時的錯誤。
@@ -94,8 +98,20 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if err := checkInternalAddr(c.AdminAddr); err != nil {
 		return c, fmt.Errorf("MR_ADMIN_ADDR %q 只能綁本機或私有網段，主機只收 IP 字面值或 localhost: %w", c.AdminAddr, err)
 	}
+	// 環境（protocol.md §9）：只收 next、prod 或不設；寫錯就不啟動，不猜是哪個環境。
+	if c.Stage = get("MR_STAGE", ""); c.Stage != "" && c.Stage != StageNext && c.Stage != StageProd {
+		return c, fmt.Errorf("MR_STAGE %q 只能是 next、prod 或不設: %w", c.Stage, ErrInvalid)
+	}
 	if err := c.loadStats(get); err != nil {
 		return c, err
+	}
+	if err := c.loadGM(get); err != nil {
+		return c, err
+	}
+	if c.StatsPort != 0 || c.GMPort != 0 {
+		if err := c.loadLink(get); err != nil {
+			return c, err
+		}
 	}
 	// 演練憑證（platform/opsmetrics/SPEC.md §3）：比較方式與營運金鑰相同，所以規則也相同。
 	drillKeys, keyErr := keyPair(get, "MR_DRILL_KEY")
@@ -218,7 +234,7 @@ func (c Config) Masked() []any {
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stage", c.Stage, "stats_port", c.StatsPort, "gm_port", c.GMPort, "gm_lookups_per_hour", c.GMLookupsPerHour, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
 	}
 }
 
@@ -232,8 +248,7 @@ const SvcBundleFile = "/run/secrets/svc"
 var slots = map[string]bool{"a": true, "b": true}
 
 // loadStats 讀統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）：沒有 MR_STATS_PORT 就不開。
-// 有的話監聽走 platform/svclink 的雙向憑證，綁在自己在 edge 網段的位址；營運金鑰、edge 網段、專案與位子都要給，
-// 憑據固定讀 SvcBundleFile。埠不和公開埠、管理埠相同；營運金鑰收目前與上一把（輪替）。
+// 有的話要配營運金鑰（收目前與上一把，輪替）；埠不和公開埠、管理埠相同。連線設定（edge 網段、專案、位子、憑據）見 loadLink。
 func (c *Config) loadStats(get func(k, def string) string) error {
 	var err error
 	if c.OpsKeys, err = keyPair(get, "MR_OPS_KEY"); err != nil {
@@ -254,22 +269,81 @@ func (c *Config) loadStats(get func(k, def string) string) error {
 	if len(c.OpsKeys) == 0 {
 		return fmt.Errorf("MR_STATS_PORT 要配 MR_OPS_KEY: %w", ErrMissing)
 	}
-	// 比埠號、不比字串（L-912）：「08080」與「8080」、服務名稱「http」與「80」是同一個埠。
+	if c.portTaken(int(n)) {
+		return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
+	}
+	return nil
+}
+
+// 環境（protocol.md §9）：只有預備站開 GM 監聽（ADR-0006 決策 5）。
+const (
+	StageNext = "next"
+	StageProd = "prod"
+)
+
+// GM 監聽每小時的查詢上限（protocol.md §9、ADR-0006 決策 6）：沒給用預設，設定超過天花板就不啟動。
+const (
+	DefaultGMLookupsPerHour = 600
+	MaxGMLookupsPerHour     = 3600
+)
+
+// gmSkipped 是給了 MR_GM_PORT 卻不開的原因（啟動時記一筆警告）。
+var gmSkipped = map[string]string{
+	"":        "沒設 MR_STAGE：當成正式環境，不開 GM 監聽（只有 MR_STAGE=next 才開）",
+	StageProd: "MR_STAGE=prod：正式環境不開 GM 監聽",
+}
+
+// loadGM 讀 GM 監聽（protocol.md §9、ADR-0006 決策 2、5、6）：沒有 MR_GM_PORT 不開；只有預備站（MR_STAGE=next）才開，
+// 正式環境與沒設 MR_STAGE 給了也不開，其他 GM 設定都不看（決策 5：三道各自擋的其中一道，正式範本本來就沒有這些變數）。
+// 沒設當正式：漏設環境時是關，不是開。每小時上限有預設值，不是正整數或超過天花板就不啟動；
+// 埠不和公開埠、管理埠、統計埠相同。連線設定見 loadLink。
+func (c *Config) loadGM(get func(k, def string) string) error {
+	port := get("MR_GM_PORT", "")
+	if port == "" {
+		return nil
+	}
+	if c.Stage != StageNext {
+		c.GMSkipped = gmSkipped[c.Stage]
+		return nil
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("MR_GM_PORT %q 要是 1 到 65535: %w", port, ErrInvalid)
+	}
+	if c.portTaken(int(n)) || n == uint64(c.StatsPort) {
+		return fmt.Errorf("MR_GM_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR、MR_STATS_PORT 的埠相同: %w", ErrInvalid)
+	}
+	per := get("MR_GM_LOOKUPS_PER_HOUR", strconv.Itoa(DefaultGMLookupsPerHour))
+	if c.GMLookupsPerHour, err = strconv.Atoi(per); err != nil || c.GMLookupsPerHour < 1 || c.GMLookupsPerHour > MaxGMLookupsPerHour {
+		return fmt.Errorf("MR_GM_LOOKUPS_PER_HOUR %q 要是 1 到 %d: %w", per, MaxGMLookupsPerHour, ErrInvalid)
+	}
+	c.GMPort = uint16(n)
+	return nil
+}
+
+// portTaken 回報埠號 n 是不是公開埠或管理埠。比埠號、不比字串（L-912）：「08080」與「8080」、
+// 服務名稱「http」與「80」是同一個埠。
+func (c *Config) portTaken(n int) bool {
 	for _, a := range []string{c.Addr, c.AdminAddr} {
-		if _, p, splitErr := net.SplitHostPort(a); splitErr == nil && portOf(p) == int(n) {
-			return fmt.Errorf("MR_STATS_PORT 不得與 MR_ADDR、MR_ADMIN_ADDR 的埠相同: %w", ErrInvalid)
+		if _, p, err := net.SplitHostPort(a); err == nil && portOf(p) == n {
+			return true
 		}
 	}
+	return false
+}
+
+// loadLink 讀 svclink 監聽共用的連線設定（ADR-0006）：統計與 GM 的監聽各開一個 svclink.Server，綁在自己在 edge 網段的位址，
+// 用同一份憑據（固定讀 SvcBundleFile）、同一個身分 memory-rush.<專案>.internal。edge 網段、專案與位子都要給。
+func (c *Config) loadLink(get func(k, def string) string) error {
+	var err error
 	edge := get("MR_EDGE_NET", "")
 	if c.EdgeNet, err = netip.ParsePrefix(edge); err != nil || !c.EdgeNet.Addr().Is4() || c.EdgeNet.Bits() < 24 || c.EdgeNet.Masked() != c.EdgeNet || !c.EdgeNet.Addr().IsPrivate() {
 		return fmt.Errorf("MR_EDGE_NET %q 要是私有位址的 /24 或更窄的 IPv4 網段: %w", edge, ErrInvalid)
 	}
-	c.Project = get("MR_PROJECT", "")
-	if c.Project == "" {
-		return fmt.Errorf("MR_STATS_PORT 要配 MR_PROJECT: %w", ErrMissing)
+	if c.Project = get("MR_PROJECT", ""); c.Project == "" {
+		return fmt.Errorf("MR_STATS_PORT、MR_GM_PORT 要配 MR_PROJECT: %w", ErrMissing)
 	}
-	c.Slot = get("MR_SLOT", "")
-	if !slots[c.Slot] {
+	if c.Slot = get("MR_SLOT", ""); !slots[c.Slot] {
 		return fmt.Errorf("MR_SLOT %q 只能是 a 或 b: %w", c.Slot, ErrInvalid)
 	}
 	c.SvcBundle = SvcBundleFile

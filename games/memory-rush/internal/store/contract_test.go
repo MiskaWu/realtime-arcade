@@ -15,3 +15,7 @@ func TestMemoryOpsContract(t *testing.T) {
 	storetest.RunOpsContract(t, func(*testing.T) storetest.Store { return store.NewMemory() })
 	storetest.RunDrillContract(t, func(*testing.T) storetest.Store { return store.NewMemory() })
 }
+
+func TestMemoryGMContract(t *testing.T) {
+	storetest.RunGMContract(t, func(*testing.T) storetest.GMStore { return store.NewMemory() })
+}

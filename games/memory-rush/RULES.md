@@ -70,6 +70,25 @@
 | 回應不帶玩家編號、場次編號 | SPEC §1：不洩漏玩家識別資訊 | `TestResponsesDoNotLeakIdentity`、`TestStatsEndToEnd` |
 | 理論 RTP 與變異數從規則數值算出，並和從規格賠率表（§5、§7）推導的值、§10 的變異數表逐位相等；§10 的名稱和 §5 完全相等，每種目標剛好對到一列 | 數值只有一個來源（game-rules §10）；推導從規格讀，不從實作抄 | `TestDescribe`、`TestTheoryFromSpec` |
 
+## GM 監聽（唯讀）
+
+GM 後台的客服查一位玩家的局紀錄用，規格在 [protocol.md §9](docs/spec/protocol.md)，驗收條件在 [g-mr-gm-lookup](../../docs/acceptance/g-mr-gm-lookup.md)。
+搶記憶體沒有跨局的積分（擁有者已拍板維持只查詢，ADR-0005 決策 11），所以只有讀取路由、不改資料庫的任何一列。
+撤回：刪掉部署表裡 `memory-rush MR_GM_PORT` 與 GM 的 `MR_GM_MEMORY_RUSH_PORT` 這一對，下次部署就關，資料庫不用還原。
+
+| 規則 | 為什麼 | 測試或腳本 |
+|---|---|---|
+| 有 `MR_GM_PORT` 而且 `MR_STAGE=next` 才開；`prod` 或沒設時不開、啟動時記警告寫明原因；`MR_STAGE` 其他值、每小時上限不是 1 到 3,600、埠號和公開埠、管理埠或統計監聽相同，伺服器不啟動 | ADR-0006 決策 5：只在預備站；漏設環境時是關，不是開 | `TestGMListener`、`TestGMOnlyOnItsOwnListener` |
+| 只收 `gm.<專案>.internal` 的用戶端憑證（控制範圍），別的身分、別的專案、別把 CA 簽的憑證握手就失敗；只有 GET；公開埠與管理埠沒有 `/gm/v1/` 的路徑（404）；`Serve` 開監聽、綁在 edge 網段裡自己的位址，收到停機訊號時在排空房間之前關 | ADR-0006 決策 2、8、9：只有 GM 碰得到；只讀的監聽不必陪房間排空 | `TestGMLink`、`TestGMOnlyOnItsOwnListener`、`TestServeOpensGMLinkAndClosesItFirst` |
+| 每次查詢在 `READ ONLY` 交易裡、帶 2 秒陳述式等待上限；查清單與明細前後各表的列數與內容雜湊相同；整個請求另有 2 秒總期限，包含向連線池借連線的等待 | 只讀是結構保證，不靠處理程式記得不寫；連線池被落庫佔滿時 GM 不會一直掛著 | `TestGMLookupIsReadOnly`、`TestGMLookupDeadlineCoversConnWait`、`TestDeadlineCoversWholeRequest` |
+| 只回被查的那位玩家自己座位的資料；回應的鍵與型別和共用樣例逐欄相同，沒有名稱、建立時間、演練欄位、種子、其他座位；同局其他真人用別人的玩家編號查是 404 | ADR-0005 決策 11：能識別真人的資料一概不回 | `TestShapesMatchExamples`、`TestGMLink`、`TestMemoryGMContract`、`TestPostgresGMContract` |
+| 上限由遊戲自己擋：台北日期含頭尾最多 7 天、`to` 不晚於今天、`from` 不早於 90 天前也不晚於 `to`、只給一個日期，都回 400；清單一頁 50 局、游標接得上不重不漏，偽造的游標只會縮小結果；明細超過 500 筆回 503 並記 Error；同時第 3 個查詢與每小時上限到頂回 503 `busy`，不合格的請求不扣每小時的次數 | ADR-0006 決策 6：不信 GM 已經檢查過 | `TestListRejects`、`TestListPagesWithCursor`、`TestDetail`、`TestConcurrentLimit`、`TestHourlyLimit`、`TestMemoryGMContract` |
+| 局號與玩家編號只收小寫的 UUID：`.` 與 `..` 沒編碼時被路由器轉址、編碼過的回 400，都不碰資料庫 | 路徑參數不得被當成路徑片段解讀 | `TestDetailRejects`、`TestListRejects`、`TestGMLink` |
+| 只查得到已落庫的局：進行中的局查不到，落庫之後查得到，明細是這個座位被接受的每一發；被統計守門擋下的局照樣查得到、明細是空的；bot 的座位查不到；演練玩家照樣查得到 | protocol.md §9「查得到哪些局」 | `TestGMFindsMatchOnlyAfterPersist`、`TestGMLookupFindsFencedMatch`、`TestPostgresGMContract` |
+| 每次查詢記一筆 Info（路由、玩家編號、範圍或局號、筆數、耗時），不記回應的數字 | 遊戲這邊留得下誰的資料被查過；誰查的記在 GM 的稽核 | `TestLogsEachLookup` |
+| 部署：只有預備站給 `MR_STAGE=next` 與 `MR_GM_PORT`，和 GM 的 `MR_GM_MEMORY_RUSH_PORT` 同值成對；正式包沒有任何一列 | ADR-0006 決策 5 的另外兩道 | `deploy/bundle/check.test.sh` |
+| 清單走 `match_players_day_idx`，明細的結算與退款各走 `mr_settlements_key`、`mr_refunds_key`（查詢文字直接取自 `db/queries/gm.sql`） | 不加索引也查得快；結果存在 `perf/explain/` | `make explain` |
+
 ## 弱網路門檻
 
 尚未強制：四種網路條件的共用套件（`tools/netsim`）由 F0 線交付，本遊戲的門檻數字由 FA 線填入。見 `scripts/conformance-pending.tsv`。

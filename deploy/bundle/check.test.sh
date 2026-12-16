@@ -100,9 +100,9 @@ has_line() {
 }
 q=$tmp/gm/$project/quadlet
 # GM 單元只帶伺服器真的讀的變數：沒讀的變數會讓人以為保護已經做了（GM 合併分支的資安審查）。預備包另有環境（MR_STAGE，選跑法），
-# 以及依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）給的正式帳號設定檔的路徑、接百家樂與老虎機的專案名、edge 網段與埠。關機總期限照實寫 15 秒，check.sh 拿它比停止等待
+# 以及依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）給的正式帳號設定檔的路徑、接百家樂、老虎機與搶記憶體的專案名、edge 網段與埠。關機總期限照實寫 15 秒，check.sh 拿它比停止等待
 gm_keys=$(sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$q/$project-x-gm@.container" | sort | tr '\n' ' ')
-want_keys="GOMEMLIMIT MR_ADDR MR_EDGE_NET MR_GM_ACCOUNTS MR_GM_BACCARAT_PORT MR_GM_SLOTS_PORT MR_PROJECT MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_TRUSTED_PROXIES "
+want_keys="GOMEMLIMIT MR_ADDR MR_EDGE_NET MR_GM_ACCOUNTS MR_GM_BACCARAT_PORT MR_GM_MEMORY_RUSH_PORT MR_GM_SLOTS_PORT MR_PROJECT MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_TRUSTED_PROXIES "
 if [[ "$gm_keys" == "$want_keys" ]]; then echo "通過：預備包的 GM 單元只帶伺服器讀的變數"; else echo "失敗：預備包的 GM 單元的變數應該是 $want_keys，現在是：$gm_keys"; fail=1; fi
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv，build.sh 換掉範本的佔位行）：預備站的 GM 掛正式帳號的設定檔、把路徑告訴伺服器；
 # 經 svclink 呼叫百家樂與老虎機的 GM 監聽（ADR-0006）：每一邊各掛自己的內部連線憑據，GM 連的埠就是那款開的那個
@@ -115,6 +115,7 @@ has_line "預備包的 GM 知道專案名（憑據的身分 gm.<專案>.internal
 has_line "預備包的 GM 只連 edge 網段裡的位址" "$q/$project-x-gm@.container" "Environment=MR_EDGE_NET=172.30.0.0/24"
 has_line "預備包的 GM 連百家樂的 GM 監聽" "$q/$project-x-gm@.container" "Environment=MR_GM_BACCARAT_PORT=9200"
 has_line "預備包的 GM 連老虎機的 GM 監聽" "$q/$project-x-gm@.container" "Environment=MR_GM_SLOTS_PORT=9200"
+has_line "預備包的 GM 連搶記憶體的 GM 監聽（唯讀的局紀錄查詢）" "$q/$project-x-gm@.container" "Environment=MR_GM_MEMORY_RUSH_PORT=9200"
 qb="$q/$project-x-baccarat@.container"
 has_line "預備包的百家樂掛自己的內部連線憑據" "$qb" "Secret=${project}_svc_baccarat,type=mount,target=svc"
 has_line "預備包的百家樂：環境是 next（才開 GM 監聽）" "$qb" "Environment=MR_STAGE=next"
@@ -190,8 +191,8 @@ else
   else
     echo "通過：正式包沒有內部連線的憑據、監聽的埠、edge 網段與位子"
   fi
-  for g in baccarat slots; do
-    if grep -q 'MR_STAGE' "$pg/quadlet/arcade-x-$g@.container"; then echo "失敗：正式包的 $g 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式）"; fail=1; else echo "通過：正式包的 $g 不帶環境"; fi
+  for u in arcade-x-baccarat arcade-x-slots arcade-memory-rush; do
+    if grep -q 'MR_STAGE' "$pg/quadlet/$u@.container"; then echo "失敗：正式包的 $u 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式；搶記憶體沒設就不開 GM 監聽）"; fail=1; else echo "通過：正式包的 $u 不帶環境"; fi
   done
   if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$pg/site.caddy"; then echo "通過：正式大廳的 GM 後台連到 /gm/"; else echo "失敗：正式大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 fi
@@ -261,34 +262,37 @@ fi
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
 done
-if grep -q 'MR_STAGE' "$qp/$project-memory-rush@.container"; then
-  echo "失敗：搶記憶體的單元帶了 MR_STAGE（範本只給兩個後台，遊戲只帶依環境的設定給的）"; fail=1
-else
-  echo "通過：搶記憶體不帶 MR_STAGE（範本只給兩個後台）"
-fi
-# 百家樂靠它開 GM 監聽；老虎機靠它載入只開預備環境的款式（第三款，games/slots/docs/spec/engine.md §3.2 的 stages）
-for g in baccarat slots; do
-  if [[ "$(grep -c '^Environment=MR_STAGE=next$' "$qp/$project-x-$g@.container")" == 1 && "$(grep -c '^Environment=MR_STAGE=' "$qp/$project-x-$g@.container")" == 1 ]]; then
-    echo "通過：預備包的 $g 只帶依環境的設定給的一個 MR_STAGE=next"
+# 百家樂與搶記憶體靠它開 GM 監聽；老虎機靠它載入只開預備環境的款式（第三款，games/slots/docs/spec/engine.md §3.2 的 stages）。
+# 範本只給兩個後台 MR_STAGE，遊戲只帶依環境的設定給的那一個（驗收 g-mr-gm-lookup ML16：搶記憶體預備有、正式沒有，正式那一側在上面）
+for u in "$project-x-baccarat" "$project-x-slots" "$project-memory-rush"; do
+  if [[ "$(grep -c '^Environment=MR_STAGE=next$' "$qp/$u@.container")" == 1 && "$(grep -c '^Environment=MR_STAGE=' "$qp/$u@.container")" == 1 ]]; then
+    echo "通過：預備包的 $u 只帶依環境的設定給的一個 MR_STAGE=next"
   else
-    echo "失敗：預備包的 $g 應該恰好一個 MR_STAGE，值是 next（依環境的設定給的）"; fail=1
+    echo "失敗：預備包的 $u 應該恰好一個 MR_STAGE，值是 next（依環境的設定給的）"; fail=1
   fi
 done
+has_line "預備包的搶記憶體開 GM 監聽，埠和 GM 連的同一個" "$qp/$project-memory-rush@.container" "Environment=MR_GM_PORT=9200"
 # 依環境的設定是通用的查表（deploy/bundle/secrets.tsv、vars.tsv）：一款接上統計就只是多幾列。兩張表拿掉搶記憶體的列（per-env.sh 讀 SECRETS_TABLE、VARS_TABLE），
 # 搶記憶體就沒有統計連線與演練的行、別款一個位元組都不差；正式包照舊什麼都沒有
 grep -vE $'^next\tmemory-rush\t|ops_key_memory_rush' "$here/secrets.tsv" >"$tmp/secrets-nomr.tsv"
-grep -vE $'^next\tmemory-rush\t' "$here/vars.tsv" >"$tmp/vars-nomr.tsv"
+grep -vE $'^next\tmemory-rush\t|\tMR_GM_MEMORY_RUSH_PORT\t' "$here/vars.tsv" >"$tmp/vars-nomr.tsv"
 if SECRETS_TABLE=$tmp/secrets-nomr.tsv VARS_TABLE=$tmp/vars-nomr.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/sec-nomr" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
   qs=$tmp/sec-nomr/$project/quadlet
-  if grep -qiE '^(Secret=.*(_svc_|ops_key|drill)|Environment=MR_(STATS_PORT|OPS_KEY|DRILL|PROJECT|EDGE_NET|SLOT))' "$qs/$project-memory-rush@.container"; then
-    echo "失敗：表上拿掉搶記憶體的列，它還帶著統計連線或演練的行"; fail=1
+  if grep -qiE '^(Secret=.*(_svc_|ops_key|drill)|Environment=MR_(STATS_PORT|OPS_KEY|DRILL|PROJECT|EDGE_NET|SLOT|STAGE|GM_PORT))' "$qs/$project-memory-rush@.container"; then
+    echo "失敗：表上拿掉搶記憶體的列，它還帶著統計連線、GM 監聽或演練的行"; fail=1
   else
-    echo "通過：表上拿掉搶記憶體的列，它就沒有統計連線與演練的行"
+    echo "通過：表上拿掉搶記憶體的列，它就沒有統計連線、GM 監聽與演練的行"
   fi
   has_line "表上拿掉搶記憶體的列：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
-  for u in "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container"; do
+  for u in "$project-x-baccarat@.container" "$project-x-slots@.container"; do
     if cmp -s "$qs/$u" "$tmp/gm/$project/quadlet/$u"; then echo "通過：表上只少搶記憶體的列，${u%@.container} 一個位元組都不差"; else echo "失敗：表上只少搶記憶體的列，$u 卻變了"; fail=1; fi
   done
+  # GM 只少連搶記憶體的那一行（那一列跟著搶記憶體的列一起拿掉，per-env.sh 要求成對）
+  if diff <(grep -vxF 'Environment=MR_GM_MEMORY_RUSH_PORT=9200' "$tmp/gm/$project/quadlet/$project-x-gm@.container") "$qs/$project-x-gm@.container" >/dev/null; then
+    echo "通過：表上只少搶記憶體的列，GM 只少連搶記憶體的那一行"
+  else
+    echo "失敗：表上只少搶記憶體的列，GM 除了連搶記憶體的那一行還有別的不同"; fail=1
+  fi
 else
   echo "失敗：表上拿掉搶記憶體的列時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
@@ -410,7 +414,9 @@ bad_vars "值帶 \$" "值只收" 'next\tgm\tMR_X\t$HOME'
 bad_vars "值用 %i 以外的展開符號" "值只收" 'next\tgm\tMR_X\t%h'
 bad_vars "同一個變數寫兩次" "兩個來源" 'next\tgm\tMR_PROJECT\tother'
 bad_vars "變數和秘密的路徑變數撞名" "兩個來源" 'next\tgm\tMR_GM_ACCOUNTS\t/tmp/x'
-bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 memory-rush 的 GM 監聽" 'next\tgm\tMR_GM_MEMORY_RUSH_PORT\t9200'
+bad_vars "GM 連一款沒開 GM 監聽的遊戲" "要等於 memory-rush 的 GM 監聽" '' $'memory-rush\tMR_GM_PORT'
+bad_vars "GM 連搶記憶體的埠和搶記憶體開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_MEMORY_RUSH_PORT\t9300' 'MR_GM_MEMORY_RUSH_PORT'
+bad_vars "搶記憶體開了 GM 監聽，GM 卻沒連它" "GM 要用同一個埠連它" '' 'MR_GM_MEMORY_RUSH_PORT'
 bad_vars "GM 連老虎機的埠和老虎機開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_SLOTS_PORT\t9300' 'MR_GM_SLOTS_PORT'
 bad_vars "老虎機開了 GM 監聽，GM 卻沒連它" "GM 要用同一個埠連它" '' 'MR_GM_SLOTS_PORT'
 bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
@@ -809,7 +815,12 @@ gm_cases=(
   "預備包的百家樂少了內部連線憑據|sed -i.bak '/^Secret=${project}_svc_baccarat,/d' $u_bac|Secret=${project}_svc_baccarat,type=mount,target=svc：依環境的設定"
   "預備包的百家樂環境寫成 prod（不開 GM 監聽）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' $u_bac|MR_STAGE=prod：範本只給"
   "預備包的百家樂位子寫死|sed -i.bak 's/^Environment=MR_SLOT=.*/Environment=MR_SLOT=a/' $u_bac|Environment=MR_SLOT=%i：依環境的設定"
-  "搶記憶體開了表上沒有的 GM 監聽|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_GM_PORT=9200'|埠只來自 deploy/bundle/vars.tsv"
+  # 搶記憶體的 GM 監聽（唯讀的局紀錄查詢，驗收 g-mr-gm-lookup ML16）：和百家樂同一個做法；表上沒給 GM 監聽的單元（資料庫）多寫一個也擋
+  "搶記憶體少了 GM 監聽|sed -i.bak '/^Environment=MR_GM_PORT=/d' quadlet/$project-memory-rush@.container|Environment=MR_GM_PORT=9200：依環境的設定"
+  "搶記憶體的 GM 監聽換了埠|sed -i.bak 's/^Environment=MR_GM_PORT=.*/Environment=MR_GM_PORT=9300/' quadlet/$project-memory-rush@.container|MR_GM_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "預備包的搶記憶體環境寫成 prod（不開 GM 監聽）|sed -i.bak 's/^Environment=MR_STAGE=.*/Environment=MR_STAGE=prod/' quadlet/$project-memory-rush@.container|MR_STAGE=prod：範本只給"
+  "GM 連搶記憶體的埠換了|sed -i.bak 's/^Environment=MR_GM_MEMORY_RUSH_PORT=.*/Environment=MR_GM_MEMORY_RUSH_PORT=9300/' $u_gm|MR_GM_MEMORY_RUSH_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
+  "資料庫開了表上沒有的 GM 監聽|add_to Container quadlet/$project-db.container 'Environment=MR_GM_PORT=9200'|埠只來自 deploy/bundle/vars.tsv"
   "預備包的老虎機少了 GM 監聽|sed -i.bak '/^Environment=MR_GM_PORT=/d' quadlet/$project-x-slots@.container|Environment=MR_GM_PORT=9200：依環境的設定"
   "預備包的老虎機少了內部連線憑據|sed -i.bak '/^Secret=${project}_svc_slots,/d' quadlet/$project-x-slots@.container|Secret=${project}_svc_slots,type=mount,target=svc：依環境的設定"
   "GM 連老虎機的埠換了|sed -i.bak 's/^Environment=MR_GM_SLOTS_PORT=.*/Environment=MR_GM_SLOTS_PORT=9300/' $u_gm|MR_GM_SLOTS_PORT=9300：內部監聽與連別人監聽的埠只來自 deploy/bundle/vars.tsv"
@@ -874,7 +885,7 @@ bo_cases=(
   "營運後台的部署版本對不上映像|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=sha-0000000/' $u_bo|MR_BUILD_VERSION=sha-0000000"
   "遊戲的部署版本寫成 dev|sed -i.bak 's/^Environment=MR_BUILD_VERSION=.*/Environment=MR_BUILD_VERSION=dev/' quadlet/$project-x-slots@.container|MR_BUILD_VERSION=dev"
   "搶記憶體少了部署版本|sed -i.bak '/^Environment=MR_BUILD_VERSION=/d' quadlet/$project-memory-rush@.container|MR_BUILD_VERSION=（沒設）"
-  "遊戲單元寫了表上沒給的環境|add_to Container quadlet/$project-memory-rush@.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
+  "範本以外的單元寫了表上沒給的環境|add_to Container quadlet/$project-db.container 'Environment=MR_STAGE=next'|MR_STAGE=next：範本只給"
   "GM 帶了部署版本|add_to Container $u_gm 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   "資料庫帶了部署版本|add_to Container quadlet/$project-db.container 'Environment=MR_BUILD_VERSION=${image##*:}'|MR_BUILD_VERSION"
   # 營運後台的統計連線（驗收 BR13）：表給的行恰好一次；表沒給的憑據與營運金鑰，範本直接寫、改名、大小寫、改放環境變數或寫成明文都擋
@@ -932,6 +943,9 @@ prod_gm_cases=(
   "正式包的百家樂開 GM 監聽|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_GM_PORT=9200'|MR_GM_PORT 是表上只給 baccarat 在 next 的變數"
   "正式包的百家樂掛了內部連線憑據|add_to Container quadlet/arcade-x-baccarat@.container 'Secret=arcade_svc_baccarat,type=mount,target=svc'|表上只給 baccarat 在 next 掛"
   "正式包的百家樂帶了預備的環境|add_to Container quadlet/arcade-x-baccarat@.container 'Environment=MR_STAGE=next'|MR_STAGE 是表上只給 baccarat 在 next 的變數"
+  "正式包的搶記憶體開 GM 監聽|add_to Container quadlet/arcade-memory-rush@.container 'Environment=MR_GM_PORT=9200'|MR_GM_PORT 是表上只給 memory-rush 在 next 的變數"
+  "正式包的搶記憶體帶了預備的環境（會開 GM 監聽）|add_to Container quadlet/arcade-memory-rush@.container 'Environment=MR_STAGE=next'|MR_STAGE 是表上只給 memory-rush 在 next 的變數"
+  "正式包的 GM 連搶記憶體|add_to Container quadlet/arcade-x-gm@.container 'Environment=MR_GM_MEMORY_RUSH_PORT=9200'|MR_GM_MEMORY_RUSH_PORT 是表上只給 gm 在 next 的變數"
 )
 # 放了營運後台的正式包才看得出來的案例：正式環境寫成 next 就會在 ADR-0006 決策 5 之前去連遊戲
 prod_bo_cases=(

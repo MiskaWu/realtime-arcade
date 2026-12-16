@@ -24,6 +24,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/api"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/clock"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/config"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/gmlookup"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/ids"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/match"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsstats"
@@ -47,6 +48,7 @@ type Store interface {
 	api.Store
 	store.Saver
 	store.OpsReader
+	gmlookup.Reader // GM 監聽的局紀錄查詢（只讀）
 	Close()
 }
 
@@ -69,6 +71,8 @@ type App struct {
 	admin      *http.Server
 	statsSvc   *opsstats.Service // 統計的查詢；nil = 沒設定 MR_STATS_PORT，統計監聽不開
 	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；和 statsSvc 一起有或一起沒有
+	gm         *gmlookup.Handler // GM 監聽背後的局紀錄查詢（protocol.md §9）；nil = 沒設定 MR_GM_PORT 或不是預備站，不開
+	gmLink     *svclink.Server   // GM 監聽（platform/svclink 的控制範圍）；和 gm 一起有或一起沒有
 	edgeLookup EdgeLookup
 
 	killRooms             context.CancelFunc // 強制結束所有房間（只在關機逾時或排空完成後）
@@ -189,6 +193,16 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	} else {
 		logger.WarnContext(ctx, "沒有設定 MR_STATS_PORT，統計監聽不開")
 	}
+	// GM 監聽（protocol.md §9、ADR-0006 決策 5）：有 MR_GM_PORT、而且 MR_STAGE=next 才開（讀設定時已判斷）；給了卻不開時記原因。
+	switch {
+	case cfg.GMPort != 0:
+		if err := a.newGM(cfg, logger.With("link", "gm")); err != nil {
+			a.Close()
+			return nil, err
+		}
+	case cfg.GMSkipped != "":
+		logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", cfg.GMSkipped)
+	}
 	return a, nil
 }
 
@@ -280,8 +294,9 @@ func (a *App) opsFloor() int64 {
 	return f
 }
 
-// Serve 在公開埠與管理埠上服務，有設定統計監聽時也開它，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
-// 公開埠或管理埠結束都開始關機。統計監聽由 svclink 自己服務：開不起來就不啟動，中途停了只記日誌（後台顯示連不上）。
+// Serve 在公開埠與管理埠上服務，有設定統計監聽與 GM 監聽時也開它們，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
+// 公開埠或管理埠結束都開始關機。兩個內部監聽由 svclink 自己服務：開不起來就不啟動，中途停了只記日誌（後台顯示連不上）。
+// 關機時 GM 監聽最先關（排空房間之前），統計監聽在最後一步和公開埠、管理埠一起關。
 func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	if err := checkBound(admin.Addr()); err != nil {
 		return err
@@ -294,6 +309,18 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 			return fmt.Errorf("開統計監聽: %w", err)
 		}
 		attrs = append(attrs, "stats", addr.String())
+	}
+	if a.gmLink != nil {
+		addr, err := a.gmLink.Start() //nolint:contextcheck // 同統計監聽：生命週期由關機時的 closeGM 結束
+		if err != nil {
+			err = fmt.Errorf("開 GM 監聽: %w", err)
+			if a.statsLink != nil {
+				err = errors.Join(err, a.statsLink.Shutdown(context.WithoutCancel(ctx)))
+			}
+			a.Close()
+			return err
+		}
+		attrs = append(attrs, "gm", addr.String())
 	}
 	a.Start(ctx)
 	errc := make(chan error, 2)
@@ -310,7 +337,9 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	// 第 1–4 步共用一個總期限（backend.md §8 第 5 步）。
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := a.Shutdown(total)
+	// GM 監聽最先關（protocol.md §9）：只讀、沒有寫到一半的東西，不必陪房間排空。
+	gmErr := a.closeGM(total)
+	err := errors.Join(gmErr, a.Shutdown(total))
 	// 4. 關 HTTP 與連線池；期限到了就強制關。
 	err = errors.Join(serveErr, err, closeHTTP(total, a.public), closeHTTP(total, a.admin))
 	if a.statsLink != nil {

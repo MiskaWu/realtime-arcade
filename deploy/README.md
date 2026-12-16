@@ -194,12 +194,12 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
 `check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就收得下正式帳號與接遊戲的設定，預備環境漏寫就帶著那些設定起不來）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
-**接遊戲**：預備站的 GM 經 svclink 呼叫百家樂與老虎機的 GM 監聽改它們的帳本（ADR-0006），全部照「依環境的設定」、只在預備站：
-GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）、`MR_GM_BACCARAT_PORT` 與 `MR_GM_SLOTS_PORT`；百家樂與老虎機各掛自己的 `svc_baccarat`、`svc_slots`，帶 `MR_STAGE=next`、`MR_GM_PORT`（和 GM 連它的同一個埠，兩款都是 9200）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。老虎機三款共用一個監聽，款式在路徑裡；調整的上限用遊戲伺服器的預設（ADR-0006 決策 6，每個位子各算一份），部署不放大。
+**接遊戲**：預備站的 GM 經 svclink 呼叫百家樂與老虎機的 GM 監聽改它們的帳本、查搶記憶體的局紀錄（ADR-0006；搶記憶體只有唯讀的查詢，`games/memory-rush/docs/spec/protocol.md` §9），全部照「依環境的設定」、只在預備站：
+GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）、`MR_GM_BACCARAT_PORT`、`MR_GM_SLOTS_PORT` 與 `MR_GM_MEMORY_RUSH_PORT`；百家樂、老虎機與搶記憶體各掛自己的 `svc_baccarat`、`svc_slots`、`svc_memory_rush`，帶 `MR_STAGE=next`、`MR_GM_PORT`（和 GM 連它的同一個埠，三款都是 9200）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。正式包三款都不帶 `MR_STAGE`，也就不開 GM 監聽。老虎機三款共用一個監聽，款式在路徑裡；調整的上限用遊戲伺服器的預設（ADR-0006 決策 6，每個位子各算一份），部署不放大。
 每一邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）。
 營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定、只在預備站：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
 老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（第三款，`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對）。
-表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂與老虎機。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
+表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂、老虎機與搶記憶體。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
 演練流量（驗收 d-backoffice-real BR14）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己、只在預備站）才開演練登入與演練桌。每次部署預備站後，`image.yml` 的 `drill-next` 對這幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。同一把憑證要放兩處，值相同：Parameter Store 的 `/arcade-next/drill_key_<遊戲>`（伺服器）與 repo secret `ARCADE_NEXT_DRILL_KEY_<遊戲>`（演練 bot）；表上多給一款，`drill-next` 也要多接一個 `DRILL_KEY_<遊戲>`，漏接時 `drill.sh` 一輪都不跑就失敗；`scripts/check-workflow-secrets.sh` 的 `drill` 清單也要加那個名稱，而且只准在 `image.yml` 引用。`drill.sh` 只對 `image.yml` 的 `NEXT_DOMAIN` 跑，一開始就把憑證從環境拿掉，只有呼叫 bot 那一步經 `MR_DRILL_KEY` 拿到。
 
