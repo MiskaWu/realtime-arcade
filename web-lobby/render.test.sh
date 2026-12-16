@@ -154,6 +154,41 @@ media "$tpl" '@media (min-width: 900px) and (min-height: 481px) and (max-height:
 # 電腦版 900–1199 寬時「開始」自成一列、文字區比較高：左邊道具放在上緣，才不壓到標籤與名稱（改之前高 601–721 都壓到）；視窗再矮時沒位置，藏起來（同手機橫拿）
 # 電腦版清單五格以上（老虎機五款都上大廳，目錄七筆）時格子改矮：原本的格子 88px 高，1280×720 第五格以後被固定的頁尾蓋住，選了也看不到
 media "$tpl" '@media (min-width: 900px) and (min-height: 481px) {' | grep -qF '.list:has(> li:nth-child(5)) .thumb { flex: 0 0 76px; height: 42px; }' && ok "電腦版清單五格以上時格子改矮（1280×720 七格都在頁尾上面）" || no "電腦版清單五格以上時格子沒改矮，1280×720 第五格以後被頁尾蓋住"
+# 電腦版清單五格以上時清單緊接在標題下、說明句移到清單下面（同手機直拿）、間距 8：只縮格子時 1280×720 剛好放得下，
+# 視窗高 601–689 最後一格被固定的頁尾蓋住，說明句多一句也會把清單往下推（ux 審查 2026-12-16）
+desk=$(media "$tpl" '@media (min-width: 900px) and (min-height: 481px) {')
+if grep -qF '.menu:has(.list > li:nth-child(5)) { display: flex; flex-direction: column; }' <<<"$desk" &&
+  grep -qF '.list:has(> li:nth-child(5)) { gap: 8px;' <<<"$desk" &&
+  grep -qE '^\.list	.* order: 1;' "$tmp/rules.tsv" && grep -qE '^\.lead	.* order: 2;' "$tmp/rules.tsv"; then
+  ok "電腦版清單五格以上時清單緊接標題、說明句在清單下面、間距 8（視窗高 601 以上七格都在頁尾上面）"
+else
+  no "電腦版清單五格以上時說明句還在清單上面或間距不是 8：視窗高 601–689 最後一格被固定的頁尾蓋住"
+fi
+# 手機直拿清單五格以上：一排四格、大展示多讓 60px，390×844 七格都在頁尾上面（ux 審查 2026-12-16：一排三格時第二排整排在固定的頁尾後面）；
+# 這段不能套到手機橫拿（寬 560–599、高 ≤ 480 也是橫拿版面）
+por=$(media "$tpl" '@media (max-width: 559px), (max-width: 599px) and (min-height: 481px) {')
+if grep -qF '.list:has(> li:nth-child(5)) { grid-template-columns: repeat(4, minmax(0, 1fr));' <<<"$por" && grep -qF 'calc(100svh - 360px)' <<<"$por"; then
+  ok "手機直拿清單五格以上時一排四格、大展示讓出第二排（390×844 七格都在頁尾上面）"
+else
+  no "手機直拿清單五格以上時沒有改成一排四格、讓出第二排：第二排整排在固定的頁尾後面"
+fi
+# 手機橫拿：類型標示 14px（ux 審查 2026-12-16：12px 偏小）；清單五格以上時格子 44 高（觸控下限）、間距 4，844×390 七格都在第一屏
+landcss=$(media "$tpl" '@media (max-height: 480px) and (min-width: 560px) {')
+grep -qF '.tile-kind { font-size: var(--small); }' <<<"$landcss" && ok "手機橫拿清單的類型標示 14px" || no "手機橫拿清單的類型標示還是 12px"
+if grep -qF '.list:has(> li:nth-child(5)) { grid-template-columns: 1fr; gap: 4px; }' <<<"$landcss" &&
+  grep -qF '.list:has(> li:nth-child(5)) .thumb { flex: 0 0 54px; height: 34px; }' <<<"$landcss"; then
+  ok "手機橫拿清單五格以上時格子 44 高、間距 4（844×390 七格都在第一屏）"
+else
+  no "手機橫拿清單五格以上時格子沒改矮：844×390 第六、七格在視窗外"
+fi
+# 選項停在自己那一格（不給 top、left）：點標籤或按方向鍵時瀏覽器把焦點捲到選項，選項釘在選單左上角時，
+# 手機直拿點第四格以後頁面跳回頂端、剛點的那格反而看不到（2026-12-16 用瀏覽器逐格點量到）
+pick=$(grep -E '^\.pick	' "$tmp/rules.tsv")
+if [[ -n "$pick" ]] && ! grep -qE ' (top|left|inset):' <<<"$pick" && grep -qE ' scroll-margin-bottom: [1-9]' <<<"$pick"; then
+  ok "選項停在自己那一格（點下面的格子頁面不會跳回頂端）"
+else
+  no "選項有 top／left 或沒有 scroll-margin-bottom：點下面的格子時頁面會捲到選項所在的地方，不是那一格：$pick"
+fi
 media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) {' | grep -qF '.p2 { top: 10%; }' && ok "電腦版中寬時左邊道具放在上緣" || no "電腦版 900–1199 寬時左邊道具會壓到名稱"
 media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) and (max-height: 600px) {' | grep -qF '.p2 { display: none; }' && ok "電腦版中寬又矮時不放左邊道具" || no "電腦版 900–1199 寬、高 ≤ 600 時左邊道具會壓到名稱"
 # 「剛剛玩的」在手機上只貼在清單格（試營運標籤 ux 審查）：手機的大展示窄，類型、試營運、剛剛玩的三個標籤會折成兩行，

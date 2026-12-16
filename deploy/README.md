@@ -113,7 +113,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 - 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <試營運的> <這個環境的服務…>` 產生整頁（前兩段來自 `services.sh released`、`services.sh trial`），寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
-  代價是整頁只能是一個檔：不用腳本；各款的主視覺與道具小圖是 `web-lobby/img/` 的 WebP，由 `render.sh` 內嵌成 `data:` 網址（每張 ≤ 40,000 B、合計 ≤ 420,000 B，三款遊戲都放、老虎機五款各一筆時整頁約 570 KB，頁面不快取所以每次進大廳都整頁下載）；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
+  代價是整頁只能是一個檔：不用腳本；各款的主視覺與道具小圖是 `web-lobby/img/` 的 WebP，由 `render.sh` 內嵌成 `data:` 網址（每張 ≤ 40,000 B、合計 ≤ 420,000 B，三款遊戲都放、老虎機五款各一筆時整頁約 580 KB，頁面不快取所以每次進大廳都整頁下載）；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
 - 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`（不准腳本、不准任何網址的資源；圖只收頁面裡內嵌的）、`X-Content-Type-Options: nosniff`。
   圖為什麼是 `img-src data:` 而不是另外送圖檔再放行 `'self'`（2026-12-10，平台美術線）：edge-caddy 讀不到部署包以外的檔，另外送圖要改平台；`data:` 只放行頁面自己帶的圖，不會向任何網址發請求，比放行同源（會連帶放行各款遊戲底下的檔）範圍小。
   `script-src` 沒有放行（落到 `default-src 'none'`）。`check.sh` 釘住整條 CSP、擋頁面裡內嵌 WebP 以外的 `url(`；`site.test.sh` 從 Caddy 實際送出的標頭逐條拆開驗。

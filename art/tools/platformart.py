@@ -89,6 +89,8 @@ KEY_VERSION = {
     "memory-rush-wide": 2,
     "memory-rush-tall": 2,
     "neon-quarry-tall": 2,
+    "neon-geode-wide": 2,
+    "neon-geode-tall": 2,
     "neon-glacier-wide": 2,
     "neon-glacier-tall": 2,
 }
