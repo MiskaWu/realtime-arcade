@@ -99,7 +99,7 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if a.limited(w, a.logins, c.ip) {
+	if a.limitedSource(w, a.logins, c.ip) {
 		return
 	}
 	var body struct {
@@ -115,11 +115,11 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, c caller) {
 		if !accountPattern.MatchString(logged) {
 			logged = "（格式不對）"
 		}
-		a.log.WarnContext(r.Context(), "正式帳號登入失敗", "account", logged, "ip", c.ip)
+		a.log.WarnContext(r.Context(), "正式帳號登入失敗", "account", logged, "ip", c.ip.String())
 		fail(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	if a.issue(w, r, session{actor: gm.Actor{ID: acc.ID, Roles: acc.Roles}, name: acc.Name}) {
-		a.log.InfoContext(r.Context(), "正式帳號登入", "account", string(acc.ID), "ip", c.ip)
+		a.log.InfoContext(r.Context(), "正式帳號登入", "account", string(acc.ID), "ip", c.ip.String())
 	}
 }

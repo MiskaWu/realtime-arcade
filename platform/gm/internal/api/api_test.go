@@ -376,6 +376,51 @@ func TestRateLimits(t *testing.T) {
 	}
 }
 
+// 來源和 platform/sourcelimit 同一套：IPv4 一個位址、IPv6 一段 /64 算一個來源。
+// 經受信任代理的 X-Real-IP 與直接連上的對端位址都一樣。
+func TestRateLimitSourceIsIPv6Prefix(t *testing.T) {
+	t.Parallel()
+	body := map[string]string{"persona": "support"}
+	cases := []struct {
+		name          string
+		from          func(host string) []string
+		same, another string // 同一段 /64 的另一個位址、另一段 /64 的位址
+	}{
+		{"經代理", func(host string) []string { return []string{"172.30.0.2:40000", host} }, "2001:db8:1:2:ffff::1", "2001:db8:1:3::1"},
+		{"直接連上", func(host string) []string { return []string{"[" + host + "]:5555"} }, "2001:db8:1:2:ffff::1", "2001:db8:1:3::1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, api.EnvNext)
+			for i := range api.SessionsPerMinute {
+				if r := h.call(http.MethodPost, "/v1/demo/sessions", "", body, tc.from(fmt.Sprintf("2001:db8:1:2::%x", i+1))...); r.status != http.StatusCreated {
+					t.Fatalf("第 %d 次登入：%d", i+1, r.status)
+				}
+			}
+			wantStatus(t, h.call(http.MethodPost, "/v1/demo/sessions", "", body, tc.from(tc.same)...), http.StatusTooManyRequests, "rate_limited")
+			if r := h.call(http.MethodPost, "/v1/demo/sessions", "", body, tc.from(tc.another)...); r.status != http.StatusCreated {
+				t.Errorf("另一段 /64 被一起擋了：%d", r.status)
+			}
+		})
+	}
+}
+
+// 每個來源的限流表有筆數上限：同一分鐘內來了比上限還多的來源，表也不超過上限。
+func TestRateLimitTablesAreBounded(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, api.EnvNext)
+	for i := range api.MaxSourceKeys + 1 {
+		addr := netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)})
+		if r := h.call(http.MethodGet, "/v1/info", "", nil, netip.AddrPortFrom(addr, 1).String()); r.status != http.StatusOK {
+			t.Fatalf("第 %d 個來源：%d", i+1, r.status)
+		}
+	}
+	if reads, _, _ := h.api.SourceKeys(); reads > api.MaxSourceKeys {
+		t.Errorf("讀取的限流表 %d 筆，超過上限 %d", reads, api.MaxSourceKeys)
+	}
+}
+
 // 寫入的限流：同一個來源一分鐘內送太多寫入回 429，而且沒有寫進稽核紀錄。
 func TestWriteRateLimit(t *testing.T) {
 	t.Parallel()

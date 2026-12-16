@@ -74,11 +74,11 @@ type API struct {
 	mux      *http.ServeMux
 	sessions *sessions
 	accounts map[gm.OperatorID]Account
-	reads    *limiter // 每個來源的全部請求
-	logins   *limiter // 每個來源的示範登入
-	writes   *limiter // 每個來源的寫入
-	global   *limiter // 全部來源的寫入
-	lookups  *limiter // 每個帳號查局紀錄（每小時）
+	reads    sourceRate // 每個來源的全部請求
+	logins   sourceRate // 每個來源的登入（示範與正式帳號共用）
+	writes   sourceRate // 每個來源的寫入
+	global   *limiter   // 全部來源的寫入
+	lookups  *limiter   // 每個帳號查局紀錄（每小時）
 	draining atomic.Bool
 }
 
@@ -100,11 +100,16 @@ func New(cfg Config) (*API, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	reads, rerr := newSourceRate(ReadsPerMinute, time.Minute)
+	logins, lerr := newSourceRate(SessionsPerMinute, time.Minute)
+	writes, werr := newSourceRate(WritesPerMinute, time.Minute)
+	if err := errors.Join(rerr, lerr, werr); err != nil {
+		return nil, err
+	}
 	a := &API{
 		cfg: cfg, log: log, sessions: newSessions(), accounts: make(map[gm.OperatorID]Account, len(cfg.Accounts)),
-		reads: newLimiter(ReadsPerMinute, time.Minute), logins: newLimiter(SessionsPerMinute, time.Minute),
-		writes: newLimiter(WritesPerMinute, time.Minute), global: newLimiter(WritesGlobalPerMinute, time.Minute),
-		lookups: newLimiter(LookupsPerHour, time.Hour),
+		reads: reads, logins: logins, writes: writes,
+		global: newLimiter(WritesGlobalPerMinute, time.Minute), lookups: newLimiter(LookupsPerHour, time.Hour),
 	}
 	for _, acc := range cfg.Accounts {
 		acc.Roles = slices.Clone(acc.Roles)
@@ -184,7 +189,7 @@ func (a *API) readyz(w http.ResponseWriter, _ *http.Request) {
 
 // caller 是請求的來源與（登入後的）身分。
 type caller struct {
-	ip    string
+	ip    netip.Addr
 	token string
 	sess  session
 }
@@ -195,7 +200,7 @@ type handler func(w http.ResponseWriter, r *http.Request, c caller)
 func (a *API) open(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := caller{ip: clientIP(r.Context(), a.log, r, a.cfg.Proxies)}
-		if a.limited(w, a.reads, c.ip) {
+		if a.limitedSource(w, a.reads, c.ip) {
 			return
 		}
 		h(w, r, c)
@@ -222,7 +227,7 @@ func (a *API) authed(h handler) http.HandlerFunc {
 // writer 是寫入指令：登入之後才算寫入的額度，沒登入的請求用不掉別人的全體額度。
 func (a *API) writer(h handler) http.HandlerFunc {
 	return a.authed(func(w http.ResponseWriter, r *http.Request, c caller) {
-		if a.limited(w, a.writes, c.ip) || a.limited(w, a.global, "") {
+		if a.limitedSource(w, a.writes, c.ip) || a.limited(w, a.global, "") {
 			return
 		}
 		h(w, r, c)
@@ -239,12 +244,24 @@ func (a *API) looker(h handler) http.HandlerFunc {
 	})
 }
 
-// limited 在額度用完時回 429 並帶 Retry-After（補回一次額度要的秒數）。
+// limitedSource 和 limited 在額度用完時回 429 並帶 Retry-After（補回一次額度要的秒數）；前者以來源為鍵，後者以帳號或全體為鍵。
+func (a *API) limitedSource(w http.ResponseWriter, s sourceRate, ip netip.Addr) bool {
+	if s.rate.Allow(ip, a.cfg.Clock.Now()) {
+		return false
+	}
+	tooMany(w, s.refill)
+	return true
+}
+
 func (a *API) limited(w http.ResponseWriter, l *limiter, key string) bool {
 	if l.allow(key, a.cfg.Clock.Now()) {
 		return false
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(int((l.refill()+time.Second-1)/time.Second)))
-	fail(w, http.StatusTooManyRequests, "rate_limited")
+	tooMany(w, l.refill())
 	return true
+}
+
+func tooMany(w http.ResponseWriter, refill time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int((refill+time.Second-1)/time.Second)))
+	fail(w, http.StatusTooManyRequests, "rate_limited")
 }
