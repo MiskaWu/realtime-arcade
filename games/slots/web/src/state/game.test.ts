@@ -4,15 +4,19 @@ import {
   INITIAL,
   REPLAY_HOLD_MS,
   blocked,
+  GUESSABLE_MIN,
+  SENT_LIMIT,
   canReseed,
+  customSeedProblem,
   holdAfterLanding,
   inflightChange,
   knownSeeds,
   resume,
+  seedGuess,
   shownBalance,
   step,
 } from './game';
-import type { Effect, Event, Inflight, State } from './game';
+import type { Effect, Event, Inflight, SeedGuess, State } from './game';
 
 const V = 'h/1';
 const PENDING = { commit: 'p1', version: V };
@@ -79,8 +83,13 @@ function runWith(f: typeof fresh, s: State, ...events: Event[]): { s: State; fx:
 }
 const run = (s: State, ...events: Event[]) => runWith(fresh, s, ...events);
 
-/** 重新整理：記憶體裡的都沒了，只剩 localStorage 的換種子紀錄與上次暫停的局。 */
-const reload = (s: State): State => ({ ...INITIAL, record: s.record, flagged: s.flagged });
+/** 重新整理：記憶體裡的都沒了，只剩 localStorage 的換種子紀錄、送出過的玩家種子與上次暫停的局。 */
+const reload = (s: State): State => ({
+  ...INITIAL,
+  record: s.record,
+  sent: s.sent,
+  flagged: s.flagged,
+});
 const spinId = (fx: Effect[]): string => {
   const m = sent(fx).find((x) => x.type === 'spin');
   return m?.type === 'spin' ? m.roundId : '';
@@ -1448,5 +1457,147 @@ describe('收集條的當場核對（game-rules §9.4）', () => {
     const seen = { ...base(), meterSeen: M(7, 56, 'r15') };
     const { s } = run(seen, welcome({ unacked: r, active: SETTLED, meter: M(8, 64, 'old') }));
     expect(s.meterNote).toBeNull();
+  });
+});
+
+describe('自訂玩家種子（game-rules §2.3 第 1 點、§2.4、§16；D-2026-12-11-C-01 決定 5）', () => {
+  const activate = (clientSeed: string, commit: string) => ({
+    type: 'activate',
+    clientSeed,
+    commit,
+  });
+  const reseed = (clientSeed: string): Event => ({ type: 'reseed', clientSeed });
+
+  test('格式照 §16：1–64 個英數、底線、連字號才送出，其他不送出、狀態不變', () => {
+    const s0 = own();
+    for (const ok of ['a', 'Z', '0', '-', '_', 'my_Seed-09', 'x'.repeat(64)]) {
+      expect(customSeedProblem(s0, ok), ok).toBe('');
+    }
+    for (const bad of [
+      '',
+      ' ',
+      ' a',
+      'a ',
+      'a b',
+      'x'.repeat(65),
+      '種子',
+      'a.b',
+      'a/b',
+      'a+b',
+      'é',
+    ]) {
+      expect(customSeedProblem(s0, bad), bad).toBe('format');
+      const next = run(s0, reseed(bad));
+      expect(next.fx, bad).toEqual([]);
+      expect(next.s, bad).toBe(s0);
+    }
+  });
+
+  test('伺服器看過的不送出：送出過的、換種子紀錄、這一期與上一期的玩家種子，別處啟用的一期也算', () => {
+    const base: State = {
+      ...own(),
+      sent: ['used-a', 'used-b'],
+      revealed: { commit: 'p0', serverSeed: 'ab'.repeat(32), clientSeed: 'seed-0' },
+      record: { commit: 'p1', clientSeed: 'seed-r', version: V, before: 'p0', state: 'activated' },
+    };
+    const cases: [string, State, string][] = [
+      ['送出過的（最早）', base, 'used-a'],
+      ['送出過的（最近）', base, 'used-b'],
+      ['換種子紀錄', base, 'seed-r'],
+      ['這一期', base, 'seed-1'],
+      ['上一期', base, 'seed-0'],
+      ['別處啟用的一期', { ...ready(), foreign: true }, 'seed-1'],
+    ];
+    for (const [name, s0, seed] of cases) {
+      expect(customSeedProblem(s0, seed), name).toBe('seen');
+      const next = run(s0, reseed(seed));
+      expect(next.fx, name).toEqual([]);
+      expect(next.s, name).toBe(s0);
+    }
+    // 大小寫不同就是不同的種子（伺服器照位元組算）
+    expect(customSeedProblem(base, 'USED-A')).toBe('');
+  });
+
+  test('合格的自訂種子照常換種子：送出它、紀錄記它，重送沿用同一個、不重複記', () => {
+    const { s, fx } = runWith(otherSeeds, own(), reseed('my_seed-1'), { type: 'timeout' });
+    expect(sent(fx)).toEqual([activate('my_seed-1', 'p2'), activate('my_seed-1', 'p2')]);
+    expect(s.record?.clientSeed).toBe('my_seed-1');
+    expect(s.sent).toEqual(['my_seed-1']);
+    // 啟用之後，同一個再填一次就是伺服器看過的
+    const done = run(s, {
+      type: 'seedActivated',
+      active: { commit: 'p2', clientSeed: 'my_seed-1', version: V, nextNonce: 0 },
+      pending: { commit: 'p3', version: V },
+      revealed: 'ab'.repeat(32),
+    }).s;
+    expect(done.phase).toBe('idle');
+    expect(customSeedProblem(done, 'my_seed-1')).toBe('seen');
+  });
+
+  test('沒填就照舊隨機產生，產生的也記進送出過的清單', () => {
+    const { s, fx } = runWith(otherSeeds, own(), { type: 'reseed' });
+    expect(sent(fx)).toEqual([activate('seed-new', 'p2')]);
+    expect(s.sent).toEqual(['seed-new']);
+  });
+
+  test('第一次進場送出的玩家種子也記進清單；重新整理後還在', () => {
+    const { s } = run(INITIAL, welcome({ active: null, pending: PENDING }));
+    expect(s.sent).toEqual(['seed-1']);
+    expect(customSeedProblem(reload(s), 'seed-1')).toBe('seen');
+  });
+
+  test(`送出過的清單只留最近 ${String(SENT_LIMIT)} 個，最舊的先丟`, () => {
+    const full = Array.from({ length: SENT_LIMIT }, (_, i) => `old-${String(i)}`);
+    const { s } = run({ ...own(), sent: full }, reseed('newest'));
+    expect(s.sent).toHaveLength(SENT_LIMIT);
+    expect(s.sent[0]).toBe('old-1');
+    expect(s.sent.at(-1)).toBe('newest');
+    expect(customSeedProblem(s, 'old-0')).toBe('');
+  });
+
+  test('不能換種子時，合格的自訂種子也不送出', () => {
+    const busy = run(own(), { type: 'spin' }).s;
+    const next = run(busy, reseed('my_seed-2'));
+    expect(next.fx).toEqual([]);
+    expect(next.s).toBe(busy);
+  });
+
+  // 擁有者 2026-12-17：好猜的種子輸入時提醒一句、不擋（§2.4）。
+  test('好猜的四條，大小寫不分、依序判斷：少於 8 個字、全是數字、同一段 1–4 個字一直重複、連續的字母', () => {
+    expect(GUESSABLE_MIN).toBe(8);
+    const cases: [string, SeedGuess][] = [
+      ['a', 'short'],
+      ['abc1234', 'short'],
+      ['1234567', 'short'],
+      ['12345678', 'digits'],
+      ['20001231', 'digits'],
+      ['0'.repeat(64), 'digits'],
+      ['aaaaaaaa', 'repeat'],
+      ['________', 'repeat'],
+      ['abababab', 'repeat'],
+      ['AbAbaBaB', 'repeat'],
+      ['abcabcab', 'repeat'],
+      ['ab-1ab-1ab', 'repeat'],
+      ['abcdefgh', 'sequence'],
+      ['ZYXWVUTS', 'sequence'],
+      ['aBcDeFgHiJ', 'sequence'],
+      ['my_custom-seed1', ''],
+      ['abcdeabcde', ''],
+      ['abcdefgi', ''],
+      ['0123456a', ''],
+      ['1a2b3c4d', ''],
+      ['9f1c2b7e4a60d3851f7a2c9b0e6d4a13', ''],
+    ];
+    for (const [seed, want] of cases) expect(seedGuess(seed), seed).toBe(want);
+  });
+
+  test('好猜只提醒：格式合格、伺服器沒看過就照常送出，紀錄與清單記它', () => {
+    for (const seed of ['abc1234', '12345678', 'abababab', 'abcdefgh']) {
+      expect(customSeedProblem(own(), seed), seed).toBe('');
+      const { s, fx } = runWith(otherSeeds, own(), reseed(seed));
+      expect(sent(fx), seed).toEqual([activate(seed, 'p2')]);
+      expect(s.record?.clientSeed, seed).toBe(seed);
+      expect(s.sent, seed).toEqual([seed]);
+    }
   });
 });

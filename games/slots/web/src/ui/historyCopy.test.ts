@@ -5,20 +5,23 @@ import type { HistoryEntry, Round } from '../shared/domain';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { NEON_GLACIER } from '../shared/titles/neon-glacier';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
-import { INITIAL, canReseed } from '../state/game';
+import { INITIAL, canReseed, step } from '../state/game';
 import type { State } from '../state/game';
 import { CHAIN_UNKNOWN } from '../state/verify';
 import type { Diff, Step, StepKey } from '../state/verify';
 import {
+  CUSTOM_WARN,
   FOREIGN,
   RESEED_HELP,
   STEP,
   UNREVEALED,
   cascadeRows,
+  customSeedHint,
   diffText,
   fieldText,
   listHead,
   reseedBlocked,
+  reseedEvent,
   respinRows,
   rowStatus,
   rowText,
@@ -29,6 +32,16 @@ import {
   winFacts,
   winText,
 } from './historyCopy';
+
+/** 可以換種子的狀態：這一期的玩家種子是 s。 */
+const seedIdle: State = {
+  ...INITIAL,
+  phase: 'idle',
+  link: 'ok',
+  seed: { commit: 'p1', clientSeed: 's', version: 'v', nextNonce: 0 },
+  pending: { commit: 'p2', version: 'v' },
+  version: 'v',
+};
 
 const round = (over: Partial<Round> = {}): Round => ({
   roundId: 'r1',
@@ -182,9 +195,13 @@ describe('紀錄頁的文字', () => {
     expect(fieldText('meter_before.banked')).toBe('局前存量');
   });
 
-  test('對外說法：不說伺服器不能挑選結果、不說通過複核、不提自訂種子', () => {
+  test('對外說法：不說伺服器不能挑選結果、不說通過複核', () => {
     const all = [
       RESEED_HELP,
+      CUSTOM_WARN,
+      ...(['format', 'seen'] as const).map(
+        (k) => customSeedHint(seedIdle, k === 'format' ? 'a b' : 's').text,
+      ),
       FOREIGN,
       UNREVEALED,
       verdictText({ ok: true, steps: [], sentSeedKnown: true }),
@@ -192,19 +209,17 @@ describe('紀錄頁的文字', () => {
       verdictText({ ok: false, steps: [], sentSeedKnown: true }),
       ...Object.values(STEP),
     ].join('\n');
-    expect(all).not.toMatch(/不能挑|無法挑|複核|自訂|保證公平/);
+    expect(all).not.toMatch(/不能挑|無法挑|複核|保證公平/);
+  });
+
+  test('自訂做好了：換種子區的說明說預設隨機產生、也可以自己填（C-01 決定 4 解除）', () => {
+    expect(RESEED_HELP).toContain('隨機產生');
+    expect(RESEED_HELP).toContain('也可以在下面自己填');
   });
 });
 
 describe('換種子鍵', () => {
-  const idle: State = {
-    ...INITIAL,
-    phase: 'idle',
-    link: 'ok',
-    seed: { commit: 'p1', clientSeed: 's', version: 'v', nextNonce: 0 },
-    pending: { commit: 'p2', version: 'v' },
-    version: 'v',
-  };
+  const idle = seedIdle;
   test.each<[string, State, string]>([
     ['可以換', idle, ''],
     ['換種子中', { ...idle, phase: 'seeding' }, '正在啟用種子'],
@@ -219,6 +234,62 @@ describe('換種子鍵', () => {
     expect(reseedBlocked(s)).toBe(text);
     // 和狀態機同一個判斷：顯示可以按的時候，按下一定會送出。
     expect(reseedBlocked(s) === '').toBe(canReseed(s));
+  });
+
+  // 填了自訂的玩家種子：鍵能按的時候按下一定送出，不能按的時候按了一定不送出（同一個判斷，§2.3 第 1 點）。
+  test.each<[string, State, string, string]>([
+    ['沒填', idle, '', ''],
+    ['合格的新種子', idle, 'fresh_seed-1', ''],
+    ['格式不對', idle, 'a b', '玩家種子的格式不對'],
+    ['太長', idle, 'x'.repeat(65), '玩家種子的格式不對'],
+    ['這一期的玩家種子', idle, 's', '這個玩家種子要換一個'],
+    ['送出過的', { ...idle, sent: ['old-1'] }, 'old-1', '這個玩家種子要換一個'],
+    ['不能換的原因先說', { ...idle, phase: 'waiting' }, 'a b', '這一局結束後才能換種子'],
+  ])('自訂：%s', (_, s, custom, text) => {
+    expect(reseedBlocked(s, custom)).toBe(text);
+    const sends = step(s, reseedEvent(custom), {
+      roundId: () => 'r',
+      clientSeed: () => 'random-1',
+    }).effects.filter((f) => f.type === 'send');
+    expect(sends.length > 0, custom).toBe(text === '');
+  });
+
+  test('欄位下方的提示：沒填不說話，格式不對與看過的是錯誤，合格的自訂種子提示每期都要換', () => {
+    const s = { ...idle, sent: ['old-1'] };
+    expect(customSeedHint(s, '')).toEqual({ tone: '', text: '' });
+    expect(customSeedHint(s, 'a b')).toEqual({
+      tone: 'error',
+      text: '只能用英文字母、數字、底線（_）和連字號（-），最多 64 個字。',
+    });
+    expect(customSeedHint(s, 'old-1').tone).toBe('error');
+    expect(customSeedHint(s, 'old-1').text).toContain('請換一個');
+    expect(customSeedHint(s, 'fresh-seed-1')).toEqual({ tone: 'warn', text: CUSTOM_WARN });
+    expect(CUSTOM_WARN).toContain('每一期都要換一個');
+    expect(CUSTOM_WARN).toContain('只擋得到這個瀏覽器送出過的');
+  });
+
+  // 擁有者 2026-12-17：好猜的種子輸入時提醒一句、不擋（game-rules §2.4）。
+  test('好猜的自訂種子多一句提醒、不擋：說出哪裡好猜，後面照樣提示每期都要換；換種子鍵照樣能按', () => {
+    const s = { ...idle, sent: ['old-1'] };
+    for (const [seed, why] of [
+      ['abc1234', '少於 8 個字'],
+      ['20001231', '全是數字'],
+      ['AbAbAbAb', '是同一小段一直重複'],
+      ['abcdefgh', '是連續的字母'],
+    ] as const) {
+      expect(customSeedHint(s, seed), seed).toEqual({
+        tone: 'warn',
+        text: `這個玩家種子${why}，很好猜：伺服器猜得到，就能事先挑一個對你不利的伺服器種子。還是可以照用。${CUSTOM_WARN}`,
+      });
+      expect(reseedBlocked(s, seed), seed).toBe('');
+    }
+    // 看過的照樣擋：好猜不蓋過錯誤
+    expect(customSeedHint({ ...s, sent: ['12345678'] }, '12345678').tone).toBe('error');
+  });
+
+  test('沒填就送隨機的；填了就送填的', () => {
+    expect(reseedEvent('')).toEqual({ type: 'reseed' });
+    expect(reseedEvent('abc')).toEqual({ type: 'reseed', clientSeed: 'abc' });
   });
 });
 

@@ -14,6 +14,7 @@ import {
   NO_REPLAY,
   UNREVEALED,
   cascadeRows,
+  customSeedHint,
   diffText,
   listHead,
   reseedBlocked,
@@ -40,7 +41,8 @@ export interface HistoryData {
 
 export interface HistoryActions {
   load(): void;
-  reseed(): void;
+  /** custom 是輸入欄填的玩家種子（已去掉前後空白），沒填是空字串。 */
+  reseed(custom: string): void;
 }
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
@@ -48,7 +50,7 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 export const HISTORY_SHELL = `<section class="sheet hist" hidden role="dialog" aria-labelledby="hist-title"><header><h2 id="hist-title">紀錄</h2><span class="notice"></span><button type="button" class="close">關閉</button></header>
 <div class="hb">
 <div class="hl">
-<section class="seedbox" aria-labelledby="seed-title"><h3 id="seed-title">種子</h3><dl class="sd now"></dl><p class="foreign" hidden></p><dl class="sd old" hidden></dl><p class="rh"></p><div class="act"><span class="rw"></span><button type="button" class="reseed">換種子</button></div></section>
+<section class="seedbox" aria-labelledby="seed-title"><h3 id="seed-title">種子</h3><dl class="sd now"></dl><p class="foreign" hidden></p><dl class="sd old" hidden></dl><p class="rh"></p><div class="cs"><label for="cs-in">下一期的玩家種子</label><input id="cs-in" class="csin" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder="留空就隨機產生" aria-describedby="cs-hint" aria-invalid="false"><p class="csh" id="cs-hint" aria-live="polite"></p></div><div class="act"><span class="rw"></span><button type="button" class="reseed">換種子</button></div></section>
 <p class="head"></p><p class="state" role="status"></p><button type="button" class="retry" hidden>重新載入</button>
 <ol class="rounds"></ol>
 </div>
@@ -104,7 +106,15 @@ export class HistorySheet {
     must(this.el, '.rh').textContent = RESEED_HELP;
     must(this.el, '.close').addEventListener('click', onClose);
     must(this.el, '.reseed').addEventListener('click', () => {
-      if (this.state !== null && reseedBlocked(this.state) === '') act.reseed();
+      this.reseed();
+    });
+    const input = this.input();
+    input.addEventListener('input', () => {
+      if (this.state !== null) this.renderSeeds(this.state);
+    });
+    input.addEventListener('keydown', (e) => {
+      // 輸入法選字時按的 Enter 是確認選字，不是送出
+      if (e.key === 'Enter' && !e.isComposing) this.reseed();
     });
     must(this.el, '.retry').addEventListener('click', () => {
       act.load();
@@ -115,6 +125,26 @@ export class HistorySheet {
     must(this.el, '.run').addEventListener('click', () => {
       this.run();
     });
+  }
+
+  private input(): HTMLInputElement {
+    const e = this.el.querySelector<HTMLInputElement>('.csin');
+    if (e === null) throw new Error('找不到 .csin');
+    return e;
+  }
+
+  /** 輸入欄填的玩家種子，去掉前後空白（貼上時常多帶空白或換行）。 */
+  private custom(): string {
+    return this.input().value.trim();
+  }
+
+  /** 換種子：鍵能按時才送出（和狀態機同一個判斷），送出後清空輸入欄，下一次預設又是隨機產生。 */
+  private reseed(): void {
+    const custom = this.custom();
+    if (this.state === null || reseedBlocked(this.state, custom) !== '') return;
+    this.act.reseed(custom);
+    this.input().value = '';
+    this.renderSeeds(this.state);
   }
 
   get open(): boolean {
@@ -168,7 +198,13 @@ export class HistorySheet {
             ['上一期公開的伺服器種子', s.revealed.serverSeed],
           ],
     );
-    const why = reseedBlocked(s);
+    const custom = this.custom();
+    const hint = customSeedHint(s, custom);
+    const csh = must(this.el, '.csh');
+    csh.textContent = hint.text;
+    csh.setAttribute('data-tone', hint.tone);
+    this.input().setAttribute('aria-invalid', String(hint.tone === 'error'));
+    const why = reseedBlocked(s, custom);
     must(this.el, '.rw').textContent = why;
     must(this.el, '.reseed').setAttribute('aria-disabled', String(why !== ''));
   }

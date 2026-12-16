@@ -37,8 +37,8 @@ export interface Actions {
   reconnect(): void;
   /** 讀紀錄頁（送 History）。 */
   history(): void;
-  /** 要求換種子。 */
-  reseed(): void;
+  /** 要求換種子；custom 是玩家自己填的玩家種子（已去掉前後空白），沒填是空字串。 */
+  reseed(custom: string): void;
 }
 
 const COUNT_UP_MS = 500;
@@ -146,8 +146,8 @@ export class View {
         load: () => {
           act.history();
         },
-        reseed: () => {
-          act.reseed();
+        reseed: (custom) => {
+          act.reseed(custom);
         },
       },
       () => {

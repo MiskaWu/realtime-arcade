@@ -11,7 +11,7 @@
 | 4 | 第一款資料 `games/slots/titles/neon-orchard/`：照抄規格；版本雜湊等於 [neon-orchard §11.1](spec/titles/neon-orchard.md) | B2、B4 | 第 2、3 項 | 完成；數學複核通過前只能以試營運上架，通過後才拿掉試營運（[D-2026-12-10-Z-02](../../../docs/decisions/2026-12-10-Z-02.md)） |
 | 5 | 結算套件 `games/slots/internal/settle`：`platform/ledger`（MongoDB 轉接器）、局紀錄唯一索引、帶條件的原子更新、序號連續、未確認的局、加總守恆的性質測試；附 explain 輸出 | B5、B6 | 第 2 項；`platform/ledger`（帳本模組，未就緒用介面替身） | 最小版完成（[D-2026-12-09-C-02](../../../docs/decisions/2026-12-09-C-02.md)）：記憶體儲存、只開一個版本；`platform/ledger` 與 MongoDB 未接 |
 | 6 | 協定 `proto/slots/v1`；登入 `platform/session`；連線 `platform/wsconn` 與 `platform/web/net`；L3 重送與惡意用戶端 | B6、B7 | 第 5 項；buf 與產生碼設定（專案擁有者） | 最小版完成：登入、連線、Session 取代、L3 重送與惡意用戶端；`platform/session`、`platform/wsconn` 未交付，先複製並標記待遷移 |
-| 7 | 前端：依介面設計的版面與符記；轉輪遮延遲、確認中、只重送同一局號、降級時停用旋轉；說明、紀錄、驗算面板；素材請求檔 | B12、B13 | 第 6 項；Design 產物與符記（介面設計）；美術風格（未核准用占位） | 完成：設計稿甲、轉輪遮延遲、確認中、只重送同一局號、斷線時停用旋轉、說明；紀錄頁、驗算面板、換種子（#245）。玩家種子只有隨機產生的，自訂入口未做（待補 `custom-seed`） |
+| 7 | 前端：依介面設計的版面與符記；轉輪遮延遲、確認中、只重送同一局號、降級時停用旋轉；說明、紀錄、驗算面板；素材請求檔 | B12、B13 | 第 6 項；Design 產物與符記（介面設計）；美術風格（未核准用占位） | 完成：設計稿甲、轉輪遮延遲、確認中、只重送同一局號、斷線時停用旋轉、說明；紀錄頁、驗算面板、換種子（#245）；自訂玩家種子（換種子區的輸入欄，第一版的判定見 game-rules §2.4） |
 | 8 | bot（Go）：自己記總帳以便對帳；arcadeops 統計端點 | B15 的前提 | 第 6 項；`proto/arcadeops`（平台模組） | 完成：`games/slots/cmd/bot play`，每局用自己記的帳核對伺服器回的餘額，部署後檢查用它；`--drill-id`、`--cohort` 走演練登入。arcadeops v1 統計端點在獨立的統計監聽埠（[game-rules §17](spec/game-rules.md)），bot 總帳與統計逐位相等（L3）。待遷移：完整界線、工作階段與在線取樣、下注確認延遲、用戶端回報 |
 | 9 | 測試：B2–B13 全部到位，含四種網路條件（含換種子遇到 `RATE_LIMITED`）、各斷線時機、UI 檢查 | B8–B13 | 第 7 項；`tools/netsim` | 未開始 |
 

@@ -866,6 +866,47 @@ p {
   color: var(--warn);
   font-weight: 700;
 }
+/* 自訂玩家種子（game-rules §2.4）：標籤在上、欄位滿寬，問題寫在欄位正下方；格式不對與看過的用不符的顏色 */
+.cs {
+  display: grid;
+  gap: 4px;
+}
+.cs label {
+  color: var(--soft);
+  font-size: max(12px, calc(12 * var(--u)));
+}
+/* 字級至少 16px：iOS Safari 對更小的輸入欄會在聚焦時放大整頁 */
+.csin {
+  min-height: var(--tap);
+  min-width: 0;
+  padding: 0 calc(12 * var(--u));
+  border: 1px solid #64748b;
+  border-radius: calc(10 * var(--u));
+  background: var(--panel);
+  color: var(--ink);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: max(16px, calc(15 * var(--u)));
+}
+.csin::placeholder {
+  color: var(--soft);
+}
+.csin:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+.csin[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+.csh {
+  font-size: max(12px, calc(12 * var(--u)));
+}
+.csh:empty {
+  display: none;
+}
+.csh[data-tone='error'] {
+  color: var(--warn);
+  font-weight: 700;
+}
 .rounds {
   display: grid;
   gap: 4px;

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { SeedRecord } from '../shared/domain';
+import { SENT_LIMIT } from '../state/game';
 import type { Inflight } from '../state/game';
 import {
   MISMATCHES,
@@ -8,12 +9,14 @@ import {
   loadMeter,
   loadPresented,
   loadSeedRecord,
+  loadSent,
   saveFlagged,
   saveInflight,
   saveLogin,
   saveMeter,
   savePresented,
   saveSeedRecord,
+  saveSent,
 } from './storage';
 
 /** 測試環境沒有 localStorage：換成一個看得到內容的替身，才分得出「真的移除」和「只是讀不到」。 */
@@ -163,4 +166,34 @@ test('每一種不符的原因都存得回來', () => {
     expect(loadFlagged('t'), why).toEqual(f);
   }
   expect(MISMATCHES).toContain('meterChain');
+});
+
+describe('送出過的玩家種子（game-rules §2.4「§2.3 第 1 點的強制範圍」）', () => {
+  test('存在 localStorage，讀得回，順序不變', () => {
+    saveSent(['a-1', 'b_2']);
+    expect(loadSent()).toEqual(['a-1', 'b_2']);
+    expect(store.items.has('slots.sent')).toBe(true);
+  });
+
+  test('不分款式、換訪客也不清：伺服器看過的值換一個訪客照樣看過', () => {
+    saveSent(['a-1']);
+    saveLogin({ token: 't', expiresAt: 1 });
+    expect(loadSent()).toEqual(['a-1']);
+  });
+
+  test('讀到壞掉的值當成空的；格式不對的那一筆略過；超過上限只留最近的', () => {
+    store.setItem('slots.sent', '{');
+    expect(loadSent()).toEqual([]);
+    store.setItem('slots.sent', '{"a":1}');
+    expect(loadSent()).toEqual([]);
+    store.setItem('slots.sent', JSON.stringify(['ok', 1, 'a b', '', 'x'.repeat(65), null, 'ok-2']));
+    expect(loadSent()).toEqual(['ok', 'ok-2']);
+    const many = Array.from({ length: SENT_LIMIT + 3 }, (_, i) => `s${String(i)}`);
+    store.setItem('slots.sent', JSON.stringify(many));
+    expect(loadSent()).toEqual(many.slice(3));
+  });
+
+  test('沒存過是空的', () => {
+    expect(loadSent()).toEqual([]);
+  });
 });
