@@ -89,4 +89,5 @@ type RTPRow struct {
 	Theoretical *opsv1.TheoreticalRtp
 	Band        *Band
 	Verdict     Verdict
+	Missing     string // 判定是 VerdictNotProvided 時，遊戲標沒提供的那一欄（「訊息名.欄位名」）
 }

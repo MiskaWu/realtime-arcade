@@ -18,12 +18,13 @@ type Band struct{ Low, High float64 }
 // Verdict 是實際 RTP 對容許帶的判定。
 type Verdict int
 
-// 判定的四種結果。
+// 判定的五種結果。
 const (
 	VerdictNoBand       Verdict = iota // 缺 σ²、平方和或理論值，不畫帶
 	VerdictInside                      // 在帶內
 	VerdictOutside                     // 超出
 	VerdictInsufficient                // 樣本不足，不判定
+	VerdictNotProvided                 // 遊戲沒有提供算實際 RTP 的欄位（送的是 0），不算也不判定
 )
 
 // RTPBand 算一個（RTP 版本, 下注種類）的實際 RTP（回報 ÷ 押注，SPEC §6.1；遊戲沒帶回報時回報就是派彩）、容許帶與判定。theo 為 nil 表示沒有理論值。

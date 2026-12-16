@@ -172,6 +172,7 @@ func (r *Refresher) buildRange(ctx context.Context, cl statsapi.Client, j judgme
 		return nil, fmt.Errorf("營運查詢 %s: %w", rk, err)
 	}
 
+	sources := IndexSources(desc)
 	theo := map[[2]string]*opsv1.TheoreticalRtp{}
 	for _, t := range desc.GetTheoreticalRtps() {
 		theo[[2]string{t.GetRtpVersion(), t.GetBetType()}] = t
@@ -205,7 +206,11 @@ func (r *Refresher) buildRange(ctx context.Context, cl statsapi.Client, j judgme
 		if t := theo[[2]string{row.RTPVersion, row.BetType}]; t != nil {
 			row.Theoretical = proto.Clone(t).(*opsv1.TheoreticalRtp)
 		}
-		row.Actual, row.Band, row.Verdict = RTPBand(row.WagerTotal, row.ReturnTotal, val.EventWagerSqSum, row.Theoretical)
+		if row.Missing = NotProvided(sources, rtpFields(row.ByReturn)...); row.Missing != "" {
+			row.Verdict = VerdictNotProvided // 沒提供的欄位送的是 0：不拿它算實際值與容許帶，否則 0% 一定判成超出（SPEC §6「沒提供與 0」）
+		} else {
+			row.Actual, row.Band, row.Verdict = RTPBand(row.WagerTotal, row.ReturnTotal, val.EventWagerSqSum, row.Theoretical)
+		}
 		d.RTP = append(d.RTP, row)
 	}
 	var samples uint64
