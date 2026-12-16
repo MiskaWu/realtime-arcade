@@ -1,6 +1,6 @@
 # 交接：目前狀態與待辦
 
-更新：2026-12-17 01:59（台北），由協調線（Z）維護。接手的人從這份開始讀；做完一項就更新這份，不另開新檔。
+更新：2026-12-17 02:07（台北），由協調線（Z）維護。接手的人從這份開始讀；做完一項就更新這份，不另開新檔。
 來龍去脈見 [build-log.md](build-log.md)，每一版上了什麼見 [CHANGELOG](../CHANGELOG.md)；要擁有者決定的事同時貼在 issue #1。
 教訓的入口與範本在 [lessons.md](lessons.md)，條目一條一檔在 [lessons/](lessons/)（沒有總表）。
 
@@ -20,28 +20,27 @@
 | PR | 內容 | 卡在哪 |
 |---|---|---|
 | #340 | 搶記憶體 GM 的唯讀局紀錄查詢監聽，只開預備站（取代 #333、#336） | 審查與合併；合併後做「沒人在做」第 9 項 |
-| #332 | 老虎機玩家自訂種子（待補列 `slots`／`custom-seed`，期限 12-18；[D-2026-12-11-C-01](decisions/2026-12-11-C-01.md)） | 等擁有者決定「好猜的種子要不要提醒」 |
+| #332 | 老虎機玩家自訂種子（待補列 `slots`／`custom-seed`，期限 12-18；[D-2026-12-11-C-01](decisions/2026-12-11-C-01.md)） | 擁有者 2026-12-17 決定「好猜的種子提醒一句、不擋」，S2 線在同一分支加提醒 |
 | #112 | EKS 平行驗證 | 擱置 |
 
 ### 等擁有者
 
-1. **正式站營運後台接真數字**。前提是主機平台的租戶隔離修好（資安清單 #114 的 P-26，是 aws-infra 的變更，協調線不碰）；repo 這邊的前置是 #115（部署包整棵重新產生比對，ADR-0006 決策 4）。步驟見 [ADR-0006「主機平台：最小要改什麼」](adr/0006-platform-to-game-link.md)。
-2. **版本標籤**：repo 規則不准 `release.yml` 用的權杖建 tag。二選一：規則加例外，或手動補建 v1.0.0–v1.1.1（commit 見 CHANGELOG 底部的連結）。代理打 tag 被權限擋。
-3. **#332 的種子提醒**：玩家自訂的種子好猜時要不要提醒。
-4. **看預備站營運後台搶記憶體的數字**（#326 起接上）。
-5. **第三到五款老虎機的專利請律師看**：已改成上正式站之後的事項，要不要找、什麼時候由擁有者決定；收到下架或侵權通知時照紀錄的復原方法一張 PR 收回那一款（[D-2026-12-16-Z-01](decisions/2026-12-16-Z-01.md)）。
-6. **讓審查 workflow 跑起來**（issue #1 進度 20）：Actions 的事件政策允許 `pull_request_target`、設 repo 秘密 `CLAUDE_CODE_OAUTH_TOKEN`；某張 PR 上 `review-passed` 真的綠過之後，再加進 `main-protect` 的必要檢查（現在是 `l0-static`、`l1-unit`、`l3-integration`、`l4-e2e`；[L-022](lessons/L-022.md)）。跑起來之後名單由 workflow 照 `scripts/review-plan.sh` 產生，不再靠協調線手派。
-7. **刪舊分支**：在規則集 `all-branches-no-force-no-delete` 暫時排除四條帶舊信箱的分支與 `z/ci-evidence-heading`（存檔要用通行金鑰確認身分），刪完當場拿掉排除，並用 `git ls-remote` 確認。2026-12-17 遠端仍有 `z/ci-evidence-heading`。排除的狀態只記在這裡（build-log 7.12）。
-8. **改 `.claude/` 兩處**（要擁有者同意）：`.claude/agents/code-reviewer.md` 還把缺證據、規格與程式不一致列為必須修，要改成只限三類（D-2026-12-11-Z-01 回看重點 3；審查範本與閘門已照三類）；`.claude/hooks/post-edit.sh` 以 `CLAUDE_PROJECT_DIR` 為根，在 worktree 裡算錯相對路徑，`go vet` 會失敗（B 線 #39 回報）。
-9. **三個問題**（不擋開發）：README「這個專案是怎麼做出來的」第 5 步與 [ai-workflow.md](ai-workflow.md) §7 對「誰寫了哪些文件」哪份對（[roles.md](roles.md) 等這個答案）；`docs/handoff/` 要不要留；憲法第 3 條「餘額不為負」是否只限玩家帳戶（老虎機的莊家帳戶可為負）。
-10. **修憲排隊**（不擋開發）：第 13 條的強制手段寫 depguard `games-isolation`，實際是逐款產生的 `games-isolation-<id>`，條文要跟著改成逐款。
+1. **正式站營運後台接真數字：主機平台的租戶隔離**。擁有者 2026-12-17 選照 ADR-0006 原設計：擁有者修主機平台（資安清單 #114 的 P-26，是 aws-infra 的變更，協調線不碰），repo 這邊同時做前置 #115（部署包整棵重新產生比對，ADR-0006 決策 4，B 線，見「進行中」）。平台修好後的步驟見 [ADR-0006「主機平台：最小要改什麼」](adr/0006-platform-to-game-link.md)。
+2. **版本標籤**：repo 規則不准 `release.yml` 用的權杖建 tag。擁有者 2026-12-17 選「規則加例外」：在規則集的 bypass list 加 GitHub Actions（官方文件沒寫 `GITHUB_TOKEN` 能不能加，清單裡沒有就改用別的做法）。加好後協調線對四次發布各重跑失敗的 `tag` job（`gh run rerun <id> --failed`）：v1.0.0 48611820631、v1.0.1 48627576603、v1.1.0 49829287231、v1.1.1 49842298215。代理打 tag 被權限擋。
+3. **看預備站營運後台搶記憶體的數字**（#326 起接上）。
+4. **第三到五款老虎機的專利請律師看**：已改成上正式站之後的事項，要不要找、什麼時候由擁有者決定；收到下架或侵權通知時照紀錄的復原方法一張 PR 收回那一款（[D-2026-12-16-Z-01](decisions/2026-12-16-Z-01.md)）。
+5. **讓審查 workflow 跑起來**（issue #1 進度 20）：Actions 的事件政策允許 `pull_request_target`、設 repo 秘密 `CLAUDE_CODE_OAUTH_TOKEN`；某張 PR 上 `review-passed` 真的綠過之後，再加進 `main-protect` 的必要檢查（現在是 `l0-static`、`l1-unit`、`l3-integration`、`l4-e2e`；[L-022](lessons/L-022.md)）。跑起來之後名單由 workflow 照 `scripts/review-plan.sh` 產生，不再靠協調線手派。
+6. **刪舊分支**：在規則集 `all-branches-no-force-no-delete` 暫時排除四條帶舊信箱的分支與 `z/ci-evidence-heading`（存檔要用通行金鑰確認身分），刪完當場拿掉排除，並用 `git ls-remote` 確認。2026-12-17 遠端仍有 `z/ci-evidence-heading`。排除的狀態只記在這裡（build-log 7.12）。
+7. **改 `.claude/` 兩處**（要擁有者同意）：`.claude/agents/code-reviewer.md` 還把缺證據、規格與程式不一致列為必須修，要改成只限三類（D-2026-12-11-Z-01 回看重點 3；審查範本與閘門已照三類）；`.claude/hooks/post-edit.sh` 以 `CLAUDE_PROJECT_DIR` 為根，在 worktree 裡算錯相對路徑，`go vet` 會失敗（B 線 #39 回報）。
+8. **三個問題**（不擋開發）：README「這個專案是怎麼做出來的」第 5 步與 [ai-workflow.md](ai-workflow.md) §7 對「誰寫了哪些文件」哪份對（[roles.md](roles.md) 等這個答案）；`docs/handoff/` 要不要留；憲法第 3 條「餘額不為負」是否只限玩家帳戶（老虎機的莊家帳戶可為負）。
+9. **修憲排隊**（不擋開發）：第 13 條的強制手段寫 depguard `games-isolation`，實際是逐款產生的 `games-isolation-<id>`，條文要跟著改成逐款。
 
 ### 沒人在做（協調線依序排）
 
 1. **資安清單 #114 重新對帳**：12-11 對過一次（已做 5、大致 1、部分 7、待做 14），之後沒再對。差異沒碰到的既有資安問題不擋合併，登記追蹤，下一次上正式環境前修完或由擁有者豁免（D-2026-12-11-Z-01 第 5 點）。
 2. **交接文件跟上現況**：本次改寫到 2026-12-17；之後每段工作做完由協調線更新這份。
 3. **偶發紅燈的測試**：#258 #249 #189 #187 #178 #122 #57 #15。#187 已有 #233 的修法進 `main`，先確認單子還剩什麼。驗證報告的失敗層會存完整輸出（#306），查得到是哪一支。
-4. **三款拿掉「試營運」的門檻缺項**，來源 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv)：搶記憶體 4 列、百家樂 3 列、老虎機 6 列。README 門檻表的老虎機還寫「純積分聲明檢查」，那一列 #299 已刪，下次改 README 時拿掉。`tools/netsim`、`tools/uicheck` 都已交付，弱網路與畫面檢查不用再等工具。
+4. **三款拿掉「試營運」的門檻缺項**，來源 [`scripts/conformance-pending.tsv`](../scripts/conformance-pending.tsv)：搶記憶體 4 列、百家樂 3 列、老虎機 6 列（README 門檻表已同步）。`tools/netsim`、`tools/uicheck` 都已交付，弱網路與畫面檢查不用再等工具。
 5. **數學複核三項**：[fable-queue.md](fable-queue.md) 的 FQ-003（platform 統計介面與帳本的核心路徑）、FQ-004（老虎機第一款的種子期改版）、FQ-005（搶記憶體，從沒做過）。補做前該款只能試營運；Fable 用量恢復後照 fable-queue 由上而下處理。
 6. **遊戲細節**：#223 #224 #222 #104 #108 #32 #44（`/debug` 回 404 三款都已修：#175、#202 與百家樂的 `internal/api/api_test.go`，先確認 #44 還剩什麼）。另有搶記憶體 HUD 底板：art-direction §2 定為不透明，`games/memory-rush/web/src/ui/styles.css` 的 `--panel` 還是 85%（行情的漲價字與錯誤字疊在上面）；`.countdown.boss` 的漲價紅直接畫在場地上，脈動到 opacity 0.55 時約 1.85:1。#11 複審另建議 `platform/web/ui-kit/design/README.md` 第 17 行的「已核准定稿」改成「色票初稿」，改之前先確認色票是否已核准。
 7. **部署與平台後續**：#244 #207 #206 #131 #115 #78 #63 #61 #52 #186（#186 已有 #236 的修法，先確認還剩什麼）。
@@ -55,7 +54,9 @@
 
 ### 進行中
 
-- 三款特效（老虎機、捕魚機即搶記憶體、百家樂）的演出研究與樣稿，協調線負責。
+- 三款特效（老虎機、捕魚機即搶記憶體、百家樂）的演出研究與樣稿，協調線負責；研究已收進個人知識庫，樣稿給擁有者挑強度。
+- #115 部署包整棵重新產生比對（ADR-0006 決策 4），B 線，分支 `b/bundle-whole-tree`，約一天半加一輪資安審查。
+- #332 加好猜種子的提醒，S2 線。
 
 ## 已決定
 
