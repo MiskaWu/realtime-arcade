@@ -308,7 +308,6 @@ func TestQueryAmounts(t *testing.T) {
 	}
 }
 
-// 驗收 S4：記憶體儲存修剪舊局、移除最久沒動的玩家之後，統計不變。
 // returnData：第五款的局（存入、滿格、沒有花蜜）和沒有收集條的款式，分在三分鐘，同一列會混著兩種局。
 // 回報照 SPEC §6.1：判獎贏分 + 這一局存入的值。
 //   - 存入 16、沒中：回報 16、派彩 0
@@ -366,6 +365,7 @@ func TestQueryReturnTotal(t *testing.T) {
 	}
 }
 
+// 驗收 S4：記憶體儲存修剪舊局、移除最久沒動的玩家之後，統計不變。
 func TestStatsSurviveTrimAndEviction(t *testing.T) {
 	j := newJournal("b1", 0)
 	store := settle.NewMemory(200) // 四位玩家各 60 局：每位約占 52 筆，第四位寫入時移除最早的玩家

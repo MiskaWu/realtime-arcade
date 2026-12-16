@@ -62,20 +62,25 @@ function hiveSvg(p: MeterParams, lit: number): string {
   return `<svg viewBox="0 0 ${r2(width)} ${r2(height)}" aria-hidden="true" focusable="false">${polys}</svg>`;
 }
 
+/** 收集條下面的規則一句：主畫面只寫還差幾格、存了多少，看不出滿了會發生什麼（UX 審查）；細節在說明頁。 */
+const RULE = ['滿了', '全部付給你'];
+/** 兩段各自不折，窄的時候只在兩段之間換行（不把「全部」拆開）。 */
+const ruleHtml = `<p class="rule">${RULE.map((s) => `<span>${s}</span>`).join('')}</p>`;
+
 /**
- * 收集條的內容：蜂巢圖與下面的「還差 n 格 · 存了 x」（積分）。
- * state 是 null（還沒收到 Welcome）時全暗、不寫數字。
+ * 收集條的內容：蜂巢圖、下面的「還差 n 格 · 存了 x」（積分）與規則一句。
+ * state 是 null（還沒收到 Welcome）時全暗、不寫數字，規則照寫。
  */
 export function meterHtml(p: MeterParams, state: MeterFill | null): string {
   const lit = state === null ? 0 : Math.min(Math.max(state.cells, 0), p.cells);
   const svg = hiveSvg(p, lit);
   if (state === null) {
-    return `<div class="hive" role="meter" aria-label="蜂巢" aria-valuemin="0" aria-valuemax="${String(p.cells)}" aria-valuenow="0" aria-valuetext="讀取中">${svg}<p class="left"></p></div>`;
+    return `<div class="hive" role="meter" aria-label="蜂巢" aria-valuemin="0" aria-valuemax="${String(p.cells)}" aria-valuenow="0" aria-valuetext="讀取中">${svg}<p class="left"></p>${ruleHtml}</div>`;
   }
   const left = p.cells - lit;
   const banked = fmt(state.banked);
-  const said = `${String(lit)}／${String(p.cells)} 格，還差 ${String(left)} 格，存了 ${banked} 積分`;
-  return `<div class="hive" role="meter" aria-label="蜂巢" aria-valuemin="0" aria-valuemax="${String(p.cells)}" aria-valuenow="${String(lit)}" aria-valuetext="${said}">${svg}<p class="left"><span>還差 <b>${String(left)}</b> 格</span><span class="sep"> · </span><span>存了 <b>${banked}</b></span></p></div>`;
+  const said = `${String(lit)}／${String(p.cells)} 格，還差 ${String(left)} 格，存了 ${banked} 積分，${RULE.join('')}`;
+  return `<div class="hive" role="meter" aria-label="蜂巢" aria-valuemin="0" aria-valuemax="${String(p.cells)}" aria-valuenow="${String(lit)}" aria-valuetext="${said}">${svg}<p class="left"><span>還差 <b>${String(left)}</b> 格</span><span class="sep"> · </span><span>存了 <b>${banked}</b></span></p>${ruleHtml}</div>`;
 }
 
 /**

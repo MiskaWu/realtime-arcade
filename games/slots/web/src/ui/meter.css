@@ -21,8 +21,10 @@
   --meter-edge: var(--frame-outer);
   --meter-off: #0b0809;
 }
+/* min-height: 0：格線的列不被內容撐高，蜂巢圖跟著縮（.hive svg 可縮），字的行數多了也不會把整個主畫面推出視窗 */
 .box.meter {
   grid-area: side;
+  min-height: 0;
   padding: calc(8 * var(--u)) calc(6 * var(--u));
   white-space: normal;
 }
@@ -66,6 +68,14 @@
 .hive p .sep {
   display: none;
 }
+/* 規則一句比「還差 n 格 · 存了 x」弱一階：小一號、不加粗。分兩段「滿了」「全部付給你」，各自不折：
+   寬的時候一行，直拿時右欄窄就在兩段之間換行 */
+.hive p.rule {
+  font-size: 0.85em;
+}
+.hive p.rule span {
+  display: inline-block;
+}
 .hive b {
   color: var(--ink);
   font-family: 'JetBrains Mono', ui-monospace, monospace;
@@ -81,18 +91,27 @@
       'bet bet' auto
       'bal spin' calc(92 * var(--u)) / minmax(0, 1fr) calc(170 * var(--u));
   }
+  /* 蜂巢佔左邊四成五的寬；右邊上下兩塊：「還差 n 格 · 存了 x」（兩行，最長是「存了 1,440」）與規則一句。
+     用格線不用橫排的 flex：橫排時規則一句會變成第三欄，擠到和數字疊在一起。 */
   .hive {
-    flex-direction: row;
-    gap: calc(10 * var(--u));
+    display: grid;
+    grid-template-columns: 45% minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: calc(4 * var(--u)) calc(10 * var(--u));
   }
-  /* 蜂巢佔四成五的寬，右邊留給兩行字（最長是「存了 1,440」）不折行 */
   .hive svg {
-    flex: 0 0 45%;
-    width: 45%;
+    grid-row: 1 / 3;
+    align-self: center;
+    width: 100%;
     height: auto;
   }
   .hive p {
+    align-self: end;
     text-align: left;
+  }
+  .hive p.rule {
+    align-self: start;
   }
 }
 

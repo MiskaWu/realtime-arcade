@@ -19,6 +19,10 @@ const text = (html: string) =>
     .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+/** 收集條下面某一行（p 的 class）的字。 */
+const line = (html: string, cls: string) =>
+  text(new RegExp(`<p class="${cls}">(.*?)</p>`).exec(html)?.[1] ?? '');
+const left = (html: string) => line(html, 'left');
 
 describe('蜂巢的形狀', () => {
   it('19 格是 3、4、5、4、3 的六角形', () => {
@@ -36,7 +40,7 @@ describe('收集條', () => {
     const h = meterHtml(P, M(7, 56));
     expect(cells(h)).toHaveLength(19);
     expect(cells(h).filter((c) => c.on)).toHaveLength(7);
-    expect(text(h)).toBe('還差 12 格 · 存了 56');
+    expect(left(h)).toBe('還差 12 格 · 存了 56');
   });
 
   it('從最下面一列往上填', () => {
@@ -47,32 +51,37 @@ describe('收集條', () => {
   });
 
   it('存量是積分、加千分位', () => {
-    expect(text(meterHtml(P, M(18, 1440)))).toBe('還差 1 格 · 存了 1,440');
+    expect(left(meterHtml(P, M(18, 1440)))).toBe('還差 1 格 · 存了 1,440');
   });
 
   it('空的蜂巢：全暗，還差 19 格', () => {
     const h = meterHtml(P, M(0, 0));
     expect(cells(h).some((c) => c.on)).toBe(false);
-    expect(text(h)).toBe('還差 19 格 · 存了 0');
+    expect(left(h)).toBe('還差 19 格 · 存了 0');
   });
 
   it('格數超過上限也只亮滿，不寫負的格數', () => {
     const h = meterHtml(P, M(21, 168));
     expect(cells(h).every((c) => c.on)).toBe(true);
-    expect(text(h)).toBe('還差 0 格 · 存了 168');
+    expect(left(h)).toBe('還差 0 格 · 存了 168');
   });
 
   it('還沒收到伺服器的狀態：全暗、不寫數字（不預先亮格）', () => {
     const h = meterHtml(P, null);
     expect(cells(h).some((c) => c.on)).toBe(false);
-    expect(text(h)).toBe('');
+    expect(left(h)).toBe('');
+  });
+
+  it('主畫面寫滿了會怎樣（UX 審查：只寫還差幾格、存了多少，看不出滿了會發生什麼）：還沒收到狀態時也寫', () => {
+    expect(line(meterHtml(P, M(7, 56)), 'rule')).toBe('滿了全部付給你');
+    expect(line(meterHtml(P, null), 'rule')).toBe('滿了全部付給你');
   });
 
   it('讀屏念出格數與存量；圖本身不念', () => {
     const h = meterHtml(P, M(7, 56));
     expect(h).toContain('aria-valuenow="7"');
     expect(h).toContain('aria-valuemax="19"');
-    expect(h).toContain('aria-valuetext="7／19 格，還差 12 格，存了 56 積分"');
+    expect(h).toContain('aria-valuetext="7／19 格，還差 12 格，存了 56 積分，滿了全部付給你"');
     expect(h).toMatch(/<svg[^>]* aria-hidden="true"/);
   });
 });
