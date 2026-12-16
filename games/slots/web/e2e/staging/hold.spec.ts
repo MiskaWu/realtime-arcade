@@ -3,7 +3,7 @@
 // rtp96 試玩家種子，這一個在序號 0 就觸發。線注 1 時：觸發 6 顆晶簇共 725；第 1 轉新鎖 1 格（50）、次數補回 3；
 // 第 2–4 轉沒有新的；收下 7 顆共 775，沒有路數贏分，也沒有全滿。
 import { expect, test } from '@playwright/test';
-import { expectPlaying, facts, layout, open } from '../helpers';
+import { expectPlaying, facts, layout, open, seenSinceLoad, watchNextLoad } from '../helpers';
 
 const GEODE_SEED = '00000000000000000000000000000265';
 const GEODE = `?title=neon-geode&test_seed=${GEODE_SEED}`;
@@ -82,4 +82,51 @@ test('播放中按「略過全部」：直接顯示最後的盤面與結果', as
   await expect(page.getByTestId('win')).toHaveText('775');
   await expect(page.locator('.hold .h.on')).toHaveCount(7);
   await expect(page.getByTestId('skip')).toBeHidden();
+});
+
+// 播放途中重新整理（§12.5「播放途中斷線：……重連後依 Welcome 帶回的局直接顯示最後的盤面與總贏分」；L-1604）：
+// 接回的局直接是結束的那一盤。舊的呈現只有「照常演出」和「補看」兩種，接回的局落進照常演出，轉輪再轉一次、
+// 鎖定重轉從觸發整段重播約 9 秒，播完主鈕再停用 2 秒。
+test('播放中重新整理：直接顯示最後的盤面與結果，不從頭重播', async ({ page }) => {
+  await open(page, GEODE);
+  await page.locator('button.spin').click();
+  await expectPlaying(page);
+  await watchNextLoad(page);
+  await page.reload();
+  await expect(page.locator('.why')).toHaveText('收下 7 顆 · 775');
+  await expect(page.getByTestId('win')).toHaveText('775');
+  await expect(page.locator('.hold .h.on')).toHaveCount(7);
+  await expect(page.getByTestId('skip')).toBeHidden();
+  await expect(page.locator('button.spin')).toHaveText('旋轉');
+  await expect(page.locator('button.spin')).toHaveAttribute('aria-disabled', 'false');
+  const seen = await seenSinceLoad(page);
+  expect(seen.labels).not.toContain('快停');
+  expect(seen.why).not.toContain('6 顆晶簇，鎖定重轉 3 次');
+  // 轉輪直接停在最後一盤：每輪只移動一次。轉一次是每輪每一幀都移動，數百次。
+  expect(seen.moves).toBeLessThanOrEqual(10);
+
+  // 這一局已經確認：再整理一次不再呈現。
+  await page.reload();
+  await expect(page.locator('.why')).toHaveText('按旋轉開始');
+});
+
+// 補看（§2.2 第 2.3 步、§2.4「補看的演出」；L-1604）：播放中關掉分頁，同一個瀏覽器再打開一個分頁（沒有那個分頁的待決的局），
+// Welcome 帶回的局標成「斷線期間完成的局」，鎖定重轉不播、直接畫最後的結果。改之前這裡會整段播鎖定重轉。
+test('關掉分頁再打開：補看的局直接畫最後的結果，不播鎖定重轉', async ({ context }) => {
+  const first = await context.newPage();
+  await open(first, GEODE);
+  await first.locator('button.spin').click();
+  await expectPlaying(first);
+  await first.close();
+
+  const second = await context.newPage();
+  await watchNextLoad(second);
+  await second.goto(`/${GEODE}`);
+  await expect(second.locator('.why')).toHaveText('斷線期間完成的局：贏 775');
+  await expect(second.getByTestId('win')).toHaveText('775');
+  await expect(second.locator('.hold .h.on')).toHaveCount(7);
+  await expect(second.locator('button.spin')).toHaveAttribute('aria-disabled', 'false');
+  const seen = await seenSinceLoad(second);
+  expect(seen.labels).not.toContain('快停');
+  expect(seen.why).not.toContain('6 顆晶簇，鎖定重轉 3 次');
 });

@@ -46,6 +46,42 @@ export async function spin(page: Page): Promise<void> {
   );
 }
 
+/** 重新整理或重開後記下的畫面變化（watchNextLoad）。 */
+export interface Seen {
+  labels: string[];
+  why: string[];
+  moves: number;
+}
+
+/** 這一頁下一次載入起（頁面的程式還沒跑就開始）記下：主鈕出現過的字、提示行出現過的字、轉輪移動了幾次。 */
+export async function watchNextLoad(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const seen = { labels: [] as string[], why: [] as string[], moves: 0 };
+    (window as unknown as { loadSeen: typeof seen }).loadSeen = seen;
+    new MutationObserver((records) => {
+      for (const r of records) {
+        const el = r.target instanceof Element ? r.target : r.target.parentElement;
+        if (el === null) continue;
+        if (r.type === 'attributes' && el.classList.contains('strip')) seen.moves++;
+        const spin = el.closest('button.spin');
+        if (spin !== null) seen.labels.push(spin.textContent);
+        const why = el.closest('.why');
+        if (why !== null) seen.why.push(why.textContent);
+      }
+    }).observe(document, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['style'],
+    });
+  });
+}
+
+/** watchNextLoad 從這一頁載入起記下的。 */
+export const seenSinceLoad = (page: Page): Promise<Seen> =>
+  page.evaluate(() => (window as unknown as { loadSeen: Seen }).loadSeen);
+
 /** 紀錄頁最新一局的明細：承諾、玩家種子、盤面與事實欄，原樣回傳給呼叫端比對。 */
 export async function lastRound(
   page: Page,

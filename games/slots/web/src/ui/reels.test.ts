@@ -140,3 +140,35 @@ describe('停輪節奏與結果無關', () => {
     },
   );
 });
+
+/** 每一輪的位置與寫進去的格子，比兩組轉輪停在哪裡用。 */
+function board(reels: Reels): string[] {
+  return (reels.el as unknown as FakeEl).children.slice(0, NEON_ORCHARD.reels).map((reel) => {
+    const strip = reel.children[0] ?? new FakeEl();
+    return `${strip.style.transform}|${strip.children.map((c) => c.innerHTML).join(',')}`;
+  });
+}
+
+describe('接回的局直接停在最後一盤（game-rules §12.4–§12.6「播放途中斷線」；L-1604）', () => {
+  test.each(RESULTS.map((r, i) => [i, r] as const))(
+    '結果 %i：不轉、不要影格，每一輪的位置與格子和照常停輪停好時相同',
+    (_, r) => {
+      now = 0;
+      frames = [];
+      const landed = new Reels(NEON_ORCHARD, () => false);
+      landed.land(r, () => undefined);
+      for (now = 0; now <= 10_000 && landed.rolling; now += FRAME_MS) {
+        const run = frames;
+        frames = [];
+        for (const cb of run) cb(now);
+      }
+      expect(landed.rolling).toBe(false);
+      frames = [];
+      const jumped = new Reels(NEON_ORCHARD, () => false);
+      jumped.jump(r);
+      expect(frames).toEqual([]);
+      expect(jumped.rolling).toBe(false);
+      expect(board(jumped)).toEqual(board(landed));
+    },
+  );
+});

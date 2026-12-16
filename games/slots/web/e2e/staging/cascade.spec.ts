@@ -4,7 +4,16 @@
 // 序號 1 是企鵝 3 連 18，第 1 次掉落在 ×2 又中 3 × 2 = 6，第 2 次沒中，共 24（比總押注 25 少，是「回收」）；
 // 序號 2–4 沒中；序號 5 是雪花 5 連 144、掉 1 次。
 import { expect, test } from '@playwright/test';
-import { TEST_CLIENT_SEED, expectPlaying, facts, layout, open, spin } from '../helpers';
+import {
+  TEST_CLIENT_SEED,
+  expectPlaying,
+  facts,
+  layout,
+  open,
+  seenSinceLoad,
+  spin,
+  watchNextLoad,
+} from '../helpers';
 
 const GLACIER = `?title=neon-glacier&test_seed=${TEST_CLIENT_SEED}`;
 
@@ -62,20 +71,28 @@ test('按「旋轉」到連消：消除、掉落與倍數，結束後贏分與�
   expect(f.get('掉落後的贏分')).toContain('6');
 });
 
-// 驗收 G12 的一部分：伺服器已經結算、玩家還沒看完（沒送確認）的局，重新整理後照 Welcome 帶回的局呈現同一個結果，
-// 呈現完送確認，所以再整理一次就不會又呈現。game-rules §12.6 要的「直接顯示最後的盤面」現在沒做到（從基本局整段重播），
-// 這支不量呈現的方式，只量結果與確認；修好時在這裡加「整理後不出現快停」。
-test('連消播到一半重新整理：呈現同一個結果並送確認，再整理一次不再呈現', async ({ page }) => {
+// 驗收 G12：伺服器已經結算、玩家還沒看完（沒送確認）的局，重新整理後依 Welcome 帶回的局直接顯示最後的盤面與總贏分
+// （game-rules §12.6「播放途中斷線」；L-1604）：轉輪不再轉、不從基本局重播，主鈕沒出現過「快停」。
+// 呈現完送確認，所以再整理一次就不會又呈現。
+test('連消播到一半重新整理：直接顯示最後一盤與結果並送確認，再整理一次不再呈現', async ({
+  page,
+}) => {
   await open(page, GLACIER);
   await spin(page); // 序號 0
   await page.locator('button.spin').click(); // 序號 1：基本局加兩次掉落、共 24
   await expectPlaying(page);
 
+  await watchNextLoad(page);
   await page.reload();
-  await expect(page.locator('.why')).toHaveText('掉落 2 次 · 回收 24', { timeout: 30_000 });
+  await expect(page.locator('.why')).toHaveText('掉落 2 次 · 回收 24');
   await expect(page.getByTestId('win')).toHaveText('24');
   await expect(page.getByTestId('skip')).toBeHidden();
   await page.waitForSelector('button.spin:not([aria-disabled="true"])');
+  const seen = await seenSinceLoad(page);
+  expect(seen.labels).not.toContain('快停');
+  expect(seen.why.filter((w) => w.startsWith('基本局'))).toEqual([]);
+  // 轉輪直接停在最後一盤：每輪只移動一次。轉一次是每輪每一幀都移動，數百次。
+  expect(seen.moves).toBeLessThanOrEqual(10);
 
   await page.reload();
   await page.waitForSelector('button.spin:not([aria-disabled="true"])');

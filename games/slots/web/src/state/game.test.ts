@@ -756,6 +756,37 @@ describe('重新整理時記得待決的局（game-rules §2.1 sessionStorage、
     expect(back).toMatchObject({ phase: 'landing', warning: null, round: r });
   });
 
+  // 播放途中重新整理：結果已經結算，重連後直接顯示最後的盤面與總贏分，不從頭再演一次（§12.4–§12.6、§2.2 第 2.2 步）。
+  // 舊的呈現只有「照常演出」和「補看」兩種，接回的局落進照常演出，追加流程整段重播（L-1604）。
+  test('接回的局（重新整理前送出、Welcome 帶回）：直接呈現，不是照常演出也不是補看；演出結束送確認、清掉待決的局', () => {
+    const { s, id } = sentThenReload();
+    const r = round(id, { lineBet: 5, totalBet: 50 });
+    const back = run(s, welcome({ unacked: r, active: SETTLED })).s;
+    expect(back).toMatchObject({ phase: 'landing', round: r, playback: 'resumed', held: null });
+    expect(holdAfterLanding(back)).toBe(0);
+    const done = run(back, { type: 'landed' });
+    expect(sent(done.fx)).toEqual([{ type: 'ack', roundId: id }]);
+    expect(done.s).toMatchObject({ phase: 'idle', presented: id });
+    expect(inflightChange(back, done.s)).toBeNull();
+    // 下一局照常演出。
+    const next = run(done.s, { type: 'spin' });
+    const r2 = round(spinId(next.fx), { lineBet: 5, totalBet: 50, nonce: 1 });
+    expect(run(next.s, { type: 'spinResult', round: r2 }).s.playback).toBe('live');
+  });
+
+  test('重新整理後伺服器沒有這一局、重送才拿到結果：照常演出（玩家還沒看過這一局的結果）', () => {
+    const { s, id } = sentThenReload();
+    const waiting = run(s, welcome()).s;
+    const r = round(id, { lineBet: 5, totalBet: 50 });
+    expect(run(waiting, { type: 'spinResult', round: r }).s).toMatchObject({
+      phase: 'landing',
+      playback: 'live',
+    });
+    // 重送之後斷線、重連的 Welcome 才帶回它：一樣是玩家還沒看過的，照常演出。
+    const again = run(waiting, { type: 'down' }, welcome({ unacked: r, active: SETTLED })).s;
+    expect(again).toMatchObject({ phase: 'landing', round: r, playback: 'live' });
+  });
+
   test('伺服器帶回的這一局被改寫（線注不同）：重新整理後一樣停在種子警示，不確認', () => {
     const { s, id } = sentThenReload();
     const bad = run(
@@ -820,7 +851,12 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     const id = spinId(fx);
     const other = round('other', { nonce: 0 });
     const back = run(s, unseen(id, other));
-    expect(back.s).toMatchObject({ phase: 'landing', round: other, replay: true, request: null });
+    expect(back.s).toMatchObject({
+      phase: 'landing',
+      round: other,
+      playback: 'replay',
+      request: null,
+    });
     expect(sent(back.fx)).toEqual([]); // 演出結束前不確認、不重送
     const done = run(back.s, { type: 'landed' });
     expect(sent(done.fx)).toEqual([
@@ -832,7 +868,7 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     const r = round(id, { lineBet: 5, totalBet: 50, nonce: 1 });
     expect(run(done.s, { type: 'spinResult', round: r }).s).toMatchObject({
       phase: 'landing',
-      replay: false,
+      playback: 'live',
       warning: null,
     });
   });
@@ -845,7 +881,7 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     const { s, fx } = run(s0, { type: 'spin' });
     const id = spinId(fx);
     const back = run(s, unseen(id, shown));
-    expect(back.s).toMatchObject({ phase: 'waiting', replay: false });
+    expect(back.s).toMatchObject({ phase: 'waiting', playback: 'live' });
     expect(sent(back.fx)).toEqual([
       { type: 'ack', roundId: shown.roundId },
       { type: 'spin', roundId: id, lineBet: 1, commit: 'p1' },
@@ -857,7 +893,7 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     const id = spinId(fx);
     const other = round('other');
     const back = run(s, welcome({ unacked: other, active: SETTLED })).s;
-    expect(back).toMatchObject({ phase: 'landing', replay: true, round: other });
+    expect(back).toMatchObject({ phase: 'landing', playback: 'replay', round: other });
     const done = run(back, { type: 'landed' });
     expect(sent(done.fx)).toEqual([
       { type: 'ack', roundId: 'other' },
@@ -867,20 +903,20 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
 
   test('重新整理後沒有待決的局、Welcome 帶回未確認的局：補看，演出結束回待機，不送任何旋轉', () => {
     const back = run(INITIAL, welcome({ unacked: round('old'), active: SETTLED })).s;
-    expect(back).toMatchObject({ phase: 'landing', replay: true });
+    expect(back).toMatchObject({ phase: 'landing', playback: 'replay' });
     const done = run(back, { type: 'landed' });
-    expect(done.s).toMatchObject({ phase: 'idle', replay: true, presented: 'old' });
+    expect(done.s).toMatchObject({ phase: 'idle', playback: 'replay', presented: 'old' });
     expect(sent(done.fx)).toEqual([{ type: 'ack', roundId: 'old' }]);
     // 下一局照常演出，不再是補看。
     const next = run(done.s, { type: 'spin' });
     const r = round(spinId(next.fx), { nonce: 1 });
-    expect(run(next.s, { type: 'spinResult', round: r }).s.replay).toBe(false);
+    expect(run(next.s, { type: 'spinResult', round: r }).s.playback).toBe('live');
   });
 
-  test('帶回的就是手上這一局：照常呈現，不是補看', () => {
+  test('同一頁重連、帶回的就是手上這一局：照常演出（還沒看過結果），不是補看也不是接回', () => {
     const { s, fx } = run(ready(), { type: 'spin' }, { type: 'down' });
     const back = run(s, welcome({ unacked: round(spinId(fx)), active: SETTLED })).s;
-    expect(back).toMatchObject({ phase: 'landing', replay: false });
+    expect(back).toMatchObject({ phase: 'landing', playback: 'live' });
   });
 
   // #192 審查：補看完還有待決的局要重送時，補看的局先停 1.5 秒再轉下一局（補看的演出）。
@@ -888,15 +924,15 @@ describe('補看：斷線期間完成的局（舊版 §2.1 補看、§2.2 第 2.
     expect(REPLAY_HOLD_MS).toBe(1500);
     const { s, fx } = run(ready(), { type: 'spin' });
     const back = run(s, unseen(spinId(fx), round('other'))).s;
-    expect(back.replay).toBe(true);
+    expect(back.playback).toBe('replay');
     expect(back.held).not.toBeNull();
     expect(holdAfterLanding(back)).toBe(REPLAY_HOLD_MS);
     const alone = run(INITIAL, welcome({ unacked: round('old'), active: SETTLED })).s;
-    expect(alone).toMatchObject({ replay: true, held: null });
+    expect(alone).toMatchObject({ playback: 'replay', held: null });
     expect(holdAfterLanding(alone)).toBe(0);
     const first = run(ready(), { type: 'spin' });
     const live = run(first.s, { type: 'spinResult', round: round(spinId(first.fx)) }).s;
-    expect(live).toMatchObject({ phase: 'landing', replay: false });
+    expect(live).toMatchObject({ phase: 'landing', playback: 'live' });
     expect(holdAfterLanding(live)).toBe(0);
   });
 
