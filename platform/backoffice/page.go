@@ -425,23 +425,29 @@ type metricMaker struct {
 func (mk metricMaker) src(fields ...string) []sourceLine {
 	out := make([]sourceLine, 0, len(fields))
 	for _, f := range fields {
-		s := mk.g.Sources[f]
-		line := sourceLine{Field: f, Kind: "遊戲沒有說明這個欄位的來源"}
-		if s != nil {
-			line.Kind, line.Description, line.Query = kindLabels[s.GetKind()], s.GetDescription(), s.GetQuery()
+		srcs := SourcesOf(mk.g.Sources, f)
+		if len(srcs) == 0 {
+			out = append(out, sourceLine{Field: f, Kind: "遊戲沒有說明這個欄位的來源"})
+			continue
+		}
+		for _, s := range srcs {
+			line := sourceLine{Field: f, Kind: kindLabels[s.GetKind()], Description: s.GetDescription(), Query: s.GetQuery()}
 			if line.Kind == "" {
 				line.Kind = s.GetKind().String()
 			}
+			out = append(out, line)
 		}
-		out = append(out, line)
 	}
 	return out
 }
 
+// provided 是這幾個欄位都有提供：任一欄位有一筆來源標 NOT_PROVIDED 就是沒提供（SPEC §6「沒提供與 0」），頁面顯示「無資料」。
 func (mk metricMaker) provided(fields ...string) bool {
 	for _, f := range fields {
-		if s := mk.g.Sources[f]; s != nil && s.GetKind() == opsv1.SourceKind_SOURCE_KIND_NOT_PROVIDED {
-			return false
+		for _, s := range SourcesOf(mk.g.Sources, f) {
+			if s.GetKind() == opsv1.SourceKind_SOURCE_KIND_NOT_PROVIDED {
+				return false
+			}
 		}
 	}
 	return true
@@ -475,11 +481,11 @@ func buildTotals(g GameView, rv *RangeView) []statData {
 	}
 	mk := metricMaker{g: g, rv: rv, who: fmt.Sprintf("%s這段時間 %d 次演練的 bot（模擬族群）", g.Name, len(rv.Drills)), hasOps: hasOps}
 	out := []statData{
-		{Label: "押注", Unit: "虛擬積分", Metric: mk.econ(formatInt(wager), "各次演練的押注相加", "wager_total")},
-		{Label: "派彩", Unit: "虛擬積分", Metric: mk.econ(formatInt(payout), "各次演練的派彩相加", "payout_total")},
-		{Label: "莊家淨收", Unit: "虛擬積分", Metric: mk.econ(formatInt(wager-payout), "押注 − 派彩", "wager_total", "payout_total")},
-		{Label: "局數", Unit: "局", Metric: mk.ops(formatInt(int64(rounds)), "各次演練的局數相加", "rounds")},
-		{Label: "同時在線峰值", Unit: "人", Metric: mk.ops(formatInt(int64(peak)), "各次演練的同時在線峰值取最高", "online_peak")},
+		{Label: "押注", Unit: "虛擬積分", Metric: mk.econ(formatInt(wager), "各次演練的押注相加", fieldWager)},
+		{Label: "派彩", Unit: "虛擬積分", Metric: mk.econ(formatInt(payout), "各次演練的派彩相加", fieldPayout)},
+		{Label: "莊家淨收", Unit: "虛擬積分", Metric: mk.econ(formatInt(wager-payout), "押注 − 派彩", fieldWager, fieldPayout)},
+		{Label: "局數", Unit: "局", Metric: mk.ops(formatInt(int64(rounds)), "各次演練的局數相加", fieldRounds)},
+		{Label: "同時在線峰值", Unit: "人", Metric: mk.ops(formatInt(int64(peak)), "各次演練的同時在線峰值取最高", fieldOnlinePeak)},
 	}
 	for i := range out {
 		out[i].Metric.Label = out[i].Label
@@ -492,13 +498,13 @@ func buildDrillData(g GameView, rv *RangeView, d DrillView, idPrefix string) dri
 	mk := metricMaker{g: g, rv: rv, who: who, hasOps: d.HasOps}
 	dd := drillData{ID: d.DrillID, Anchor: idPrefix, Game: g.Name}
 	dd.Stats = []statData{
-		{Label: "押注", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.WagerTotal), "", "wager_total")},
-		{Label: "派彩", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.PayoutTotal), "", "payout_total")},
-		{Label: "莊家淨收", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.WagerTotal-d.PayoutTotal), "押注 − 派彩", "wager_total", "payout_total")},
-		{Label: "局數", Unit: "局", Metric: mk.ops(formatInt(int64(d.Rounds)), "", "rounds")},
-		{Label: "同時在線峰值", Unit: "人", Metric: mk.ops(formatInt(int64(d.OnlinePeak)), "", "online_peak")},
+		{Label: "押注", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.WagerTotal), "", fieldWager)},
+		{Label: "派彩", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.PayoutTotal), "", fieldPayout)},
+		{Label: "莊家淨收", Unit: "虛擬積分", Metric: mk.econ(formatInt(d.WagerTotal-d.PayoutTotal), "押注 − 派彩", fieldWager, fieldPayout)},
+		{Label: "局數", Unit: "局", Metric: mk.ops(formatInt(int64(d.Rounds)), "", fieldRounds)},
+		{Label: "同時在線峰值", Unit: "人", Metric: mk.ops(formatInt(int64(d.OnlinePeak)), "", fieldOnlinePeak)},
 		{Label: "平均在線", Unit: "人", Metric: mk.ops(fmt.Sprintf("%.2f", d.OnlineAvg),
-			fmt.Sprintf("每 10 秒取樣的在線數總和 ÷ 範圍內的取樣時刻數（%s 個）", formatInt(int64(d.SampleCount))), "online_sample_sum")},
+			fmt.Sprintf("每 10 秒取樣的在線數總和 ÷ 範圍內的取樣時刻數（%s 個）", formatInt(int64(d.SampleCount))), fieldOnlineSampleSum)},
 	}
 	for i := range dd.Stats {
 		dd.Stats[i].Metric.Label = dd.Stats[i].Label
@@ -511,12 +517,12 @@ func buildDrillData(g GameView, rv *RangeView, d DrillView, idPrefix string) dri
 
 func buildRTPRow(r RTPRow, mk metricMaker, id string) rtpRowData {
 	row := rtpRowData{ID: id, Combo: r.RTPVersion + " · " + betLabel(r.BetType), Bet: betLabel(r.BetType), Version: r.RTPVersion, Out: r.Verdict == VerdictOutside}
-	row.Actual = mk.econ(formatPct(r.Actual), "派彩 ÷ 押注", "payout_total", "wager_total")
+	row.Actual = mk.econ(formatPct(r.Actual), "派彩 ÷ 押注", fieldPayout, fieldWager)
 	if r.ByReturn { // 回報和入帳不同的遊戲（例如跨局收集條）：RTP 與容許帶用回報，派彩照舊是入帳（SPEC §6.1）
 		row.ByReturn = true
-		row.Actual = mk.econ(formatPct(r.Actual), "回報 ÷ 押注（回報是這一局的派彩加上存進跨局收集的值；派彩照舊是實際入帳）", "return_total", "wager_total")
+		row.Actual = mk.econ(formatPct(r.Actual), "回報 ÷ 押注（回報是這一局的派彩加上存進跨局收集的值；派彩照舊是實際入帳）", fieldReturn, fieldWager)
 	}
-	row.Wager = mk.econ(formatInt(r.WagerTotal), "", "wager_total")
+	row.Wager = mk.econ(formatInt(r.WagerTotal), "", fieldWager)
 	if r.Theoretical != nil {
 		row.Theo = metricData{
 			Value: formatPct(r.Theoretical.GetRtp()), Who: mk.who, Query: mk.rv.EconQuery,

@@ -1,9 +1,11 @@
 package opsmetrics
 
 import (
+	"fmt"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/arcadeops/v1"
 )
@@ -18,6 +20,23 @@ var defaults = map[string]string{
 func DefaultOf(field string) (string, bool) {
 	to, ok := defaults[field]
 	return to, ok
+}
+
+// Key 是 metric_sources 的欄位名「訊息名.欄位名」（SPEC §9 第 2 項）。用的一方（後台、示範資料、測試替身）一律經它取名字，
+// 不各自手寫字串：手寫的短名字（「wager_total」）和遊戲送的對不上，頁面上的來源就全部找不到。
+// m 不是三個值訊息之一、或沒有這個欄位時 panic：名字寫錯在套件載入時就失敗，不會安靜地找不到。
+func Key(m proto.Message, field string) string {
+	d := m.ProtoReflect().Descriptor()
+	if !slices.Contains(valueMessages, d.FullName()) || d.Fields().ByName(protoreflect.Name(field)) == nil {
+		panic(fmt.Sprintf("opsmetrics.Key：%s 不是值訊息的欄位", string(d.FullName())+"."+field))
+	}
+	return string(d.Name()) + "." + field
+}
+
+var valueMessages = []protoreflect.FullName{
+	(&pb.EconomyValues{}).ProtoReflect().Descriptor().FullName(),
+	(&pb.OperationsValues{}).ProtoReflect().Descriptor().FullName(),
+	(&pb.ClientValues{}).ProtoReflect().Descriptor().FullName(),
 }
 
 // SourceFields 是 Describe.metric_sources 一定要涵蓋的欄位（SPEC §9 第 2 項），寫成「訊息名.欄位名」並排序：

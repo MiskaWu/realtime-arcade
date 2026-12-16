@@ -51,12 +51,12 @@ func describe() *opsv1.DescribeResponse {
 			{RtpVersion: "r-human-only", BetType: "blue", Rtp: 0.95, PayoutVariancePerUnit: proto.Float64(2.0)},
 		},
 		MetricSources: []*opsv1.MetricSource{
-			{Field: "wager_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的押注合計", Query: "SELECT sum(wager) FROM settlements WHERE …"},
-			{Field: "payout_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的派彩合計", Query: "SELECT sum(payout) FROM settlements WHERE …"},
-			{Field: "rounds", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "有押注開出結果的局數", Query: "SELECT count(DISTINCT match_id) …"},
-			{Field: "online_peak", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣"},
-			{Field: "online_sample_sum", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣"},
-			{Field: "event_wager_sq_sum", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "每個結算事件押注合計的平方和"},
+			{Field: "EconomyValues.wager_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的押注合計", Query: "SELECT sum(wager) FROM settlements WHERE …"},
+			{Field: "EconomyValues.payout_total", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "結算紀錄的派彩合計", Query: "SELECT sum(payout) FROM settlements WHERE …"},
+			{Field: "OperationsValues.rounds", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "有押注開出結果的局數", Query: "SELECT count(DISTINCT match_id) …"},
+			{Field: "OperationsValues.online_peak", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣"},
+			{Field: "OperationsValues.online_sample_sum", Kind: opsv1.SourceKind_SOURCE_KIND_SERVER_SAMPLE, Description: "每 10 秒的在線取樣"},
+			{Field: "EconomyValues.event_wager_sq_sum", Kind: opsv1.SourceKind_SOURCE_KIND_STORE_QUERY, Description: "每個結算事件押注合計的平方和"},
 		},
 	}
 }

@@ -80,3 +80,35 @@ func TestReturnOf(t *testing.T) {
 		})
 	}
 }
+
+// Key 給的名字和 SPEC §9 的寫法逐字相同，而且就是 SourceFields 或有預設值的那幾個；不是值訊息的欄位就 panic。
+func TestKey(t *testing.T) {
+	cases := map[string]string{
+		Key(&pb.EconomyValues{}, "wager_total"):         "EconomyValues.wager_total",
+		Key(&pb.EconomyValues{}, "return_total"):        "EconomyValues.return_total",
+		Key(&pb.OperationsValues{}, "distinct_players"): "OperationsValues.distinct_players",
+		Key(&pb.ClientValues{}, "freezes"):              "ClientValues.freezes",
+	}
+	for got, want := range cases {
+		if got != want {
+			t.Errorf("Key 得到 %q，應該是 %q", got, want)
+		}
+		if _, def := DefaultOf(got); !def && !slices.Contains(SourceFields(), got) {
+			t.Errorf("%q 既不在 SourceFields、也不是有預設值的欄位", got)
+		}
+	}
+	for name, call := range map[string]func(){
+		"拼錯的欄位":   func() { Key(&pb.EconomyValues{}, "wager") },
+		"別的訊息的欄位": func() { Key(&pb.EconomyValues{}, "rounds") },
+		"不是值訊息":   func() { Key(&pb.Dimensions{}, "game_id") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s：應該 panic", name)
+				}
+			}()
+			call()
+		}()
+	}
+}
