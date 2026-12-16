@@ -79,6 +79,14 @@ type Spin = ClientMsg & { type: 'spin' };
 type Activate = ClientMsg & { type: 'activate' };
 type Welcome = ServerMsg & { type: 'welcome' };
 
+/**
+ * 一局怎麼呈現（§2.1「呈現」「補看」、§12.4–§12.6；畫面照它分三條，不另外推）：
+ * - live：這一頁送出、玩家還沒看過結果的局，照常演出：停輪、播追加流程、照 §12.3 演中獎。
+ * - replay：補看（在別的分頁或裝置、斷線期間完成）：標示「斷線期間完成的局」、不演慶祝，追加流程直接畫最後的結果（#85 U3）。
+ * - resumed：接回的局（重新整理前送出、Welcome 帶回）：演出被重新整理打斷，直接顯示最後的盤面與總贏分，不重演（L-1604）。
+ */
+export type Playback = 'live' | 'replay' | 'resumed';
+
 export interface State {
   readonly phase: Phase;
   readonly link: Link;
@@ -113,8 +121,13 @@ export interface State {
   readonly backoff: boolean;
   /** 呈現中或剛呈現完的局。 */
   readonly round: Round | null;
-  /** round 是補看的局（斷線期間完成、不是這一頁剛送出的）：標示出來、不演慶祝（舊版 §2.1 補看，#85 U3）。 */
-  readonly replay: boolean;
+  /** round 怎麼呈現：照常演出、補看，還是接回的局（Playback）。 */
+  readonly playback: Playback;
+  /**
+   * 重新整理後放回的請求的局號（resume）：Welcome 帶回這一局時，重新整理前可能正在演，所以是接回的局。
+   * Welcome 說伺服器沒有它的結果（要重送）時清掉：之後拿到的結果玩家還沒看過，照常演出。沒有是空字串。
+   */
+  readonly restored: string;
   /** 補看期間保留的待決的局：演出結束後以同一局號重送（舊版 §2.1「補看｜演出結束」）。 */
   readonly held: Spin | null;
   /** 最後一個已呈現的局號（§2.1）；呼叫端存進 sessionStorage、放進 Hello。 */
@@ -188,7 +201,8 @@ export const INITIAL: State = {
   backoffs: 0,
   backoff: false,
   round: null,
-  replay: false,
+  playback: 'live',
+  restored: '',
   held: null,
   presented: '',
   notice: '',
@@ -325,21 +339,24 @@ const settledMismatch = (s: State, req: Spin, r: Round, why: Mismatch): Next =>
     },
   );
 
-/**
- * 呈現一局；同一期的局把下一個序號推到它之後。replay 是補看（斷線期間完成的局），held 是補看完要重送的待決的局。
- */
 /** 這一局停輪之後要停多久才往下（毫秒）：只有補看完還有待決的局要重送時停 REPLAY_HOLD_MS，其他馬上往下。 */
 export function holdAfterLanding(s: State): number {
-  return s.replay && s.held !== null ? REPLAY_HOLD_MS : 0;
+  return s.playback === 'replay' && s.held !== null ? REPLAY_HOLD_MS : 0;
 }
 
-const present = (s: State, round: Round, replay = false, held: Spin | null = null): Next =>
+/** 呈現一局；同一期的局把下一個序號推到它之後。held 是補看完要重送的待決的局。 */
+const present = (
+  s: State,
+  round: Round,
+  playback: Playback = 'live',
+  held: Spin | null = null,
+): Next =>
   to({
     ...s,
     phase: 'landing',
     request: null,
     round,
-    replay,
+    playback,
     held,
     notice: '',
     seed:
@@ -350,14 +367,16 @@ const present = (s: State, round: Round, replay = false, held: Spin | null = nul
 
 /**
  * 重連或拒絕帶回的局：是手上請求的結果就先核對（mismatch，用 prev 的種子期），不符就停在種子警示；
+ * 符合時，重新整理前送出的是接回的局（直接顯示最後的結果），同一頁的照常演出。
  * 不是（在別的分頁或裝置完成、或重新整理前沒送出的請求可比）就補看：標示出來、沒有請求可比，
  * 手上的待決的局保留，演出結束後重送（舊版 §2.2 第 2.3 步）。
  */
 function presentReturned(next: State, prev: State, round: Round): Next {
   const req = prev.request?.type === 'spin' ? prev.request : null;
-  if (req?.roundId !== round.roundId) return present(next, round, true, req);
+  if (req?.roundId !== round.roundId) return present(next, round, 'replay', req);
   const why = mismatch(prev, req, round);
-  return why === null ? present(next, round) : settledMismatch(next, req, round, why);
+  if (why !== null) return settledMismatch(next, req, round, why);
+  return present(next, round, prev.restored === round.roundId ? 'resumed' : 'live');
 }
 
 const activate = (r: SeedRecord): Activate => ({
@@ -475,6 +494,7 @@ export function resume(s: State, p: Inflight): State {
   return {
     ...s,
     request: p.request,
+    restored: p.request.roundId,
     tries: 0,
     seed: p.seed,
     betUnits: p.betUnits,
@@ -586,7 +606,8 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   if (m.unacked !== null) {
     return presentReturned({ ...next, lineBet: m.unacked.lineBet }, s, m.unacked);
   }
-  if (s.request?.type === 'spin') return request(next, 'waiting', s.request); // 同一局號重送，不會重複扣分
+  // 同一局號重送，不會重複扣分；伺服器還沒有它的結果，之後拿到的玩家沒看過，不算接回的局
+  if (s.request?.type === 'spin') return request({ ...next, restored: '' }, 'waiting', s.request);
   return to({ ...next, phase: 'idle', request: null });
 }
 

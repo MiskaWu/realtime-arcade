@@ -259,6 +259,11 @@ export class View {
   }
 
   private renderSpin(s: State): void {
+    const round = s.round;
+    if (s.phase === 'landing' && round !== null && s.playback === 'resumed') {
+      if (this.landing !== round.roundId) this.showResumed(round);
+      return;
+    }
     // 追加流程播放中轉輪已經停了，但這一局還沒呈現完（階段仍是 landing），不能當成新的一局再轉一次。
     if (!this.playing && (this.shown !== null || !this.reels.rolling)) {
       clearInterval(this.cycle);
@@ -270,12 +275,12 @@ export class View {
       this.feature?.clear();
       this.reels.roll();
     }
-    const round = s.round;
     if (s.phase === 'landing' && round !== null && this.landing !== round.roundId) {
       this.landing = round.roundId;
       this.reels.land(round, () => {
         const hold = this.state === null ? 0 : holdAfterLanding(this.state);
-        if (hold === 0 && this.plays(round)) {
+        // 只有照常演出的局播追加流程；補看的局直接畫最後的結果（回到待機時 showResult 畫）
+        if (hold === 0 && s.playback === 'live' && this.plays(round)) {
           this.playFeature(round);
           return;
         }
@@ -289,6 +294,22 @@ export class View {
         }, hold);
       });
     }
+  }
+
+  /**
+   * 接回的局（重新整理前送出、Welcome 帶回）：演出被重新整理打斷，不轉、不播，直接停在最後一盤、畫出總贏分，
+   * 演出就此結束（§12.4–§12.6「播放途中斷線」；和「略過全部」送同一個 Ack）。主鍵沒有換過意思，不另外停用。
+   * 演出結束排在這一次畫面更新之後：直接在這裡送，會在畫到一半時再畫一次待機，接著又被這一次的舊狀態蓋回去。
+   */
+  private showResumed(r: Round): void {
+    clearInterval(this.cycle);
+    this.landing = r.roundId;
+    this.feature?.clear();
+    this.reels.jump(r);
+    this.showResult(r);
+    queueMicrotask(() => {
+      this.act.landed();
+    });
   }
 
   private plays(r: Round): boolean {
@@ -365,7 +386,8 @@ export class View {
   /** 補看的局（斷線期間完成）只標出結果，不演慶祝：不跳數字、不亮框，玩家才不會以為剛剛才贏（#85 U3）。 */
   private showResult(r: Round): void {
     this.shown = r;
-    const show = resultShow(r, this.state?.replay === true);
+    const playback = this.state?.playback ?? 'live';
+    const show = resultShow(r, playback === 'replay');
     const f = this.plays(r) ? this.feature : null;
     // 接管的流程（鎖定重轉、連消）畫在蓋住轉輪的播放層上：基本局的贏分也不在轉輪上標（框會透出來），寫在面板上；
     // 贏分已經一路累計上來，不再從 0 數；結束的那一行固定、不輪播（輪播到「收下」那一筆時會對不上大字；連消每一筆的倍數不同）。
@@ -377,7 +399,8 @@ export class View {
     f?.show(r);
     this.main.classList.toggle('won', show.cheer);
     this.main.classList.toggle('big', show.big);
-    if (show.cheer && !this.still.matches && take === null) this.countUp(r);
+    // 接回的局直接寫總贏分，不從 0 數上來
+    if (show.cheer && !this.still.matches && take === null && playback === 'live') this.countUp(r);
     else this.text('.win .num', fmt(r.totalWin));
     if (take !== null) {
       this.text('.why', take.endText(r));
@@ -449,14 +472,15 @@ export class View {
     if (s.link === 'offline') return LINK_BLOCKED.offline;
     if (why === 'loading') return s.loginError === '' ? '準備中' : LOGIN_FAILED[s.loginError];
     if (why === 'unstable' || why === 'reconnecting') return LINK_BLOCKED[why];
-    if (s.phase === 'landing' && s.replay && s.round !== null) return replayText(s.round);
+    if (s.phase === 'landing' && s.playback === 'replay' && s.round !== null)
+      return replayText(s.round);
     if (why === 'busy') return this.still.matches ? '轉動中' : '';
     if (s.notice !== '') return NOTICE[s.notice];
     if (why === 'insufficient') return NOTICE.insufficient;
     if (s.flagged !== null) return flaggedText(s.flagged, s.betUnits);
     const r = s.round;
     if (r === null) return startText(s);
-    if (s.replay) return replayText(r);
+    if (s.playback === 'replay') return replayText(r);
     // 鎖定重轉全滿時滿盤獎另起一行（§12.5）；收集條滿格時付出另起一行（§12.7）。.why 是 pre-line，換行照樣顯示。
     const take = this.takeover;
     if (take?.plays(r) === true) return take.endText(r);
