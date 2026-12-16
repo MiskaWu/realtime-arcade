@@ -24,7 +24,7 @@
 |---|---|
 | 搶記憶體 | 弱網路測試、畫面檢查、純積分聲明檢查、數學複核 |
 | 百家樂 | 規章測試欄待建、畫面檢查、數學報告 |
-| 老虎機 | 規章測試欄待建、弱網路測試、畫面檢查、純積分聲明檢查、數學複核、用戶端回報、玩家自訂種子 |
+| 老虎機 | 規章測試欄待建、弱網路測試、畫面檢查、數學複核、用戶端回報、玩家自訂種子 |
 
 ## 七項主張與目前的證據
 
@@ -36,7 +36,7 @@
 | C2 做得對 | 百家樂：[數學複核](games/baccarat/docs/math-review)通過；玩家端的驗算面板在瀏覽器用公開種子重算承諾、牌、勝方與派彩；每注只結算一次在兩個分頁與斷線重送下有測試；[四種網路條件](tools/netsim)與各個斷線時機都有瀏覽器測試。搶記憶體：每局只結算一次在重複、亂序、重送下有測試，數學報告由腳本重算並在單元測試比對；數學複核還缺。老虎機：第二到第五款的[數學複核](games/slots/docs/math-review)通過，上線的第一款還沒有通過的複核（種子期的兩項必須修已在規格改好，待重新複核，見 [fable-queue.md](docs/fable-queue.md) FQ-004）；紀錄頁、驗算面板與重新整理後記得還沒結算的局 v1.1.0 起在正式站（狀態層有測試，瀏覽器測試待建）。演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。其餘見[門檻進度](scripts/conformance-pending.tsv)。 |
 | C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
 | C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）、[svclink](platform/svclink/README.md)（後台呼叫遊戲的內部連線，認人靠專案自己的 CA）。兩個後台在正式站是示範版：營運後台照決策放示範資料（[D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md)），GM 是示範身分入口、只記在後台自己的帳本；預備環境的 GM 已有正式帳號登入、雙人核准的積分調整與稽核，調整直接記進百家樂與老虎機的帳，營運後台已接上三款的真實統計，進度看[交接文件](docs/handoff.md)。SinShot 進行中。 |
-| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，已用來上 v1.0.0、v1.0.1（2026-12-11；第一次因正式環境缺三個秘密參數失敗，補上後重跑）、v1.1.0（2026-12-16）與 v1.1.1（2026-12-17）；打版本標籤那一步一直被 repo 規則擋下，版本連結先指向當時的 commit（[CHANGELOG](CHANGELOG.md)）；三款都有每來源的連線上限與登入限流（[sourcelimit](platform/sourcelimit/README.md)），部署單元的秘密改成允許清單；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測進行中。 |
+| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，已用來上 v1.0.0、v1.0.1（2026-12-11；第一次因正式環境缺三個秘密參數失敗，補上後重跑）、v1.1.0（2026-12-16）與 v1.1.1（2026-12-17）；打版本標籤那一步一直被 repo 規則擋下，版本連結先指向當時的 commit（[CHANGELOG](CHANGELOG.md)）；三款都有每來源的連線上限與登入限流（[sourcelimit](platform/sourcelimit/README.md)），部署單元的秘密改成允許清單；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測的 PR（#112）擱置。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
 | C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有，審查改成每張 PR 一份、一輪、只擋三類（[D-2026-12-11-Z-01](docs/decisions/2026-12-11-Z-01.md)）；[觀點文](docs/viewpoint.md)已有草稿（擁有者還會改寫），帳本另兩個轉接器、新增一款的引擎改動量等數字還沒量到。 |
 

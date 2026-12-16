@@ -24,7 +24,7 @@ AI 產出的速度不是瓶頸；沒有先訂的驗收條件，速度只會更�
 
 沒看過實作過程的審查者，會抓到作者自己的推理蓋住的缺口（憲法第 10 條）。證據有兩處：
 
-- [handoff.md](handoff.md) 的 monorepo 驗收段：審查代理指出憲法第 13 條說「跨遊戲 import 都會被編譯器擋」，實際擋不到 `internal/` 外的共用目錄，於是補上 depguard 規則並用故意越界的暫存檔確認會擋。
+- [2026-12-07 的交接文件](https://github.com/MiskaWu/realtime-arcade/blob/ba7a212e436d9349692e84684adfc03b551aa98f/docs/handoff.md)的 monorepo 驗收段：審查代理指出憲法第 13 條說「跨遊戲 import 都會被編譯器擋」，實際擋不到 `internal/` 外的共用目錄，於是補上 depguard 規則並用故意越界的暫存檔確認會擋。
 - [gate-stats.json](results/gate-stats.json)：15 個 PR 的審查不通過，累計 25 輪；有的 PR 連續三輪不通過（例如 #62、#56、#45），第三輪還不過就交給[裁決紀錄](decisions/README.md)。
 
 限制，必須直說：審查者與作者同屬 AI，可能有相同盲點；代理使用擁有者的 GitHub 身分，合併與上架的把關是流程規則加減速帶，不是技術隔離；審查 workflow 至今沒有成功啟動過，目前的審查是在本機派獨立 session 跑、結論手動貼回 PR，所以第 2 點的數字是人工整理的，不是機器產生的。
