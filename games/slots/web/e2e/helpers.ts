@@ -23,12 +23,27 @@ export async function open(page: Page, query = ''): Promise<void> {
   await page.waitForSelector(READY);
 }
 
-/** 按「旋轉」並等到這一局結束（按鈕先變成不能按、再變回可以按）。 */
+/**
+ * 按「旋轉」並等到這一局連同追加流程都播完。
+ * 接管主鍵的流程（鎖定重轉、連消）播放中主鈕是能按的「快停」，所以「能按」不等於播完：要一次看三件事，
+ * 字是「旋轉」、能按、主畫面不在停輪中（view.ts 的 .rolling）。只看能按時，連轉幾局會在播放途中返回、下一次按到「快停」。
+ */
 export async function spin(page: Page): Promise<void> {
   const button = page.locator('button.spin');
   await button.click();
   await expect(button).toHaveAttribute('aria-disabled', 'true');
-  await page.waitForSelector(READY, { timeout: 30_000 });
+  await page.waitForFunction(
+    () => {
+      const b = document.querySelector('button.spin');
+      return (
+        b?.textContent === '旋轉' &&
+        b.getAttribute('aria-disabled') === 'false' &&
+        document.querySelector('.g.rolling') === null
+      );
+    },
+    null,
+    { timeout: 30_000 },
+  );
 }
 
 /** 紀錄頁最新一局的明細：承諾、玩家種子、盤面與事實欄，原樣回傳給呼叫端比對。 */

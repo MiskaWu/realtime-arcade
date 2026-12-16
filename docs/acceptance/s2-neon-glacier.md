@@ -15,11 +15,11 @@
 | G7 | 款式資料與數學報告：第四款 `rtp96` 的宣告 RTP 精確等於理論值（V12）；數學報告列 RTP、命中頻率、掉落次數分布、碰到上限的組合數（R-02）、最大贏分、變異數；蒙地卡羅在容許範圍內 | 款式 PR；L1（`mathreport`：`TestNeonGlacierExhaustive`、`TestNeonGlacierConvergence`、`TestCascadeCrossCheckBites`、`TestReportsUpToDate`）；引擎 `TestNeonGlacierDeclaredRTP` |
 | G8 | 測試向量：`K`、承諾、版本雜湊與標準文字逐位元組相等；幾個 nonce 的停點、盤面、每次掉落的頂、盤面與贏分、抽樣次數與款式規格相同 | 款式 PR；`TestNeonGlacierVersionHash`、`TestNeonGlacierVectors` |
 | G9 | 數學複核：照 `docs/math-review/` 的做法複核，紀錄寫下被複核的版本雜湊 | 款式 PR；協調線派機率快審（#297 的審查，紀錄 `games/slots/docs/math-review/neon-glacier-2026-12-16.md`）；L0 |
-| G10 | 紀錄頁：展開一局時依序列出基本局、每一次掉落（消除的格子、倍數、贏分）、總贏分 | 前端 PR；L1（`historyCopy.test.ts` 的「連消的明細（第四款 G10）」、`cascade.test.ts` 的規格 §10 nonce 17／387）；L4 在 e2e PR |
+| G10 | 紀錄頁：展開一局時依序列出基本局、每一次掉落（消除的格子、倍數、贏分）、總贏分 | 前端 PR；L1（`historyCopy.test.ts` 的「連消的明細（第四款 G10）」、`cascade.test.ts` 的規格 §10 nonce 17／387）；L4（`games/slots/web/e2e/staging/cascade.spec.ts`「按「旋轉」到連消」：紀錄頁兩次掉落、贏分明細加起來是總贏分） |
 | G11 | 驗算面板：用基本局的停點照 §5.7 重算每一次掉落；與紀錄相同時通過；改動任一個子局的盤面或贏分，顯示「驗算失敗」並標出第幾次掉落 | 前端 PR；L1（`verify.test.ts` 的「neon-glacier 的測試向量（連消，engine.md §5.7）」與「整局驗算：連消」：規格 §10 四個 nonce 逐位相同；改第 3 次掉落的盤面、第 5 次掉落的贏分、少記一次掉落各標出位置） |
-| G12 | 未完成局：連消播放途中斷線，重連後依 Welcome 帶回的局直接顯示結果並送 Ack | 前端 PR（重連時走共用的顯示結果，連消的播放直接畫最後一盤）；L3（共用的未完成局測試）；L4 在 e2e PR |
+| G12 | 未完成局：連消播放途中斷線，重連後依 Welcome 帶回的局直接顯示結果並送 Ack | 前端 PR；L3（共用的未完成局測試）；L4（`cascade.spec.ts`「連消播到一半重新整理」：呈現同一個結果、送確認，再整理一次不再呈現）。**還沒做到「直接顯示」**：重新整理後這個瀏覽器認得自己送出的局，照一般的局從基本局整段重播（第三款的鎖定重轉也一樣），game-rules §12.5、§12.6 要的是直接顯示最後的盤面與總贏分；修正另開（共用的未完成局處理），修好時 L4 加「整理後不出現快停」 |
 | G13 | 營運統計：押注、派彩、局數含第四款；`Describe` 的 `theoretical_rtps` 列出 `neon-glacier`／`rtp96`，RTP 等於宣告值、σ² 等於數學報告的精確值 | 款式 PR；L3（`TestDescribeMatchesTitleData` 在預備環境逐一核對每一款的 RTP 與變異數） |
-| G14 | e2e：在預備站的設定下打開第四款，實際按「轉」直到連消（固定的測試種子讓連消落在前幾局），看到消除、掉落與倍數，結束後贏分與紀錄頁一致 | e2e PR；L4 |
+| G14 | e2e：在預備站的設定下打開第四款，實際按「轉」直到連消（固定的測試種子讓連消落在前幾局），看到消除、掉落與倍數，結束後贏分與紀錄頁一致 | `games/slots/web/e2e/staging/cascade.spec.ts`（L4，預備站設定、桌機與 Pixel 7 橫放、直拿三種）：固定種子的序號 1 基本局加兩次掉落共 24；播放中的版面（L-1601）；播放中按「略過全部」 |
 | G15 | 畫面：主鈕在右下、次要動作在它左邊且較弱（播放中主鈕是「快停」、左邊是「略過全部」）；倍數軌看得到目前是第幾格，每一次掉落的贏分寫成「贏分 × 倍數」；線注鍵停用並寫原因；減少動態時不碎開不掉落、直接淡入；844×390、390×844、1280×720 三種尺寸的截圖；`ux-reviewer` 審過一次，擋交付的修完 | 前端 PR；`cascadeCopy.test.ts`、`cascadeHelp.test.ts`；截圖與審查紀錄 |
 | G16 | 素材：方向用 easel 出 2–5 版並排挑選（提案時的四版關鍵畫面）；符號與背景照選定的方向生成，`slots.py check` 與 `asset-review` 通過；對外名稱、符號、字串只用通用詞 | 前端 PR；`/asset-review`；L0（公開字串掃描） |
 | G17 | 上架：只上預備站（款式資料不寫 `stages`）；GM 的款式清單一列 `slots-neon-glacier`；版本雜湊釘住一列 | 款式 PR；L0（`check-gm-titles`）；L3（`TestStagingOnlyTitles`）；`TestVersionsArePinned` |
