@@ -12,4 +12,5 @@
 | R4 | C2 對各款數學複核的說法和 `math-review/` 與 `docs/fable-queue.md` 一致 | 對照 |
 | R5 | 數字表與可查的統計每個數字都出自同一次 `scripts/gate-stats.sh` 產生的 `docs/results/gate-stats.json`，現查時間是台北時間 | 對照 totals 與 `fetched_at` |
 | R6 | `gate-stats.sh` 抓到的筆數到上限仍拒絕寫結果；上限可用 `GATE_STATS_LIMIT` 調、非正整數就拒絕；測試涵蓋到上限、調高、0 與非數字 | `bash scripts/gate-stats.test.sh` |
+| R7 | 同日第二次（第五款合併後）：README 寫「霓虹蜂巢」在預備環境，只在它的款式檔沒寫 `stages`（只開預備環境）、前端已合併（#312）、合併後預備環境部署成功時才寫；第五款的數學複核在 `math-review/` 有結論為通過的紀錄 | 對照 `games/slots/titles/neon-hive/title.yaml`、`games/slots/docs/math-review/neon-hive-2026-12-16.md`、主線的部署紀錄 |
 | A | 07 A 節：A1、A2 | CI |
