@@ -19,7 +19,6 @@
 
 | PR | 內容 | 卡在哪 |
 |---|---|---|
-| #340 | 搶記憶體 GM 的唯讀局紀錄查詢監聽，只開預備站（取代 #333、#336） | 審查與合併；合併後做「沒人在做」第 9 項 |
 | #332 | 老虎機玩家自訂種子（待補列 `slots`／`custom-seed`，期限 12-18；[D-2026-12-11-C-01](decisions/2026-12-11-C-01.md)） | 擁有者 2026-12-17 決定「好猜的種子提醒一句、不擋」，S2 線在同一分支加提醒 |
 | #112 | EKS 平行驗證 | 擱置 |
 
@@ -45,12 +44,11 @@
 6. **遊戲細節**：#223 #224 #222 #104 #108 #32 #44（`/debug` 回 404 三款都已修：#175、#202 與百家樂的 `internal/api/api_test.go`，先確認 #44 還剩什麼）。另有搶記憶體 HUD 底板：art-direction §2 定為不透明，`games/memory-rush/web/src/ui/styles.css` 的 `--panel` 還是 85%（行情的漲價字與錯誤字疊在上面）；`.countdown.boss` 的漲價紅直接畫在場地上，脈動到 opacity 0.55 時約 1.85:1。#11 複審另建議 `platform/web/ui-kit/design/README.md` 第 17 行的「已核准定稿」改成「色票初稿」，改之前先確認色票是否已核准。
 7. **部署與平台後續**：#244 #207 #206 #131 #115 #78 #63 #61 #52 #186（#186 已有 #236 的修法，先確認還剩什麼）。
 8. **審查留下的建議**：#238 #237 #109 #105 #85 #71 #69 #64 #59 #40 #29，逐張確認是否仍成立。另有 #43 的一條沒開單：伺服器的標誌檔是 `cmd/server/main.go`（`Makefile` 的 `CAP_MARK_server`），只有 `server.go`、沒有 `main.go` 的遊戲會漏，建議改看目錄。
-9. **GM 唯讀查詢上預備站後**（#340 合併、監聽打開），改 README「試玩」「已知限制」與 [platform/gm/README.md](../platform/gm/README.md) 的狀態。
-10. **conformance 還沒逐項檢查的**（`scripts/check-game-conformance.sh` 開頭的說明指到這裡）：B1 的「規格」（`docs/spec/` 有檔且不是原樣範本，`make new-game` 同步登記待補列）；規章測試欄只收測試或腳本檔名（[L-034](lessons/L-034.md)）；規章測試欄不得拿 `make verify*` 這類總目標當參照（[D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md) 理由第 3 點）。待補清單的其他項目也還沒有逐項檢查，靠人刪列；補一項就照腳本開頭的做法在 `items` 加一項。
-11. **CI 的三道縫**（動 `.github/` 的 PR 帶資安重點）：(a) `check-commit-msgs` 只在 PR 跑，推到 `main` 的 squash commit 不經提交訊息與信箱檢查（#22 的資安補審），在那之前協調線推 `main` 時對新 commit 跑同一支；(b) 證據檢查讀的是觸發當下的 PR 說明，改說明不會重跑，現在靠改完手動重跑，結構修法是讀目前的說明或另開只在 `edited` 觸發的輕量 workflow；(c) `ci.yml` 開頭「本機與 CI 跑的是同一條指令」不對（證據檢查直接跑腳本、幾項只在 PR 跑），並加 PR 標題檢查。
-12. **ADR-0004 正式版**（押注生命週期與完整界線的機制，現在是草稿、沒人起草；FQ-003 等它寫成一併審）。H 線 12-08 提的五件，三件已寫進百家樂規格 [game-rules.md](../games/baccarat/docs/spec/game-rules.md) §6 與 [table.md](../games/baccarat/docs/spec/table.md) §10.1（依局列出託管中的注、收尾後拒絕在途的扣款、押注交易附上不可改的押注區），起草時另補兩件：怎麼判斷程序已結束、局紀錄存在哪。
-13. **README 的效能數字**：憲法第 8 條只收租用雲端機器的演練結果，目前一份都沒有，指標表全是 TBD。
-14. **搶記憶體路線圖「之後」**：第二批素材（HUD、押注鈕、行情與新聞列、結算面板）、真人加延遲的手感調校、示範影片、前端 FPS、`mr_ws_write_timeout_total` 把任何寫入錯誤算成逾時等，細節見 [roadmap](../games/memory-rush/docs/roadmap.md)。
+9. **conformance 還沒逐項檢查的**（`scripts/check-game-conformance.sh` 開頭的說明指到這裡）：B1 的「規格」（`docs/spec/` 有檔且不是原樣範本，`make new-game` 同步登記待補列）；規章測試欄只收測試或腳本檔名（[L-034](lessons/L-034.md)）；規章測試欄不得拿 `make verify*` 這類總目標當參照（[D-2026-12-08-F0-01](decisions/2026-12-08-F0-01.md) 理由第 3 點）。待補清單的其他項目也還沒有逐項檢查，靠人刪列；補一項就照腳本開頭的做法在 `items` 加一項。
+10. **CI 的三道縫**（動 `.github/` 的 PR 帶資安重點）：(a) `check-commit-msgs` 只在 PR 跑，推到 `main` 的 squash commit 不經提交訊息與信箱檢查（#22 的資安補審），在那之前協調線推 `main` 時對新 commit 跑同一支；(b) 證據檢查讀的是觸發當下的 PR 說明，改說明不會重跑，現在靠改完手動重跑，結構修法是讀目前的說明或另開只在 `edited` 觸發的輕量 workflow；(c) `ci.yml` 開頭「本機與 CI 跑的是同一條指令」不對（證據檢查直接跑腳本、幾項只在 PR 跑），並加 PR 標題檢查。
+11. **ADR-0004 正式版**（押注生命週期與完整界線的機制，現在是草稿、沒人起草；FQ-003 等它寫成一併審）。H 線 12-08 提的五件，三件已寫進百家樂規格 [game-rules.md](../games/baccarat/docs/spec/game-rules.md) §6 與 [table.md](../games/baccarat/docs/spec/table.md) §10.1（依局列出託管中的注、收尾後拒絕在途的扣款、押注交易附上不可改的押注區），起草時另補兩件：怎麼判斷程序已結束、局紀錄存在哪。
+12. **README 的效能數字**：憲法第 8 條只收租用雲端機器的演練結果，目前一份都沒有，指標表全是 TBD。
+13. **搶記憶體路線圖「之後」**：第二批素材（HUD、押注鈕、行情與新聞列、結算面板）、真人加延遲的手感調校、示範影片、前端 FPS、`mr_ws_write_timeout_total` 把任何寫入錯誤算成逾時等，細節見 [roadmap](../games/memory-rush/docs/roadmap.md)。
 
 ### 進行中
 
