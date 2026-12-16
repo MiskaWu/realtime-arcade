@@ -16,21 +16,27 @@ import (
 // maxLinkReply 是遊戲 GM 監聽一個回應的上限；樣例裡最長的回應不到 100 位元組。
 const maxLinkReply = 16 << 10
 
-// Links 接上設定了埠的遊戲服務上的每一本帳：用 GM 的用戶端憑據，經 svclink 呼叫遊戲的 GM 監聽（ADR-0006）。
-// 一個服務一個呼叫端；同一個服務的幾款各一個轉接器，打各自的路徑根。沒設埠的服務不在回傳裡（記在替身）。
-// 憑據讀不到或不是 GM 的，回錯：服務不帶著接不上的帳本上線。
-func Links(cfg Config, now func() time.Time) (map[gm.GameID]gm.Ledger, error) {
-	out := map[gm.GameID]gm.Ledger{}
+// Linked 是接上遊戲 GM 監聽的部分：有積分的每一款一本帳（gamelink.Ledger）、查局紀錄的每一款一個轉接器（gamelink.Matches）。
+type Linked struct {
+	Ledgers map[gm.GameID]gm.Ledger
+	Matches map[gm.GameID]gm.MatchRecords
+}
+
+// Links 接上設定了埠的遊戲服務：用 GM 的用戶端憑據，經 svclink 呼叫遊戲的 GM 監聽（ADR-0006）。
+// 一個服務一個呼叫端；同一個服務的幾款各一個轉接器，打各自的路徑根。清單上有 points 的列接帳本、有 matches 的列接局紀錄。
+// 沒設埠的服務不在回傳裡（帳本記在替身，局紀錄查不到）。憑據讀不到或不是 GM 的，回錯：服務不帶著接不上的帳本上線。
+func Links(cfg Config, now func() time.Time) (Linked, error) {
+	out := Linked{Ledgers: map[gm.GameID]gm.Ledger{}, Matches: map[gm.GameID]gm.MatchRecords{}}
 	if len(cfg.Ports) == 0 {
 		return out, nil
 	}
 	pem, err := os.ReadFile(cfg.Bundle)
 	if err != nil {
-		return nil, fmt.Errorf("讀 GM 的憑據：%w", err)
+		return Linked{}, fmt.Errorf("讀 GM 的憑據：%w", err)
 	}
 	b, err := svclink.LoadBundle(pem, identity("gm", cfg.Project), svclink.RoleClient, now())
 	if err != nil {
-		return nil, fmt.Errorf("載入 GM 的憑據：%w", err)
+		return Linked{}, fmt.Errorf("載入 GM 的憑據：%w", err)
 	}
 	resolve := cfg.Resolve
 	if resolve == nil {
@@ -45,22 +51,39 @@ func Links(cfg Config, now func() time.Time) (map[gm.GameID]gm.Ledger, error) {
 		c, err := svclink.NewClient(svclink.ClientConfig{
 			Bundle: b, Server: identity(svc, cfg.Project),
 			Hosts: []string{cfg.Project + "-" + svc + "-a", cfg.Project + "-" + svc + "-b"}, Port: port,
-			Resolve: inside(cfg.EdgeNet, resolve), Timeout: cfg.LedgerTimeout, MaxResponseBytes: maxLinkReply, Now: now,
+			Resolve: inside(cfg.EdgeNet, resolve), Timeout: cfg.LedgerTimeout, MaxResponseBytes: maxReply(svc), Now: now,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("%s 的呼叫端：%w", svc, err)
+			return Linked{}, fmt.Errorf("%s 的呼叫端：%w", svc, err)
 		}
 		clients[svc] = c
 	}
-	for _, g := range table {
+	for _, g := range rows(cfg.Env) {
 		if g.Link == nil {
 			continue
 		}
-		if c, ok := clients[g.Link.Game]; ok {
-			out[g.ID] = gamelink.NewAt(c, g.Link.base())
+		c, ok := clients[g.Link.Game]
+		if !ok {
+			continue
+		}
+		if g.has(featurePoints) {
+			out.Ledgers[g.ID] = gamelink.NewAt(c, g.Link.base())
+		}
+		if g.has(featureMatches) {
+			out.Matches[g.ID] = gamelink.NewMatches(c)
 		}
 	}
 	return out, nil
+}
+
+// maxReply 是一個服務的回應上限：有查局紀錄的列就放大到局紀錄的上限，否則照帳本的。
+func maxReply(svc string) int64 {
+	for _, g := range table {
+		if g.Link != nil && g.Link.Game == svc && g.has(featureMatches) {
+			return gamelink.MaxMatchReply
+		}
+	}
+	return maxLinkReply
 }
 
 // lookup 用名稱解析查位子別名的 IPv4 位址。

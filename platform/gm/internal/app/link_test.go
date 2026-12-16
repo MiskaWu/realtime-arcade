@@ -18,6 +18,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/gamelink"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/app"
 	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 	"github.com/MiskaWu/realtime-arcade/platform/svclink/svclinktest"
@@ -44,6 +45,14 @@ func (f *fakeGame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.paths = append(f.paths, r.URL.Path)
 	f.mu.Unlock()
+	if strings.HasPrefix(r.URL.Path, gamelink.MatchesPath+"/") {
+		_, _ = io.WriteString(w, `{"match":"`+r.PathValue("match")+`",`+matchRow+`,"settlements":[],"refunds":[]}`)
+		return
+	}
+	if r.URL.Path == gamelink.MatchesPath {
+		_, _ = io.WriteString(w, `{"matches":[{"match":"`+rushMatch+`",`+matchRow+`}]}`)
+		return
+	}
 	if r.Method == http.MethodGet {
 		_, _ = io.WriteString(w, `{"balance":12500}`)
 		return
@@ -56,6 +65,12 @@ func (f *fakeGame) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	_, _ = io.WriteString(w, `{"result":"applied","balance":12500}`)
 }
+
+// 假遊戲的局紀錄：清單一局、明細沒有結算與退款（形狀照 platform/gm/testdata/matchlink_examples.json）。
+const (
+	rushMatch = "6f1e2d3c-4b5a-4968-8776-655443322110"
+	matchRow  = `"ended_at":"2026-12-16T03:12:45.123Z","rules_version":3,"seat":2,"score":1840,"chips":1325,"wagered":2400,"paid_out":2725`
+)
 
 // resolve 只認位子 a 的別名，並記下被問到哪些名稱。
 func (f *fakeGame) resolve(_ context.Context, host string, _ uint16) ([]netip.AddrPort, error) {
@@ -86,8 +101,8 @@ func linked(t *testing.T) (app.Config, *fakeGame) {
 	return linkTo(t, "baccarat")
 }
 
-// linkTo 開一個假的遊戲 GM 監聽：沒給款式時路由在 /gm/v1，給了就每一款各掛 /gm/v1/titles/<款式>。
-// 把 GM 的用戶端憑據寫進暫存檔，回傳只接上它的設定（預備環境，埠變數 MR_GM_<服務>_PORT）。
+// linkTo 開一個假的遊戲 GM 監聽：沒給款式時路由在 /gm/v1，給了就每一款各掛 /gm/v1/titles/<款式>；局紀錄的兩條讀取路由一律掛。
+// 把 GM 的用戶端憑據寫進暫存檔，回傳只接上它的設定（預備環境，埠變數照 app.PortVar）。
 func linkTo(t *testing.T, service string, titles ...string) (app.Config, *fakeGame) {
 	t.Helper()
 	ca := svclinktest.NewCA(t)
@@ -103,10 +118,11 @@ func linkTo(t *testing.T, service string, titles ...string) (app.Config, *fakeGa
 			bases = append(bases, b)
 		}
 	}
-	routes := make([]svclink.Route, 0, 2*len(bases))
+	routes := make([]svclink.Route, 0, 2*len(bases)+2)
 	for _, b := range bases {
 		routes = append(routes, svclink.Read("GET "+b.Balance(), svclink.Plain(f)), svclink.Write("POST "+b.Adjust(), svclink.Plain(f)))
 	}
+	routes = append(routes, svclink.Read("GET "+gamelink.MatchesPath, svclink.Plain(f)), svclink.Read("GET "+gamelink.MatchesPath+"/{match}", svclink.Plain(f)))
 	s, err := svclink.NewServer(svclink.ServerConfig{
 		Bundle: ca.Bundle(t, svclink.Identity(service+"."+project+".internal"), svclink.RoleServer),
 		Addr:   netip.MustParseAddrPort("127.0.0.1:0"), Edge: netip.MustParsePrefix("127.0.0.0/24"),
@@ -126,7 +142,7 @@ func linkTo(t *testing.T, service string, titles ...string) (app.Config, *fakeGa
 		t.Fatal(err)
 	}
 	cfg, err := app.Load(env(map[string]string{
-		"MR_STAGE": "next", "MR_PROJECT": project, "MR_GM_" + strings.ToUpper(service) + "_PORT": strconv.Itoa(int(f.addr.Port())),
+		"MR_STAGE": "next", "MR_PROJECT": project, app.PortVar(service): strconv.Itoa(int(f.addr.Port())),
 		"MR_EDGE_NET": "127.0.0.0/24", "MR_SVC_BUNDLE": bundle,
 	}))
 	if err != nil {
@@ -144,8 +160,8 @@ func TestLinksReachBaccarat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, ok := links["baccarat"]
-	if len(links) != 1 || !ok {
+	l, ok := links.Ledgers["baccarat"]
+	if len(links.Ledgers) != 1 || len(links.Matches) != 0 || !ok {
 		t.Fatalf("接上的帳本 %v，要只有百家樂", links)
 	}
 	w, _ := gm.PlayerAccount(player)
@@ -173,7 +189,7 @@ func TestLinksStayInsideEdge(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := gm.PlayerAccount(player)
-	if _, err := links["baccarat"].Balance(t.Context(), w); err == nil {
+	if _, err := links.Ledgers["baccarat"].Balance(t.Context(), w); err == nil {
 		t.Fatal("網段外的位址要連不上")
 	}
 	if got := f.received(); len(got) != 0 {
@@ -200,7 +216,7 @@ func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 		connected[id], _ = m["connected"].(bool)
 		demo[id], _ = m["demo"].(bool)
 	}
-	if len(connected) != len(app.TableGames()) || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
+	if len(connected) != len(app.TableGames(api.EnvNext)) || !connected["baccarat"] || connected["slots-neon-orchard"] || connected["memory-rush"] {
 		t.Fatalf("遊戲 %v：只有百家樂接上", info["games"])
 	}
 	// 遊戲清單照實寫示範身分能不能動（畫面靠它標選單），和服務的規定（Policy.NoDemo）是同一份。
@@ -268,12 +284,12 @@ func TestLinksReachEachSlotsTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(links) != len(titles) {
+	if len(links.Ledgers) != len(titles) || len(links.Matches) != 0 {
 		t.Fatalf("接上的帳本 %v，要只有老虎機的 %d 款", links, len(titles))
 	}
 	w, _ := gm.PlayerAccount(player)
 	for i, title := range titles {
-		l, ok := links[gm.GameID("slots-"+title)]
+		l, ok := links.Ledgers[gm.GameID("slots-"+title)]
 		if !ok {
 			t.Fatalf("沒接上 slots-%s：%v", title, links)
 		}
@@ -332,7 +348,7 @@ func TestStagingSlotsTitlesConnected(t *testing.T) {
 		id, _ := m["id"].(string)
 		connected[id], _ = m["connected"].(bool)
 	}
-	want := map[string]bool{"baccarat": false, "memory-rush": false}
+	want := map[string]bool{"baccarat": false, "memory-rush": false, "demo-ledger": false}
 	for _, title := range app.SlotsTitles() {
 		want["slots-"+title] = true
 	}

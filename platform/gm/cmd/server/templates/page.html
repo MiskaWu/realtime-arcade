@@ -94,21 +94,23 @@
         <div class="summary">
           <dl class="stats">
             <div><dt id="p-label">玩家</dt><dd class="mono" id="p-id"></dd></div>
-            <div><dt>餘額</dt><dd class="big" id="p-balance"></dd></div>
-            <div><dt>帳本</dt><dd><span class="pill" id="p-kind"></span></dd></div>
+            <div id="p-balance-box"><dt>餘額</dt><dd class="big" id="p-balance"></dd></div>
+            <div id="p-kind-box"><dt>帳本</dt><dd><span class="pill" id="p-kind"></span></dd></div>
           </dl>
           <p class="note" id="p-kind-note"></p>
           <p class="note" id="adjust-blocked" hidden></p>
           <div class="actions"><button type="button" class="btn primary" id="open-adjust" aria-haspopup="dialog">調整積分</button></div>
         </div>
-        <h3 id="adj-title">後台調整</h3>
-        <p class="note">只列後台做的調整，新的在上面；每一局的輸贏要等局紀錄接上。</p>
-        <p class="empty" id="adj-empty" hidden></p>
-        <div class="scroll" id="adj-wrap" tabindex="0" role="region" aria-labelledby="adj-title">
-          <table class="adj">
-            <thead><tr><th scope="col">時間（台北）</th><th scope="col">來源</th><th scope="col">原因與經手人</th><th scope="col" class="num">變動</th></tr></thead>
-            <tbody id="adj-rows"></tbody>
-          </table>
+        <div id="adj-part">
+          <h3 id="adj-title">後台調整</h3>
+          <p class="note">只列後台做的調整，新的在上面；每一局的輸贏要等局紀錄接上。</p>
+          <p class="empty" id="adj-empty" hidden></p>
+          <div class="scroll" id="adj-wrap" tabindex="0" role="region" aria-labelledby="adj-title">
+            <table class="adj">
+              <thead><tr><th scope="col">時間（台北）</th><th scope="col">來源</th><th scope="col">原因與經手人</th><th scope="col" class="num">變動</th></tr></thead>
+              <tbody id="adj-rows"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </section>

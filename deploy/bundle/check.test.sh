@@ -395,6 +395,25 @@ bad_vars "營運金鑰寫進變數表" "不寫成變數" 'next\tslots\tMR_OPS_KE
 bad_vars "別款的營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY_BACCARAT\tabc'
 bad_vars "演練憑證寫進變數表" "演練憑證" 'next\tslots\tMR_DRILL_KEY\tabc'
 bad_vars "平台服務開統計監聽" "只給遊戲" 'next\tbackoffice\tMR_STATS_PORT\t9100'
+# 服務名稱與埠變數的換法（驗收 g-mr-gm-lookup ML4）：和 GM 的 portVar 讀同一份例子（platform/gm/testdata/port_vars.tsv）。
+# 每一筆把 GM 連那個服務的埠設成對不上的值，per-env.sh 的成對檢查要用同一組名稱與變數報出來：遊戲那一列先查到時
+# 由服務名稱換出變數（「gm 的 <變數>=」），GM 那一列先查到時由變數換回服務名稱（「連 <服務> 的埠（<變數>=」）。
+pv=0
+while IFS=$'\t' read -r svc var; do
+  [[ -z "$svc" || "$svc" == \#* ]] && continue
+  pv=$((pv + 1))
+  { grep -vF -- "$var" "$here/vars.tsv"; printf 'next\tgm\t%s\t9999\n' "$var"; } >"$tmp/vars-pv.tsv"
+  if VARS_TABLE=$tmp/vars-pv.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/pv" memory-rush gm >"$tmp/pv.log" 2>&1; then
+    echo "失敗：GM 連 $svc 的埠（$var）對不上卻沒被擋下"; fail=1
+    rm -rf "$tmp/pv"
+  elif grep -qF -- "連 $svc 的埠（$var=9999）" "$tmp/pv.log" ||
+    { grep -qF -- "$svc 在 next 開了 GM 監聽" "$tmp/pv.log" && grep -qF -- "gm 的 $var=9999）" "$tmp/pv.log"; }; then
+    echo "通過：服務 $svc 的埠變數是 $var，和 GM 的換法相同"
+  else
+    echo "失敗：服務 $svc 與埠變數 $var 的換法和 GM 不同："; sed "s/^/  /" "$tmp/pv.log"; fail=1
+  fi
+done <"$here/../../platform/gm/testdata/port_vars.tsv"
+((pv >= 3)) || { echo "失敗：埠變數的例子只讀到 $pv 筆（platform/gm/testdata/port_vars.tsv）"; fail=1; }
 # 正式環境的列一律不收（ADR-0006 決策 5：要給正式站任何依環境的秘密或變數，先另開決策）。原本只擋 svc_ 開頭的秘密與 _PORT 結尾的變數，
 # 改名、掛到同一個檔或給別的變數就繞過去，正式單元真的帶上（g/gm-deploy-next 資安快審）。每一列單獨加進表、產生正式包，都要擋下、不留輸出目錄
 prod_rows=(

@@ -9,10 +9,11 @@ import (
 )
 
 // PlayerView 是查一位玩家看到的樣子：帳本的餘額，加上稽核紀錄裡生效了的 GM 調整。
-// 遊戲裡每一局的輸贏不在這裡：局紀錄要等遊戲提供唯讀的查詢（ADR-0005 決策 4 的局紀錄連接埠）。
+// 遊戲裡每一局的輸贏不在這裡：局紀錄是另一個動作（Service.Matches、Match，ADR-0005 決策 11）。
 type PlayerView struct {
 	Game        GameID
 	Player      PlayerID
+	NoPoints    bool // 這款沒有跨局的積分（Policy.NoPoints）：沒有餘額、也不會有調整
 	Balance     int64
 	Adjustments []Adjustment // 新的在前
 }
@@ -34,12 +35,18 @@ func (s *Service) Player(ctx context.Context, a Actor, g GameID, p PlayerID) (Pl
 	if err := authorize(a, ActionViewPlayer); err != nil {
 		return PlayerView{}, err
 	}
-	ledger, ok := s.ledgers[g]
-	if !ok {
+	if !slices.Contains(s.policy.Games, g) {
 		return PlayerView{}, fmt.Errorf("不認得遊戲 %q：%w", g, ErrInvalid)
 	}
 	if a.Demo && slices.Contains(s.policy.NoDemo, g) {
 		return PlayerView{}, fmt.Errorf("查 %s：%w", g, ErrDemoGame)
+	}
+	ledger, ok := s.ledgers[g]
+	if !ok { // 沒有積分的遊戲：沒有帳本可查，調整一律被拒，所以只回「沒有積分」
+		if !ValidID(string(p)) {
+			return PlayerView{}, fmt.Errorf("玩家 %q：%w", p, ErrInvalid)
+		}
+		return PlayerView{Game: g, Player: p, NoPoints: true}, nil
 	}
 	wallet, err := PlayerAccount(p)
 	if err != nil {

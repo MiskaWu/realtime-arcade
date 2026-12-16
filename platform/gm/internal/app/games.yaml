@@ -1,7 +1,12 @@
-# GM 認得的遊戲：一列一本帳，順序就是畫面選單的順序（驗收 g-gm-slots-link S1）。
-# link.game 是遊戲服務的名稱：設了 MR_GM_<服務大寫>_PORT 時，GM 照 <專案>-<服務>-a、-b 找它的 GM 監聽（身分 <服務>.<專案>.internal），
-# 那個服務的每一列都記在遊戲自己的帳本；沒設埠或沒有 link 的列記在後台的替身帳本，遊戲裡看不到。
+# GM 認得的遊戲：一列一款，順序就是畫面選單的順序（驗收 g-gm-slots-link S1）。
+# link.game 是遊戲服務的名稱（小寫英數與連字號、英數開頭結尾，最多 40 字）：設了 MR_GM_<服務大寫、連字號換底線>_PORT 時，
+# GM 照 <專案>-<服務>-a、-b 找它的 GM 監聽（身分 <服務>.<專案>.internal），那個服務的每一列都接上遊戲；
+# 沒設埠或沒有 link 的列記在後台的替身帳本，遊戲裡看不到。接上遊戲的列，示範身分不能動（從埠推導，不手列）。
 # link.title 是有款式的遊戲裡的一款（每一款一本帳，路徑 /gm/v1/titles/<款式>）；同一個服務要嘛只有一列沒寫款式，要嘛每一列各寫一款。
+# features 是這一款在後台有哪些功能（ADR-0005 決策 11，驗收 g-mr-gm-lookup ML2）：points 是跨局的積分（餘額與調整，沒寫時是這個），
+# matches 是局紀錄查詢（要有 link）。沒有 points 的列沒有帳本、不能調整，要寫 note：畫面在調整的位置顯示它。
+# note 是這一列的說明：畫面照它講這一款（選單下方的提示與玩家卡片）。envs 是這一列只在哪幾個環境出現（next、prod），沒寫是每個環境。
+# 示範帳本只在預備站：預備站的款一款一款接上遊戲、示範身分不能動，示範流程（Mia 申請、老周核准）走這一本（ADR-0005 決策 5）。
 # 老虎機的款式要和 games/slots/titles/ 一一對上：編號 slots-<款式>、名稱「老虎機・<款式名>」（scripts/check-gm-titles.sh，L0）。
 games:
   - {id: baccarat, name: 百家樂, link: {game: baccarat}}
@@ -9,4 +14,5 @@ games:
   - {id: slots-neon-quarry, name: 老虎機・霓虹礦坑, link: {game: slots, title: neon-quarry}}
   - {id: slots-neon-geode, name: 老虎機・霓虹晶洞, link: {game: slots, title: neon-geode}}
   - {id: slots-neon-hive, name: 老虎機・霓虹蜂巢, link: {game: slots, title: neon-hive}}
-  - {id: memory-rush, name: 搶記憶體}
+  - {id: memory-rush, name: 搶記憶體, link: {game: memory-rush}, features: [matches], note: '這款每局每人從 1,000 起算，沒有跨局的積分可以調整。'}
+  - {id: demo-ledger, name: 示範帳本, envs: [next], note: 示範用：只記在後台，不連任何遊戲，玩家看不到。}

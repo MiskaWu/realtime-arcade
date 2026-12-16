@@ -1,0 +1,124 @@
+{
+  "about": "遊戲 GM 監聽上唯讀的局紀錄查詢（ADR-0005 決策 11；搶記憶體 protocol.md §9）兩個端點的請求與回應樣例。放在平台這側：遊戲可以依賴平台、平台不得依賴遊戲。兩邊都只認這裡的形狀：GM 的轉接器（platform/gm/gamelink，matches.go）測試把每一筆的回應當假遊戲，比對轉接器送出的路徑與查詢參數、讀出來的值或錯誤；遊戲的處理程式測試用自己的資料，比對回應的狀態碼、result 代碼與鍵集合、型別都在這裡列過。只有 GET，沒有本文、沒有冪等鍵。查詢參數：player 必填；清單的 from、to 兩個都給或都不給（台北時區的 YYYY-MM-DD，含頭尾最多 7 天，to 不晚於今天、from 不早於 90 天前）；before 是上一頁的 next。成功的回應：清單 {matches, next?}，matches 最多 50 列、新的在前，沒有更舊的就沒有 next；明細是清單那一列的欄位加 settlements 與 refunds（依 seq，合計最多 500 筆）。時間是 RFC 3339 的 UTC、毫秒；數字都是整數。失敗只回 {result}：400 invalid、404 not_found（只有明細）、503 busy、503 unavailable。result 是 page 與 detail 的案例，回應就是讀出來的值。",
+  "cases": [
+    {
+      "name": "清單：一頁，還有更舊的",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f", "from": "2026-12-10", "to": "2026-12-16"},
+      "status": 200,
+      "reply": {
+        "matches": [
+          {"match": "6f1e2d3c-4b5a-4968-8776-655443322110", "ended_at": "2026-12-16T03:12:45.123Z", "rules_version": 3, "seat": 2, "score": 1840, "chips": 1325, "wagered": 2400, "paid_out": 2725},
+          {"match": "5e0d1c2b-3a49-4857-9665-544332211009", "ended_at": "2026-12-15T22:01:07.000Z", "rules_version": 3, "seat": 0, "score": 0, "chips": 0, "wagered": 1000, "paid_out": 0}
+        ],
+        "next": "1797372067000.5e0d1c2b-3a49-4857-9665-544332211009"
+      },
+      "result": "page"
+    },
+    {
+      "name": "清單：下一頁，沒有更舊的",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f", "from": "2026-12-10", "to": "2026-12-16", "before": "1797372067000.5e0d1c2b-3a49-4857-9665-544332211009"},
+      "status": 200,
+      "reply": {
+        "matches": [
+          {"match": "4d9c0b1a-2938-4746-8554-433221100998", "ended_at": "2026-12-11T09:30:00.500Z", "rules_version": 2, "seat": 1, "score": 920, "chips": 1180, "wagered": 600, "paid_out": 780}
+        ]
+      },
+      "result": "page"
+    },
+    {
+      "name": "清單：沒給日期是最近 7 天，範圍內沒有局（不分有沒有這位玩家）",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 200,
+      "reply": {"matches": []},
+      "result": "page"
+    },
+    {
+      "name": "明細：這個座位的結算與退款",
+      "path": "/gm/v1/matches/6f1e2d3c-4b5a-4968-8776-655443322110",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 200,
+      "reply": {
+        "match": "6f1e2d3c-4b5a-4968-8776-655443322110", "ended_at": "2026-12-16T03:12:45.123Z", "rules_version": 3, "seat": 2, "score": 1840, "chips": 1325, "wagered": 2400, "paid_out": 2725,
+        "settlements": [
+          {"seq": 0, "at_ms": 1797390675323, "bet": 100, "payout": 0, "target": "memory-card", "build": "v1.4.0"},
+          {"seq": 1, "at_ms": 1797390675523, "bet": 200, "payout": 450, "target": "gpu-boss", "build": "v1.4.0"}
+        ],
+        "refunds": [
+          {"seq": 2, "at_ms": 1797390675723, "amount": 100, "build": "v1.4.0"}
+        ]
+      },
+      "result": "detail"
+    },
+    {
+      "name": "明細：沒有結算也沒有退款（整局沒開火）",
+      "path": "/gm/v1/matches/5e0d1c2b-3a49-4857-9665-544332211009",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 200,
+      "reply": {
+        "match": "5e0d1c2b-3a49-4857-9665-544332211009", "ended_at": "2026-12-15T22:01:07.000Z", "rules_version": 3, "seat": 0, "score": 0, "chips": 1000, "wagered": 0, "paid_out": 0,
+        "settlements": [],
+        "refunds": []
+      },
+      "result": "detail"
+    },
+    {
+      "name": "明細：這位玩家沒坐這一局，或那一局超過 90 天",
+      "path": "/gm/v1/matches/4d9c0b1a-2938-4746-8554-433221100998",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 404,
+      "reply": {"result": "not_found"},
+      "result": "not_found"
+    },
+    {
+      "name": "清單：參數不合或超過範圍",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f", "from": "2026-12-01", "to": "2026-12-16"},
+      "status": 400,
+      "reply": {"result": "invalid"},
+      "result": "invalid"
+    },
+    {
+      "name": "明細：參數不合",
+      "path": "/gm/v1/matches/6f1e2d3c-4b5a-4968-8776-655443322110",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 400,
+      "reply": {"result": "invalid"},
+      "result": "invalid"
+    },
+    {
+      "name": "清單：同時數或每小時次數到頂",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 503,
+      "reply": {"result": "busy"},
+      "result": "busy"
+    },
+    {
+      "name": "明細：同時數或每小時次數到頂",
+      "path": "/gm/v1/matches/6f1e2d3c-4b5a-4968-8776-655443322110",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 503,
+      "reply": {"result": "busy"},
+      "result": "busy"
+    },
+    {
+      "name": "清單：資料庫出錯或逾時",
+      "path": "/gm/v1/matches",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 503,
+      "reply": {"result": "unavailable"},
+      "result": "unavailable"
+    },
+    {
+      "name": "明細：資料異常（超過 500 筆）、資料庫出錯或逾時",
+      "path": "/gm/v1/matches/6f1e2d3c-4b5a-4968-8776-655443322110",
+      "query": {"player": "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f"},
+      "status": 503,
+      "reply": {"result": "unavailable"},
+      "result": "unavailable"
+    }
+  ]
+}

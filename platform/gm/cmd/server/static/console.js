@@ -540,24 +540,27 @@
   const playerBox = byId("player");
   const openBtn = byId("open-adjust");
   const blocked = byId("adjust-blocked");
-  const idPattern = /^[A-Za-z0-9._:-]{1,128}$/; // 和服務的 gm.ValidID 相同
+  // validId 和服務的 gm.ValidID 相同：1 到 128 個英數字或 ._:-，不能只是「.」或「..」
+  const validId = (id) => /^[A-Za-z0-9._:-]{1,128}$/.test(id) && id !== "." && id !== "..";
   let player = null; // GET /v1/players/{game}/{player} 的回應
+  // points：這款有跨局的積分（功能 points）。沒有的（搶記憶體）沒有餘額、不能調整（驗收 g-mr-gm-lookup ML3）。
+  const points = (g) => !!g && (g.features || []).includes("points");
 
-  // fillGames 列出遊戲：示範身分登入時，示範身分不能動的款式（已接上遊戲的真帳）寫明並停用，預設選第一款能動的。
+  // fillGames 列出遊戲：示範身分登入時，示範身分不能動的款式（已接上遊戲的真帳）寫明並停用，預設選第一款能調整的
+  // （能動、有積分；預備站全部接上之後是清單最後的示範帳本），一款都沒有才退回第一款能動的。
   const fillGames = () => {
     const demo = !!me && me.demo;
-    let picked = false;
     gameSel.textContent = "";
+    const usable = (g) => !(demo && !g.demo);
+    const first = games.find((g) => usable(g) && points(g)) || games.find(usable);
     for (const g of games) {
       const o = document.createElement("option");
       const off = demo && !g.demo;
       o.value = g.id;
-      o.textContent = g.name + (off ? "（已接上遊戲，示範身分不能動）" : g.connected ? "（已接上遊戲）" : "（只在後台）");
+      o.textContent =
+        g.name + (off ? "（已接上遊戲，示範身分不能動）" : !points(g) ? "（沒有積分）" : g.connected ? "（已接上遊戲）" : "（只在後台）");
       o.disabled = off;
-      if (!off && !picked) {
-        o.defaultSelected = true;
-        picked = true;
-      }
+      o.defaultSelected = g === first;
       gameSel.append(o);
     }
     search.reset();
@@ -565,21 +568,54 @@
   };
   const describeGame = () => {
     const g = games.find((x) => x.id === gameSel.value);
-    gameHint.textContent = !g ? "" : g.connected ? "調整直接記進遊戲的帳" : "還沒接上，調整只記在後台";
+    // 清單那一列有說明就照說明講（示範帳本、搶記憶體），沒有才用通用的句子。
+    gameHint.textContent = !g
+      ? ""
+      : g.note
+        ? g.note
+        : !points(g)
+          ? "沒有跨局的積分可以調整"
+          : g.connected
+            ? "調整直接記進遊戲的帳"
+            : "還沒接上，調整只記在後台";
   };
   gameSel.addEventListener("change", describeGame);
+
+  // 沒有積分的遊戲：調整按鈕與抽屜整個拿掉（元素不存在，不是停用）；換回有積分的遊戲再放回原位。
+  const adjustParts = [openBtn, byId("drawer")].map((el) => ({ el, slot: document.createComment(el.id) }));
+  const placeAdjust = (on) => {
+    for (const { el, slot } of adjustParts) {
+      if (on && slot.parentNode) {
+        slot.replaceWith(el);
+      } else if (!on && el.parentNode) {
+        el.replaceWith(slot);
+      }
+    }
+  };
 
   const renderPlayer = (p) => {
     player = p;
     byId("p-label").textContent = "玩家・" + p.game_name;
     byId("p-id").textContent = p.player;
+    placeAdjust(p.points);
+    byId("p-balance-box").hidden = !p.points;
+    byId("p-kind-box").hidden = !p.points;
+    byId("adj-part").hidden = !p.points;
+    if (!p.points) {
+      byId("p-kind-note").textContent = gameOf(p.game).note || "";
+      blocked.hidden = true;
+      playerBox.hidden = false;
+      return;
+    }
     byId("p-balance").textContent = plain(p.balance);
     const kind = byId("p-kind");
     kind.textContent = p.connected ? "已接上遊戲" : "只在後台";
     kind.className = p.connected ? "pill real" : "pill stub";
-    byId("p-kind-note").textContent = p.connected
-      ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
-      : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。";
+    byId("p-kind-note").textContent =
+      gameOf(p.game).note ||
+      (p.connected
+        ? "調整直接記進遊戲的帳：玩家重新整理或下一局就看得到。"
+        : p.game_name + "還沒接上：調整只記在後台，遊戲畫面看不到。");
     let why = "";
     if (!can("points.adjust")) {
       why = can("request.approve") ? "核准角色不能提出調整：提出與核准由不同的人做。" : "你的角色只能查詢，不能調整。";
@@ -653,8 +689,8 @@
   search.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const id = playerId.value.trim();
-    const ok = idPattern.test(id);
-    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白", playerHintText);
+    const ok = validId(id);
+    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白，也不能只有 . 或 ..", playerHintText);
     if (!ok) {
       playerId.focus();
       return;
@@ -1327,6 +1363,16 @@
     }
   };
 
+  // lookedUp 寫出查局紀錄查了什麼：一局的局號，或日期範圍（接續上一頁的另外註明）。
+  const lookedUp = (rec) => {
+    if (rec.match) {
+      return "・查局 " + rec.match;
+    }
+    if (rec.from) {
+      return "・查 " + rec.from + " 到 " + rec.to + (rec.before ? "，接續上一頁" : "");
+    }
+    return rec.before ? "・查最近七天，接續上一頁" : rec.action === "match.view" ? "・查最近七天" : "";
+  };
   const renderAudit = () => {
     const seqs = new Map(); // 同一道指令的紀錄：要記帳的有「記帳中」與結果兩筆，互相標出來
     for (const rec of audit.records) {
@@ -1348,7 +1394,7 @@
         put(tr, "target", rec.player || "");
       }
       put(tr, "amount", rec.amount ? signed(rec.amount) : "");
-      put(tr, "reason", rec.reason || "");
+      put(tr, "reason", (rec.reason || "") + lookedUp(rec));
       let text = names.event[rec.event] || label(names.outcome, rec.outcome);
       if (rec.outcome === "refused") {
         text += "：" + label(names.code, rec.code);

@@ -28,14 +28,18 @@ type Service interface {
 	Requests(ctx context.Context, a gm.Actor) ([]gm.Request, error)
 	AuditLog(ctx context.Context, a gm.Actor, after uint64, limit int) ([]gm.Record, error)
 	Dangling(ctx context.Context, a gm.Actor) ([]gm.Record, error)
+	Matches(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchPage, error)
+	Match(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchDetail, error)
 }
 
 // Game 是一款遊戲在後台的樣子。
 type Game struct {
 	ID        gm.GameID
 	Name      string
-	Connected bool // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
-	Demo      bool // 示範身分能動這一款（服務的規定 gm.Policy.NoDemo 沒列它）；畫面靠它標遊戲選單，零值是不能動
+	Connected bool     // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
+	Demo      bool     // 示範身分能動這一款（服務的規定 gm.Policy.NoDemo 沒列它）；畫面靠它標遊戲選單，零值是不能動
+	Features  []string // 這一款有哪些功能：points（餘額與調整）、matches（局紀錄查詢）；畫面照它決定有沒有調整按鈕
+	Note      string   // 沒有 points 的一款在調整的位置顯示的說明
 }
 
 // Limits 是積分調整的規定，給畫面顯示用；數值和 gm.Policy 同一份設定。
@@ -74,6 +78,7 @@ type API struct {
 	logins   *limiter // 每個來源的示範登入
 	writes   *limiter // 每個來源的寫入
 	global   *limiter // 全部來源的寫入
+	lookups  *limiter // 每個帳號查局紀錄（每小時）
 	draining atomic.Bool
 }
 
@@ -85,14 +90,21 @@ func New(cfg Config) (*API, error) {
 	if cfg.Rand == nil {
 		cfg.Rand = rand.Reader
 	}
+	cfg.Games = slices.Clone(cfg.Games)
+	for i := range cfg.Games {
+		if cfg.Games[i].Features == nil { // 沒寫是只有積分（和遊戲清單的預設相同）
+			cfg.Games[i].Features = []string{"points"}
+		}
+	}
 	log := cfg.Log
 	if log == nil {
 		log = slog.Default()
 	}
 	a := &API{
 		cfg: cfg, log: log, sessions: newSessions(), accounts: make(map[gm.OperatorID]Account, len(cfg.Accounts)),
-		reads: newLimiter(ReadsPerMinute), logins: newLimiter(SessionsPerMinute),
-		writes: newLimiter(WritesPerMinute), global: newLimiter(WritesGlobalPerMinute),
+		reads: newLimiter(ReadsPerMinute, time.Minute), logins: newLimiter(SessionsPerMinute, time.Minute),
+		writes: newLimiter(WritesPerMinute, time.Minute), global: newLimiter(WritesGlobalPerMinute, time.Minute),
+		lookups: newLimiter(LookupsPerHour, time.Hour),
 	}
 	for _, acc := range cfg.Accounts {
 		acc.Roles = slices.Clone(acc.Roles)
@@ -133,6 +145,8 @@ func (a *API) routes() *http.ServeMux {
 	m.HandleFunc("GET /v1/requests", a.authed(a.requests))
 	m.HandleFunc("GET /v1/audit", a.authed(a.audit))
 	m.HandleFunc("GET /v1/audit/dangling", a.authed(a.dangling))
+	m.HandleFunc("POST /v1/matches", a.looker(a.matches))
+	m.HandleFunc("POST /v1/match", a.looker(a.match))
 	m.HandleFunc("POST /v1/adjust", a.writer(a.adjust))
 	m.HandleFunc("POST /v1/approve", a.writer(a.approve))
 	m.HandleFunc("POST /v1/reject", a.writer(a.reject))
@@ -215,12 +229,22 @@ func (a *API) writer(h handler) http.HandlerFunc {
 	})
 }
 
+// looker 是查局紀錄：登入之後算這個帳號每小時的額度（LookupsPerHour）。原因放本文、不放網址，所以是 POST。
+func (a *API) looker(h handler) http.HandlerFunc {
+	return a.authed(func(w http.ResponseWriter, r *http.Request, c caller) {
+		if a.limited(w, a.lookups, string(c.sess.actor.ID)+"/"+strconv.FormatBool(c.sess.actor.Demo)) {
+			return
+		}
+		h(w, r, c)
+	})
+}
+
 // limited 在額度用完時回 429 並帶 Retry-After（補回一次額度要的秒數）。
 func (a *API) limited(w http.ResponseWriter, l *limiter, key string) bool {
 	if l.allow(key, a.cfg.Clock.Now()) {
 		return false
 	}
-	w.Header().Set("Retry-After", strconv.Itoa(int((time.Minute/time.Duration(l.n)+time.Second-1)/time.Second)))
+	w.Header().Set("Retry-After", strconv.Itoa(int((l.refill()+time.Second-1)/time.Second)))
 	fail(w, http.StatusTooManyRequests, "rate_limited")
 	return true
 }

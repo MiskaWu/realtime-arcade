@@ -26,6 +26,7 @@ type Action string
 const (
 	ActionViewGames    Action = "game.view"
 	ActionViewPlayer   Action = "player.view"
+	ActionViewMatches  Action = "match.view"
 	ActionViewRequests Action = "request.view"
 	ActionViewAudit    Action = "audit.view"
 	ActionAdjust       Action = "points.adjust"
@@ -74,6 +75,7 @@ var table = [...]grant{
 	//                                         檢視   客服   營運   核准
 	{ActionViewGames, read, none, [...]bool{allow, allow, allow, allow}},
 	{ActionViewPlayer, read, none, [...]bool{allow, allow, allow, allow}},
+	{ActionViewMatches, read, none, [...]bool{deny, allow, allow, deny}},
 	{ActionViewRequests, read, none, [...]bool{deny, allow, allow, allow}},
 	{ActionViewAudit, read, none, [...]bool{deny, deny, allow, allow}},
 	{ActionAdjust, write, propose, [...]bool{deny, allow, allow, deny}},
