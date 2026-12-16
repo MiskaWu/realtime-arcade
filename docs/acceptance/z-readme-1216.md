@@ -15,4 +15,5 @@
 | R7 | 同日第二次（第五款合併後）：README 寫「霓虹蜂巢」在預備環境，只在它的款式檔沒寫 `stages`（只開預備環境）、前端已合併（#312）、合併後預備環境部署成功時才寫；第五款的數學複核在 `math-review/` 有結論為通過的紀錄 | 對照 `games/slots/titles/neon-hive/title.yaml`、`games/slots/docs/math-review/neon-hive-2026-12-16.md`、主線的部署紀錄 |
 | R8 | 同日第三次（第四款前端合併後）：README 寫「霓虹冰川」在預備環境，只在它的款式檔沒寫 `stages`、前端已合併（#322）、合併後預備環境部署成功時才寫；連消的說法照 game-rules §12.6 與款式檔的 `ladder`（倍數軌 ×1、×2、×3、×5、×8，到 ×8 為止）；第四款的數學複核在 `math-review/` 有結論為通過的紀錄 | 對照 `games/slots/titles/neon-glacier/title.yaml`、`games/slots/docs/math-review/neon-glacier-2026-12-16.md`、主線的部署紀錄 |
 | R9 | 同日第四次（兩個後台接上後）：營運後台寫「預備環境接上三款真實統計」只在 `platform/backoffice/sites/next.yaml` 三款都 `enabled: true`、#326 合併後預備環境部署成功時才寫；GM 寫「調整記進百家樂與老虎機」照 `platform/gm/internal/app/games.yaml` 與 #302 合併後的部署；搶記憶體只接查詢、沒有跨局積分照擁有者 12-16 拍板「維持只查詢」與 games.yaml 的 note；查詢監聽未開照 `docs/acceptance/g-mr-gm-lookup.md` ML16 | 對照兩份設定檔、驗收 ML16、主線的部署紀錄 |
+| R10 | v1.1.0 上線後（2026-12-17）：README 寫五款老虎機在正式站、GM 正式站是示範身分，只在 v1.1.0 的發布流程（run 49829287231）deploy-prod 與 l6-prod 都成功、三款資料檔 `stages: [next, prod]` 時才寫；營運後台寫正式站放示範資料、不接統計連線，依據 D-2026-12-15-D-01；不再出現「下一次發布」「只開在預備環境」 | `grep` 這兩句為 0；`bash scripts/check-readme-front.sh` |
 | A | 07 A 節：A1、A2 | CI |
