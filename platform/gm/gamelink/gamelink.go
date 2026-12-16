@@ -272,7 +272,7 @@ func (l *Ledger) recheck(ctx context.Context, pin string) (svclink.Target, error
 	}
 	if now, ok := pinOf(t); !ok || now != pin {
 		l.forget(pin)
-		return svclink.Target{}, fmt.Errorf("標記是 %q，遊戲現在是 %s/%s：%w", pin, t.Slot, t.Boot, gm.ErrLedgerTargetChanged)
+		return svclink.Target{}, fmt.Errorf("標記是 %q，遊戲現在是 %q/%q：%w", pin, shown(t.Slot), shown(t.Boot), gm.ErrLedgerTargetChanged)
 	}
 	l.remember(pin, t)
 	return t, nil

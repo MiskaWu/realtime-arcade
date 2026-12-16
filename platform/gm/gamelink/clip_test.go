@@ -1,6 +1,7 @@
 package gamelink_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/gamelink"
+	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
 // 局號是「.」或「..」時不往遊戲送：拼進路徑會變成清單或上一層（lessons L-1315）。
@@ -73,4 +75,43 @@ func TestGameResultIsClippedInErrors(t *testing.T) {
 			t.Errorf("錯誤 %v 要帶遊戲回的代碼", err)
 		}
 	})
+}
+
+// movedGame 是重新開機後的遊戲：位子與開機編號是任意長的字串（含換行），請求一個都不該送出去。
+type movedGame struct {
+	target svclink.Target
+	sent   int
+}
+
+func (g *movedGame) Target(context.Context) (svclink.Target, error) { return g.target, nil }
+
+func (g *movedGame) Do(context.Context, svclink.Request) (*svclink.Response, error) {
+	g.sent++
+	return nil, svclink.ErrNotDelivered
+}
+
+func (g *movedGame) Write(context.Context, svclink.Target, svclink.Request) (*svclink.Response, error) {
+	g.sent++
+	return nil, svclink.ErrNotDelivered
+}
+
+// 標記對不上時（重開機的 GM 重送、遊戲換了位子），錯誤訊息裡的位子與開機編號也是遊戲給的：同樣截到 32 個字元、
+// 控制字元轉義（lessons L-1315；#317 審查）。
+func TestTargetChangedClipsGameStrings(t *testing.T) {
+	t.Parallel()
+	g := &movedGame{target: svclink.Target{Slot: strings.Repeat("界", 200), Boot: "x\n" + strings.Repeat("界", 200)}}
+	err := gamelink.New(g).Post(t.Context(), adjustTx(t, "c1", "p1", 100, "補償", "a/boot-1"))
+	if !errors.Is(err, gm.ErrLedgerTargetChanged) {
+		t.Fatalf("要 ErrLedgerTargetChanged，得到 %v", err)
+	}
+	if g.sent != 0 {
+		t.Fatalf("標記對不上還送出 %d 個請求", g.sent)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, strings.Repeat("界", 33)) || !strings.Contains(msg, strings.Repeat("界", 32)) {
+		t.Errorf("錯誤訊息 %d 個字元，位子與開機編號要截到 32 個字元：%.80s…", len([]rune(msg)), msg)
+	}
+	if strings.Contains(msg, "\n") {
+		t.Errorf("錯誤訊息帶原樣的換行：%.80q", msg)
+	}
 }
