@@ -7,7 +7,7 @@ declare const process: { env: { PORT_OFFSET?: string } };
 // 基準和搶記憶體的 18080／19080 錯開（兩款的 L4 在同一次 make verify-l4 依序跑，同時跑多份時靠 PORT_OFFSET）。
 const OFFSET = Number(process.env.PORT_OFFSET ?? '0');
 const PORT = 18280 + OFFSET;
-/** 預備站設定（MR_STAGE=next）的第二個伺服器：只開預備環境的款式（目前是第三款）由它載入，e2e/staging 底下的測試打它。基準照搶記憶體 18080／19080 的分法。 */
+/** 預備站設定（MR_STAGE=next）的第二個伺服器：只開預備環境的款式（第三款以後）由它載入，e2e/staging 底下的測試打它。基準照搶記憶體 18080／19080 的分法。 */
 const STAGING_PORT = 19280 + OFFSET;
 /** repo 根目錄（webServer 的 cwd）。 */
 const repoRoot = decodeURIComponent(new URL('../../..', import.meta.url).pathname);
