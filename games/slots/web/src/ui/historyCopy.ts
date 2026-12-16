@@ -1,12 +1,12 @@
 // 紀錄頁、驗算面板與換種子的文字（game-rules §9、企劃書第 6 節）。純函式：畫面層只把它放進 DOM。
 // 用詞（D-2026-12-11-C-01 決定 4）：只說這一局能不能重算、重算的結果相不相符；
-// 不說「伺服器不能挑選結果」或「已通過數學複核」，也不提自訂玩家種子（還沒有這個功能）。
+// 不說「伺服器不能挑選結果」或「已通過數學複核」。自訂玩家種子補做之後，說明與提示可以說「也可以自己填」（決定 4 的那一句解除）。
 import { cascadeOf, cascadePlan, hits } from '../shared/cascade';
 import type { Feature, HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { holdOf, holdPlan, isFeatureWin } from '../shared/respin';
 import { symbolName } from '../shared/title';
-import { canReseed } from '../state/game';
-import type { State } from '../state/game';
+import { canReseed, customSeedProblem } from '../state/game';
+import type { Event, State } from '../state/game';
 import { CHAIN_UNKNOWN, verifiable } from '../state/verify';
 import type { Diff, StepKey, Verdict } from '../state/verify';
 
@@ -209,11 +209,54 @@ export function diffText(
 
 /** 換種子區的說明（企劃書第 6 節「換種子」）。 */
 export const RESEED_HELP =
-  '換種子會公開這一期的伺服器種子，這一期的每一局就能驗算；之後的局改用下一期。新的玩家種子由這個瀏覽器隨機產生。';
+  '換種子會公開這一期的伺服器種子，這一期的每一局就能驗算；之後的局改用下一期。新的玩家種子預設由這個瀏覽器隨機產生，也可以在下面自己填。';
 
-/** 換種子鍵不能按時的原因；可以按是空字串。 */
-export function reseedBlocked(s: State): string {
-  if (canReseed(s)) return '';
+/**
+ * 填了合格的自訂玩家種子時的提示（game-rules §6 定理 4 的例外、§2.4「§2.3 第 1 點的強制範圍」）：
+ * 每期都用同一個會失去保護；送出過的清單只在這個瀏覽器。
+ */
+export const CUSTOM_WARN =
+  '自訂的玩家種子每一期都要換一個：每期都用同一個，伺服器可以事先針對它挑選下一期的伺服器種子，結果就失去保護。這裡只擋得到這個瀏覽器送出過的種子。';
+
+/** 欄位下方的提示：tone 是 error 時換種子鍵停用（customSeedProblem 同一個判斷）。 */
+export interface SeedHint {
+  readonly tone: '' | 'error' | 'warn';
+  readonly text: string;
+}
+
+/** 輸入欄填的玩家種子（呼叫端已去掉前後空白）對應的提示；沒填不說話。 */
+export function customSeedHint(s: State, custom: string): SeedHint {
+  if (custom === '') return { tone: '', text: '' };
+  switch (customSeedProblem(s, custom)) {
+    case 'format':
+      return {
+        tone: 'error',
+        text: '只能用英文字母、數字、底線（_）和連字號（-），最多 64 個字。',
+      };
+    case 'seen':
+      return {
+        tone: 'error',
+        text: '伺服器看過這個玩家種子（這個瀏覽器送出過，或是這一期、上一期的），請換一個。',
+      };
+    case '':
+      return { tone: 'warn', text: CUSTOM_WARN };
+  }
+}
+
+/** 按下換種子送出的事件：沒填就由瀏覽器隨機產生，填了就送填的。 */
+export function reseedEvent(custom: string): Event {
+  return custom === '' ? { type: 'reseed' } : { type: 'reseed', clientSeed: custom };
+}
+
+/** 換種子鍵不能按時的原因；可以按是空字串。custom 是輸入欄填的玩家種子（已去掉前後空白），和狀態機同一個判斷。 */
+export function reseedBlocked(s: State, custom = ''): string {
+  if (canReseed(s)) {
+    if (custom === '') return '';
+    const p = customSeedProblem(s, custom);
+    if (p === 'format') return '玩家種子的格式不對';
+    if (p === 'seen') return '這個玩家種子要換一個';
+    return '';
+  }
   if (s.phase === 'seeding') return '正在啟用種子';
   if (s.link !== 'ok') return '連線恢復後才能換種子';
   if (s.phase === 'waiting' || s.phase === 'landing') return '這一局結束後才能換種子';

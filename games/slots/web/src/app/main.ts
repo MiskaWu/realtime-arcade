@@ -9,6 +9,7 @@ import { LOBBY_HREF } from '../ui/lobby';
 import { INITIAL, inflightChange, resume, step } from '../state/game';
 import type { HistoryEntry } from '../shared/domain';
 import type { Effect, Event, Fresh, State } from '../state/game';
+import { reseedEvent } from '../ui/historyCopy';
 import { View } from '../ui/view';
 import { testClientSeed } from './testSeed';
 import type { HistoryData } from '../ui/history';
@@ -20,12 +21,14 @@ import {
   loadMeter,
   loadPresented,
   loadSeedRecord,
+  loadSent,
   saveFlagged,
   saveInflight,
   saveLogin,
   saveMeter,
   savePresented,
   saveSeedRecord,
+  saveSent,
 } from './storage';
 
 /** 頁面所在的目錄：部署在 /slots/ 底下時就是 https://<網域>/slots/。 */
@@ -111,8 +114,8 @@ class App {
         history: () => {
           this.loadHistory();
         },
-        reseed: () => {
-          this.dispatch({ type: 'reseed' });
+        reseed: (custom) => {
+          this.dispatch(reseedEvent(custom));
         },
       },
       pointsOnlyNotice(),
@@ -153,6 +156,7 @@ class App {
     this.state = {
       ...this.state,
       record: loadSeedRecord(title.id),
+      sent: loadSent(),
       flagged: loadFlagged(title.id),
       presented: loadPresented(title.id),
       meterSeen: loadMeter(title.id),
@@ -236,6 +240,7 @@ class App {
     this.state = next.state;
     // 存的東西跟著狀態走，而且在送出這一步的訊息之前（§2.3 第 2 點：先寫紀錄再送 ActivateSeed）。
     if (this.state.record !== before.record) saveSeedRecord(title.id, this.state.record);
+    if (this.state.sent !== before.sent) saveSent(this.state.sent);
     if (this.state.flagged !== before.flagged) saveFlagged(title.id, this.state.flagged);
     if (this.state.presented !== before.presented) savePresented(title.id, this.state.presented);
     // 最後看到的收集條：Welcome 帶來的與停輪換成的局後（§9.4）

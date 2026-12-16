@@ -136,6 +136,11 @@ export interface State {
   readonly halt: HaltReason | null;
   /** 換種子紀錄（§2.1）；呼叫端在它改變時存進 localStorage，而且在送出這一步的訊息之前。 */
   readonly record: SeedRecord | null;
+  /**
+   * 這個瀏覽器送出過的玩家種子，最舊的在前，最多 SENT_LIMIT 個（§2.4「§2.3 第 1 點的強制範圍」）：每次送出新的 ActivateSeed
+   * 都在同一步記進來，重送不記。呼叫端和 record 一樣在它改變時存進 localStorage（不分款式、換訪客也不清）。
+   */
+  readonly sent: readonly string[];
   /** 已啟用的種子期不是在這個瀏覽器啟用的（§2.3 第 3 點）：只標示，不擋。 */
   readonly foreign: boolean;
   /** halt 是 seed 時的原因。 */
@@ -164,8 +169,8 @@ export type Event =
   | { readonly type: 'spin' }
   | { readonly type: 'bet'; readonly lineBet: number }
   | { readonly type: 'landed' }
-  /** 玩家要求換種子（待機時）。 */
-  | { readonly type: 'reseed' }
+  /** 玩家要求換種子（待機時）；clientSeed 是玩家自己填的玩家種子，沒填就由 Fresh 產生。 */
+  | { readonly type: 'reseed'; readonly clientSeed?: string }
   /** 請求送出後太久沒有回應。 */
   | { readonly type: 'timeout' }
   | { readonly type: 'halt'; readonly reason: Exclude<HaltReason, 'seed'> };
@@ -208,6 +213,7 @@ export const INITIAL: State = {
   notice: '',
   halt: null,
   record: null,
+  sent: [],
   foreign: false,
   warning: null,
   flagged: null,
@@ -417,22 +423,50 @@ export function canReseed(s: State): boolean {
   return s.phase === 'idle' && s.link === 'ok' && s.seed !== null && s.pending !== null;
 }
 
+/** 送出過的玩家種子最多記幾個（§2.4）：自訂種子最長 64 字，256 個約 17 KB。 */
+export const SENT_LIMIT = 256;
+
+const CLIENT_SEED = /^[0-9A-Za-z_-]{1,64}$/;
+
+/** `client_seed` 的格式（§16）：1–64 個英數、底線、連字號。 */
+export function isClientSeed(v: string): boolean {
+  return CLIENT_SEED.test(v);
+}
+
+/**
+ * 玩家自己填的玩家種子能不能送出（§2.3 第 1 點；第一版的強制範圍見 §2.4）：format 是格式不對，
+ * seen 是伺服器看過：這個瀏覽器送出過的、換種子紀錄裡的、這一頁的這一期與上一期的（別處啟用的一期也算，它的玩家種子是伺服器說的）。
+ */
+export function customSeedProblem(s: State, seed: string): '' | 'format' | 'seen' {
+  if (!isClientSeed(seed)) return 'format';
+  const seen = [...s.sent, s.record?.clientSeed, s.seed?.clientSeed, s.revealed?.clientSeed];
+  return seen.includes(seed) ? 'seen' : '';
+}
+
+/** 寫一筆新的換種子紀錄，同一步把它的玩家種子記進送出過的清單（重送沿用紀錄，不經這裡）。 */
+function withRecord(s: State, record: SeedRecord): State {
+  const sent = s.sent.includes(record.clientSeed) ? s.sent : [...s.sent, record.clientSeed];
+  return { ...s, record, sent: sent.slice(-SENT_LIMIT) };
+}
+
 /**
  * 玩家要求換種子：先做 §2.3 第 2.1 點的核對（待啟用種子的版本組合等於生效版本的），不通過就停在種子警示、不送出；
- * 通過才產生新的玩家種子、寫換種子紀錄（送出前的已啟用承諾記為目前這一期），送出 ActivateSeed。
- * 玩家種子每次要求都重新產生，重送才用紀錄裡同一個（§2.3 第 1 點，D-2026-12-11-C-01 決定 1）。
+ * 通過才決定玩家種子、寫換種子紀錄（送出前的已啟用承諾記為目前這一期），送出 ActivateSeed。
+ * 玩家沒填就每次重新產生，重送才用紀錄裡同一個（§2.3 第 1 點，D-2026-12-11-C-01 決定 1）；
+ * 填了就用填的，格式不對或伺服器看過就不送出、狀態不變（畫面在欄位下方說原因，D-2026-12-11-C-01 決定 5）。
  */
-function reseed(s: State, fresh: Fresh): Next {
+function reseed(s: State, fresh: Fresh, custom?: string): Next {
   if (!canReseed(s) || s.seed === null || s.pending === null) return to(s);
+  if (custom !== undefined && customSeedProblem(s, custom) !== '') return to(s);
   if (s.pending.version !== s.version) return warn(s, { reason: 'pendingVersion' });
   const record: SeedRecord = {
     commit: s.pending.commit,
-    clientSeed: fresh.clientSeed(),
+    clientSeed: custom ?? fresh.clientSeed(),
     version: s.pending.version,
     before: s.seed.commit,
     state: 'sent',
   };
-  return request({ ...s, record, notice: '' }, 'seeding', activate(record));
+  return request({ ...withRecord(s, record), notice: '' }, 'seeding', activate(record));
 }
 
 /**
@@ -552,7 +586,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
         ? to({ ...s, lineBet: e.lineBet, notice: '' })
         : to(s);
     case 'reseed':
-      return reseed(s, fresh);
+      return reseed(s, fresh, e.clientSeed);
     case 'landed': {
       if (s.phase !== 'landing' || s.round === null) return to(s);
       const ack: Effect = { type: 'send', msg: { type: 'ack', roundId: s.round.roundId } };
@@ -681,7 +715,9 @@ function epoch(
       before: null,
       state: 'sent',
     };
-    return { send: request({ ...next, seed: null, record }, 'seeding', activate(record)) };
+    return {
+      send: request({ ...withRecord(next, record), seed: null }, 'seeding', activate(record)),
+    };
   }
   // 1.3 核對已啟用的種子期（§2.3 第 3 點）。
   if (rec !== null && a.commit === rec.commit && !matches(a, rec)) {

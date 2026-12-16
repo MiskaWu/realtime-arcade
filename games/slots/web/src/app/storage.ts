@@ -1,7 +1,8 @@
-// 瀏覽器裡記住的東西：訪客憑證、換種子紀錄與上次暫停的局（localStorage），待決的局與最後看過的局（sessionStorage，每個分頁一份）。
+// 瀏覽器裡記住的東西：訪客憑證、換種子紀錄、送出過的玩家種子與上次暫停的局（localStorage），待決的局與最後看過的局（sessionStorage，每個分頁一份）。
 // 存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
 import type { MeterState, SeedRecord, SeedRecordState } from '../shared/domain';
+import { SENT_LIMIT, isClientSeed } from '../state/game';
 import type { Inflight, Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
@@ -11,6 +12,11 @@ const PRESENTED = 'slots.presented';
 const INFLIGHT = 'slots.inflight';
 /** 款式 id 對換種子紀錄（game-rules §2.1：以玩家與款式為鍵）；換訪客時清空，所以只存款式。 */
 const SEEDS = 'slots.seeds';
+/**
+ * 這個瀏覽器送出過的玩家種子（game-rules §2.4「§2.3 第 1 點的強制範圍」）：一份清單，不分款式、換訪客也不清，
+ * 伺服器看到的是同一個瀏覽器送出的值。
+ */
+const SENT = 'slots.sent';
 /** 款式 id 對上次暫停的局。 */
 const FLAGGED = 'slots.flagged';
 /** 款式 id 對這個瀏覽器最後看到的收集條（game-rules §9.4）。 */
@@ -141,6 +147,23 @@ export function loadSeedRecord(title: string): SeedRecord | null {
 
 export function saveSeedRecord(title: string, r: SeedRecord | null): void {
   writeEntry(SEEDS, title, r);
+}
+
+/** 讀不懂的當成空的；格式不對的那一筆略過；超過上限只留最近的。 */
+export function loadSent(): string[] {
+  try {
+    const v: unknown = JSON.parse(read(SENT) ?? '[]');
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((x): x is string => typeof x === 'string' && isClientSeed(x))
+      .slice(-SENT_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSent(list: readonly string[]): void {
+  write(SENT, JSON.stringify(list));
 }
 
 /** 認得的不符原因：照 Mismatch 列表，型別擋住漏列（漏了，重新整理後那一次暫停的提示就讀不回來）。 */
