@@ -85,6 +85,14 @@ type App struct {
 
 // New 組裝伺服器。
 func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.Clock, build string, opts ...Option) (*App, error) {
+	// 同一區塊的座位上限（table.md §1、§3）：設定沒給用規格值；上界是全桌座位數（座位數定義在牌桌，設定只檢查正整數）
+	perBlock := table.SeatsPerBlock
+	if cfg.SeatsPerBlock != 0 {
+		perBlock = cfg.SeatsPerBlock
+	}
+	if perBlock < 1 || perBlock > table.Seats {
+		return nil, fmt.Errorf("MR_SEATS_PER_BLOCK 要是 1 到全桌座位數 %d 的整數: %w", table.Seats, config.ErrInvalid)
+	}
 	a := &App{cfg: cfg, logger: logger, clock: clk, edgeLookup: svclink.EdgeAddr, down: make(chan struct{})}
 	for _, o := range opts {
 		o(a)
@@ -149,16 +157,18 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", cfg.GMSkipped)
 	}
 	// 每張桌的指標帶 room 標籤（同名指標不能註冊兩次）；收不收一位玩家看玩家編號：演練 bot 只進演練桌、其他人只進真人桌。
-	open := func(name, kind string, admit func(ledger.PlayerID) bool) *table.Table {
+	// 同一區塊的座位上限只給真人桌：演練桌只收演練憑證，演練 bot 都從同一台機器連（table.md §1）。
+	open := func(name, kind string, admit func(ledger.PlayerID) bool, perBlock int) *table.Table {
 		r := &room{name: name, err: make(chan error, 1), table: table.New(table.Config{
 			ID: tableID(kind), Ledger: led, NewSeed: func() fairness.Seed { return ids.Seed32() }, Signer: signer, Clock: clk,
 			Metrics: table.NewMetrics(prometheus.WrapRegistererWith(prometheus.Labels{"room": name}, reg)),
 			Logger:  logger.With("room", name), ServerBuild: build, Origins: cfg.AllowedOrigins, Stats: stats, Admit: admit,
+			SeatsPerBlock: perBlock,
 		})}
 		a.rooms = append(a.rooms, r)
 		return r.table
 	}
-	humans := open("human", "t1", func(p ledger.PlayerID) bool { return !drill.Of(string(p)).Bot })
+	humans := open("human", "t1", func(p ledger.PlayerID) bool { return !drill.Of(string(p)).Bot }, perBlock)
 	// 演練登入（platform/opsmetrics/SPEC.md §3）：有演練憑證才開，比對方式與營運金鑰相同；開了就有演練桌（§9）。
 	var (
 		drillKeys *opsmetrics.Keys
@@ -168,7 +178,7 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 		if drillKeys, err = opsmetrics.NewKeys(cfg.DrillKeys...); err != nil {
 			return nil, fmt.Errorf("演練憑證: %w", err)
 		}
-		drillWS = open("drill", "d1", func(p ledger.PlayerID) bool { return drill.Of(string(p)).Bot })
+		drillWS = open("drill", "d1", func(p ledger.PlayerID) bool { return drill.Of(string(p)).Bot }, 0)
 	}
 	a.api = api.New(api.Config{
 		Signer: signer, WS: humans, DrillWS: drillWS, Down: a.down, Web: web, Clock: clk, Logger: logger,

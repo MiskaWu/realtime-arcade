@@ -47,6 +47,7 @@ export default defineConfig({
       // 每個測試都是一位新的訪客，都從本機連（同一個來源）
       MR_GUEST_PER_MIN: '120',
       MR_CONN_PER_SOURCE: '64',
+      MR_SEATS_PER_BLOCK: '64', // 同一區塊的座位上限（table.md §1）跟著放寬：每個測試的玩家都從本機連
     },
   },
 });

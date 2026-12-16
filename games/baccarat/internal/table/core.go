@@ -37,6 +37,7 @@ const (
 	totalsEvery     = 500 * time.Millisecond // 全桌合計的廣播間隔（§8）
 
 	Seats          = 100
+	SeatsPerBlock  = 16 // 同一區塊在真人桌最多幾位玩家（§1「同一區塊的座位上限」）
 	BetIDsPerRound = 64
 	dedupeRounds   = 10
 	historyLen     = 60 // 路單
