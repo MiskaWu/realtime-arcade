@@ -1,6 +1,6 @@
 # 第四款「霓虹冰川」數學規格（neon-glacier，rules_version = 1）
 
-狀態：**數學複核通過**（2026-12-16，[../../math-review/neon-glacier-2026-12-16.md](../../math-review/neon-glacier-2026-12-16.md)）；目前只在預備站開放（[D-2026-12-16-S2-01](../../../../../docs/decisions/2026-12-16-S2-01.md)）。
+狀態：**數學複核通過**（2026-12-16，[../../math-review/neon-glacier-2026-12-16.md](../../math-review/neon-glacier-2026-12-16.md)）；v1.1.0 起預備站與正式站都開，擁有者決定不等律師看專利（[D-2026-12-16-Z-01](../../../../../docs/decisions/2026-12-16-Z-01.md)）。
 本檔是第四款的數值設計稿與複核對象。`games/slots/titles/neon-glacier/` 的資料檔逐字照抄本檔的輪帶、賠付表與機制參數；
 之後**資料檔是唯一來源**：數學報告產生器從資料檔重算本檔的每一個數字；資料檔的版本雜湊必須等於數學複核紀錄裡的雜湊（§12）。
 名稱是暫名（[../../design-brief-neon-glacier.md](../../design-brief-neon-glacier.md) §7）。

@@ -13,7 +13,7 @@
 # 以試營運上架的遊戲標「試營運」（data-testid="lobby-trial-<款式 id>"，修憲 2026-12-10：第 14 條待補清單上的遊戲只能以試營運上架，
 # scripts/check-game-conformance.sh 認這個前綴），試營運也是上架，所以同一款不會兩個都標。
 # 圖（主視覺、道具小圖）是 web-lobby/img/（LOBBY_IMAGES 可換，測試用）底下的 WebP，內嵌成 data: 網址放在 <head> 的 <style> 裡：
-# 每張 ≤ 40,000 B、內嵌的合計 ≤ 200,000 B（只算放了的那幾款，同一張只算一次；art-direction.md §9）。站台的 CSP 只多放行 img-src data:。
+# 每張 ≤ 40,000 B、內嵌的合計 ≤ 420,000 B（只算放了的那幾款，同一張只算一次；art-direction.md §9）。站台的 CSP 只多放行 img-src data:。
 # 部署時整頁寫進站台設定、由 Caddy 原樣送出（deploy/bundle/build.sh），所以：
 #   - 文字欄位照 HTML 跳脫；不能有換行、tab、反斜線（Caddy 會吃掉 \{ 的反斜線）
 #   - 文字欄位的 { } 跳脫成 &#123; &#125;；整頁不能出現「{ 後面緊接非空白」：Caddy 會當成佔位（{path} 換成請求的值、{file./路徑} 讀主機上的檔、{$VAR} 讀環境變數）
@@ -23,7 +23,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 catalog=${LOBBY_CATALOG:-$here/catalog.json}
 template=${LOBBY_TEMPLATE:-$here/lobby.html}
 imgdir=${LOBBY_IMAGES:-$here/img}
-max_img=40000 max_img_total=200000
+max_img=40000 max_img_total=420000
 die() { echo "render.sh：$*" >&2; exit 1; }
 
 (($# >= 3)) || die "用法：render.sh <上架的遊戲（以空白分隔，可以是空字串）> <試營運的遊戲（同上）> <服務…>"

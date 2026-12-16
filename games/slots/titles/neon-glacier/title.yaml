@@ -25,3 +25,5 @@ paytable: paytable.yaml
 versions:
   - {id: rtp96, reels: reels/rtp96.yaml, rtp: "194395337/202500000"}
 default_version: rtp96
+# 開放的部署環境（engine.md §3.2）：不進版本雜湊。擁有者 2026-12-16 決定 v1.1.0 起上正式站（D-2026-12-16-Z-01）。
+stages: [next, prod]

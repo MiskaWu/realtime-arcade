@@ -29,6 +29,54 @@
       "wide": "key-slots-wide.webp",
       "tall": "key-slots-tall.webp",
       "props": ["prop-cherry.webp", "prop-star.webp"]
+    },
+    {
+      "id": "neon-quarry",
+      "game": "slots",
+      "path": "/slots/?title=neon-quarry",
+      "name": "霓虹礦坑",
+      "kind": "老虎機",
+      "blurb": "5 輪 243 路的寶石機，從左連三輪以上就贏。",
+      "accent": "#38BDF8",
+      "wide": "key-neon-quarry-wide.webp",
+      "tall": "key-neon-quarry-tall.webp",
+      "props": ["prop-ruby.webp", "prop-cart.webp"]
+    },
+    {
+      "id": "neon-geode",
+      "game": "slots",
+      "path": "/slots/?title=neon-geode",
+      "name": "霓虹晶洞",
+      "kind": "老虎機",
+      "blurb": "6 顆晶簇觸發鎖定重轉，新晶簇補回重轉次數。",
+      "accent": "#A78BFA",
+      "wide": "key-neon-geode-wide.webp",
+      "tall": "key-neon-geode-tall.webp",
+      "props": ["prop-cluster.webp", "prop-bat.webp"]
+    },
+    {
+      "id": "neon-glacier",
+      "game": "slots",
+      "path": "/slots/?title=neon-glacier",
+      "name": "霓虹冰川",
+      "kind": "老虎機",
+      "blurb": "中獎的格子碎掉、上方掉下來補，倍數最高 ×8。",
+      "accent": "#E0F2FE",
+      "wide": "key-neon-glacier-wide.webp",
+      "tall": "key-neon-glacier-tall.webp",
+      "props": ["prop-penguin.webp", "prop-flake.webp"]
+    },
+    {
+      "id": "neon-hive",
+      "game": "slots",
+      "path": "/slots/?title=neon-hive",
+      "name": "霓虹蜂巢",
+      "kind": "老虎機",
+      "blurb": "花蜜存進蜂巢、跨局保留，滿 19 格一次付出。",
+      "accent": "#FF5A5F",
+      "wide": "key-neon-hive-wide.webp",
+      "tall": "key-neon-hive-tall.webp",
+      "props": ["prop-butterfly.webp", "prop-nectar.webp"]
     }
   ],
   "backoffice": [
