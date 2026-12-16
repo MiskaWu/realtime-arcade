@@ -4,6 +4,7 @@ import {
   INITIAL,
   REPLAY_HOLD_MS,
   blocked,
+  GUESSABLE_MIN,
   SENT_LIMIT,
   canReseed,
   customSeedProblem,
@@ -11,10 +12,11 @@ import {
   inflightChange,
   knownSeeds,
   resume,
+  seedGuess,
   shownBalance,
   step,
 } from './game';
-import type { Effect, Event, Inflight, State } from './game';
+import type { Effect, Event, Inflight, SeedGuess, State } from './game';
 
 const V = 'h/1';
 const PENDING = { commit: 'p1', version: V };
@@ -1558,5 +1560,44 @@ describe('自訂玩家種子（game-rules §2.3 第 1 點、§2.4、§16；D-202
     const next = run(busy, reseed('my_seed-2'));
     expect(next.fx).toEqual([]);
     expect(next.s).toBe(busy);
+  });
+
+  // 擁有者 2026-12-17：好猜的種子輸入時提醒一句、不擋（§2.4）。
+  test('好猜的四條，大小寫不分、依序判斷：少於 8 個字、全是數字、同一段 1–4 個字一直重複、連續的字母', () => {
+    expect(GUESSABLE_MIN).toBe(8);
+    const cases: [string, SeedGuess][] = [
+      ['a', 'short'],
+      ['abc1234', 'short'],
+      ['1234567', 'short'],
+      ['12345678', 'digits'],
+      ['20001231', 'digits'],
+      ['0'.repeat(64), 'digits'],
+      ['aaaaaaaa', 'repeat'],
+      ['________', 'repeat'],
+      ['abababab', 'repeat'],
+      ['AbAbaBaB', 'repeat'],
+      ['abcabcab', 'repeat'],
+      ['ab-1ab-1ab', 'repeat'],
+      ['abcdefgh', 'sequence'],
+      ['ZYXWVUTS', 'sequence'],
+      ['aBcDeFgHiJ', 'sequence'],
+      ['my_custom-seed1', ''],
+      ['abcdeabcde', ''],
+      ['abcdefgi', ''],
+      ['0123456a', ''],
+      ['1a2b3c4d', ''],
+      ['9f1c2b7e4a60d3851f7a2c9b0e6d4a13', ''],
+    ];
+    for (const [seed, want] of cases) expect(seedGuess(seed), seed).toBe(want);
+  });
+
+  test('好猜只提醒：格式合格、伺服器沒看過就照常送出，紀錄與清單記它', () => {
+    for (const seed of ['abc1234', '12345678', 'abababab', 'abcdefgh']) {
+      expect(customSeedProblem(own(), seed), seed).toBe('');
+      const { s, fx } = runWith(otherSeeds, own(), reseed(seed));
+      expect(sent(fx), seed).toEqual([activate(seed, 'p2')]);
+      expect(s.record?.clientSeed, seed).toBe(seed);
+      expect(s.sent, seed).toEqual([seed]);
+    }
   });
 });

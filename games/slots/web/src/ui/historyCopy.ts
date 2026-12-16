@@ -5,7 +5,7 @@ import { cascadeOf, cascadePlan, hits } from '../shared/cascade';
 import type { Feature, HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { holdOf, holdPlan, isFeatureWin } from '../shared/respin';
 import { symbolName } from '../shared/title';
-import { canReseed, customSeedProblem } from '../state/game';
+import { GUESSABLE_MIN, canReseed, customSeedProblem, seedGuess } from '../state/game';
 import type { Event, State } from '../state/game';
 import { CHAIN_UNKNOWN, verifiable } from '../state/verify';
 import type { Diff, StepKey, Verdict } from '../state/verify';
@@ -218,6 +218,21 @@ export const RESEED_HELP =
 export const CUSTOM_WARN =
   '自訂的玩家種子每一期都要換一個：每期都用同一個，伺服器可以事先針對它挑選下一期的伺服器種子，結果就失去保護。這裡只擋得到這個瀏覽器送出過的種子。';
 
+/** 好猜的自訂種子哪裡好猜（game-rules §2.4 的四條，順序同 seedGuess）。 */
+const GUESS_WHY = {
+  short: `少於 ${String(GUESSABLE_MIN)} 個字`,
+  digits: '全是數字',
+  repeat: '是同一小段一直重複',
+  sequence: '是連續的字母',
+} as const;
+
+/** 好猜時提示前面多的那一句（擁有者 2026-12-17：提醒、不擋）。 */
+function guessText(seed: string): string {
+  const g = seedGuess(seed);
+  if (g === '') return '';
+  return `這個玩家種子${GUESS_WHY[g]}，很好猜：伺服器猜得到，就能事先挑一個對你不利的伺服器種子。還是可以照用。`;
+}
+
 /** 欄位下方的提示：tone 是 error 時換種子鍵停用（customSeedProblem 同一個判斷）。 */
 export interface SeedHint {
   readonly tone: '' | 'error' | 'warn';
@@ -239,7 +254,7 @@ export function customSeedHint(s: State, custom: string): SeedHint {
         text: '伺服器看過這個玩家種子（這個瀏覽器送出過，或是這一期、上一期的），請換一個。',
       };
     case '':
-      return { tone: 'warn', text: CUSTOM_WARN };
+      return { tone: 'warn', text: guessText(custom) + CUSTOM_WARN };
   }
 }
 

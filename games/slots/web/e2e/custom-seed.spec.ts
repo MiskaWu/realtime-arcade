@@ -25,8 +25,16 @@ test('填自己的玩家種子換種子：送出的是填的；格式不對、�
   await reseed.click({ force: true });
   await expect(box).not.toContainText('上一期公開的伺服器種子');
 
+  // 好猜的自訂種子：多一句說哪裡好猜，換種子鍵照樣能按（game-rules §2.4；擁有者 2026-12-17：提醒、不擋）
+  await input.fill('12345678');
+  await expect(hint).toContainText('全是數字，很好猜');
+  await expect(hint).toContainText('每一期都要換一個');
+  await expect(input).toHaveAttribute('aria-invalid', 'false');
+  await expect(reseed).toHaveAttribute('aria-disabled', 'false');
+
   // 合格的自訂種子：提示每一期都要換，送出的是填的，送出後欄位清空
   await input.fill(CUSTOM);
+  await expect(hint).not.toContainText('很好猜');
   await expect(hint).toContainText('每一期都要換一個');
   await expect(input).toHaveAttribute('aria-invalid', 'false');
   await expect(reseed).toHaveAttribute('aria-disabled', 'false');

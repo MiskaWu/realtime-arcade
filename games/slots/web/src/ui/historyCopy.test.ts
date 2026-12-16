@@ -263,9 +263,28 @@ describe('換種子鍵', () => {
     });
     expect(customSeedHint(s, 'old-1').tone).toBe('error');
     expect(customSeedHint(s, 'old-1').text).toContain('請換一個');
-    expect(customSeedHint(s, 'fresh-1')).toEqual({ tone: 'warn', text: CUSTOM_WARN });
+    expect(customSeedHint(s, 'fresh-seed-1')).toEqual({ tone: 'warn', text: CUSTOM_WARN });
     expect(CUSTOM_WARN).toContain('每一期都要換一個');
     expect(CUSTOM_WARN).toContain('只擋得到這個瀏覽器送出過的');
+  });
+
+  // 擁有者 2026-12-17：好猜的種子輸入時提醒一句、不擋（game-rules §2.4）。
+  test('好猜的自訂種子多一句提醒、不擋：說出哪裡好猜，後面照樣提示每期都要換；換種子鍵照樣能按', () => {
+    const s = { ...idle, sent: ['old-1'] };
+    for (const [seed, why] of [
+      ['abc1234', '少於 8 個字'],
+      ['20001231', '全是數字'],
+      ['AbAbAbAb', '是同一小段一直重複'],
+      ['abcdefgh', '是連續的字母'],
+    ] as const) {
+      expect(customSeedHint(s, seed), seed).toEqual({
+        tone: 'warn',
+        text: `這個玩家種子${why}，很好猜：伺服器猜得到，就能事先挑一個對你不利的伺服器種子。還是可以照用。${CUSTOM_WARN}`,
+      });
+      expect(reseedBlocked(s, seed), seed).toBe('');
+    }
+    // 看過的照樣擋：好猜不蓋過錯誤
+    expect(customSeedHint({ ...s, sent: ['12345678'] }, '12345678').tone).toBe('error');
   });
 
   test('沒填就送隨機的；填了就送填的', () => {

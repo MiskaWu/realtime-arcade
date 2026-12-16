@@ -433,6 +433,45 @@ export function isClientSeed(v: string): boolean {
   return CLIENT_SEED.test(v);
 }
 
+/** 自訂玩家種子少於幾個字算好猜（§2.4）。 */
+export const GUESSABLE_MIN = 8;
+
+/** 好猜的自訂玩家種子是哪一條（§2.4）；不好猜是空字串。 */
+export type SeedGuess = '' | 'short' | 'digits' | 'repeat' | 'sequence';
+
+/** 同一段 1–4 個字一直重複（最後一段可以不完整）。 */
+function repeats(v: string): boolean {
+  for (let p = 1; p <= 4 && p < v.length; p++) {
+    let same = true;
+    for (let i = p; i < v.length && same; i++) same = v[i] === v[i - p];
+    if (same) return true;
+  }
+  return false;
+}
+
+/** 每個字元的字碼都比前一個多 1、或都少 1。 */
+function consecutive(v: string): boolean {
+  for (const d of [1, -1]) {
+    let ok = true;
+    for (let i = 1; i < v.length && ok; i++) ok = v.charCodeAt(i) - v.charCodeAt(i - 1) === d;
+    if (ok) return true;
+  }
+  return false;
+}
+
+/**
+ * 自訂玩家種子好不好猜（§2.4，擁有者 2026-12-17）：大小寫不分、依序判斷，符合任一條就是好猜。
+ * 只用來在欄位下方提醒，不擋送出（不進 customSeedProblem）：伺服器猜得到就能事先針對它挑選 `server_seed`，定理 4 的前提（b）不成立。
+ */
+export function seedGuess(seed: string): SeedGuess {
+  const v = seed.toLowerCase();
+  if (v.length < GUESSABLE_MIN) return 'short';
+  if (/^[0-9]+$/.test(v)) return 'digits';
+  if (repeats(v)) return 'repeat';
+  if (consecutive(v)) return 'sequence';
+  return '';
+}
+
 /**
  * 玩家自己填的玩家種子能不能送出（§2.3 第 1 點；第一版的強制範圍見 §2.4）：format 是格式不對，
  * seen 是伺服器看過：這個瀏覽器送出過的、換種子紀錄裡的、這一頁的這一期與上一期的（別處啟用的一期也算，它的玩家種子是伺服器說的）。
