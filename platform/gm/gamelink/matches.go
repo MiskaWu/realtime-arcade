@@ -151,7 +151,7 @@ func (m *Matches) get(ctx context.Context, path string, fails []failure, v any) 
 			}
 		}
 	}
-	return fmt.Errorf("遊戲回 %d %q：%w", res.Status, rep.Result, ErrUnknown)
+	return fmt.Errorf("遊戲回 %d %q：%w", res.Status, shown(rep.Result), ErrUnknown)
 }
 
 // strict 把 b 解進 v：不認得的欄位與多餘的內容都不收。

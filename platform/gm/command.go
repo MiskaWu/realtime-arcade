@@ -190,7 +190,9 @@ var effects = map[Action]func(ctx context.Context, x *execution, intent Record) 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // ValidID 回答一個識別碼（玩家、指令、申請、GM 帳號、遊戲）合不合格式：1 到 128 個英數字或 ._:-，不含「/」與空白。
-func ValidID(s string) bool { return idPattern.MatchString(s) }
+//
+// 也不能只是「.」或「..」：局號會拼進往遊戲的路徑，url.PathEscape 不跳脫點，這兩個會被當成這一層與上一層（lessons L-1315）。
+func ValidID(s string) bool { return s != "." && s != ".." && idPattern.MatchString(s) }
 
 // checkText 驗原因與備註：合法的 UTF-8、不超過 MaxText 位元組、沒有控制字元與格式字元（例如反轉文字方向，會讓稽核紀錄顯示的和存的不一樣）；required 時去掉空白後不能是空的。
 func checkText(s string, required bool) error {

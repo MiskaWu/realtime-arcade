@@ -540,7 +540,8 @@
   const playerBox = byId("player");
   const openBtn = byId("open-adjust");
   const blocked = byId("adjust-blocked");
-  const idPattern = /^[A-Za-z0-9._:-]{1,128}$/; // 和服務的 gm.ValidID 相同
+  // validId 和服務的 gm.ValidID 相同：1 到 128 個英數字或 ._:-，不能只是「.」或「..」
+  const validId = (id) => /^[A-Za-z0-9._:-]{1,128}$/.test(id) && id !== "." && id !== "..";
   let player = null; // GET /v1/players/{game}/{player} 的回應
   // points：這款有跨局的積分（功能 points）。沒有的（搶記憶體）沒有餘額、不能調整（驗收 g-mr-gm-lookup ML3）。
   const points = (g) => !!g && (g.features || []).includes("points");
@@ -688,8 +689,8 @@
   search.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const id = playerId.value.trim();
-    const ok = idPattern.test(id);
-    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白", playerHintText);
+    const ok = validId(id);
+    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白，也不能只有 . 或 ..", playerHintText);
     if (!ok) {
       playerId.focus();
       return;

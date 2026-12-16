@@ -101,7 +101,7 @@ func (l *Ledger) Pin(ctx context.Context) (string, error) {
 	}
 	pin, ok := pinOf(t)
 	if !ok {
-		return "", fmt.Errorf("遊戲回的位子 %q、開機編號 %q 不合格式：%w", t.Slot, t.Boot, ErrUnknown)
+		return "", fmt.Errorf("遊戲回的位子 %q、開機編號 %q 不合格式：%w", shown(t.Slot), shown(t.Boot), ErrUnknown)
 	}
 	l.remember(pin, t)
 	return pin, nil
@@ -146,7 +146,7 @@ func (l *Ledger) Post(ctx context.Context, tx gm.Tx) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("交易 %s：遊戲回 %d %q：%w", tx.Key, res.Status, rep.Result, ErrUnknown)
+	return fmt.Errorf("交易 %s：遊戲回 %d %q：%w", tx.Key, res.Status, shown(rep.Result), ErrUnknown)
 }
 
 // Balance 查玩家錢包的餘額；遊戲對沒見過的玩家回 0。只查得到玩家帳戶。讀取不綁位子：svclink 依序試每個位址。
@@ -168,8 +168,20 @@ func (l *Ledger) Balance(ctx context.Context, a gm.Account) (int64, error) {
 	case res.Status == http.StatusBadRequest && rep.Result == "invalid" && rep.Balance == nil:
 		return 0, fmt.Errorf("查玩家 %q：%w", p, gm.ErrLedgerInvalid)
 	default:
-		return 0, fmt.Errorf("查玩家 %q：遊戲回 %d %q：%w", p, res.Status, rep.Result, ErrUnknown)
+		return 0, fmt.Errorf("查玩家 %q：遊戲回 %d %q：%w", p, res.Status, shown(rep.Result), ErrUnknown)
 	}
+}
+
+// maxShown 是遊戲給的字串放進錯誤訊息的上限（字元）。錯誤會進 WARN 日誌；認得的代碼都比它短，原樣放。
+const maxShown = 32
+
+// shown 是遊戲給的字串（結果代碼、位子、開機編號）在錯誤訊息裡的樣子：超過 maxShown 個字元截掉、加「…」，
+// 不讓遊戲回什麼就把日誌撐多大。控制字元由 %q 轉義。
+func shown(s string) string {
+	if r := []rune(s); len(r) > maxShown {
+		return string(r[:maxShown]) + "…"
+	}
+	return s
 }
 
 // outcomes 是調整的確定結果（樣例）；不在表上的狀態碼與代碼組合都是結果不明。生效的一定帶餘額，其他一定不帶。

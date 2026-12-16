@@ -46,3 +46,23 @@ test('切換導覽：只顯示選中的那一頁，導覽標出目前在哪', as
     }
   }
 });
+
+// 識別碼和服務的格式檢查相同：不合格式的在頁面上就擋下、寫明原因，不送出查詢（lessons L-1315）。
+test('玩家識別碼不合格式：寫明原因、不送出查詢', async ({ page, gm }) => {
+  await openAs(page, gm, 'ops');
+  let asked = 0;
+  page.on('request', (r) => {
+    if (r.url().includes('/v1/players/')) {
+      asked++;
+    }
+  });
+  for (const id of ['a b', '.', '..']) {
+    await page.fill('#player-id', id);
+    await page.click('#search button[type="submit"]');
+    await expect(page.locator('#player-hint')).toHaveText(
+      '識別碼是 1 到 128 個英數字或 . _ : -，不含空白，也不能只有 . 或 ..',
+    );
+  }
+  expect(asked).toBe(0);
+  await findPlayer(page, 'p-ok');
+});

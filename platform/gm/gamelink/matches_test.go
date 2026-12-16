@@ -201,6 +201,7 @@ func TestMatchUnknownRepliesAreUnknown(t *testing.T) {
 		{"結束時間不是 UTC", page, 200, edit(page, func(m map[string]any) { first(m, "matches")["ended_at"] = "2026-12-16T11:12:45.123+08:00" })},
 		{"結束時間沒有毫秒", page, 200, edit(page, func(m map[string]any) { first(m, "matches")["ended_at"] = "2026-12-16T03:12:45Z" })},
 		{"局號不合格式", page, 200, edit(page, func(m map[string]any) { first(m, "matches")["match"] = "a/b" })},
+		{"局號是 ..", page, 200, edit(page, func(m map[string]any) { first(m, "matches")["match"] = ".." })},
 		{"游標是空字串", page, 200, edit(page, func(m map[string]any) { m["next"] = "" })},
 		{"游標不合格式", page, 200, edit(page, func(m map[string]any) { m["next"] = "a b" })},
 		{"超過 50 局", page, 200, edit(page, func(m map[string]any) {
