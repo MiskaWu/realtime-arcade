@@ -46,15 +46,15 @@ func TestNeonHiveVersionHash(t *testing.T) {
 	}
 }
 
-// 憲法第 3 條：路數與蜂巢的理論期望值相加，精確等於宣告值（§6.4）；兩項各自等於 §6.1、§6.3 的推導。只開預備環境（§13）。
+// 憲法第 3 條：路數與蜂巢的理論期望值相加，精確等於宣告值（§6.4）；兩項各自等於 §6.1、§6.3 的推導。v1.1.0 起兩個環境都開（D-2026-12-16-Z-01）。
 func TestNeonHiveDeclaredRTP(t *testing.T) {
 	t.Parallel()
 	tl := loadHive(t)
 	if len(tl.Mechanics) != 2 || tl.Mechanics[0].Info().Units != 25 || tl.Mechanics[1].Info().Canonical != "symbol=NECTAR;cells=19;value=8" {
 		t.Fatalf("應有 ways 與 meter 兩個機制、總押注 25 倍線注、蜂巢 19 格每顆 8 倍線注")
 	}
-	if !tl.OpenIn(engine.StageNext) || tl.OpenIn(engine.StageProd) {
-		t.Errorf("只開預備環境，得到 %v", tl.Stages)
+	if !tl.OpenIn(engine.StageNext) || !tl.OpenIn(engine.StageProd) {
+		t.Errorf("預備與正式環境都要開，得到 %v", tl.Stages)
 	}
 	v := tl.Versions[0]
 	for i, want := range []*big.Rat{big.NewRat(1_000_377, 1_250_000), big.NewRat(4, 25)} {

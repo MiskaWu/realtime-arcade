@@ -22,5 +22,5 @@
 | G14 | e2e：在預備站的設定下打開第四款，實際按「轉」直到連消（固定的測試種子讓連消落在前幾局），看到消除、掉落與倍數，結束後贏分與紀錄頁一致 | `games/slots/web/e2e/staging/cascade.spec.ts`（L4，預備站設定、桌機與 Pixel 7 橫放、直拿三種）：固定種子的序號 1 基本局加兩次掉落共 24；播放中的版面（L-1601）；播放中按「略過全部」 |
 | G15 | 畫面：主鈕在右下、次要動作在它左邊且較弱（播放中主鈕是「快停」、左邊是「略過全部」）；倍數軌看得到目前是第幾格，每一次掉落的贏分寫成「贏分 × 倍數」；線注鍵停用並寫原因；減少動態時不碎開不掉落、直接淡入；844×390、390×844、1280×720 三種尺寸的截圖；`ux-reviewer` 審過一次，擋交付的修完 | 前端 PR；`cascadeCopy.test.ts`、`cascadeHelp.test.ts`；截圖與審查紀錄 |
 | G16 | 素材：方向用 easel 出 2–5 版並排挑選（提案時的四版關鍵畫面）；符號與背景照選定的方向生成，`slots.py check` 與 `asset-review` 通過；對外名稱、符號、字串只用通用詞 | 前端 PR；`/asset-review`；L0（公開字串掃描） |
-| G17 | 上架：只上預備站（款式資料不寫 `stages`）；GM 的款式清單一列 `slots-neon-glacier`；版本雜湊釘住一列 | 款式 PR；L0（`check-gm-titles`）；L3（`TestStagingOnlyTitles`）；`TestVersionsArePinned` |
+| G17 | 上架：只上預備站（款式資料不寫 `stages`；2026-12-16 起也上正式站，D-2026-12-16-Z-01）；GM 的款式清單一列 `slots-neon-glacier`；版本雜湊釘住一列 | 款式 PR；L0（`check-gm-titles`）；L3（`TestShippedTitlesEnterInEveryStage`）；`TestVersionsArePinned` |
 | A | 07 A 節：A1～A8 適用（有畫面） | CI；流程審查 |

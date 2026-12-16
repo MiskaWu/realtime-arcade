@@ -1,6 +1,6 @@
 # 第三款「霓虹晶洞」數學規格（neon-geode，rules_version = 1）
 
-狀態：**數學複核通過**（2026-12-15，[../../math-review/neon-geode-2026-12-15.md](../../math-review/neon-geode-2026-12-15.md)）；上正式站之前還要律師看專利（§12）。
+狀態：**數學複核通過**（2026-12-15，[../../math-review/neon-geode-2026-12-15.md](../../math-review/neon-geode-2026-12-15.md)）；v1.1.0 起也開在正式站，擁有者決定不等律師看專利（[D-2026-12-16-Z-01](../../../../../docs/decisions/2026-12-16-Z-01.md)；專利見 §12）。
 本檔是第三款的數值設計稿與複核對象。`games/slots/titles/neon-geode/` 的資料檔逐字照抄本檔的輪帶、賠付表與機制參數；
 之後**資料檔是唯一來源**：數學報告產生器從資料檔重算本檔的每一個數字；資料檔的版本雜湊必須等於數學複核紀錄裡的雜湊（§12）。
 名稱是暫名（[../../design-brief-neon-geode.md](../../design-brief-neon-geode.md) §7）。

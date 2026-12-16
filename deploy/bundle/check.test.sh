@@ -266,7 +266,7 @@ if grep -q 'MR_STAGE' "$qp/$project-memory-rush@.container"; then
 else
   echo "通過：搶記憶體不帶 MR_STAGE（範本只給兩個後台）"
 fi
-# 百家樂靠它開 GM 監聽；老虎機靠它載入只開預備環境的款式（第三款，games/slots/docs/spec/engine.md §3.2 的 stages）
+# 百家樂靠它開 GM 監聽；老虎機靠它載入只開預備環境的款式（games/slots/docs/spec/engine.md §3.2 的 stages）
 for g in baccarat slots; do
   if [[ "$(grep -c '^Environment=MR_STAGE=next$' "$qp/$project-x-$g@.container")" == 1 && "$(grep -c '^Environment=MR_STAGE=' "$qp/$project-x-$g@.container")" == 1 ]]; then
     echo "通過：預備包的 $g 只帶依環境的設定給的一個 MR_STAGE=next"

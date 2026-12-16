@@ -118,11 +118,11 @@ func TestCatalogOpenIn(t *testing.T) {
 	}
 }
 
-// 正式環境開放的款式恰好是這張表；其他款式只開預備環境。新款式預設只開預備環境（裁決 D-2026-12-15-S2-01 決定 4、5），
-// 要上正式站就得在資料檔加 prod、也在這裡加一列：上架是排隊事項，這張表讓它在審查裡看得到。
+// 正式環境開放的款式恰好是這張表；其他款式只開預備環境。新款式預設只開預備環境（裁決 D-2026-12-15-S2-01 決定 4），
+// 要上正式站就得在資料檔加 prod、也在這裡加一列：上架是排隊事項，這張表讓它在審查裡看得到。第三到五款由擁有者 2026-12-16 決定上正式站（D-2026-12-16-Z-01）。
 func TestShippedTitleStages(t *testing.T) {
 	t.Parallel()
-	prod := []string{"neon-orchard", "neon-quarry"}
+	prod := []string{"neon-orchard", "neon-quarry", "neon-geode", "neon-glacier", "neon-hive"}
 	cat, err := engine.LoadAll(titles.FS, registry(t))
 	if err != nil {
 		t.Fatal(err)
