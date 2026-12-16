@@ -11,19 +11,22 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/drill"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/mech/meter"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/sim"
 )
 
 // 一筆紀錄的種類：結算紀錄與分錄分開存，重複結算與帳本對帳才是兩個獨立來源（SPEC §6.2、§6.3）。
 type kind uint8
 
 const (
-	kindSettlement kind = iota + 1 // 一局（含它觸發的免費遊戲）：押注、派彩
+	kindSettlement kind = iota + 1 // 一局（含它觸發的免費遊戲）：押注、派彩、收集條存量的變化
 	kindWager                      // 分錄：玩家 → 莊家（押注類）
 	kindPayout                     // 分錄：莊家 → 玩家（結果類）
 )
@@ -37,11 +40,18 @@ type rec struct {
 	win     int64    // 結算紀錄：總贏分（含免費遊戲）；分錄不用
 	player  uint64   // 玩家編號 SHA-256 的前 8 位元組：只用來分辨玩家，紀錄裡不留編號本身
 	tag     uint32   // tags 的索引：玩家種類、演練、族群（跟著玩家，編在玩家編號裡）
+	meter   int32    // 結算紀錄：這一局收集條存量的變化（局後 − 局前），回報 = win + meter（SPEC §6.1）；沒有收集條是 0
 	title   uint16   // titles 的索引
 	version uint16   // versions 的索引；分錄是 0（空字串）
 	build   uint16   // builds 的索引：寫下這筆紀錄的行程的部署版本
 	kind    kind
 }
+
+// maxBankSwing 是一局收集條存量變化的絕對值上界（engine.md §5.8）：局後存量不超過 (cells − 1) × value × 最大線注，
+// 沒滿時變化是存入的值（不超過局後存量），滿格時歸零（變化是負的局前存量）。rec.meter 是 int32，放不進去時下一行編譯失敗。
+const maxBankSwing = (meter.MaxCells - 1) * meter.MaxValue * sim.MaxLineBet
+
+const _ = uint32(math.MaxInt32 - maxBankSwing)
 
 // chunkSize 是每一塊的筆數：整塊配置、整塊丟，長大時不用搬動舊的紀錄。
 const chunkSize = 4096
@@ -131,7 +141,7 @@ func (j *Journal) Record(player string, round *settle.Round, entries []settle.En
 	batch := make([]rec, 0, 1+len(entries))
 	if round != nil {
 		batch = append(batch, rec{
-			at: round.At.UnixMilli(), key: roundKey(round.ID), amount: round.TotalBet, win: round.TotalWin,
+			at: round.At.UnixMilli(), key: roundKey(round.ID), amount: round.TotalBet, win: round.TotalWin, meter: bankChange(round),
 			player: playerHash(player), tag: j.tag(player), title: j.titles.id(round.Title), version: j.versions.id(round.Version.ID),
 			build: j.build, kind: kindSettlement,
 		})
@@ -263,4 +273,17 @@ func (j *Journal) Dropped() int64 {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.dropped
+}
+
+// bankChange 是一局收集條存量的變化（局後 − 局前）。回報 = 總贏分 + 它（SPEC §6.1、engine.md §5.8）：總贏分含滿格的付出，
+// 付出是局前存量加這一局存入、局後歸零，所以加上變化剛好是判獎贏分加這一局存入的值。沒有收集條的款式兩邊都是空的，變化是 0。
+func bankChange(r *settle.Round) int32 {
+	banked := func(m *settle.Meter) int64 {
+		if m == nil {
+			return 0
+		}
+		return m.Banked
+	}
+	// 絕對值不超過 maxBankSwing，放得進 int32 在編譯時檢查（上面的常數）。
+	return int32(banked(r.MeterAfter) - banked(r.MeterBefore))
 }

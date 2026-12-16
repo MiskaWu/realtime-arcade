@@ -98,7 +98,11 @@ func TestDescribe(t *testing.T) {
 			}
 		}
 	}
-	for _, f := range []string{"EconomyValues.wager_total", "EconomyValues.payout_total", "EconomyValues.refund_total", "OperationsValues.duplicate_settlements"} {
+	// 老虎機每一列都帶回報總額（第五款有收集條，SPEC §6.1）：有預設值的欄位，帶的遊戲要列來源（SPEC §6）。
+	if len(seen["EconomyValues.return_total"]) == 0 {
+		t.Error("每一列都帶回報總額，要列它的來源")
+	}
+	for _, f := range []string{"EconomyValues.wager_total", "EconomyValues.payout_total", "EconomyValues.return_total", "EconomyValues.refund_total", "OperationsValues.duplicate_settlements"} {
 		for _, s := range seen[f] {
 			if s.GetKind() != pb.SourceKind_SOURCE_KIND_STORE_QUERY {
 				t.Errorf("%s 是結算紀錄那一側，來源種類要是 STORE_QUERY，得 %s", f, s.GetKind())

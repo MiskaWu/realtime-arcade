@@ -544,3 +544,23 @@ func TestFairRoundCarriesValuesAndSubs(t *testing.T) {
 		t.Errorf("基本局 %+v", got)
 	}
 }
+
+// 結果檔的 RTP 照回報算（SPEC §6.1、engine.md §5.8）：判獎贏分加這一局存入的值，和數學報告的理論 RTP 同一個口徑。
+// 總贏分含滿格的付出，付出是之前存入的值延後入帳，不能再算一次。
+func TestRoundReturn(t *testing.T) {
+	meter := func(banked int64) *pb.Meter { return &pb.Meter{Banked: banked} }
+	for _, c := range []struct {
+		name string
+		r    *pb.Round
+		want int64
+	}{
+		{"沒有收集條的款式：等於總贏分", &pb.Round{TotalWin: 40}, 40},
+		{"存入 16、沒中", &pb.Round{MeterBefore: meter(0), MeterAfter: meter(16)}, 16},
+		{"局前 136、存入 16 滿格付出 152、判獎 40", &pb.Round{TotalWin: 192, MeterBefore: meter(136), MeterAfter: meter(0), MeterPaid: 152}, 56},
+		{"沒有花蜜、中 30", &pb.Round{TotalWin: 30, MeterBefore: meter(8), MeterAfter: meter(8)}, 30},
+	} {
+		if got := roundReturn(c.r); got != c.want {
+			t.Errorf("%s：回報 %d，應是 %d", c.name, got, c.want)
+		}
+	}
+}

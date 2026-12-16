@@ -193,7 +193,7 @@ func (b *book) settle(id string, lineBet int64, commit string, r *pb.Round) bool
 		e.next = r.GetNonce() + 1
 	}
 	b.t.wagered += uint64(max(r.GetTotalBet(), 0))
-	b.t.returned += uint64(max(r.GetTotalWin(), 0))
+	b.t.returned += uint64(max(roundReturn(r), 0))
 	b.balance = r.GetBalanceAfter()
 	b.rounds[id] = rec
 	b.order = append(b.order, id)
@@ -449,4 +449,11 @@ func hex32(s string) ([32]byte, error) {
 	}
 	copy(out[:], b)
 	return out, nil
+}
+
+// roundReturn 是一局的回報（platform/opsmetrics/SPEC.md §6.1、engine.md §5.8），結果檔的 RTP 照它算，和數學報告的理論 RTP、
+// 營運後台的實際 RTP 同一個口徑：總贏分加這一局收集條存量的變化（局後 − 局前），也就是判獎贏分加這一局存入的值。
+// 總贏分含滿格的付出，付出是之前存入的值延後入帳；沒有收集條的款式兩邊都是空的，回報等於總贏分。
+func roundReturn(r *pb.Round) int64 {
+	return r.GetTotalWin() + r.GetMeterAfter().GetBanked() - r.GetMeterBefore().GetBanked()
 }

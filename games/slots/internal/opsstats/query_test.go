@@ -309,6 +309,63 @@ func TestQueryAmounts(t *testing.T) {
 }
 
 // 驗收 S4：記憶體儲存修剪舊局、移除最久沒動的玩家之後，統計不變。
+// returnData：第五款的局（存入、滿格、沒有花蜜）和沒有收集條的款式，分在三分鐘，同一列會混著兩種局。
+// 回報照 SPEC §6.1：判獎贏分 + 這一局存入的值。
+//   - 存入 16、沒中：回報 16、派彩 0
+//   - 第一款中 40：回報 = 派彩 = 40
+//   - 局前 136、存入 16 滿格付出 152，判獎 40：總贏分 192，回報 40 + 16 = 56
+//   - 沒有花蜜、中 30：回報 = 派彩 = 30
+func returnData() []spin {
+	return []spin{
+		{player: human1, title: "neon-hive", version: "rtp96", at: hms(0, 10), bet: 25, bank: []int64{0, 16}},
+		{player: human1, title: "neon-orchard", version: "rtp96", at: hms(0, 40), bet: 10, win: 40},
+		{player: human1, title: "neon-hive", version: "rtp96", at: hms(1, 20), bet: 25, win: 192, bank: []int64{136, 0}},
+		{player: botD1A, title: "neon-hive", version: "rtp96", at: hms(2, 5), bet: 50, win: 30, bank: []int64{0, 0}},
+	}
+}
+
+// 驗收 H14（SPEC §6.1、§9 金額）：每一列都帶回報總額，和手算完全相等；派彩照舊是實際入帳；
+// 分鐘桶照 SPEC §6 的合併規則（逐列有帶用帶的、沒帶用派彩）相加等於整段；沒有收集條的款式回報等於派彩。
+func TestQueryReturnTotal(t *testing.T) {
+	j := newJournal("b1", 0)
+	spins := returnData()
+	recordAll(j, spins)
+	want := total(spins, nil)
+	if want.ret != 142 || want.payout != 262 {
+		t.Fatalf("手算的前提：回報 16 + 40 + 56 + 30 = 142、派彩 0 + 40 + 192 + 30 = 262，得 %d、%d", want.ret, want.payout)
+	}
+
+	shapes := map[string]func(*pb.QueryStatsRequest){
+		"整段不分組":   nil,
+		"分鐘桶":     minutes,
+		"依款式分組":   groupBy(pb.Dimension_DIMENSION_BET_TYPE),
+		"依玩家種類分組": groupBy(pb.Dimension_DIMENSION_PLAYER_KIND),
+		"分鐘桶依款式":  both(minutes, groupBy(pb.Dimension_DIMENSION_RTP_VERSION, pb.Dimension_DIMENSION_BET_TYPE)),
+	}
+	for name, mod := range shapes {
+		res := query(t, j, mod)
+		for _, r := range res.GetEconomyRows() {
+			if r.GetValues().ReturnTotal == nil {
+				t.Fatalf("%s：有收集條款式的遊戲每一列都帶回報總額（SPEC §6.1），這一列沒帶：%v", name, r)
+			}
+		}
+		if got := econTotal(res.GetEconomyRows()); got.ret != want.ret || got.payout != want.payout || got.wager != want.wager {
+			t.Fatalf("%s：逐列相加回報 %d、派彩 %d、押注 %d，手算 %d、%d、%d", name, got.ret, got.payout, got.wager, want.ret, want.payout, want.wager)
+		}
+	}
+
+	for _, r := range query(t, j, groupBy(pb.Dimension_DIMENSION_BET_TYPE)).GetEconomyRows() {
+		title := r.GetDimensions().GetBetType()
+		w := total(spins, func(s spin) bool { return s.title == title })
+		if got := r.GetValues(); got.GetReturnTotal() != w.ret || got.GetPayoutTotal() != w.payout {
+			t.Fatalf("%s：回報 %d、派彩 %d，手算 %d、%d", title, got.GetReturnTotal(), got.GetPayoutTotal(), w.ret, w.payout)
+		}
+		if title == "neon-orchard" && r.GetValues().GetReturnTotal() != r.GetValues().GetPayoutTotal() {
+			t.Fatalf("沒有收集條的款式回報等於派彩：%v", r.GetValues())
+		}
+	}
+}
+
 func TestStatsSurviveTrimAndEviction(t *testing.T) {
 	j := newJournal("b1", 0)
 	store := settle.NewMemory(200) // 四位玩家各 60 局：每位約占 52 筆，第四位寫入時移除最早的玩家

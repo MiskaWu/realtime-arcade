@@ -42,10 +42,24 @@ type spin struct {
 	id                     string
 	at                     time.Time
 	bet, win               int64
+	bank                   []int64 // 收集條的存量：局前、局後（第五款）；沒有收集條的款式是 nil
 }
 
 func (s spin) round() *settle.Round {
-	return &settle.Round{ID: s.id, Title: s.title, Version: settle.Version{ID: s.version}, TotalBet: s.bet, TotalWin: s.win, At: s.at}
+	r := &settle.Round{ID: s.id, Title: s.title, Version: settle.Version{ID: s.version}, TotalBet: s.bet, TotalWin: s.win, At: s.at}
+	if s.bank != nil {
+		r.MeterBefore, r.MeterAfter = &settle.Meter{Banked: s.bank[0]}, &settle.Meter{Banked: s.bank[1]}
+	}
+	return r
+}
+
+// ret 是這一局的回報（SPEC §6.1、engine.md §5.8）：判獎贏分加這一局存入的值。總贏分含滿格的付出，
+// 付出等於局前存量加這一局存入、局後歸零，所以回報 = 總贏分 + 局後存量 − 局前存量；沒有收集條的局等於總贏分。
+func (s spin) ret() int64 {
+	if s.bank == nil {
+		return s.win
+	}
+	return s.win + s.bank[1] - s.bank[0]
 }
 
 // wager、payout 是結算寫下的兩種分錄（settle 的 entries：押注一筆，有贏分再一筆派彩，帳戶名稱照 playerAccount、houseAccount）。
@@ -124,6 +138,7 @@ func both(fs ...func(*pb.QueryStatsRequest)) func(*pb.QueryStatsRequest) {
 // sum 是手算的一組局。
 type sum struct {
 	wager, payout int64
+	ret           int64 // 回報總額
 	settlements   uint64
 	sq            int64
 	players       map[string]bool
@@ -137,6 +152,7 @@ func total(spins []spin, keep func(spin) bool) sum {
 		}
 		s.wager += x.bet
 		s.payout += x.win
+		s.ret += x.ret()
 		s.settlements++
 		s.sq += x.bet * x.bet
 		s.players[x.player] = true
@@ -150,6 +166,7 @@ func econTotal(rows []*pb.EconomyRow) sum {
 	for _, r := range rows {
 		s.wager += r.GetValues().GetWagerTotal()
 		s.payout += r.GetValues().GetPayoutTotal()
+		s.ret += opsmetrics.ReturnOf(r.GetValues()) // SPEC §6 的合併規則：逐列有帶用帶的、沒帶用派彩，再相加
 		s.settlements += r.GetValues().GetSettlements()
 		s.sq += int64(r.GetValues().GetEventWagerSqSum())
 	}
