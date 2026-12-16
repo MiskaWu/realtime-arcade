@@ -270,6 +270,13 @@ summary .more { color: var(--primary); text-decoration: underline; }
   .p2 { width: 104px; height: 104px; left: -16px; top: 34%; }
   .tools { margin-top: 28px; }
   .tool-list { grid-template-columns: 1fr; }
+  /* 清單五格以上（2026-12-16 老虎機五款都上大廳，目錄七筆）：格子從 88px 改成 52px 高，1280×720 時七格都在頁尾上面，
+     選了哪一格都看得到（原本第五格以後被固定的頁尾蓋住）。:has 不支援的瀏覽器照原本的高度往下捲 */
+  .list:has(> li:nth-child(5)) { gap: 6px; margin-top: 12px; }
+  .list:has(> li:nth-child(5)) .tile { padding: 4px 10px; }
+  .list:has(> li:nth-child(5)) .tile-text { line-height: 1.2; }
+  .list:has(> li:nth-child(5)) .thumb { flex: 0 0 76px; height: 42px; }
+  .list:has(> li:nth-child(5)) .tile-text b { font-size: 17px; }
 }
 /* 電腦版但大展示不夠寬（視窗寬 900–1199）：名稱與介紹佔滿整列，「開始」移到下一列的右邊，名稱才不會被擠成兩行（ux 審查 2026-12-10） */
 @media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) {

@@ -4,7 +4,8 @@
 
 三段：
   extract  從 easel 原圖（art/<素材>/v<N>.png，只在擁有者本機）裁成準確比例、縮到 source 尺寸，
-           存成 art/platform/source/<名稱>.png（進版控）。
+           存成 art/platform/source/<名稱>.png（進版控）。後面接 easel 素材名時只抽那幾張
+           （原圖只在生它的那個 checkout，新加一款時不必湊齊舊的原圖）。
   build    產出：
              大廳（web-lobby/img/，WebP，由 web-lobby/render.sh 內嵌進頁面）：每款兩張主視覺（寬的給電腦、手機橫拿與小卡，
              直的給手機直拿），統一曝光到同一個亮度帶、去掉雨絲這類細雜訊再壓縮；道具小圖直接取各款遊戲自己的去背素材縮小。
@@ -12,7 +13,7 @@
   check    §2、§9 可以機器檢查的項目：尺寸、主視覺的亮度帶與亮點面積、去背的四角透明、檔案大小與大廳的總量，
            以及 web-lobby/img/ 沒有清單以外的檔（換掉的圖要刪，頁面也就不會再內嵌它）。
 
-用法（repo 根目錄）：uv run --project art/tools python art/tools/platformart.py {extract|build|check}
+用法（repo 根目錄）：uv run --project art/tools python art/tools/platformart.py {extract [素材…]|build|check}
 """
 
 from __future__ import annotations
@@ -78,13 +79,19 @@ class Src:
     floor: int = 0
 
 
-#: 大廳的三款（順序同 web-lobby/catalog.json）
-GAMES = ("memory-rush", "baccarat", "slots")
+#: 大廳每一筆的 id（順序同 web-lobby/catalog.json）；老虎機的第二到五款各一筆（擁有者 2026-12-16 要五款都在大廳上）
+GAMES = ("memory-rush", "baccarat", "slots", "neon-quarry", "neon-geode", "neon-glacier", "neon-hive")
 #: 主視覺的 source 尺寸：產出（§10）的 1.25 倍，留給之後調整產出尺寸，不必回頭找 easel 原圖
 KEY_SRC = {"wide": (1080, 720), "tall": (600, 900)}
 
 #: 採用的 easel 版本（審查紀錄在 art/platform/README.md）
-KEY_VERSION = {"memory-rush-wide": 2, "memory-rush-tall": 2}
+KEY_VERSION = {
+    "memory-rush-wide": 2,
+    "memory-rush-tall": 2,
+    "neon-quarry-tall": 2,
+    "neon-glacier-wide": 2,
+    "neon-glacier-tall": 2,
+}
 
 SOURCES: tuple[Src, ...] = (
     *(
@@ -97,9 +104,14 @@ SOURCES: tuple[Src, ...] = (
 )
 
 
-def extract() -> None:
+def extract(only: list[str]) -> None:
+    unknown = sorted(set(only) - {s.asset for s in SOURCES})
+    if unknown:
+        sys.exit(f"不在清單裡的素材：{'、'.join(unknown)}")
     SOURCE.mkdir(parents=True, exist_ok=True)
     for s in SOURCES:
+        if only and s.asset not in only:
+            continue
         path = EASEL / s.asset / f"v{s.version}.png"
         if not path.exists():
             sys.exit(
@@ -154,10 +166,21 @@ PROPS: tuple[tuple[str, str, int], ...] = (
     ("prop-chip-red", "games/baccarat/web/src/assets/chip-100.webp", 96),
     ("prop-cherry", "games/slots/web/src/assets/neon-orchard/cherry.webp", 150),
     ("prop-star", "games/slots/web/src/assets/neon-orchard/wild.webp", 128),
+    ("prop-ruby", "games/slots/web/src/assets/neon-quarry/ruby.webp", 150),
+    ("prop-cart", "games/slots/web/src/assets/neon-quarry/cart.webp", 128),
+    ("prop-cluster", "games/slots/web/src/assets/neon-geode/cluster.webp", 150),
+    ("prop-bat", "games/slots/web/src/assets/neon-geode/bat.webp", 128),
+    ("prop-penguin", "games/slots/web/src/assets/neon-glacier/penguin.webp", 150),
+    ("prop-flake", "games/slots/web/src/assets/neon-glacier/flake.webp", 128),
+    ("prop-butterfly", "games/slots/web/src/assets/neon-hive/butterfly.webp", 150),
+    ("prop-nectar", "games/slots/web/src/assets/neon-hive/nectar.webp", 128),
 )
 KEY_OUT = {"wide": (864, 576), "tall": (480, 720)}
 #: 霓虹果園兩張的地面是積水倒影，下緣比另外兩款亮得多（asset-reviewer 2026-12-10：寬圖下兩成 p95 0.134、另外兩款 0.02 上下）
 KEY_SHADE = {"slots-wide": (0.55, 0.15), "slots-tall": (0.5, 0.2)}
+#: 個別放寬曝光增益的上限（MAX_GAIN 防的是霧被拉成灰白，沒有霧的暗圖可以多拉）。霓虹礦坑直圖 v2 把機台縮小、置中後
+#: 暗的岩壁變多，原圖平均 0.025，1.6 倍只到 0.0399，掉出亮度帶；畫面是乾的岩洞、沒有霧
+KEY_GAIN = {"neon-quarry-tall": 1.8}
 OUTS: tuple[Out, ...] = (
     *(
         Out(
@@ -182,8 +205,9 @@ ZONES: dict[str, tuple[tuple[str, tuple[float, float, float, float], float], ...
     "wide": (("左四成", (0.0, 0.0, 0.4, 1.0), 0.08), ("下兩成", (0.0, 0.8, 1.0, 1.0), 0.05)),
     "tall": (("下三分之一", (0.0, 0.67, 1.0, 1.0), 0.07),),
 }
-#: 大廳內嵌的圖合計上限（§9）：頁面不快取，每次進大廳都整頁下載
-LOBBY_BUDGET = 200_000
+#: 大廳內嵌的圖合計上限（§9）：頁面不快取，每次進大廳都整頁下載。2026-12-16 擁有者要老虎機五款都在大廳上，
+#: 七筆實際 399,482 B，上限從 200,000 B 提到 420,000 B（留約 20 KB 給換圖），改這裡要連 web-lobby/render.sh 一起改
+LOBBY_BUDGET = 420_000
 
 
 def expose(im: Image.Image, target: float, max_gain: float = 8.0) -> tuple[Image.Image, float]:
@@ -233,7 +257,7 @@ def build() -> None:
         im = Image.open(source_of(o))
         note = ""
         if o.kind == "key":
-            im, gain = expose(im, KEY_TARGET, MAX_GAIN)
+            im, gain = expose(im, KEY_TARGET, KEY_GAIN.get(o.src.removeprefix("key-"), MAX_GAIN))
             note = f"，曝光增益 {gain:.2f}"
             if o.shade:
                 im = shade_bottom(im, *o.shade)
@@ -305,7 +329,7 @@ def check() -> int:
             spread = max(ms.values()) / min(ms.values())
             need(
                 spread <= 1.5,
-                f"三張{'寬' if shape == 'wide' else '直'}的主視覺亮度差 {spread:.2f} 倍 ≤ 1.5（§2）",
+                f"{len(ms)} 張{'寬' if shape == 'wide' else '直'}的主視覺亮度差 {spread:.2f} 倍 ≤ 1.5（§2）",
             )
     lobby = [o.path for o in OUTS if o.path.parent == LOBBY]
     total = sum(p.stat().st_size for p in lobby if p.exists())
@@ -319,7 +343,7 @@ def check() -> int:
 def main() -> int:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "extract":
-        extract()
+        extract(sys.argv[2:])
         return 0
     if cmd == "build":
         build()

@@ -30,7 +30,7 @@ cp "$here/img/key-memory-rush-tall.webp" "$tmp/img/t.webp"
 cp "$here/img/prop-chip.webp" "$tmp/img/p.webp"
 cp "$here/img/prop-star.webp" "$tmp/img/q.webp"
 printf 'not an image' >"$tmp/img/fake.webp"
-for i in 1 2 3 4 5 6; do { printf 'RIFF\0\0\0\0WEBP'; head -c 39988 /dev/zero; } >"$tmp/img/mid$i.webp"; done
+for i in $(seq 11); do { printf 'RIFF\0\0\0\0WEBP'; head -c 39988 /dev/zero; } >"$tmp/img/mid$i.webp"; done
 { printf 'RIFF\0\0\0\0WEBP'; head -c 39989 /dev/zero; } >"$tmp/img/big.webp"
 # card <頁面> <款式 id>：印出那款的大展示（從 lobby-card-<id> 到 </article>）
 card() { awk -v id="$2" 'index($0, "data-testid=\"lobby-card-" id "\"") { on = 1 } on { print } on && /<\/article>/ { exit }' "$1"; }
@@ -56,7 +56,7 @@ css_rules() {
 # media <檔> <@media 開頭那行>：印出那一段 @media（樣板裡 @media 的結尾大括號自成一行、在行首）
 media() { awk -v m="$2" 'index($0, m) == 1 { on = 1 } on { print } on && /^\}$/ { exit }' "$1"; }
 
-# 1. 預備環境：三款都放、都還沒上架
+# 1. 預備環境：三款遊戲都放、都還沒上架（老虎機的五款各一筆，目錄共七筆）
 # 玩家端驗算還在待補清單（百家樂 verify-panel、老虎機 history）時，大廳的任何一句介紹都不宣稱玩家可以自己驗算
 # （百家樂規章狀態行「補齊前不對玩家宣稱可驗算」；協調線 2026-12-11）。兩列都刪掉之後這條自動不查
 if grep -qE $'^(baccarat\tverify-panel|slots\thistory)\t' "$here/../scripts/conformance-pending.tsv"; then
@@ -90,17 +90,20 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
       grep -qF -- "--img-$f: url(\"data:image/webp;base64,UklGR" "$tmp/next.html" && ok "$g：$f 內嵌成 WebP" || no "$g：$f 沒有內嵌成 WebP"
     done
   done
+  # 三款遊戲都放時目錄的每一筆都列：順序、格數、轉盤都照目錄算，加一筆不用改這裡
+  want=$(jq -r '.games[].id' "$here/catalog.json" | tr '\n' ' ')
+  rows=$(jq '.games | length' "$here/catalog.json")
   order=$(sed -nE 's/.*data-testid="lobby-card-([a-z0-9-]+)".*/\1/p' "$tmp/next.html" | tr '\n' ' ')
-  [[ "$order" == "memory-rush baccarat slots " ]] && ok "照目錄的順序排（$order）" || no "順序是「$order」，要照目錄 memory-rush baccarat slots"
+  [[ "$order" == "$want" ]] && ok "照目錄的順序排（$order）" || no "順序是「$order」，要照目錄 $want"
   if grep -nE '<input[^>]* checked' "$tmp/next.html"; then no "有預先勾選的選項（上面幾行）：預設那款由 CSS 決定（網址 #款式 那款，沒有就第一款）"; else ok "沒有預先勾選的選項"; fi
   # 進場表演：主視覺像轉盤輪一圈停在第一款（每款都露臉），只在有兩款以上時有
   reel=$(grep -E 'class="reel in"' "$tmp/next.html")
   panels=$(grep -oE 'class="g-[a-z0-9-]+"' <<<"$reel" | sed -E 's/class="g-(.*)"/\1/' | tr '\n' ' ')
-  [[ "$panels" == "memory-rush baccarat slots memory-rush " ]] && grep -qF 'style="--n:3"' <<<"$reel" && ok "進場轉一圈：每款露臉、停在第一款（$panels）" || no "進場的轉盤要是第一款、其他各款、再回第一款，轉 3 格（目前「$panels」「$reel」）"
+  [[ "$panels" == "${want}memory-rush " ]] && grep -qF "style=\"--n:$rows\"" <<<"$reel" && ok "進場轉一圈：每款露臉、停在第一款（$panels）" || no "進場的轉盤要是第一款、其他各款、再回第一款，轉 $rows 格（目前「$panels」「$reel」）"
   # 轉盤在第一款的圖框裡（字與「開始」底下）：轉動時看到的名稱與按鈕就是點下去會進的那款（ux 審查 2026-12-10：轉盤蓋住整塊時點到的不是看到的）
   [[ "$(grep -c 'class="reel' "$tmp/next.html")" == 1 ]] && item "$tmp/next.html" memory-rush | grep -qE '<div class="frame" aria-hidden="true"><div class="art"></div><div class="reel in"' &&
     ok "轉盤只有一個，在第一款的圖框裡" || no "轉盤要只有一個、放在第一款大展示的圖框裡（.art 後面）"
-  [[ "$(grep -c 'class="tile g-[a-z0-9-]* in"' "$tmp/next.html")" == 3 ]] && ok "清單三格都依序滑入（class in）" || no "清單的格子沒有都帶 in（依序滑入）"
+  [[ "$(grep -c 'class="tile g-[a-z0-9-]* in"' "$tmp/next.html")" == "$rows" ]] && ok "清單 $rows 格都依序滑入（class in）" || no "清單的格子沒有都帶 in（依序滑入）"
   grep -q 'data-testid="lobby-unlisted-note"' "$tmp/next.html" && ok "有預覽版的說明" || no "有預覽版的大展示，卻沒有說明"
   grep -q 'data-testid="lobby-unlisted-bar-note"' "$tmp/next.html" && ok "頂列也有預覽版的說明（手機橫向標題區收起時看得到）" || no "頂列沒有預覽版的說明"
   # 說明講的是「還沒正式推出、可以先玩」（擁有者 2026-12-09 定的用字），不是環境的名字
@@ -120,7 +123,7 @@ if render "$tmp/next.html" "" baccarat memory-rush slots; then
   # CSP 只放行 img-src data:：頁面上每個 url( 都要是內嵌的 WebP
   if grep -oE 'url\([^)]{0,30}' "$tmp/next.html" | grep -vF 'url("data:image/webp;base64,'; then no "頁面有內嵌圖以外的網址（上面幾行）"; else ok "頁面上的圖都是內嵌的 WebP（CSP img-src data:）"; fi
   size=$(($(wc -c <"$tmp/next.html")))
-  ((size <= 320000)) && ok "整頁 $size B ≤ 320,000 B（圖合計上限 200,000 B 的 base64 加上頁面本身）" || no "整頁 $size B，超過 320,000 B"
+  ((size <= 620000)) && ok "整頁 $size B ≤ 620,000 B（圖合計上限 420,000 B 的 base64 是 560,000 B，加上頁面本身）" || no "整頁 $size B，超過 620,000 B"
 else
   no "三款產生不出來：$(cat "$tmp/next.html.err")"
 fi
@@ -149,6 +152,8 @@ land_ok=$(grep -cE '^ *@media \(max-height: 480px\) and \(min-width: 560px\) \{$
 # 電腦版視窗矮（高 481–600）：大展示頂端在 88px，最矮 420 會被截掉 3–27px（LB7，ux 審查第二輪在 900×481、1024×500 量到），改成跟著視窗高度縮
 media "$tpl" '@media (min-width: 900px) and (min-height: 481px) and (max-height: 600px) {' | grep -qF -- '--stage-h: min(420px, calc(100svh - 100px));' && ok "電腦版視窗矮時大展示跟著視窗縮（不被截掉）" || no "電腦版視窗高 481–600 時大展示最矮 420，會被截掉"
 # 電腦版 900–1199 寬時「開始」自成一列、文字區比較高：左邊道具放在上緣，才不壓到標籤與名稱（改之前高 601–721 都壓到）；視窗再矮時沒位置，藏起來（同手機橫拿）
+# 電腦版清單五格以上（老虎機五款都上大廳，目錄七筆）時格子改矮：原本的格子 88px 高，1280×720 第五格以後被固定的頁尾蓋住，選了也看不到
+media "$tpl" '@media (min-width: 900px) and (min-height: 481px) {' | grep -qF '.list:has(> li:nth-child(5)) .thumb { flex: 0 0 76px; height: 42px; }' && ok "電腦版清單五格以上時格子改矮（1280×720 七格都在頁尾上面）" || no "電腦版清單五格以上時格子沒改矮，1280×720 第五格以後被頁尾蓋住"
 media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) {' | grep -qF '.p2 { top: 10%; }' && ok "電腦版中寬時左邊道具放在上緣" || no "電腦版 900–1199 寬時左邊道具會壓到名稱"
 media "$tpl" '@media (min-width: 900px) and (max-width: 1199px) and (min-height: 481px) and (max-height: 600px) {' | grep -qF '.p2 { display: none; }' && ok "電腦版中寬又矮時不放左邊道具" || no "電腦版 900–1199 寬、高 ≤ 600 時左邊道具會壓到名稱"
 # 「剛剛玩的」在手機上只貼在清單格（試營運標籤 ux 審查）：手機的大展示窄，類型、試營運、剛剛玩的三個標籤會折成兩行，
@@ -322,7 +327,7 @@ bad "主視覺檔名往上層走" "要是 web-lobby/img/ 底下的 .webp" "{\"ga
 bad "主視覺內容不是 WebP" "不是 WebP" "{\"games\":[$(e memory-rush x y ',"wide":"fake.webp"')]}" "" memory-rush
 bad "主視覺超過每張上限" "超過每張" "{\"games\":[$(e memory-rush x y ',"tall":"big.webp"')]}" "" memory-rush
 m() { e "$1" x y ",\"game\":\"memory-rush\",\"wide\":\"mid$2.webp\""; }
-bad "內嵌的圖合計超過上限" "合計超過" "{\"games\":[$(m memory-rush 1),$(m mr2 2),$(m mr3 3),$(m mr4 4),$(m mr5 5),$(m mr6 6)]}" "" memory-rush
+bad "內嵌的圖合計超過上限" "合計超過" "{\"games\":[$(m memory-rush 1)$(for i in $(seq 2 11); do printf ',%s' "$(m "mr$i" "$i")"; done)]}" "" memory-rush
 bad "道具小圖不是陣列" "props" "{\"games\":[$(e memory-rush x y ',"props":"p.webp"')]}" "" memory-rush
 bad "道具小圖超過兩張" "props" "{\"games\":[$(e memory-rush x y ',"props":["p.webp","q.webp","p.webp"]')]}" "" memory-rush
 bad "道具小圖檔不存在" "不存在" "{\"games\":[$(e memory-rush x y ',"props":["nope.webp"]')]}" "" memory-rush

@@ -672,7 +672,7 @@ multi_cases=(
   "別款的前綴沒剝掉|sed -i.bak 's#handle_path /slots/#handle /slots/#' site.caddy|handle_path /slots/"
   "別款少了結尾斜線不轉址|sed -i.bak '/redir \/baccarat /d' site.caddy|/baccarat 要用 308"
   "別款的前綴底下沒擋管理路徑|sed -i.bak 's#slots/+#nope/+#' site.caddy|/slots/metrics"
-  "大廳少列一款|sed -i.bak '/lobby-start-slots/d' site.caddy|沒有連到 /slots/"
+  "大廳少列一款（老虎機五款各一格，刪掉連到 /slots/ 的每一格）|sed -i.bak '/lobby-start-[a-z0-9-]*\" href=\"\\/slots\\//d' site.caddy|沒有連到 /slots/"
   "站台轉到沒有單元的遊戲|rm quadlet/$project-x-slots@.container|上游"
   "兩款的位子用同一個 cookie|sed -i.bak 's#cookie slots_slot#cookie memory_rush_slot#' site.caddy|slots_slot"
   # 內容安全政策（#114 P-06）：每個 /<服務>/ 底下恰好一行、直接放在 handle_path 裡；指令與來源只收 check.sh 例外表列了的
