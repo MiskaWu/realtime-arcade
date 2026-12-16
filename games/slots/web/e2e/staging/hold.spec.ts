@@ -3,8 +3,7 @@
 // rtp96 試玩家種子，這一個在序號 0 就觸發。線注 1 時：觸發 6 顆晶簇共 725；第 1 轉新鎖 1 格（50）、次數補回 3；
 // 第 2–4 轉沒有新的；收下 7 顆共 775，沒有路數贏分，也沒有全滿。
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
-import { expectPlaying, facts, layout, open } from '../helpers';
+import { expectPlaying, facts, layout, open, seenSinceLoad, watchNextLoad } from '../helpers';
 
 const GEODE_SEED = '00000000000000000000000000000265';
 const GEODE = `?title=neon-geode&test_seed=${GEODE_SEED}`;
@@ -84,39 +83,6 @@ test('播放中按「略過全部」：直接顯示最後的盤面與結果', as
   await expect(page.locator('.hold .h.on')).toHaveCount(7);
   await expect(page.getByTestId('skip')).toBeHidden();
 });
-interface Seen {
-  labels: string[];
-  why: string[];
-  moves: number;
-}
-
-/** 這一頁下一次載入起（頁面的程式還沒跑就開始）記下：主鈕出現過的字、提示行出現過的字、轉輪移動了幾次。 */
-async function watchNextLoad(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const seen = { labels: [] as string[], why: [] as string[], moves: 0 };
-    (window as unknown as { loadSeen: typeof seen }).loadSeen = seen;
-    new MutationObserver((records) => {
-      for (const r of records) {
-        const el = r.target instanceof Element ? r.target : r.target.parentElement;
-        if (el === null) continue;
-        if (r.type === 'attributes' && el.classList.contains('strip')) seen.moves++;
-        const spin = el.closest('button.spin');
-        if (spin !== null) seen.labels.push(spin.textContent);
-        const why = el.closest('.why');
-        if (why !== null) seen.why.push(why.textContent);
-      }
-    }).observe(document, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ['style'],
-    });
-  });
-}
-
-const seenSinceLoad = (page: Page): Promise<Seen> =>
-  page.evaluate(() => (window as unknown as { loadSeen: Seen }).loadSeen);
 
 // 播放途中重新整理（§12.5「播放途中斷線：……重連後依 Welcome 帶回的局直接顯示最後的盤面與總贏分」；L-1604）：
 // 接回的局直接是結束的那一盤。舊的呈現只有「照常演出」和「補看」兩種，接回的局落進照常演出，轉輪再轉一次、
