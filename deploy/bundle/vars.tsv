@@ -35,3 +35,8 @@ next	slots	MR_EDGE_NET	172.30.0.0/24
 next	slots	MR_SLOT	%i
 # 老虎機的統計監聽（營運後台的統計連線，同上面百家樂那段；監聽用的 MR_PROJECT、MR_EDGE_NET、MR_SLOT 和 GM 監聽共用）
 next	slots	MR_STATS_PORT	9100
+# 搶記憶體的統計監聽（驗收 d-backoffice-real BR16）：搶記憶體沒有 GM 監聽，監聽用的 MR_PROJECT、MR_EDGE_NET、MR_SLOT 在這裡給（games/memory-rush/internal/config）
+next	memory-rush	MR_STATS_PORT	9100
+next	memory-rush	MR_PROJECT	__PROJECT__
+next	memory-rush	MR_EDGE_NET	172.30.0.0/24
+next	memory-rush	MR_SLOT	%i

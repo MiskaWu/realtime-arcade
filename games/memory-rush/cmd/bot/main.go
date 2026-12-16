@@ -1,6 +1,6 @@
 // Command bot 是無頭 bot 用戶端，走真實的 HTTPS 與 WebSocket（backend.md §1）。
 //
-//	bot play --count 3                        # 3 個 bot 同時配對，各打一局
+//	bot play --count 3                        # 3 個 bot 同時配對，各打一局（每個 bot 的期限 --timeout，預設 2 分鐘）
 //	bot loadtest --step-rooms 25 --duration 5m --out games/memory-rush/perf/results
 //	bot gameday --plan plan.json --out result.json   # 演練：照計畫上桌，結束時和資料庫逐筆對帳（tools/gameday）
 package main
@@ -57,10 +57,14 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	base := fs.String("base", "http://127.0.0.1:8080", "服務根：伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/memory-rush）")
 	count := fs.Int("count", 1, "同時配對的 bot 數")
 	name := fs.String("name", "Bot", "顯示名稱前綴")
+	limit := fs.Duration("timeout", 2*time.Minute, "每個 bot 打完一局的期限（部署後的演練 deploy/smoke/drill.sh 會帶）")
 	drillID := fs.String("drill-id", "", "演練編號；給了就用演練憑證登入（環境變數 MR_DRILL_KEY），統計算成這個演練的 bot、只和同一個演練同房")
 	cohort := fs.String("cohort", "", "bot 族群（和 --drill-id 一起給）")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("play: %w", err)
+	}
+	if *limit <= 0 {
+		return fmt.Errorf("play: --timeout 要是正的期限: %w", errUsage)
 	}
 	cli := &botclient.Client{Base: *base}
 	login, err := loginFunc(cli, *drillID, *cohort, os.Getenv("MR_DRILL_KEY"))
@@ -75,7 +79,9 @@ func play(ctx context.Context, logger *slog.Logger, args []string) error {
 	for i := range *count {
 		wg.Go(func() {
 			n := fmt.Sprintf("%s-%d", *name, i+1)
-			st, err := playOne(ctx, cli, login, n, uint64(i+1))
+			bctx, cancel := context.WithTimeout(ctx, *limit)
+			defer cancel()
+			st, err := playOne(bctx, cli, login, n, uint64(i+1))
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
