@@ -2,9 +2,17 @@
 
 正式環境（arcade.miskawu.com）每一版的內容。版本號是 `release/manifest.json` 的 `version`，部署成功後打同名的 tag；
 格式照 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號照語意化版本。預備環境跟著 `main` 每次更新，不另列。
-v1.0.0 與 v1.0.1 部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這兩版的連結指向當時的 commit。
+v1.0.0、v1.0.1 與 v1.1.0 部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這三版的連結指向當時的 commit。
 
-## [v1.1.0] - 未上架
+## [v1.1.1] - 未上架
+
+大廳七格在各種尺寸都看得到選中的那一格。
+
+### 平台
+
+- 大廳：手機直拿清單改成一排四格、手機橫拿格子改矮，七格都在第一屏；電腦版說明句移到清單下面，視窗高 601 以上七格都在頁尾上面。點下面的格子時頁面不再跳回頂端。手機橫拿的類型標示放大到 14px。霓虹晶洞的兩張主視覺重新產生：輪軸露出完整的符號，直圖的主體不再頂到上緣。
+
+## [v1.1.0] - 2026-12-16
 
 老虎機新增三款、GM 後台改成示範身分、三款遊戲補上驗算與重新整理的處理。三款遊戲照舊試營運。
 
@@ -53,6 +61,7 @@ v1.0.0 與 v1.0.1 部署成功，但 tag 沒建立：repo 的規則不准 `relea
 - 大廳：遊戲選單，列出這一版上架的每一款與主視覺、一句話介紹，卡片標「試營運」。
 - 部署：每款兩個位子輪替換版，部署後檢查同主機其他服務的健康與主機記憶體；正式環境只在上架清單變更、擁有者核准後部署。
 
-[v1.1.0]: https://github.com/MiskaWu/realtime-arcade/releases/tag/v1.1.0
+[v1.1.1]: https://github.com/MiskaWu/realtime-arcade/releases/tag/v1.1.1
+[v1.1.0]: https://github.com/MiskaWu/realtime-arcade/commit/7772829a3660a1b75b523c7ffd7e4c223a9797f3
 [v1.0.1]: https://github.com/MiskaWu/realtime-arcade/commit/95365fd8353a0378a73c216b45f47c5a849d301d
 [v1.0.0]: https://github.com/MiskaWu/realtime-arcade/commit/f5717d5c15f1f9b50354596c45ef1585a43c6a45
