@@ -9,8 +9,8 @@
 # CF-Connecting-IP 的值；灰色雲（用戶端直連）時是 TCP 對端，用戶端偽造的 CF-Connecting-IP、X-Forwarded-For、X-Real-IP 都到不了伺服器。
 # 平台若改成信任前一跳卻不設 client_ip_headers、也不開 strict，{client_ip} 會取 X-Forwarded-For 最左的值，用戶端可以偽造
 # （deploy/README.md「和平台的約定」edge-caddy 那列；site.test.sh 的 orange、gray 與負面對照 loose）。
-# Host 原樣轉給上游：reverse_proxy 預設就不改 Host，伺服器的 WebSocket 同源檢查靠它。不要加改寫 Host 的 header_up（check.sh 會擋）。
-# 字面由 check.sh 釘住，行為由 deploy/bundle/site.test.sh 實際跑 Caddy 驗。
+# Host 原樣轉給上游：reverse_proxy 預設就不改 Host，伺服器的 WebSocket 同源檢查靠它。不要加改寫 Host 的 header_up（site-check.sh 會擋）。
+# 代入後的字面由 site-check.sh 釘住，行為由 deploy/bundle/site.test.sh 實際跑 Caddy 驗。
 __DOMAIN__ {
 	encode zstd gzip
 
@@ -29,7 +29,7 @@ __GAME_BLOCKS__
 	# CSP 只放行內嵌的樣式與 data: 的圖（主視覺與道具小圖由 render.sh 內嵌成 WebP；edge-caddy 讀不到部署包以外的檔，送不了另外的圖檔）；
 	# 不快取：大廳列哪幾款跟著每次部署變。結尾標記放在行首：Caddy 從每一行去掉和結尾標記一樣多的縮排，放在行首內容就一字不改。
 	# 頁面裡不能有大括號包住的佔位名稱、環境變數或反斜線加大括號（Caddy 會換掉；環境變數在載入時就對整份檔案換，註解也算，
-	# 所以這裡不寫出它們的樣子），render.sh 與 check.sh 都擋；site.test.sh 逐字比對送出的內容。
+	# 所以這裡不寫出它們的樣子），render.sh 與 site-check.sh 都擋；site.test.sh 逐字比對送出的內容。
 	@lobby {
 		path /
 		method GET HEAD

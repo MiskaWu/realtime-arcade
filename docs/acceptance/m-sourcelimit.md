@@ -18,5 +18,5 @@
 | MS11 | 握手完成時才被拒（連上時來源數還沒滿、送 `Hello` 之前被別的來源占滿）：直接斷線、收不到 `Welcome`，算進 `mr_ws_close_total{code="1006"}` | L3 `TestEstablishRejectedIsCountedAsClose`（#209 審查建議；實作前紅在「沒有指標 mr_ws_close_total{code=1006}」） |
 | MS12 | 前端碰到升級之前就被拒（429／503，瀏覽器只看到 error 與 1006、沒有 open）：照斷線的退避節奏重連（250、500、1000、2000 ms），沒連上不送任何訊息，同一局最多 5 次 | `connection.test.ts` 的「升級之前就被拒」（#209 審查建議；改成「沒連上過就立刻重連」時只有這條紅） |
 
-部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 16 條連線。部署包的 `deploy/bundle/check.sh` 已經擋（驗收 E4）。
+部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 16 條連線。部署包的範本檢查 `deploy/bundle/lint.sh` 已經擋（驗收 E4）。
 Helm 圖表（`deploy/helm`）預設不設 `MR_TRUSTED_PROXIES`、Service 只開 ClusterIP，經 port-forward 進來的連線都是同一個來源：在叢集上用多個 bot 演練時要另外調高 `MR_CONN_*` 與 `MR_GUEST_PER_MIN`（這個分支不改圖表）。

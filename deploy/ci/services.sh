@@ -11,7 +11,7 @@
 #       services.sh dirs <能力…>                 同時宣告了這些能力（server、web）的服務的原始碼目錄，映像建置用（Dockerfile 的 SERVER_DIRS、WEB_DIRS）
 #       services.sh kind <id>                    game 或 platform（部署包依它選單元）
 #       services.sh envs <id>                    平台服務放哪些環境（宣告的 envs）；遊戲放哪個環境看上面的清單
-#       services.sh ids                          宣告了的平台服務（不分環境與能力），以空白分隔；部署包檢查用它找不該出現的權杖
+#       services.sh ids                          宣告了的平台服務（不分環境與能力），以空白分隔；範本檢查（deploy/bundle/lint.sh）用它找不該出現的權杖
 #       services.sh env-of <專案>                這個專案是哪個環境（arcade-next 是 next、arcade 是 prod），部署包靠它決定收不收平台服務
 #       services.sh check                        只檢查宣告（其他用法每次也都先檢查）
 # 哪個環境放哪些：
