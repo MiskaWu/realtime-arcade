@@ -6,7 +6,7 @@
 
 分三張 PR，照順序：設計（ML1）→ GM 那一側（ML2–ML8，只動 `platform/`）→ 搶記憶體的唯讀監聽與部署表的列（ML9–ML17，只動搶記憶體與 `deploy/`，排在 D 線搶記憶體統計那張合併之後，共用它加的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 與 `svc_memory_rush`）。第二張先合也安全：沒給 `MR_GM_MEMORY_RUSH_PORT` 時搶記憶體的列只有說明，畫面標沒接上。
 
-不在這一項：跨局錢包（要擁有者拍板）；在遊戲畫面露出玩家編號或局號（介面變更，照 `docs/ui-design.md` 另立）；正式站的查詢（正式環境的 GM 不接遊戲，ADR-0005 決策 5）。
+不在這一項：跨局錢包（擁有者 2026-12-16 拍板：搶記憶體維持只查詢，不加跨局積分）；在遊戲畫面露出玩家編號或局號（介面變更，照 `docs/ui-design.md` 另立）；正式站的查詢（正式環境的 GM 不接遊戲，ADR-0005 決策 5）。
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
@@ -20,10 +20,10 @@
 | ML8 | 局紀錄的轉接器經 svclink 讀，兩個位子任一個回就用；只認 `platform/gm/testdata/matchlink_examples.json` 上的形狀，其他一律是「查不到確定的結果」；正式環境搶記憶體的列沒有查詢 | `gamelink` 的測試、`config_test.go` |
 | ML9 | 開關：有 `MR_GM_PORT` 且 `MR_STAGE=next` 才開；`prod` 或沒設不開並記警告；`MR_STAGE` 其他值與 `MR_GM_LOOKUPS_PER_HOUR` 不合（非正整數、超過 3,600）伺服器不啟動 | `config` 的表格測試 |
 | ML10 | 只收 GM 的身分（其他身分握手失敗）；綁在 edge 位址；公開埠與管理埠沒有 `/gm/v1/` 的路徑（404）；收到停機訊號時先關 | L3 整合測試 |
-| ML11 | 只讀：只有 GET 路由；查詢在 `READ ONLY` 交易、帶 2 秒等待上限；L3 對真的 PostgreSQL 查清單與明細各一次，前後各表的列數與內容雜湊相同 | L3 整合測試 |
+| ML11 | 只讀：只有 GET 路由；查詢在 `READ ONLY` 交易、帶 2 秒等待上限，整個請求另有 2 秒總期限、包含向連線池借連線的等待（#308 設計審查第 4 點）；L3 對真的 PostgreSQL 查清單與明細各一次，前後各表的列數與內容雜湊相同 | L3 整合測試 |
 | ML12 | 回應的鍵集合逐欄比對 §9 的表：沒有連線位址、裝置資訊、名稱、建立時間、演練欄位、種子、其他座位；同局其他真人的座位查不到（用他的局號加別人的玩家編號回 404） | L3 整合測試 |
-| ML13 | 上限：範圍超過 7 天、早於 90 天、晚於今天、只給一個日期回 400；清單 50 局與游標接得上、不重不漏；明細超過 500 筆回 503；同時第 3 個查詢回 503 `busy`；每小時上限到了回 503 | 處理程式的單元測試、L3 |
-| ML14 | 進行中的局查不到；局落庫之後查得到；被統計守門擋下的局照樣查得到；bot 座位查不到 | L3 整合測試 |
+| ML13 | 上限：範圍超過 7 天、早於 90 天、晚於今天、只給一個日期、`from` 晚於 `to` 回 400；清單 50 局與游標接得上、不重不漏，偽造或別人的游標只會縮小結果；明細的局也受 90 天限制（#308 設計審查第 5 點）；局號與玩家編號的 `.`、`..` 不碰資料庫（#316 資安審查）；明細超過 500 筆回 503；同時第 3 個查詢回 503 `busy`；每小時上限到了回 503 | 處理程式的單元測試、L3 |
+| ML14 | 進行中的局查不到；局落庫之後查得到；被統計守門擋下的局照樣查得到；bot 座位查不到；演練玩家照樣查得到、回應不帶演練欄位，寫進 protocol.md §9（#308 設計審查第 7 點） | L3 整合測試 |
 | ML15 | 用正式的兩個查詢在 PostgreSQL 18 跑 `EXPLAIN (ANALYZE, BUFFERS)`，清單走 `match_players_day_idx`、明細走 `mr_settlements_key` 與 `mr_refunds_key`，結果存進 `games/memory-rush/perf/explain/` | 檔案與 PR 說明 |
 | ML16 | 部署：預備站加 `memory-rush MR_STAGE next`、`memory-rush MR_GM_PORT` 與 GM 的 `MR_GM_MEMORY_RUSH_PORT`（同一個值、成對）；不另加 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT`、`svc_memory_rush`（D 線那張已有）；正式包沒有任何一列；`check.test.sh` 原本「搶記憶體不帶 `MR_STAGE`」改成「預備有、正式沒有」 | `deploy/bundle/check.test.sh`、`per-env.sh` |
 | ML17 | RULES.md 加「GM 監聽（唯讀）」一列指向上面的測試；撤回只要刪掉 ML16 那一對埠（protocol.md §9「撤回」） | `scripts/check-game-conformance.sh` |
