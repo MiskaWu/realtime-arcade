@@ -27,6 +27,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/config"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim"
 	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/sim/rules"
+	"github.com/MiskaWu/realtime-arcade/games/baccarat/internal/table"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/baccarat/v1"
 	"github.com/MiskaWu/realtime-arcade/platform/fairness"
 	"github.com/MiskaWu/realtime-arcade/platform/session"
@@ -55,6 +56,7 @@ var looseConn = config.ConnLimits{PerSource: 1 << 14, Pending: 1 << 14, MaxSourc
 func rigConfig() config.Config {
 	return config.Config{
 		JWTSecret: []byte("l3-integration-secret-0123456789abcdef"), GuestPerMin: 10, ShutdownTimeout: 40 * time.Second, Conn: looseConn,
+		SeatsPerBlock: table.Seats, // 同上：同一區塊的座位上限放寬到整桌（座位上限的測試另外收緊，見 TestSeatsPerBlockWithLiveConnections）
 	}
 }
 
@@ -520,6 +522,14 @@ func (r *rig) dialFrom(l *pb.GuestLoginResponse, realIP string) *client {
 	return c
 }
 
+// viaEdge 讓所有請求都像是經 edge 轉來（對端是受信任的代理，X-Real-IP 才算數）。
+func viaEdge(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		req.RemoteAddr = edge + ":40000"
+		h.ServeHTTP(w, req)
+	})
+}
+
 // drain 讀到連線結束，回收到幾則下行訊息與關線碼。
 func (c *client) drain() (int, websocket.StatusCode) {
 	n := 0
@@ -538,12 +548,7 @@ func TestSourceLimitWithLiveConnections(t *testing.T) {
 		cfg := rigConfig()
 		cfg.Conn = config.ConnLimits{PerSource: 2, Pending: 8, MaxSources: 8, BlockPending: 2, BlockSources: 8}
 		cfg.TrustedProxies = []netip.Addr{netip.MustParseAddr(edge)}
-		r := newRigWith(t, cfg, func(h http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				req.RemoteAddr = edge + ":40000" // 所有請求都經 edge 轉來
-				h.ServeHTTP(w, req)
-			})
-		})
+		r := newRigWith(t, cfg, viaEdge)
 
 		// 同一來源：兩條完成握手、入座；第三條在升級之前就被拒，別的來源照常入座
 		seated := make([]*client, 0, 3)

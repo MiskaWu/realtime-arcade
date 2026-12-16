@@ -224,3 +224,46 @@ func TestConnLimitsKeepMemoryBound(t *testing.T) {
 		t.Errorf("區塊的值要是全站的 1/8：來源數 %d／%d、未完成握手 %d／%d", l.BlockSources, l.MaxSources, l.BlockPending, l.Pending)
 	}
 }
+
+// 同一區塊的座位上限（table.md §1、§3 SEATS_PER_BLOCK）：正式環境不給、用規格值（0 表示沒給，app 換成牌桌的常數）；
+// 演練與本機多 bot 都從同一個位址連，要能調高。給了就要是正整數；上界（全桌座位數）由 app 檢查。
+func TestSeatsPerBlock(t *testing.T) {
+	tests := []struct {
+		name string
+		v    string
+		want int
+		err  error
+	}{
+		{"沒給是 0（用規格值）", "", 0, nil},
+		{"調高", "100", 100, nil},
+		{"一照收", "1", 1, nil},
+		{"零不合法", "0", 0, ErrInvalid},
+		{"負數不合法", "-1", 0, ErrInvalid},
+		{"非數字", "x", 0, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"MR_TEST_MODE": "1"}
+			if tt.v != "" {
+				env["MR_SEATS_PER_BLOCK"] = tt.v
+			}
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err == nil && c.SeatsPerBlock != tt.want {
+				t.Errorf("SeatsPerBlock = %d，要 %d", c.SeatsPerBlock, tt.want)
+			}
+			if err == nil {
+				m := c.Masked()
+				i := slices.Index(m, any("seats_per_block"))
+				if i < 0 || i+1 >= len(m) {
+					t.Fatalf("設定摘要沒有 seats_per_block：%v", m)
+				}
+				if want := map[bool]any{true: "規格值", false: tt.want}[tt.want == 0]; m[i+1] != want {
+					t.Errorf("設定摘要的 seats_per_block = %v，要 %v", m[i+1], want)
+				}
+			}
+		})
+	}
+}

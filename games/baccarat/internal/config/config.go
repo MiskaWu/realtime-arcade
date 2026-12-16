@@ -27,6 +27,7 @@ type Config struct {
 	TestMode        bool       // 公開埠綁本機時允許預設密鑰
 	GuestPerMin     int        // 每個來源每分鐘的訪客登入上限（來源：IPv4 單一位址、IPv6 一個 /64）
 	Conn            ConnLimits // 每來源的連線上限（protocol.md §5.3）
+	SeatsPerBlock   int        // 同一區塊在真人桌最多幾位玩家（table.md §1、§3 SEATS_PER_BLOCK）；0 = 沒給，用規格值
 	ShutdownTimeout time.Duration
 	AllowedOrigins  []string     // WebSocket Origin 白名單；空 = 只允許同源
 	TrustedProxies  []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
@@ -94,6 +95,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.Conn, err = loadConn(get); err != nil {
 		return c, err
+	}
+	// 同一區塊的座位上限（table.md §3 SEATS_PER_BLOCK）：正式環境不給、用規格值（0）；本機演練與多 bot 都從同一個位址連，用它調高。
+	// 上界（全桌座位數）由 app 檢查：座位數定義在牌桌。
+	if v := get("MR_SEATS_PER_BLOCK", ""); v != "" {
+		if c.SeatsPerBlock, err = strconv.Atoi(v); err != nil || c.SeatsPerBlock < 1 {
+			return c, fmt.Errorf("MR_SEATS_PER_BLOCK 要是正整數: %w", ErrInvalid)
+		}
 	}
 	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
 	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
@@ -392,11 +400,15 @@ func ms(s string) (time.Duration, error) {
 
 // Masked 回傳可以印進日誌的設定（祕密遮罩）。
 func (c Config) Masked() []any {
+	var perBlock any = c.SeatsPerBlock
+	if c.SeatsPerBlock == 0 {
+		perBlock = "規格值" // 沒給：用牌桌的 SEATS_PER_BLOCK（table.md §3）
+	}
 	return []any{
 		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
-		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
+		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources, "seats_per_block", perBlock,
 		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot,
 		"ops_keys", len(c.OpsKeys), "stage", c.Stage, "gm_port", c.GMPort, "gm_cap_per_adjust", c.GMCapPerAdjust, "gm_cap_per_hour", c.GMCapPerWindow,
 		"build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),

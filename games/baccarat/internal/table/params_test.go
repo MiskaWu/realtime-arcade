@@ -23,6 +23,7 @@ func TestParamsMatchTableSpec(t *testing.T) {
 		"RESULT_HOLD":       {ms(ResultHold)},
 		"CLOSE_RETRY":       {ms(closeRetryFirst), ms(closeRetryCap)},
 		"TABLE_SEATS":       {Seats},
+		"SEATS_PER_BLOCK":   {SeatsPerBlock},
 		"INPUT_QUEUE":       {inputQueue},
 		"BET_IDS_PER_ROUND": {BetIDsPerRound},
 		"DEDUPE_ROUNDS":     {dedupeRounds},

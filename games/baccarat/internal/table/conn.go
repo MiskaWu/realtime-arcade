@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -143,6 +144,8 @@ type conn struct {
 	ws     *websocket.Conn
 	player ledger.PlayerID
 	name   string
+	block  netip.Prefix // 連線來源所在的區塊（table.md §1「同一區塊的座位上限」）；capped 為 false 時沒有意義
+	capped bool         // 經過平台的每來源上限（有票）才算進同一區塊的座位上限
 	out    chan []byte
 	stop   chan closeReason // 容量 1
 	once   sync.Once
@@ -153,6 +156,34 @@ func newConn(ws *websocket.Conn, player ledger.PlayerID, name string) *conn {
 	c := &conn{ws: ws, player: player, name: name, out: make(chan []byte, outQueueCap), stop: make(chan closeReason, 1)}
 	c.alive.Store(true)
 	return c
+}
+
+// cappedBy 記下這條連線的來源（平台每來源上限給的鍵），讓它算進同一區塊的座位上限（table.md §1）。
+func (c *conn) cappedBy(src netip.Prefix) {
+	c.block, c.capped = blockOf(src), true
+}
+
+// 區塊的前綴長度：IPv4 /24、IPv6 /48，和平台每來源上限的區塊相同（table.md §1）。
+const (
+	ipv4BlockBits = 24
+	ipv6BlockBits = 48
+)
+
+// blockOf 是來源所在的區塊。平台的區塊沒有對外，這裡照同一條規則算，TestBlockMatchesSourceLimit 照平台的行為比對；
+// 零值（對端位址解不開）自成一個區塊，所有這種連線一起算（寧可一起擋）。
+func blockOf(src netip.Prefix) netip.Prefix {
+	if !src.IsValid() {
+		return netip.Prefix{}
+	}
+	bits := ipv6BlockBits
+	if src.Addr().Is4() {
+		bits = ipv4BlockBits
+	}
+	p, err := src.Addr().Prefix(bits)
+	if err != nil { // 來源的前綴一定比區塊長，不會發生
+		return netip.Prefix{}
+	}
+	return p
 }
 
 // offer 非阻塞地排入一則訊息；佇列滿回 false。
@@ -282,6 +313,9 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := newConn(ws, ledger.PlayerID(claims.Sub), claims.Name)
+	if tk := sourcelimit.FromContext(ctx); tk != nil { // 正式的 /v1/ws 一定經過每來源上限；同一區塊的座位上限用它給的來源（table.md §1）
+		c.cappedBy(tk.Source())
+	}
 	writerDone := make(chan struct{})
 	go func() {
 		defer close(writerDone)
@@ -290,7 +324,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := t.Join(ctx, c); err != nil {
 		why := closeInternal
 		switch {
-		case errors.Is(err, ErrFull), errors.Is(err, ledger.ErrFull): // 帳本沒有可以移除的玩家，也是坐不下
+		case errors.Is(err, ErrFull), errors.Is(err, ErrBlockFull), errors.Is(err, ledger.ErrFull): // 同一區塊滿額、帳本沒有可以移除的玩家，也是坐不下
 			why = closeFull
 		case errors.Is(err, ErrClosed):
 			why = closeShutdown
