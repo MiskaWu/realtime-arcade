@@ -27,7 +27,8 @@ games:
     launch_day: "2026-12-11"
     memory_store: true
     public:
-      enabled: false
+      enabled: true
+      opened_at: "2026-12-16T00:41:00+08:00"
       allow_deployed_build: true
   - id: baccarat
     name: 百家樂

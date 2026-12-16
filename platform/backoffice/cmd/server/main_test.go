@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -139,14 +140,14 @@ func TestStageSelectsMode(t *testing.T) {
 	}
 }
 
-// 驗收 BR4：預備站的正式模式沒有示範標示；三款都還沒有公開的資料，各自顯示「檢查中」，沒有任何數字；
+// 驗收 BR4：預備站的正式模式沒有示範標示；三款都還沒有公開的資料，各自顯示一個狀態、沒有任何數字；
 // 頁面寫明只顯示目前部署版本上的演練（SPEC §11 預備環境的寫法）。
-// 驗收 BR13：預備站設定打開了百家樂，後台讀部署掛的內部連線憑據與百家樂的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
-// 少了任何一樣就不啟動，不會默默少問一款。這裡連不到百家樂（名稱查不到），頁面照舊沒有數字。
+// 驗收 BR13、BR15：預備站設定打開了百家樂與老虎機，後台讀部署掛的內部連線憑據與兩款各自的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
+// 少了任何一樣就不啟動，不會默默少問一款。這裡連不到遊戲（名稱查不到），頁面照舊沒有數字。
 func TestLiveModeHasNoDemoLabel(t *testing.T) {
 	ca := svclinktest.NewCA(t)
 	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
-	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4", "MR_OPS_KEY_BACCARAT": key}
+	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4", "MR_OPS_KEY_BACCARAT": key, "MR_OPS_KEY_SLOTS": key}
 	host := hostOf(envOf(env))
 	host.ReadFile = func(p string) ([]byte, error) {
 		if p != "/run/secrets/svc" {
@@ -161,12 +162,16 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 	noFile := host
 	noFile.ReadFile = hostOf(envOf(env)).ReadFile
 	if _, err := newApp(slog.New(slog.DiscardHandler), noFile, t.TempDir()); err == nil {
-		t.Error("打開了百家樂卻沒有內部連線的憑據，應該不啟動")
+		t.Error("打開了遊戲卻沒有內部連線的憑據，應該不啟動")
 	}
-	noKey := hostOf(envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4"}))
-	noKey.ReadFile = host.ReadFile
-	if _, err := newApp(slog.New(slog.DiscardHandler), noKey, t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
-		t.Errorf("打開了百家樂卻沒有它的營運金鑰（MR_OPS_KEY_BACCARAT），應該不啟動，得到 %v", err)
+	for _, missing := range []string{"MR_OPS_KEY_BACCARAT", "MR_OPS_KEY_SLOTS"} {
+		e := maps.Clone(env)
+		delete(e, missing)
+		noKey := hostOf(envOf(e))
+		noKey.ReadFile = host.ReadFile
+		if _, err := newApp(slog.New(slog.DiscardHandler), noKey, t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
+			t.Errorf("打開的遊戲少了一把營運金鑰（%s），應該不啟動，得到 %v", missing, err)
+		}
 	}
 
 	a, err := newApp(slog.New(slog.DiscardHandler), host, t.TempDir())
@@ -184,7 +189,10 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 			t.Errorf("頁面應該有 %q", s)
 		}
 	}
-	if n := strings.Count(body, "檢查中"); n < 3 {
-		t.Errorf("三款都還沒開放，應該各標「檢查中」，只找到 %d 次", n)
+	// 每款恰好一個狀態、都沒有數字：沒打開的搶記憶體「還在檢查」；打開的百家樂與老虎機連不到，「這次沒拿到完整資料」
+	for s, want := range map[string]int{"這款遊戲還在檢查，暫不公開。": 1, "這次更新沒拿到完整的資料，為了不顯示錯的數字先隱藏，下次更新會再試。": 2} {
+		if n := strings.Count(body, s); n != want {
+			t.Errorf("「%s」應該出現 %d 次（每款一次），得到 %d 次", s, want, n)
+		}
 	}
 }
