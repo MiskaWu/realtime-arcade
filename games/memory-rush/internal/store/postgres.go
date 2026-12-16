@@ -34,7 +34,8 @@ const requireAuth = "scram-sha-256"
 type Postgres struct {
 	pool  *pgxpool.Pool
 	q     *sqlc.Queries
-	fence fence // 完整界線的寫入登記（fence.go）
+	fence fence                               // 完整界線的寫入登記（fence.go）
+	gmTx  func(context.Context, pgx.Tx) error // 測試用：GM 查詢的交易設好之後呼叫（驗唯讀與等待上限）；nil = 不呼叫
 }
 
 // OpenPostgres 建立連線池並確認連得上。只接受 SCRAM 驗證（requireAuth）。
