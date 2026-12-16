@@ -565,11 +565,13 @@ p {
   margin-right: calc(8 * var(--u));
   vertical-align: middle;
 }
+/* 下內距：捲到底時最後一行和底緣留一段空，不貼著底緣像被切掉一半（UX 審查；e2e/staging/layout.spec.ts 量） */
 .cols {
   display: grid;
   grid-template-columns: 1.1fr 1fr;
   gap: calc(26 * var(--u));
   min-height: 0;
+  padding-bottom: max(12px, calc(16 * var(--u)));
   overflow-y: auto;
   align-content: start;
 }

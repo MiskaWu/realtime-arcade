@@ -29,3 +29,22 @@ for (const [title, reserve] of [
     expect(after !== 'none' && after !== 'normal').toBe(reserve);
   });
 }
+
+// 說明頁捲到底，最後一行和捲動區的底緣要留一段空（UX 審查：橫放時最後一句貼著底緣、看起來被切掉一半）。
+// 捲動區沒有下內距時，捲到底最後一行只離底緣 1px；留的空至少半行字高。
+for (const title of ['neon-orchard', 'neon-quarry', 'neon-geode', 'neon-hive']) {
+  test(`${title} 說明頁捲到底，最後一行不貼底緣`, async ({ page }) => {
+    await open(page, `?title=${title}`);
+    await page.click('button.help');
+    const gap = await page.locator('section.sheet .cols').evaluate((c) => {
+      c.scrollTop = c.scrollHeight;
+      const lines = [...c.querySelectorAll<HTMLElement>('p, li, td, th')].filter(
+        (e) => e.offsetParent !== null,
+      );
+      const bottom = Math.max(...lines.map((e) => e.getBoundingClientRect().bottom));
+      const lineHeight = parseFloat(getComputedStyle(c).fontSize);
+      return (c.getBoundingClientRect().bottom - bottom) / lineHeight;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0.5);
+  });
+}
