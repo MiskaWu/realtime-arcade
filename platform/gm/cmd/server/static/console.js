@@ -160,6 +160,8 @@
   let session = null; // { token, expires_at, demo }：demo 是示範身分的權杖，重新整理後權杖失效時靠它決定回到哪一段
   let me = null; // GET /v1/me
   let games = []; // GET /v1/info 的 games
+  // gameOf 查一款遊戲；不在清單上的當成沒接上。定義在用到它的函式之前，載入時就呼叫也不會踩到還沒初始化的常數。
+  const gameOf = (id) => games.find((g) => g.id === id) || { connected: false };
   let personas = []; // GET /v1/demo/personas
   // 上限由服務給（GET /v1/me 的 limits）。少了任何一項、或不是該有的整數時，頁面不知道該擋多少：
   // limitsOk 為 false，金額一律擋下並寫明原因，不拿缺的欄位去比大小（undefined 比什麼都是 false，等於放行）。
@@ -1034,7 +1036,6 @@
     refresh(false);
     showResult("bad", "沒有生效", writeFail(r.status, r.data));
   });
-  const gameOf = (id) => games.find((g) => g.id === id) || { connected: false };
 
   // ---- 待決申請 ----
   const reqList = byId("req-list");
