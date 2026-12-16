@@ -94,13 +94,13 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 用戶端（前端、Go 與 Python bot）的請求與配對回的 `v1/ws` 都是相對參照，對服務根解析（protocol.md §4）。
 - 內容安全政策（#114 P-06）：每款那段的第一層帶一行強制的 `Content-Security-Policy`，這個前綴底下的每個回應都有（大廳另有自己的）。只放行自己網域；
   例外只有 `img-src data:`（老虎機的網站小圖示，以及 Vite 預設把 4 KB 以下的圖片內嵌成 `data:` 網址）和明寫的 `wss://<網域>`。
-  例外與理由的唯一出處是 `check.sh` 的例外表 `csp_allow`，表外的指令與來源 `check.sh` 都擋（eval、內嵌腳本與樣式、外部字型網站都不放行）；
+  例外與理由的唯一出處是產出端檢查 `site-check.sh` 的例外表 `csp_allow`，表外的指令與來源它都擋（eval、內嵌腳本與樣式、外部字型網站都不放行）；
   那一行以外動到這個標頭的寫法（區塊寫法、帶比對器、`header_down`、名稱帶萬用字元或變數、站台最外層）與 `import` 也擋。
   只回報（`-Report-Only`）只准在預備環境用來試新政策，L6 照樣收違規；正式環境只收強制的（沒有 `report-uri`，只回報在正式等於沒有政策）。
   搶記憶體的 PixiJS 預設用 eval 產生著色器的同步程式，強制時遊戲起不來，所以前端改載入官方的 `pixi.js/unsafe-eval`。
   `site.test.sh` 驗每個回應恰好帶一個、值和站台設定裡的相同；不同遊戲的政策要分開時，先把例外表改成每款一欄。
 
-`check.sh` 釘住字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是大廳、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
+產出端檢查 `site-check.sh`（`build.sh` 產生之後跑）釘住代入之後的字面（保留查詢字串的 308、`handle_path`、兩段的健康檢查路徑、每個 `reverse_proxy` 含一行寫法都帶 `header_up X-Real-IP {client_ip}`、根目錄是大廳、不改寫 Host；`@internal` 的正則拿一組該擋與不該擋的路徑實際比對），
 `site.test.sh` 實際跑 Caddy 驗行為（含一個 `/readyz` 回 503 的排空位子，以及 edge-caddy 全域 `trusted_proxies` 的三種設法）。
 
 沒選的做法：每款一個子網域，每款要多一筆 DNS 與憑證。
@@ -113,15 +113,15 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 - 怎麼送出：`build.sh` 呼叫 `web-lobby/render.sh <上架的> <試營運的> <這個環境的服務…>` 產生整頁（前兩段來自 `services.sh released`、`services.sh trial`），寫進站台設定的 `respond <<LOBBY_HTML … LOBBY_HTML 200`，由 edge-caddy 直接回。
   不多一個常駐容器（主機記憶體），也不用改平台：edge-caddy 讀不到部署包以外的檔，站台設定是唯一放得進去的地方。
-  代價是整頁只能是一個檔：不用腳本；各款的主視覺與道具小圖是 `web-lobby/img/` 的 WebP，由 `render.sh` 內嵌成 `data:` 網址（每張 ≤ 40,000 B、合計 ≤ 420,000 B，三款遊戲都放、老虎機五款各一筆時整頁約 580 KB，頁面不快取所以每次進大廳都整頁下載）；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
+  代價是整頁只能是一個檔：不用腳本；各款的主視覺與道具小圖是 `web-lobby/img/` 的 WebP，由 `render.sh` 內嵌成 `data:` 網址（每張 ≤ 40,000 B、合計 ≤ 420,000 B，三款遊戲都放、老虎機五款各一筆時整頁約 580 KB，頁面不快取所以每次進大廳都整頁下載）；頁面裡不能有 Caddy 會換掉的字樣（「`{` 後面緊接非空白」：佔位、讀主機檔案的 `{file.…}`、環境變數；反斜線加大括號），目錄文字的大括號由 `render.sh` 跳脫，`render.sh` 與 `site-check.sh` 都擋，`site.test.sh` 逐字比對 Caddy 送出的內容。
 - 標頭：`Content-Type: text/html; charset=utf-8`、`Cache-Control: no-cache`（列哪幾款跟著部署變）、CSP `default-src 'none'; img-src data:; style-src 'unsafe-inline'`（不准腳本、不准任何網址的資源；圖只收頁面裡內嵌的）、`X-Content-Type-Options: nosniff`。
   圖為什麼是 `img-src data:` 而不是另外送圖檔再放行 `'self'`（2026-12-10，平台美術線）：edge-caddy 讀不到部署包以外的檔，另外送圖要改平台；`data:` 只放行頁面自己帶的圖，不會向任何網址發請求，比放行同源（會連帶放行各款遊戲底下的檔）範圍小。
-  `script-src` 沒有放行（落到 `default-src 'none'`）。`check.sh` 釘住整條 CSP、擋頁面裡內嵌 WebP 以外的 `url(`；`site.test.sh` 從 Caddy 實際送出的標頭逐條拆開驗。
+  `script-src` 沒有放行（落到 `default-src 'none'`）。`site-check.sh` 釘住整條 CSP、擋頁面裡內嵌 WebP 以外的 `url(`；`site.test.sh` 從 Caddy 實際送出的標頭逐條拆開驗。
 - 什麼時候更新：預備環境每次 `main` 部署（`web-lobby/**` 與 `release/manifest.json` 都在 `image.yml` 的觸發路徑裡，上架後「預覽版」會跟著拿掉）；正式環境只在上架時（`release.yml`）。
 - 加一款：`web-lobby/catalog.json` 的 `games` 加一筆，連同寬、直兩張主視覺（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有那一筆，產生部署包就失敗。
 - 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲清單後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
   那一格是「開啟」連到 `/<後台>/`，站台設定照遊戲接一段 `game/site.caddy`（剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`）。沒部署的不列、網址落到最後的 404；一格都沒有時整個後台區不出現。
-  `check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/backoffice/`、`/gm/` 是 404，另外起一份放了 GM 後台與營運後台的站台設定驗轉送與連結。
+  `site-check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/backoffice/`、`/gm/` 是 404，另外起一份放了 GM 後台與營運後台的站台設定驗轉送與連結。
 - L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列；後台每一格的「開啟」頁面與 `/<後台>/healthz` 都 200）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
 - 已知限制（#113 資安快審，低）：大廳的回應沒帶 `Strict-Transport-Security` 與 `Referrer-Policy`。頁面不用腳本、不載入外部資源、只連到同網域的 `/<id>/`，影響小；要加時在 `handle @lobby` 加 `header`，HSTS 也可以在網域層設，兩者現在都沒設。
 
@@ -143,7 +143,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 
 | 項目 | 內容 |
 |---|---|
-| 設定 | 讀和搶記憶體同名的變數：`MR_ADDR`（`0.0.0.0:8080`）、`MR_ADMIN_ADDR`（`127.0.0.1:9090`）、`MR_WEB_DIR`（`/app/<id>/web`）、`MR_SHUTDOWN_TIMEOUT_MS`（`30000`）、`MR_TRUSTED_PROXIES`（`172.30.0.2`）、`MR_JWT_SECRET`、`MR_BUILD_VERSION`（映像的標籤，預備環境是 `sha-` 加 7 位十六進位；統計的部署版本回報它，營運後台的允許版本是同一個值，`check.sh` 擋它對不上 `Image`）。沒有 `MR_DATABASE_URL`，也連不到資料庫 |
+| 設定 | 讀和搶記憶體同名的變數：`MR_ADDR`（`0.0.0.0:8080`）、`MR_ADMIN_ADDR`（`127.0.0.1:9090`）、`MR_WEB_DIR`（`/app/<id>/web`）、`MR_SHUTDOWN_TIMEOUT_MS`（`30000`）、`MR_TRUSTED_PROXIES`（`172.30.0.2`）、`MR_JWT_SECRET`、`MR_BUILD_VERSION`（映像的標籤，預備環境是 `sha-` 加 7 位十六進位；統計的部署版本回報它，營運後台的允許版本是同一個值；範本寫成 `__BUILD__`，`build.sh` 照映像的標籤代入，範本檢查 `lint.sh` 擋其他寫法）。沒有 `MR_DATABASE_URL`，也連不到資料庫 |
 | 健康 | 公開埠有 `/healthz`、`/readyz`；起來後一分鐘內 `/readyz` 要回 200，否則這次部署失敗 |
 | 關機 | 收到 SIGTERM 後 `/readyz` 改回 503，30 秒內結束；45 秒還沒結束會被強制停掉 |
 | 限制 | 128 MB 記憶體、半顆 CPU；唯讀檔案系統、非 root、沒有 shell |
@@ -189,33 +189,27 @@ GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預
 上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫、不掛卷；秘密只掛「依環境的設定」列給它的（預備站是正式帳號的設定檔與內部連線憑據，正式站什麼都不掛）；
-環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT` 與 `MR_STAGE`，名單是 `check.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
-營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（預備站是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」；正式站沒有）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `check.sh` 的 `plat_volume` 的能掛卷，而且只掛自己的（驗收 d-backoffice-real BR12）；
-環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是 `check.sh` 的 `plat_env` 裡它自己那一列。
-`check.sh` 另外擋：專案不是預備也不是正式（不知道環境，依環境的檢查無從核對）；營運後台與 GM 的 `MR_STAGE` 不等於這個專案的環境（營運後台：正式環境寫成 `next` 就會去連遊戲，預備環境漏寫就一直是示範；GM：正式環境寫成 `next` 就收得下正式帳號與接遊戲的設定，預備環境漏寫就帶著那些設定起不來）、遊戲與營運後台的 `MR_BUILD_VERSION` 不等於自己映像的標籤（預備環境另外要是 `sha-` 加 7 位十六進位，營運後台照這個格式核對）、其他單元帶這兩個變數；`build.sh` 不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT` 與 `MR_STAGE`，名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（預備站是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」；正式站沒有）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `lint.sh` 的 `plat_volume` 的能掛卷，而且只掛自己的（驗收 d-backoffice-real BR12）；
+環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列。
+環境與部署版本只從參數來：`build.sh` 不收不認得的專案（不知道環境，依環境的設定與檢查無從核對），不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像，預備環境的標籤要是 `sha-` 加 7 位十六進位（營運後台照這個格式核對）。
+範本檢查 `lint.sh` 釘住營運後台與 GM 的範本寫 `MR_STAGE=__STAGE__`（寫錯時，營運後台在正式環境會去連遊戲、在預備環境一直是示範；GM 在正式環境收得下正式帳號與接遊戲的設定）、遊戲與營運後台的範本寫 `MR_BUILD_VERSION=__BUILD__`，其他單元的範本不帶這兩個變數。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **接遊戲**：預備站的 GM 經 svclink 呼叫百家樂與老虎機的 GM 監聽改它們的帳本、查搶記憶體的局紀錄（ADR-0006；搶記憶體只有唯讀的查詢，`games/memory-rush/docs/spec/protocol.md` §9），全部照「依環境的設定」、只在預備站：
 GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）、`MR_GM_BACCARAT_PORT`、`MR_GM_SLOTS_PORT` 與 `MR_GM_MEMORY_RUSH_PORT`；百家樂、老虎機與搶記憶體各掛自己的 `svc_baccarat`、`svc_slots`、`svc_memory_rush`，帶 `MR_STAGE=next`、`MR_GM_PORT`（和 GM 連它的同一個埠，三款都是 9200）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。正式包三款都不帶 `MR_STAGE`，也就不開 GM 監聽。老虎機三款共用一個監聽，款式在路徑裡；調整的上限用遊戲伺服器的預設（ADR-0006 決策 6，每個位子各算一份），部署不放大。
 每一邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）。
 營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定、只在預備站：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
-老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對）。
+老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對產出的單元）。
 表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂、老虎機與搶記憶體。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
 演練流量（驗收 d-backoffice-real BR14）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己、只在預備站）才開演練登入與演練桌。每次部署預備站後，`image.yml` 的 `drill-next` 對這幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。同一把憑證要放兩處，值相同：Parameter Store 的 `/arcade-next/drill_key_<遊戲>`（伺服器）與 repo secret `ARCADE_NEXT_DRILL_KEY_<遊戲>`（演練 bot）；表上多給一款，`drill-next` 也要多接一個 `DRILL_KEY_<遊戲>`，漏接時 `drill.sh` 一輪都不跑就失敗；`scripts/check-workflow-secrets.sh` 的 `drill` 清單也要加那個名稱，而且只准在 `image.yml` 引用。`drill.sh` 只對 `image.yml` 的 `NEXT_DOMAIN` 跑，一開始就把憑證從環境拿掉，只有呼叫 bot 那一步經 `MR_DRILL_KEY` 拿到。
 
-- 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（`check.sh` 擋 `next`）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收：`build.sh` 擋，`check.sh` 也擋。
-- `check.sh` 擋（平台服務，服務清單照 `deploy/services.json`）：任何單元都不拿平台服務的權杖（秘密名稱不分大小寫）、不寫 `MR_<服務>_…` 變數（只收「依環境的設定」給這個單元的，例如百家樂的 `MR_GM_PORT`），也不開內部端點（`MR_ADDR`、`MR_ADMIN_ADDR` 以外的 `MR_<X>_ADDR`）；
-  平台服務自己的單元只放進 `envs` 列了的環境、只加入 edge、不收 `Exec=`、`Requires=`、`After=`、卷只有 `check.sh` 的 `plat_volume` 列了的服務能掛（只掛自己的）、秘密只掛表上給它的、環境變數只收範本的鍵（`check.sh` 的 `plat_env`）與「依環境的設定」給它的而且值不帶網址、映像和搶記憶體的一樣、進入點是 `/app/<服務>/server`；
-  `quadlet/` 裡不放資料夾（drop-in 一律不收）；專案的網路只有 `<專案>.network`；管理埠只綁 `127.0.0.1`。
-  對外服務的 edge 別名一律寫成 `Network=edge.network:alias=<專案>-<id>-%i`；`NetworkAlias=` 不和逐網路的別名並用（範本只用逐網路的別名）。
-- `check.sh` 擋（每個單元）：契約是單元的每一行只收範本（`build.sh` 從 `templates/`、`game/`、`services/` 產生）會產生的寫法，其他一律擋；還沒綁的是「哪個單元能寫哪些鍵與值」（平台服務的單元已照上一段綁），終局是逐行對照範本，另開追蹤（[D-2026-12-10-B-01](../docs/decisions/2026-12-10-B-01.md)）。
-  每一行是範本的樣子：段名整行是 `[段]`、一個段在一個檔裡只寫一次；設定是行首不加空白、不含控制字元的 `鍵=值`。
-  單元檔名只收範本產生的那幾種（`.container`、`.network`、`.volume`，名稱見 `check.sh` 的 `unit_stem`）；`quadlet/` 裡不放資料夾（drop-in 一律不收）。
-  每一段只收範本用到的鍵，每個鍵的值有固定格式、一行一個值，有選項的鍵只收範本用到的選項，只能出現一次的鍵只寫一次，同一條網路只加入一次、同一個變數只拿一個秘密。
-  名稱只收固定字元，容器名稱與別名照單元檔名決定（正式環境的部署包也就拿不到預備環境的名稱）；資料庫以外的容器都有 `ReadOnly=true`、`NoNewPrivileges=true`、`DropCapability=ALL`。
-  格式表是 `check.sh` 的 `val_re`；要用新的寫法就加在那裡，PR 說明為什麼安全。另外核對指到的東西在這個部署包裡：`Network=` 只能是 edge 或部署包裡的網路，`Volume=` 只掛部署包裡的具名卷，
-  `Requires=`、`After=` 只拉部署包裡的單元，`NetworkName=`、`VolumeName=` 等於檔名。站台設定在 edge 擋 `/internal`（根目錄與每款的前綴底下）。
-- `check.sh` 的範圍：防的是本 repo 的部署包寫錯；同主機的其他專案能做的事不在它的範圍，根治在主機平台，見 #114 P-26。
+- 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（範本寫成 `__STAGE__`、由專案推出環境代入，`lint.sh` 擋其他寫法）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收（`build.sh` 擋）。
+- 部署包的檢查只宣稱兩件事（ADR-0006 決策 4，驗收 [b-bundle-whole-tree](../docs/acceptance/b-bundle-whole-tree.md)），其他保證都在範本與測試裡：
+  - **部署包等於用這組參數從審過的範本產生的結果**：`check.sh` 用同一組參數（專案、映像、網域、服務清單）從 repo 裡的範本與選法表重新產生、打包，和要上傳的封裝檔逐位元組比，不同就不上傳（下一節「部署包」）。
+  - **範本只用測試收的寫法**：範本檢查 `lint.sh` 對選法表的每份單元範本逐行核對白名單（每一段的鍵、值的格式、只能寫一次的鍵）與不變量（加固三項、資源上限、名稱照檔名、只指到同一個服務的單元與卷、秘密只有角色本來就有的、平台服務只收 `plat_env` 的變數與 `plat_volume` 的卷、不拿平台服務的權杖、不開 `MR_ADDR`、`MR_ADMIN_ADDR` 以外的內部端點、管理埠只綁 `127.0.0.1`）；
+    規則與理由寫在 `lint.sh` 的表，每條在 `lint.test.sh` 有會紅的案例。要用新的寫法就加進那張表，PR 說明為什麼安全。代入之後才看得到的（站台設定、大廳）由產出端檢查 `site-check.sh` 擋，`site-check.test.sh` 對每一種服務組合各產生一次。
+- 兩個宣稱的範圍：防的是本 repo 的部署包寫錯，以及部署包和審過的範本不一致；同主機的其他專案能做的事不在範圍內，根治在主機平台，見 #114 P-26。
 
 已知限制：
 
@@ -226,16 +220,24 @@ GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析�
 ## 部署包（deploy/bundle）
 
 ```bash
-deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄> <服務…>   # 產生、檢查、打包成 bundle.tar.gz
-deploy/bundle/check.sh <部署包目錄> <專案>                                          # 只檢查
-deploy/bundle/check.test.sh                                                          # 檢查腳本的回歸測試
+deploy/bundle/build.sh <專案> <映像:不可覆寫的標籤> <網域> <新的輸出目錄> <服務…>   # 驗表與範本、產生、檢查站台設定、打包成 bundle.tar.gz
+deploy/bundle/check.sh <封裝檔> <專案> <映像> <網域> <服務…>                       # 用同一組參數重新產生，和封裝檔逐位元組比（上傳前跑）
+deploy/bundle/lint.sh                                                                # 範本檢查：選法表的每份範本逐行白名單與不變量
+deploy/bundle/check.test.sh                                                          # 產生、可重現、整棵比對、選法表與參數的回歸測試
+deploy/bundle/lint.test.sh                                                           # 範本檢查的每條規則各紅一次
+deploy/bundle/site-check.test.sh                                                     # 每一種服務組合各產生一次，站台設定的每條規則各紅一次
+go test ./deploy/bundle/pack/...                                                     # 封裝工具：可重現、來源與封裝檔的每種差異各紅一次
 DOCKER=podman deploy/bundle/site.test.sh                                             # 站台設定的行為：釘版 Caddy 實際載入，接假的上游逐條打路徑
 ```
 
+**選法表**（ADR-0006 決策 4）：部署包裡的每個檔由（環境、服務、檔名）對到一份完整的範本，列在 `files.tsv`（讀表與驗表是 `files.sh`）；只在某個環境多幾行的列在「依環境的設定」（`secrets.tsv`、`vars.tsv`，下面），換進範本裡單獨一行的 `__PER_ENV__`。
+環境從專案參數推（`deploy/ci/services.sh env-of`），不從部署包內容推；表上沒有清單裡某個服務在這個環境的列，就不產生。範本與表合起來的規則（一個服務恰好一個 `__PER_ENV__`、表上的變數與秘密不和範本重複）也在 `lint.sh`。
 `templates/` 的版面就是部署包的版面（下一節「和平台的約定」）：`quadlet/` 放單元檔，根目錄放 `site.caddy`、`backup.sh`。
 `build.sh` 把檔名與內容的 `__PROJECT__`、`__IMAGE__`、`__DOMAIN__`、`__STAGE__`（這個專案的環境）、`__BUILD__`（映像的標籤）換成實際值（`quadlet/` 底下的檔名一律以專案名稱開頭）；`game/` 底下的範本每款產生一份，`__GAME__` 換成遊戲名稱；
 平台服務放 `services/<id>/` 自己的檔案（「平台服務」一節）。
-打包時設 `COPYFILE_DISABLE=1`：macOS 的 tar 會把檔案的延伸屬性存成 `._<檔名>`，平台的 GNU tar 解得出來，`quadlet/` 裡有隱藏檔整包就被擋。
+參數每個一條錨定的白名單（專案、網域、映像、服務名稱），含換行、`%`、空白都不收。
+打包用 repo 裡的 `deploy/bundle/pack`（Go 標準庫的 tar 與 gzip，版本跟 `go.mod`），同一組參數在哪台機器產生都逐位元組相同：成員照路徑排序、時間與擁有者是 0、權限只有 644 與 755（照範本的執行位元）、gzip 標頭不寫時間與檔名；
+來源只收一般檔與資料夾，符號連結、硬連結、隱藏檔（例如 macOS 的 `._<檔名>`）都不收。CI 因此在產生部署包的 job 裝 Go（`actions/setup-go`）。
 
 | 檔 | 內容 |
 |---|---|
@@ -246,10 +248,13 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |
 | `quadlet/<專案>.network` | 專案的內部網路（`Internal=true`） |
-| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `check.sh` 檢查，行為由 `site.test.sh` 驗 |
+| `site.caddy` | edge-caddy 的站台設定：每款在 `/<遊戲>/` 底下、剝掉前綴再轉，根目錄是大廳、部署了的後台照遊戲轉送、其餘 404（見「多款遊戲的網址怎麼分」「大廳」）；根目錄與前綴底下都擋 `/metrics`、`/debug`；兩段都覆寫 `X-Real-IP`、Host 原樣；WebSocket 跟著 cookie 回原本的位子、健康看 `/healthz`（排空中的舊位子仍收得到重連）；其餘只送 `/readyz` 就緒的位子。字面由 `site-check.sh` 檢查，行為由 `site.test.sh` 驗 |
 | `backup.sh` | `pg_dump` 自訂格式；沒給參數就寫到標準輸出（平台每天這樣呼叫、把輸出上傳），給檔名就寫到那個檔 |
 
-`check.sh` 逐條檢查上面的約定（版面：根目錄只有 `quadlet/`、`site.caddy`、`backup.sh`、`hourly.sh`，`quadlet/` 底下以專案名稱開頭、沒有隱藏檔，整包沒有符號連結；`Secret=` 的名稱是 `<專案>_<名稱>`；資源上限、不寫 `PublishPort`、映像帶標籤不用 latest、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`（podman 只有這個寫法直接執行，映像沒有 shell）、站台設定每個 `reverse_proxy`（含一行寫法）都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳（`@lobby` 只比對 `/` 的 GET、HEAD，帶 CSP，整頁在唯一一段 heredoc 裡、列出每一款、沒有 Caddy 會換掉的字樣）、根目錄與每款前綴底下都擋管理路徑與 `/internal`、對外服務的 `MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址、上游名稱對得上單元在 edge 上的別名、根目錄有可執行的 `backup.sh`；`quadlet/` 裡不放資料夾，只收範本會產生的寫法（契約、範圍與平台服務的權杖、內部端點、管理埠的規則見「平台服務」的「`check.sh` 擋」兩段）），`build.sh` 不合就不打包。
+上面的約定由三處守，`build.sh` 任何一處不過就不產生（「平台服務」最後一段的兩個宣稱）：
+版面（根目錄只有 `site.caddy`、`backup.sh` 與 `quadlet/`，`quadlet/` 底下以專案名稱開頭）由選法表 `files.sh` 只收平台的版面、封裝工具不收隱藏檔與符號連結；
+單元的每一行（`Secret=` 的名稱是 `<專案>_<名稱>`、資源上限、不寫 `PublishPort`、對外服務是範本單元且有健康檢查與 `Notify=healthy`、停止等待夠長、本專案映像的健康檢查寫成 `CMD /app/…`：podman 只有這個寫法直接執行，映像沒有 shell；`MR_TRUSTED_PROXIES` 只寫 edge-caddy 的固定位址；只有 `backup.sh` 可執行）由範本檢查 `lint.sh`；
+站台設定代入之後的樣子（每個 `reverse_proxy` 都帶 `header_up X-Real-IP {client_ip}`、不改寫 Host、每款的 308 與 `handle_path`、WebSocket 那段健康看 `/healthz` 其餘看 `/readyz`、根目錄是大廳、根目錄與每款前綴底下都擋管理路徑與 `/internal`、上游名稱對得上單元在 edge 上的別名）由產出端檢查 `site-check.sh`。映像帶標籤、不用 latest 由 `build.sh` 的參數檢查擋。
 
 主機上要有的 podman secret：平台每次部署把 Parameter Store 的 `/<專案>/<名稱>` 同步成 `<專案>_<名稱>`（名稱只能有英數與底線，不合就整次部署失敗），值由擁有者放進 Parameter Store。
 
@@ -265,9 +270,9 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 **依環境的設定**（讀表與驗表是 `deploy/bundle/per-env.sh`）：上表最後幾列這種只在某個環境、只給某個服務的秘密，以及只給某個環境的環境變數，誰在哪個環境拿哪些，遊戲與平台服務都列在兩張表，不在範本或腳本裡各寫分支。
 `deploy/bundle/secrets.tsv` 一列一個秘密（環境、服務、秘密名稱、掛法、目標、路徑變數）：`env` 把值放進目標那個變數，`mount` 把值放成容器裡的 `/run/secrets/<目標>`（ADR-0006 決策 10），有路徑變數時單元多一行 `Environment=<路徑變數>=/run/secrets/<目標>`。
 `deploy/bundle/vars.tsv` 一列一個變數（環境、服務、變數、值）；值只收英數、`. / -`、`%i` 與 `__PROJECT__`。兩個環境都要、只差在值的變數不放表上，直接寫在範本（例如 `MR_STAGE=__STAGE__`）。
-表本身的規則由 `per-env.sh` 擋：正式環境的列一律不收，兩張表都一樣（ADR-0006 決策 5；要給正式站任何依環境的秘密或變數，先另開決策）；內部連線憑據每個服務只掛自己那一份；開監聽或連別人監聽的服務要掛自己的憑據；GM 連一款遊戲的埠和那款的 GM 監聽成對、值相同；營運金鑰只放進環境變數、變數名和遊戲對得上，別款的只給營運後台，統計監聽和兩邊的營運金鑰成對。營運金鑰也不寫成明文的 `Environment=`（`check.sh` 擋）。
-`build.sh` 先驗兩張表（寫錯就不產生），再把服務範本單元裡單獨一行的 `__PER_ENV__` 換成這個服務在這個環境的幾行（沒有就整行拿掉，單元一個位元組都不變）；`check.sh` 核對產生出的單元：表上給的行恰好一次、表上只給別的環境的變數不在、`_PORT` 結尾的變數只來自 `vars.tsv`。
-秘密是允許清單：每個單元的 `Secret=` 只能是表給它的，或範本本來就有的那五行（遊戲的 `jwt_secret`、搶記憶體的 `database_url`、遷移的 `database_url`、資料庫的 `db_password`；列在 `check.sh` 的 `tmpl_secrets`），名字、大小寫、選項順序怎麼換都擋（L-1301）。範本要多一個秘密，就改那張表並在 PR 說明為什麼安全。
+表本身的規則由 `per-env.sh` 擋：正式環境的列一律不收，兩張表都一樣（ADR-0006 決策 5；要給正式站任何依環境的秘密或變數，先另開決策）；內部連線憑據每個服務只掛自己那一份；開監聽或連別人監聽的服務要掛自己的憑據；GM 連一款遊戲的埠和那款的 GM 監聽成對、值相同；營運金鑰只放進環境變數、變數名和遊戲對得上，別款的只給營運後台，統計監聽和兩邊的營運金鑰成對。營運金鑰與演練憑證也不寫成明文的 `Environment=`（表上由 `per-env.sh` 擋，範本由 `lint.sh` 擋）。
+`build.sh` 先驗兩張表（寫錯就不產生），再把服務範本單元裡單獨一行的 `__PER_ENV__` 換成這個服務在這個環境的幾行（沒有就整行拿掉，單元一個位元組都不變）。範本檢查 `lint.sh` 核對兩邊合起來：每個有列的服務的範本恰好一行 `__PER_ENV__`、表上的變數與秘密的目標不和範本已經寫的重複、`_PORT` 結尾的變數只來自 `vars.tsv`，表上也不收測試模式、`MR_<X>_ADDR` 與名稱含 `internal` 的變數與秘密。
+秘密是允許清單：每個單元的 `Secret=` 只能是表給它的，或範本本來就有的那五行（遊戲的 `jwt_secret`、搶記憶體的 `database_url`、遷移的 `database_url`、資料庫的 `db_password`；列在 `lint.sh` 的 `tmpl_secrets`，範本只能剛好是這幾行），名字、大小寫、選項順序怎麼換都擋（L-1301）。範本要多一個秘密，就改那張表並在 PR 說明為什麼安全。
 新的秘密要等擁有者把值放進 Parameter Store 再合併：單元引用的秘密不存在，整次部署失敗。
 
 伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 印出來。印之前先經 `deploy/ci/redact.sh` 遮蔽：網址裡的帳號密碼（`postgres://***@…`）、`password=` 這類鍵值、已知的權杖樣式與 ARN 的帳號編號（#114 P-15；規則與回歸測試見該檔與 `ci.test.sh`「遮蔽」）。遮蔽是第二道防線、照樣式比對，擋不了任意格式的秘密（例如值寫在下一行的 YAML 區塊寫法，不涵蓋的寫法列在該檔檔頭），所以伺服器與遷移仍不可記錄連線字串、密碼或任何秘密的值。
@@ -279,17 +284,17 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 
 | 約定 | 平台的依據 | 我們這邊怎麼守 |
 |---|---|---|
-| 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | `check.sh` 擋；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面、掃 `._` 項目（測試會先替檔案加上延伸屬性，拿掉 `COPYFILE_DISABLE=1` 就紅） |
-| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,target=<檔名>`（podman 的預設掛法，ADR-0006 決策 10；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `check.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
-| 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `check.sh`；`site.test.sh` |
-| edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`check.sh` 擋其他寫法 |
+| 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | 選法表 `files.sh` 只收這個版面，封裝工具不收符號連結與隱藏檔；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面（測試先替範本副本加上延伸屬性、換 umask 與檔案時間，產生的封裝檔照樣逐位元組相同） |
+| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,target=<檔名>`（podman 的預設掛法，ADR-0006 決策 10；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `lint.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
+| 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `lint.sh`；`site-check.sh`；`site.test.sh` |
+| edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`lint.sh` 擋其他寫法 |
 | edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都到不了伺服器。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
-| drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | 範本不產生 drop-in；`check.sh` 擋 `quadlet/` 裡的任何資料夾 |
+| drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | 範本不產生 drop-in；部署包裡的檔只來自選法表，`files.sh` 不收 `quadlet/` 底下的資料夾 |
 | 同一版重新部署什麼都不重啟；單元檔、drop-in 或秘密變了才重啟或換位子 | host-platform 「只重啟需要的」；tenant-deploy 第 4 段 | 重跑時直接再執行一次部署文件（「重跑」一節） |
 | 一般單元部署後要是 active | tenant-deploy 第 5 段 | 遷移單元是 oneshot，帶 `RemainAfterExit=yes` |
 | 部署時拉每個單元的 `Image=`（主機上已有的不重拉） | tenant-deploy 第 3 段 | 本專案映像寫成「倉庫:標籤@摘要」，資料庫用 Docker Hub 的 `postgres:18.7` |
-| 備份：每天 04:17（台北）以 root 執行 `/srv/<專案>/backup.sh`、不帶參數，標準輸出整份上傳 | host-platform 「備份」那列 | `backup.sh` 沒給參數就寫到標準輸出；`check.sh` 要它可執行 |
-| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`StopTimeout=` 照常；逐網路的別名（`Network=x.network:alias=…`）在本機 podman 6.2 的 quadlet 試轉過，5.7 推論相同；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`check.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
+| 備份：每天 04:17（台北）以 root 執行 `/srv/<專案>/backup.sh`、不帶參數，標準輸出整份上傳 | host-platform 「備份」那列 | `backup.sh` 沒給參數就寫到標準輸出；範本有執行位元，`lint.sh` 只准它有 |
+| 主機是 Ubuntu 26.04、podman 5.7：`Notify=healthy`、`StopTimeout=` 照常；逐網路的別名（`Network=x.network:alias=…`）在本機 podman 6.2 的 quadlet 試轉過，5.7 推論相同；`HealthCmd=` 只有「`CMD <程式>`」直接執行，一個元素的 JSON 陣列會交給 `/bin/sh` | host-platform 「為什麼這樣做」；主機模擬器實測（`docs/references.md`） | 範本寫 `HealthCmd=CMD /app/bin/healthcheck`，`lint.sh` 擋其他寫法；整包在主機模擬器部署過（「已知限制」） |
 
 ## 推映像與部署（預備：image.yml；正式：release.yml）
 
@@ -299,7 +304,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|---|
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
-| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包（產生時跑 `check.sh`），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
+| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包、用同一組參數重新產生比對（`check.sh`，不同就不上傳），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
 | `l6-next` | 否 | 對預備環境放的每一款跑 `make verify-l6`（網址由 `deploy/ci/services.sh next urls` 產生；驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
@@ -389,7 +394,7 @@ make -C deploy run IMAGE=<登錄位址>/<倉庫>:sha-<7>
 - 部署包在 aws-infra 的主機模擬器（`tests/host-sim/run.sh`，aws-infra `main` 的 f8c9980：Ubuntu 26.04、podman 5.7.0、同一份平台腳本與 edge-caddy 映像）實際部署過（2026-12-08，映像是這個分支的 00e1183）：
   第一次部署起資料庫、跑遷移、位子 a 健康後站台設定通過 Caddy 驗證並載入；經 edge-caddy 打 `/memory-rush/healthz`、`readyz`、首頁 200，`/memory-rush` 308，管理路徑與其他路徑 404，根目錄 302；
   同一包再部署，伺服器與資料庫都是原本的容器；只換映像參照時遷移重跑、位子 a 換到 b，期間每 0.1 秒打一次 `/memory-rush/readyz`，93 次全部 200；每日備份上傳 8343 位元組、開頭 `PGDMP` 的檔。
-  模擬器抓到一個這裡的檢查沒擋到的錯：podman 把一個元素的 JSON 陣列 `HealthCmd=["/app/bin/healthcheck"]` 當成交給 shell 執行，沒有 shell 的映像永遠不健康、第一次部署就失敗；已改成 `CMD /app/bin/healthcheck` 並由 `check.sh` 擋（`docs/references.md`「podman 5.7 的 `--health-cmd`」）。
+  模擬器抓到一個這裡的檢查沒擋到的錯：podman 把一個元素的 JSON 陣列 `HealthCmd=["/app/bin/healthcheck"]` 當成交給 shell 執行，沒有 shell 的映像永遠不健康、第一次部署就失敗；已改成 `CMD /app/bin/healthcheck` 並由範本檢查 `lint.sh` 擋（`docs/references.md`「podman 5.7 的 `--health-cmd`」）。
   模擬器和正式主機的差別：沒有 ECR（映像先載入再標成假的倉庫位址）、沒有 Cloudflare 與正式憑證（網域用 `arcade-next.localhost`、Caddy 自簽）、秘密是假值；WebSocket 與一整局沒有經 edge-caddy 跑過，要等第一次部署預備環境後的 L6。
 - 推映像與部署的 job 只能在 `main` 上驗（角色只信任 `main`）：PR 上只跑得到替身測試（`deploy/ci/ci.test.sh`），第一次真正執行是合併之後。
 - 伺服器的版本字串來自 Go 的 VCS 資訊，映像建置時沒有 `.git`，所以 `Welcome.server_build` 是 `dev`；版本看映像的

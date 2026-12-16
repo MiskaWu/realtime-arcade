@@ -569,5 +569,36 @@ for w in "image.yml NEXT_PROJECT next" "release.yml PROD_PROJECT prod"; do
 done
 rm -rf "$gr/platform/gm"
 
+# 部署包上傳前比對（驗收 b-bundle-whole-tree BW10）：workflow 裡每一行產生部署包的 build.sh，下一行都是用同一組參數的 check.sh；
+# 那個 job 在產生之前裝了 Go（actions/setup-go，封裝工具要用），上傳的檔就是比對過的那一個
+for wf in image.yml release.yml; do
+  file=$here/../../.github/workflows/$wf
+  job='' go=0 want='' checked=' ' builds=0 bad=''
+  while IFS= read -r line; do
+    t=${line#"${line%%[![:space:]]*}"}
+    if [[ "$line" =~ ^\ \ ([a-z0-9-]+):$ ]]; then job=${BASH_REMATCH[1]} go=0 checked=' '; fi
+    [[ "$t" != "- uses: actions/setup-go@"* ]] || go=1
+    if [[ -n "$want" ]]; then
+      read -r -a c <<<"$t"
+      [[ "${c[*]}" == "$want" ]] || bad+="$job：build.sh 的下一行要是「$want」，現在是「$t」；"
+      want=''
+    fi
+    if [[ "$t" == "deploy/bundle/build.sh "* ]]; then
+      builds=$((builds + 1))
+      ((go)) || bad+="$job：產生部署包之前沒裝 Go；"
+      read -r -a w <<<"$t"
+      want="deploy/bundle/check.sh ${w[4]%\"}/bundle.tar.gz\" ${w[*]:1:3}${w[5]+ ${w[*]:5}}"
+      checked+="${w[4]%\"}/bundle.tar.gz\" "
+    fi
+    if [[ "$t" == *"aws s3 cp"*bundle.tar.gz* ]]; then
+      up=$(grep -oE '"\$RUNNER_TEMP/[^"]*bundle\.tar\.gz"' <<<"$t")
+      [[ -n "$up" && "$checked" == *" $up "* ]] || bad+="$job：上傳的檔（${up:-找不到}）不是比對過的那一個；"
+    fi
+  done <"$file"
+  [[ -z "$want" ]] || bad+="最後一行 build.sh 後面沒有 check.sh；"
+  ((builds > 0)) || bad+="找不到產生部署包的那一行（build.sh）；"
+  if [[ -n "$bad" ]]; then echo "未通過  部署包上傳前比對：$wf：$bad"; fail=1; else echo "通過    部署包上傳前比對：$wf 的 $builds 處產生部署包都裝了 Go、下一行用同一組參數比對、上傳的是比對過的檔"; fi
+done
+
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"

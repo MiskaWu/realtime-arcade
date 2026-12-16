@@ -97,6 +97,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      # 產生部署包要 Go（範本測試之後用 repo 裡的封裝工具打包，deploy/bundle/pack）。在拿到任何雲端身分之前裝；部署 job 不用快取，每次照 go.mod 的版本裝
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
       - name: 確認部署識別碼都設了，遮蔽由它們衍生的登錄位址與單一租戶網址（公開 repo 的執行紀錄是公開的）
         env:
           ARCADE_PUSH_ROLE: ${{ secrets.ARCADE_PUSH_ROLE }}
@@ -124,7 +127,7 @@ jobs:
           REPOSITORY: ${{ secrets.ARCADE_REPOSITORY }}
           SHA: ${{ github.sha }}
         run: deploy/ci/push-image.sh "$RUNNER_TEMP/image/image.tar.gz" "$REPOSITORY" "$SHA" "$VERSION" >>"$GITHUB_OUTPUT"
-      - name: 產生部署包（映像用「標籤＋摘要」；產生時就跑平台約定的檢查）
+      - name: 產生部署包並用同一組參數重新產生比對（映像用「標籤＋摘要」；不同就不上傳）
         env:
           REPOSITORY: ${{ secrets.ARCADE_REPOSITORY }}
           TAG: ${{ steps.push.outputs.tag }}
@@ -133,6 +136,7 @@ jobs:
           list=$(deploy/ci/services.sh prod list) # 上架清單裡的遊戲與 envs 列了 prod 的平台服務；先存起來，失敗時這一步才會停
           read -r -a services <<<"$list"
           deploy/bundle/build.sh "$PROD_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$PROD_DOMAIN" "$RUNNER_TEMP/bundle" "${services[@]}"
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle/bundle.tar.gz" "$PROD_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$PROD_DOMAIN" "${services[@]}"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ARCADE_DEPLOY_ROLE }}

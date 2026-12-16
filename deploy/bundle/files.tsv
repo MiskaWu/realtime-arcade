@@ -1,0 +1,28 @@
+# 選法表的檔案部分（ADR-0006 決策 4）：哪個服務在哪個環境放哪些檔、每個檔用哪一份範本。部署包裡的每個檔都由這張表的一列決定，
+# 不在範本或腳本裡各寫分支；只在某個環境多幾行的不另開一整份範本，列在依環境的設定（旁邊的 secrets.tsv、vars.tsv）。
+# 三張表合起來是選法表：讀表與驗表是 files.sh（這張）與 per-env.sh（那兩張），範本與表合起來的規則在 lint.sh。
+# build.sh 照清單上每個服務在這個環境的列放檔；check.sh 用同一組參數重新產生一次，和要上傳的封裝檔逐位元組比。
+#
+# 一列一個檔，欄位以 tab 分隔：環境、服務、部署包裡的檔、範本
+#   環境          next、prod，或 *（兩個環境放同一份）；同一個環境裡一個檔只對到一列（* 與指定環境重疊也不收）
+#   服務          遊戲（games/<id>）或平台服務（deploy/services.json），照 deploy/ci/services.sh kind；清單上的服務在那個環境至少要有一列
+#   部署包裡的檔  平台的版面（aws-infra 的 tenant-deploy）：quadlet/__PROJECT__.network、quadlet/__PROJECT__-<名稱>[@].container|.volume，
+#                 或根目錄的 site.caddy、backup.sh；__PROJECT__ 換成專案名稱
+#   範本          這張表所在目錄底下的一般檔（不是符號連結）。範本裡的 __GAME__ 換成這一列的服務
+# site.caddy 裡每個服務一段，來自 game/site.caddy（清單上的每個服務各一段，照清單的順序）。
+#
+# 搶記憶體：資料庫、遷移、備份、專案自己的網路與站台設定是它的（清單一定要有它）
+*	memory-rush	quadlet/__PROJECT__.network	templates/quadlet/__PROJECT__.network
+*	memory-rush	quadlet/__PROJECT__-db.volume	templates/quadlet/__PROJECT__-db.volume
+*	memory-rush	quadlet/__PROJECT__-db.container	templates/quadlet/__PROJECT__-db.container
+*	memory-rush	quadlet/__PROJECT__-migrate.container	templates/quadlet/__PROJECT__-migrate.container
+*	memory-rush	quadlet/__PROJECT__-memory-rush@.container	templates/quadlet/__PROJECT__-memory-rush@.container
+*	memory-rush	site.caddy	templates/site.caddy
+*	memory-rush	backup.sh	templates/backup.sh
+# 別款遊戲：同一份遊戲伺服器的單元範本，檔名以 x- 開頭排在搶記憶體後面（平台照檔名順序換位子）
+*	baccarat	quadlet/__PROJECT__-x-baccarat@.container	game/quadlet/__PROJECT__-x-__GAME__@.container
+*	slots	quadlet/__PROJECT__-x-slots@.container	game/quadlet/__PROJECT__-x-__GAME__@.container
+# 平台服務（放哪個環境看 deploy/services.json 的 envs）：自己的單元範本；營運後台另有狀態卷
+*	gm	quadlet/__PROJECT__-x-gm@.container	services/gm/quadlet/__PROJECT__-x-gm@.container
+*	backoffice	quadlet/__PROJECT__-x-backoffice@.container	services/backoffice/quadlet/__PROJECT__-x-backoffice@.container
+*	backoffice	quadlet/__PROJECT__-x-backoffice.volume	services/backoffice/quadlet/__PROJECT__-x-backoffice.volume

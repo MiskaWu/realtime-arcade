@@ -17,5 +17,5 @@
 | CS9 | 測試與演練調高上限：L3 與演練的用戶端都從同一個位址連，設定放寬到不會擋 | L3 全套綠（`internal/app`、`internal/botclient`、`internal/gameday` 的設定） |
 | CS10 | 改壞就會紅：拿掉 `/v1/ws` 的掛載，單元與 L3 都會紅（不會卡住）；拿掉握手完成的回報，L3 會紅；拿掉演練登入的「到了上限就擋」，單元會紅；拿掉演練登入的 `Refund`、或改回先看後扣，`TestDrillLoginLimitHoldsUnderConcurrency` 會紅 | PR 證據欄的改壞實驗 |
 
-部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 16 條連線。部署包的 `deploy/bundle/check.sh` 已經擋（驗收 E4）；沒設時伺服器啟動也會印警告。
+部署前提：正式與預備環境的 `MR_TRUSTED_PROXIES` 一定要是 edge-caddy 的位址，否則全站訪客都算成同一個來源，同時只進得來 16 條連線。部署包的範本檢查 `deploy/bundle/lint.sh` 已經擋（驗收 E4）；沒設時伺服器啟動也會印警告。
 Helm 圖表（`deploy/helm`）預設不設 `MR_TRUSTED_PROXIES`、Service 只開 ClusterIP，經 port-forward 進來的連線都是同一個來源：在叢集上用多個 bot 演練時要另外調高 `MR_CONN_*` 與 `MR_GUEST_PER_MIN`（這個分支不改圖表）。

@@ -10,7 +10,7 @@
 # 前綴底下與根目錄的 /metrics、/debug、/internal（遊戲給平台服務的內部端點） 都擋，大小寫、多的斜線、名稱後面接 ; . 空白 NUL 也擋（驗收 E3）；
 # 兩段 reverse_proxy 都覆寫用戶端帶的 X-Real-IP（驗收 E4）、Host 原樣轉給伺服器（WebSocket 同源檢查靠它）；
 # 排空中的位子仍收帶它 cookie 的 WebSocket 重連、其餘請求改到另一個位子（驗收 E5）；位子跟著 cookie 走。
-# check.sh 只看字面，這些行為它看不出來，所以另有這支。
+# site-check.sh 只看代入後的字面，這些行為它看不出來，所以另有這支。
 # 用法：deploy/bundle/site.test.sh；DOCKER 預設 docker（本機用 podman：DOCKER=podman）。CADDY_IMAGE 沒給就讀 image.yml 的 env。
 # edge-caddy 平台的全域設定（只信任 Cloudflare 的網段、只看 CF-Connecting-IP）也實際載入，灰色雲與橘色雲各驗一次。
 # 需要 docker（或 podman）與 curl；會起十二個容器與一個網路，結束時收掉。
@@ -39,7 +39,7 @@ die() { echo "site.test.sh：$*"; exit 1; }
 site() {
   local to=$1
   shift
-  # 標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，check.sh 就擋
+  # 標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，build.sh 就擋
   "$here/build.sh" "$project" localhost/realtime-arcade:sha-5173e57 "$domain" "$to.d" "$@" >"$tmp/build.log" 2>&1 ||
     { cat "$tmp/build.log"; die "範本產生不出部署包（$*）"; }
   sed "s#^$domain {#http://$domain:8080 {#" "$to.d/$project/site.caddy" >"$to"
@@ -317,7 +317,7 @@ check "搶記憶體照舊到自己的伺服器" /memory-rush/v1/auth/guest 200 "
 check "沒有的遊戲 404" /nope/ 404 ""
 
 # 內容安全政策（#114 P-06）：每款 /<遊戲>/ 底下的每個回應（頁面、前端檔、API、WebSocket）都恰好帶一個，值就是站台設定裡那段寫的
-# （網域換好）；大廳照舊只帶自己的那一個。政策本身合不合例外表由 check.sh 管，這裡驗 Caddy 真的送出去、沒有漏或重複。
+# （網域換好）；大廳照舊只帶自己的那一個。政策本身合不合例外表由 site-check.sh 管，這裡驗 Caddy 真的送出去、沒有漏或重複。
 csp_want=$(sed -nE "s/^[[:space:]]*header Content-Security-Policy(-Report-Only)? \"(default-src 'self'[^\"]*)\"$/\2/p" "$tmp/edge.caddy" | sort -u)
 if [[ -z "$csp_want" ]] || (($(wc -l <<<"$csp_want") != 1)); then
   echo "未通過  站台設定裡每款的內容安全政策要有、而且各款相同（目前「$csp_want」）"; fail=1

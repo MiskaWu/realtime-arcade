@@ -1,6 +1,6 @@
 # GM 後台的伺服器（平台服務，deploy/services.json 的 gm）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
 # 由 deploy/bundle/build.sh 產生：只在 gm 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__ 會換成實際值，
-# 依環境設定的佔位那一行換成這個環境的秘密與變數（deploy/bundle/secrets.tsv、vars.tsv）。檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，check.sh 擋）。
+# 依環境設定的佔位那一行換成這個環境的秘密與變數（deploy/bundle/secrets.tsv、vars.tsv）。檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，選法表只收這個檔名）。
 # 兩個環境都跑 GM 服務（platform/gm/cmd/server，ADR-0005 決策 5）：示範登入、寫入。MR_STAGE 決定收不收真的東西：
 # next 收部署注入的正式帳號，並經 svclink 呼叫百家樂的 GM 監聽改它的帳本（ADR-0006）；prod 只有示範身分，所有遊戲記在後台自己的帳本。
 # 兩種都不連資料庫，GM 自己的狀態在記憶體，重啟就清空。接遊戲的憑據、專案名、edge 網段與埠都只給預備站（依環境的設定不收正式環境的列，
@@ -15,12 +15,12 @@ Entrypoint=/app/gm/server
 # 對外只經 edge-caddy（/gm/）；別名寫在 Network= 後面，理由同遊戲的單元
 Network=edge.network:alias=__PROJECT__-gm-%i
 # 變數名稱照遊戲的慣例（deploy/README.md「新遊戲的伺服器要配合什麼」）：映像的健康檢查打容器內 8080 的 /readyz。
-# 停止寬限 15 秒，check.sh 拿它比 StopTimeout：GM 服務收到停止訊號後 /readyz 回 503，等進行中的請求最多這麼久。
+# 停止寬限 15 秒，lint.sh 拿它比 StopTimeout：GM 服務收到停止訊號後 /readyz 回 503，等進行中的請求最多這麼久。
 # MR_TRUSTED_PROXIES 是對外服務都要的（驗收 E4）：伺服器只在連線來自這個位址時採用 edge 覆寫的 X-Real-IP，登入限流按訪客分開算。
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_SHUTDOWN_TIMEOUT_MS=15000
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
-# 環境（next 或 prod，check.sh 比對專案）：和營運後台同一個變數（裁決 D-2026-12-11-D-01）
+# 環境（next 或 prod，build.sh 從專案推出來代入 __STAGE__）：和營運後台同一個變數（裁決 D-2026-12-11-D-01）
 Environment=MR_STAGE=__STAGE__
 Environment=GOMEMLIMIT=96MiB
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）：預備站掛正式帳號的設定檔與內部連線憑據，帶接百家樂的專案名、edge 網段與埠；

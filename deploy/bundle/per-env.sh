@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # 依環境的單元設定：只在某個環境、只給某個服務的秘密（deploy/bundle/secrets.tsv）與環境變數（deploy/bundle/vars.tsv），
 # 欄位的意思寫在各表的開頭。每次先驗兩張表，任何一列不合就失敗，不猜。
-# 用法：per-env.sh lines <next|prod> <服務> <專案>   這個服務在這個環境的單元要多的幾行，一行一個（build.sh 換掉範本的 __PER_ENV__，check.sh 核對）：
+# 用法：per-env.sh lines <next|prod> <服務> <專案>   這個服務在這個環境的單元要多的幾行，一行一個（build.sh 換掉範本的 __PER_ENV__）：
 #                                                    先是秘密 Secret=<專案>_<秘密名稱>,type=<掛法>,target=<目標>，mount 有路徑變數時再一行
 #                                                    Environment=<路徑變數>=/run/secrets/<目標>；再是變數 Environment=<變數>=<值>
 #                                                    （值裡的 __PROJECT__ 換成專案名稱）；沒有就什麼都不印
-#       per-env.sh keys <服務>                      表上這個服務的每一列給了什麼（不分環境），一行一個、欄位以 tab 分隔：
-#                                                    環境、secret 與秘密名稱，或環境、var 與變數名（路徑變數與 vars.tsv 的變數）
+#       per-env.sh all <專案>                       每個環境、每個服務要多的行，一行一個「<環境>\t<服務>\t<行>」（範本檢查 lint.sh 用）
 #       per-env.sh check                            只驗表
 # 表可用 SECRETS_TABLE、VARS_TABLE 換成別的檔（測試用）。服務認不認得問 deploy/ci/services.sh kind。
 # 表本身的規則（每一條都在這裡擋，build.sh 不產生）：
@@ -18,14 +17,14 @@
 #   - 營運後台的統計連線：營運金鑰 ops_key_<遊戲> 放進環境變數；自己的放 MR_OPS_KEY，別款的只給 backoffice、放 MR_OPS_KEY_<遊戲>，
 #     那款要開統計監聽、backoffice 要掛自己的內部連線憑據；MR_OPS_KEY 開頭的變數只來自 ops_key_ 秘密、不寫進 vars.tsv；
 #     MR_STATS_PORT 只給遊戲，開了就要掛自己的營運金鑰、backoffice 也要掛它的
-#   - 範本本來就有的秘密（tmpl_names，和 check.sh 的 tmpl_secrets 同一組名稱，check.test.sh 綁住）不進表：
+#   - 範本本來就有的秘密（tmpl_names，和範本檢查 lint.sh 的 tmpl_secrets 同一組名稱，lint.test.sh 綁住）不進表：
 #     表上再給一次會變成兩個來源，範本的綁法（哪個單元、哪個變數）就被繞過
 #   - 演練憑證：drill_key_<遊戲> 只給那款遊戲自己、放進環境變數 MR_DRILL_KEY；MR_DRILL_KEY 開頭的變數只來自 drill_key_ 秘密、不寫進 vars.tsv
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 die() { echo "per-env.sh：$*" >&2; exit 1; }
-usage="用法：per-env.sh lines <next|prod> <服務> <專案>、per-env.sh keys <服務>、per-env.sh check"
+usage="用法：per-env.sh lines <next|prod> <服務> <專案>、per-env.sh all <專案>、per-env.sh check"
 stable=${SECRETS_TABLE:-$here/secrets.tsv}
 vtable=${VARS_TABLE:-$here/vars.tsv}
 word_re='^[a-z0-9]+(_[a-z0-9]+)*$' # 秘密名稱與檔名：小寫英數，以單一底線分隔（沒有 __，不會變成範本的佔位符）
@@ -125,7 +124,7 @@ for r in "${vrows[@]}"; do
 done
 
 # 營運後台的統計連線（ADR-0006；裁決 D-2026-12-15-D-01）：營運金鑰 ops_key_<遊戲> 與統計監聽 MR_STATS_PORT 成對。
-# 名稱與目標逐字綁定：改名、掛成檔案、換一個變數名或把金鑰寫進 vars.tsv 都擋（check.sh 再擋單元裡不是表給的營運金鑰）
+# 名稱與目標逐字綁定：改名、掛成檔案、換一個變數名或把金鑰寫進 vars.tsv 都擋（範本檢查 lint.sh 再擋範本裡的秘密：只有角色本來就有的）
 stats_client=backoffice # 統計的用戶端：唯一掛別款營運金鑰的服務
 for r in "${srows[@]}"; do
   IFS=$'\t' read -r env svc name mode target _ <<<"$r"
@@ -161,11 +160,11 @@ for r in "${vrows[@]}"; do
     die "$where：$svc 在 $env 開了統計監聽，$stats_client 要掛它的營運金鑰 ops_key_$g（MR_OPS_KEY_${g^^}）"
 done
 
-# 範本本來就有的秘密不進表（名稱和 check.sh 的 tmpl_secrets 一致，check.test.sh 比對兩邊）
+# 範本本來就有的秘密不進表（名稱和 lint.sh 的 tmpl_secrets 一致，lint.test.sh 比對兩邊）
 tmpl_names="jwt_secret database_url db_password"
 for r in "${srows[@]}"; do
   IFS=$'\t' read -r env svc name _ <<<"$r"
-  [[ " $tmpl_names " != *" $name "* ]] || die "${stable#"$root/"}：$name 是範本本來就有的秘密（check.sh 的 tmpl_secrets），不進依環境的設定（$svc 在 $env）"
+  [[ " $tmpl_names " != *" $name "* ]] || die "${stable#"$root/"}：$name 是範本本來就有的秘密（lint.sh 的 tmpl_secrets），不進依環境的設定（$svc 在 $env）"
 done
 
 # 演練憑證（驗收 d-backoffice-real BR14）：遊戲開演練登入用的 MR_DRILL_KEY，名稱與目標逐字綁定，只給那款遊戲自己
@@ -185,32 +184,32 @@ for r in "${vrows[@]}"; do
   [[ ! "$var" =~ ^MR_DRILL_KEY($|_) ]] || die "$where：$var 是演練憑證，只從 ${stable#"$root/"} 掛（秘密），不寫成變數"
 done
 
+# emit <環境> <服務> <專案>：這個服務在這個環境的單元要多的幾行（秘密在前、變數在後）
+emit() {
+  local r env svc name mode target var value
+  for r in "${srows[@]}"; do
+    IFS=$'\t' read -r env svc name mode target var <<<"$r"
+    [[ "$env" == "$1" && "$svc" == "$2" ]] || continue
+    echo "Secret=$3_$name,type=$mode,target=$target"
+    if [[ "$var" != - ]]; then echo "Environment=$var=/run/secrets/$target"; fi
+  done
+  for r in "${vrows[@]}"; do
+    IFS=$'\t' read -r env svc var value <<<"$r"
+    [[ "$env" == "$1" && "$svc" == "$2" ]] || continue
+    echo "Environment=$var=${value//__PROJECT__/"$3"}"
+  done
+}
+
 case "${1-}:$#" in
   lines:4)
     [[ "$2" == next || "$2" == prod ]] || die "環境只能是 next 或 prod，現在是「$2」"
     [[ "$4" =~ ^[a-z][a-z0-9-]*$ ]] || die "專案名稱只能是小寫英數與連字號：$4"
-    for r in "${srows[@]}"; do
-      IFS=$'\t' read -r env svc name mode target var <<<"$r"
-      [[ "$env" == "$2" && "$svc" == "$3" ]] || continue
-      echo "Secret=$4_$name,type=$mode,target=$target"
-      if [[ "$var" != - ]]; then echo "Environment=$var=/run/secrets/$target"; fi
-    done
-    for r in "${vrows[@]}"; do
-      IFS=$'\t' read -r env svc var value <<<"$r"
-      [[ "$env" == "$2" && "$svc" == "$3" ]] || continue
-      echo "Environment=$var=${value//__PROJECT__/"$4"}"
-    done
+    emit "$2" "$3" "$4"
     ;;
-  keys:2)
-    for r in "${srows[@]}"; do
-      IFS=$'\t' read -r env svc name _ _ var <<<"$r"
-      [[ "$svc" == "$2" ]] || continue
-      printf '%s\tsecret\t%s\n' "$env" "$name"
-      if [[ "$var" != - ]]; then printf '%s\tvar\t%s\n' "$env" "$var"; fi
-    done
-    for r in "${vrows[@]}"; do
-      IFS=$'\t' read -r env svc var _ <<<"$r"
-      if [[ "$svc" == "$2" ]]; then printf '%s\tvar\t%s\n' "$env" "$var"; fi
+  all:2)
+    [[ "$2" =~ ^[a-z][a-z0-9-]*$ ]] || die "專案名稱只能是小寫英數與連字號：$2"
+    for e in next prod; do
+      for s in "${!kinds[@]}"; do emit "$e" "$s" "$2" | sed "s/^/$e\t$s\t/"; done
     done
     ;;
   check:1) ;;

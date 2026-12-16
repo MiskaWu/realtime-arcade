@@ -150,26 +150,36 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: 部署包檢查的回歸測試（驗收 E2 的資源上限與平台約定）
+      # 部署包的封裝工具（deploy/bundle/pack）與 Helm 都要 Go：放在最前面，產生部署包的每一步都用同一個版本
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: tools/k8s/go.sum }
+      - name: 部署包的回歸測試（產生、可重現、整棵重新產生比對、選法表與依環境的表、參數白名單；驗收 b-bundle-whole-tree）
         run: deploy/bundle/check.test.sh
+      - name: 範本測試（範本逐行白名單與不變量、範本與依環境的表合起來的規則）
+        run: deploy/bundle/lint.test.sh
+      - name: 產出端的測試（每一種服務組合各產生一次；站台設定代入後的規則；正式環境沒有內部連線）
+        run: deploy/bundle/site-check.test.sh
       - name: 大廳頁的回歸測試（列出放了的每一款、預覽版標記、不會被 Caddy 換掉的內容）
         run: web-lobby/render.test.sh
       - name: 部署腳本的回歸測試（映像檢查、推映像與重跑、OIDC 欄位、部署文件的名稱與等待、部署後檢查）
         run: deploy/ci/ci.test.sh
-      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱，標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，check.sh 就擋）
+      - name: 產生預備與正式環境的部署包（映像用這個 commit 的佔位名稱，標籤照部署的格式 sha-<7>：預備環境的部署版本不是這個格式，build.sh 就擋；每一包都用同一組參數重新產生比對）
         env:
           SHA: ${{ github.sha }}
         run: |
           list=$(deploy/ci/services.sh next list) # 先存起來：失敗時這一步才會停
           read -r -a services <<<"$list"
           deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-next" "${services[@]}"
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle-next/bundle.tar.gz" arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "${services[@]}"
           # 正式環境：遊戲沿用預備環境的（上架清單還沒有時也驗得到），平台服務只收 envs 列了 prod 的（deploy/services.json）
           games=$(deploy/ci/services.sh next games)
           platform=$(deploy/ci/services.sh prod platform)
           read -r -a prod <<<"$games $platform"
           deploy/bundle/build.sh arcade "localhost/realtime-arcade:sha-${SHA::7}" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${prod[@]}"
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle-prod/bundle.tar.gz" arcade "localhost/realtime-arcade:sha-${SHA::7}" arcade.miskawu.com "${prod[@]}"
           # 每個服務都放的一包：之後新加的服務在宣告 server 之前也先用名字放進來，宣告的那一天才不會第一次跑
           deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm backoffice
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle-all/bundle.tar.gz" arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com baccarat memory-rush slots gm backoffice
       - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
         run: |
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade" "$RUNNER_TEMP/bundle-all/arcade-next"; do
@@ -180,9 +190,7 @@ jobs:
           done
       - name: 站台設定的行為（每款在 /<遊戲>/ 底下、前綴剝掉、轉址、管理路徑 404、X-Real-IP 覆寫、Host 原樣、位子跟 cookie；驗收 E3、E4）
         run: deploy/bundle/site.test.sh
-      # Helm 套件（EKS 平行驗證，deploy/helm）：資源上限與關機期限要和上面的部署包單元一致，改了單元沒改套件就在這裡紅。
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with: { go-version: "${{ env.GO_VERSION }}", cache-dependency-path: tools/k8s/go.sum }
+      # Helm 套件（EKS 平行驗證，deploy/helm）：資源上限與關機期限要和上面的部署包單元一致，改了單元沒改套件就在這裡紅（Go 在 job 開頭裝好了）。
       - name: Helm 套件的靜態檢查（每款的 Deployment 與 Service、探針、停止寬限、和部署包單元一致、擋錯的值、helm lint）
         run: deploy/helm/test.sh
 
@@ -277,7 +285,10 @@ jobs:
           DEPLOY_HOST_ID: ${{ secrets.DEPLOY_HOST_ID }}
           TENANT_HEALTH_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
         run: deploy/ci/deploy-ids.sh ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS
-      - name: 產生部署包（映像用「標籤＋摘要」，主機拉到的一定是這次推的那一份；產生時就跑平台約定的檢查）
+      # 產生部署包要 Go（範本測試之後用 repo 裡的封裝工具打包，deploy/bundle/pack）。部署 job 不用快取，每次照 go.mod 的版本裝
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - name: 產生部署包並用同一組參數重新產生比對（映像用「標籤＋摘要」，主機拉到的一定是這次推的那一份；不同就不上傳）
         env:
           REPOSITORY: ${{ secrets.ARCADE_NEXT_REPOSITORY }}
         run: |
@@ -285,6 +296,7 @@ jobs:
           list=$(deploy/ci/services.sh next list) # 遊戲與平台服務；先存起來，失敗時這一步才會停
           read -r -a services <<<"$list"
           deploy/bundle/build.sh "$NEXT_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$NEXT_DOMAIN" "$RUNNER_TEMP/bundle" "${services[@]}"
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle/bundle.tar.gz" "$NEXT_PROJECT" "$REPOSITORY:$TAG@$DIGEST" "$NEXT_DOMAIN" "${services[@]}"
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: ${{ secrets.ARCADE_NEXT_DEPLOY_ROLE }}

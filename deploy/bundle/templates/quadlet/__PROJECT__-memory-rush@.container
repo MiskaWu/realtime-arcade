@@ -10,7 +10,7 @@ Image=__IMAGE__
 ContainerName=__PROJECT__-memory-rush-%i
 Entrypoint=/app/memory-rush/server
 # 對外只經 edge-caddy（不寫 PublishPort）；資料庫在專案自己的內部網路。別名只掛在 edge.network 上（逐網路的別名）：
-# 範本只用 Network=…:alias=，不用 NetworkAlias=（check.sh 擋兩者並用）
+# 範本只用 Network=…:alias=，不用 NetworkAlias=（lint.sh 擋兩者並用）
 Network=edge.network:alias=__PROJECT__-memory-rush-%i
 Network=__PROJECT__.network
 Environment=MR_ADDR=0.0.0.0:8080
@@ -20,14 +20,14 @@ Environment=MR_SHUTDOWN_TIMEOUT_MS=120000
 # 來源 IP：只在對端是 edge-caddy 時讀 X-Real-IP（驗收 E4）。寫位址不寫名稱：平台把 edge-caddy 固定在 edge.network 的
 # 172.30.0.2（動態分配只用 .128/25），名稱則可被同網路的別的專案用網路別名冒用。
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
-# 部署版本（映像的標籤，check.sh 比對 Image）：統計的 build_version 與 Describe 回報它，營運後台的允許版本是同一個值（裁決 D-2026-12-11-D-01）。
+# 部署版本（映像的標籤，build.sh 代入 __BUILD__）：統計的 build_version 與 Describe 回報它，營運後台的允許版本是同一個值（裁決 D-2026-12-11-D-01）。
 # 老虎機已讀；搶記憶體、百家樂還讀 vcs.revision，改讀它是遊戲線的工作
 Environment=MR_BUILD_VERSION=__BUILD__
 # 正式密鑰由 podman secret 提供，不開測試模式
 Secret=__PROJECT___jwt_secret,type=env,target=MR_JWT_SECRET
 Secret=__PROJECT___database_url,type=env,target=MR_DATABASE_URL
 __PER_ENV__
-# 拿資料庫連線字串的容器都只接受 SCRAM 驗證（check.sh 擋沒設或放寬的）。伺服器另外寫死在程式裡，這行是部署包的一致規則
+# 拿資料庫連線字串的容器都只接受 SCRAM 驗證（lint.sh 擋沒設或放寬的）。伺服器另外寫死在程式裡，這行是部署包的一致規則
 Environment=PGREQUIREAUTH=scram-sha-256
 # 映像沒有 shell：健康檢查要直接執行。podman 的 --health-cmd 只有「CMD <程式>」是直接執行，
 # 一個元素的 JSON 陣列會被當成交給 /bin/sh -c（主機模擬器實測，docs/references.md「podman」）。/readyz 在排空時回 503
