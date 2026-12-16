@@ -1,7 +1,8 @@
 // 紀錄頁、驗算面板與換種子的文字（game-rules §9、企劃書第 6 節）。純函式：畫面層只把它放進 DOM。
 // 用詞（D-2026-12-11-C-01 決定 4）：只說這一局能不能重算、重算的結果相不相符；
 // 不說「伺服器不能挑選結果」或「已通過數學複核」，也不提自訂玩家種子（還沒有這個功能）。
-import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
+import { cascadeOf, cascadePlan, hits } from '../shared/cascade';
+import type { Feature, HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { holdOf, holdPlan, isFeatureWin } from '../shared/respin';
 import { symbolName } from '../shared/title';
 import { canReseed } from '../state/game';
@@ -48,6 +49,23 @@ export function winText(t: TitleView, w: Win, all: readonly Win[] = [w]): string
   return `${name} ${w.count} ${kind === 'scatter' ? '個' : '連'}・${fmt(w.amount)}`;
 }
 
+/**
+ * 局紀錄的贏分明細（game-rules §9.3）：連消的局先列基本局的每一筆，再一列掉落後的贏分（每一次在上面的連消明細），
+ * 加起來是總贏分。其他局照舊每一筆「中獎 n」。
+ */
+export function winFacts(t: TitleView, r: Round): [string, string][] {
+  const base = r.wins.map((w, i): [string, string] => [
+    `中獎 ${String(i + 1)}`,
+    winText(t, w, r.wins),
+  ]);
+  if (t.feature?.kind !== 'cascade' || r.subs.length === 0) return base;
+  const later = r.subs.reduce((a, s) => a + s.wins.reduce((b, w) => b + w.amount, 0), 0);
+  return [
+    ...base.map(([k, v]): [string, string] => [`基本局${k}`, v]),
+    ['掉落後的贏分', `${fmt(later)}（掉落 ${String(r.subs.length)} 次，每一次在上面的連消）`],
+  ];
+}
+
 /** 列表的一列：時間、總押注、贏分、序號。 */
 export function rowText(e: HistoryEntry): readonly [time: string, bet: string, win: string] {
   const r = e.round;
@@ -81,9 +99,11 @@ const INT = /^-?\d+$/;
  * 驗算的總結論：直接說「相符」或「不符」，不說「驗算失敗」（聽起來像驗算程式壞了，也和每一項的相符、不符對不上）。
  * 不符時第一句就說差在哪：第一個不符的欄位、紀錄與重算各是多少、整數差多少；其餘的列在下面（三款一致）。
  */
-export function verdictText(v: Verdict): string {
+export function verdictText(v: Verdict, t?: Pick<TitleView, 'feature'>): string {
   if (v.ok) {
-    const same = '相符：停點、盤面和贏分，都和用公開的種子與款式資料重算的相同。';
+    const what =
+      t?.feature?.kind === 'cascade' ? '停點、盤面、每一次掉落和贏分' : '停點、盤面和贏分';
+    const same = `相符：${what}，都和用公開的種子與款式資料重算的相同。`;
     const seed = v.sentSeedKnown
       ? ''
       : '但這個瀏覽器沒有這一期的紀錄，玩家種子是不是你送出的，這局驗不到。';
@@ -104,7 +124,7 @@ export function verdictText(v: Verdict): string {
       : '';
   const more = v.steps.reduce((n, s) => n + s.diffs.length, 0) - 1;
   return (
-    `不符：${fieldText(d.field)}不同，紀錄是 ${brief(d.recorded)}，重算是 ${brief(d.computed)}${gap}。` +
+    `不符：${fieldText(d.field, t)}不同，紀錄是 ${brief(d.recorded)}，重算是 ${brief(d.computed)}${gap}。` +
     (more > 0 ? `另有 ${fmt(more)} 處不符，列在下面。` : '')
   );
 }
@@ -142,10 +162,32 @@ const WIN_FIELD: Readonly<Record<string, string>> = {
   amount: '贏分',
 };
 
-/** 驗算的欄位名稱（和 Go fair.Verify 的欄位名稱相同）寫成玩家看得懂的說法。 */
-export function fieldText(field: string): string {
+/** 子局的叫法（game-rules §9）：每一種追加流程一列；不知道款式時用通稱。 */
+const SUB: Readonly<
+  Record<Feature['kind'] | '', { readonly count: string; readonly one: string }>
+> = {
+  cascade: { count: '掉落次數', one: '第 # 次掉落' },
+  'hold-respin': { count: '重轉次數', one: '第 # 轉' },
+  // 收集條沒有子局；伺服器真的送來子局時，驗算的子局數不符要叫得出來
+  meter: { count: '追加次數', one: '第 # 次追加' },
+  '': { count: '追加次數', one: '第 # 次追加' },
+};
+
+/**
+ * 驗算的欄位名稱（和 Go fair.Verify 的欄位名稱相同）寫成玩家看得懂的說法。
+ * t 是這一局的款式：子局（subs）依它的追加流程叫「第幾次掉落」或「第幾轉」。
+ */
+export function fieldText(field: string, t?: Pick<TitleView, 'feature'>): string {
   const single = SINGLE[field];
   if (single !== undefined) return single;
+  const sub = SUB[t?.feature?.kind ?? ''];
+  if (field === 'subs') return sub.count;
+  const s = /^subs\[(\d+)\]\.(.+)$/.exec(field);
+  if (s !== null) {
+    const rest = s[2] ?? '';
+    const one = sub.one.replace('#', String(Number(s[1]) + 1));
+    return `${one}的${rest === 'index' ? '次序' : fieldText(rest)}`;
+  }
   let m = /^stops\[(\d+)\]$/.exec(field);
   if (m !== null) return `第 ${Number(m[1]) + 1} 輪停點`;
   m = /^window\[(\d+)\]$/.exec(field);
@@ -158,8 +200,11 @@ export function fieldText(field: string): string {
 }
 
 /** 一個不一致的欄位：名稱、紀錄的值、重算的值。 */
-export function diffText(d: Diff): readonly [field: string, recorded: string, computed: string] {
-  return [fieldText(d.field), d.recorded, d.computed];
+export function diffText(
+  d: Diff,
+  t?: Pick<TitleView, 'feature'>,
+): readonly [field: string, recorded: string, computed: string] {
+  return [fieldText(d.field, t), d.recorded, d.computed];
 }
 
 /** 換種子區的說明（企劃書第 6 節「換種子」）。 */
@@ -226,4 +271,44 @@ export function respinRows(t: TitleView, r: Round): readonly RespinRow[] {
       fresh: s.fresh,
     })),
   ];
+}
+
+/** 連消的一次掉落（紀錄頁的一列）。 */
+export interface DropRow {
+  readonly label: string;
+  readonly note: string;
+  /** 這一盤的盤面，照紀錄。 */
+  readonly window: readonly string[];
+  /** 這一盤中獎的格子（盤面索引）；沒有到上限時就是下一次會消除的格子。 */
+  readonly won: readonly number[];
+  /** 這一盤新補入的格子。 */
+  readonly fresh: readonly number[];
+}
+
+/** 展開一局時，基本局之後的每一次掉落（第四款 G10）；沒有連消、或這一款不是連消時是空的。基本局照常畫在上面的盤面。 */
+export function cascadeRows(t: TitleView, r: Round): readonly DropRow[] {
+  const f = cascadeOf(t);
+  const plan = f === null ? null : cascadePlan(t, r, f);
+  if (plan === null) return [];
+  const wild = new Set(t.symbols.filter((s) => s.kind === 'wild').map((s) => s.id));
+  return plan.boards.slice(1).map((b, i) => {
+    const k = i + 1;
+    const one = b.wins.length === 1 && b.wins[0] !== undefined ? b.wins[0] : null;
+    const what =
+      one !== null
+        ? `${symbolName(t, one.symbol)} ${String(one.count)} 連`
+        : `${String(b.wins.length)} 組`;
+    const won =
+      b.wins.length === 0
+        ? '沒有再中獎'
+        : `${what} ${fmt(b.amount / b.multiplier)} × ${String(b.multiplier)} = ${fmt(b.amount)}`;
+    const capped = plan.capped && k === plan.drops ? ['到上限，不再消除'] : [];
+    return {
+      label: `第 ${String(k)} 次掉落`,
+      note: [`×${String(b.multiplier)}`, won, ...capped, `累計 ${fmt(b.sum)}`].join('・'),
+      window: b.window,
+      won: hits(t, wild, b.window, b.wins),
+      fresh: b.fresh,
+    };
+  });
 }

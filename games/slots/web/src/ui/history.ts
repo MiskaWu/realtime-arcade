@@ -1,7 +1,7 @@
 // 紀錄頁（game-rules §9、企劃書第 6 節）：換種子區、最近的局、一局的重現與驗算面板。
 // 列表與詳細頁在同一張頁面上切換，各種畫面尺寸都一樣。伺服器來的文字一律放 textContent；
 // 盤面的符號 id 已經在 net/codec 檢查過是這一款的符號，才交給 symbolImg。
-import type { HistoryEntry, Round, TitleView } from '../shared/domain';
+import type { Feature, HistoryEntry, Round, TitleView } from '../shared/domain';
 import { isFeatureWin } from '../shared/respin';
 import { knownSeeds } from '../state/game';
 import type { State } from '../state/game';
@@ -13,6 +13,7 @@ import {
   STEP,
   NO_REPLAY,
   UNREVEALED,
+  cascadeRows,
   diffText,
   listHead,
   reseedBlocked,
@@ -22,7 +23,7 @@ import {
   timeText,
   verdictText,
   versionText,
-  winText,
+  winFacts,
 } from './historyCopy';
 import { hiveFacts } from './hiveCopy';
 import { creditBoard } from './holdHelp';
@@ -238,14 +239,14 @@ export class HistorySheet {
     const r = e.round;
     must(this.el, '.dt').textContent = `序號 ${fmt(r.nonce)}・${timeText(r.timeMs)}`;
     this.renderBoard(r);
-    this.renderRespins(r);
+    this.renderFeature(r);
     pairs(must(this.el, '.facts'), [
       ['款式', `${this.t.name}（轉輪）`],
       ['版本', versionText(this.t, r.versionId)],
       ['線注與總押注', `${fmt(r.lineBet)}／${fmt(r.totalBet)}`],
       ['餘額', `${fmt(r.balanceBefore)} → ${fmt(r.balanceAfter)}`],
       ['總贏分', fmt(r.totalWin)],
-      ...r.wins.map((w, i): [string, string] => [`中獎 ${i + 1}`, winText(this.t, w, r.wins)]),
+      ...winFacts(this.t, r),
       ...hiveFacts(this.t, r),
     ]);
     pairs(must(this.el, '.seeds'), [
@@ -260,20 +261,19 @@ export class HistorySheet {
     this.renderVerdict();
   }
 
-  /** 基本局之後的觸發與每一轉（game-rules §9.2）；收集與總贏分在下面的贏分明細。 */
-  private renderRespins(r: Round): void {
-    const rows = respinRows(this.t, r);
+  /** 基本局之後的追加流程（game-rules §9.2、§9.3），依 kind 查 DETAILS。收集與總贏分在下面的贏分明細。 */
+  private renderFeature(r: Round): void {
+    const t = this.t;
+    const d = t.feature === undefined ? null : DETAILS[t.feature.kind];
+    const rows = d === null ? [] : d.rows(t, r);
     const box = must(this.el, '.rsp');
     box.hidden = rows.length === 0;
+    must(box, 'h4').textContent = d?.title ?? '';
     const ol = must(box, 'ol');
-    ol.style.setProperty('--rows', String(this.t.rows));
+    ol.style.setProperty('--rows', String(t.rows));
+    ol.style.setProperty('--reels', String(t.reels));
     // 文字只來自款式資料與數字，沒有玩家輸入
-    ol.innerHTML = rows
-      .map(
-        (x) =>
-          `<li>${creditBoard(x.credits, x.fresh, `${x.label}：${x.note}`)}<p class="rn"><b>${x.label}</b><span>${x.note}</span></p></li>`,
-      )
-      .join('');
+    ol.innerHTML = rows.map(detailRow).join('');
   }
 
   private renderBoard(r: Round): void {
@@ -304,7 +304,7 @@ export class HistorySheet {
   private renderVerdict(): void {
     const v = this.verdict;
     const out = must(this.el, '.verdict');
-    out.textContent = v === null ? '' : verdictText(v);
+    out.textContent = v === null ? '' : verdictText(v, this.t);
     out.dataset['ok'] = v === null ? '' : String(v.ok);
     must(this.el, '.steps').replaceChildren(
       ...(v?.steps ?? []).map((s) => {
@@ -314,7 +314,7 @@ export class HistorySheet {
         if (s.diffs.length > 0) {
           const dl = el('dl', '', 'df');
           for (const d of s.diffs) {
-            const [field, recorded, computed] = diffText(d);
+            const [field, recorded, computed] = diffText(d, this.t);
             dl.append(el('dt', field), el('dd', `紀錄 ${recorded}`), el('dd', `重算 ${computed}`));
           }
           li.append(dl);
@@ -323,4 +323,76 @@ export class HistorySheet {
       }),
     );
   }
+}
+
+/** 追加流程明細的一列：小盤面與說明（說明的每一段用「・」分開）。 */
+interface DetailRow {
+  readonly board: string;
+  readonly label: string;
+  readonly note: string;
+}
+
+/**
+ * 追加流程在紀錄頁怎麼列，每一種 kind 一列：標題與每一列的小盤面。Feature 多一種沒填這裡，型別檢查就不過
+ * （和 ui/feature.ts 的播放註冊表同一個形狀）。
+ */
+const DETAILS: Readonly<
+  Record<
+    Feature['kind'],
+    {
+      readonly title: string;
+      readonly rows: (t: TitleView, r: Round) => readonly DetailRow[];
+    }
+  >
+> = {
+  // 觸發與每一轉，面額盤面
+  'hold-respin': {
+    title: '鎖定重轉',
+    rows: (t, r) =>
+      respinRows(t, r).map((x) => ({
+        board: creditBoard(x.credits, x.fresh, `${x.label}：${x.note}`),
+        label: x.label,
+        note: x.note,
+      })),
+  },
+  // 每一次掉落，符號盤面：中獎的格子框起來、新補入的虛線框
+  cascade: {
+    title: '連消',
+    rows: (t, r) =>
+      cascadeRows(t, r).map((x) => ({
+        board: symbolBoard(t, x.window, x.won, x.fresh, `${x.label}：${x.note}`),
+        label: x.label,
+        note: x.note,
+      })),
+  },
+  // 收集條沒有子局：局前、花蜜、局後與付出列在上面的贏分明細（hiveFacts），這一區不出現
+  meter: { title: '收集條', rows: () => [] },
+};
+
+/** 說明的每一段各自一個 span：窄的時候只在段與段之間換行，「累計」不會被拆成兩行。 */
+function detailRow(x: DetailRow): string {
+  const note = x.note
+    .split('・')
+    .map((s) => `<span>${s}</span>`)
+    .join('・');
+  return `<li>${x.board}<p class="rn"><b>${x.label}</b><span>${note}</span></p></li>`;
+}
+
+/** 連消一次掉落之後的盤面（紀錄頁）：中獎的格子框起來，新補入的虛線框。外層要設 --reels、--rows。 */
+function symbolBoard(
+  t: TitleView,
+  window: readonly string[],
+  won: readonly number[],
+  fresh: readonly number[],
+  label: string,
+): string {
+  const cells = window
+    .map((id, i) => {
+      const cls = ['c', won.includes(i) ? 'on' : '', fresh.includes(i) ? 'new' : ''].filter(
+        (x) => x !== '',
+      );
+      return `<span class="${cls.join(' ')}">${symbolImg(t.id, id)}</span>`;
+    })
+    .join('');
+  return `<div class="board sb" role="img" aria-label="${label}">${cells}</div>`;
 }

@@ -6,12 +6,14 @@ import { hasSymbol, symbolImg } from './symbols';
 import orchard from './themes/neon-orchard.css?raw';
 import quarry from './themes/neon-quarry.css?raw';
 import geode from './themes/neon-geode.css?raw';
+import glacier from './themes/neon-glacier.css?raw';
 import hive from './themes/neon-hive.css?raw';
 
 const THEMES: Readonly<Record<string, string>> = {
   'neon-orchard': orchard,
   'neon-quarry': quarry,
   'neon-geode': geode,
+  'neon-glacier': glacier,
   'neon-hive': hive,
 };
 
@@ -77,10 +79,13 @@ describe('每款主題', () => {
       }
     });
 
-    // 追加流程的符號要最顯眼：鎖定重轉的觸發符號（art-direction §9 S05）與收集條的收集符號（S07）。
-    // 素材審查兩次量到只靠顏色與外形時，它的視覺權重沒有高過其他符號（第五款的花蜜在灰階下比蜜蜂細），
-    // 所以主題另外給它大一號的本體與三圈光（比百搭的兩圈多）。
-    const key = t.feature?.symbol;
+    // 追加流程的符號要最顯眼（art-direction §9）：鎖定重轉的觸發符號（S05）、收集條的收集符號（S07）、連消的百搭（S09）。
+    // 素材審查量到只靠顏色與外形時，它的視覺權重沒有高過其他符號（第五款的花蜜在灰階下比蜜蜂細），
+    // 所以主題另外給它大一號的本體與三圈光（比一般百搭的兩圈多）。
+    const key =
+      t.feature?.kind === 'cascade'
+        ? symbols.find((s) => s.kind === 'wild')?.id
+        : t.feature?.symbol;
     if (key !== undefined) {
       it(`${id}：追加流程的符號 ${key} 有自己的本體大小與三圈光`, () => {
         const at = css.indexOf(`.c .sym[data-s='${key}'] {`);
@@ -88,6 +93,23 @@ describe('每款主題', () => {
         const rule = css.slice(at, css.indexOf('\n}', at));
         expect(rule).toMatch(/\n {2}width: 9\d%;/);
         expect(rule.match(/drop-shadow\(/g)).toHaveLength(3);
+      });
+    }
+
+    // 不賠的空白符號（第四款的冰塊）要最不顯眼（art-direction §9 S09、§11）：生成圖是撐滿整格的方框，
+    // 渲染後量到的亮度和字牌相當，所以主題把本體縮小一號、降不透明度、只留一圈光。
+    for (const { id: s } of symbols.filter(
+      (x) => x.kind === 'normal' && x.pays.every((p) => p === 0),
+    )) {
+      it(`${id}：不賠的 ${s} 本體小一號、半透明、一圈光，框裡填一層淡色（不像空格）`, () => {
+        const at = css.indexOf(`.c .sym[data-s='${s}'] {`);
+        expect(at, '主題要有不賠符號的本體規則').toBeGreaterThanOrEqual(0);
+        const rule = css.slice(at, css.indexOf('\n}', at));
+        expect(rule).toMatch(/\n {2}width: [5-7]\d%;/);
+        expect(rule).toMatch(/\n {2}opacity: 0\.\d+;/);
+        expect(rule.match(/drop-shadow\(/g)).toHaveLength(1);
+        // 2026-12-16 介面審查：生成圖是空心方框，掉落時空出來的位子分不出是空的還是冰塊
+        expect(rule).toMatch(/\n {2}background: /);
       });
     }
   }

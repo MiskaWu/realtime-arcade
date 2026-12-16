@@ -1,6 +1,6 @@
-// 追加流程播放的介面（game-rules §12.5、§12.7）：主畫面只認這個介面，每一種流程一個實作，註冊表在 ui/feature.ts。
+// 追加流程播放的介面（game-rules §12.5、§12.6、§12.7）：主畫面只認這個介面，每一種流程一個實作，註冊表在 ui/feature.ts。
 // 流程分兩類，由 takeover 宣告，主畫面照它分兩條、不認個別流程：
-// - 接管（takeover: true，鎖定重轉）：播放層蓋在轉輪上，主鍵換成「快停」、次要鍵「略過全部」、押注停用；
+// - 接管（takeover: true，鎖定重轉、連消）：播放層蓋在轉輪上，主鍵換成「快停」、次要鍵「略過全部」、押注停用；
 //   結果的標籤與提示行由流程寫，基本局的贏分不在轉輪上標。
 // - 停輪後的短演出（takeover: false，收集條）：主鍵停用到演出結束，結果照一般的局呈現（亮基本局的贏分、從 0 數、
 //   輪播），流程只補贏分的標籤與多一行提示。
@@ -41,7 +41,7 @@ interface Common {
   help(lineBet: number, units: number): string;
 }
 
-/** 接管主鍵的流程（鎖定重轉）。 */
+/** 接管主鍵的流程（鎖定重轉、連消）。 */
 export interface TakeoverPlayer extends Common {
   readonly takeover: true;
   /** 開始播放時主鍵換成快停，這段時間不收輸入（§16）。 */

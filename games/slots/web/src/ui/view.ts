@@ -86,7 +86,7 @@ export class View {
   private readonly reels: Reels;
   private readonly hist: HistorySheet;
   private readonly skipButton: HTMLElement;
-  /** 有追加流程的款式才有（ui/feature.ts 的註冊表）。 */
+  /** 有追加流程的款式才有（鎖定重轉、連消；ui/feature.ts 的註冊表）。 */
   private readonly feature: FeaturePlayer | null;
   /** 正在播追加流程。 */
   private playing = false;
@@ -296,7 +296,7 @@ export class View {
   }
 
   /**
-   * 基本局停好之後自動播放追加流程，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5、§12.7）。
+   * 基本局停好之後自動播放追加流程，不要玩家再按；播完或略過才算呈現完，送出這一局的 Ack（§12.5、§12.6、§12.7）。
    * 接管的流程換主鍵、出「略過全部」、押注寫原因；停輪後的短演出只播，主鍵照停輪中停用到演完。
    */
   private playFeature(r: Round): void {
@@ -367,8 +367,8 @@ export class View {
     this.shown = r;
     const show = resultShow(r, this.state?.replay === true);
     const f = this.plays(r) ? this.feature : null;
-    // 接管的流程（鎖定重轉）畫在蓋住轉輪的播放層上：基本局的贏分也不在轉輪上標（框會透出來），寫在面板上；
-    // 贏分已經一路累計上來，不再從 0 數；結束的那一行固定、不輪播（輪播到「收下」那一筆時會對不上大字）。
+    // 接管的流程（鎖定重轉、連消）畫在蓋住轉輪的播放層上：基本局的贏分也不在轉輪上標（框會透出來），寫在面板上；
+    // 贏分已經一路累計上來，不再從 0 數；結束的那一行固定、不輪播（輪播到「收下」那一筆時會對不上大字；連消每一筆的倍數不同）。
     // 停輪後的短演出（收集條）照一般的局呈現，只補標籤與接在後面的一行。
     const take = f?.takeover === true ? f : null;
     this.text('.win .lb', f?.label(r, true) ?? show.label);
@@ -432,7 +432,7 @@ export class View {
     conn.textContent = linkText(s);
     conn.dataset['ok'] = String(s.link === 'ok');
     conn.dataset['link'] = s.link;
-    if (playing) return; // 播放中的提示由播放自己寫（剩幾次、鎖住幾格）
+    if (playing) return; // 播放中的提示由播放自己寫（剩幾次、第幾次掉落）
     const text = this.message(s, why, restart);
     // 上次暫停的局要讓人注意到：換成提醒的樣式，也念給讀屏。
     const alert = s.flagged !== null && (restart || text.startsWith('上一局'));
