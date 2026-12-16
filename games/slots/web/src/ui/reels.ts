@@ -178,14 +178,26 @@ export class Reels {
     else requestAnimationFrame(this.tick);
   };
 
-  private finish(s: Spin, round: Round): void {
+  /** 不轉，直接停在這一局的盤面（重新整理後接回的局，game-rules §12.4–§12.6）。 */
+  jump(round: Round): void {
     this.spin = null;
+    this.el.classList.remove('still');
+    this.clear();
+    this.settle(round);
+  }
+
+  private settle(round: Round): void {
     this.stops = round.stops;
     this.reels.forEach((r, i) => {
       this.paint(round, i);
       r.y = round.stops[i] ?? 0;
       place(r);
     });
+  }
+
+  private finish(s: Spin, round: Round): void {
+    this.spin = null;
+    this.settle(round);
     if (this.still()) {
       this.el.classList.remove('still');
       this.el.animate({ opacity: [0, 1] }, FADE_MS);
