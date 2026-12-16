@@ -407,7 +407,7 @@ func (g slowAck) Ack(ctx context.Context, player, roundID string) (bool, error) 
 }
 
 // lessons L-506：測試的 ack 要等伺服器處理完才回來。只送不等的話，接著開的新連線（頂掉這一條）的 Welcome
-// 還帶著那一局；第五款的 TestHiveWelcomeBeforeOldSpinSettles 在 CI 上就是這樣失敗的。確認慢 200 毫秒讓先後固定下來。
+// 還帶著那一局（確認排在後面、還沒開始處理，換連線時丟掉；L-1605）；第五款收集條的交錯測試在 CI 上就是這樣失敗的。確認慢 200 毫秒讓先後固定下來。
 func TestAckWaitsForServer(t *testing.T) {
 	slow := func(a *App) {
 		a.wrapGame = func(_ string, g wsconn.Game) wsconn.Game { return slowAck{Game: g, d: 200 * time.Millisecond} }
