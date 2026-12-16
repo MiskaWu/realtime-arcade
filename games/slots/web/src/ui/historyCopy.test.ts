@@ -5,6 +5,7 @@ import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { INITIAL, canReseed } from '../state/game';
 import type { State } from '../state/game';
+import { CHAIN_UNKNOWN } from '../state/verify';
 import type { Diff, Step, StepKey } from '../state/verify';
 import {
   FOREIGN,
@@ -118,7 +119,7 @@ describe('紀錄頁的文字', () => {
   });
 
   // 每一項旁邊標「相符」或「不符」，名稱本身是中性的名詞，不自己說相符（百家樂驗算面板的介面審查，三款一致）。
-  test('驗算七項各有名稱，名稱是中性的名詞', () => {
+  test('驗算各項（七項，收集條的款式另有前後局）各有名稱，名稱是中性的名詞', () => {
     expect(Object.keys(STEP)).toEqual([
       'commit',
       'draw',
@@ -127,8 +128,25 @@ describe('紀錄頁的文字', () => {
       'nonce',
       'seed',
       'balance',
+      'chain',
     ]);
     for (const n of Object.values(STEP)) expect(n).not.toMatch(/相符|相同|不符|不同/);
+  });
+
+  test('收集條的欄位寫成玩家看得懂的說法（§9.4），不留協定的欄位名', () => {
+    const fields = [
+      'meter',
+      'meter_drops',
+      'meter_paid',
+      'meter_after.cells',
+      'meter_after.banked',
+      'meter_after.last_round_id',
+      'meter_before.cells',
+      'meter_before.banked',
+      'meter_before.last_round_id',
+    ];
+    for (const f of fields) expect(fieldText(f), f).not.toMatch(/meter|_|\./);
+    expect(fieldText('meter_before.banked')).toBe('局前存量');
   });
 
   test('對外說法：不說伺服器不能挑選結果、不說通過複核、不提自訂種子', () => {
@@ -187,6 +205,16 @@ describe('驗算的總結論', () => {
     const t = verdictText({ ok: true, steps: [pass('seed')], sentSeedKnown: false });
     expect(t).toMatch(/^相符：/);
     expect(t).toContain('這個瀏覽器沒有這一期的紀錄，玩家種子是不是你送出的，這局驗不到');
+  });
+
+  test('相符，但收集條的上一局不在紀錄頁：總結論也說這一局之前的收集條驗不到（§9.4 第 8 步）', () => {
+    const chain: Step = { key: 'chain', ok: true, diffs: [], note: CHAIN_UNKNOWN };
+    const t = verdictText({ ok: true, steps: [pass('result'), chain], sentSeedKnown: true });
+    expect(t).toMatch(/^相符：/);
+    expect(t).toContain('這一局之前的收集條驗不到');
+    expect(verdictText({ ok: true, steps: [pass('chain')], sentSeedKnown: true })).not.toContain(
+      '收集條',
+    );
   });
 
   test('不符：第一句說哪一項、紀錄與重算各是多少、差多少，其餘的列在下面', () => {

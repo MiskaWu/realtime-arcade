@@ -4,11 +4,14 @@ import type {
   ActiveSeed,
   ClientMsg,
   LoginError,
+  MeterParams,
+  MeterState,
   PendingSeed,
   Round,
   SeedRecord,
   ServerMsg,
 } from '../shared/domain';
+import { meterDrops, meterNext } from '../shared/meter';
 import type { KnownSeed } from './verify';
 
 export type Phase =
@@ -29,8 +32,18 @@ export type HaltReason = 'replaced' | 'outdated' | 'closed' | 'seed' | 'reset';
  */
 export type Link = 'ok' | 'unstable' | 'reconnecting' | 'offline';
 
-/** 一局的結果哪裡和送出的請求對不上。 */
-export type Mismatch = 'lineBet' | 'commit' | 'totalBet' | 'clientSeed' | 'nonce';
+/**
+ * 一局的結果哪裡和送出的請求對不上。收集條的款式多兩種（§9.4 用戶端當場核對）：meter 是這一局之內的轉移
+ * （花蜜數、局後、付出、總贏分）對不上，meterChain 是同一期連續序號的局前和上一局的局後對不上。
+ */
+export type Mismatch =
+  'lineBet' | 'commit' | 'totalBet' | 'clientSeed' | 'nonce' | 'meter' | 'meterChain';
+
+/** Welcome 的收集條和這個瀏覽器上次看到的不同（§9.4）：只寫一句、列出兩邊，不是違規。 */
+export interface MeterNote {
+  readonly seen: MeterState;
+  readonly now: MeterState;
+}
 
 /** 已經結算、結果卻和送出的請求對不上的局。 */
 export interface Settled {
@@ -116,6 +129,17 @@ export interface State {
   readonly warning: Warning | null;
   /** 上次暫停的那一局；呼叫端存進 localStorage，重新整理後提示，下一次旋轉就清掉。 */
   readonly flagged: Settled | null;
+  /**
+   * 畫面上的收集條：Welcome 帶的，或最後一局停輪那一步換成的局後，和餘額同一時間換；沒有收集條的款式是 null（game-rules §12.7）。
+   * 有未確認的局時 Welcome 帶的就是它的局後，所以先照局後畫。
+   */
+  readonly meter: MeterState | null;
+  /** 這一款的收集條參數（呼叫端照款式資料給）；沒有收集條的款式是 null，不做收集條的核對。 */
+  readonly meterRule: MeterParams | null;
+  /** 這個瀏覽器上次看到的收集條（呼叫端從 localStorage 讀進來，meter 改變時存回去）；沒看過是 null。 */
+  readonly meterSeen: MeterState | null;
+  /** Welcome 的收集條和上次看到的不同（§9.4）；下一次旋轉就清掉。 */
+  readonly meterNote: MeterNote | null;
 }
 
 export type Event =
@@ -173,6 +197,10 @@ export const INITIAL: State = {
   foreign: false,
   warning: null,
   flagged: null,
+  meter: null,
+  meterRule: null,
+  meterSeen: null,
+  meterNote: null,
 };
 
 /** 第 1 次重送在 3 秒後，之後每 5 秒；最多 3 次，再沒有回應就重建連線（game-rules §16）。 */
@@ -250,6 +278,35 @@ function mismatch(s: State, req: Spin, r: Round): Mismatch | null {
   const seed = s.seed;
   if (seed?.clientSeed !== r.clientSeed) return 'clientSeed';
   if (r.nonce !== seed.nextNonce) return 'nonce';
+  return s.meterRule === null ? null : meterMismatch(s, s.meterRule, r);
+}
+
+/**
+ * 收集條的兩列當場核對（§9.4）：
+ * 1. 這一局之內：花蜜數等於盤面上收集符號的格數，局後與付出照 engine.md §5.8 從局前、花蜜數與線注算，總贏分等於判獎贏分加付出。
+ * 2. 同一期、連續序號、上一個序號的局也在這一頁呈現過：局前等於那一局的局後。同一期連續序號之間不會有別的局結算，所以沒有誤判；
+ *    其他情況（換了種子期、重新整理後的第一局）不當場判，留給紀錄頁的鏈核對。
+ */
+function meterMismatch(s: State, p: MeterParams, r: Round): Mismatch | null {
+  const m = r.meter;
+  if (m === undefined) return 'meter';
+  const drops = meterDrops(p, r.window);
+  const next = meterNext(p, m.before, drops, r.lineBet);
+  const wins = r.wins.reduce((a, w) => a + w.amount, 0);
+  if (
+    m.drops !== drops ||
+    m.after.cells !== next.cells ||
+    m.after.banked !== next.banked ||
+    m.paid !== next.paid ||
+    r.totalWin !== wins + m.paid
+  )
+    return 'meter';
+  const prev = s.round?.meter;
+  const chained = s.round?.commit === r.commit && s.round.nonce + 1 === r.nonce;
+  if (chained && prev !== undefined) {
+    if (m.before.cells !== prev.after.cells || m.before.banked !== prev.after.banked)
+      return 'meterChain';
+  }
   return null;
 }
 
@@ -464,7 +521,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
       return to({ ...s, loginError: e.reason });
     case 'spin':
       if (blocked(s) !== null || s.seed === null) return to(s);
-      return request({ ...s, notice: '', flagged: null }, 'waiting', {
+      return request({ ...s, notice: '', flagged: null, meterNote: null }, 'waiting', {
         type: 'spin',
         roundId: fresh.roundId(),
         lineBet: s.lineBet,
@@ -483,6 +540,7 @@ export function step(s: State, e: Event, fresh: Fresh): Next {
         ...s,
         phase: 'idle',
         balance: s.round.balanceAfter,
+        meter: s.round.meter?.after ?? s.meter,
         presented: s.round.roundId,
         held: null,
       };
@@ -512,6 +570,8 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
     pending: m.pending,
     version: m.version,
     versionId: m.versionId,
+    meter: m.meter,
+    meterNote: meterNote(s.meterSeen, m),
   };
   // 這一頁已經有種子期，伺服器卻說沒有：測試版重設了積分，餘額照伺服器這次說的。
   if (s.seed !== null && m.active === null) return reset(base);
@@ -528,6 +588,18 @@ function welcome(s: State, m: Welcome, fresh: Fresh): Next {
   }
   if (s.request?.type === 'spin') return request(next, 'waiting', s.request); // 同一局號重送，不會重複扣分
   return to({ ...next, phase: 'idle', request: null });
+}
+
+/**
+ * Welcome 的收集條和這個瀏覽器上次看到的比（§9.4）：格數或存量不同就記下兩邊，不算違規（別的裝置的局、
+ * 部署時的清空都會造成不同）。有未確認的局時 Welcome 帶的是它的局後，上次看到的是它的局前，所以比它的局前。
+ */
+function meterNote(seen: MeterState | null, m: Welcome): MeterNote | null {
+  const now = m.unacked?.meter?.before ?? m.meter;
+  if (seen === null || now === null) return null;
+  return seen.cells === now.cells && seen.banked === now.banked
+    ? null
+    : { seen, now: m.meter ?? now };
 }
 
 /**

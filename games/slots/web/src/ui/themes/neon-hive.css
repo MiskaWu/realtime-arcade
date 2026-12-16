@@ -1,0 +1,59 @@
+/* 第五款「霓虹蜂巢」的主題（art-direction §2 的「每款」與光暈表；D-2026-12-16-C-01 決定 8 選的甲版）。
+   珊瑚紅外框、萊姆綠內框；花蜜和外框同一個珊瑚紅（像第三款晶簇與內框同色），金黃照舊只給中獎。
+   蜜蜂與螢火蟲是白色燈管：蜜蜂的光暈是白，螢火蟲的光暈是它尾燈的萊姆綠，兩者靠光暈色也分得開。 */
+#app[data-title='neon-hive'] {
+  --wall: #120d0e;
+  --bg-img: url('../../assets/neon-hive/bg.webp');
+  --frame-outer: #ff5a5f;
+  --frame-inner: #a3e635;
+  --spin: #a3e635;
+  --spin-rim: #ff5a5f;
+  --spin-ink: #0a0f14;
+  --win: #fbbf24;
+}
+#app[data-title='neon-hive'] [data-s='WILD'] {
+  --glow: #f8fafc;
+}
+#app[data-title='neon-hive'] [data-s='NECTAR'] {
+  --glow: #ff5a5f;
+}
+#app[data-title='neon-hive'] [data-s='DRAGONFLY'] {
+  --glow: #22d3ee;
+}
+#app[data-title='neon-hive'] [data-s='BUTTERFLY'] {
+  --glow: #c084fc;
+}
+#app[data-title='neon-hive'] [data-s='FIREFLY'] {
+  --glow: #a3e635;
+}
+#app[data-title='neon-hive'] [data-s='FLOWER'] {
+  --glow: #818cf8;
+}
+/* A 的燈管是粉紅（330°），和第一款果園的洋紅幾乎同色相：光暈照燈管本色，不再往洋紅靠（2026-12-16 素材審查）。 */
+#app[data-title='neon-hive'] [data-s='ACE'] {
+  --glow: #f472b6;
+}
+#app[data-title='neon-hive'] [data-s='KING'] {
+  --glow: #38bdf8;
+}
+#app[data-title='neon-hive'] [data-s='QUEEN'] {
+  --glow: #2dd4bf;
+}
+#app[data-title='neon-hive'] [data-s='JACK'] {
+  --glow: #60a5fa;
+}
+/* 花蜜是收集符號，要最顯眼（art-direction §9 S07）：素材審查量到它在灰階下比蜜蜂細，
+   所以照第三款晶簇的做法，本體大一號、比百搭多一圈光。轉輪上才這樣畫。 */
+#app[data-title='neon-hive'] .c .sym[data-s='NECTAR'] {
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+  filter: drop-shadow(0 0 calc(3 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(10 * var(--u)) color-mix(in srgb, var(--glow) 65%, transparent))
+    drop-shadow(0 0 calc(20 * var(--u)) color-mix(in srgb, var(--glow) 50%, transparent));
+}
+/* 螢火蟲下方三道光線是和蜜蜂分辨的地方（素材審查）：光暈收小一圈，不把光線糊成一團。 */
+#app[data-title='neon-hive'] .c .sym[data-s='FIREFLY'] {
+  filter: drop-shadow(0 0 calc(2 * var(--u)) var(--glow))
+    drop-shadow(0 0 calc(6 * var(--u)) color-mix(in srgb, var(--glow) 45%, transparent));
+}

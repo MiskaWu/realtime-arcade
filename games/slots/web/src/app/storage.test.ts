@@ -2,11 +2,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { SeedRecord } from '../shared/domain';
 import type { Inflight } from '../state/game';
 import {
+  MISMATCHES,
+  loadFlagged,
   loadInflight,
+  loadMeter,
   loadPresented,
   loadSeedRecord,
+  saveFlagged,
   saveInflight,
   saveLogin,
+  saveMeter,
   savePresented,
   saveSeedRecord,
 } from './storage';
@@ -112,4 +117,50 @@ describe('待決的局與最後一個已呈現的局號（game-rules §2.1 的 s
     expect(loadInflight('t')).toBeNull();
     expect(loadPresented('t')).toBe('');
   });
+});
+
+// 這個瀏覽器最後看到的收集條（game-rules §9.4）：Welcome 帶來的不同時只寫一句，所以讀不懂的當成沒看過。
+describe('最後看到的收集條', () => {
+  const M = { cells: 7, banked: 56, lastRoundId: 'r15' };
+
+  test('存在 localStorage，每一款一份', () => {
+    saveMeter('neon-hive', M);
+    saveMeter('other', { ...M, cells: 1 });
+    expect(loadMeter('neon-hive')).toEqual(M);
+    expect(loadMeter('other')?.cells).toBe(1);
+  });
+
+  test.each([
+    ['格數不是整數', { ...M, cells: 1.5 }],
+    ['存量是負的', { ...M, banked: -1 }],
+    ['局號不是字串', { ...M, lastRoundId: 3 }],
+    ['不是物件', 'x'],
+  ])('讀不懂的當成沒看過：%s', (_, v) => {
+    store.setItem('slots.meter', JSON.stringify({ 'neon-hive': v }));
+    expect(loadMeter('neon-hive')).toBeNull();
+  });
+
+  test('換訪客：上一個訪客看到的收集條不算數', () => {
+    saveMeter('neon-hive', M);
+    saveLogin({ token: 'x', expiresAt: 1 });
+    expect(loadMeter('neon-hive')).toBeNull();
+  });
+});
+
+// 暫停的局的原因是一張固定的表：狀態機多一種原因時，存回去讀得回來（漏了會在重新整理後默默丟掉提示）。
+test('每一種不符的原因都存得回來', () => {
+  for (const why of MISMATCHES) {
+    const f = {
+      reason: 'settled',
+      roundId: 'r',
+      why,
+      sent: 1,
+      got: 1,
+      charged: 25,
+      won: 0,
+    } as const;
+    saveFlagged('t', f);
+    expect(loadFlagged('t'), why).toEqual(f);
+  }
+  expect(MISMATCHES).toContain('meterChain');
 });

@@ -32,6 +32,12 @@ export interface HoldPlan {
  * 鎖定重轉自己付的贏分（收集、滿盤獎）：符號是觸發的那個 scatter（engine.md §5.6 第 4 步）。
  * 不能用線號分：路數的贏分線號也是 0。判獎機制不會付這個符號（V8：觸發符號沒有賠付列），所以用符號分不會誤判。
  */
+/** 這一款的鎖定重轉參數（款式資料的 feature）；沒有鎖定重轉是 null。 */
+export function holdOf(t: Pick<TitleView, 'feature'>): HoldRespin | null {
+  const f = t.feature;
+  return f?.kind === 'hold-respin' ? f : null;
+}
+
 export function isFeatureWin(t: Pick<TitleView, 'feature'>, w: Win): boolean {
   return t.feature?.kind === 'hold-respin' && w.symbol === t.feature.symbol;
 }

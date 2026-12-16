@@ -6,11 +6,13 @@ import { hasSymbol, symbolImg } from './symbols';
 import orchard from './themes/neon-orchard.css?raw';
 import quarry from './themes/neon-quarry.css?raw';
 import geode from './themes/neon-geode.css?raw';
+import hive from './themes/neon-hive.css?raw';
 
 const THEMES: Readonly<Record<string, string>> = {
   'neon-orchard': orchard,
   'neon-quarry': quarry,
   'neon-geode': geode,
+  'neon-hive': hive,
 };
 
 /** 畫面要的每款顏色與背景（art-direction §2 的「每款」）。 */
@@ -59,7 +61,8 @@ describe('每款主題', () => {
     for (const t of TITLES) expect(Object.keys(THEMES), t.id).toContain(t.id);
   });
 
-  for (const { id, symbols, feature } of TITLES) {
+  for (const t of TITLES) {
+    const { id, symbols } = t;
     const css = THEMES[id] ?? '';
     it(`${id}：只在自己的 #app[data-title] 底下，畫面要的顏色與背景都有`, () => {
       expect(css).toContain(`#app[data-title='${id}'] {`);
@@ -74,11 +77,13 @@ describe('每款主題', () => {
       }
     });
 
-    // 鎖定重轉的觸發符號要最顯眼（art-direction §9 S05）：素材審查量到只靠顏色與外形時，它的視覺權重沒有高過其他符號，
+    // 追加流程的符號要最顯眼：鎖定重轉的觸發符號（art-direction §9 S05）與收集條的收集符號（S07）。
+    // 素材審查兩次量到只靠顏色與外形時，它的視覺權重沒有高過其他符號（第五款的花蜜在灰階下比蜜蜂細），
     // 所以主題另外給它大一號的本體與三圈光（比百搭的兩圈多）。
-    if (feature !== undefined) {
-      it(`${id}：觸發符號 ${feature.symbol} 有自己的本體大小與三圈光`, () => {
-        const at = css.indexOf(`.c .sym[data-s='${feature.symbol}'] {`);
+    const key = t.feature?.symbol;
+    if (key !== undefined) {
+      it(`${id}：追加流程的符號 ${key} 有自己的本體大小與三圈光`, () => {
+        const at = css.indexOf(`.c .sym[data-s='${key}'] {`);
         expect(at, '主題要有觸發符號的本體規則').toBeGreaterThanOrEqual(0);
         const rule = css.slice(at, css.indexOf('\n}', at));
         expect(rule).toMatch(/\n {2}width: 9\d%;/);

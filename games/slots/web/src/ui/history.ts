@@ -24,6 +24,7 @@ import {
   versionText,
   winText,
 } from './historyCopy';
+import { hiveFacts } from './hiveCopy';
 import { creditBoard } from './holdHelp';
 import { lit } from './lit';
 import { symbolImg } from './symbols';
@@ -245,6 +246,7 @@ export class HistorySheet {
       ['餘額', `${fmt(r.balanceBefore)} → ${fmt(r.balanceAfter)}`],
       ['總贏分', fmt(r.totalWin)],
       ...r.wins.map((w, i): [string, string] => [`中獎 ${i + 1}`, winText(this.t, w, r.wins)]),
+      ...hiveFacts(this.t, r),
     ]);
     pairs(must(this.el, '.seeds'), [
       ['承諾', r.commit],

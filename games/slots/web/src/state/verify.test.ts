@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import type { HistoryEntry, Round, TitleView, Win } from '../shared/domain';
 import { TITLES } from '../shared/title';
+import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
 import { accept, commitOf, keyOf, replay, verifiable, verify, versionHash } from './verify';
@@ -472,6 +473,18 @@ describe('整局驗算', () => {
       );
     });
 
+    // 同一個承諾送過兩個玩家種子：正式環境的承諾不會重複，L4 的固定伺服器種子讓每一期的承諾都一樣。
+    // 這一頁記得的這一期在前、換種子揭露的上一期在後；舊的那一期的局要等於後面那個，不能只拿第一個比。
+    test('同一個承諾記得兩個送出的玩家種子：等於其中一個就通過，兩個都不等才不通過', () => {
+      const twice = [{ commit: e.round.commit, clientSeed: 'next-period' }, mine];
+      expect(verify(NEON_ORCHARD, e, [e], 50, twice)?.ok).toBe(true);
+      const neither = [
+        { commit: e.round.commit, clientSeed: 'next-period' },
+        { commit: e.round.commit, clientSeed: 'sent-by-me' },
+      ];
+      expect(failed(NEON_ORCHARD, e, [e], 50, neither)).toEqual({ seed: ['sent.client_seed'] });
+    });
+
     test('記得這一期且相同：通過，並說明比過送出的值', () => {
       const v = verify(NEON_ORCHARD, e, [e], 50, [mine]);
       expect(v?.steps.find((s) => s.key === 'seed')).toMatchObject({
@@ -484,10 +497,21 @@ describe('整局驗算', () => {
 
 // 驗算的判獎（judge）只算連線與 ways 的一般符號與百搭，不算 scatter 與免費遊戲（game-rules §2.4）。
 // 加這類款式時這裡先紅：要一起改 judge 與它的規格測試向量，再改這條。
-// 驗算還不會算 scatter 觸發的追加流程（第三款 G11）。有 scatter 的款式要標成不提供重算，紀錄頁才不會顯示「不符」；
-// 之後新增有 scatter、卻沒有追加流程的款式（例如免費遊戲），這條會紅，提醒要一起改判獎與 game-rules §2.4。
-test('有 scatter 的款式還不提供重算，沒有的照常重算', () => {
+// 驗算還不會算 scatter 觸發的鎖定重轉（第三款 G11），這種款式標成不提供重算，紀錄頁才不會顯示「不符」；
+// 收集條的 scatter 只存值、不觸發什麼（§9.4），照常重算（第五款 H11，verifyMeter.test.ts）。
+// 之後新增有 scatter、卻不是這兩種的款式（例如免費遊戲），這條會紅，提醒要一起改判獎與 game-rules §2.4。
+test('有觸發用的 scatter 的款式還不提供重算，收集條的與沒有 scatter 的照常重算', () => {
   for (const t of TITLES) {
-    expect(verifiable(t), t.id).toBe(!t.symbols.some((s) => s.kind === 'scatter'));
+    const meter = t.feature?.kind === 'meter' ? t.feature.symbol : null;
+    const triggers = t.symbols.some((s) => s.kind === 'scatter' && s.id !== meter);
+    expect(verifiable(t), t.id).toBe(!triggers);
   }
+});
+
+// 版本雜湊要照 engine.md §3.6 把追加流程的機制寫成一行；寫錯時第三步（款式資料）永遠對不上。
+// 第三款還不重算，但雜湊照樣核對，之後做重算時不用再對一次（neon-geode §的版本雜湊表）。
+test('第三款的版本雜湊（標準文字含鎖定重轉的機制那一行）', () => {
+  expect(versionHash(NEON_GEODE, version(NEON_GEODE, 'rtp96'))).toBe(
+    'f254cc927c74d90e41e0ba807e4d1c666b98335b5403b068de6ec7aa109a00d2',
+  );
 });

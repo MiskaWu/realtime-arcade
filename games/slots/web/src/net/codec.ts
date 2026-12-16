@@ -9,7 +9,16 @@ import {
   ServerMessageSchema,
 } from '../gen/slots/v1/game_pb';
 import type * as pb from '../gen/slots/v1/game_pb';
-import type { ClientMsg, RejectCode, Round, ServerMsg, TitleView } from '../shared/domain';
+import type {
+  ClientMsg,
+  MeterState,
+  RejectCode,
+  Round,
+  RoundMeter,
+  ServerMsg,
+  TitleView,
+} from '../shared/domain';
+import { meterOf } from '../shared/meter';
 
 const PROTOCOL_VERSION = 1;
 
@@ -36,7 +45,7 @@ export function decodeLogin(b: Uint8Array): Login {
 }
 
 /** 盤面大小、核對符號用的符號清單與 Hello、Spin 帶的款式。 */
-type Title = Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols'>;
+type Title = Pick<TitleView, 'id' | 'reels' | 'rows' | 'symbols' | 'feature'>;
 
 export function encode(m: ClientMsg, t: Title): Uint8Array<ArrayBuffer> {
   return toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload: payload(m, t.id) }));
@@ -102,6 +111,7 @@ export function decode(b: Uint8Array, t: Title): ServerMsg | null {
         active: active(p.value.seeds),
         pending: pending(p.value.seeds),
         unacked: p.value.unacked === undefined ? null : round(p.value.unacked, t),
+        meter: welcomeMeter(p.value.meter, t),
       };
     case 'seedActivated':
       return {
@@ -225,5 +235,42 @@ function round(r: pb.Round, t: Title): Round {
       wins: s.wins.map(win),
       values: values(s.values),
     })),
+    ...roundMeter(r, t),
   };
+}
+
+const meterState = (m: pb.Meter): MeterState => ({
+  cells: m.cells,
+  banked: num(m.banked),
+  lastRoundId: m.lastRoundId,
+});
+
+/** 局的收集條（game-rules §9.4）：有收集條的款式一定帶局前與局後，沒有的款式一個都不帶。 */
+function roundMeter(r: pb.Round, t: Title): { readonly meter?: RoundMeter } {
+  const has = meterOf(t) !== null;
+  const { meterBefore: before, meterAfter: after } = r;
+  if (!has) {
+    if (before !== undefined || after !== undefined) throw new CodecError(`${t.id} 沒有收集條`);
+    return {};
+  }
+  if (before === undefined || after === undefined) throw new CodecError(`${t.id} 的局沒有收集條`);
+  return {
+    meter: {
+      before: meterState(before),
+      after: meterState(after),
+      drops: r.meterDrops,
+      paid: num(r.meterPaid),
+    },
+  };
+}
+
+/** Welcome 的收集條（§12.7）：有收集條的款式一定帶（還沒玩過是 0 格），沒有的款式不帶。 */
+function welcomeMeter(m: pb.Meter | undefined, t: Title): MeterState | null {
+  const has = meterOf(t) !== null;
+  if (m === undefined) {
+    if (has) throw new CodecError(`${t.id} 的 Welcome 沒有收集條`);
+    return null;
+  }
+  if (!has) throw new CodecError(`${t.id} 沒有收集條`);
+  return meterState(m);
 }

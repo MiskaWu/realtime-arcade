@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import type { ActiveSeed, Round, SeedRecord, ServerMsg } from '../shared/domain';
+import type { ActiveSeed, MeterState, Round, SeedRecord, ServerMsg } from '../shared/domain';
 import {
   INITIAL,
   REPLAY_HOLD_MS,
@@ -37,6 +37,7 @@ function welcome(over: Partial<ServerMsg & { type: 'welcome' }> = {}): Event {
     active: ACTIVE,
     pending: { commit: 'p2', version: V },
     unacked: null,
+    meter: null,
     ...over,
   };
 }
@@ -1222,5 +1223,194 @@ describe('玩家換種子（game-rules §2.1「要求換種子」、§2.3 第 1�
     expect(s.versionId).toBe('rtp96');
     expect(s.pending).toEqual({ commit: 'p2', version: V });
     expect(s.revealed).toBeNull();
+  });
+});
+
+describe('收集條（game-rules §12.7）', () => {
+  const M = (cells: number, banked: number, lastRoundId = ''): MeterState => ({
+    cells,
+    banked,
+    lastRoundId,
+  });
+
+  test('進場照 Welcome 的收集條畫；沒有收集條的款式是 null', () => {
+    expect(run(INITIAL, welcome({ meter: M(5, 40, 'r9') })).s.meter).toEqual(M(5, 40, 'r9'));
+    expect(ready().meter).toBeNull();
+  });
+
+  test('停輪之前照局前畫，停輪的那一步才換成局後：不預先亮格', () => {
+    const start = run(INITIAL, welcome({ meter: M(17, 136, 'r1') }), { type: 'spin' });
+    let s = start.s;
+    const id = spinId(start.fx);
+    const meter = { before: M(17, 136, 'r1'), after: M(0, 0, id), drops: 3, paid: 160 };
+    ({ s } = run(s, {
+      type: 'spinResult',
+      round: round(id, { meter, totalWin: 160, balanceAfter: 5150 }),
+    }));
+    expect(s.phase).toBe('landing');
+    expect(s.meter).toEqual(M(17, 136, 'r1'));
+    ({ s } = run(s, { type: 'landed' }));
+    expect(s.meter).toEqual(M(0, 0, id));
+    expect(s.balance).toBe(5150);
+  });
+
+  test('有未確認的局：先照它的局後畫（Welcome 帶的就是局後），停輪後不變', () => {
+    const meter = { before: M(2, 16, 'x'), after: M(3, 24, 'old'), drops: 1, paid: 0 };
+    const r = round('old', { meter });
+    const { s } = run(INITIAL, welcome({ unacked: r, active: SETTLED, meter: M(3, 24, 'old') }));
+    expect(s.phase).toBe('landing');
+    expect(s.meter).toEqual(M(3, 24, 'old'));
+    expect(run(s, { type: 'landed' }).s.meter).toEqual(M(3, 24, 'old'));
+  });
+
+  test('斷線重連：照新的 Welcome 恢復（別的分頁轉過的局也算進去）', () => {
+    const s = run(INITIAL, welcome({ meter: M(4, 32, 'a') })).s;
+    const back = run(s, { type: 'down' }, welcome({ meter: M(6, 48, 'b') })).s;
+    expect(back.meter).toEqual(M(6, 48, 'b'));
+  });
+});
+
+// 用戶端當場核對收集條（game-rules §9.4、驗收 H12）。數字來自 neon-hive §10.1 第 37 局：局前 18 格、存 496，
+// 花蜜 1 顆、線注 5，滿格付出 536、局後 0；路數 KING 4 連 40，總贏分 576。
+describe('收集條的當場核對（game-rules §9.4）', () => {
+  const HIVE = { kind: 'meter', symbol: 'NECTAR', cells: 19, value: 8 } as const;
+  const M = (cells: number, banked: number, lastRoundId = ''): MeterState => ({
+    cells,
+    banked,
+    lastRoundId,
+  });
+  const KING = { line: 0, symbol: 'KING', count: 4, multiplier: 8, amount: 40 };
+  /** 盤面：前 drops 格是花蜜，其餘是 J。 */
+  const board = (drops: number) => [
+    ...Array<string>(drops).fill('NECTAR'),
+    ...Array<string>(15 - drops).fill('JACK'),
+  ];
+  const base = (): State => ({ ...INITIAL, meterRule: HIVE });
+  const start = (s = base()) =>
+    run(s, welcome({ meter: M(18, 496, 'r36') }), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+  /** 第 37 局，照伺服器會送來的欄位；over 改掉其中幾欄。 */
+  const full = (id: string, over: Partial<Round> = {}): Round =>
+    round(id, {
+      lineBet: 5,
+      totalBet: 50,
+      window: board(1),
+      wins: [KING],
+      totalWin: 576,
+      balanceAfter: 5000 - 50 + 576,
+      meter: { before: M(18, 496, 'r36'), after: M(0, 0, id), drops: 1, paid: 536 },
+      ...over,
+    });
+
+  test('局內轉移照局前、花蜜數與線注重算，相符就呈現', () => {
+    const w = start();
+    const { s } = run(w.s, { type: 'spinResult', round: full(spinId(w.fx)) });
+    expect(s).toMatchObject({ phase: 'landing', warning: null });
+  });
+
+  const meterOf = (r: Round) => {
+    if (r.meter === undefined) throw new Error('沒有收集條');
+    return r.meter;
+  };
+  const withoutMeter = (r: Round): Round => {
+    const copy = { ...r };
+    delete copy.meter;
+    return copy;
+  };
+  test.each([
+    [
+      '花蜜數不是盤面上的花蜜格數',
+      (r: Round): Round => ({ ...r, meter: { ...meterOf(r), drops: 2 } }),
+    ],
+    [
+      '付出不是局前存量加這一局存入的',
+      (r: Round): Round => ({ ...r, meter: { ...meterOf(r), paid: 500 } }),
+    ],
+    [
+      '滿格了局後卻沒有歸零',
+      (r: Round): Round => ({ ...r, meter: { ...meterOf(r), after: M(19, 536, r.roundId) } }),
+    ],
+    ['總贏分不是路數加付出', (r: Round): Round => ({ ...r, totalWin: 40, balanceAfter: 4990 })],
+    ['收集條的款式卻沒有收集條', withoutMeter],
+  ] as const)('%s：停在種子警示、不確認', (_, change) => {
+    const w = start();
+    const id = spinId(w.fx);
+    const { s, fx } = run(w.s, { type: 'spinResult', round: change(full(id)) });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toMatchObject({ reason: 'settled', roundId: id, why: 'meter' });
+    expect(sent(fx)).toEqual([]);
+  });
+
+  test('沒有收集條的款式不核對收集條（前四款不變）', () => {
+    const w = run(ready(), { type: 'spin' });
+    const { s } = run(w.s, {
+      type: 'spinResult',
+      round: round(spinId(w.fx), { window: board(3) }),
+    });
+    expect(s.phase).toBe('landing');
+  });
+
+  /** 同一期接連兩局：第一局局前 0、花蜜 1 顆（線注 1）存 8；第二局沒有花蜜。 */
+  function twoRounds(secondBefore: MeterState, over: Partial<Round> = {}) {
+    let w = run(base(), welcome({ meter: M(0, 0) }), { type: 'spin' });
+    const a = spinId(w.fx);
+    const first = round(a, {
+      window: board(1),
+      meter: { before: M(0, 0), after: M(1, 8, a), drops: 1, paid: 0 },
+    });
+    w = run(w.s, { type: 'spinResult', round: first }, { type: 'landed' }, { type: 'spin' });
+    const b = spinId(w.fx);
+    const second = round(b, {
+      nonce: 1,
+      meter: {
+        before: secondBefore,
+        after: { ...secondBefore, lastRoundId: b },
+        drops: 0,
+        paid: 0,
+      },
+      ...over,
+    });
+    return { w, second };
+  }
+
+  test('同一期連續序號、上一局也在這個瀏覽器呈現：局前等於上一局的局後就呈現', () => {
+    const { w, second } = twoRounds(M(1, 8, 'any'));
+    expect(run(w.s, { type: 'spinResult', round: second }).s.phase).toBe('landing');
+  });
+
+  test('同一期連續序號，局前和上一局的局後不同：停在種子警示', () => {
+    const { w, second } = twoRounds(M(2, 16));
+    const { s } = run(w.s, { type: 'spinResult', round: second });
+    expect(s).toMatchObject({ phase: 'halted', halt: 'seed' });
+    expect(s.warning).toMatchObject({ reason: 'settled', why: 'meterChain' });
+  });
+
+  test('重新整理後的第一局（上一局不在這一頁呈現）：不當場判前後局，留給紀錄頁', () => {
+    const { w, second } = twoRounds(M(2, 16));
+    const back = { ...w.s, round: null };
+    expect(run(back, { type: 'spinResult', round: second }).s.phase).toBe('landing');
+  });
+
+  test('Welcome 的收集條和這個瀏覽器上次看到的不同：只寫一句並列出兩邊，不進警示；下一次旋轉就不再寫', () => {
+    const seen = { ...base(), meterSeen: M(7, 56, 'r15') };
+    const { s } = run(seen, welcome({ meter: M(9, 72, 'x') }));
+    expect(s.phase).toBe('idle');
+    expect(s.meterNote).toEqual({ seen: M(7, 56, 'r15'), now: M(9, 72, 'x') });
+    expect(run(s, { type: 'spin' }).s.meterNote).toBeNull();
+  });
+
+  test('相同、或這個瀏覽器沒看過：不寫', () => {
+    expect(
+      run({ ...base(), meterSeen: M(7, 56, 'r15') }, welcome({ meter: M(7, 56, 'r15') })).s
+        .meterNote,
+    ).toBeNull();
+    expect(run(base(), welcome({ meter: M(9, 72, 'x') })).s.meterNote).toBeNull();
+  });
+
+  test('有未確認的局：Welcome 帶的是它的局後，和上次看到的比它的局前', () => {
+    const meter = { before: M(7, 56, 'r15'), after: M(8, 64, 'old'), drops: 1, paid: 0 };
+    const r = round('old', { window: board(1), meter });
+    const seen = { ...base(), meterSeen: M(7, 56, 'r15') };
+    const { s } = run(seen, welcome({ unacked: r, active: SETTLED, meter: M(8, 64, 'old') }));
+    expect(s.meterNote).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 // 瀏覽器裡記住的東西：訪客憑證、換種子紀錄與上次暫停的局（localStorage），待決的局與最後看過的局（sessionStorage，每個分頁一份）。
 // 存不了（隱私模式）就只在這一頁有效。
 import type { Login } from '../net/codec';
-import type { SeedRecord, SeedRecordState } from '../shared/domain';
+import type { MeterState, SeedRecord, SeedRecordState } from '../shared/domain';
 import type { Inflight, Mismatch, Settled } from '../state/game';
 
 const SESSION = 'slots.session';
@@ -13,6 +13,8 @@ const INFLIGHT = 'slots.inflight';
 const SEEDS = 'slots.seeds';
 /** 款式 id 對上次暫停的局。 */
 const FLAGGED = 'slots.flagged';
+/** 款式 id 對這個瀏覽器最後看到的收集條（game-rules §9.4）。 */
+const METER = 'slots.meter';
 /** 快到期的憑證不用：Hello 之後才過期沒關係，連線不會因此中斷。 */
 const MARGIN_SEC = 60;
 
@@ -55,6 +57,7 @@ export function saveLogin(l: Login): void {
   write(INFLIGHT, '', 'session');
   write(SEEDS, '');
   write(FLAGGED, '');
+  write(METER, '');
 }
 
 export function clearLogin(): void {
@@ -140,7 +143,17 @@ export function saveSeedRecord(title: string, r: SeedRecord | null): void {
   writeEntry(SEEDS, title, r);
 }
 
-const MISMATCH: readonly Mismatch[] = ['lineBet', 'commit', 'totalBet', 'clientSeed', 'nonce'];
+/** 認得的不符原因：照 Mismatch 列表，型別擋住漏列（漏了，重新整理後那一次暫停的提示就讀不回來）。 */
+const KNOWN: Readonly<Record<Mismatch, true>> = {
+  lineBet: true,
+  commit: true,
+  totalBet: true,
+  clientSeed: true,
+  nonce: true,
+  meter: true,
+  meterChain: true,
+};
+export const MISMATCHES = Object.keys(KNOWN) as readonly Mismatch[];
 
 export function loadFlagged(title: string): Settled | null {
   const v = readMap(FLAGGED)[title];
@@ -149,11 +162,25 @@ export function loadFlagged(title: string): Settled | null {
   if (reason !== 'settled' || typeof roundId !== 'string') return null;
   if (typeof sent !== 'number' || typeof got !== 'number') return null;
   if (typeof charged !== 'number' || typeof won !== 'number') return null;
-  const w = MISMATCH.find((m) => m === why);
+  const w = MISMATCHES.find((m) => m === why);
   if (w === undefined) return null;
   return { reason: 'settled', roundId, why: w, sent, got, charged, won };
 }
 
 export function saveFlagged(title: string, f: Settled | null): void {
   writeEntry(FLAGGED, title, f);
+}
+
+/** 這個瀏覽器最後看到的收集條；讀不懂的當成沒看過（Welcome 時不比）。 */
+export function loadMeter(title: string): MeterState | null {
+  const v = readMap(METER)[title];
+  if (!isObj(v)) return null;
+  const { cells, banked, lastRoundId } = v;
+  if (!isNum(cells) || !isNum(banked) || cells < 0 || banked < 0) return null;
+  if (typeof lastRoundId !== 'string') return null;
+  return { cells, banked, lastRoundId };
+}
+
+export function saveMeter(title: string, m: MeterState): void {
+  writeEntry(METER, title, m);
 }

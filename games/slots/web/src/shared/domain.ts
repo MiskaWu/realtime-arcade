@@ -51,6 +51,31 @@ export interface Round {
   readonly values: readonly number[];
   /** 追加流程的每一轉，照轉次；沒有是空的。 */
   readonly subs: readonly SubRound[];
+  /** 跨局收集條；沒有收集條的款式沒有這個欄位（§9.4）。 */
+  readonly meter?: RoundMeter;
+}
+
+/** 收集條的一個狀態（game-rules §9.4）：格數、存量（積分）與最後一局的局號（還沒玩過是空字串）。 */
+export interface MeterState {
+  readonly cells: number;
+  readonly banked: number;
+  readonly lastRoundId: string;
+}
+
+/** 一局的收集條：局前、局後、盤面上收集符號的格數，與滿格時付出的積分（含在 totalWin；沒滿是 0）。 */
+export interface RoundMeter {
+  readonly before: MeterState;
+  readonly after: MeterState;
+  readonly drops: number;
+  readonly paid: number;
+}
+
+/** 收集條的參數（title.yaml 的 meter，engine.md §5.8）：收集符號、滿幾格付出、每顆存幾倍線注。 */
+export interface MeterParams {
+  readonly kind: 'meter';
+  readonly symbol: string;
+  readonly cells: number;
+  readonly value: number;
 }
 
 /** 紀錄頁的一列（HistoryPage）。 */
@@ -129,6 +154,8 @@ export type ServerMsg =
       readonly active: ActiveSeed | null;
       readonly pending: PendingSeed | null;
       readonly unacked: Round | null;
+      /** 目前的收集條；沒有收集條的款式是 null（game-rules §12.7：重新整理、重連後從這裡恢復）。 */
+      readonly meter: MeterState | null;
     }
   | {
       readonly type: 'seedActivated';
@@ -208,7 +235,7 @@ export interface HoldRespin {
 }
 
 /** 追加流程：每一種一個 kind，聯集多一個成員就是多一種；畫面依 kind 從註冊表取播放（ui/feature.ts）。 */
-export type Feature = HoldRespin;
+export type Feature = HoldRespin | MeterParams;
 
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {

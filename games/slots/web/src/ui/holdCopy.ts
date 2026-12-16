@@ -2,6 +2,7 @@
 // 大字是整局累計：基本局的路數贏分加上格子上的面額。路數贏分不畫在格子上，所以有路數贏分時標籤與結束的那一行把它分開寫，
 // 玩家才對得起來（介面審查：贏分 605、格子加總 575，差的 30 沒有任何一行寫）。
 import type { TitleView } from '../shared/domain';
+import { holdOf } from '../shared/respin';
 import type { HoldPlan, HoldStep } from '../shared/respin';
 import { symbolName } from '../shared/title';
 
@@ -9,8 +10,8 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 
 /** 觸發那一刻的一行。 */
 export function holdTriggerText(t: TitleView, s: HoldStep): string {
-  const f = t.feature;
-  if (f === undefined) return '';
+  const f = holdOf(t);
+  if (f === null) return '';
   return `${String(s.locked)} 顆${symbolName(t, f.symbol)}，鎖定重轉 ${String(f.respins)} 次`;
 }
 
@@ -21,7 +22,7 @@ export function holdLabel(plan: HoldPlan): string {
 
 /** 每一轉之後的兩行：剩幾次與鎖住幾格；這一轉的結果（新鎖幾格、次數補回），留到下一轉。 */
 export function holdCounterText(t: TitleView, s: HoldStep, plan: HoldPlan): string {
-  const all = t.feature?.respins ?? 0;
+  const all = holdOf(t)?.respins ?? 0;
   const pips = '●'.repeat(s.left) + '○'.repeat(Math.max(0, all - s.left));
   const turn =
     s.fresh.length > 0

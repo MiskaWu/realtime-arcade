@@ -4,6 +4,8 @@
 @import './themes/neon-orchard.css';
 @import './themes/neon-quarry.css';
 @import './themes/neon-geode.css';
+@import './themes/neon-hive.css';
+@import './meter.css';
 :root {
   color-scheme: dark;
   --bg: #0a0f14;

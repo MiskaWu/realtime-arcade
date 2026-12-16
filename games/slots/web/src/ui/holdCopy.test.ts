@@ -2,12 +2,12 @@
 // 基本局有路數贏分時，格子的加總不等於贏分，面板要把路數那一筆分開寫；「這一轉新鎖了哪些」要有一行字留到下一轉，不只靠 0.6 秒的框。
 import { describe, expect, test } from 'vitest';
 import type { Round } from '../shared/domain';
-import { holdPlan } from '../shared/respin';
+import { holdOf, holdPlan } from '../shared/respin';
 import type { HoldPlan } from '../shared/respin';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
 import { holdCounterText, holdEndText, holdLabel, holdTriggerText } from './holdCopy';
 
-const f = NEON_GEODE.feature;
+const f = holdOf(NEON_GEODE) ?? undefined;
 if (f === undefined) throw new Error('第三款要有鎖定重轉');
 
 // 線注 1：面額是線注倍數（25 = 1 倍總押注）。觸發 6 顆，第 1 轉出 1 顆新的，第 2、3、4 轉沒有新的。

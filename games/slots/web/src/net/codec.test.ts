@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { ClientMessageSchema, RejectCode, ServerMessageSchema } from '../gen/slots/v1/game_pb';
 import { fromBinary } from '@bufbuild/protobuf';
 import { NEON_GEODE } from '../shared/titles/neon-geode';
+import { NEON_HIVE } from '../shared/titles/neon-hive';
 import { NEON_QUARRY as T } from '../shared/titles/neon-quarry';
 import { decode, encode } from './codec';
 
@@ -285,5 +286,74 @@ test('面額的格數和盤面不同是錯', () => {
       }),
       NEON_GEODE,
     ),
+  ).toThrow();
+});
+
+test('收集條：局帶局前、局後、花蜜格數與付出；Welcome 帶目前的收集條（game-rules §9.4、§12.7）', () => {
+  const round = {
+    roundId: 'r2',
+    stops: [0, 0, 0, 0, 0],
+    window: Array<string>(15).fill('NECTAR'),
+    meterBefore: { cells: 17, banked: 136n, lastRoundId: 'r1' },
+    meterAfter: { cells: 0, banked: 0n, lastRoundId: 'r2' },
+    meterDrops: 3,
+    meterPaid: 160n,
+  };
+  expect(
+    decode(wire({ payload: { case: 'spinResult', value: { round } } }), NEON_HIVE),
+  ).toMatchObject({
+    round: {
+      meter: {
+        before: { cells: 17, banked: 136, lastRoundId: 'r1' },
+        after: { cells: 0, banked: 0, lastRoundId: 'r2' },
+        drops: 3,
+        paid: 160,
+      },
+    },
+  });
+  const meter = { cells: 5, banked: 40n, lastRoundId: 'r9' };
+  expect(decode(wire({ payload: { case: 'welcome', value: { meter } } }), NEON_HIVE)).toMatchObject(
+    { meter: { cells: 5, banked: 40, lastRoundId: 'r9' } },
+  );
+  // 還沒玩過：伺服器帶 0 格、空局號，不是沒有這個欄位。
+  expect(
+    decode(wire({ payload: { case: 'welcome', value: { meter: {} } } }), NEON_HIVE),
+  ).toMatchObject({ meter: { cells: 0, banked: 0, lastRoundId: '' } });
+});
+
+test('沒有收集條的款式：局沒有 meter、Welcome 的收集條是 null', () => {
+  const plain = { roundId: 'r', stops: [0, 0, 0, 0, 0], window: Array<string>(15).fill('ACE') };
+  const m = decode(wire({ payload: { case: 'spinResult', value: { round: plain } } }), T);
+  expect(m?.type === 'spinResult' && 'meter' in m.round).toBe(false);
+  expect(decode(wire({ payload: { case: 'welcome', value: {} } }), T)).toMatchObject({
+    meter: null,
+  });
+});
+
+test('收集條和款式對不上是錯：有收集條的款式缺了它、沒有的款式卻帶了它', () => {
+  const window = Array<string>(15).fill('NECTAR');
+  const half = {
+    roundId: 'r',
+    stops: [0, 0, 0, 0, 0],
+    window,
+    meterBefore: { cells: 1, banked: 8n, lastRoundId: '' },
+  };
+  expect(() =>
+    decode(wire({ payload: { case: 'spinResult', value: { round: half } } }), NEON_HIVE),
+  ).toThrow();
+  expect(() => decode(wire({ payload: { case: 'welcome', value: {} } }), NEON_HIVE)).toThrow();
+  const stray = { cells: 1, banked: 8n, lastRoundId: '' };
+  expect(() =>
+    decode(wire({ payload: { case: 'welcome', value: { meter: stray } } }), T),
+  ).toThrow();
+  const quarry = {
+    roundId: 'r',
+    stops: [0, 0, 0, 0, 0],
+    window: Array<string>(15).fill('ACE'),
+    meterBefore: stray,
+    meterAfter: stray,
+  };
+  expect(() =>
+    decode(wire({ payload: { case: 'spinResult', value: { round: quarry } } }), T),
   ).toThrow();
 });
