@@ -144,7 +144,7 @@ jobs:
     # 再用同一個 Caddy 映像實際載入站台設定、接假的上游逐條打路徑（deploy/bundle/site.test.sh）；最後是 Helm 套件的靜態檢查。
     if: github.event_name == 'pull_request' && vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15 # Helm 從原始碼建（tools/k8s），冷快取時多幾分鐘
+    timeout-minutes: 25 # 平常約 14 分鐘（#345 實測 13 分 41 秒）；Helm 從原始碼建（tools/k8s），冷快取時會超過 15 分鐘（#346 兩次在 15 分鐘被砍）
     permissions:
       contents: read
     steps:
