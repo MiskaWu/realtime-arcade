@@ -40,6 +40,31 @@ export async function betBanker(page: Page): Promise<void> {
   await expect(page.locator('[data-my=B] .placed')).toHaveText('100');
 }
 
+/**
+ * 讓下注時從籌碼列飛出去的那枚籌碼飛 2 秒（平常 320 ms）：伺服器收下注可能比它落地快，這裡把「注已經收下、籌碼還在飛」
+ * 變成每次都發生，不看機器快慢。只動收注階段的；結果演出的籌碼照原樣飛。要在開頁之前呼叫；slowed 說真的放慢過沒有。
+ */
+export async function slowBetChip(
+  page: Page,
+): Promise<{ readonly slowed: () => Promise<boolean> }> {
+  await page.addInitScript((ms) => {
+    // 籌碼加進畫面和開始飛在同一個工作裡，這裡接著就跑：改得到它剛開始的動畫。
+    new MutationObserver((changes) => {
+      if (document.querySelector<HTMLElement>('.stage')?.dataset['phase'] !== 'open') return;
+      for (const n of changes.flatMap((c) => Array.from(c.addedNodes))) {
+        if (!(n instanceof HTMLElement) || !n.classList.contains('fly')) continue;
+        for (const run of n.getAnimations()) {
+          run.effect?.updateTiming({ duration: ms });
+          document.documentElement.dataset['betChipSlowed'] = 'yes';
+        }
+      }
+    }).observe(document, { childList: true, subtree: true });
+  }, 2_000);
+  return {
+    slowed: () => page.evaluate(() => document.documentElement.dataset['betChipSlowed'] === 'yes'),
+  };
+}
+
 /** 在瀏覽器和伺服器之間改發牌訊息的開關：arm 之後的第一則發牌訊息被換掉一張，swapped 說換了沒。 */
 export interface CardSwap {
   readonly arm: () => void;
