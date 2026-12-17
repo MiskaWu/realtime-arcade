@@ -66,9 +66,9 @@ layout() {
 }
 layout good "$project-memory-rush@.container"
 layout multi "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container"
-layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container"
-layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container"
-layout plat "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-x-backoffice@.container" "$project-x-backoffice.volume"
+layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-x-gm.volume"
+layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container" "$project-x-gm.volume"
+layout plat "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-x-gm.volume" "$project-x-backoffice@.container" "$project-x-backoffice.volume"
 
 # 可重現（BW4）：同一組參數在不同的 umask、從另一份範本副本（檔案時間不同；macOS 上每個檔還帶延伸屬性，
 # 系統的 tar 沒設 COPYFILE_DISABLE=1 時會存成 ._ 檔）產生，封裝檔逐位元組相同
@@ -232,13 +232,17 @@ q=$tmp/gm/$project/quadlet
 # GM 單元只帶伺服器真的讀的變數：沒讀的變數會讓人以為保護已經做了（GM 合併分支的資安審查）。預備包另有環境（MR_STAGE，選跑法），
 # 以及依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）給的正式帳號設定檔的路徑、接百家樂、老虎機與搶記憶體的專案名、edge 網段與埠。關機總期限照實寫 15 秒，範本檢查 lint.sh 拿它比停止等待
 gm_keys=$(sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$q/$project-x-gm@.container" | sort | tr '\n' ' ')
-want_keys="GOMEMLIMIT MR_ADDR MR_EDGE_NET MR_GM_ACCOUNTS MR_GM_BACCARAT_PORT MR_GM_MEMORY_RUSH_PORT MR_GM_SLOTS_PORT MR_PROJECT MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_TRUSTED_PROXIES "
+want_keys="GOMEMLIMIT MR_ADDR MR_EDGE_NET MR_GM_ACCOUNTS MR_GM_BACCARAT_PORT MR_GM_MEMORY_RUSH_PORT MR_GM_SLOTS_PORT MR_PROJECT MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_STATE_DIR MR_TRUSTED_PROXIES "
 if [[ "$gm_keys" == "$want_keys" ]]; then echo "通過：預備包的 GM 單元只帶伺服器讀的變數"; else echo "失敗：預備包的 GM 單元的變數應該是 $want_keys，現在是：$gm_keys"; fail=1; fi
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv，build.sh 換掉範本的佔位行）：預備站的 GM 掛正式帳號的設定檔、把路徑告訴伺服器；
 # 經 svclink 呼叫百家樂與老虎機的 GM 監聽（ADR-0006）：每一邊各掛自己的內部連線憑據，GM 連的埠就是那款開的那個
 has_line "預備包的 GM：環境是 next（GM 服務：寫入、示範登入、正式帳號）" "$q/$project-x-gm@.container" "Environment=MR_STAGE=next"
 has_line "預備包的 GM 掛正式帳號的設定檔" "$q/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
 has_line "預備包的 GM 知道帳號檔在哪" "$q/$project-x-gm@.container" "Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts"
+# 正式帳號的稽核紀錄（驗收 b-gm-audit-volume AV1）：放在 GM 自己的卷，重新部署還在
+has_line "預備包的 GM 把稽核紀錄放在自己的卷" "$q/$project-x-gm@.container" "Volume=$project-x-gm.volume:/var/lib/gm"
+has_line "預備包的 GM 知道狀態資料夾在卷上" "$q/$project-x-gm@.container" "Environment=MR_STATE_DIR=/var/lib/gm"
+has_line "預備包的 GM 卷名等於檔名" "$q/$project-x-gm.volume" "VolumeName=$project-x-gm"
 has_line "預備包的 GM 掛自己的內部連線憑據" "$q/$project-x-gm@.container" "Secret=${project}_svc_gm,type=mount,target=svc"
 if [[ "$(grep -c '^Secret=' "$q/$project-x-gm@.container")" == 2 ]]; then echo "通過：預備包的 GM 只掛帳號檔與內部連線憑據兩個秘密"; else echo "失敗：預備包的 GM 應該只掛帳號檔與內部連線憑據兩個秘密"; fail=1; fi
 has_line "預備包的 GM 知道專案名（憑據的身分 gm.<專案>.internal、百家樂的位子別名）" "$q/$project-x-gm@.container" "Environment=MR_PROJECT=$project"
@@ -313,6 +317,9 @@ else
   if [[ ${#pu[@]} == 1 && -f "$pg/quadlet/arcade-x-gm@.container" ]]; then echo "通過：正式包有 GM 的單元，恰好一個"; else echo "失敗：正式包的 GM 單元應該恰好一個（arcade-x-gm@.container）：${pu[*]}"; fail=1; fi
   has_line "正式包的 GM 帶 edge 的固定位址" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_TRUSTED_PROXIES=172.30.0.2"
   has_line "正式包的 GM：環境是 prod（只有示範身分）" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_STAGE=prod"
+  # 範本兩個環境共用（AV2）：正式包也有 GM 的卷，只有示範身分，所以卷裡只會有一個空的稽核紀錄檔
+  has_line "正式包的 GM 也掛自己的卷" "$pg/quadlet/arcade-x-gm@.container" "Volume=arcade-x-gm.volume:/var/lib/gm"
+  has_line "正式包的 GM 卷名等於檔名" "$pg/quadlet/arcade-x-gm.volume" "VolumeName=arcade-x-gm"
   if grep -q '^Secret=' "$pg/quadlet/arcade-x-gm@.container"; then echo "失敗：正式包的 GM 單元拿了秘密"; fail=1; else echo "通過：正式包的 GM 單元不拿秘密"; fi
   if grep -rqE 'gm_token|MR_GM' "$pg/quadlet"; then echo "失敗：正式包放了 GM 之後有 GM 的權杖或變數"; fail=1; else echo "通過：正式包放了 GM 也沒有 GM 的權杖與變數"; fi
   # ADR-0006 決策 5：平台修好前只有預備環境有這條連線。正式包沒有內部連線憑據、內部監聽的埠、edge 網段與位子（三款與 GM 都是）

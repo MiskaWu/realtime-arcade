@@ -22,7 +22,8 @@
 # 別款遊戲：同一份遊戲伺服器的單元範本，檔名以 x- 開頭排在搶記憶體後面（平台照檔名順序換位子）
 *	baccarat	quadlet/__PROJECT__-x-baccarat@.container	game/quadlet/__PROJECT__-x-__GAME__@.container
 *	slots	quadlet/__PROJECT__-x-slots@.container	game/quadlet/__PROJECT__-x-__GAME__@.container
-# 平台服務（放哪個環境看 deploy/services.json 的 envs）：自己的單元範本；營運後台另有狀態卷
+# 平台服務（放哪個環境看 deploy/services.json 的 envs）：自己的單元範本與狀態卷
 *	gm	quadlet/__PROJECT__-x-gm@.container	services/gm/quadlet/__PROJECT__-x-gm@.container
+*	gm	quadlet/__PROJECT__-x-gm.volume	services/gm/quadlet/__PROJECT__-x-gm.volume
 *	backoffice	quadlet/__PROJECT__-x-backoffice@.container	services/backoffice/quadlet/__PROJECT__-x-backoffice@.container
 *	backoffice	quadlet/__PROJECT__-x-backoffice.volume	services/backoffice/quadlet/__PROJECT__-x-backoffice.volume

@@ -89,12 +89,12 @@ declare -A tmpl_secrets=(
 ${P}_jwt_secret,type=env,target=MR_JWT_SECRET"
   [game]="${P}_jwt_secret,type=env,target=MR_JWT_SECRET"
 )
-# 平台服務的單元收的環境變數（範本就是這樣）；有自己的卷的平台服務（驗收 d-backoffice-real BR12）：服務 → 容器內的掛載點
+# 平台服務的單元收的環境變數（範本就是這樣）；有自己的卷的平台服務（驗收 d-backoffice-real BR12、b-gm-audit-volume AV1）：服務 → 容器內的掛載點
 declare -A plat_env=(
-  [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE"
+  [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_STATE_DIR"
   [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION MR_STATE_DIR"
 )
-declare -A plat_volume=([backoffice]=/var/lib/backoffice)
+declare -A plat_volume=([backoffice]=/var/lib/backoffice [gm]=/var/lib/gm)
 # 環境與部署版本（裁決 D-2026-12-11-D-01）：營運後台靠 MR_STAGE 選模式、拿 MR_BUILD_VERSION 當允許的版本；GM 後台靠 MR_STAGE 決定收不收真的東西
 build_units=" backoffice " stage_units=" backoffice gm "
 # 內部連線的設定只來自依環境的表（正式環境一列都沒有，ADR-0006 決策 5）：範本寫了就連正式包一起帶上

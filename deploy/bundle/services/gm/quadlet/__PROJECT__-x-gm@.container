@@ -3,7 +3,7 @@
 # 依環境設定的佔位那一行換成這個環境的秘密與變數（deploy/bundle/secrets.tsv、vars.tsv）。檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，選法表只收這個檔名）。
 # 兩個環境都跑 GM 服務（platform/gm/cmd/server，ADR-0005 決策 5）：示範登入、寫入。MR_STAGE 決定收不收真的東西：
 # next 收部署注入的正式帳號，並經 svclink 呼叫百家樂的 GM 監聽改它的帳本（ADR-0006）；prod 只有示範身分，所有遊戲記在後台自己的帳本。
-# 兩種都不連資料庫，GM 自己的狀態在記憶體，重啟就清空。接遊戲的憑據、專案名、edge 網段與埠都只給預備站（依環境的設定不收正式環境的列，
+# 兩種都不連資料庫。正式帳號的稽核紀錄放自己的卷（__PROJECT__-x-gm.volume），重新部署還在；示範身分的紀錄與所有登入在記憶體，重啟就清空。接遊戲的憑據、專案名、edge 網段與埠都只給預備站（依環境的設定不收正式環境的列，
 # ADR-0006 決策 5）；伺服器在正式環境給了帳號或接遊戲的設定也不啟動。
 [Unit]
 Description=realtime-arcade GM 後台（__PROJECT__，位子 %i）
@@ -23,6 +23,9 @@ Environment=MR_TRUSTED_PROXIES=172.30.0.2
 # 環境（next 或 prod，build.sh 從專案推出來代入 __STAGE__）：和營運後台同一個變數（裁決 D-2026-12-11-D-01）
 Environment=MR_STAGE=__STAGE__
 Environment=GOMEMLIMIT=96MiB
+# 狀態資料夾：自己的卷的掛載點（lint.sh 的 plat_volume）。根目錄唯讀，只有這裡寫得進去；寫不進去或檔案驗不過，GM 不啟動
+Environment=MR_STATE_DIR=/var/lib/gm
+Volume=__PROJECT__-x-gm.volume:/var/lib/gm
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv）：預備站掛正式帳號的設定檔與內部連線憑據，帶接百家樂的專案名、edge 網段與埠；
 # 正式站什麼都不加
 __PER_ENV__
