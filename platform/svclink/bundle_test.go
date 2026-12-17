@@ -119,6 +119,30 @@ func TestLoadBundle(t *testing.T) {
 	}
 }
 
+// 過期的錯誤寫得出葉憑證與 CA 各到哪一天：遊戲把它原樣記進日誌，看日誌就知道是哪一天過期、要不要連 CA 一起換。
+// 憑據的內容一行都不帶出來。
+func TestLoadBundleExpiredNamesTheDates(t *testing.T) {
+	t.Parallel()
+	leafEnd, caEnd := t0.Add(-26*time.Hour), t0.Add(-time.Hour)
+	ca := newCA(t, expiredAt(caEnd))
+	key, cert := ca.issue(t, gameID, RoleServer, expiredAt(leafEnd))
+	bundle := join(key, cert, ca.pem())
+	_, err := LoadBundle(bundle, gameID, RoleServer, t0)
+	if !errors.Is(err, ErrExpired) {
+		t.Fatalf("應該認得出是過期，得 %v", err)
+	}
+	for _, want := range []string{"葉憑證到 " + leafEnd.Format(time.RFC3339), "CA 到 " + caEnd.Format(time.RFC3339)} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("錯誤訊息沒寫「%s」：%v", want, err)
+		}
+	}
+	for line := range strings.Lines(string(bundle)) {
+		if line = strings.TrimSpace(line); line != "" && strings.Contains(err.Error(), line) {
+			t.Fatal("錯誤訊息帶出憑據的內容")
+		}
+	}
+}
+
 // 載入的錯誤訊息不能帶出私鑰（日誌會記下載入失敗的原因）。
 func TestLoadBundleErrorHidesKey(t *testing.T) {
 	t.Parallel()

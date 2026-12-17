@@ -6,7 +6,7 @@
 | # | 條件 | 檢查方式 |
 |---|---|---|
 | SL1 | 身分：只收 `<名稱>.<專案>.internal`（兩段各 1 到 40 個小寫英數或連字號、頭尾不是連字號）；其他寫法回 `ErrConfig` | `TestParseIdentity` |
-| SL2 | 憑據包是一段 PEM：一把 ECDSA P-256 私鑰（PKCS#8）、一張自己的葉憑證、簽它的 CA，恰好這三塊，都不帶 PEM 標頭。葉憑證要恰好一個 DNS SAN 且等於設定的身分、沒有 IP／URI／信箱 SAN、EKU 恰好是該角色那一個（伺服器 serverAuth、用戶端 clientAuth）、不是 CA、在有效期內；CA 要 `pathlen:0`、在有效期內、而且簽了這張葉憑證；私鑰和葉憑證對得上。兩張 CA（另一張帶不帶截止標頭都一樣）、任何區塊帶 PEM 標頭、區塊之前或之間有雜訊、夾著壞掉的區塊、任何一條不合，都在載入時回 `ErrConfig`（新的這幾格先對舊程式跑紅） | `TestLoadBundle`（逐條一個被拒的例子） |
+| SL2 | 憑據包是一段 PEM：一把 ECDSA P-256 私鑰（PKCS#8）、一張自己的葉憑證、簽它的 CA，恰好這三塊，都不帶 PEM 標頭。葉憑證要恰好一個 DNS SAN 且等於設定的身分、沒有 IP／URI／信箱 SAN、EKU 恰好是該角色那一個（伺服器 serverAuth、用戶端 clientAuth）、不是 CA、在有效期內；CA 要 `pathlen:0`、在有效期內、而且簽了這張葉憑證；私鑰和葉憑證對得上。兩張 CA（另一張帶不帶截止標頭都一樣）、任何區塊帶 PEM 標頭、區塊之前或之間有雜訊、夾著壞掉的區塊、任何一條不合，都在載入時回 `ErrConfig`（新的這幾格先對舊程式跑紅） | `TestLoadBundle`（逐條一個被拒的例子）；過期的錯誤寫得出葉憑證與 CA 各到哪一天、不帶憑據內容 `TestLoadBundleExpiredNamesTheDates` |
 | SL3 | 握手時認人（決策 2）：別的 CA 簽的同名憑證、同 CA 的別的身分、沒有用戶端憑證、用戶端與伺服器憑證的用途互換、CN 對但 SAN 不對、兩個 DNS SAN、沒有 EKU、過期、拿 CA 憑證當葉憑證，都拿不到回應、處理程式沒被呼叫；呼叫端核對伺服器身分，冒名的伺服器握手失敗、請求沒送出去。TLS 1.3 以外的版本握手失敗 | `TestServerRejects`、`TestClientRejectsImpostorServer`、`TestTLS13Only` |
 | SL4 | 換 CA 時新舊混在一起（決策 10、D-2026-12-10-P-01），驗目標不驗機制：舊／新呼叫端 × 舊／新伺服器，同一把 CA 的兩格 200；跨 CA 的兩格都在呼叫端握手就失敗、歸 `ErrNotDelivered`、處理程式沒被呼叫；讀取遇到「一個跨 CA、一個同一把」的兩個位址時換到同一把的拿到 200；取得目標之後對方換了 CA，寫入回 `ErrNotDelivered`、沒送到 | `TestRotationMatrix` |
 | SL5 | 每個監聽只收一類呼叫端、只掛宣告過的路由：沒宣告的路徑 404；監聽一定帶資料範圍（型別強制），零值是最窄：所有路由一律 404；範圍和呼叫端是同一張表（`backoffice`、`internal`、`gm` 各對一個範圍，專案和伺服器相同），寫錯一邊建立就失敗；不看範圍的處理程式（`Plain`）只能掛在控制範圍，掛在別的範圍建立就失敗；控制範圍的讀取路由只收 `GET`、`HEAD`，其他方法或不寫方法建立就失敗（其他範圍的讀取照舊可以用 POST）；`/svclink/` 開頭的路徑保留給模組自己 | `TestRoutes`、`TestZeroScopeDeniesAll`、`TestPlainOnlyOnControl`、`TestControlReadsAreGetOnly`、`TestLimitsFromEdge`（設定錯誤表） |
