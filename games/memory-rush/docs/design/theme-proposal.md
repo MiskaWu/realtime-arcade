@@ -65,7 +65,7 @@
       "note": "單位：turretKeepOut 為邏輯 px，其餘為 CSS px。公式見 layout-and-states.md §2"
     },
     "motion": {
-      "hitFlash": 120, "reject": 200, "kill": 600, "reveal": 800, "jackpot": 500, "bossKill": 1500,
+      "hitFlash": 120, "reject": 200, "kill": 600, "reveal": 800, "bossKill": 2500, "seatBadge": 1600,
       "news": 2000, "tickerEase": 150, "inventoryBump": 200, "refurbBlink": 600
     }
   }

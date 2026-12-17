@@ -115,9 +115,9 @@ export default tseslint.config(
   },
 
   // L4 測試的時序寫進程式（lessons L-040）：籌碼與鏡像狀態只經 e2e/helpers.ts 的取樣函式讀；
-  // 多頁同房用 joinTogether，全部就緒後才一起按開始。這兩條只擋下面寫出的語法形狀，
+  // 演出只經 runFx 播與讀；多頁同房用 joinTogether，全部就緒後才一起按開始。這幾條只擋下面寫出的語法形狀，
   // 擋不到的寫法列在 L-040 的「狀態」。一案一頁的參數化測試（for 或 forEach 裡各自 test）
-  // 也會被第二條擋下：那種情況用 eslint-disable-next-line 並寫明是單頁。disable 關掉的是整條
+  // 也會被 joinGame 那條擋下：那種情況用 eslint-disable-next-line 並寫明是單頁。disable 關掉的是整條
   // no-restricted-syntax（連同取樣與共用清單的各條），所以那一行只能放 joinGame 的呼叫。
   {
     files: ['e2e/**/*.spec.ts'],
@@ -129,6 +129,11 @@ export default tseslint.config(
           selector: 'CallExpression[callee.property.name=/^(spendableChips|publicState)$/]',
           message:
             '用 e2e/helpers.ts 的 sample()／sampleAround() 在同一瞬間讀；分兩次 evaluate 讀再比較，會跟中間新到的 Frame 賽跑（lessons L-040）。',
+        },
+        {
+          selector: 'CallExpression[callee.property.name=/^(demoFx|fxStats)$/]',
+          message:
+            '用 e2e/helpers.ts 的 runFx() 在頁面裡一次播完並讀；分成兩次 evaluate，CI 畫得慢時讀到之前金幣已經落袋、震動已經停了（lessons L-040）。',
         },
         {
           selector:

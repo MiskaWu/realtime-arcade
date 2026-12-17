@@ -1,6 +1,7 @@
 // L4 共用：開頁、配對、等階段、讀測試鉤子（netcode §12）。
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
+import type { FxStats } from '../src/app/test-hook';
 
 export const Phase = { Waiting: 1, Countdown: 2, Playing: 3, Boss: 4, Settling: 5 } as const;
 export { ROUND_TICKS } from '../src/shared/rules';
@@ -144,6 +145,80 @@ export async function sampleAround(
 /** 同一瞬間讀出可以互相比較的值（見 sampleAround）。 */
 export async function sample(page: Page): Promise<Sample> {
   return (await sampleAround(page)).after;
+}
+
+/**
+ * 演出的一步（runFx）。at 是從開始播算起的毫秒，不寫就是一開始；一步只寫一種動作：
+ * play 播 demoFx（演出、目標種類、座位，預設自己）、press 按一下開火（空白鍵）、resume 分頁回到前景。
+ */
+export interface FxStep {
+  at?: number;
+  play?: readonly [what: string, kind: number, seat?: number];
+  press?: true;
+  resume?: true;
+}
+
+/** start 是一開始那幾步播完的那一刻；before 是每個延後的步驟動手前的那一刻；frames 是之後每一幀。 */
+export interface FxRun {
+  start: FxStats;
+  before: FxStats[];
+  frames: FxStats[];
+}
+
+/**
+ * 播演出並讀它的狀態，全部在頁面裡的一次呼叫做完（lessons L-040）。
+ * 演出照畫面時間走：播和讀分成兩次 page.evaluate 的話，CI 畫得慢時，讀到之前金幣已經落袋、震動已經停了。
+ * 播完 at = 0 的步驟後在同一個 JS 工作裡讀 start；之後每一幀讀一次，直到畫面至少走到最後一步的 watchMs 毫秒後。
+ * 數量比 start，「一直沒有」「有暗下來」這類看 frames。
+ */
+export async function runFx(page: Page, steps: readonly FxStep[], watchMs: number): Promise<FxRun> {
+  return page.evaluate(
+    async ([list, watch]) => {
+      const h = window.__MR_TEST__;
+      if (h === undefined) throw new Error('沒有測試鉤子');
+      const frame = (): Promise<void> =>
+        new Promise((done) => {
+          requestAnimationFrame(() => {
+            done();
+          });
+        });
+      const act = (s: FxStep): void => {
+        if (s.play !== undefined) h.demoFx(s.play[0], s.play[1], s.play[2] ?? 0);
+        if (s.press === true) {
+          for (const type of ['keydown', 'keyup']) {
+            window.dispatchEvent(new KeyboardEvent(type, { code: 'Space', bubbles: true }));
+          }
+        }
+        // 分頁回到前景時瀏覽器會送 visibilitychange（document.hidden 是 false），走的是遊戲裡真正的那條路
+        if (s.resume === true) document.dispatchEvent(new Event('visibilitychange'));
+      };
+      // 剛載入時還沒畫過任何一幀，演出會從過時的時鐘起算；等畫面真的在走再播
+      await frame();
+      await frame();
+      const later = list.filter((s) => (s.at ?? 0) > 0).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+      const t0 = performance.now();
+      for (const s of list) if ((s.at ?? 0) === 0) act(s);
+      const run: FxRun = { start: h.fxStats(), before: [], frames: [] };
+      let lastStep = 0;
+      // 讀到的狀態是畫面上一次更新的，畫得慢時比牆上時鐘落後一到兩幀。上一次讀之後畫面一定又更新過，
+      // 所以上一次讀的時刻就是它的下界：照下界算看夠了沒，不會在畫面還沒走到時就收工
+      let drawn = 0;
+      for (;;) {
+        await frame();
+        const ms = performance.now() - t0;
+        for (let s = later[0]; s !== undefined && (s.at ?? 0) <= ms; s = later[0]) {
+          run.before.push(h.fxStats());
+          act(s);
+          later.shift();
+          lastStep = ms;
+        }
+        run.frames.push(h.fxStats());
+        if (later.length === 0 && drawn - lastStep >= watch) return run;
+        drawn = ms;
+      }
+    },
+    [steps, watchMs] as const,
+  );
 }
 
 /**

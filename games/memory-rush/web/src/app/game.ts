@@ -187,6 +187,8 @@ export class Game {
       stage,
       {
         onPointerDown: (id, a) => {
+          // 按開火也是略過滿版演出（開頭 1 秒不算，art-direction §6）；不管有沒有略過，這一下照常開火
+          this.view?.skipShow(this.deps.clock.now());
           if (!this.acceptsInput() || !this.input.pointerDown(id)) return;
           this.aimAngle = a;
           this.pollTrigger(this.deps.clock.now()); // 按下的當下就試一次，不等下一幀
@@ -240,9 +242,9 @@ export class Game {
     this.view?.showGallery();
   }
 
-  /** 測試建置：在 gallery 上播一次打擊回饋（test hook）。 */
-  demoFx(what: string, kind: number): void {
-    this.view?.demoFx(what, kind);
+  /** 測試建置：在 gallery 上播一次演出（test hook）；seat 是擊殺者，預設自己。 */
+  demoFx(what: string, kind: number, seat: number = this.seat): void {
+    this.view?.demoFx(what, kind, seat);
   }
 
   // ───────────── 登入與配對 ─────────────
@@ -448,10 +450,12 @@ export class Game {
       // 連線或重連後的第一個快照：整個取代鏡像
       this.expectSnapshot = false;
       this.mirror.loadSnapshot(s);
+      this.view?.onResume(); // 不補播（art-direction §6）：數字從快照的值開始，飛到一半的金幣也一起收掉
       this.predictor.onSnapshot(this.seat, lastSeq, s.bullets, at, this.welcomeCount > 1);
     } else if (!this.mirror.reconcile(s)) {
       const d = this.mirror.lastDesync;
       log.warn('去同步', d?.tick, d?.local, d?.remote);
+      this.view?.onResume(); // 去同步時也是整個換成快照，同上
       this.predictor.onSnapshot(this.seat, lastSeq, s.bullets, at, false);
     }
     if (this.deps.recordHashes) {
@@ -516,12 +520,12 @@ export class Game {
   }
 
   /**
-   * 畫面時刻 rt 的籌碼，給 HUD 與名牌：派彩、退還等畫面演到才算進去，和特效同一條時間線（lessons L-907）。
-   * 自己的開火照預測立刻扣。
+   * 畫面時刻 rt 的籌碼，給 HUD（籌碼、分數）與名牌：派彩、退還等畫面演到才算進去，和特效同一條時間線
+   * （lessons L-907）。自己的開火照預測立刻扣。不會是負的（lessons L-914）。
    */
   private shownChips(seat: number, rt: number): number {
-    const v = this.mirror.chipsAt(seat, rt, this.seat);
-    return seat === this.seat ? v - this.predictor.pendingBets() : v;
+    const pending = seat === this.seat ? this.predictor.pendingBets() : 0;
+    return this.mirror.chipsAt(seat, rt, this.seat, pending);
   }
 
   /**
@@ -632,6 +636,7 @@ export class Game {
       // 在對局中按下的空白鍵，一路按著到放開都歸開火：結算畫面在按著時出現，
       // 自動重複的 keydown 與放開的 keyup 也不會按到它有焦點的按鈕（art-direction §8）
       if (!e.repeat) {
+        this.view?.skipShow(this.deps.clock.now()); // 按開火也是略過滿版演出
         this.input.spaceUp(); // 新的一次按壓：上一次的放開可能沒收到
         if (this.acceptsInput() && !(e.target instanceof HTMLInputElement)) {
           this.input.spaceDown();
@@ -739,7 +744,7 @@ export class Game {
     m.shownChips = this.shownChips(this.seat, rt);
     m.spendableChips = this.spendableChips();
     this.mirror.inventoryAt(this.seat, rt, m.inventory);
-    m.score = this.mirror.chipsAt(this.seat, rt, this.seat) + inventoryValue(m.inventory, m.prices);
+    m.score = m.shownChips + inventoryValue(m.inventory, m.prices); // 和畫面上的籌碼是同一個數
     m.bet = this.bet;
     m.rttMs = this.clockSync.rttMs;
     m.desync = this.mirror.desyncCount;

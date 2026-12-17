@@ -7,7 +7,6 @@ export const FxType = {
   FakeReveal: 3,
   Expire: 4,
   News: 5,
-  Boss: 6,
 } as const;
 export type FxType = (typeof FxType)[keyof typeof FxType];
 

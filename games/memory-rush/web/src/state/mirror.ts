@@ -5,12 +5,13 @@ import {
   BULLET_LIFETIME,
   FIRE_COOLDOWN,
   FP,
-  Kind,
   NUM_KINDS,
   ROUND_TICKS,
   isKind,
   kindSpec,
 } from '../shared/rules';
+import { coinWindow, coinsArrived, killTier } from './celebrate';
+import type { KillTier } from './celebrate';
 import { FxRing, FxType } from './fx';
 import { stateHash } from './hash';
 import { newMirrorState, newSeat } from './model';
@@ -54,9 +55,16 @@ export interface DesyncInfo {
 /** 命中在 [T−1, T] 之間發生；顯示上取區間中點。 */
 const HIT_DISPLAY_OFFSET = 0.5;
 
-/** 一筆籌碼或庫存的變動，記在畫面上演出它的時刻：開火是子彈出現、派彩是擊殺特效、退還是子彈消失。 */
+/**
+ * 一筆籌碼或庫存的變動，記在畫面上演出它的時刻：開火是子彈出現、退還是子彈消失、派彩是金幣飛到名牌
+ * （art-direction §6.1：一枚到一份，tick 是第一枚、end 是最後一枚；入庫跟第一枚）。
+ */
 interface SeatChange {
   readonly tick: number;
+  /** 最後一份演到的時刻；只有一份時等於 tick。 */
+  readonly end: number;
+  /** 派彩的金幣：擊殺特效的時刻與分級。null 表示一次到齊。 */
+  readonly coin: { readonly t0: number; readonly tier: KillTier } | null;
   readonly seat: number;
   readonly chips: number;
   /** 入庫的零件種類（1–5）；0 表示這筆不動庫存。 */
@@ -181,17 +189,19 @@ export class Mirror {
   }
 
   /**
-   * 座位在畫面時刻 rt 的籌碼：權威值減去畫面還沒演到（時刻 > rt）的變動。
-   * HUD 與名牌一律讀這個，數字和特效走同一條時間線，不會比擊殺特效先跳。
-   * mySeat 的開火扣款不延後：按下時已由預測扣掉，確認後不能先加回來再扣一次。
+   * 座位在畫面時刻 rt 的籌碼：權威值減去畫面還沒演到（時刻 > rt）的變動，再減去還沒確認的押注。
+   * HUD 的籌碼與分數、名牌一律讀這個，數字和特效走同一條時間線，不會比擊殺特效先跳。
+   * mySeat 的開火扣款不延後：按下時已由預測扣掉（pendingBets），確認後不能先加回來再扣一次。
+   * 最少是 0：還在飛的派彩、還沒演到的退還已經進帳、可以花，花掉之後畫面上的錢會不夠扣。
+   * 這時停在 0，等金幣到了補滿花掉的再往上加。下限只夾在這裡，扣完所有東西之後夾一次。
    */
-  chipsAt(seat: number, rt: number, mySeat: number): number {
+  chipsAt(seat: number, rt: number, mySeat: number, pendingBets = 0): number {
     let v = this.state.seats[seat]?.chips ?? 0;
     for (const c of this.changes) {
-      if (c.seat !== seat || c.tick <= rt || (c.fire && seat === mySeat)) continue;
-      v -= c.chips;
+      if (c.seat !== seat || c.end <= rt || (c.fire && seat === mySeat)) continue;
+      v -= c.chips - shownPart(c, rt);
     }
-    return v;
+    return Math.max(0, v - pendingBets);
   }
 
   /** 座位在畫面時刻 rt 的庫存（單位數），寫進長度 5 的 out。 */
@@ -221,7 +231,7 @@ export class Mirror {
     w = 0;
     const cs = this.changes;
     for (const c of cs) {
-      if (c.tick > beforeTick) cs[w++] = c;
+      if (c.end > beforeTick) cs[w++] = c;
     }
     cs.length = w;
   }
@@ -242,6 +252,8 @@ export class Mirror {
         seat.chips -= ev.bet;
         this.changes.push({
           tick: ev.fireTick,
+          end: ev.fireTick,
+          coin: null,
           seat: ev.seat,
           chips: -ev.bet,
           kind: 0,
@@ -281,7 +293,6 @@ export class Mirror {
           pathId: t.pathId,
         });
         this.log.targetKinds.set(t.id, t.kind);
-        if (t.kind === Kind.GPUBoss) this.fx.push(t.spawnTick, FxType.Boss, 0, 0, -1, t.kind, 0);
         return;
       }
       case 'hit':
@@ -298,7 +309,16 @@ export class Mirror {
         const seat = s.seats[b.seat];
         if (seat !== undefined) {
           seat.chips += b.bet;
-          this.changes.push({ tick, seat: b.seat, chips: b.bet, kind: 0, units: 0, fire: false });
+          this.changes.push({
+            tick,
+            end: tick,
+            coin: null,
+            seat: b.seat,
+            chips: b.bet,
+            kind: 0,
+            units: 0,
+            fire: false,
+          });
         }
         this.setBulletDespawn(b.id, tick);
         return;
@@ -349,10 +369,14 @@ export class Mirror {
         seat.chips += payout;
         seat.paidOut += payout;
         if (isKind(kind)) seat.inventory[kind - 1] = (seat.inventory[kind - 1] ?? 0) + bet;
-        // 和擊殺特效同一個時刻（下面的 fx.push）
+        // 擊殺特效在 at（下面的 fx.push）；名牌在金幣飛到時才加，分級只看倍率（art-direction §6.1）
         const k = isKind(kind) ? kind : 0;
+        const tier = killTier(k === 0 ? 0 : kindSpec(k).multiplier);
+        const w = coinWindow(at, tier);
         this.changes.push({
-          tick: at,
+          tick: w.first,
+          end: w.last,
+          coin: { t0: at, tier },
           seat: seatNo,
           chips: payout,
           kind: k,
@@ -440,4 +464,12 @@ function displayBullet(b: BulletState): DisplayBullet {
     clientSeq: b.clientSeq,
     despawnTick: b.fireTick + BULLET_LIFETIME,
   };
+}
+
+/** 這筆變動在畫面時刻 rt 已經演到的部分（rt 在 tick 之前是 0；派彩照已到的金幣枚數，向零截斷）。 */
+function shownPart(c: SeatChange, rt: number): number {
+  if (c.tick > rt) return 0;
+  if (c.coin === null) return c.chips;
+  const n = coinsArrived(c.coin.t0, c.coin.tier, rt);
+  return Math.trunc((c.chips * n) / c.coin.tier.coins);
 }

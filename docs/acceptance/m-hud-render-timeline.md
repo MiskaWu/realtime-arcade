@@ -5,7 +5,7 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| T1 | 擊殺派彩與入庫在擊殺特效的時刻才算進 HUD 與名牌的數字；特效與數字是同一個時刻 | Vitest（`games/memory-rush/web/src/state/mirror.test.ts`「畫面時刻的籌碼與庫存」） |
+| T1 | 擊殺派彩與入庫在畫面演到時才算進 HUD 與名牌的數字，和特效同一條時間線（2026-12-17 起派彩改成金幣飛到名牌時一枚一份，見 [m-fx-memory-rush](m-fx-memory-rush.md) F4） | Vitest（`games/memory-rush/web/src/state/mirror.test.ts`「畫面時刻的籌碼與庫存」） |
 | T2 | 到期退還在子彈消失的時刻才加回；別人的開火扣款在他的子彈出現時才扣 | Vitest（同上） |
 | T3 | 自己的開火按下當下就扣（預測，netcode §6），伺服器確認後不先加回再扣 | Vitest（同上）；L4（`fire-predict.spec.ts`：按下前後能花的籌碼少 5） |
 | T4 | 畫面追上最後一個 tick 時，數字等於權威值；快照取代後從快照的值開始，不補演 | Vitest（同上，含任意事件序列的性質測試） |
