@@ -520,12 +520,12 @@ export class Game {
   }
 
   /**
-   * 畫面時刻 rt 的籌碼，給 HUD 與名牌：派彩、退還等畫面演到才算進去，和特效同一條時間線（lessons L-907）。
-   * 自己的開火照預測立刻扣。
+   * 畫面時刻 rt 的籌碼，給 HUD（籌碼、分數）與名牌：派彩、退還等畫面演到才算進去，和特效同一條時間線
+   * （lessons L-907）。自己的開火照預測立刻扣。不會是負的（lessons L-914）。
    */
   private shownChips(seat: number, rt: number): number {
-    const v = this.mirror.chipsAt(seat, rt, this.seat);
-    return seat === this.seat ? v - this.predictor.pendingBets() : v;
+    const pending = seat === this.seat ? this.predictor.pendingBets() : 0;
+    return this.mirror.chipsAt(seat, rt, this.seat, pending);
   }
 
   /**
@@ -744,7 +744,7 @@ export class Game {
     m.shownChips = this.shownChips(this.seat, rt);
     m.spendableChips = this.spendableChips();
     this.mirror.inventoryAt(this.seat, rt, m.inventory);
-    m.score = this.mirror.chipsAt(this.seat, rt, this.seat) + inventoryValue(m.inventory, m.prices);
+    m.score = m.shownChips + inventoryValue(m.inventory, m.prices); // 和畫面上的籌碼是同一個數
     m.bet = this.bet;
     m.rttMs = this.clockSync.rttMs;
     m.desync = this.mirror.desyncCount;

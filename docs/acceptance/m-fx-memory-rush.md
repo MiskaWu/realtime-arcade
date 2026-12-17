@@ -9,7 +9,7 @@
 | F1 | 開砲有火光與後座；子彈用開火者的座位色；別人的子彈、尾跡與火光 60% | 程式審查（`games/memory-rush/web/src/view/scene.ts`）；L4 截圖 |
 | F2 | 命中閃白：一般目標同一隻兩次至少隔 350 ms、Boss 至少隔 500 ms 且只疊 35% 白；間隔以畫面時間算 | Vitest（`games/memory-rush/web/src/view/feel.test.ts`「命中閃白」「Boss 的命中閃白」） |
 | F3 | 擊破分五級，只看目標倍率；金幣枚數、圓環、倍率字、座位提示、滿版照分級表，表在 `state/celebrate.ts`、規格 §6.1 | Vitest（`games/memory-rush/web/src/state/celebrate.test.ts`、`games/memory-rush/web/src/view/show.test.ts`） |
-| F4 | 金幣帶拖尾飛向擊殺者的名牌；名牌在每枚金幣到時加一份，最後一枚到時等於派彩；名牌同時亮起；局末擠進 1800 tick；HUD、名牌、金幣同一條時間線 | Vitest（`mirror.test.ts`「畫面時刻的籌碼與庫存」含性質測試，`show.test.ts`「金幣路徑」，`feel.test.ts`「名牌亮起與座位提示」） |
+| F4 | 金幣帶拖尾飛向擊殺者的名牌；名牌在每枚金幣到時加一份，最後一枚到時等於派彩；名牌同時亮起；局末擠進 1800 tick；HUD、名牌、金幣同一條時間線；金幣還在飛就把派彩花掉時，籌碼顯示 0、不顯示負數（自己與別人的座位都是），HUD 籌碼、分數、名牌用同一個值，能不能開火仍看能花的籌碼 | Vitest（`mirror.test.ts`「畫面時刻的籌碼與庫存」含性質測試，`show.test.ts`「金幣路徑」，`feel.test.ts`「名牌亮起與座位提示」） |
 | F5 | Boss 警告依規則寫死的進場時刻預排（每次進場前 40 tick 到後 10 tick），不等 Boss 進場的事件；上下邊緣警告條與背景壓暗 30% | Vitest（`feel.test.ts`「Boss 警告」、`mirror.test.ts`「Boss 進場」）；L4（`games/memory-rush/web/e2e/fx.spec.ts`） |
 | F6 | 自己打下 Boss：背景壓暗約 2 秒（只暗一次）、中央大字倍率與派彩、金幣噴泉、小震；開頭 1 秒內按開火（點擊或空白鍵）照常開火、不收掉，1 秒後的下一次按開火才在 150 ms 內收掉壓暗與大字（協調線 2026-12-17 裁決，取代 brief 的「隨時可略過」）；金幣與加分照時間線不變 | Vitest（`feel.test.ts`「自己打下 Boss 的滿版」「震動」）；L4（`fx.spec.ts`「略過」） |
 | F7 | 別人的擊破淡一點（60%、字 70%）；別人的大獎（≥ 30 倍，含 Boss）只在他的名牌旁提示，不壓暗、不震、不出中央大字 | Vitest（`show.test.ts`「擊破演出計畫」）；L4（`fx.spec.ts`「別人的大獎」） |

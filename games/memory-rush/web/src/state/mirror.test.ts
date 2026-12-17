@@ -414,49 +414,100 @@ describe('畫面時刻的籌碼與庫存', () => {
     }
   });
 
-  it('任意事件序列：畫面走到 tick 1800 時等於權威值；途中的名牌只往金幣到達的方向走', () => {
+  it('金幣還在飛就把派彩花掉：畫面的籌碼停在 0，不顯示負數；金幣到齊時等於權威值', () => {
+    const m = playing();
+    const seat = m.state.seats[0];
+    if (seat === undefined) throw new Error('沒有座位');
+    seat.chips = 8;
+    m.applyFrame(frame(1, [fired(1, 0, 5, 1), spawned(1, Kind.MemoryCard, 0)]));
+    m.applyFrame(frame(3, [hit(1, 1, true, 10)])); // 籌碼 3，派彩 10 還在飛
+    const tier = killTier(kindSpec(Kind.MemoryCard).multiplier);
+    const w = coinWindow(2.5, tier);
+    // 自己：按下就扣，確認前扣的是未確認押注（第四個參數），確認後扣在權威值裡，兩個時候都不能是負的
+    expect(m.chipsAt(0, 3, 0)).toBe(3);
+    expect(m.chipsAt(0, 3, 0, 5)).toBe(0);
+    m.applyFrame(frame(5, [fired(2, 0, 5, 5)]));
+    expect(seat.chips).toBe(8);
+    expect(m.chipsAt(0, 4, 0)).toBe(0);
+    // 別人看：子彈出現那一刻才扣
+    expect(m.chipsAt(0, 4, 1)).toBe(3);
+    expect(m.chipsAt(0, 5, 1)).toBe(0);
+    for (const me of [0, 1]) {
+      // 三枚金幣依序帶來 3、6、10：先補滿花掉的，再往上加
+      const arrived = [0, 1, 2].map((i) => m.chipsAt(0, coinArrive(2.5, tier, i), me));
+      expect(arrived).toEqual([1, 4, 8]);
+      expect(m.chipsAt(0, w.last, me)).toBe(seat.chips);
+    }
+  });
+
+  it('任意事件序列、籌碼很少也照開火：任何畫面時刻都 ≥ 0、只在自己開火那一刻變少，金幣到齊時等於權威值', () => {
+    const kinds = [Kind.MemoryCard, Kind.MemoryModule, Kind.SSD, Kind.Refurb, Kind.GPUBoss];
     fc.assert(
       fc.property(
+        fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 4, maxLength: 4 }),
         fc.array(
-          fc.tuple(
-            fc.integer({ min: 0, max: 3 }),
-            fc.constantFrom(1, 2, 5),
-            fc.integer({ min: 0, max: 2 }),
-          ),
-          {
-            maxLength: 40,
-          },
+          fc.record({
+            seat: fc.integer({ min: 0, max: 3 }),
+            bet: fc.constantFrom(1, 2, 5),
+            outcome: fc.constantFrom('expired', 'miss', 'kill', 'fake'),
+            kind: fc.constantFrom(...kinds),
+            gap: fc.integer({ min: 1, max: 8 }),
+          }),
+          { maxLength: 40 },
         ),
-        (ops) => {
+        (start, ops) => {
           const m = playing();
+          start.forEach((chips, i) => {
+            const st = m.state.seats[i];
+            if (st !== undefined) st.chips = chips;
+          });
+          const chips = (seat: number): number => m.state.seats[seat]?.chips ?? 0;
+          const fires: { seat: number; bet: number; tick: number }[] = [];
           let tick = 1;
           let id = 1;
-          for (const [seat, bet, outcome] of ops) {
-            m.applyFrame(
-              frame(tick, [fired(id, seat, bet, tick), spawned(id, Kind.MemoryModule, tick)]),
-            );
+          for (const { seat, bet, outcome, kind, gap } of ops) {
+            if (chips(seat) < bet) continue; // 伺服器只看權威籌碼：還在飛的派彩已經能花
+            m.applyFrame(frame(tick, [fired(id, seat, bet, tick), spawned(id, kind, tick)]));
+            fires.push({ seat, bet, tick });
             tick++;
             const ev: GameEvent =
-              outcome === 0
+              outcome === 'expired'
                 ? { type: 'bulletExpired', bulletId: id }
-                : hit(id, id, outcome === 2, bet * 5);
+                : hit(
+                    id,
+                    id,
+                    outcome !== 'miss',
+                    outcome === 'kill' ? bet * kindSpec(kind).multiplier : 0,
+                    outcome === 'fake',
+                  );
             m.applyFrame(frame(tick, [ev]));
-            tick++;
+            // 對局中就是這樣讀的：帳已經走到 tick，畫面還在後面
+            for (let s2 = 0; s2 < 4; s2++) {
+              for (const me of [s2, NOBODY]) {
+                expect(m.chipsAt(s2, tick - 2, me)).toBeGreaterThanOrEqual(0);
+              }
+            }
+            tick += gap;
             id++;
           }
           const inv = [0, 0, 0, 0, 0];
           for (let seat = 0; seat < 4; seat++) {
-            expect(m.chipsAt(seat, ROUND_TICKS, NOBODY)).toBe(m.state.seats[seat]?.chips);
+            // me = seat 是自己的 HUD（開火不延後，已經在權威值裡），NOBODY 是別人看到的名牌
+            for (const me of [seat, NOBODY]) {
+              let prev = m.chipsAt(seat, 0, me);
+              expect(prev).toBeGreaterThanOrEqual(0);
+              for (let rt = 0.5; rt <= tick + 60; rt += 0.5) {
+                const v = m.chipsAt(seat, rt, me);
+                const spent =
+                  me === seat ? 0 : (fires.find((f) => f.seat === seat && f.tick === rt)?.bet ?? 0);
+                expect(v).toBeGreaterThanOrEqual(Math.max(0, prev - spent));
+                prev = v;
+              }
+              expect(prev).toBe(chips(seat)); // 最後一次擊破後 60 tick：每一枚金幣都到了
+              expect(m.chipsAt(seat, ROUND_TICKS, me)).toBe(chips(seat));
+            }
             m.inventoryAt(seat, ROUND_TICKS, inv);
             expect(inv).toEqual(m.state.seats[seat]?.inventory);
-            // 最後一筆開火之後畫面再往前走，名牌只會因為金幣到達而增加，不會先跳過頭再退回
-            let prev = m.chipsAt(seat, tick, NOBODY);
-            for (let rt = tick; rt <= tick + 60; rt += 0.5) {
-              const v = m.chipsAt(seat, rt, NOBODY);
-              expect(v).toBeGreaterThanOrEqual(prev);
-              expect(v).toBeLessThanOrEqual(m.state.seats[seat]?.chips ?? 0);
-              prev = v;
-            }
           }
         },
       ),

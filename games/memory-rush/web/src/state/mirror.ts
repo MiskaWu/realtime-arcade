@@ -189,17 +189,19 @@ export class Mirror {
   }
 
   /**
-   * 座位在畫面時刻 rt 的籌碼：權威值減去畫面還沒演到（時刻 > rt）的變動。
-   * HUD 與名牌一律讀這個，數字和特效走同一條時間線，不會比擊殺特效先跳。
-   * mySeat 的開火扣款不延後：按下時已由預測扣掉，確認後不能先加回來再扣一次。
+   * 座位在畫面時刻 rt 的籌碼：權威值減去畫面還沒演到（時刻 > rt）的變動，再減去還沒確認的押注。
+   * HUD 的籌碼與分數、名牌一律讀這個，數字和特效走同一條時間線，不會比擊殺特效先跳。
+   * mySeat 的開火扣款不延後：按下時已由預測扣掉（pendingBets），確認後不能先加回來再扣一次。
+   * 最少是 0：還在飛的派彩、還沒演到的退還已經進帳、可以花，花掉之後畫面上的錢會不夠扣。
+   * 這時停在 0，等金幣到了補滿花掉的再往上加。下限只夾在這裡，扣完所有東西之後夾一次。
    */
-  chipsAt(seat: number, rt: number, mySeat: number): number {
+  chipsAt(seat: number, rt: number, mySeat: number, pendingBets = 0): number {
     let v = this.state.seats[seat]?.chips ?? 0;
     for (const c of this.changes) {
       if (c.seat !== seat || c.end <= rt || (c.fire && seat === mySeat)) continue;
       v -= c.chips - shownPart(c, rt);
     }
-    return v;
+    return Math.max(0, v - pendingBets);
   }
 
   /** 座位在畫面時刻 rt 的庫存（單位數），寫進長度 5 的 out。 */
