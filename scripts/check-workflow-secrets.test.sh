@@ -55,7 +55,7 @@ expect_out 1 "workflow 金鑰：演練憑證寫在自訂 action" "只能在 .git
 rm -r "$d/.github/actions"
 # 正式站的演練憑證（驗收 BR19）只准出現在 release.yml；兩個環境的不能混用
 rm -f "$d/.github/workflows/bad.yml"
-printf 'jobs:\n  a:\n    steps:\n      - env:\n          DRILL_KEY_BACCARAT: "${{ secrets.ARCADE_DRILL_KEY_BACCARAT }}"\n          DRILL_KEY_MEMORY_RUSH: "${{ secrets.ARCADE_DRILL_KEY_MEMORY_RUSH }}"\n        run: deploy/smoke/drill.sh\n' >"$d/.github/workflows/release.yml"
+printf 'jobs:\n  a:\n    steps:\n      - env:\n          DRILL_KEY_BACCARAT: "${{ secrets.ARCADE_DRILL_KEY_BACCARAT }}"\n          DRILL_KEY_SLOTS: "${{ secrets.ARCADE_DRILL_KEY_SLOTS }}"\n          DRILL_KEY_MEMORY_RUSH: "${{ secrets.ARCADE_DRILL_KEY_MEMORY_RUSH }}"\n        run: deploy/smoke/drill.sh\n' >"$d/.github/workflows/release.yml"
 expect 0 "workflow 金鑰：正式站的演練憑證在允許清單（release.yml）" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 printf 'jobs:\n  a:\n    steps:\n      - env: { K: "${{ secrets.ARCADE_NEXT_DRILL_KEY_BACCARAT }}" }\n        run: true\n' >"$d/.github/workflows/release.yml"
 expect_out 1 "workflow 金鑰：預備站的演練憑證寫在 release.yml" "只能在 .github/workflows/image.yml" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"

@@ -196,9 +196,9 @@ jobs:
 
   drill-prod:
     # 部署後的演練流量（驗收 d-backoffice-real BR19），和 image.yml 的 drill-next 同一支腳本、同樣的量：表上正式環境給了演練憑證的每一款
-    # 跑 6 輪、每輪 4 個演練 bot 各打一局。營運後台的公開頁只有演練 bot 的列（ADR-0002 §8），沒有這一段就沒有這一版的數字。
-    # 不碰真人的桌與積分：伺服器只讓演練憑證登入的 bot 進演練桌（百家樂）、演練房（搶記憶體），真人與演練永遠不同桌不同房
-    #   （兩款的 TestDrillNeverMeetsHumans 等，RULES.md「演練與真人不同房」）；每個 bot 用自己的新帳戶，不上搶記憶體的排行榜。
+    # 跑 6 輪、每輪 4 個演練 bot 各打一局（老虎機是各轉一段）。營運後台的公開頁只有演練 bot 的列（ADR-0002 §8），沒有這一段就沒有這一版的數字。
+    # 不碰真人的桌與積分：伺服器只讓演練憑證登入的 bot 進演練桌（百家樂）、演練房（搶記憶體），真人與演練永遠不同桌不同房；老虎機是單人，沒有共用的桌
+    #   （三款的 TestDrillNeverMeetsHumans 等，RULES.md「演練與真人不同房」）；每個 bot 用自己的新帳戶，不上搶記憶體的排行榜。
     #   共用的是伺服器的運算、每個來源的連線數，與搶記憶體資料庫裡多出來的幾場演練紀錄（演練房最多占房間上限的四分之一）。
     # 和 l6-prod 同時跑。紅了不影響 tag（同 l6-prod：tag 記的是「這一版部署上去了」），重跑只要重跑這個 job。不拿 id-token、不掛 prod 環境。
     # 表上多給一款演練憑證，這一步也要多接一個 DRILL_KEY_<遊戲>（deploy/smoke/drill.test.sh 對照兩邊）。
@@ -217,6 +217,7 @@ jobs:
       - name: 演練流量（驗收 d-backoffice-real BR19；演練編號帶這次 run）
         env:
           DRILL_KEY_BACCARAT: ${{ secrets.ARCADE_DRILL_KEY_BACCARAT }}
+          DRILL_KEY_SLOTS: ${{ secrets.ARCADE_DRILL_KEY_SLOTS }}
           DRILL_KEY_MEMORY_RUSH: ${{ secrets.ARCADE_DRILL_KEY_MEMORY_RUSH }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}

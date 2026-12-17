@@ -421,17 +421,17 @@ fi
 # 預期寫死在這裡、不從表推：表上多一列、少一列或寫錯，這裡就紅。GM 一行都沒有
 printf '# 空表\n' >"$tmp/empty.tsv"
 prod_svcs=(baccarat memory-rush slots gm backoffice)
-# prod_game <代號（底線）> [有演練]：一款遊戲在正式環境多的行
+# prod_game <代號（底線）>：一款遊戲在正式環境多的行
 prod_game() {
   printf '%s\n' "Secret=arcade_svc_$1,type=mount,target=svc" "Secret=arcade_ops_key_$1,type=env,target=MR_OPS_KEY" \
+    "Secret=arcade_drill_key_$1,type=env,target=MR_DRILL_KEY" \
     Environment=MR_STATS_PORT=9100 Environment=MR_PROJECT=arcade Environment=MR_EDGE_NET=172.30.0.0/24 Environment=MR_SLOT=%i
-  if [[ -n "${2-}" ]]; then echo "Secret=arcade_drill_key_$1,type=env,target=MR_DRILL_KEY"; fi
 }
 prod_want() {
   case $1 in
-    baccarat) prod_game baccarat drill ;;
-    memory-rush) prod_game memory_rush drill ;;
-    slots) prod_game slots ;; # 老虎機還沒有演練（bot 沒有 --timeout，drill.sh 跑不了）
+    baccarat) prod_game baccarat ;;
+    memory-rush) prod_game memory_rush ;;
+    slots) prod_game slots ;;
     backoffice) printf '%s\n' Secret=arcade_svc_backoffice,type=mount,target=svc \
       Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT Secret=arcade_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS \
       Secret=arcade_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH ;;

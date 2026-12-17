@@ -114,15 +114,6 @@ run "$tmp/next-only.tsv" DRILL_KEY_BACCARAT="$key" -- "$prod" ci-12-1
 if ((rc == 0)) && [[ ! -e "$tmp/calls" ]] && grep -q '不跑演練' "$tmp/out"; then ok "正式環境一款都沒給：不跑、不算失敗，也不拿預備環境的列來跑"
 else bad "正式環境沒給演練憑證時應該不跑、結束碼 0：$(cat "$tmp/calls" 2>/dev/null)"; fi
 
-# repo 的表與 workflow 對得上：表上給了演練憑證的每一款，那個環境的 workflow 都接了那把秘密（漏接的話部署後的演練一輪都不跑就失敗，
-# 正式站要等發布完才看得到，所以在這裡先擋）
-while IFS=$'\t' read -r env g; do
-  v=DRILL_KEY_${g^^} v=${v//-/_}
-  if [[ "$env" == next ]]; then f=image.yml s=ARCADE_NEXT_$v; else f=release.yml s=ARCADE_$v; fi
-  if grep -qxE " +$v: \\$\\{\\{ secrets\\.$s \\}\\}" "$here/../../.github/workflows/$f"; then ok "$env 的 $g：$f 把 $s 接給演練"
-  else : >"$tmp/out"; bad "$env 給了 $g 演練憑證，$f 沒有把 secrets.$s 接成 $v"; fi
-done < <(awk -F'\t' '$3 ~ /^drill_key_/ { print $1 "\t" $2 }' "$here/../bundle/secrets.tsv")
-
 # 網域只收這兩個：別的網域（長得像的、子網域）一輪都不跑，憑證不會送到別處
 for c in "正式站的網址帶 https://|https://$prod|ci-1" "正式站的網域帶路徑|$prod/x|ci-1" "正式站網域後面接別的網域|$prod.example.com|ci-1" "正式站的子網域|x.$prod|ci-1" \
   "網址帶 https://|https://$next|ci-1" "網域帶路徑|$next/x|ci-1" "網域大寫|${next^^}|ci-1" \
@@ -134,6 +125,15 @@ for c in "正式站的網址帶 https://|https://$prod|ci-1" "正式站的網域
 done
 run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" DRILL_ROUNDS=0 -- "$next" ci-1
 if ((rc != 0)) && [[ ! -e "$tmp/calls" ]]; then ok "擋下「輪數是 0」"; else bad "「輪數是 0」應該失敗"; fi
+
+# repo 的表與 workflow 對得上：表上給了演練憑證的每一款，那個環境的 workflow 都接了那把秘密（漏接的話部署後的演練一輪都不跑就失敗，
+# 要等部署完才看得到，所以在這裡先擋）
+while IFS=$'\t' read -r env g; do
+  v=DRILL_KEY_${g^^} v=${v//-/_}
+  if [[ "$env" == next ]]; then f=image.yml s=ARCADE_NEXT_$v; else f=release.yml s=ARCADE_$v; fi
+  if grep -qxE " +$v: \\$\\{\\{ secrets\\.$s \\}\\}" "$here/../../.github/workflows/$f"; then ok "$env 的 $g：$f 把 $s 接給演練"
+  else : >"$tmp/out"; bad "$env 給了 $g 演練憑證，$f 沒有把 secrets.$s 接成 $v"; fi
+done < <(awk -F'\t' '$3 ~ /^drill_key_/ { print $1 "\t" $2 }' "$here/../bundle/secrets.tsv")
 
 ((fail)) && { echo "drill.test.sh：有失敗"; exit 1; }
 echo "drill.test.sh：全部通過"

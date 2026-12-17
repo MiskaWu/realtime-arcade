@@ -203,7 +203,7 @@ GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析�
 表上接上統計的遊戲就是營運後台那個環境的站台設定（`platform/backoffice/sites/next.yaml`、`prod.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；兩個環境目前接上的都是百家樂、老虎機與搶記憶體。部署後從外面打 `/backoffice/readyz`（預備站在 deploy-next，正式站在 drill-prod）：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
 演練流量（驗收 d-backoffice-real BR14、BR19）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己）才開演練登入與演練桌。每次部署後，預備站由 `image.yml` 的 `drill-next`、正式站由 `release.yml` 的 `drill-prod`，對那個環境給了憑證的幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。
-演練不影響真人：伺服器只讓演練憑證登入的 bot 進演練桌、演練房，真人與演練永遠不同桌不同房（兩款 `RULES.md`「演練與真人不同房」指到的測試），每個 bot 用自己的新帳戶，不上排行榜。
+演練不影響真人：伺服器只讓演練憑證登入的 bot 進演練桌、演練房，真人與演練永遠不同桌不同房；老虎機是單人，沒有共用的桌（三款 `RULES.md`「演練與真人不同房」指到的測試）。每個 bot 用自己的新帳戶，不上排行榜。
 同一把憑證要放兩處，值相同：Parameter Store 的 `/<專案>/drill_key_<遊戲>`（伺服器）與 repo secret（演練 bot）`ARCADE_NEXT_DRILL_KEY_<遊戲>`（預備）或 `ARCADE_DRILL_KEY_<遊戲>`（正式）；兩個環境的值不同。表上多給一款，那個環境的 workflow 也要多接一個 `DRILL_KEY_<遊戲>`（`drill.test.sh` 對照兩邊；漏接時 `drill.sh` 一輪都不跑就失敗）；`scripts/check-workflow-secrets.sh` 的 `drill` 清單也要加那個名稱，每一把只准在它那個環境的 workflow 引用。`drill.sh` 照網域選環境，只收 `NEXT_DOMAIN` 與 `PROD_DOMAIN`；一開始就把憑證從環境拿掉，只有呼叫 bot 那一步經 `MR_DRILL_KEY` 拿到。
 
 - 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（範本寫成 `__STAGE__`、由專案推出環境代入，`lint.sh` 擋其他寫法）；正式包的 GM 單元沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（正式環境的列 `per-env.sh` 只收營運後台的統計連線與演練憑證，GM 的每一列都擋，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收（`build.sh` 擋）。
@@ -268,7 +268,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `arcade-next_gm_accounts`（只有預備） | `/arcade-next/gm_accounts` | GM 後台的正式帳號：YAML，只有金鑰的雜湊（格式與產生金鑰的指令見 `platform/gm/README.md`「正式帳號」）。寫成一行（流式 `{accounts: [{…}, …]}`）：多行的值同步成 podman secret 時換行保不保留還沒驗過（ADR-0006） |
 | `<專案>_svc_<服務>`（預備：`baccarat`、`slots`、`memory-rush`、`gm`、`backoffice`；正式：同一份名單、沒有 `gm`） | `/<專案>/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：預備是 `scripts/svc-certs.sh arcade-next baccarat slots memory-rush gm backoffice`，正式是 `scripts/svc-certs.sh arcade baccarat slots memory-rush backoffice`，產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上那個環境的每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
 | `<專案>_ops_key_<遊戲>`（兩個環境：`baccarat`、`slots`、`memory-rush`） | `/<專案>/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值；兩個環境的值不同。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
-| `<專案>_drill_key_<遊戲>`（兩個環境：`baccarat`、`memory-rush`） | `/<專案>/drill_key_<遊戲>` | 演練憑證：遊戲開演練登入用，值和 GitHub 的 repo secret 相同（上面「演練流量」）；兩個環境的值不同 |
+| `<專案>_drill_key_<遊戲>`（兩個環境：`baccarat`、`slots`、`memory-rush`） | `/<專案>/drill_key_<遊戲>` | 演練憑證：遊戲開演練登入用，值和 GitHub 的 repo secret 相同（上面「演練流量」）；兩個環境的值不同 |
 
 **依環境的設定**（讀表與驗表是 `deploy/bundle/per-env.sh`）：上表最後幾列這種只在某個環境、只給某個服務的秘密，以及只給某個環境的環境變數，誰在哪個環境拿哪些，遊戲與平台服務都列在兩張表，不在範本或腳本裡各寫分支。
 `deploy/bundle/secrets.tsv` 一列一個秘密（環境、服務、秘密名稱、掛法、目標、路徑變數）：`env` 把值放進目標那個變數，`mount` 把值放成容器裡的 `/run/secrets/<目標>`（ADR-0006 決策 10），有路徑變數時單元多一行 `Environment=<路徑變數>=/run/secrets/<目標>`。
@@ -288,12 +288,12 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 2. 擁有者放秘密。值都另外產生，不沿用預備站的；不印出來、不落地，產生方式見上表：
    1. 內部連線憑據四份，同一次產生：`/arcade/svc_baccarat`、`/arcade/svc_slots`、`/arcade/svc_memory_rush`、`/arcade/svc_backoffice`。GM 之後在正式環境也要憑據時，五個名稱一起重跑。
    2. 營運金鑰三把：`/arcade/ops_key_baccarat`、`/arcade/ops_key_slots`、`/arcade/ops_key_memory_rush`。
-   3. 演練憑證兩把：`/arcade/drill_key_baccarat`、`/arcade/drill_key_memory_rush`。
-   4. GitHub 的 repo secret 兩個，值和上一項對應的那把相同：`ARCADE_DRILL_KEY_BACCARAT`、`ARCADE_DRILL_KEY_MEMORY_RUSH`。
-3. 九份 Parameter Store 的值都在了才合併。合併後的下一次發布就會帶上；少任何一份，那次部署整次失敗。少了 GitHub 那兩個時網站照常，只有 `drill-prod` 紅、營運後台沒有數字，補上後重跑那個 job。
-4. 發布後：`drill-prod` 綠，營運後台的頁首沒有示範標示，百家樂與搶記憶體有這一版的演練。老虎機還沒有部署後的演練（它的 bot 不收 `drill.sh` 給的 `--timeout`，兩個環境都一樣），那一款接上了但沒有數字。
+   3. 演練憑證三把：`/arcade/drill_key_baccarat`、`/arcade/drill_key_slots`、`/arcade/drill_key_memory_rush`。
+   4. GitHub 的 repo secret 三個，值和上一項對應的那把相同：`ARCADE_DRILL_KEY_BACCARAT`、`ARCADE_DRILL_KEY_SLOTS`、`ARCADE_DRILL_KEY_MEMORY_RUSH`。
+3. 十份 Parameter Store 的值都在了才合併。合併後的下一次發布就會帶上；少任何一份，那次部署整次失敗。少了 GitHub 那三個的任何一個時網站照常，只有 `drill-prod` 紅、營運後台沒有數字，補上後重跑那個 job。
+4. 發布後：`drill-prod` 綠，營運後台的頁首沒有示範標示，三款都有這一版的演練。RTP 判定是「樣本不足」屬於預期：演練量不到容許帶要的 10,000 筆有效樣本（SPEC §6.1.1），不為了它加量。
 
-**憑據 90 天到期，到期前一定要整組換發**：重跑第 2 步的第 1 項，再部署一次讓新的憑據生效：30 天內發布過就重跑那次的 `deploy-prod`（秘密變了，平台會換位子），超過 30 天 GitHub 不給重跑，要發一版。過期之後執行中的遊戲不受影響、營運後台顯示「暫停顯示」，但那之後遊戲的任何一次重啟都會起不來（統計監聽組不起來就不啟動，ADR-0006「後果」）。到期提醒還沒有實作，放好的當天就把換發日排進行事曆。
+**憑據 90 天到期，到期前一定要整組換發**：重跑第 2 步的第 1 項，再部署一次讓新的憑據生效：30 天內發布過就重跑那次的 `deploy-prod`（秘密變了，平台會換位子），超過 30 天 GitHub 不給重跑，要發一版。過期之後執行中的遊戲不受影響、營運後台顯示「暫停顯示」；之後重啟的遊戲照常收玩家，只有內部監聽不開（D-2026-12-18-Z-01；三款各一個 PR，還沒合併的那款，過期後重啟會起不來）。到期提醒還沒有實作，放好的當天就把換發日排進行事曆。
 
 撤回：還原加上這條連線的 PR（兩張表的正式環境那一段、`platform/backoffice/sites/prod.yaml`、進入點與 `drill-prod` 一起），下一次發布回到示範頁。只撤一款時，那款的表列與 `prod.yaml` 的開關同一個 PR 改：`TestSiteStatsLinkMatchesDeploy` 要兩邊一致，只改一邊會紅。
 
