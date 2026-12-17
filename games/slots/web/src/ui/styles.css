@@ -281,6 +281,12 @@ p {
   position: absolute;
   inset: 0 0 auto;
   will-change: transform;
+  transition: opacity 0.3s ease-in;
+}
+/* 轉動中的輪符號調暗，開始停就慢慢亮回來（game-rules §12.3「閃光」）：亮的符號以每秒 27 格掃過時，同一塊畫面的明暗一秒內反轉好幾次。 */
+.reel.fast .strip {
+  opacity: 0.3;
+  transition: opacity 0.1s ease-out;
 }
 .c {
   position: relative;

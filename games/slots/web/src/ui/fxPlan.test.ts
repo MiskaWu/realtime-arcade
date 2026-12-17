@@ -1,4 +1,4 @@
-// 慶祝的演出計畫（game-rules §12.3、§16，驗收 c-slots-fx F2、F4、F6、F7）：計畫只由款式、總贏分、總押注與
+// 慶祝的演出計畫（game-rules §12.3、§16，驗收 c-slots-fx F2、F4、F6、F7、F14）：計畫只由款式、總贏分、總押注與
 // 「減少動態、接管的流程」決定，畫面層照計畫演；時間由呼叫端給，這裡不碰時鐘與 DOM。
 import { describe, expect, test } from 'vitest';
 import type { TitleView } from '../shared/domain';
@@ -42,17 +42,17 @@ describe('不超過總押注不慶祝（F1）', () => {
 
 describe('分級與跑分時間（F2）', () => {
   test.each(TITLES.map((t) => [t.name, t] as const))(
-    '%s：中獎 1.5 秒、贏分欄跑分；大獎 3.6、巨獎 6、頂級 10 秒，看板跑分、贏分欄直接寫總贏分',
+    '%s：中獎 1.5 秒、贏分欄跑分；大獎 3.6、巨獎 6、頂級 10 秒，看板跑分、贏分欄等看板跑完才寫',
     (_, t) => {
       const got = wins(t).map(([, win]) => {
         const p = plan(t, win);
         return [p.tier, p.countMs, p.board, p.panel];
       });
       expect(got).toEqual([
-        ['win', 1500, false, true],
-        ['big', 3600, true, false],
-        ['mega', 6000, true, false],
-        ['top', 10000, true, false],
+        ['win', 1500, false, 'count'],
+        ['big', 3600, true, 'after'],
+        ['mega', 6000, true, 'after'],
+        ['top', 10000, true, 'after'],
       ]);
     },
   );
@@ -135,7 +135,7 @@ describe('主題角色切入（F6）', () => {
     expect(plan(t, win).cutin !== null).toBe(want);
   });
 
-  test('鎚落在跨過巨獎門檻的那一刻，從衝進來到鎚落 1 秒；頂級也一樣只出場一次', () => {
+  test('鎚落在跨過巨獎門檻的那一刻，從淡入到鎚落 1 秒；頂級也一樣只出場一次', () => {
     for (const win of [NEON_GEODE.fx.mega * BET, 2430 * BET]) {
       expect(plan(NEON_GEODE, win).cutin).toEqual({ at: 3300, impact: 4300, motion: true });
     }
@@ -166,7 +166,7 @@ describe('減少動態（F7）：不震、不噴晶屑、不跑分，只淡入�
 describe('接管主鍵的追加流程（§12.5、§12.6）：播完時贏分欄已經是總贏分', () => {
   test('大獎以上的看板照樣從 0 跑', () => {
     const big = plan(NEON_GEODE, 1075, TAKEOVER);
-    expect([big.tier, big.panel, big.board, big.countMs]).toEqual(['big', false, true, 3600]);
+    expect([big.tier, big.panel, big.board, big.countMs]).toEqual(['big', 'keep', true, 3600]);
     expect(valueAt(big, 0)).toBe(0);
   });
 
@@ -174,7 +174,7 @@ describe('接管主鍵的追加流程（§12.5、§12.6）：播完時贏分欄�
     const win = plan(NEON_GLACIER, 476, TAKEOVER);
     expect([win.tier, win.panel, win.board, win.countMs, win.bursts]).toEqual([
       'win',
-      false,
+      'keep',
       false,
       0,
       [],

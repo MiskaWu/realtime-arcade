@@ -58,6 +58,9 @@ const NOTICE: Readonly<Record<State['notice'], string>> = {
   insufficient: '積分不足，請調低線注',
 };
 
+/** 等看板跑完的贏分欄與中獎說明（§12.3）：不寫字，但留著行高，寫上去的那一刻標籤不會跳。 */
+const PENDING = '\u00a0';
+
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
 function must(root: ParentNode, sel: string): HTMLElement {
@@ -125,14 +128,18 @@ export class View {
     this.main.toggleAttribute('data-takeover', this.feature?.takeover === true);
     if (this.feature !== null) mach.append(this.feature.el);
     // 慶祝蓋在轉輪與追加流程的播放層上（game-rules §12.3）
-    this.fx = new Celebration(
-      t,
-      mach,
-      () => this.still.matches,
-      (text) => {
+    this.fx = new Celebration(t, mach, () => this.still.matches, {
+      count: (text) => {
         this.text('.win .num', text);
       },
-    );
+      hold: (held) => {
+        this.text('.win .num', held || this.shown === null ? PENDING : fmt(this.shown.totalWin));
+        if (this.state !== null) this.renderStatus(this.state);
+      },
+      refocus: () => {
+        this.spinButton.focus({ preventScroll: true });
+      },
+    });
     mach.append(this.fx.el);
     const panel = this.feature?.panel ?? null;
     if (panel !== null) must(root, '.win').append(panel);
@@ -432,7 +439,7 @@ export class View {
       const w = r.wins[i++ % r.wins.length];
       if (w === undefined) return;
       this.reels.light(isFeatureWin(this.t, w) ? [] : [w], r.window);
-      this.text('.why', lines(this.describe(w, r.wins), tail));
+      if (!this.fx.holding) this.text('.why', lines(this.describe(w, r.wins), tail));
     }, CYCLE_MS);
   }
 
@@ -489,6 +496,8 @@ export class View {
     const r = s.round;
     if (r === null) return startText(s);
     if (s.playback === 'replay') return replayText(r);
+    // 大獎以上：中獎說明和贏分欄一起等看板跑完（§12.3）
+    if (this.fx.holding) return PENDING;
     // 鎖定重轉全滿時滿盤獎另起一行（§12.5）；收集條滿格時付出另起一行（§12.7）。.why 是 pre-line，換行照樣顯示。
     const take = this.takeover;
     if (take?.plays(r) === true) return take.endText(r);

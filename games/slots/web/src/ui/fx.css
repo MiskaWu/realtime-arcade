@@ -35,17 +35,20 @@
   width: auto;
   transform-origin: 30% 80%;
 }
+/* 看板貼著轉輪區的下緣，只佔最下面一列：上面兩列的中獎格子、連線與主題角色的臉都看得到（§12.3）。
+   兩行：級名與倍數以中線左右分開、數字在下；寬度照最後的數字先留好（--num、--x 是位數），跑分時框不動。 */
 .fx-board {
   position: absolute;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  bottom: calc(6 * var(--u));
+  transform: translateX(-50%);
   display: grid;
-  justify-items: center;
-  gap: calc(2 * var(--u));
-  padding: calc(10 * var(--u)) calc(26 * var(--u));
+  grid-template-columns: 1fr 1fr;
+  align-items: baseline;
+  column-gap: calc(10 * var(--u));
+  padding: calc(5 * var(--u)) calc(20 * var(--u));
   border: calc(2 * var(--u)) solid color-mix(in srgb, var(--fx-a) 70%, transparent);
-  border-radius: calc(16 * var(--u));
+  border-radius: calc(14 * var(--u));
   background: color-mix(in srgb, var(--panel) 86%, transparent);
   box-shadow:
     0 0 calc(18 * var(--u)) color-mix(in srgb, var(--fx-a) 45%, transparent),
@@ -63,7 +66,9 @@
   --fx-b: var(--frame-outer);
 }
 .fx-tier {
-  font-size: calc(34 * var(--u));
+  grid-area: 1 / 1;
+  justify-self: end;
+  font-size: calc(26 * var(--u));
   font-weight: 800;
   letter-spacing: 0.08em;
   line-height: 1.1;
@@ -72,16 +77,23 @@
   color: transparent;
 }
 .fx-num {
+  grid-area: 2 / 1 / auto / -1;
+  justify-self: center;
+  min-width: calc(var(--num) * 1ch);
+  text-align: center;
   font-family: 'JetBrains Mono', ui-monospace, monospace;
-  font-size: calc(52 * var(--u));
+  font-size: calc(44 * var(--u));
   font-weight: 700;
-  line-height: 1.05;
+  line-height: 1;
   color: var(--win);
   text-shadow: 0 0 calc(10 * var(--u)) color-mix(in srgb, var(--win) 60%, transparent);
   font-variant-numeric: tabular-nums;
 }
 .fx-x {
+  grid-area: 1 / 2;
+  min-width: calc(var(--x) * 1ch + 3.3em);
   font-size: var(--t);
+  font-variant-numeric: tabular-nums;
   color: var(--soft);
 }
 /* 略過：轉輪區右上角，比主鍵弱（art-direction §5 的「略過全部」同一個樣子） */
@@ -90,7 +102,7 @@
   top: calc(10 * var(--u));
   right: calc(10 * var(--u));
   min-width: calc(2 * var(--tap));
-  height: var(--tap);
+  height: max(48px, calc(48 * var(--u)));
   padding: 0 calc(14 * var(--u));
   border: 1px solid color-mix(in srgb, var(--soft) 45%, transparent);
   border-radius: calc(10 * var(--u));

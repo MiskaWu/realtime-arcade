@@ -1,5 +1,5 @@
 // 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏不看還沒停的輪（game-rules §12.2）：
-// 唯一會改變節奏的醞釀只看已經停好的第 1 到第 4 輪（ui/tease.ts）。
+// 唯一會改變節奏的醞釀只看已經停好的第 1 到第 4 輪（ui/tease.ts）。轉動中的輪掛 .fast：符號調暗（styles.css，§12.3「閃光」）。
 import { stripIds } from '../shared/title';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { lit } from './lit';
@@ -129,6 +129,7 @@ export class Reels {
     this.spin = null;
     this.el.classList.remove('still');
     this.untease();
+    for (const r of this.reels) r.el.classList.remove('fast');
     this.reels.forEach((r, i) => {
       r.y = this.stops[i] ?? 0;
       place(r);
@@ -185,7 +186,9 @@ export class Reels {
     const teasing = this.teasing(s, t);
     this.reels.at(-1)?.el.classList.toggle('tease', teasing);
     this.reels.forEach((r, i) => {
-      if (s.round === null || t < this.stopAtOf(s, i)) {
+      const fast = s.round === null || t < this.stopAtOf(s, i);
+      r.el.classList.toggle('fast', fast);
+      if (s.round === null || fast) {
         const slow = teasing && i === this.reels.length - 1 ? TEASE_SPEED : 1;
         r.y -= CELLS_PER_MS * dt * slow * Math.min(1, Math.max(0, t - s.startedAt) / RAMP_MS);
       } else {
