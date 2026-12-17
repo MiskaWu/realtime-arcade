@@ -83,7 +83,7 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 		}
 		games = append(games, api.Game{
 			ID: g.ID, Name: strings.TrimSpace(g.Name), Connected: connected,
-			Features: featureNames(g.features()), Note: strings.TrimSpace(g.Note),
+			Features: featureNames(g.features()), Note: strings.TrimSpace(g.Note), Targets: g.Targets,
 		})
 	}
 	p := Policy(cfg)

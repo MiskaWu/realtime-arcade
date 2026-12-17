@@ -2,8 +2,8 @@
 import { ACCOUNTS, expect, findPlayer, openAs, test, type Who } from './gm';
 
 const CASES: readonly { who: Who; views: readonly string[]; blocked: string }[] = [
-  { who: 'ops', views: ['player', 'requests', 'audit'], blocked: '' },
-  { who: 'sup', views: ['player', 'requests'], blocked: '' },
+  { who: 'ops', views: ['player', 'matches', 'requests', 'audit'], blocked: '' },
+  { who: 'sup', views: ['player', 'matches', 'requests'], blocked: '' },
   {
     who: 'apv',
     views: ['player', 'requests', 'audit'],
@@ -36,11 +36,11 @@ for (const c of CASES) {
 
 test('切換導覽：只顯示選中的那一頁，導覽標出目前在哪', async ({ page, gm }) => {
   await openAs(page, gm, 'ops');
-  for (const v of ['requests', 'audit', 'player'] as const) {
+  for (const v of ['matches', 'requests', 'audit', 'player'] as const) {
     await page.click(`#nav-${v}`);
     await expect(page.locator(`#view-${v}`)).toBeVisible();
     await expect(page.locator(`#nav-${v}`)).toHaveAttribute('aria-current', 'page');
-    for (const other of ['player', 'requests', 'audit'].filter((o) => o !== v)) {
+    for (const other of ['player', 'matches', 'requests', 'audit'].filter((o) => o !== v)) {
       await expect(page.locator(`#view-${other}`)).toBeHidden();
       await expect(page.locator(`#nav-${other}`)).not.toHaveAttribute('aria-current', 'page');
     }

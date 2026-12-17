@@ -1,9 +1,10 @@
 // E11 README 與驗收條件 O10 的截圖（make gm-shots；不屬於 L4）：寫進 platform/gm/screens/。
 // 示範身分入口（登入頁、Mia 送出申請、換成老周核准；照正式站截，面試官看到的是它）、登入表單（問題標在欄位下方）、
-// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、稽核紀錄、沒有積分的遊戲（搶記憶體）、預備站全部接上後的示範帳本，各三種尺寸。
+// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
 import type { Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
+import { busyDay, fakeRush, lookUp } from './matches';
 import { seedDemo } from './measure';
 
 const out = fileURLToPath(new URL('../../screens/', import.meta.url));
@@ -93,6 +94,26 @@ for (const size of SIZES) {
       await findPlayer(page, '0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f');
       await expect(page.locator('#open-adjust')).toHaveCount(0);
       await shot(page, 'gm-no-points', true);
+    });
+
+    // 局紀錄（驗收 g-gm-match-screen MS12）：查到的局、一局的明細、示範身分看到的說明與範例（清單、明細）。
+    test('局紀錄', async ({ page, gm }) => {
+      await fakeRush(page, busyDay);
+      await openAs(page, gm, 'sup');
+      await lookUp(page);
+      await expect(page.locator('#match-rows tr')).toHaveCount(6);
+      await shot(page, 'gm-match-list', true);
+      await page.locator('#match-rows tr').first().locator('button').click();
+      await expect(page.locator('#shot-rows tr')).toHaveCount(14);
+      await shot(page, 'gm-match-detail', true);
+      await page.click('#signout');
+      await page.locator('#personas .persona').filter({ hasText: '阿哲' }).click();
+      await page.click('#nav-matches');
+      await expect(page.locator('#match-rows tr')).toHaveCount(3);
+      await shot(page, 'gm-match-demo', true);
+      await page.locator('#match-rows tr').first().locator('button').click();
+      await expect(page.locator('#shot-rows tr')).toHaveCount(14);
+      await shot(page, 'gm-match-demo-detail', true);
     });
 
     // 預備站全部接上之後（驗收 g-gm-demo-entry D12）：示範身分只剩示範帳本，選單與玩家卡片寫明示範。

@@ -36,10 +36,11 @@ type Service interface {
 type Game struct {
 	ID        gm.GameID
 	Name      string
-	Connected bool     // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
-	Demo      bool     // 示範身分能動這一款（服務的規定 gm.Policy.NoDemo 沒列它）；畫面靠它標遊戲選單，零值是不能動
-	Features  []string // 這一款有哪些功能：points（餘額與調整）、matches（局紀錄查詢）；畫面照它決定有沒有調整按鈕
-	Note      string   // 沒有 points 的一款在調整的位置顯示的說明
+	Connected bool              // 調整直接記進遊戲自己的帳本；false 是記在後台的替身帳本，遊戲裡看不到
+	Demo      bool              // 示範身分能動這一款（服務的規定 gm.Policy.NoDemo 沒列它）；畫面靠它標遊戲選單，零值是不能動
+	Features  []string          // 這一款有哪些功能：points（餘額與調整）、matches（局紀錄查詢）；畫面照它決定有沒有調整按鈕
+	Note      string            // 沒有 points 的一款在調整的位置顯示的說明
+	Targets   map[string]string // 局紀錄明細裡目標種類的名稱（代號 → 名稱）；沒列的代號畫面照原樣寫
 }
 
 // Limits 是積分調整的規定，給畫面顯示用；數值和 gm.Policy 同一份設定。

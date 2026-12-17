@@ -68,6 +68,7 @@
   </div>
   <nav class="side" aria-label="功能">
     <button type="button" class="nav-item" id="nav-player" data-view="player">玩家查詢</button>
+    <button type="button" class="nav-item" id="nav-matches" data-view="matches">局紀錄</button>
     <button type="button" class="nav-item" id="nav-requests" data-view="requests">待決申請<span class="count" id="open-count">0</span></button>
     <button type="button" class="nav-item" id="nav-audit" data-view="audit">稽核紀錄</button>
   </nav>
@@ -99,7 +100,7 @@
           </dl>
           <p class="note" id="p-kind-note"></p>
           <p class="note" id="adjust-blocked" hidden></p>
-          <div class="actions"><button type="button" class="btn primary" id="open-adjust" aria-haspopup="dialog">調整積分</button></div>
+          <div class="actions"><button type="button" class="btn primary" id="to-matches" hidden>查這位玩家的局紀錄</button><button type="button" class="btn primary" id="open-adjust" aria-haspopup="dialog">調整積分</button></div>
         </div>
         <div id="adj-part">
           <h3 id="adj-title">後台調整</h3>
@@ -112,6 +113,83 @@
             </table>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-matches" aria-labelledby="match-title" hidden>
+      <h2 id="match-title" tabindex="-1">局紀錄</h2>
+      <p class="note" id="match-note"></p>
+      <p class="empty" id="match-blocked" hidden></p>
+      <p class="sample" id="match-sample" hidden><span class="tag">範例</span>範例資料，不是真的玩家。正式帳號查到的局長這樣，按「看明細」看一局裡的每一發。</p>
+      <form id="match-search" class="lookup" role="search" method="post" novalidate>
+        <p class="field wide">
+          <label for="m-player">玩家識別碼</label>
+          <input id="m-player" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required aria-describedby="m-player-hint">
+          <span class="hint" id="m-player-hint">遊戲裡的玩家編號，整段貼上；從「玩家查詢」的玩家卡片按「查這位玩家的局紀錄」會自動帶過來</span>
+        </p>
+        <p class="field wide" id="m-game-box">
+          <label for="m-game">遊戲</label>
+          <select id="m-game" name="game"></select>
+        </p>
+        <fieldset class="range">
+          <legend class="sr-only">日期範圍</legend>
+          <p class="field">
+            <label for="m-from">起日</label>
+            <input id="m-from" name="from" type="date" required aria-describedby="m-range-hint">
+          </p>
+          <p class="field">
+            <label for="m-to">訖日</label>
+            <input id="m-to" name="to" type="date" required aria-describedby="m-range-hint">
+          </p>
+          <span class="hint" id="m-range-hint" role="status"></span>
+        </fieldset>
+        <p class="field">
+          <label for="m-reason">原因</label>
+          <input id="m-reason" name="reason" type="text" maxlength="166" autocomplete="off" required aria-describedby="m-reason-hint">
+          <span class="hint" id="m-reason-hint">必填，會寫進稽核紀錄，例如客訴單號</span>
+        </p>
+        <div class="actions wide"><span class="hint" id="match-quota"></span><button type="submit" class="btn primary" id="match-go">查局紀錄</button></div>
+      </form>
+      <p class="msg" id="match-msg" role="status" hidden></p>
+      <div id="match-list" hidden>
+        <h3 id="match-list-title">查到的局</h3>
+        <p class="note" id="match-count" role="status"></p>
+        <p class="empty" id="match-empty" hidden>這段期間查不到局。請確認識別碼與日期；還在進行的局要等結束才查得到。</p>
+        <div class="scroll" id="match-wrap" tabindex="0" role="region" aria-labelledby="match-list-title">
+          <table class="matches">
+            <thead><tr><th scope="col" class="num">輸贏</th><th scope="col">結束（台北）</th><th scope="col" class="num">押注</th><th scope="col" class="num">派彩</th><th scope="col" class="num">期末籌碼</th><th scope="col" class="num">排名分數</th><th scope="col">局號</th><th scope="col"><span class="sr-only">明細</span></th></tr></thead>
+            <tbody id="match-rows"></tbody>
+          </table>
+        </div>
+        <div class="actions"><span class="hint bad" id="match-more-msg" role="status" hidden></span><button type="button" class="btn secondary" id="match-more">再查更舊的局</button></div>
+      </div>
+      <div id="match-detail" hidden>
+        <div class="view-head"><h3 id="match-detail-title" tabindex="-1">一局的明細</h3><button type="button" class="btn secondary" id="match-back">回到清單</button></div>
+        <div class="summary">
+          <dl class="stats">
+            <div><dt>結束（台北）</dt><dd class="mono" id="md-at"></dd></div>
+            <div><dt>輸贏（派彩減押注）</dt><dd class="big" id="md-net"></dd></div>
+            <div><dt>押注總額</dt><dd class="mono" id="md-wagered"></dd></div>
+            <div><dt>派彩總額</dt><dd class="mono" id="md-paid"></dd></div>
+            <div><dt>期末籌碼</dt><dd class="mono" id="md-chips"></dd></div>
+            <div><dt>排名分數</dt><dd class="mono" id="md-score"></dd></div>
+          </dl>
+          <dl class="facts">
+            <div><dt>玩家</dt><dd class="mono" id="md-player"></dd></div>
+            <div><dt>局號</dt><dd class="mono" id="md-match"></dd></div>
+          </dl>
+          <p class="note" id="match-facts"></p>
+        </div>
+        <h3 id="shot-title">每一發</h3>
+        <p class="note" id="shot-note"></p>
+        <p class="empty" id="shot-empty" hidden></p>
+        <div class="scroll" id="shot-wrap" tabindex="0" role="region" aria-labelledby="shot-title">
+          <table class="shots">
+            <thead><tr><th scope="col">#</th><th scope="col">時間（台北）</th><th scope="col">目標</th><th scope="col" class="num">押注</th><th scope="col" class="num">派彩</th></tr></thead>
+            <tbody id="shot-rows"></tbody>
+          </table>
+        </div>
+        <div class="actions" id="match-back-end" hidden><button type="button" class="btn secondary">回到清單</button></div>
       </div>
     </section>
 
@@ -175,6 +253,8 @@
 </dialog>
 
 <template id="tpl-adj"><tr><td class="mono nowrap" data-f="at"></td><td class="mono" data-f="src"></td><td data-f="what"></td><td class="mono num" data-f="amount"></td></tr></template>
+<template id="tpl-match"><tr><td class="mono num net" data-label="輸贏" data-f="net"></td><td class="mono nowrap" data-label="結束" data-f="at"></td><td class="mono num" data-label="押注" data-f="wagered"></td><td class="mono num" data-label="派彩" data-f="paid"></td><td class="mono num" data-label="期末籌碼" data-f="chips"></td><td class="mono num" data-label="排名分數" data-f="score"></td><td class="mono" data-label="局號" data-f="match"></td><td class="go"><span class="hint bad" data-f="err" role="status" hidden></span><button type="button" class="btn secondary" data-f="open">看明細</button></td></tr></template>
+<template id="tpl-shot"><tr><td class="mono" data-f="seq"></td><td class="mono nowrap" data-f="at"></td><td><span data-f="target"></span><span class="tag" data-f="refund" hidden>退款</span></td><td class="mono num" data-f="bet"></td><td class="mono num" data-f="payout"></td></tr></template>
 <template id="tpl-req"><article class="req">
   <div class="req-head"><span class="mono" data-f="id"></span><span class="hint" data-f="left"></span></div>
   <div class="req-main"><span class="amount" data-f="amount"></span><button type="button" class="linkbtn mono" data-f="player"></button><span class="hint" data-f="game"></span></div>

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestParseGames(t *testing.T) {
   - {id: baccarat, name: 百家樂, link: {game: baccarat}}
   - {id: slots-a, name: 老虎機・甲, link: {game: slots, title: a}}
   - {id: slots-b, name: 老虎機・乙, link: {game: slots, title: b}}
-  - {id: memory-rush, name: 搶記憶體, link: {game: memory-rush}, features: [matches], note: '每局從 1,000 起算'}
+  - {id: memory-rush, name: 搶記憶體, link: {game: memory-rush}, features: [matches], note: '每局從 1,000 起算', targets: {ssd: SSD, gpu-boss: 顯示卡 Boss}}
   - {id: both, name: 兩者都有, link: {game: x-1}, features: [points, matches]}
   - {id: stub, name: 只在後台, features: [points]}
   - {id: n9, name: 數字開頭, link: {game: 9lives}}
@@ -47,6 +48,10 @@ func TestParseGames(t *testing.T) {
 		"功能是空的":          "games:\n  - {id: a, name: 甲, features: []}\n",
 		"查局紀錄卻沒有 link":   "games:\n  - {id: a, name: 甲, features: [points, matches]}\n",
 		"沒有積分卻沒寫說明":      "games:\n  - {id: a, name: 甲, link: {game: a}, features: [matches]}\n",
+		"沒有局紀錄卻寫了目標名稱":   "games:\n  - {id: a, name: 甲, targets: {ssd: SSD}}\n",
+		"目標代號有空白":        "games:\n  - {id: a, name: 甲, link: {game: a}, features: [points, matches], targets: {'a b': 甲}}\n",
+		"目標名稱是空白":        "games:\n  - {id: a, name: 甲, link: {game: a}, features: [points, matches], targets: {ssd: ' '}}\n",
+		"目標名稱太長":         "games:\n  - {id: a, name: 甲, link: {game: a}, features: [points, matches], targets: {ssd: " + strings.Repeat("a", 61) + "}}\n",
 		"說明是空白":          "games:\n  - {id: a, name: 甲, link: {game: a}, features: [matches], note: ' '}\n",
 		"服務名稱連字號開頭":      "games:\n  - {id: a, name: 甲, link: {game: -rush}}\n",
 		"服務名稱連字號結尾":      "games:\n  - {id: a, name: 甲, link: {game: rush-}}\n",
@@ -143,5 +148,32 @@ func TestPortVarMatchesDeploy(t *testing.T) {
 	}
 	if err := app.ParseGames([]byte("games:\n  - {id: a, name: 甲, link: {game: " + strings.Repeat("a", 40) + "}}\n")); err != nil {
 		t.Errorf("剛好 40 字的服務名稱被拒：%v", err)
+	}
+}
+
+// 驗收 g-gm-match-screen MS7：目標種類的名稱是清單上的資料，經 /v1/info 給畫面；沒寫的遊戲沒有這一欄。
+func TestInfoCarriesTargetNames(t *testing.T) {
+	t.Parallel()
+	a := build(t, map[string]string{"MR_STAGE": "next"})
+	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
+	games, _ := info["games"].([]any)
+	want := map[string]any{"memory-card": "記憶卡", "memory-module": "記憶體", "ssd": "SSD", "refurb": "翻新貨", "gpu-boss": "顯示卡 Boss"}
+	found := false
+	for _, g := range games {
+		m, _ := g.(map[string]any)
+		names, has := m["targets"].(map[string]any)
+		if m["id"] != "memory-rush" {
+			if has {
+				t.Errorf("%v 沒有局紀錄，不該有目標名稱 %v", m["id"], names)
+			}
+			continue
+		}
+		found = true
+		if !reflect.DeepEqual(names, want) {
+			t.Errorf("搶記憶體的目標名稱 %v，要 %v", names, want)
+		}
+	}
+	if !found {
+		t.Error("清單上沒有搶記憶體")
 	}
 }
