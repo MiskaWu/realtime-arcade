@@ -68,13 +68,13 @@ type App struct {
 	clock   clock.Clock
 
 	// 營運統計（RULES.md「營運統計」）：statsSvc 是監聽背後的查詢，nil = 沒設定 MR_STATS_PORT，不開；
-	// statsLink 是 svclink 監聽，Serve 開始服務前才開（startStats）。
+	// statsLink 是 svclink 監聽，Serve 開始服務前才開（startLinks）；憑據過期時不開，是 nil。
 	statsSvc   *opsstats.Service
 	statsLink  *svclink.Server
 	edgeLookup EdgeLookup
 
 	// GM 監聽（RULES.md「GM 調整」）：gm 是監聽背後的兩個端點，nil = 沒設定 MR_GM_PORT 或正式環境，不開；
-	// gmLink 是 svclink 監聽，Serve 開始服務前才開（startGM）。
+	// gmLink 是 svclink 監聽，Serve 開始服務前才開（startLinks）；憑據過期時不開，是 nil。
 	gm     *gmapi.Handler
 	gmLink *svclink.Server
 
@@ -295,26 +295,18 @@ type Listeners struct {
 var ErrBindAddr = errors.New("管理埠只能綁本機或私有網段")
 
 // Serve 在各個 listener 上服務，直到 ctx 取消（收到訊號）或牌桌出錯，然後優雅關機。
-// 有設定統計、GM 時先開它們的監聽：開不起來就不開始服務（不帶著打不通的監聽跑）；中途停了只記日誌，對方顯示連不上。
+// 有設定統計、GM 時先開它們的監聽：開不起來就不開始服務（不帶著打不通的監聽跑），只有憑據過期例外（startLinks）；
+// 中途停了只記日誌，對方顯示連不上。
 func (a *App) Serve(ctx context.Context, l Listeners) error {
 	if err := checkBound(l.Admin.Addr()); err != nil {
 		return err
 	}
 	attrs := append(a.cfg.Masked(), "public", l.Public.Addr().String(), "admin", l.Admin.Addr().String())
-	stats, err := a.startStats() //nolint:contextcheck // svclink 的監聽不收 context：生命週期由關機時的 closeStats 結束
-	if err != nil {
-		return err
-	}
-	if stats != "" {
-		attrs = append(attrs, "stats", stats)
-	}
-	gm, err := a.startGM() //nolint:contextcheck // 同統計監聽：生命週期由關機時的 closeGM 結束
+	links, err := a.startLinks(ctx)
 	if err != nil {
 		return errors.Join(err, a.closeStats(context.WithoutCancel(ctx)))
 	}
-	if gm != "" {
-		attrs = append(attrs, "gm", gm)
-	}
+	attrs = append(attrs, links...)
 	a.Start(ctx)
 	errc := make(chan error, 2)
 	go func() { errc <- serve(a.public, l.Public) }()
