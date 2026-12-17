@@ -1,12 +1,12 @@
 """老虎機素材後製（games/slots/docs/art-direction.md §8–§10）。
 
 三段：
-  extract  從 easel 的原圖（art/<素材>/v<N>.png，只在擁有者本機）裁出符號與背景。符號圖的外圈光暈去背後會留下
+  extract  從 easel 的原圖（art/<素材>/v<N>.png，只在擁有者本機）裁出符號、背景與主題角色的切入圖。符號圖的外圈光暈去背後會留下
            雜色斑點、還彼此相連，所以只留「本體」加 3 px 過渡，光暈改由 CSS 依色票畫；存成
            art/slots/source/<款式>/<名稱>.png（進版控；最多 4 倍於 @1x）。
   build    從 source 縮到 §8 的尺寸，輸出 WebP 到 games/slots/web/src/assets/<款式>/。
   check    §10 可以機器檢查的項目：尺寸、透明與四角、白邊、符號的外形彼此不同、背景中央（轉輪區）夠暗夠平、
-           檔案大小。
+           切入圖的主體佔比、檔案大小。
 
 用法（repo 根目錄）：uv run --project art/tools python art/tools/slots.py {extract|build|check}
 extract 後面可以接款式 id，只裁那一款（easel 原圖只在生成它的那台機器、那個工作樹，其他款的原圖不一定在）。
@@ -92,6 +92,21 @@ BACKDROPS = (
     Backdrop("neon-glacier", "bg", "slots-glacier-bg", 1),
     Backdrop("neon-hive", "bg", "slots-hive-bg", 1, quality=95),
 )
+
+@dataclass(frozen=True)
+class Cutin:
+    """主題角色的切入圖（game-rules §12.3、art-direction §8 S11）：一張直式透明圖，光暈是畫的一部分、保留。"""
+
+    title: str
+    asset: str
+    version: int
+
+
+CUTINS = (Cutin("neon-geode", "geode-guardian-cutin", 1),)
+#: 切入圖輸出的檔名（ui/celebrate.ts 依這個名字找）。
+CUTIN_NAME = "fx-cutin"
+#: 不透明度低於這個值的像素清成全透明：原圖四周有一層幾乎看不見的霧，留著會讓 WebP 變大、四角不是 0。
+HAZE = 6
 
 #: 不透明度到這個值以上才算符號本體；光暈與雜斑都在它下面。
 CORE = 170
@@ -182,6 +197,21 @@ def extract(only: str | None = None) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         im.save(folder / f"{bd.name}.png", optimize=True)
         print(f"source/{bd.title}/{bd.name}.png {im.width}×{im.height}（{bd.asset} v{bd.version}）")
+    extract_cutins(only)
+
+
+def extract_cutins(only: str | None = None) -> None:
+    for cut in CUTINS:
+        if only is not None and cut.title != only:
+            continue
+        a = load_rgba(EASEL / cut.asset / f"v{cut.version}.png")
+        a[a[:, :, 3] < HAZE] = 0
+        ys, xs = np.nonzero(a[:, :, 3])
+        crop = Image.fromarray(a).crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+        folder = SOURCE / cut.title
+        folder.mkdir(parents=True, exist_ok=True)
+        crop.save(folder / f"{CUTIN_NAME}.png", optimize=True)
+        print(f"source/{cut.title}/{CUTIN_NAME}.png {crop.width}×{crop.height}（{cut.asset} v{cut.version}）")
 
 
 # ───────────── build ─────────────
@@ -190,6 +220,9 @@ def extract(only: str | None = None) -> None:
 SYMBOL = (256, 256)
 #: 背景：cover 鋪滿整個畫面；桌機 1280×720 的 1.5 倍，手機橫向 2 倍也夠（844×390 → 1688×780）。
 BACKDROP = (1920, 1080)
+#: 切入圖：主體（去掉外圍淡霧後約 0.94:1）等比縮進、置中靠下。畫面上約是轉輪區高度的 92%（桌機 1280×720 約 430 px），
+#: 這個尺寸約 1.6 倍；只演 2 秒、一直在動，不用到 2 倍，檔案才小。
+CUTIN = (640, 680)
 
 
 def cover(im: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -236,6 +269,19 @@ def build() -> None:
         path = folder / f"{name}.webp"
         save_webp(im, path, quality)
         print(f"{path.relative_to(REPO)} {im.width}×{im.height} {path.stat().st_size / 1024:.1f} KB")
+    build_cutins()
+
+
+def build_cutins() -> None:
+    for cut in CUTINS:
+        src = Image.open(SOURCE / cut.title / f"{CUTIN_NAME}.png").convert("RGBA")
+        s = min(CUTIN[0] / src.width, CUTIN[1] / src.height)
+        body = resize(src, (round(src.width * s), round(src.height * s)))
+        im = Image.new("RGBA", CUTIN, (0, 0, 0, 0))
+        im.alpha_composite(body, ((CUTIN[0] - body.width) // 2, CUTIN[1] - body.height))
+        path = OUT / cut.title / f"{CUTIN_NAME}.webp"
+        save_webp(im, path)
+        print(f"{path.relative_to(REPO)} {im.width}×{im.height} {path.stat().st_size / 1024:.1f} KB")
 
 
 # ───────────── check ─────────────
@@ -251,6 +297,9 @@ LIMITS = {
     # 肉眼都分得開。灰階差試過不能用：同一顆寶石換色就差 0.12，和不同寶石（0.14）分不開。
     "silhouette_iou": 0.95,
     "halo": 60.0,
+    # 切入圖：檔案大小，以及主體（不透明度 ≥ 170）佔畫面的比例下限，太小代表縮放或裁切出錯。
+    "cutin_kb": 160,
+    "cutin_body": 0.2,
 }
 
 
@@ -314,6 +363,8 @@ def check() -> None:
             if kb > LIMITS["backdrop_kb"]:
                 bad.append(f"{tag} {kb:.1f} KB，上限 {LIMITS['backdrop_kb']}")
             print(f"{tag} 轉輪區平均亮度 {mean:.4f}、p99 {p99:.4f}，{kb:.1f} KB")
+    for cut in CUTINS:
+        check_cutin(cut, bad)
     for title, items in shapes.items():
         worst = (0.0, "", "")
         for i, (na, sa) in enumerate(items):
@@ -329,12 +380,36 @@ def check() -> None:
     print("§10 自動檢查全部通過")
 
 
+def check_cutin(cut: Cutin, bad: list[str]) -> None:
+    path = OUT / cut.title / f"{CUTIN_NAME}.webp"
+    tag = f"{cut.title}/{CUTIN_NAME}"
+    if not path.exists():
+        bad.append(f"{path.relative_to(REPO)} 不存在（先跑 build）")
+        return
+    im = Image.open(path)
+    a = np.array(im.convert("RGBA"))
+    kb = path.stat().st_size / 1024
+    if im.size != CUTIN:
+        bad.append(f"{tag} 尺寸 {im.size}，應為 {CUTIN}")
+    if im.mode != "RGBA":
+        bad.append(f"{tag} 不是透明圖")
+    corners = [a[0, 0, 3], a[0, -1, 3], a[-1, 0, 3], a[-1, -1, 3]]
+    if max(corners) != 0:
+        bad.append(f"{tag} 四角不透明 {corners}")
+    body = float((a[:, :, 3] >= 170).mean())
+    if body < LIMITS["cutin_body"]:
+        bad.append(f"{tag} 主體只佔 {body:.2f}，下限 {LIMITS['cutin_body']}")
+    if kb > LIMITS["cutin_kb"]:
+        bad.append(f"{tag} {kb:.1f} KB，上限 {LIMITS['cutin_kb']}")
+    print(f"{tag} 主體佔 {body:.2f}，{kb:.1f} KB")
+
+
 if __name__ == "__main__":
     cmds = {"extract": extract, "build": build, "check": check}
     if len(sys.argv) not in (2, 3) or sys.argv[1] not in cmds or (len(sys.argv) == 3 and sys.argv[1] != "extract"):
         sys.exit(f"用法：{sys.argv[0]} {{{'|'.join(cmds)}}}（extract 可以再接款式 id）")
     if len(sys.argv) == 3:
-        titles = {s.title for s in SHEETS} | {b.title for b in BACKDROPS}
+        titles = {s.title for s in SHEETS} | {b.title for b in BACKDROPS} | {c.title for c in CUTINS}
         if sys.argv[2] not in titles:
             sys.exit(f"不認得的款式 {sys.argv[2]}；有 {', '.join(sorted(titles))}")
         extract(sys.argv[2])

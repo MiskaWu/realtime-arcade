@@ -1,8 +1,10 @@
-// 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏與結果無關（game-rules §12.2）。
+// 轉輪的動畫：按下立刻轉，結果到了、而且轉滿最短時間後，由左到右依序停。停輪的節奏不看還沒停的輪（game-rules §12.2）：
+// 唯一會改變節奏的醞釀只看已經停好的第 1 到第 4 輪（ui/tease.ts）。
 import { stripIds } from '../shared/title';
 import type { Round, TitleView, Win } from '../shared/domain';
 import { lit } from './lit';
 import { symbolImg } from './symbols';
+import { teaseLast } from './tease';
 
 const MIN_SPIN_MS = 1000;
 const STAGGER_MS = 150;
@@ -12,10 +14,15 @@ const CELLS_PER_MS = 0.027;
 const FADE_MS = 300;
 /** 中獎連線由第一輪畫到最後一輪（art-direction §6）。 */
 const LINE_MS = 600;
+/** 醞釀時第 5 輪多轉的時間（game-rules §16）。 */
+export const TEASE_MS = 1600;
+/** 醞釀中第 5 輪的轉速，相對全速。 */
+const TEASE_SPEED = 0.45;
 
 const mod = (a: number, n: number): number => ((a % n) + n) % n;
 
 interface Reel {
+  readonly el: HTMLElement;
   readonly strip: HTMLElement;
   readonly cells: readonly HTMLElement[];
   readonly length: number;
@@ -31,6 +38,8 @@ interface Spin {
   round: Round | null;
   /** 第 1 輪開始停的時間。 */
   stopAt: number;
+  /** 這一局的第 5 輪要醞釀（只看前 4 輪，ui/tease.ts）。 */
+  tease: boolean;
   done: () => void;
 }
 
@@ -65,7 +74,15 @@ export class Reels {
       strip.append(...cells);
       reel.append(strip);
       this.el.append(reel);
-      return { strip, cells, length: ids.length, extra, y: this.stops[r] ?? 0, stopping: null };
+      return {
+        el: reel,
+        strip,
+        cells,
+        length: ids.length,
+        extra,
+        y: this.stops[r] ?? 0,
+        stopping: null,
+      };
     });
     this.overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.overlay.classList.add('ln');
@@ -83,7 +100,14 @@ export class Reels {
     if (this.spin !== null) return;
     this.clear();
     const now = performance.now();
-    this.spin = { startedAt: now, last: now, round: null, stopAt: Infinity, done: () => undefined };
+    this.spin = {
+      startedAt: now,
+      last: now,
+      round: null,
+      stopAt: Infinity,
+      tease: false,
+      done: () => undefined,
+    };
     for (const r of this.reels) r.stopping = null;
     this.el.classList.toggle('still', this.still());
     requestAnimationFrame(this.tick);
@@ -97,12 +121,14 @@ export class Reels {
     s.round = round;
     s.done = done;
     s.stopAt = Math.max(performance.now(), s.startedAt + MIN_SPIN_MS);
+    s.tease = teaseLast(this.t, round.versionId, round.window);
   }
 
   /** 這一局沒有成立：停回轉動前的盤面。 */
   cancel(): void {
     this.spin = null;
     this.el.classList.remove('still');
+    this.untease();
     this.reels.forEach((r, i) => {
       r.y = this.stops[i] ?? 0;
       place(r);
@@ -156,9 +182,12 @@ export class Reels {
     const dt = Math.max(0, Math.min(40, t - s.last));
     s.last = t;
     let stopped = 0;
+    const teasing = this.teasing(s, t);
+    this.reels.at(-1)?.el.classList.toggle('tease', teasing);
     this.reels.forEach((r, i) => {
-      if (s.round === null || t < s.stopAt + STAGGER_MS * i) {
-        r.y -= CELLS_PER_MS * dt * Math.min(1, Math.max(0, t - s.startedAt) / RAMP_MS);
+      if (s.round === null || t < this.stopAtOf(s, i)) {
+        const slow = teasing && i === this.reels.length - 1 ? TEASE_SPEED : 1;
+        r.y -= CELLS_PER_MS * dt * slow * Math.min(1, Math.max(0, t - s.startedAt) / RAMP_MS);
       } else {
         const target = s.round.stops[i] ?? 0;
         if (r.stopping === null) {
@@ -177,6 +206,26 @@ export class Reels {
     if (s.round !== null && stopped === this.t.reels) this.finish(s, s.round);
     else requestAnimationFrame(this.tick);
   };
+
+  /** 第 i 輪開始停的時間：每輪間隔固定；醞釀時最後一輪多轉一段。 */
+  private stopAtOf(s: Spin, i: number): number {
+    const last = i === this.reels.length - 1;
+    return s.stopAt + STAGGER_MS * i + (s.tease && last ? TEASE_MS : 0);
+  }
+
+  /** 醞釀中：前一輪已經停好、最後一輪還沒停好（外框亮到它停好；放慢只在它還在轉的時候）。 */
+  private teasing(s: Spin, t: number): boolean {
+    const last = this.reels.length - 1;
+    return (
+      s.tease &&
+      t >= this.stopAtOf(s, last - 1) + SETTLE_MS &&
+      t < this.stopAtOf(s, last) + SETTLE_MS
+    );
+  }
+
+  private untease(): void {
+    this.reels.at(-1)?.el.classList.remove('tease');
+  }
 
   /** 不轉，直接停在這一局的盤面（重新整理後接回的局，game-rules §12.4–§12.6）。 */
   jump(round: Round): void {
@@ -197,6 +246,7 @@ export class Reels {
 
   private finish(s: Spin, round: Round): void {
     this.spin = null;
+    this.untease();
     this.settle(round);
     if (this.still()) {
       this.el.classList.remove('still');

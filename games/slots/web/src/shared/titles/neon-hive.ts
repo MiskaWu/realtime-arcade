@@ -33,6 +33,8 @@ export const NEON_HIVE: TitleView = {
   versions: [{ id: 'rtp96', rtp: '1200377/1250000', strips: RTP96 }],
   /** 收集條（title.yaml 的 meter）：每顆花蜜存 8 倍線注，滿 19 格付出存量。 */
   feature: { kind: 'meter', symbol: 'NECTAR', cells: 19, value: 8 },
+  /** 慶祝的門檻（總押注的倍數，game-rules §12.3 的表）；演出用，不影響機率與結算。 */
+  fx: { big: 20, mega: 50, top: 200 },
   rules:
     '243 路：從最左邊起，連續 3 輪以上都有同一個符號就中獎，不看在哪一列。蜜蜂只出現在第 2 到 4 輪，可以代替花蜜以外的任何符號。' +
     '蜂巢：盤面上每一顆花蜜照這一局的線注存 8 倍進蜂巢、亮一格；滿 19 格就把存下的積分全部付給你，蜂巢歸零。' +

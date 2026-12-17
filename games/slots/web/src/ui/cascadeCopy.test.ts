@@ -97,5 +97,8 @@ describe('連消的文字', () => {
     expect(cascadeLabel(round(), false)).toBe('累計贏分');
     expect(cascadeLabel(round(), true)).toBe('贏分');
     expect(cascadeLabel(round({ totalBet: 50 }), true)).toBe('回收');
+    // 打平也是回收（§12.3；驗收 c-slots-fx F1）
+    expect(cascadeLabel(round({ totalBet: 46 }), true)).toBe('回收');
+    expect(cascadeLabel(round({ totalBet: 45 }), true)).toBe('贏分');
   });
 });

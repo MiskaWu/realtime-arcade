@@ -2,6 +2,7 @@
 // 用詞照下注區：玩家看到的是「總押注」，不是線注；沒有結算的一律說「積分沒有變動」。
 import type { ActiveSeed, LoginError, MeterState, Round } from '../shared/domain';
 import type { HaltReason, Link, MeterNote, Mismatch, Settled, State, Warning } from '../state/game';
+import { outcome } from '../shared/tiers';
 
 export interface Dialog {
   readonly title: string;
@@ -179,34 +180,29 @@ export function stopDialog(s: State): Dialog | null {
 
 /**
  * 補看的局（斷線期間完成、不是這一頁剛送出的）在訊息列的文字：先說是補看，玩家才不會以為剛剛才贏（#85 U3）。
- * 用詞照贏分欄：贏分不到總押注叫回收。
+ * 用詞照贏分欄：贏分不超過總押注叫回收（shared/tiers.ts）。
  */
 export function replayText(r: Round): string {
   const head = '斷線期間完成的局';
   if (r.totalWin === 0) return `${head}：沒有中獎`;
-  return `${head}：${r.totalWin >= r.totalBet ? '贏' : '回收'} ${fmt(r.totalWin)}`;
+  return `${head}：${outcome(r.totalWin, r.totalBet) === 'win' ? '贏' : '回收'} ${fmt(r.totalWin)}`;
 }
 
-/** 贏分是總押注的幾倍以上算大獎，數字會跳動。 */
-const BIG_WIN = 10;
-
 /**
- * 一局結果怎麼呈現：贏分欄的標籤、念給讀屏軟體的那一句、要不要演中獎與大獎。
- * 贏分不到總押注叫回收、不演中獎，不把淨輸呈現成贏；補看的局只標結果、不演（#85 U3）。
- * 鎖定重轉觸發的局，贏分欄的標籤由畫面層換成鎖定重轉的標籤。
+ * 一局結果怎麼呈現：贏分欄的標籤、念給讀屏軟體的那一句、要不要演中獎。
+ * 贏分不超過總押注（打平也是）叫回收、不演中獎，不把淨輸呈現成贏（§12.3）；補看的局只標結果、不演（#85 U3）。
+ * 演到哪一級由 ui/fxPlan.ts 決定。鎖定重轉觸發的局，贏分欄的標籤由畫面層換成鎖定重轉的標籤。
  */
 export function resultShow(
   r: Round,
   replay: boolean,
-): { label: string; said: string; cheer: boolean; big: boolean } {
-  const won = r.totalWin >= r.totalBet;
-  const cheer = won && !replay;
-  const plain = r.totalWin === 0 ? '沒有中獎' : `${won ? '贏' : '回收'} ${r.totalWin}`;
+): { label: string; said: string; cheer: boolean } {
+  const o = outcome(r.totalWin, r.totalBet);
+  const plain = o === 'none' ? '沒有中獎' : `${o === 'win' ? '贏' : '回收'} ${r.totalWin}`;
   return {
-    label: r.totalWin > 0 && !won ? '回收' : '贏分',
+    label: o === 'return' ? '回收' : '贏分',
     said: replay ? replayText(r) : plain,
-    cheer,
-    big: cheer && r.totalWin >= r.totalBet * BIG_WIN,
+    cheer: o === 'win' && !replay,
   };
 }
 

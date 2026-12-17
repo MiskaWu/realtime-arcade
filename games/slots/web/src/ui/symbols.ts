@@ -1,7 +1,8 @@
 // 符號圖：art/tools/slots.py build 輸出的 WebP（art-direction §8），每款一個資料夾、檔名是符號 id 的小寫；加一款就是加一個資料夾。
+// 同一個資料夾裡的背景（bg*）與慶祝用的圖（fx-*，ui/celebrate.ts）不是符號。
 // 光暈不在圖裡（去背會留雜斑），由 ui/themes/<款式 id>.css 依每個符號的光暈色畫（§11）。
 const URLS: Readonly<Record<string, string>> = import.meta.glob<string>(
-  ['../assets/*/*.webp', '!../assets/*/bg*.webp'],
+  ['../assets/*/*.webp', '!../assets/*/bg*.webp', '!../assets/*/fx-*.webp'],
   { eager: true, import: 'default', query: '?url' },
 );
 

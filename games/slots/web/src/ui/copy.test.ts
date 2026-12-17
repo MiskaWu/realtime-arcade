@@ -269,13 +269,16 @@ describe('補看的局（舊版 §2.1 補看、§2.2 第 2.3 步；#85 U3）', (
   test.each([
     [0, '斷線期間完成的局：沒有中獎'],
     [20, '斷線期間完成的局：回收 20'],
+    [50, '斷線期間完成的局：回收 50'],
+    [51, '斷線期間完成的局：贏 51'],
     [1250, '斷線期間完成的局：贏 1,250'],
   ])('贏分 %i：%s', (win, text) => {
     expect(replayText(r(win))).toBe(text);
   });
 });
 
-// 規章「贏分大於 0 但小於總押注時呈現為『回收』，不用中獎演出」：不把淨輸呈現成贏。
+// 規章「0 < 贏分 ≤ 總押注時呈現為『回收』，不用中獎演出」：不把淨輸或打平呈現成贏（§12.3；驗收 c-slots-fx F1）。
+// 演到哪一級由 shared/tiers.ts 與 ui/fxPlan.ts 決定，這裡只管文字與要不要演。
 describe('結果呈現：贏分欄、念出的那一句、要不要演中獎', () => {
   const r = (totalWin: number): Round => ({
     roundId: 'r1',
@@ -303,18 +306,19 @@ describe('結果呈現：贏分欄、念出的那一句、要不要演中獎', (
   });
 
   test.each([
-    // 贏分、補看、贏分欄、念出的那一句、演中獎、演大獎（總押注 50）
-    [0, false, '贏分', '沒有中獎', false, false],
-    [5, false, '回收', '回收 5', false, false],
-    [49, false, '回收', '回收 49', false, false],
-    [50, false, '贏分', '贏 50', true, false],
-    [499, false, '贏分', '贏 499', true, false],
-    [500, false, '贏分', '贏 500', true, true],
-    [0, true, '贏分', '斷線期間完成的局：沒有中獎', false, false],
-    [20, true, '回收', '斷線期間完成的局：回收 20', false, false],
-    [500, true, '贏分', '斷線期間完成的局：贏 500', false, false],
-  ])('贏分 %i、補看 %s：%s／%s，演中獎 %s、大獎 %s', (win, replay, label, said, cheer, big) => {
-    expect(resultShow(r(win), replay)).toEqual({ label, said, cheer, big });
+    // 贏分、補看、贏分欄、念出的那一句、演中獎（總押注 50）
+    [0, false, '贏分', '沒有中獎', false],
+    [5, false, '回收', '回收 5', false],
+    [49, false, '回收', '回收 49', false],
+    [50, false, '回收', '回收 50', false],
+    [51, false, '贏分', '贏 51', true],
+    [500, false, '贏分', '贏 500', true],
+    [0, true, '贏分', '斷線期間完成的局：沒有中獎', false],
+    [20, true, '回收', '斷線期間完成的局：回收 20', false],
+    [50, true, '回收', '斷線期間完成的局：回收 50', false],
+    [500, true, '贏分', '斷線期間完成的局：贏 500', false],
+  ])('贏分 %i、補看 %s：%s／%s，演中獎 %s', (win, replay, label, said, cheer) => {
+    expect(resultShow(r(win), replay)).toEqual({ label, said, cheer });
   });
 });
 
