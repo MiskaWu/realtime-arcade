@@ -34,13 +34,13 @@ func newGM(cfg config.Config, stores map[string]*settle.Memory, now func() time.
 // 只收 gm.<專案>.internal、控制範圍。和統計監聽同一份憑據、各自一個 svclink.Server：各自的連線計數，灌一個擠不到另一個。
 // 路由是 gmapi：調整是寫入（冪等鍵、預期的位子與開機編號由 svclink 先驗），查餘額是讀取。還沒開始收連線：Serve 才 Start。
 func newGMLink(cfg config.Config, h *gmapi.Handler, addr netip.AddrPort, now func() time.Time, logger *slog.Logger) (*svclink.Server, error) {
-	bundle, err := loadBundle(cfg, now)
-	if err != nil {
-		return nil, err
-	}
 	caller, err := svclink.ParseIdentity("gm." + cfg.Project + ".internal")
 	if err != nil {
 		return nil, fmt.Errorf("GM 的身分（MR_PROJECT）: %w", err)
+	}
+	bundle, err := loadBundle(cfg, now) // 最後才讀：過期會被放過（excuseExpired），前面設錯的先攔下來
+	if err != nil {
+		return nil, err
 	}
 	srv, err := svclink.NewServer(svclink.ServerConfig{
 		Bundle: bundle, Addr: addr, Edge: cfg.EdgeNet, Caller: caller, Scope: svclink.ScopeControl(),
