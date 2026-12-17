@@ -49,9 +49,10 @@ type App struct {
 	webRoot    *os.Root
 	public     *http.Server
 	statsSvc   *opsstats.Service // 統計的查詢：紀錄一直在記，查詢一直在（L3 直接呼叫它對帳）
-	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；nil = 沒設定 MR_STATS_PORT，不開
-	gm         *gmapi.Handler    // GM 監聽背後的兩個端點（game-rules §18）；nil = 沒設定 MR_GM_PORT 或正式環境，不開
+	statsLink  *svclink.Server   // 統計監聽（platform/svclink＋opsmetrics 外殼）；nil = 沒設定 MR_STATS_PORT 或憑據過期，不開
+	gm         *gmapi.Handler    // GM 監聽背後的兩個端點（game-rules §18）；nil = 沒設定 MR_GM_PORT、正式環境或憑據過期，不開
 	gmLink     *svclink.Server   // GM 監聽（platform/svclink 的控制範圍）；和 gm 一起有或一起沒有
+	linkExpiry error             // 服務連線憑據過期（svclink.ErrExpired）：兩個監聽都不開，Serve 啟動時記一筆 Error；nil = 沒過期或沒設定監聽
 	edgeLookup EdgeLookup
 	limits     sourceLimits // 公開埠的每來源上限（game-rules §16）
 	clk        clock.Clock
@@ -104,7 +105,8 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 		}
 	}
 	if cfg.StatsPort != 0 {
-		if a.statsLink, err = newStatsLink(cfg, a.statsSvc, netip.AddrPortFrom(edge, cfg.StatsPort), clk.Now, logger); err != nil {
+		a.statsLink, err = newStatsLink(cfg, a.statsSvc, netip.AddrPortFrom(edge, cfg.StatsPort), clk.Now, logger)
+		if err = a.excuseExpired(err); err != nil {
 			return nil, err
 		}
 	}
@@ -125,11 +127,16 @@ func New(cfg config.Config, logger *slog.Logger, clk clock.Clock, opts ...Option
 	// GM 監聽（game-rules §18；ADR-0006 決策 2、5、6）：和轉輪同一份儲存（a.stores 只有這個環境載入的款式，其他款式 GM 回內容不合規定）；組不起來就直接回錯誤（同統計監聽），在開前端目錄之前。
 	if cfg.GMPort != 0 {
 		gmLogger := logger.With("link", "gm")
-		if a.gm, err = newGM(cfg, a.stores, clk.Now, gmLogger); err != nil {
+		var h *gmapi.Handler
+		if h, err = newGM(cfg, a.stores, clk.Now, gmLogger); err != nil {
 			return nil, err
 		}
-		if a.gmLink, err = newGMLink(cfg, a.gm, netip.AddrPortFrom(edge, cfg.GMPort), clk.Now, gmLogger); err != nil {
+		a.gmLink, err = newGMLink(cfg, h, netip.AddrPortFrom(edge, cfg.GMPort), clk.Now, gmLogger)
+		if err = a.excuseExpired(err); err != nil {
 			return nil, err
+		}
+		if a.gmLink != nil {
+			a.gm = h
 		}
 	}
 	var web fs.FS
@@ -234,6 +241,9 @@ func (a *App) Serve(ctx context.Context, ln net.Listener) error {
 		// 部署在 edge-caddy 後面卻沒設：全站訪客都算成 edge 一個來源，連線上限會讓全站只剩 PerSource 條連線
 		a.logger.WarnContext(ctx, "沒有設定受信任的代理（MR_TRUSTED_PROXIES）：來源一律是 TCP 對端；在 edge 後面時全站會算成同一個來源")
 	}
+	if a.linkExpiry != nil { // 只有過期這一種走得到這裡；其他設錯的在 New 就失敗了。後台與 GM 顯示連不上，換憑據重新部署才恢復
+		a.logger.ErrorContext(ctx, "服務連線憑據過期：照常收玩家，統計與 GM 監聽不開", "err", a.linkExpiry, "stats_port", a.cfg.StatsPort, "gm_port", a.cfg.GMPort)
+	}
 	if a.cfg.GMSkipped != "" { // 正式環境給了 MR_GM_PORT：照設計不開（ADR-0006 決策 5），記下來讓部署的人看得到
 		a.logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", a.cfg.GMSkipped)
 	}
@@ -305,5 +315,5 @@ func variants(cat *engine.Catalog) []opsstats.Variant {
 // StatsBackend 是統計監聽背後的查詢。L3 不經監聽、直接呼叫它對帳（零值的 Exclusion，不受營運後台範圍的限制）。
 func (a *App) StatsBackend() opsmetrics.Backend { return a.statsSvc }
 
-// StatsLinkOpen 回報統計監聽有沒有組起來（有 MR_STATS_PORT 才有）。
+// StatsLinkOpen 回報統計監聽有沒有組起來（有 MR_STATS_PORT、憑據沒過期才有）。
 func (a *App) StatsLinkOpen() bool { return a.statsLink != nil }
