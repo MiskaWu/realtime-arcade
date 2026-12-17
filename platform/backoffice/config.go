@@ -21,8 +21,12 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/svclink"
 )
 
-// StageNext 是預備環境（部署單元的 MR_STAGE）。只有它有內嵌的站台設定，也只有它能用本次部署的版本當允許的版本。
-const StageNext = "next"
+// StageNext 與 StageProd 是會部署的兩個環境（部署單元的 MR_STAGE）：預備站與正式站。各有一份內嵌的站台設定、跑正式模式；
+// 也只有它們能用本次部署的版本當允許的版本。
+const (
+	StageNext = "next"
+	StageProd = "prod"
+)
 
 // Config 是一個環境的後台設定（YAML，內嵌在執行檔裡，見 Site）。秘密不放在這裡：
 // 營運金鑰從 OpsKeyEnv 指名的環境變數讀，內部連線的憑據從 Link.BundleFile 讀（部署時由 podman secret 掛進來）。
@@ -61,15 +65,15 @@ type PublicConfig struct {
 	Enabled       bool      `yaml:"enabled"`
 	OpenedAt      time.Time `yaml:"opened_at"`      // 打開開關的時刻（RFC 3339）；關掉再打開要改成新的時刻
 	AllowedBuilds []string  `yaml:"allowed_builds"` // 已通過「演練與真人不同房」測試的部署版本，逐位元組比較
-	// AllowDeployedBuild 是預備環境的寫法（SPEC §11、裁決 D-2026-12-11-D-01）：允許的版本就是後台自己的部署單元給的
-	// MR_BUILD_VERSION（ApplyDeployedBuild 填進 AllowedBuilds）。只有預備環境的設定能寫，不能和手填清單並用。
+	// AllowDeployedBuild 是「本次部署的版本」（SPEC §11、裁決 D-2026-12-11-D-01、D-2026-12-18-D-01）：允許的版本就是後台自己的
+	// 部署單元給的 MR_BUILD_VERSION（ApplyDeployedBuild 填進 AllowedBuilds）。只有 next 與 prod 的設定能寫，不能和手填清單並用。
 	AllowDeployedBuild bool `yaml:"allow_deployed_build"`
 }
 
 var (
 	gameIDPattern  = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
 	versionPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) // SPEC §3 的格式
-	// deployedPattern 是預備環境部署檢查的映像標籤格式；dev、unknown 這類遊戲沒拿到版本時的值都不合。
+	// deployedPattern 是部署的映像標籤格式（deploy/bundle/build.sh 打包時也查）；dev、unknown 這類遊戲沒拿到版本時的值都不合。
 	deployedPattern = regexp.MustCompile(`^sha-[0-9a-f]{7}$`)
 	// placeholderBuilds 是遊戲沒拿到部署版本時回的值：放進清單就等於沒有清單（SPEC §11）。
 	placeholderBuilds = []string{"dev", "unknown"}
@@ -157,8 +161,8 @@ func (c *Config) Validate(stage string) error {
 			}
 		}
 		if g.Public.AllowDeployedBuild {
-			if stage != StageNext {
-				bad("games[%d].public.allow_deployed_build 只有預備環境（%s）能寫，這是 %q", i, StageNext, stage)
+			if stage != StageNext && stage != StageProd {
+				bad("games[%d].public.allow_deployed_build 只有會部署的環境（%s、%s）能寫，這是 %q", i, StageNext, StageProd, stage)
 			}
 			if len(g.Public.AllowedBuilds) > 0 {
 				bad("games[%d].public 的 allow_deployed_build 與 allowed_builds 只能擇一", i)
@@ -175,14 +179,14 @@ func (c *Config) Validate(stage string) error {
 }
 
 // ApplyDeployedBuild 把本次部署的版本（部署單元給的 MR_BUILD_VERSION）填成寫了 allow_deployed_build 的遊戲唯一允許的版本。
-// 沒有任何一款這樣寫時不看 version；有的話 version 要合預備環境的映像標籤格式（sha- 加 7 位小寫十六進位），否則不啟動。
+// 沒有任何一款這樣寫時不看 version；有的話 version 要合部署的映像標籤格式（sha- 加 7 位小寫十六進位），否則不啟動。
 func (c *Config) ApplyDeployedBuild(version string) error {
 	uses := slices.ContainsFunc(c.Games, func(g GameConfig) bool { return g.Public.AllowDeployedBuild })
 	if !uses {
 		return nil
 	}
 	if !deployedPattern.MatchString(version) {
-		return fmt.Errorf("%w: MR_BUILD_VERSION %q 不是預備環境的映像標籤（sha- 加 7 位小寫十六進位）", ErrConfig, version)
+		return fmt.Errorf("%w: MR_BUILD_VERSION %q 不是部署的映像標籤（sha- 加 7 位小寫十六進位）", ErrConfig, version)
 	}
 	for i := range c.Games {
 		if c.Games[i].Public.AllowDeployedBuild {

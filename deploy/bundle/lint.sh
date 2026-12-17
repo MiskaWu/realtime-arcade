@@ -15,7 +15,7 @@
 #   - 網路只有 edge.network 與專案自己的網路（只給搶記憶體的單元）；Requires=、After=、Volume= 只指到同一個服務在同一個環境放的檔
 #   - 掛 edge 的是範本單元（a/b 位子）：別名 __PROJECT__-<服務>-%i、Image=__IMAGE__、Entrypoint=/app/<服務>/server、HealthCmd=CMD /app/…、Notify=healthy、MR_TRUSTED_PROXIES 是 edge-caddy 的固定位址、
 #     StopTimeout 大於關機總期限（MR_SHUTDOWN_TIMEOUT_MS，沒寫是 120 秒）、TimeoutStopSec 大於 StopTimeout
-#   - 管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1；範本不寫 _PORT 結尾的變數（內部監聽的埠只來自 vars.tsv，正式環境一列都沒有）與 MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR；
+#   - 管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1；範本不寫 _PORT 結尾的變數（內部監聽的埠只來自 vars.tsv，正式環境收哪幾列由 per-env.sh 決定）與 MR_ADDR、MR_ADMIN_ADDR 以外的 MR_<X>_ADDR；
 #     內部連線的設定（link_vars）也只來自 vars.tsv；營運金鑰與演練憑證不寫成 Environment=（只經 secrets.tsv 掛）；
 #     不開測試模式、不帶固定種子；拿資料庫連線字串的單元設 PGREQUIREAUTH=scram-sha-256
 #   - 平台服務不呼叫遊戲（D-2026-12-10-B-01 丙）：任何範本都沒有平台服務的權杖與 MR_<平台服務>_… 變數；平台服務的單元只加入 edge、
@@ -97,7 +97,7 @@ declare -A plat_env=(
 declare -A plat_volume=([backoffice]=/var/lib/backoffice)
 # 環境與部署版本（裁決 D-2026-12-11-D-01）：營運後台靠 MR_STAGE 選模式、拿 MR_BUILD_VERSION 當允許的版本；GM 後台靠 MR_STAGE 決定收不收真的東西
 build_units=" backoffice " stage_units=" backoffice gm "
-# 內部連線的設定只來自依環境的表（正式環境一列都沒有，ADR-0006 決策 5）：範本寫了就連正式包一起帶上
+# 內部連線的設定只來自依環境的表（正式環境收哪幾列由 per-env.sh 決定，ADR-0006 決策 5）：範本寫了就繞過那張表，每個環境都帶上
 link_vars=" MR_EDGE_NET MR_SLOT MR_PROJECT "
 if ! pids=$(svc ids 2>&1); then
   err "deploy/services.json" "讀不到平台服務清單：$pids"
@@ -247,8 +247,8 @@ lint_unit() {
     val=${E[$k]}
     [[ "$k" != MR_ADMIN_ADDR || "$val" == 127.0.0.1:* ]] || err "$at" "管理埠 MR_ADMIN_ADDR 只綁 127.0.0.1（/metrics、/debug/pprof 只給容器內），現在是 $val"
     [[ ! "$k" =~ _ADDR$ || "$k" == MR_ADDR || "$k" == MR_ADMIN_ADDR ]] || err "$at" "$k：不開內部端點（範本只有 MR_ADDR 與 MR_ADMIN_ADDR）"
-    [[ ! "$k" =~ _PORT$ ]] || err "$at" "$k：範本不寫 _PORT 結尾的變數（內部監聽的埠只來自 vars.tsv，正式環境一列都沒有，ADR-0006 決策 5）"
-    [[ "$link_vars" != *" $k "* ]] || err "$at" "$k：內部連線的設定只來自 vars.tsv（正式環境一列都沒有，ADR-0006 決策 5），範本不寫"
+    [[ ! "$k" =~ _PORT$ ]] || err "$at" "$k：範本不寫 _PORT 結尾的變數（內部監聽的埠只來自 vars.tsv，ADR-0006 決策 5）"
+    [[ "$link_vars" != *" $k "* ]] || err "$at" "$k：內部連線的設定只來自 vars.tsv（ADR-0006 決策 5），範本不寫"
     [[ ! "$k" =~ ^MR_(OPS|DRILL)_KEY ]] || err "$at" "$k：營運金鑰與演練憑證只經 Secret= 從 secrets.tsv 掛，不寫成 Environment="
     [[ ! "$k" =~ ^MR_TEST_ ]] || err "$at" "$k：不開測試模式、不帶固定種子（只給本機的 L4）"
     [[ "$k" != *INTERNAL* ]] || err "$at" "$k：平常的範本沒有 internal 監聽（ADR-0006 決策 3）"

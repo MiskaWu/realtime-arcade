@@ -2,7 +2,7 @@
 # deploy/bundle/build.sh 與 check.sh 的回歸測試（驗收 b-bundle-whole-tree BW1、BW3、BW4、BW5、BW8，以及依環境的表與各服務單元該有的行）：
 #   - 範本產生的部署包合平台的版面、可重現；check.sh 用同一組參數重新產生比對，參數或封裝檔差一點都擋
 #   - 選法表（files.tsv）、依環境的表（secrets.tsv、vars.tsv）寫錯或參數不合白名單就不產生
-#   - 產生出的單元有各服務該有的行（依環境的設定、部署版本、環境），正式環境沒有內部連線
+#   - 產生出的單元有各服務該有的行（依環境的設定、部署版本、環境）；正式環境的依環境設定恰好是營運後台的統計連線與演練憑證，別的都沒有
 # 範本的規則在 lint.test.sh、站台設定的規則在 site-check.test.sh、封裝檔的格式在 go test ./deploy/bundle/pack/...
 # 用法：deploy/bundle/check.test.sh（從任何目錄都可以；只在暫存目錄裡動檔案）。
 set -uo pipefail
@@ -314,15 +314,15 @@ else
   has_line "正式包的 GM 帶 edge 的固定位址" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_TRUSTED_PROXIES=172.30.0.2"
   has_line "正式包的 GM：環境是 prod（只有示範身分）" "$pg/quadlet/arcade-x-gm@.container" "Environment=MR_STAGE=prod"
   if grep -q '^Secret=' "$pg/quadlet/arcade-x-gm@.container"; then echo "失敗：正式包的 GM 單元拿了秘密"; fail=1; else echo "通過：正式包的 GM 單元不拿秘密"; fi
-  if grep -rqE 'gm_token|MR_GM' "$pg/quadlet"; then echo "失敗：正式包放了 GM 之後有 GM 的權杖或變數"; fail=1; else echo "通過：正式包放了 GM 也沒有 GM 的權杖與變數"; fi
-  # ADR-0006 決策 5：平台修好前只有預備環境有這條連線。正式包沒有內部連線憑據、內部監聽的埠、edge 網段與位子（三款與 GM 都是）
-  if grep -rqE 'svc_|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet"; then
-    echo "失敗：正式包有內部連線的憑據或設定："; grep -rnE 'svc_|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet" | sed "s/^/  /"; fail=1
+  if grep -rqE 'gm_token|gm_accounts|svc_gm|MR_GM' "$pg/quadlet"; then echo "失敗：正式包放了 GM 之後有 GM 的權杖、帳號、憑據或變數"; fail=1; else echo "通過：正式包放了 GM 也沒有 GM 的權杖、帳號、憑據與變數"; fi
+  # ADR-0006 決策 5：正式環境的 GM 不接遊戲，單元沒有內部連線的憑據、埠、edge 網段、位子與專案名
+  if grep -qE 'svc_|ops_key|drill_key|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet/arcade-x-gm@.container"; then
+    echo "失敗：正式包的 GM 單元有內部連線的憑據或設定："; grep -nE 'svc_|ops_key|drill_key|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$pg/quadlet/arcade-x-gm@.container" | sed "s/^/  /"; fail=1
   else
-    echo "通過：正式包沒有內部連線的憑據、監聽的埠、edge 網段與位子"
+    echo "通過：正式包的 GM 單元沒有內部連線的憑據、埠、edge 網段與位子"
   fi
   for u in arcade-x-baccarat arcade-x-slots arcade-memory-rush; do
-    if grep -q 'MR_STAGE' "$pg/quadlet/$u@.container"; then echo "失敗：正式包的 $u 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式；搶記憶體沒設就不開 GM 監聽）"; fail=1; else echo "通過：正式包的 $u 不帶環境"; fi
+    if grep -q 'MR_STAGE' "$pg/quadlet/$u@.container"; then echo "失敗：正式包的 $u 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式；三款沒設就不開 GM 監聽）"; fail=1; else echo "通過：正式包的 $u 不帶環境"; fi
   done
   if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$pg/site.caddy"; then echo "通過：正式大廳的 GM 後台連到 /gm/"; else echo "失敗：正式大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 fi
@@ -346,8 +346,9 @@ else
   if grep -qx 'Environment=MR_TRUSTED_PROXIES=172.30.0.2' "$pb/quadlet/arcade-x-backoffice@.container"; then echo "通過：正式包的營運後台帶 edge 的固定位址（限流照來源算）"; else echo "失敗：正式包的營運後台沒帶 MR_TRUSTED_PROXIES=172.30.0.2"; fail=1; fi
   if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$pb/site.caddy"; then echo "通過：正式大廳的營運後台連到 /backoffice/"; else echo "失敗：正式大廳的營運後台沒連到 /backoffice/"; fail=1; fi
   if grep -qE 'lobby-(tool|open)-gm' "$pb/site.caddy"; then echo "失敗：正式大廳列了 GM 後台（這一包沒放 GM，大廳只列放了的後台）"; fail=1; else echo "通過：正式大廳只列放了的後台（沒有 GM）"; fi
-  # 正式環境照舊示範資料（ADR-0006 決策 5：平台修好前沒有到遊戲的連線）
-  has_line "正式包的營運後台：環境是 prod（示範資料）" "$pb/quadlet/arcade-x-backoffice@.container" "Environment=MR_STAGE=prod"
+  # 正式環境也跑正式模式、讀真的統計（ADR-0006 決策 5、裁決 D-2026-12-18-D-01）：環境是 prod，唯一允許的版本是這次部署的版本
+  has_line "正式包的營運後台：環境是 prod（讀 sites/prod.yaml）" "$pb/quadlet/arcade-x-backoffice@.container" "Environment=MR_STAGE=prod"
+  has_line "正式包的營運後台：部署版本是映像的標籤" "$pb/quadlet/arcade-x-backoffice@.container" "Environment=MR_BUILD_VERSION=${image##*:}"
 fi
 # 環境與部署版本（驗收 d-backoffice-real BR7、裁決 D-2026-12-11-D-01）：預備站的營運後台跑正式模式，把部署版本當成唯一允許的版本；
 # 遊戲的單元給同一個值（映像的標籤）。GM 不讀部署版本，所以不給（上面的 GM 變數名單）；環境兩個後台都讀（GM 靠它選跑法）
@@ -355,7 +356,7 @@ tag=${image##*:}
 qp=$tmp/plat/$project/quadlet
 has_line "預備包的營運後台：環境是 next（正式模式）" "$qp/$project-x-backoffice@.container" "Environment=MR_STAGE=next"
 has_line "兩個後台都放時 GM 的環境也是 next" "$qp/$project-x-gm@.container" "Environment=MR_STAGE=next"
-# 營運後台的統計連線（驗收 d-backoffice-real BR13、BR15、BR16，裁決 D-2026-12-15-D-01）：表上的列就是這幾行；正式包一行都沒有（上面「正式包沒有內部連線的憑據」與下面的案例）
+# 營運後台的統計連線（驗收 d-backoffice-real BR13、BR15、BR16，裁決 D-2026-12-15-D-01）：表上的列就是這幾行；正式包的行在下面「正式包的依環境設定」
 has_line "預備包的百家樂開統計監聽" "$qp/$project-x-baccarat@.container" "Environment=MR_STATS_PORT=9100"
 has_line "預備包的百家樂掛自己的營運金鑰" "$qp/$project-x-baccarat@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY"
 has_line "預備包的老虎機開統計監聽" "$qp/$project-x-slots@.container" "Environment=MR_STATS_PORT=9100"
@@ -393,9 +394,9 @@ for u in "$project-x-baccarat" "$project-x-slots" "$project-memory-rush"; do
 done
 has_line "預備包的搶記憶體開 GM 監聽，埠和 GM 連的同一個" "$qp/$project-memory-rush@.container" "Environment=MR_GM_PORT=9200"
 # 依環境的設定是通用的查表（deploy/bundle/secrets.tsv、vars.tsv）：一款接上統計就只是多幾列。兩張表拿掉搶記憶體的列（per-env.sh 讀 SECRETS_TABLE、VARS_TABLE），
-# 搶記憶體就沒有統計連線與演練的行、別款一個位元組都不差；正式包照舊什麼都沒有
-grep -vE $'^next\tmemory-rush\t|ops_key_memory_rush' "$here/secrets.tsv" >"$tmp/secrets-nomr.tsv"
-grep -vE $'^next\tmemory-rush\t|\tMR_GM_MEMORY_RUSH_PORT\t' "$here/vars.tsv" >"$tmp/vars-nomr.tsv"
+# 搶記憶體就沒有統計連線與演練的行、別款一個位元組都不差
+grep -vE $'^(next|prod)\tmemory-rush\t|ops_key_memory_rush' "$here/secrets.tsv" >"$tmp/secrets-nomr.tsv"
+grep -vE $'^(next|prod)\tmemory-rush\t|\tMR_GM_MEMORY_RUSH_PORT\t' "$here/vars.tsv" >"$tmp/vars-nomr.tsv"
 if SECRETS_TABLE=$tmp/secrets-nomr.tsv VARS_TABLE=$tmp/vars-nomr.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/sec-nomr" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
   qs=$tmp/sec-nomr/$project/quadlet
   if grep -qiE '^(Secret=.*(_svc_|ops_key|drill)|Environment=MR_(STATS_PORT|OPS_KEY|DRILL|PROJECT|EDGE_NET|SLOT|STAGE|GM_PORT))' "$qs/$project-memory-rush@.container"; then
@@ -416,18 +417,48 @@ if SECRETS_TABLE=$tmp/secrets-nomr.tsv VARS_TABLE=$tmp/vars-nomr.tsv "$here/buil
 else
   echo "失敗：表上拿掉搶記憶體的列時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
-if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/sec-mr-prod" baccarat memory-rush slots gm >"$tmp/build.log" 2>&1; then
-  if grep -rq '^Secret=.*type=mount' "$tmp/sec-mr-prod/arcade/quadlet" || grep -rq 'ops_key' "$tmp/sec-mr-prod/arcade/quadlet"; then
-    echo "失敗：表上只給預備的秘密進了正式包"; fail=1
+# 正式包的依環境設定（驗收 d-backoffice-real BR17）：和兩張表都是空的時候產生的正式包比，每個單元多出來的行恰好是下面寫的這幾行。
+# 預期寫死在這裡、不從表推：表上多一列、少一列或寫錯，這裡就紅。GM 一行都沒有
+printf '# 空表\n' >"$tmp/empty.tsv"
+prod_svcs=(baccarat memory-rush slots gm backoffice)
+# prod_game <代號（底線）> [有演練]：一款遊戲在正式環境多的行
+prod_game() {
+  printf '%s\n' "Secret=arcade_svc_$1,type=mount,target=svc" "Secret=arcade_ops_key_$1,type=env,target=MR_OPS_KEY" \
+    Environment=MR_STATS_PORT=9100 Environment=MR_PROJECT=arcade Environment=MR_EDGE_NET=172.30.0.0/24 Environment=MR_SLOT=%i
+  if [[ -n "${2-}" ]]; then echo "Secret=arcade_drill_key_$1,type=env,target=MR_DRILL_KEY"; fi
+}
+prod_want() {
+  case $1 in
+    baccarat) prod_game baccarat drill ;;
+    memory-rush) prod_game memory_rush drill ;;
+    slots) prod_game slots ;; # 老虎機還沒有演練（bot 沒有 --timeout，drill.sh 跑不了）
+    backoffice) printf '%s\n' Secret=arcade_svc_backoffice,type=mount,target=svc \
+      Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT Secret=arcade_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS \
+      Secret=arcade_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH ;;
+    gm) ;;
+  esac
+}
+if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-all" "${prod_svcs[@]}" >"$tmp/build.log" 2>&1 &&
+  SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-bare" "${prod_svcs[@]}" >"$tmp/build.log" 2>&1; then
+  for id in "${prod_svcs[@]}"; do
+    u="arcade-x-$id@.container"; [[ "$id" == memory-rush ]] && u="arcade-memory-rush@.container"
+    # diff 的 < 是少掉的行、> 是多出來的行；少掉任何一行也算不同
+    if diff <(diff "$tmp/prod-bare/arcade/quadlet/$u" "$tmp/prod-all/arcade/quadlet/$u" | grep '^[<>]' | LC_ALL=C sort) <(prod_want "$id" | sed 's/^/> /' | LC_ALL=C sort) >"$tmp/prod-diff.log"; then
+      echo "通過：正式包的依環境設定：$id 多出來的恰好是預期的 $(prod_want "$id" | grep -c .) 行"
+    else
+      echo "失敗：正式包的依環境設定：$id 和預期不同（< 是多的、> 是少的）："; sed 's/^/  /' "$tmp/prod-diff.log"; fail=1
+    fi
+  done
+  if diff -rq "$tmp/prod-bare/arcade" "$tmp/prod-all/arcade" | grep -vE 'quadlet/arcade-(memory-rush|x-(baccarat|slots|backoffice))@\.container' >"$tmp/prod-diff.log"; then
+    echo "失敗：正式包的依環境設定改到了別的檔："; sed 's/^/  /' "$tmp/prod-diff.log"; fail=1
   else
-    echo "通過：表上只給預備的秘密不進正式包"
+    echo "通過：正式包的依環境設定只動到三款與營運後台的單元"
   fi
 else
   echo "失敗：正式包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 # 沒有列的服務，範本的佔位那一行整行拿掉、不留痕跡：兩張表都換成只有說明的空表產生一次，表上沒有列的單元和用真的表產生的一個位元組都不差；
 # 表上有列的搶記憶體、百家樂、老虎機、GM 與營運後台拿掉表上的行之後也一樣（範本裡除了佔位那一行，沒有別的依環境的東西）
-printf '# 空表\n' >"$tmp/empty.tsv"
 if SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv "$here/build.sh" "$project" "$image" "$domain" "$tmp/no-table" baccarat memory-rush slots gm backoffice >"$tmp/build.log" 2>&1; then
   for id in memory-rush baccarat slots gm backoffice; do
     u="$project-x-$id@.container"; [[ "$id" == memory-rush ]] && u="$project-memory-rush@.container"
@@ -481,7 +512,7 @@ bad_table "營運金鑰的變數拿來放別的秘密" "只收 ops_key_" 'next\t
 bad_table "GM 拿了百家樂的營運金鑰" "只給統計的用戶端" 'next\tgm\tops_key_baccarat\tenv\tMR_OPS_KEY_BACCARAT\t-'
 bad_table "營運後台的金鑰變數名和遊戲對不上" "變數名和遊戲對得上" 'next\tbackoffice\tops_key_baccarat\tenv\tMR_OPS_KEY_MEMORY_RUSH\t-' "$(printf 'backoffice\tops_key_')"
 # 三款都接上了：拿掉搶記憶體自己的列與變數（沒開統計監聽），營運後台留著它的金鑰
-VARS_TABLE=$tmp/vars-nomr.tsv bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" '' "$(printf 'next\tmemory-rush\t')"
+VARS_TABLE=$tmp/vars-nomr.tsv bad_table "營運後台拿了沒開統計監聽的遊戲的金鑰" "沒有開統計監聽" '' "$(printf '\tmemory-rush\t')"
 bad_table "營運後台少了搶記憶體的營運金鑰" "要掛它的營運金鑰 ops_key_memory_rush" '' 'MR_OPS_KEY_MEMORY_RUSH'
 bad_table "搶記憶體開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_memory_rush" '' "$(printf 'memory-rush\tops_key_memory_rush')"
 bad_table "營運後台少了老虎機的營運金鑰" "要掛它的營運金鑰 ops_key_slots" '' 'MR_OPS_KEY_SLOTS'
@@ -501,6 +532,12 @@ bad_table "GM 拿了自己名字的演練憑證" "只給遊戲" 'next\tgm\tdrill
 bad_table "營運後台少了自己的內部連線憑據" "內部連線憑據 svc_backoffice" '' 'svc_backoffice'
 bad_table "營運後台少了百家樂的營運金鑰" "要掛它的營運金鑰 ops_key_baccarat" '' 'MR_OPS_KEY_BACCARAT'
 bad_table "百家樂開了統計監聽卻沒掛自己的營運金鑰" "掛自己的營運金鑰 ops_key_baccarat" '' "$(printf 'baccarat\tops_key_baccarat')"
+# 跨列的規則對正式環境的列一樣成立（驗收 BR17）：每次只拿掉正式環境的一列
+bad_table "正式環境的百家樂少了內部連線憑據卻開統計監聽" "baccarat 在 prod 有 MR_STATS_PORT" '' "$(printf 'prod\tbaccarat\tsvc_')"
+bad_table "正式環境的搶記憶體沒掛自己的營運金鑰" "memory-rush 在 prod 開了統計監聽" '' "$(printf 'prod\tmemory-rush\tops_key_')"
+bad_table "正式環境的營運後台少了老虎機的營運金鑰" "slots 在 prod 開了統計監聽，backoffice 要掛" '' "$(printf 'prod\tbackoffice\tops_key_slots')"
+bad_table "正式環境的營運後台少了自己的內部連線憑據" "backoffice 在 prod 掛了營運金鑰" '' "$(printf 'prod\tbackoffice\tsvc_')"
+bad_table "正式環境的遊戲拿了別款的演練憑證" "正式環境不收" 'prod\tslots\tdrill_key_baccarat\tenv\tMR_DRILL_KEY\t-'
 # bad_vars <名稱> <訊息要含> <多加的一列（欄位以 \t 分隔）> [先拿掉含這段字的列]：依環境的變數表（vars.tsv）寫錯也不產生
 bad_vars() {
   { if [[ -n "${4-}" ]]; then grep -vF -- "$4" "$here/vars.tsv"; else cat "$here/vars.tsv"; fi; printf '%b\n' "$3"; } >"$tmp/vars-bad.tsv"
@@ -552,19 +589,41 @@ while IFS=$'\t' read -r svc var; do
   fi
 done <"$here/../../platform/gm/testdata/port_vars.tsv"
 ((pv >= 3)) || { echo "失敗：埠變數的例子只讀到 $pv 筆（platform/gm/testdata/port_vars.tsv）"; fail=1; }
-# 正式環境的列一律不收（ADR-0006 決策 5：要給正式站任何依環境的秘密或變數，先另開決策）。原本只擋 svc_ 開頭的秘密與 _PORT 結尾的變數，
-# 改名、掛到同一個檔或給別的變數就繞過去，正式單元真的帶上（g/gm-deploy-next 資安快審）。每一列單獨加進表、產生正式包，都要擋下、不留輸出目錄
+# 正式環境的列只收統計連線與演練的那幾種，逐字相同才收（ADR-0006 決策 5、驗收 BR17；per-env.sh 的 prod_rows）。原本只擋 svc_ 開頭的秘密與
+# _PORT 結尾的變數，改名、掛到同一個檔或給別的變數就繞過去，正式單元真的帶上（g/gm-deploy-next 資安快審）。每一列單獨加進表、產生正式包，都要擋下、不留輸出目錄
 prod_rows=(
+  # GM 的每一列：憑據、帳號、連遊戲的設定、遊戲那邊的 GM 監聽
   'secrets|prod\tgm\tsvc_gm\tmount\tsvc\t-'
   'secrets|prod\tgm\tgm_accounts\tmount\tgm_accounts\tMR_GM_ACCOUNTS'
-  'secrets|prod\tbaccarat\tgm_link\tmount\tsvc\t-'
   'secrets|prod\tgm\tlink_cert\tmount\tsvc\t-'
-  'secrets|prod\tslots\tops_key_slots\tenv\tMR_OPS_KEY\t-'
-  'vars|prod\tbaccarat\tMR_GM_PORT\t9200'
-  'vars|prod\tbaccarat\tMR_STAGE\tnext'
-  'vars|prod\tbaccarat\tMR_EDGE_NET\t172.30.0.0/24'
-  'vars|prod\tbaccarat\tMR_SLOT\t%i'
+  'secrets|prod\tgm\tops_key_baccarat\tenv\tMR_OPS_KEY_BACCARAT\t-'
   'vars|prod\tgm\tMR_PROJECT\t__PROJECT__'
+  'vars|prod\tgm\tMR_EDGE_NET\t172.30.0.0/24'
+  'vars|prod\tgm\tMR_GM_BACCARAT_PORT\t9200'
+  'vars|prod\tbaccarat\tMR_GM_PORT\t9200'
+  'vars|prod\tslots\tMR_GM_PORT\t9200'
+  # 收的那幾種換一種寫法：改名、換掛法、換目標、多給路徑變數
+  'secrets|prod\tbaccarat\tgm_link\tmount\tsvc\t-'
+  'secrets|prod\tbaccarat\tsvc_baccarat\tmount\tsvc_b\t-'
+  'secrets|prod\tbaccarat\tsvc_baccarat\tmount\tsvc\tMR_SVC_BUNDLE'
+  'secrets|prod\tslots\tops_key_slots\tenv\tMR_OPS_KEY_SLOTS\t-'
+  'secrets|prod\tslots\tops_key_slots\tmount\tops_key\t-'
+  'secrets|prod\tbackoffice\tops_key_slots\tenv\tMR_OPS_KEY\t-'
+  'secrets|prod\tbackoffice\tops_key_slots\tenv\tMR_OPS_KEY_BACCARAT\t-'
+  # 給錯服務
+  'secrets|prod\tbaccarat\tsvc_slots\tmount\tsvc\t-'
+  'secrets|prod\tbaccarat\tops_key_slots\tenv\tMR_OPS_KEY\t-'
+  'secrets|prod\tbackoffice\tdrill_key_baccarat\tenv\tMR_DRILL_KEY\t-'
+  'vars|prod\tbackoffice\tMR_STATS_PORT\t9100'
+  'vars|prod\tbackoffice\tMR_PROJECT\t__PROJECT__'
+  # 值不同：換埠、換網段、寫死位子、寫成預備的專案；環境與別的變數
+  'vars|prod\tbaccarat\tMR_STATS_PORT\t9200'
+  'vars|prod\tbaccarat\tMR_EDGE_NET\t0.0.0.0/0'
+  'vars|prod\tbaccarat\tMR_SLOT\ta'
+  'vars|prod\tbaccarat\tMR_PROJECT\tarcade-next'
+  'vars|prod\tbaccarat\tMR_STAGE\tnext'
+  'vars|prod\tslots\tMR_STAGE\tprod'
+  'vars|prod\tmemory-rush\tMR_TEST_SEED\t1'
 )
 for c in "${prod_rows[@]}"; do
   kind=${c%%|*} row=${c#*|}
@@ -579,7 +638,7 @@ for c in "${prod_rows[@]}"; do
   rm -rf "$tmp/bad-prod"
   if env "${tables[@]}" "$here/build.sh" arcade "$image" arcade.example.com "$tmp/bad-prod" baccarat memory-rush slots gm backoffice >"$tmp/bad.log" 2>&1; then
     echo "失敗：正式環境的列「$show」沒被擋下"; fail=1
-  elif ! grep -q -- "正式環境不收" "$tmp/bad.log" || [[ -e "$tmp/bad-prod" ]]; then
+  elif ! grep -q -- "正式環境不收這一列" "$tmp/bad.log" || [[ -e "$tmp/bad-prod" ]]; then
     echo "失敗：正式環境的列「$show」的訊息要含「正式環境不收」、而且不留下輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
   else
     echo "通過：正式環境的列「$show」擋下"
@@ -605,29 +664,24 @@ if "$here/build.sh" "$project" "${image%:*}:sha-1a2b3c4@sha256:0123456789abcdef0
 else
   echo "失敗：標籤加摘要的映像產生不出部署包："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
-# 預備環境的部署版本要是 sha- 加 7 位十六進位：營運後台的允許版本照這個格式，不合就不啟動（裁決 D-2026-12-11-D-01）。
-# 打包時就擋，不等部署上去才發現後台起不來（B 顆快審）。正式環境的後台是示範資料、不讀它，不限格式
-sha40=0123456789abcdef0123456789abcdef01234567
-if "$here/build.sh" "$project" "${image%:*}:$sha40" "$domain" "$tmp/next-sha40" memory-rush backoffice >"$tmp/bad.log" 2>&1; then
-  echo "失敗：預備環境的映像標籤是 40 位的提交編號，部署包照樣產生（營運後台會拒絕啟動）"; fail=1
-elif ! grep -qF "sha- 加 7 位十六進位：$sha40" "$tmp/bad.log"; then
-  echo "失敗：預備環境 40 位的標籤被擋下了，但訊息沒講要 sha- 的格式："; sed "s/^/  /" "$tmp/bad.log"; fail=1
-else
-  echo "通過：預備環境的部署版本不是 sha- 加 7 位十六進位就不收"
-fi
-if "$here/build.sh" arcade "${image%:*}:$sha40" arcade.example.com "$tmp/prod-sha40" memory-rush backoffice >"$tmp/build.log" 2>&1; then
-  has_line "正式環境的部署版本不限格式" "$tmp/prod-sha40/arcade/quadlet/arcade-x-backoffice@.container" "Environment=MR_BUILD_VERSION=$sha40"
-else
-  echo "失敗：正式環境 40 位的標籤產生不出部署包："; sed "s/^/  /" "$tmp/build.log"; fail=1
-fi
-# 標籤裡有兩個連續底線就不收：範本的佔位符都是 __名字__，標籤會原樣填進單元（B 顆快審）
-if "$here/build.sh" arcade "${image%:*}:v1__PROJECT__" arcade.example.com "$tmp/dunder" memory-rush >"$tmp/bad.log" 2>&1; then
-  echo "失敗：標籤含 __ 的映像產生了部署包"; fail=1
-elif ! grep -q '__' "$tmp/bad.log"; then
-  echo "失敗：標籤含 __ 被擋下了，但訊息沒講原因："; sed "s/^/  /" "$tmp/bad.log"; fail=1
-else
-  echo "通過：標籤含兩個連續底線（範本的佔位符）就不收"
-fi
+# 部署版本要是 sha- 加 7 位十六進位，兩個環境都一樣：營運後台的允許版本照這個格式，不合就不啟動（裁決 D-2026-12-11-D-01、D-2026-12-18-D-01）。
+# 打包時就擋，不等部署上去才發現後台起不來（B 顆快審）
+bad_tag() { # bad_tag <名稱> <專案> <標籤>
+  if "$here/build.sh" "$2" "${image%:*}:$3" "$domain" "$tmp/bad-tag" memory-rush backoffice >"$tmp/bad.log" 2>&1; then
+    echo "失敗：$1，部署包照樣產生（營運後台會拒絕啟動）"; fail=1; rm -rf "$tmp/bad-tag"
+  elif ! grep -qF "sha- 加 7 位十六進位：$3" "$tmp/bad.log" || [[ -e "$tmp/bad-tag" ]]; then
+    echo "失敗：$1被擋下了，但訊息沒講要 sha- 的格式，或留下了輸出目錄："; sed "s/^/  /" "$tmp/bad.log"; fail=1
+  else
+    echo "通過：$1就不收"
+  fi
+}
+for p in "$project" arcade; do
+  bad_tag "$p 的映像標籤是 40 位的提交編號" "$p" 0123456789abcdef0123456789abcdef01234567
+  bad_tag "$p 的映像標籤是版本號" "$p" v1.2.3
+  bad_tag "$p 的映像標籤少一位" "$p" sha-012345
+done
+# 標籤含範本的佔位符（__名字__）也是被這條擋下：標籤會原樣填進單元
+bad_tag "標籤含範本的佔位符" arcade sha-1__PROJECT__
 if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod" baccarat memory-rush slots >"$tmp/build.log" 2>&1; then
   echo "失敗：正式環境的三款部署包產生不出來"; cat "$tmp/build.log"; fail=1
 elif grep -rqE 'gm_token|MR_GM' "$tmp/prod/arcade"; then

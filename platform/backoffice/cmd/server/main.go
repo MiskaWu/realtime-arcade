@@ -1,10 +1,10 @@
 // 營運後台的部署進入點（部署包編的是 platform/<id>/cmd/server），也是唯一的進入點。MR_STAGE 選模式：
-//   - next：讀內嵌的預備站設定（platform/backoffice/sites/next.yaml），經 platform/svclink 呼叫各遊戲的統計監聽，正式模式；
-//     允許的版本是 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01）。
-//   - 沒設或 prod：示範資料（platform/backoffice/demo），頁首標「示範資料」。正式環境在主機平台修好前沒有到遊戲的連線（ADR-0006 決策 5）。
+//   - next、prod：讀那個環境內嵌的站台設定（platform/backoffice/sites/<環境>.yaml），經 platform/svclink 呼叫各遊戲的統計監聽，
+//     正式模式；允許的版本是 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01、D-2026-12-18-D-01）。
+//   - 沒設：示範資料（platform/backoffice/demo），頁首標「示範資料」。只給本機看畫面，部署的單元一定有 MR_STAGE。
 //   - 其他值：不啟動。
 //
-// 「界線倒退」的標記（SPEC §4）存在暫存資料夾，重啟就清掉；接上第一款遊戲的部署要同時給它一個卷（容器的根目錄唯讀）。
+// 「界線倒退」的標記（SPEC §4）存在 MR_STATE_DIR（部署單元給的卷），重啟還在；正式模式沒設就不啟動（state.go）。
 // 網址前綴 /backoffice/：edge 剝掉前綴再轉進來，這裡補回去。
 // 監聽位址讀 MR_ADDR；健康檢查是根路徑的 /readyz、/healthz；限流按訪客分開算：只信 MR_TRUSTED_PROXIES 列的代理覆寫的 X-Real-IP。
 //
@@ -88,7 +88,7 @@ type app struct {
 }
 
 // newApp 讀主機給的環境組出服務：受信任的代理、限流、資料來源（MR_STAGE）都從這裡接進去；run 只負責執行，接線由測試守（L-604）。
-// host 是環境變數、讀檔與時鐘（預備站讀內部連線的憑據、核對憑證期限）；Resolve 不設時用系統的名稱查詢。
+// host 是環境變數、讀檔與時鐘（正式模式讀內部連線的憑據、核對憑證期限）；Resolve 不設時用系統的名稱查詢。
 func newApp(logger *slog.Logger, host backoffice.LinkEnv, stateDir string) (app, error) {
 	trusted, err := trustedProxies(host.Getenv)
 	if err != nil {
@@ -112,23 +112,23 @@ func newApp(logger *slog.Logger, host backoffice.LinkEnv, stateDir string) (app,
 	return app{h: backoffice.EdgeHandler(base, srv), srv: srv, ref: ref}, nil
 }
 
-// source 依 MR_STAGE 決定資料來源：預備站接真的統計監聽，其他（沒設、prod）用示範資料。
+// source 依 MR_STAGE 決定資料來源：預備站與正式站接真的統計監聽；沒設（本機看畫面）用示範資料。
 func source(host backoffice.LinkEnv) ([]backoffice.GameConfig, map[string]statsapi.Client, error) {
 	switch stage := host.Getenv("MR_STAGE"); stage {
-	case "", "prod":
+	case "":
 		games, clients := demo.Setup(backoffice.RealNow())
 		return games, clients, nil
-	case backoffice.StageNext:
+	case backoffice.StageNext, backoffice.StageProd:
 		cfg, err := backoffice.Site(stage)
 		if err != nil {
-			return nil, nil, fmt.Errorf("預備站的設定: %w", err)
+			return nil, nil, fmt.Errorf("%s 的站台設定: %w", stage, err)
 		}
 		if err = cfg.ApplyDeployedBuild(host.Getenv("MR_BUILD_VERSION")); err != nil {
-			return nil, nil, fmt.Errorf("預備站的允許版本: %w", err)
+			return nil, nil, fmt.Errorf("%s 的允許版本: %w", stage, err)
 		}
 		clients, err := backoffice.Clients(cfg, host)
 		if err != nil {
-			return nil, nil, fmt.Errorf("預備站的用戶端: %w", err)
+			return nil, nil, fmt.Errorf("%s 的用戶端: %w", stage, err)
 		}
 		return cfg.Games, clients, nil
 	default:

@@ -1,8 +1,8 @@
 # 營運後台的伺服器（平台服務，deploy/services.json 的 backoffice）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
 # 由 deploy/bundle/build.sh 產生：只在 backoffice 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__、__BUILD__ 會換成實際值。
 # 檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，選法表只收這個檔名）。
-# 模式看 MR_STAGE（platform/backoffice/README.md）：prod 是示範資料（契約替身與演練 bot 的數字）；next 讀內嵌的預備站設定、跑正式模式，
-# 開關打開的遊戲才經 svclink 去問（這一版三款都關，所以不連遊戲、不拿秘密）。兩種都不連資料庫；狀態檔放自己的卷（__PROJECT__-x-backoffice.volume），
+# 兩個環境都跑正式模式（platform/backoffice/README.md）：照 MR_STAGE 讀內嵌的站台設定 sites/next.yaml 或 sites/prod.yaml，開關打開的遊戲經 svclink
+# 去問統計；憑據與營運金鑰由依環境的設定給（deploy/bundle/secrets.tsv）。不連資料庫；狀態檔放自己的卷（__PROJECT__-x-backoffice.volume），
 # 重啟、換位子都還在（驗收 BR12）。界線倒退的標記要人工清除：podman exec __PROJECT__-backoffice-a /app/backoffice/server clear-regressed <遊戲>
 [Unit]
 Description=realtime-arcade 營運後台（__PROJECT__，位子 %i）
@@ -19,8 +19,8 @@ Network=edge.network:alias=__PROJECT__-backoffice-%i
 Environment=MR_ADDR=0.0.0.0:8080
 Environment=MR_SHUTDOWN_TIMEOUT_MS=10000
 Environment=MR_TRUSTED_PROXIES=172.30.0.2
-# 環境（next 或 prod，build.sh 從專案推出來代入 __STAGE__）與部署版本（映像的標籤，代入 __BUILD__）：預備站把部署版本當成唯一允許的版本，
-# 遊戲的單元給同一個值（裁決 D-2026-12-11-D-01）
+# 環境（next 或 prod，build.sh 從專案推出來代入 __STAGE__）與部署版本（映像的標籤，代入 __BUILD__）：後台把部署版本當成唯一允許的版本，
+# 遊戲的單元給同一個值（裁決 D-2026-12-11-D-01、D-2026-12-18-D-01）
 Environment=MR_STAGE=__STAGE__
 Environment=MR_BUILD_VERSION=__BUILD__
 Environment=GOMEMLIMIT=96MiB
