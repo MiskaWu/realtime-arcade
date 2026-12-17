@@ -80,7 +80,7 @@ D = clamp( ceil((rtt / 2 + jitterP95) / 50) + 1, 2, 6 )       // 單位 tick；�
 
 - **目標**：`pos(renderTick - spawn_tick)`，以路徑公式取小數 tick（顯示層用浮點即可）。不需要插值緩衝，因為路徑本身是連續函式。
 - **別人的子彈**：`pos(renderTick - fire_tick)`，同樣是公式。
-- **事件的顯示時機**：狀態層收到事件就更新權威鏡像，但實體保留 `despawnTick`；顯示層只畫 `spawn_tick ≤ renderTick < despawnTick` 的實體，並在 `renderTick` 越過事件 tick 時才觸發特效與數字跳動。HUD 與名牌上的籌碼、庫存、分數也一樣：讀畫面時刻（`renderTick`）的值，派彩、到期退還、別人的開火扣款等畫面演到才算進去；只有自己的開火按下就扣（§6）。
+- **事件的顯示時機**：狀態層收到事件就更新權威鏡像，但實體保留 `despawnTick`；顯示層只畫 `spawn_tick ≤ renderTick < despawnTick` 的實體，並在 `renderTick` 越過事件 tick 時才觸發特效與數字跳動。HUD 與名牌上的籌碼、庫存、分數也一樣：讀畫面時刻（`renderTick`）的值，派彩、到期退還、別人的開火扣款等畫面演到才算進去；派彩演到的時刻是金幣飛到名牌的時刻（[art-direction](../art-direction.md) §6.1，最晚 tick 1800），不是擊殺的那一刻；只有自己的開火按下就扣（§6）。
 - 視窗切到背景再回來：`renderTick` 會自然跳到現在，中間的特效全部丟棄，不補播。
 
 ## 6. 本地預測與回滾（只限自己的子彈）
@@ -210,7 +210,9 @@ u32  next_target_id, u32 next_bullet_id
 | `aimRange()`、`aimAngle()` | 自己座位的合法角度範圍 `[lo, hi]`；目前的瞄準角度 |
 | `verify()` | 最近一次「我要驗牌」的結果 `[{key, ok, summary}]` |
 | `errorCount()`、`poolGrowTotal()` | 錯誤回報計數、物件池成長次數 |
-| `demoFx(what, kind)` | `?gallery=1` 上播一次打擊回饋：`what` 是 `hit`／`kill`／`fake`／`jackpot`，`kind` 是目標種類 1..5（素材對照頁逐格截圖用） |
+| `demoFx(what, kind, seat?)` | `?gallery=1` 上播一次演出，走和對局相同的路徑：`what` 是 `hit`／`kill`／`fake`／`warning`（從現在起播一段 Boss 警告），`kind` 是目標種類 1..5，`seat` 是擊殺者（預設自己；別人的大獎只演座位區提示） |
+| `fxStats()` | 演出現在的狀態 `{particles, coins, floaters, badges, dim, warning, bossShow, shaking}`：粒子、金幣、浮動文字、座位提示各幾個，壓暗多深，警告條、滿版、震動有沒有在播 |
+| `fxProbe(plan)` | 閃光量測（art-direction §8）：在 `?gallery=1` 停下畫面時鐘，以 `plan.stepMs` 逐幀播 `plan.frames` 幀、照 `plan.events` 在指定幀叫 `demoFx`，回傳 `plan.regions`（`q0`..`q3` 場地四等分、`t1`..`t5` 目標本體外框）每幀的平均相對亮度 |
 | `useLowRes()` | 換成 `@0.5x` 圖集（和低階裝置判定後一樣） |
 
 伺服器在測試模式（`MR_TEST_MODE=1`）另提供 `GET /debug/hash?room=<room_id>&tick=<t>`：回 16 位十六進位字串，保留最近 200 tick，沒有就 404。

@@ -3,7 +3,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import raw from '../../../shared/testdata/hash_vectors.json';
 import type { FrameMsg, GameEvent, SnapshotMsg } from '../shared/domain';
-import { ANGLE_RANGE, Kind, Phase, TOTAL_CHIPS, kindSpec } from '../shared/rules';
+import { ANGLE_RANGE, Kind, Phase, ROUND_TICKS, TOTAL_CHIPS, kindSpec } from '../shared/rules';
+import { coinArrive, coinWindow, killTier } from './celebrate';
 import { FxType } from './fx';
 import { escrowOf } from './model';
 import { Mirror } from './mirror';
@@ -269,6 +270,15 @@ describe('事件套用', () => {
   });
 });
 
+describe('Boss 進場', () => {
+  it('不寫演出事件：警告依規則寫死的進場時刻預排（art-direction §6），不等事件', () => {
+    const m = playing();
+    const before = m.fx.next;
+    m.applyFrame(frame(1200, [spawned(1, Kind.GPUBoss, 1200)]));
+    expect(m.fx.next).toBe(before);
+  });
+});
+
 describe('顯示時間軸', () => {
   it('被擊殺的目標保留到事件 tick − 0.5，並排入特效', () => {
     const m = playing();
@@ -293,23 +303,57 @@ describe('顯示時間軸', () => {
 describe('畫面時刻的籌碼與庫存', () => {
   const NOBODY = -1;
 
-  it('擊殺派彩與入庫在擊殺特效的時刻才算進畫面的值', () => {
+  it('擊殺派彩在金幣飛到名牌時才算進畫面的值：一枚到一份，最後一枚到時等於權威值', () => {
     const m = playing();
     m.applyFrame(frame(1, [fired(1, 0, 5, 1), spawned(1, Kind.SSD, 0)]));
     m.applyFrame(frame(10, [hit(1, 1, true, 50)]));
     expect(m.state.seats[0]?.chips).toBe(1045);
-    const inv = [9, 9, 9, 9, 9];
-    // 擊殺特效排在 9.5（事件 tick − 0.5）；畫面還在 9 時看不到派彩
-    expect(m.chipsAt(0, 9, NOBODY)).toBe(995);
-    m.inventoryAt(0, 9, inv);
-    expect(inv).toEqual([0, 0, 0, 0, 0]);
-    expect(m.chipsAt(0, 9.5, NOBODY)).toBe(1045);
-    m.inventoryAt(0, 9.5, inv);
-    expect(inv).toEqual([0, 0, 5, 0, 0]);
-    // 特效時刻和擊殺特效是同一個
+    // 擊殺特效排在 9.5（事件 tick − 0.5），特效時刻和金幣的起點是同一個
     const fx = m.fx.get(m.fx.next - 1);
     expect(fx?.type).toBe(FxType.Kill);
     expect(fx?.tick).toBe(9.5);
+    const tier = killTier(kindSpec(Kind.SSD).multiplier);
+    const w = coinWindow(9.5, tier);
+    const inv = [9, 9, 9, 9, 9];
+    // 擊殺那一刻與金幣還在飛的時候看不到派彩，也還沒入庫
+    expect(m.chipsAt(0, 9.5, NOBODY)).toBe(995);
+    expect(m.chipsAt(0, w.first - 0.01, NOBODY)).toBe(995);
+    m.inventoryAt(0, w.first - 0.01, inv);
+    expect(inv).toEqual([0, 0, 0, 0, 0]);
+    // 第一枚到：加一份（50 分成 8 枚，向零截斷），零件入庫
+    expect(m.chipsAt(0, w.first, NOBODY)).toBe(995 + Math.trunc(50 / tier.coins));
+    m.inventoryAt(0, w.first, inv);
+    expect(inv).toEqual([0, 0, 5, 0, 0]);
+    // 一枚一枚加上去，最後一枚到時等於權威值
+    let prev = 995;
+    for (let i = 0; i < tier.coins; i++) {
+      const v = m.chipsAt(0, coinArrive(9.5, tier, i), NOBODY);
+      expect(v).toBe(995 + Math.trunc((50 * (i + 1)) / tier.coins));
+      expect(v).toBeGreaterThan(prev);
+      prev = v;
+    }
+    expect(m.chipsAt(0, w.last, NOBODY)).toBe(1045);
+  });
+
+  it('翻新貨假貨與到期退還不走金幣：假貨沒有派彩，退還在子彈消失那一刻一次加回', () => {
+    const m = playing();
+    m.applyFrame(frame(1, [fired(1, 1, 5, 1), spawned(1, Kind.Refurb, 0), fired(2, 1, 2, 1)]));
+    m.applyFrame(frame(4, [hit(1, 1, true, 0, true)]));
+    expect(m.fx.get(m.fx.next - 1)?.type).toBe(FxType.FakeReveal);
+    expect(m.chipsAt(1, 3.5, NOBODY)).toBe(993);
+    expect(m.chipsAt(1, ROUND_TICKS, NOBODY)).toBe(993);
+    m.applyFrame(frame(161, [{ type: 'bulletExpired', bulletId: 2 }]));
+    expect(m.chipsAt(1, 160.99, NOBODY)).toBe(993);
+    expect(m.chipsAt(1, 161, NOBODY)).toBe(995);
+  });
+
+  it('局尾的擊殺：金幣整串在 tick 1800 前到齊，畫面停在 1800 時名牌等於權威值', () => {
+    const m = playing();
+    m.applyFrame(frame(ROUND_TICKS - 5, [fired(1, 0, 5, ROUND_TICKS - 5)]));
+    m.applyFrame(frame(ROUND_TICKS - 4, [spawned(1, Kind.GPUBoss, ROUND_TICKS - 50)]));
+    m.applyFrame(frame(ROUND_TICKS - 3, [hit(1, 1, true, 500)]));
+    expect(m.chipsAt(0, ROUND_TICKS - 3.5, NOBODY)).toBe(995);
+    expect(m.chipsAt(0, ROUND_TICKS, NOBODY)).toBe(1495);
   });
 
   it('別人的開火扣款在子彈出現的時刻；自己的開火照預測立刻扣', () => {
@@ -337,12 +381,21 @@ describe('畫面時刻的籌碼與庫存', () => {
     m.applyFrame(frame(1, [fired(1, 2, 5, 1), spawned(1, Kind.MemoryCard, 0)]));
     m.applyFrame(frame(3, [hit(1, 1, true, 10)]));
     m.applyFrame(frame(4, [fired(2, 2, 1, 4)]));
+    // 記憶卡 ×2 押 5：派彩 10 分成 3 枚金幣，從 2.5 + 等待 + 飛行起一枚一枚到
+    const tier = killTier(kindSpec(Kind.MemoryCard).multiplier);
+    const w = coinWindow(2.5, tier);
     m.pruneDisplay(1);
     expect(m.chipsAt(2, 2, NOBODY)).toBe(995);
-    expect(m.chipsAt(2, 2.5, NOBODY)).toBe(1005);
+    expect(m.chipsAt(2, 2.5, NOBODY)).toBe(995);
     m.pruneDisplay(3);
-    expect(m.chipsAt(2, 3, NOBODY)).toBe(1005);
-    expect(m.chipsAt(2, 4, NOBODY)).toBe(1004);
+    expect(m.chipsAt(2, 3, NOBODY)).toBe(995);
+    expect(m.chipsAt(2, 4, NOBODY)).toBe(994);
+    // 金幣到一半時裁掉舊紀錄，還沒到的那幾枚不受影響
+    m.pruneDisplay(w.first);
+    expect(m.chipsAt(2, w.first, NOBODY)).toBe(994 + 3);
+    expect(m.chipsAt(2, w.last, NOBODY)).toBe(1004);
+    m.pruneDisplay(w.last);
+    expect(m.chipsAt(2, w.last, NOBODY)).toBe(1004);
     expect(m.chipsAt(2, 1e9, NOBODY)).toBe(m.state.seats[2]?.chips);
   });
 
@@ -361,7 +414,7 @@ describe('畫面時刻的籌碼與庫存', () => {
     }
   });
 
-  it('任意事件序列：畫面追上最後一個 tick 時等於權威值', () => {
+  it('任意事件序列：畫面走到 tick 1800 時等於權威值；途中的名牌只往金幣到達的方向走', () => {
     fc.assert(
       fc.property(
         fc.array(
@@ -393,9 +446,17 @@ describe('畫面時刻的籌碼與庫存', () => {
           }
           const inv = [0, 0, 0, 0, 0];
           for (let seat = 0; seat < 4; seat++) {
-            expect(m.chipsAt(seat, tick, NOBODY)).toBe(m.state.seats[seat]?.chips);
-            m.inventoryAt(seat, tick, inv);
+            expect(m.chipsAt(seat, ROUND_TICKS, NOBODY)).toBe(m.state.seats[seat]?.chips);
+            m.inventoryAt(seat, ROUND_TICKS, inv);
             expect(inv).toEqual(m.state.seats[seat]?.inventory);
+            // 最後一筆開火之後畫面再往前走，名牌只會因為金幣到達而增加，不會先跳過頭再退回
+            let prev = m.chipsAt(seat, tick, NOBODY);
+            for (let rt = tick; rt <= tick + 60; rt += 0.5) {
+              const v = m.chipsAt(seat, rt, NOBODY);
+              expect(v).toBeGreaterThanOrEqual(prev);
+              expect(v).toBeLessThanOrEqual(m.state.seats[seat]?.chips ?? 0);
+              prev = v;
+            }
           }
         },
       ),

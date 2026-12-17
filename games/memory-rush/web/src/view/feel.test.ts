@@ -1,28 +1,42 @@
-// 打擊回饋的時間曲線：數字從 art-direction §6（時長、縮放、震幅）與 §8（閃爍 < 3 Hz）推出來。
+// 打擊回饋的時間曲線：數字從 art-direction §6（時長、縮放、震幅、分級）與 §8（閃爍 < 3 Hz、減少動態）推出來。
 import { describe, expect, it } from 'vitest';
-import { TICK_MS } from '../shared/rules';
+import { BOSS_TICKS, Kind, NUM_KINDS, TICK_MS } from '../shared/rules';
 import {
+  BADGE_MS,
+  BOSS_SHOW_MS,
+  BOSS_WARN_LEAD,
+  BOSS_WARN_TAIL,
+  BossShow,
+  FLASH_BOSS,
+  FLASH_NORMAL,
   HALO_FRAMES,
   HALO_FRAME_MS,
   HIT_FLASH_MS,
   HIT_FLASH_TICKS,
   HitFlash,
-  JACKPOT_MS,
+  PLATE_GLOW_TAIL,
+  PlateGlow,
+  SHAKE_MS,
   SHAKE_PX,
-  ScreenFlash,
+  badgeAlpha,
+  bossWarning,
   flashAlpha,
+  flashRule,
   floatAlpha,
   haloFrame,
   hitScale,
-  jackpotFlashAlpha,
+  plateGlow,
   popRise,
   popScale,
   shakeOffset,
+  warnEnvelope,
 } from './feel';
+import type { FlashRule } from './feel';
 
 /** 照 scene 的用法：每一次命中在畫面上第一次畫出來的時刻（ms）叫一次 hit()，回傳真的開始閃白的時刻。 */
-function flashStarts(seenMs: readonly number[]): number[] {
+function flashStarts(seenMs: readonly number[], rule: FlashRule = FLASH_NORMAL): number[] {
   const f = new HitFlash();
+  f.useRule(rule);
   return seenMs.filter((t) => f.hit(t));
 }
 
@@ -32,44 +46,6 @@ function maxPerSecond(starts: readonly number[]): number {
   for (const s of starts) max = Math.max(max, starts.filter((t) => t >= s && t < s + 1000).length);
   return max;
 }
-
-describe('大獎全畫面閃光（§8 < 3 Hz；WCAG 2.3.1 一秒內最多 3 次）', () => {
-  /** 每 everyMs 來一次大獎、模擬 totalMs，回傳真的開始閃光的時刻。 */
-  function screenFlashStarts(everyMs: number, totalMs: number): number[] {
-    const f = new ScreenFlash();
-    const starts: number[] = [];
-    for (let t = 0; t <= totalMs; t += 10) {
-      if (t % everyMs === 0 && f.trigger()) starts.push(t);
-      f.advance(10);
-    }
-    return starts;
-  }
-
-  it.each([50, 100, 250, 340])(
-    '每 %i ms 一次大獎：相鄰兩次閃光至少隔 350 ms、任何 1 秒內不超過 3 次',
-    (every) => {
-      const starts = screenFlashStarts(every, 4000);
-      expect(starts.length).toBeGreaterThan(1);
-      for (let i = 1; i < starts.length; i++) {
-        expect((starts[i] ?? 0) - (starts[i - 1] ?? 0)).toBeGreaterThanOrEqual(350);
-      }
-      for (const s of starts)
-        expect(starts.filter((x) => x >= s && x < s + 1000).length).toBeLessThanOrEqual(3);
-    },
-  );
-
-  it('隔得夠久的大獎每次都閃；被擋下的那次不重播、照原本的進度淡出', () => {
-    expect(screenFlashStarts(600, 3000)).toEqual([0, 600, 1200, 1800, 2400, 3000]);
-    const f = new ScreenFlash();
-    expect(f.trigger()).toBe(true);
-    f.advance(200);
-    expect(f.trigger()).toBe(false);
-    expect(f.elapsedMs).toBe(200);
-    f.advance(JACKPOT_MS);
-    expect(f.elapsedMs).toBe(-1);
-  });
-});
-
 describe('命中閃白（§6 120 ms；§8 < 3 Hz）', () => {
   it('閃白長 120 ms（以畫面時間計），第一幀全白，結束時歸零', () => {
     expect(HIT_FLASH_MS).toBe(120);
@@ -173,22 +149,168 @@ describe('派彩數字彈跳', () => {
   });
 });
 
-describe('大獎（§6：全畫面金色閃光＋震動 6 px，500 ms）', () => {
+describe('Boss 的命中閃白（§6：面積大，至少隔 500 ms、只疊 35%）', () => {
+  it('四人每 50 ms 打一發：相鄰兩次至少隔 500 ms，任何 1 秒內最多 2 次', () => {
+    const seen = Array.from({ length: 400 }, (_, i) => i * TICK_MS);
+    const starts = flashStarts(seen, FLASH_BOSS);
+    expect(starts.length).toBeGreaterThan(10);
+    for (let i = 1; i < starts.length; i++) {
+      expect((starts[i] ?? 0) - (starts[i - 1] ?? 0)).toBeGreaterThanOrEqual(500);
+    }
+    expect(maxPerSecond(starts)).toBeLessThanOrEqual(2);
+  });
+
+  it('最亮只疊 35%；一般目標第一幀全白', () => {
+    const f = new HitFlash();
+    f.useRule(FLASH_BOSS);
+    expect(f.hit(0)).toBe(true);
+    expect(f.alpha(0)).toBeCloseTo(0.35);
+    for (let ms = 0; ms < HIT_FLASH_MS; ms += 5) expect(f.alpha(ms)).toBeLessThanOrEqual(0.35);
+    f.useRule(FLASH_NORMAL);
+    f.reset();
+    expect(f.hit(0)).toBe(true);
+    expect(f.alpha(0)).toBe(1);
+  });
+
+  it('只有顯示卡用 Boss 的規則', () => {
+    for (let k = 1; k <= NUM_KINDS; k++) {
+      expect(flashRule(k)).toBe(k === Kind.GPUBoss ? FLASH_BOSS : FLASH_NORMAL);
+    }
+  });
+});
+
+describe('Boss 警告（§6：依固定時刻預排，進場前 40 tick 到後 10 tick）', () => {
+  it('只看畫面時刻：每個進場 tick 前 40 tick 開始、後 10 tick 結束，其他時刻沒有', () => {
+    expect(BOSS_WARN_LEAD).toBe(40);
+    expect(BOSS_WARN_TAIL).toBe(10);
+    for (const b of BOSS_TICKS) {
+      expect(bossWarning(b - BOSS_WARN_LEAD - 0.01)).toBe(-1);
+      expect(bossWarning(b - BOSS_WARN_LEAD)).toBe(0);
+      expect(bossWarning(b)).toBeCloseTo(0.8);
+      expect(bossWarning(b + BOSS_WARN_TAIL - 0.01)).toBeGreaterThan(0.99);
+      expect(bossWarning(b + BOSS_WARN_TAIL)).toBe(-1);
+    }
+    expect(bossWarning(0)).toBe(-1);
+    expect(bossWarning(1100)).toBe(-1);
+    expect(bossWarning(1800)).toBe(-1);
+  });
+
+  it('警告條與壓暗：頭尾各 0.3 秒淡入淡出，中間停住；壓暗最多 30%', () => {
+    expect(warnEnvelope(-1)).toBe(0);
+    expect(warnEnvelope(0)).toBe(0);
+    expect(warnEnvelope(0.06)).toBeCloseTo(0.5);
+    expect(warnEnvelope(0.5)).toBe(1);
+    expect(warnEnvelope(0.97)).toBeCloseTo(0.25);
+    expect(warnEnvelope(1)).toBe(0);
+  });
+});
+
+describe('自己打下 Boss 的滿版（§6：壓暗 45%、只暗一次、2.5 秒；按開火略過）', () => {
+  it('200 ms 內暗下，1.9 秒起淡回，2.5 秒全亮；中間不會再暗第二次', () => {
+    const b = new BossShow();
+    expect(b.dim(0)).toBe(0);
+    b.start(1000);
+    expect(b.active(1000)).toBe(true);
+    expect(b.dim(1100)).toBeCloseTo(0.225);
+    expect(b.dim(1200)).toBeCloseTo(0.45);
+    expect(b.dim(2800)).toBeCloseTo(0.45);
+    expect(b.dim(1000 + BOSS_SHOW_MS)).toBe(0);
+    expect(b.active(1000 + BOSS_SHOW_MS)).toBe(false);
+    // 暗到底之後只會一路變亮：一次變暗、一次變亮，算一次閃光
+    let prev = b.dim(1200);
+    for (let ms = 1200; ms <= 1000 + BOSS_SHOW_MS; ms += 10) {
+      expect(b.dim(ms)).toBeLessThanOrEqual(prev + 1e-12);
+      prev = b.dim(ms);
+    }
+  });
+
+  it('大字和壓暗一起出現、一起收掉', () => {
+    const b = new BossShow();
+    b.start(0);
+    expect(b.textAlpha(0)).toBe(0);
+    expect(b.textAlpha(150)).toBe(1);
+    expect(b.textAlpha(2000)).toBe(1);
+    expect(b.textAlpha(BOSS_SHOW_MS)).toBe(0);
+  });
+
+  it('按開火就略過：150 ms 內壓暗與大字歸零，之後不再出現；沒在演時按不影響', () => {
+    const b = new BossShow();
+    b.skip(0);
+    b.start(1000);
+    b.skip(1600);
+    expect(b.dim(1600)).toBeCloseTo(0.45);
+    expect(b.dim(1675)).toBeLessThan(0.45);
+    expect(b.dim(1750)).toBe(0);
+    expect(b.textAlpha(1750)).toBe(0);
+    expect(b.active(1750)).toBe(false);
+    expect(b.dim(2500)).toBe(0);
+    // 再按一次不會讓它重來
+    b.skip(1800);
+    expect(b.dim(1800)).toBe(0);
+  });
+
+  it('reset（重連、新的一局、分頁回來）直接收掉，不補播', () => {
+    const b = new BossShow();
+    b.start(0);
+    b.reset();
+    expect(b.active(100)).toBe(false);
+    expect(b.dim(500)).toBe(0);
+  });
+});
+
+describe('震動（§6：只在自己打下 Boss；§8 減少動態不震）', () => {
   it('震幅不超過 6 px，500 ms 後歸零，同一時刻位置固定', () => {
-    expect(JACKPOT_MS).toBe(500);
+    expect(SHAKE_MS).toBe(500);
     let max = 0;
-    for (let ms = 0; ms < JACKPOT_MS; ms += 4) {
+    for (let ms = 0; ms < SHAKE_MS; ms += 4) {
       max = Math.max(max, Math.abs(shakeOffset(ms, 0)), Math.abs(shakeOffset(ms, 1)));
     }
     expect(max).toBeLessThanOrEqual(SHAKE_PX);
     expect(max).toBeGreaterThan(SHAKE_PX * 0.8);
-    expect(shakeOffset(JACKPOT_MS, 0)).toBe(0);
+    expect(shakeOffset(SHAKE_MS, 0)).toBe(0);
+    expect(shakeOffset(-1, 0)).toBe(0);
     expect(shakeOffset(123, 1)).toBe(shakeOffset(123, 1));
   });
+});
 
-  it('閃光一開始最亮，結束時歸零', () => {
-    expect(jackpotFlashAlpha(0)).toBeGreaterThan(jackpotFlashAlpha(250));
-    expect(jackpotFlashAlpha(JACKPOT_MS)).toBe(0);
+describe('名牌亮起與座位提示', () => {
+  it('名牌在第一枚金幣到之前不亮，到齊後 PLATE_GLOW_TAIL tick 內淡掉', () => {
+    expect(plateGlow(9.99, 10, 20)).toBe(0);
+    expect(plateGlow(10, 10, 20)).toBe(1);
+    expect(plateGlow(20, 10, 20)).toBe(1);
+    expect(plateGlow(20 + PLATE_GLOW_TAIL / 2, 10, 20)).toBeCloseTo(0.5);
+    expect(plateGlow(20 + PLATE_GLOW_TAIL, 10, 20)).toBe(0);
+  });
+
+  it('連續擊破：後一次的金幣還沒到，不會蓋掉前一次的亮起；空檔不亮', () => {
+    const g = new PlateGlow();
+    g.add(12, 14); // 記憶卡在 tick 0 擊破
+    g.add(34, 53); // Boss 在 tick 10 擊破，金幣晚很多才到
+    expect(g.alpha(11)).toBe(0);
+    expect(g.alpha(13)).toBe(1);
+    expect(g.alpha(14 + PLATE_GLOW_TAIL / 2)).toBeCloseTo(0.5);
+    expect(g.alpha(25)).toBe(0);
+    expect(g.alpha(40)).toBe(1);
+    expect(g.alpha(53 + PLATE_GLOW_TAIL)).toBe(0);
+  });
+
+  it('亮起重疊時取亮的那一段；reset 之後不亮', () => {
+    const g = new PlateGlow();
+    g.add(10, 12);
+    g.add(14, 20);
+    expect(g.alpha(13)).toBeCloseTo(1 - 1 / PLATE_GLOW_TAIL);
+    expect(g.alpha(15)).toBe(1);
+    g.reset();
+    expect(g.alpha(16)).toBe(0);
+  });
+
+  it('別人的大獎提示：淡入、停住、1.6 秒內淡掉', () => {
+    expect(BADGE_MS).toBe(1600);
+    expect(badgeAlpha(-1)).toBe(0);
+    expect(badgeAlpha(0)).toBe(0);
+    expect(badgeAlpha(150)).toBe(1);
+    expect(badgeAlpha(1000)).toBe(1);
+    expect(badgeAlpha(BADGE_MS)).toBe(0);
   });
 });
 

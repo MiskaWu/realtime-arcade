@@ -1,5 +1,6 @@
 // PixiJS 場景（frontend §7、art-direction §4–§6）：每幀讀 state、寫 PixiJS 物件，不回寫 state。
-// 圖層：背景 → 行情走線 → 世界（目標 → 子彈 → 砲台 → 特效 add）→ 覆蓋層（名牌、浮動數字、警告、閃光）。
+// 圖層：背景 → 行情走線 → 壓暗 → 警告條 → 世界（目標 → 子彈 → 砲台 → 特效 add）→ 覆蓋層（名牌、浮動數字、警告字、滿版大字）。
+// 壓暗只壓背景：目標、子彈、砲台照常看得清楚（art-direction §6）。
 // 自己的砲台永遠在下方：座位 2、3 把世界旋轉 180°（game-rules §4）；文字放在不旋轉的覆蓋層。
 import {
   Application,
@@ -18,6 +19,7 @@ import 'pixi.js/unsafe-eval';
 import { formatInt, formatPrice } from '../shared/format';
 import {
   ANGLE_UNITS,
+  BOSS_TICKS,
   BULLET_LIFETIME,
   FIELD_H_PX,
   FIELD_W_PX,
@@ -30,6 +32,7 @@ import {
   isKind,
   kindSpec,
 } from '../shared/rules';
+import { coinWindow, killTier } from '../state/celebrate';
 import { FxType } from '../state/fx';
 import type { FxEvent } from '../state/fx';
 import { bulletPosPx, clampAngle, targetPosPx } from '../state/geom';
@@ -39,18 +42,26 @@ import type { Predictor } from '../state/predict';
 import { Effects } from './effects';
 import {
   BOSS_DAMAGED_HITS,
-  JACKPOT_MULTIPLIER,
+  BOSS_WARN_LEAD,
+  BossShow,
   HitFlash,
+  PlateGlow,
+  SHAKE_MS,
+  WARN_DIM,
+  bossWarning,
+  flashRule,
   haloFrame,
   hitScale,
-  jackpotFlashAlpha,
+  popScale,
   shakeOffset,
+  warnEnvelope,
 } from './feel';
 import { BOSS_FAN_POS } from './frames';
 import { shiftRightToClear } from './keepout';
 import type { ScreenRect } from './keepout';
 import { C, seatColor } from './palette';
 import { Pool } from './pool';
+import { OTHER_ALPHA, killShow } from './show';
 import { GameTextures } from './textures';
 
 const RAD_PER_UNIT = (Math.PI * 2) / ANGLE_UNITS;
@@ -70,6 +81,15 @@ const BADGE_POS: readonly [number, number] = [56, -22];
 const PLATE_DX = 146;
 /** SSD 殘影相對於本體的位移（前進方向是 +x）。 */
 const SSD_GHOST_X = -18;
+/** 別人大獎的座位提示離名牌多遠（往場內）。 */
+const BADGE_DY = 46;
+/** gallery 時間軸的起點：一百局之前（見 galleryShift）。 */
+const GALLERY_SHIFT = -100 * ROUND_TICKS;
+/** 子彈尾跡的不透明度（別人的再乘 OTHER_ALPHA）。 */
+const TAIL_ALPHA = 0.35;
+/** 名牌亮起時底板最亮的不透明度、底板比字大多少。 */
+const GLOW_ALPHA = 0.35;
+const GLOW_PAD = 10;
 
 /** 每幀輸入：由 app 持有一份、原地更新，不在熱路徑建立物件。 */
 export interface FrameInput {
@@ -145,6 +165,10 @@ interface Cannon {
   /** 名牌的預設位置（場地 px）；碰到保留區時實際位置往右讓（fitPlate）。 */
   plateX: number;
   plateY: number;
+  /** 名牌後面的亮板：金幣到的那段時間亮起（§6）。 */
+  readonly glow: Sprite;
+  /** 什麼時候亮：每次擊破的金幣到達時刻。 */
+  readonly glowTimes: PlateGlow;
 }
 
 function defaultAngle(seat: number): number {
@@ -161,8 +185,19 @@ export class GameView {
   private readonly effects: Effects;
   private readonly trace = new Graphics();
   private readonly traceLabel: BitmapText;
-  private readonly warning: Sprite;
-  private readonly flash: Sprite;
+  /** 背景壓暗（Boss 警告、自己打下 Boss）。 */
+  private readonly dim: Sprite;
+  /** Boss 警告：上下邊緣的警告條與上緣中央的字。 */
+  private readonly warnTop: Sprite;
+  private readonly warnBottom: Sprite;
+  private readonly warnText: Text;
+  /** 自己打下 Boss 的滿版：中央大字與派彩。 */
+  private readonly bossShow = new BossShow();
+  private readonly bossTitle: BitmapText;
+  private readonly bossAmount: BitmapText;
+  /** 震動開始的畫面時間（ms）；沒在震是 NaN。 */
+  private shakeAt = Number.NaN;
+  private now = 0;
   private readonly cannons: Cannon[] = [];
   private readonly targetPool: Pool<TargetRec>;
   private readonly bulletPool: Pool<BulletRec>;
@@ -186,6 +221,11 @@ export class GameView {
   private baseY = 0;
   private gallery = false;
   private galleryNow = 0;
+  /**
+   * gallery 的渲染時間軸：galleryNow 換算成 tick 再加這個位移。從遠在一局之前起算，展示頁不會自己走進 Boss 警告
+   *（截圖要穩定）；demoFx 的 warning 把它移到警告的起點。
+   */
+  private galleryShift = GALLERY_SHIFT;
 
   private constructor(
     readonly app: Application,
@@ -206,6 +246,17 @@ export class GameView {
     this.traceLabel.anchor.set(1, 1);
     this.root.addChild(this.traceLabel);
 
+    // 壓暗與警告條在世界底下：只壓背景，目標、子彈、砲台照常看得清楚
+    this.dim = new Sprite(Texture.WHITE);
+    this.dim.width = FIELD_W_PX;
+    this.dim.height = FIELD_H_PX;
+    this.dim.tint = 0x000000;
+    this.dim.visible = false;
+    this.warnTop = new Sprite(tex.warning);
+    this.warnBottom = new Sprite(tex.warning);
+    this.warnTop.visible = false;
+    this.warnBottom.visible = false;
+    this.root.addChild(this.dim, this.warnTop, this.warnBottom);
     this.world.pivot.set(FIELD_W_PX / 2, FIELD_H_PX / 2);
     this.world.position.set(FIELD_W_PX / 2, FIELD_H_PX / 2);
     this.world.addChild(
@@ -221,31 +272,42 @@ export class GameView {
     for (let s = 0; s < SEATS; s++) this.cannons.push(this.makeCannon(s));
     this.overlay.addChild(this.effects.textLayer);
 
-    this.warning = new Sprite(tex.warning);
-    this.warning.position.set(0, 120);
-    const warnText = new Text({
-      text: '警告：顯示卡 Boss 登場',
+    // 警告字在上緣中央：兩座上緣砲台（x = 400、1200）之間是空的，不擋目標與名牌
+    this.warnText = new Text({
+      text: '警告：顯示卡 Boss 進場',
       style: {
         fontFamily: 'sans-serif',
-        fontSize: 40,
+        fontSize: 34,
         fontWeight: '800',
         fill: C.silk,
         stroke: { color: C.solderDark, width: 6, join: 'round' },
       },
     });
-    warnText.anchor.set(0.5);
-    warnText.position.set(FIELD_W_PX / 2, 40);
-    this.warning.addChild(warnText);
-    this.warning.visible = false;
-    this.overlay.addChild(this.warning);
+    this.warnText.anchor.set(0.5);
+    this.warnText.position.set(FIELD_W_PX / 2, 40);
+    this.warnText.visible = false;
+    this.overlay.addChild(this.warnText);
 
-    this.flash = new Sprite(Texture.WHITE);
-    this.flash.width = FIELD_W_PX;
-    this.flash.height = FIELD_H_PX;
-    this.flash.tint = C.gold;
-    this.flash.visible = false;
-    // 放在最底下：派彩數字與警告條不被金光洗掉
-    this.overlay.addChildAt(this.flash, 0);
+    const big = (size: number): BitmapText => {
+      const t = new BitmapText({
+        text: '',
+        style: {
+          fontFamily: 'sans-serif',
+          fontSize: size,
+          fontWeight: '800',
+          fill: C.gold,
+          stroke: { color: C.solderDark, width: 10, join: 'round' },
+        },
+      });
+      t.anchor.set(0.5);
+      t.visible = false;
+      this.overlay.addChild(t);
+      return t;
+    };
+    this.bossTitle = big(96);
+    this.bossTitle.position.set(FIELD_W_PX / 2, FIELD_H_PX / 2 - 40);
+    this.bossAmount = big(64);
+    this.bossAmount.position.set(FIELD_W_PX / 2, FIELD_H_PX / 2 + 60);
 
     this.targetPool = new Pool<TargetRec>(
       () => this.makeTarget(),
@@ -342,7 +404,7 @@ export class GameView {
   /** 新的一局：清掉所有顯示物件與特效游標。 */
   resetRound(): void {
     this.releaseAll();
-    this.effects.clear();
+    this.clearShows();
     this.fxCursor = 1;
     this.traceTick = -1;
     this.trace.clear();
@@ -356,9 +418,21 @@ export class GameView {
     }
   }
 
-  /** 分頁從背景回來：不補播特效。 */
+  /** 分頁從背景回來、重連後載入快照：不補播特效（含還在飛的金幣、名牌亮起、壓暗與提示）。 */
   onResume(): void {
+    this.clearShows();
+  }
+
+  private clearShows(): void {
     this.effects.clear();
+    this.bossShow.reset();
+    this.shakeAt = Number.NaN;
+    for (const c of this.cannons) c.glowTimes.reset();
+  }
+
+  /** 按了開火（點擊、空白鍵）：自己打下 Boss 的滿版略過，壓暗與大字收掉；金幣與加分照時間線走（§6）。 */
+  skipShow(now: number): void {
+    this.bossShow.skip(now);
   }
 
   /** 降解析度（低階裝置，frontend §10）。 */
@@ -396,15 +470,15 @@ export class GameView {
     this.drawBullets(f, rt);
     this.drawCannons(f, rt);
     this.drawTrace(f.mirror, rt);
-    this.playFx(f.mirror, rt);
-    this.updateEffects(f.dtMs, f.now);
+    this.playFx(f.mirror, rt, f.now);
+    this.updateEffects(f.dtMs, f.now, rt);
   }
 
   /** 對局外（大廳、結算、gallery）：只維持版面與特效。 */
   idle(dtMs: number, now: number): void {
     this.layout();
     if (this.gallery) this.galleryHits(now);
-    this.updateEffects(dtMs, now);
+    this.updateEffects(dtMs, now, this.gallery ? this.galleryTick(now) : -1);
   }
 
   // ───────────── 目標 ─────────────
@@ -493,6 +567,7 @@ export class GameView {
     if (white !== undefined) r.white.texture = white;
     r.white.alpha = 0;
     r.lastHitTick = -1;
+    r.flash.useRule(flashRule(kind));
     r.flash.reset();
     r.hits = 0;
     const refurb = kind === Kind.Refurb;
@@ -560,7 +635,7 @@ export class GameView {
       if (b.seat === f.mySeat) age = pr.ageForBullet(b.id, f.now);
       if (Number.isNaN(age)) age = rt - b.fireTick;
       if (age < 0 || age >= BULLET_LIFETIME) continue;
-      this.placeBullet(b.id, b.seat, b.angle, b.bet, age, frame);
+      this.placeBullet(b.id, b.seat, b.angle, b.bet, age, frame, b.seat === f.mySeat);
     }
     // 尚未綁定的預測子彈（key 用負的 client_seq，與 bullet_id 不衝突）
     const act = pr.active;
@@ -568,7 +643,7 @@ export class GameView {
       if (p.bound) continue;
       const age = pr.visualAge(p, f.now);
       if (age >= BULLET_LIFETIME) continue;
-      this.placeBullet(-p.clientSeq, p.seat, p.angle, p.bet, age, frame);
+      this.placeBullet(-p.clientSeq, p.seat, p.angle, p.bet, age, frame, true);
     }
     let w = 0;
     const recs = this.bulletList;
@@ -590,6 +665,7 @@ export class GameView {
     bet: number,
     age: number,
     frame: number,
+    mine: boolean,
   ): void {
     let r = this.bullets.get(key);
     if (r === undefined) {
@@ -601,6 +677,10 @@ export class GameView {
       const s = bet >= 5 ? 1.35 : bet >= 2 ? 1.1 : 0.85;
       r.head.scale.set(s);
       r.tail.scale.set(s * 0.7);
+      // 自己的子彈全亮，別人的淡一點（§6）
+      const a = mine ? 1 : OTHER_ALPHA;
+      r.head.alpha = a;
+      r.tail.alpha = TAIL_ALPHA * a;
       r.head.visible = true;
       this.bullets.set(key, r);
       this.bulletList.push(r);
@@ -621,7 +701,7 @@ export class GameView {
   private makeBullet(): BulletRec {
     const tail = new Sprite(this.tex.bullet);
     tail.anchor.set(0.5);
-    tail.alpha = 0.35;
+    tail.alpha = TAIL_ALPHA;
     const head = new Sprite(this.tex.bullet);
     head.anchor.set(0.5);
     this.bulletLayer.addChild(tail, head);
@@ -659,7 +739,11 @@ export class GameView {
     });
     plate.anchor.set(0.5);
     plate.tint = seatColor(seat);
-    this.overlay.addChild(plate);
+    const glow = new Sprite(Texture.WHITE);
+    glow.anchor.set(0.5);
+    glow.tint = seatColor(seat);
+    glow.visible = false;
+    this.overlay.addChild(glow, plate);
     return {
       root,
       self,
@@ -676,6 +760,8 @@ export class GameView {
       plateFlags: -1,
       plateX: 0,
       plateY: 0,
+      glow,
+      glowTimes: new PlateGlow(),
     };
   }
 
@@ -711,6 +797,7 @@ export class GameView {
         const t = this.tex.muzzle[this.tex.muzzle.length - c.flashFrames];
         if (t !== undefined) c.flash.texture = t;
         c.flash.rotation = c.barrel.rotation;
+        c.flash.alpha = s === f.mySeat ? 1 : OTHER_ALPHA;
         c.flash.position.set(dx * (BARREL_TIP_PX - recoil), dy * (BARREL_TIP_PX - recoil));
         c.flashFrames--;
       }
@@ -727,7 +814,19 @@ export class GameView {
         c.plate.text = `${String(s + 1)}P ${name}${tag}\n${formatInt(chips)}`;
         this.fitPlate(c); // 字變寬可能碰到保留區
       }
+      this.drawGlow(c, rt);
     }
+  }
+
+  /** 名牌亮起：金幣到的那段時間（和名牌加分同一條時間線），只淡入淡出。字不放大：名牌讓開回大廳膠囊的位置是照字的大小算的。 */
+  private drawGlow(c: Cannon, rt: number): void {
+    const g = c.glowTimes.alpha(rt);
+    c.glow.visible = g > 0;
+    if (g <= 0) return;
+    c.glow.alpha = GLOW_ALPHA * g;
+    c.glow.position.copyFrom(c.plate.position);
+    c.glow.width = c.plate.width + GLOW_PAD * 2;
+    c.glow.height = c.plate.height + GLOW_PAD;
   }
 
   /** 座位 s 的砲口在覆蓋層（不旋轉）上的位置。 */
@@ -795,57 +894,155 @@ export class GameView {
 
   // ───────────── 特效 ─────────────
 
-  private playFx(m: Mirror, rt: number): void {
+  private playFx(m: Mirror, rt: number, now: number): void {
     const fx = m.fx;
     let seq = Math.max(this.fxCursor, fx.oldest());
     for (; seq < fx.next; seq++) {
       const e = fx.get(seq);
       if (e === undefined) continue;
       if (e.tick > rt) break;
-      if (rt - e.tick <= FX_STALE_TICKS) this.playOne(e);
+      if (rt - e.tick <= FX_STALE_TICKS) this.playOne(e, now);
     }
     this.fxCursor = seq;
   }
 
-  private playOne(e: FxEvent): void {
+  private playOne(e: FxEvent, now: number): void {
+    const peak = e.seat === this.seat ? 1 : OTHER_ALPHA;
     switch (e.type) {
       case FxType.Hit:
-        this.effects.hit(e.x, e.y);
+        this.effects.hit(e.x, e.y, peak);
         return;
-      case FxType.Kill: {
-        const jackpot = isKind(e.kind) && kindSpec(e.kind).multiplier >= JACKPOT_MULTIPLIER;
-        // 碎屑飛向擊殺者的砲台（名牌就在旁邊）
-        const m = MUZZLE_PX[e.seat] ?? [e.x, e.y];
-        this.effects.kill(e.x, e.y, m[0], m[1], seatColor(e.seat), e.amount, false, jackpot);
-        if (e.kind === Kind.Refurb) this.effects.genuine(e.x, e.y);
+      case FxType.Kill:
+        this.playKill(e.x, e.y, e.seat, e.kind, e.amount, e.tick, now);
         return;
-      }
       case FxType.FakeReveal:
-        this.effects.kill(e.x, e.y, e.x, e.y, C.smoke, 0, true, false);
-        return;
-      case FxType.Boss:
-        this.effects.bossWarning();
+        this.effects.fake(e.x, e.y, peak);
         return;
       default:
-        return; // 新聞由 HUD 顯示；Expire 沒有畫面
+        return; // 新聞由 HUD 顯示；Expire 沒有畫面；Boss 警告依固定時刻（updateEffects）
     }
   }
 
-  private updateEffects(dtMs: number, now: number): void {
-    const fx = this.effects;
-    fx.update(dtMs);
-    // 大獎：全畫面金色閃光＋震動 6 px（§6）；減少動態時 Effects 不會開始播放
-    const j = fx.screen.elapsedMs;
-    this.root.position.set(
-      this.baseX + shakeOffset(j, 0) * this.root.scale.x,
-      this.baseY + shakeOffset(j, 1) * this.root.scale.y,
-    );
-    this.flash.visible = j >= 0;
-    if (j >= 0) this.flash.alpha = jackpotFlashAlpha(j);
-    this.warning.visible = fx.warningMs > 0;
-    if (fx.warningMs > 0) {
-      this.warning.alpha = this.opts.reducedMotion ? 0.9 : 0.65 + 0.3 * Math.sin(now / 160);
+  /**
+   * 擊殺（§6、§6.1）：照分級與「誰打的」演。金幣飛向擊殺者的名牌、名牌在金幣到時亮起（和加分同一條時間線）；
+   * 自己打下 Boss 才滿版，別人的大獎只在他的座位區提示。t0 是擊殺特效在渲染時間軸上的 tick。
+   */
+  private playKill(
+    x: number,
+    y: number,
+    seat: number,
+    kind: number,
+    amount: number,
+    t0: number,
+    now: number,
+  ): void {
+    if (!isKind(kind)) return;
+    const mult = kindSpec(kind).multiplier;
+    const tier = killTier(mult);
+    const mine = seat === this.seat;
+    const show = killShow(tier, { mine, fake: false, reducedMotion: this.opts.reducedMotion });
+    const c = this.cannons[seat];
+    const turret = MUZZLE_PX[seat] ?? [x, y];
+    // 名牌在不旋轉的覆蓋層，金幣在世界裡飛：座位 2、3 的世界轉了 180°，名牌位置要轉回世界座標
+    const px = c?.plate.position.x ?? turret[0];
+    const py = c?.plate.position.y ?? turret[1];
+    this.effects.kill({
+      x,
+      y,
+      turretX: turret[0],
+      turretY: turret[1],
+      plateX: this.flip ? FIELD_W_PX - px : px,
+      plateY: this.flip ? FIELD_H_PX - py : py,
+      tint: seatColor(seat),
+      amount,
+      multiplier: mult,
+      t0,
+      tier,
+      show,
+      genuine: kind === Kind.Refurb,
+    });
+    if (c === undefined) return;
+    if (show.plateGlow) {
+      const w = coinWindow(t0, tier);
+      c.glowTimes.add(w.first, w.last);
     }
+    if (show.seatBadge) {
+      const boss = kind === Kind.GPUBoss ? 'Boss ' : '';
+      const label = `${String(seat + 1)}P ${boss}×${String(mult)} +${formatInt(amount)}`;
+      // 名牌往場內一點：下緣的座位往上、上緣的往下
+      const dir = py > FIELD_H_PX / 2 ? -1 : 1;
+      this.effects.seatBadge(px, py + dir * BADGE_DY, dir, label, seatColor(seat), seat);
+    }
+    if (show.fullscreen) {
+      this.bossShow.start(now);
+      this.bossTitle.text = `Boss 擊破 ×${String(mult)}`;
+      this.bossAmount.text = `+${formatInt(amount)}`;
+      if (show.shake) this.shakeAt = now;
+    }
+  }
+
+  private updateEffects(dtMs: number, now: number, rt: number): void {
+    this.now = now;
+    this.effects.update(dtMs, rt);
+    const rm = this.opts.reducedMotion;
+    // 震動：只在自己打下 Boss（§6），減少動態時 playKill 不會開始
+    const sh = Number.isNaN(this.shakeAt) ? -1 : now - this.shakeAt;
+    if (sh >= SHAKE_MS) this.shakeAt = Number.NaN;
+    this.root.position.set(
+      this.baseX + shakeOffset(sh, 0) * this.root.scale.x,
+      this.baseY + shakeOffset(sh, 1) * this.root.scale.y,
+    );
+    // Boss 警告：依規則寫死的進場時刻預排（§6），只看畫面時刻
+    const env = warnEnvelope(rt < 0 ? -1 : bossWarning(rt));
+    const on = env > 0;
+    this.warnTop.visible = on;
+    this.warnBottom.visible = on;
+    this.warnText.visible = on;
+    if (on) {
+      // 一般是從邊緣滑進來；減少動態時原地淡入淡出（§8）
+      const h = this.warnTop.height;
+      const slide = rm ? 0 : (1 - env) * h;
+      this.warnTop.y = -slide;
+      this.warnBottom.y = FIELD_H_PX - h + slide;
+      const a = rm ? env : 1;
+      this.warnTop.alpha = a;
+      this.warnBottom.alpha = a;
+      this.warnText.alpha = env;
+    }
+    // 壓暗：Boss 警告與自己打下 Boss 取大的，不疊加
+    const d = Math.max(WARN_DIM * env, this.bossShow.dim(now));
+    this.dim.visible = d > 0;
+    this.dim.alpha = d;
+    const ta = this.bossShow.textAlpha(now);
+    this.bossTitle.visible = ta > 0;
+    this.bossAmount.visible = ta > 0;
+    if (ta > 0) {
+      const s = rm ? 1 : popScale(this.bossShow.elapsed(now));
+      this.bossTitle.alpha = ta;
+      this.bossAmount.alpha = ta;
+      this.bossTitle.scale.set(s);
+      this.bossAmount.scale.set(s);
+    }
+  }
+
+  /** 測試鉤子用：畫面上的演出現在是什麼狀態。 */
+  fxStats(): {
+    particles: number;
+    coins: number;
+    floaters: number;
+    badges: number;
+    dim: number;
+    warning: boolean;
+    bossShow: boolean;
+    shaking: boolean;
+  } {
+    return {
+      ...this.effects.stats(),
+      dim: this.dim.visible ? this.dim.alpha : 0,
+      warning: this.warnTop.visible,
+      bossShow: this.bossShow.active(this.now),
+      shaking: !Number.isNaN(this.shakeAt),
+    };
   }
 
   // ───────────── 版面 ─────────────
@@ -963,52 +1160,68 @@ export class GameView {
     this.targetLayer.addChild(strip);
   }
 
-  /** gallery 上被 demoFx 打中的目標：閃白與縮放照遊戲裡的曲線播（以 now 換算成 tick）。 */
+  /** gallery 上被 demoFx 打中的目標：閃白與縮放照遊戲裡的曲線播（以 now 換算成 tick）；名牌亮起照 gallery 的時間軸。 */
   private galleryHits(now: number): void {
     this.galleryNow = now;
     for (const r of this.targetList) {
       r.white.alpha = r.flash.alpha(now);
       r.root.scale.set(hitScale(r.flash.sinceMs(now) / TICK_MS));
     }
+    const rt = this.galleryTick(now);
+    for (const c of this.cannons) this.drawGlow(c, rt);
+  }
+
+  /** gallery 的渲染時間軸（tick）：畫面時間換算，加上 demoFx('warning') 設的位移。 */
+  private galleryTick(now: number): number {
+    return now / TICK_MS + this.galleryShift;
   }
 
   /**
-   * 測試建置：在 gallery 上播一次打擊回饋（test hook 的 demoFx）。
-   * what：hit 命中、kill 擊殺、fake 假貨、jackpot 大獎；kind 是目標種類（1..5）。
+   * 測試建置：在 gallery 上播一次演出（test hook 的 demoFx），走和遊戲裡相同的路徑。
+   * what：hit 命中、kill 擊殺（seat 是擊殺者，預設自己；別人的大獎只在他的座位區提示）、fake 假貨、
+   * warning 從現在起播一段 Boss 警告。kind 是目標種類（1..5）。
    */
-  demoFx(what: string, kind: number): void {
+  demoFx(what: string, kind: number, seat: number): void {
+    const now = this.galleryNow;
+    if (what === 'warning') {
+      const first = BOSS_TICKS[0] ?? 0;
+      this.galleryShift = first - BOSS_WARN_LEAD - now / TICK_MS;
+      return;
+    }
     const r = this.targetList.find((t) => t.kind === kind);
     if (r === undefined) return;
     const { x, y } = r.root.position;
-    const m = MUZZLE_PX[this.seat] ?? [x, y];
+    const peak = seat === this.seat ? 1 : OTHER_ALPHA;
     switch (what) {
       case 'hit':
-        r.flash.reset();
-        r.flash.hit(this.galleryNow);
-        this.effects.hit(x, y);
+        r.flash.hit(now);
+        this.effects.hit(x, y, peak);
         return;
       case 'kill':
-      case 'jackpot':
         r.root.visible = false;
-        this.effects.kill(
-          x,
-          y,
-          m[0],
-          m[1],
-          seatColor(this.seat),
-          kindSpec(kind).multiplier * 5,
-          false,
-          what === 'jackpot',
-        );
-        if (kind === Kind.Refurb) this.effects.genuine(x, y);
+        this.playKill(x, y, seat, kind, kindSpec(kind).multiplier * 5, this.galleryTick(now), now);
         return;
       case 'fake':
         r.root.visible = false;
-        this.effects.kill(x, y, x, y, C.smoke, 0, true, false);
+        this.effects.fake(x, y, peak);
         return;
       default:
         return;
     }
+  }
+
+  /** 測試建置：gallery 上某種目標本體在畫面上的外框（CSS px），閃光量測用。 */
+  targetRect(kind: number): { x: number; y: number; w: number; h: number } | null {
+    const r = this.targetList.find((t) => t.kind === kind);
+    if (r === undefined) return null;
+    const b = r.body.getBounds();
+    return { x: b.x, y: b.y, w: b.width, h: b.height };
+  }
+
+  /** 測試建置：場地（1600×900）在畫面上的外框（CSS px）。 */
+  fieldRect(): { x: number; y: number; w: number; h: number } {
+    const k = this.root.scale.x;
+    return { x: this.baseX, y: this.baseY, w: FIELD_W_PX * k, h: FIELD_H_PX * k };
   }
 
   get isGallery(): boolean {
