@@ -187,7 +187,7 @@ export class Game {
       stage,
       {
         onPointerDown: (id, a) => {
-          // 按開火也是略過滿版演出（art-direction §6）：先略過，再看這一下能不能開火
+          // 按開火也是略過滿版演出（開頭 1 秒不算，art-direction §6）；不管有沒有略過，這一下照常開火
           this.view?.skipShow(this.deps.clock.now());
           if (!this.acceptsInput() || !this.input.pointerDown(id)) return;
           this.aimAngle = a;

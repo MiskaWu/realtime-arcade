@@ -4,6 +4,7 @@ import { BOSS_TICKS, Kind, NUM_KINDS, TICK_MS } from '../shared/rules';
 import {
   BADGE_MS,
   BOSS_SHOW_MS,
+  BOSS_SKIP_FROM_MS,
   BOSS_WARN_LEAD,
   BOSS_WARN_TAIL,
   BossShow,
@@ -205,7 +206,7 @@ describe('Boss 警告（§6：依固定時刻預排，進場前 40 tick 到後 1
   });
 });
 
-describe('自己打下 Boss 的滿版（§6：壓暗 45%、只暗一次、2.5 秒；按開火略過）', () => {
+describe('自己打下 Boss 的滿版（§6：壓暗 45%、只暗一次、2.5 秒；1 秒後按開火略過）', () => {
   it('200 ms 內暗下，1.9 秒起淡回，2.5 秒全亮；中間不會再暗第二次', () => {
     const b = new BossShow();
     expect(b.dim(0)).toBe(0);
@@ -233,20 +234,35 @@ describe('自己打下 Boss 的滿版（§6：壓暗 45%、只暗一次、2.5 �
     expect(b.textAlpha(BOSS_SHOW_MS)).toBe(0);
   });
 
-  it('按開火就略過：150 ms 內壓暗與大字歸零，之後不再出現；沒在演時按不影響', () => {
+  it('開頭 1 秒內連點開火不收掉，也不會記著等到 1 秒再收：和沒按過一模一樣', () => {
+    expect(BOSS_SKIP_FROM_MS).toBe(1000);
+    const pressed = new BossShow();
+    const untouched = new BossShow();
+    pressed.start(1000);
+    untouched.start(1000);
+    for (let ms = 1000; ms < 1000 + BOSS_SKIP_FROM_MS; ms += 111) pressed.skip(ms);
+    pressed.skip(999 + BOSS_SKIP_FROM_MS);
+    for (let ms = 1000; ms <= 1000 + BOSS_SHOW_MS; ms += 10) {
+      expect(pressed.dim(ms)).toBe(untouched.dim(ms));
+      expect(pressed.textAlpha(ms)).toBe(untouched.textAlpha(ms));
+    }
+  });
+
+  it('1 秒後的下一次開火才略過：150 ms 內壓暗與大字歸零，之後不再出現；沒在演時按不影響', () => {
     const b = new BossShow();
     b.skip(0);
     b.start(1000);
-    b.skip(1600);
-    expect(b.dim(1600)).toBeCloseTo(0.45);
-    expect(b.dim(1675)).toBeLessThan(0.45);
-    expect(b.dim(1750)).toBe(0);
-    expect(b.textAlpha(1750)).toBe(0);
-    expect(b.active(1750)).toBe(false);
+    b.skip(1600); // 還在開頭 1 秒內，不算
+    b.skip(2000);
+    expect(b.dim(2000)).toBeCloseTo(0.45);
+    expect(b.dim(2075)).toBeLessThan(0.45);
+    expect(b.dim(2150)).toBe(0);
+    expect(b.textAlpha(2150)).toBe(0);
+    expect(b.active(2150)).toBe(false);
     expect(b.dim(2500)).toBe(0);
     // 再按一次不會讓它重來
-    b.skip(1800);
-    expect(b.dim(1800)).toBe(0);
+    b.skip(2300);
+    expect(b.dim(2300)).toBe(0);
   });
 
   it('reset（重連、新的一局、分頁回來）直接收掉，不補播', () => {

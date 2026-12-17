@@ -31,25 +31,48 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 test.describe('擊破演出', () => {
-  test('自己打下 Boss 才滿版；按開火（空白鍵）150 ms 內收掉壓暗與大字，金幣照常飛', async ({
-    page,
-  }) => {
+  test('自己打下 Boss 才滿版；開頭 1 秒內按開火（空白鍵）不收掉', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    await demo(page, 'kill', Kind.GPUBoss);
+    // 擊破與按鍵在同一次呼叫裡送出：一定落在開頭 1 秒內，不受機器快慢影響
+    await page.evaluate((kind) => {
+      window.__MR_TEST__?.demoFx('kill', kind, 0);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+    }, Kind.GPUBoss);
     // 擊殺的那一刻就開始：滿版、震動、28 枚金幣
     const s = await stats(page);
     expect(s.bossShow).toBe(true);
     expect(s.shaking).toBe(true);
     expect(s.coins).toBe(28);
     await expect.poll(async () => (await stats(page)).dim).toBeGreaterThan(0.3);
-    await atLeast(page, 300); // 讓大字彈完、金幣噴起來再截
+    await atLeast(page, 300); // 讓大字彈完、金幣噴起來再截；被略過的話 150 ms 內就收掉了
+    expect((await stats(page)).bossShow).toBe(true);
     await shot(page, 'desktop-boss-kill');
-    await page.keyboard.press('Space');
-    await expect.poll(async () => (await stats(page)).bossShow).toBe(false);
-    const after = await stats(page);
-    expect(after.dim).toBe(0);
-    // 第一枚金幣在擊殺後 24 tick（1.2 秒）才到：略過之後還在飛
-    expect(after.coins).toBeGreaterThan(0);
+  });
+
+  test('滿版 1 秒後按開火才略過：150 ms 內收掉壓暗與大字，金幣照常飛', async ({ page }) => {
+    await openGame(page, '?gallery=1');
+    // 等待與按鍵都在頁面裡計時：機器慢時，測試程式和頁面之間的來回不會吃掉滿版剩下的時間
+    const r = await page.evaluate(async (kind) => {
+      const hook = window.__MR_TEST__;
+      if (hook === undefined) throw new Error('沒有測試鉤子');
+      const wait = (ms: number): Promise<void> =>
+        new Promise((done) => {
+          setTimeout(done, ms);
+        });
+      hook.demoFx('kill', kind, 0);
+      await wait(1050);
+      const before = hook.fxStats();
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
+      await wait(400);
+      return { before, after: hook.fxStats() };
+    }, Kind.GPUBoss);
+    expect(r.before.bossShow).toBe(true);
+    expect(r.after.bossShow).toBe(false);
+    expect(r.after.dim).toBe(0);
+    // 最後一枚金幣在擊殺後約 2.1 秒才到，滿版自己演完要 2.5 秒：還有金幣在飛，代表是按鍵收掉的
+    expect(r.after.coins).toBeGreaterThan(0);
   });
 
   test('別人的大獎只在他的名牌旁提示，不壓暗、不震、不滿版', async ({ page }) => {

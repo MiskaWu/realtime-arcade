@@ -149,8 +149,9 @@ export function warnEnvelope(k: number): number {
 /** 警告期間背景壓暗的上限。 */
 export const WARN_DIM = 0.3;
 
-/** 自己打下 Boss 的滿版（§6）：整段長度、壓暗上限、暗下與淡回的時刻、略過後收掉要多久。 */
+/** 自己打下 Boss 的滿版（§6）：整段長度、幾毫秒後才能略過、壓暗上限、暗下與淡回的時刻、略過後收掉要多久。 */
 export const BOSS_SHOW_MS = 2500;
+export const BOSS_SKIP_FROM_MS = 1000;
 const BOSS_DIM = 0.45;
 const BOSS_DIM_IN_MS = 200;
 const BOSS_DIM_OUT_AT = 1900;
@@ -161,7 +162,8 @@ const SKIP_FADE_MS = 150;
 
 /**
  * 滿版的進度。壓暗只暗一次：暗到底之後只會一路變亮（一次變暗、一次變亮算一次閃光）。
- * 按開火就略過：從那一刻起 150 ms 內收掉，之後不再出現；金幣與加分不歸它管，照時間線走。
+ * 開頭 1 秒不能略過：打 Boss 的玩家都在連點，一按就收等於看不到。1 秒後的下一次按開火才略過，
+ * 從那一刻起 150 ms 內收掉，之後不再出現；金幣、加分與開火本身不歸它管，照常進行。
  */
 export class BossShow {
   private startMs = Number.NaN;
@@ -172,9 +174,9 @@ export class BossShow {
     this.skipMs = Number.NaN;
   }
 
-  /** 按了開火；沒在演、或已經略過時不影響。 */
+  /** 按了開火；沒在演、開頭 1 秒內、或已經略過時不影響（也不會先記著，等到 1 秒再收）。 */
   skip(nowMs: number): void {
-    if (!this.active(nowMs) || !Number.isNaN(this.skipMs)) return;
+    if (this.elapsed(nowMs) < BOSS_SKIP_FROM_MS || !Number.isNaN(this.skipMs)) return;
     this.skipMs = nowMs;
   }
 

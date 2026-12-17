@@ -430,7 +430,7 @@ export class GameView {
     for (const c of this.cannons) c.glowTimes.reset();
   }
 
-  /** 按了開火（點擊、空白鍵）：自己打下 Boss 的滿版略過，壓暗與大字收掉；金幣與加分照時間線走（§6）。 */
+  /** 按了開火（點擊、空白鍵）：自己打下 Boss 的滿版演過 1 秒就略過，壓暗與大字收掉；金幣與加分照時間線走（§6）。 */
   skipShow(now: number): void {
     this.bossShow.skip(now);
   }
