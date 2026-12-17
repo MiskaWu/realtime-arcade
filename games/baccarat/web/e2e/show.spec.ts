@@ -8,6 +8,7 @@ import {
   fiveCardRound,
   joinAtRoundStart,
   pressSqueeze,
+  slowBetChip,
   waitNextRound,
   waitPhase,
 } from './helpers';
@@ -19,8 +20,12 @@ interface Log {
   readonly anims: string[];
 }
 
-/** 在頁面裡記下牌桌的每一次變化（輪詢會漏掉只出現幾百毫秒的狀態）。 */
+/**
+ * 在頁面裡記下牌桌的每一次變化（輪詢會漏掉只出現幾百毫秒的狀態）。
+ * 先等畫面上沒有在飛的籌碼才開始記：下注的那枚和派彩的長得一樣，混進來會被當成派彩（L-827）。
+ */
 async function record(page: Page): Promise<void> {
+  await expect(page.locator('.fly')).toHaveCount(0);
   await page.evaluate(() => {
     const log: Log = { snaps: [], anims: [] };
     (window as unknown as { __show: Log }).__show = log;
@@ -83,8 +88,10 @@ test('停止下注、先翻閒再翻莊、報點；瞇牌按住慢慢掀開、�
   page,
 }) => {
   const deal = await fiveCardRound(page);
+  const bet = await slowBetChip(page);
   await joinAtRoundStart(page);
   await betBanker(page);
+  expect(await bet.slowed()).toBe(true);
   const balance = page.locator('[data-h=balance]');
   const before = (await balance.textContent()) ?? '';
   await record(page);
