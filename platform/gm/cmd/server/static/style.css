@@ -304,13 +304,23 @@ h3 { margin: var(--space-6) 0 var(--space-1); font-size: var(--font-size-md); fo
 .lookup .actions .hint { margin-right: auto; }
 .matches td { vertical-align: middle; }
 .matches th, .matches td { padding-left: var(--space-2); padding-right: var(--space-2); }
+/* 輸贏放最前面、字最大：掃一眼就看得出賺賠 */
+.matches .net { font-size: var(--font-size-lg); font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .matches .go { text-align: right; white-space: nowrap; }
 .matches .go .hint { display: block; max-width: 32ch; margin-left: auto; white-space: normal; }
 #match-list > .actions { align-items: center; }
 #match-detail .view-head { margin-top: var(--space-3); }
 #match-facts { overflow-wrap: anywhere; }
+.facts { display: grid; gap: var(--space-1); margin: var(--space-4) 0 0; }
+.facts div { display: grid; grid-template-columns: 3em minmax(0, 1fr); align-items: baseline; }
+.facts dt { color: var(--color-text-3); font-size: var(--font-size-xs); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+.sample { margin: var(--space-3) 0 0; padding: var(--space-3) var(--space-4); background: var(--warning-soft); border-radius: var(--radius-md); color: var(--color-text-1); font-size: var(--font-size-sm); }
+.sample .tag { margin: 0 var(--space-2) 0 0; border-color: currentColor; color: var(--color-warning); }
 #shot-wrap { max-width: 720px; }
 .shots td { padding-top: var(--space-2); padding-bottom: var(--space-2); }
+.shots .refund td { background: var(--warning-soft); }
+.shots .tag { margin-left: 0; border-color: currentColor; color: var(--color-warning); }
 
 /* 待決申請 */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-4); margin-top: var(--space-3); }
@@ -397,7 +407,7 @@ body:has(.drawer[open]) { overflow: hidden; }
   .matches tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: var(--space-1) var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
   .matches tbody tr:first-child { border-top: 0; }
   .matches td { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding: 0; border: 0; min-width: 0; }
-  .matches td[data-label]::before { content: attr(data-label); color: var(--color-text-3); font-family: var(--font-family-ui); font-size: var(--font-size-xs); }
+  .matches td[data-label]::before { content: attr(data-label); color: var(--color-text-3); font-family: var(--font-family-ui); font-size: var(--font-size-xs); font-weight: 400; }
   .matches .go { display: block; }
 }
 /* 平板：一張卡片裡的欄位排成兩欄，卡片不會拉得太長。 */
@@ -464,6 +474,8 @@ body:has(.drawer[open]) { overflow: hidden; }
   .side { gap: 0; }
   .nav-item { padding: 0 var(--space-2); font-size: var(--font-size-sm); }
   #match-wrap, #shot-wrap { padding: var(--space-1) var(--space-3); }
+  /* 36 字的玩家識別碼要整段看得到：收窄字距與內距，不縮到 16px 以下（iPhone 點進更小的輸入框會把整頁放大）。 */
+  #player-id, #m-player { padding: 0 var(--space-2); letter-spacing: -0.06em; }
   .shots th, .shots td { padding: var(--space-2) var(--space-1); }
 }
 @media (max-width: 479px) {

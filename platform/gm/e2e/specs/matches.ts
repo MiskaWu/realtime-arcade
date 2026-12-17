@@ -112,6 +112,15 @@ export const lookUp = async (page: Page, reason = '客訴 1024：派彩不對'):
   await page.click('#match-go');
 };
 
+/** 明細裡某一欄是數字的格子加起來（寫成字的不算），給「照欄位加總會不會多算」用。 */
+export const columnSum = async (page: Page, field: 'bet' | 'payout'): Promise<number> => {
+  const cells = await page.locator(`#shot-rows [data-f="${field}"]`).allTextContents();
+  return cells
+    .map((t) => t.trim().replaceAll(',', ''))
+    .filter((t) => /^\d+$/.test(t))
+    .reduce((n, t) => n + Number(t), 0);
+};
+
 /** 截圖與版面量測用的一天：六局、還有更舊的，第一局 14 發（總額和逐筆加得起來）；時間從現在往前排。 */
 export const busyDay = ({ kind }: Asked): Reply => {
   const shots = (

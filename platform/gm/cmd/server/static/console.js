@@ -738,10 +738,15 @@
   const matchGo = byId("match-go");
   const matchMore = byId("match-more");
   const toMatches = byId("to-matches");
+  const matchSample = byId("match-sample");
+  const listTitle = byId("match-list-title");
+  const detailTitle = byId("match-detail-title");
+  const listText = listTitle.textContent;
+  const detailText = detailTitle.textContent;
   const goText = matchGo.textContent;
   const moreText = matchMore.textContent;
   let lookup = null; // 查詢的上限 { range, age, perHour }；服務少給任何一項就是 null，不給查
-  let asked = null; // 畫面上這份清單是怎麼查的：下一頁與明細都照它，不看欄位現在的值
+  let asked = null; // 畫面上這份清單是怎麼查的：下一頁與明細都照它，不看欄位現在的值；sample 為真的是範例，不送查詢
   let next = ""; // 更舊一頁的游標；空的是沒有了
   let matchRound = 0; // 清空一次加一：回來時對不上的結果丟掉
   let lookingUp = false; // 一次只送一個查詢：每一次都算額度、都寫稽核紀錄
@@ -823,7 +828,7 @@
   };
   const clearDetail = () => {
     shotRows.textContent = "";
-    for (const id of ["md-at", "md-net", "md-wagered", "md-paid", "md-chips", "md-score", "match-facts", "shot-note", "shot-empty"]) {
+    for (const id of ["md-at", "md-net", "md-wagered", "md-paid", "md-chips", "md-score", "md-player", "md-match", "match-facts", "shot-note", "shot-empty"]) {
       byId(id).textContent = "";
     }
     matchDetail.hidden = true;
@@ -839,8 +844,35 @@
     clearMatches();
   };
 
-  // setupMatches 依登入的人與環境決定這一項能不能查：不能查就原地寫原因、不出現表單（驗收 MS2、MS8）。
+  // 示範身分看的範例（驗收 MS14）：編的、寫死在這裡，清單與明細都不送查詢。一發是 [目標, 押注, 派彩]，目標空的是退款；
+  // 總額與期末籌碼（期初 1,000）由逐筆加出來，清單、總額與逐筆不會對不上。
+  const sampleMatch = (match, endedAt, seat, score, shots) => {
+    const all = shots.map(([target, bet, payout], seq) => ({ seq, at_ms: Date.parse(endedAt) - 80000 + seq * 5300, target, bet, payout, build: "v1.1.3" }));
+    const settlements = all.filter((s) => s.target !== "");
+    const refunds = all.filter((s) => s.target === "").map((s) => ({ seq: s.seq, at_ms: s.at_ms, amount: s.bet, build: s.build }));
+    const wagered = settlements.reduce((sum, s) => sum + s.bet, 0);
+    const paid = settlements.reduce((sum, s) => sum + s.payout, 0);
+    return { match, ended_at: endedAt, rules_version: 3, seat, score, chips: 1000 + paid - wagered, wagered, paid_out: paid, settlements, refunds };
+  };
+  const samplePlayer = "0c5b2f9e-7d1a-4e3b-9f2c-5a6b7c8d9e0f";
+  const sampleMatches = [
+    sampleMatch("6f1e2d3c-4b5a-4968-8776-655443322110", "2026-12-16T03:12:40Z", 0, 2210, [
+      ["memory-card", 5, 0], ["memory-card", 5, 10], ["ssd", 5, 0], ["", 5, 0], ["memory-module", 2, 10], ["refurb", 5, 0], ["memory-card", 1, 2],
+      ["", 2, 0], ["gpu-boss", 5, 0], ["gpu-boss", 5, 500], ["ssd", 2, 20], ["memory-module", 5, 0], ["memory-card", 5, 10], ["refurb", 1, 0],
+    ]),
+    sampleMatch("5e0d1c2b-3a49-4857-9665-544332211009", "2026-12-15T13:40:05Z", 2, 980, [
+      ["ssd", 5, 0], ["ssd", 5, 20], ["gpu-boss", 5, 0], ["gpu-boss", 5, 0], ["", 5, 0], ["memory-module", 5, 0], ["refurb", 2, 0], ["memory-card", 5, 10], ["gpu-boss", 5, 0],
+    ]),
+    sampleMatch("4d9c0b1a-2938-4746-8554-433221100998", "2026-12-14T12:05:30Z", 1, 1000, []),
+  ];
+  const showSample = (game) => {
+    asked = { game, player: samplePlayer, from: "2026-12-14", to: "2026-12-16", sample: true };
+    addMatches({ matches: sampleMatches });
+  };
+
+  // setupMatches 依登入的人與環境決定這一項能不能查：不能查就原地寫原因、不出現表單（驗收 MS2、MS8）；示範身分另外放一份範例。
   const setupMatches = () => {
+    clearMatches();
     const l = me.limits || {};
     const whole = (v) => Number.isSafeInteger(v) && v >= 1;
     const ok = whole(l.lookup_range_days) && whole(l.lookup_age_days) && whole(l.lookups_per_hour);
@@ -851,7 +883,7 @@
     byId("match-note").textContent = "查一位玩家在" + (list || "遊戲裡") + "玩過的局，以及一局裡的每一筆押注與派彩；只看得到他自己的座位。";
     let why = "";
     if (me.demo) {
-      why = "示範身分不能查局紀錄：這裡查的是真人的遊玩紀錄，示範身分人人都能用，所以不開放。要用管理者發給你的客服或營運帳號登入。";
+      why = "示範身分不能查局紀錄：這裡查的是真人的遊玩紀錄，示範身分人人都能用，所以只開放給正式的客服與營運帳號。";
     } else if (!lookup) {
       why = "GM 服務沒有給查詢的上限，現在不能查；請重新整理頁面，還是這樣請找管理者。";
     } else if (usable.length === 0) {
@@ -860,6 +892,13 @@
     matchBlocked.textContent = why;
     matchBlocked.hidden = why === "";
     matchForm.hidden = why !== "";
+    const sample = !!me.demo && all.length > 0;
+    matchSample.hidden = !sample;
+    listTitle.textContent = (sample ? "範例：" : "") + listText;
+    detailTitle.textContent = (sample ? "範例：" : "") + detailText;
+    if (sample) {
+      showSample(all[0].id);
+    }
     mGame.textContent = "";
     for (const g of usable) {
       const o = document.createElement("option");
@@ -1015,7 +1054,7 @@
     };
     const btn = part(tr, "open");
     const body = { game: asked.game, player: asked.player, reason: asked.reason, match: m.match };
-    const d = await ask("match", body, btn, say);
+    const d = asked.sample ? m : await ask("match", body, btn, say);
     if (d) {
       backTo = btn;
       renderDetail(d);
@@ -1032,8 +1071,8 @@
     const settled = d.settlements || [];
     const refunds = d.refunds || [];
     const shots = settled
-      .map((x) => ({ x, target: targetName(x.target), bet: x.bet, payout: plain(x.payout), won: x.payout }))
-      .concat(refunds.map((x) => ({ x, target: "退款", bet: x.amount, payout: "退回 " + plain(x.amount), won: 0 })))
+      .map((x) => ({ x, target: targetName(x.target), bet: plain(x.bet), payout: plain(x.payout), won: x.payout, refund: false }))
+      .concat(refunds.map((x) => ({ x, target: "", bet: "—", payout: "退回 " + plain(x.amount), won: 0, refund: true }))) // 押注欄不放數字：整欄加起來要等於押注總額
       .sort((a, b) => a.x.seq - b.x.seq);
     byId("md-at").textContent = taipei(d.ended_at);
     putNet(byId("md-net"), d);
@@ -1042,15 +1081,19 @@
     byId("md-chips").textContent = plain(d.chips);
     byId("md-score").textContent = plain(d.score);
     const builds = Array.from(new Set(shots.map((s) => s.x.build))).join("、");
+    byId("md-player").textContent = asked.player;
+    byId("md-match").textContent = d.match;
     byId("match-facts").textContent =
-      "玩家 " + asked.player + "；局號 " + d.match + "；座位編號 " + d.seat + "；規則版本 " + d.rules_version + (builds ? "；用戶端版本 " + builds : "");
+      "座位編號 " + d.seat + "；規則版本 " + d.rules_version + (builds ? "；用戶端版本 " + builds : "");
     shotRows.textContent = "";
     for (const s of shots) {
       const tr = clone("tpl-shot");
       put(tr, "seq", String(s.x.seq));
       put(tr, "at", shotTime(s.x.at_ms));
       put(tr, "target", s.target);
-      put(tr, "bet", plain(s.bet));
+      part(tr, "refund").hidden = !s.refund;
+      tr.classList.toggle("refund", s.refund);
+      put(tr, "bet", s.bet);
       put(tr, "payout", s.payout);
       tint(part(tr, "payout"), s.won);
       shotRows.append(tr);
@@ -1060,7 +1103,7 @@
     byId("shot-note").textContent = none
       ? ""
       : "結算 " + settled.length + " 筆；" +
-        (refunds.length ? "退款 " + refunds.length + " 筆共 " + plain(back) + "，退款的押注不算進押注總額。" : "沒有退款。");
+        (refunds.length ? "退款 " + refunds.length + " 筆共 " + plain(back) + "：有底色的列，押注已經退回，不算進押注與派彩總額。" : "沒有退款。");
     byId("shot-empty").textContent = !none
       ? ""
       : d.wagered > 0 || d.paid_out > 0

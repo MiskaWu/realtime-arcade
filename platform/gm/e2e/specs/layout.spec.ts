@@ -77,7 +77,7 @@ for (const size of SIZES) {
     });
 
     // 驗收 g-gm-match-screen MS12
-    test('局紀錄：清單、明細、標出問題與示範身分的說明，不用左右捲，對比到門檻', async ({
+    test('局紀錄：清單、明細、標出問題與示範身分的範例，不用左右捲，對比到門檻', async ({
       page,
       gm,
     }) => {
@@ -106,7 +106,13 @@ for (const size of SIZES) {
       await page.locator('#personas .persona').filter({ hasText: '阿哲' }).click();
       await page.click('#nav-matches');
       await expect(page.locator('#match-blocked')).toBeVisible();
-      await check('示範身分的說明');
+      await expect(page.locator('#match-rows tr')).toHaveCount(3);
+      await check('示範身分的說明與範例清單');
+      expect(await wide('#match-wrap'), '範例清單的表要左右捲').toBe(false);
+      await page.locator('#match-rows tr').first().locator('button').click();
+      await expect(page.locator('#shot-rows tr')).toHaveCount(14);
+      await check('範例明細');
+      expect(await wide('#shot-wrap'), '範例明細的表要左右捲').toBe(false);
     });
 
     test('核准角色展開確認步驟時：對比到門檻', async ({ page, gm }) => {

@@ -120,11 +120,12 @@
       <h2 id="match-title" tabindex="-1">局紀錄</h2>
       <p class="note" id="match-note"></p>
       <p class="empty" id="match-blocked" hidden></p>
+      <p class="sample" id="match-sample" hidden><span class="tag">範例</span>範例資料，不是真的玩家。正式帳號查到的局長這樣，按「看明細」看一局裡的每一發。</p>
       <form id="match-search" class="lookup" role="search" method="post" novalidate>
         <p class="field wide">
           <label for="m-player">玩家識別碼</label>
           <input id="m-player" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="128" required aria-describedby="m-player-hint">
-          <span class="hint" id="m-player-hint">遊戲裡的玩家編號，整段貼上</span>
+          <span class="hint" id="m-player-hint">遊戲裡的玩家編號，整段貼上；從「玩家查詢」的玩家卡片按「查這位玩家的局紀錄」會自動帶過來</span>
         </p>
         <p class="field wide" id="m-game-box">
           <label for="m-game">遊戲</label>
@@ -156,7 +157,7 @@
         <p class="empty" id="match-empty" hidden>這段期間查不到局。請確認識別碼與日期；還在進行的局要等結束才查得到。</p>
         <div class="scroll" id="match-wrap" tabindex="0" role="region" aria-labelledby="match-list-title">
           <table class="matches">
-            <thead><tr><th scope="col">結束（台北）</th><th scope="col" class="num">輸贏</th><th scope="col" class="num">押注</th><th scope="col" class="num">派彩</th><th scope="col" class="num">期末籌碼</th><th scope="col" class="num">排名分數</th><th scope="col">局號</th><th scope="col"><span class="sr-only">明細</span></th></tr></thead>
+            <thead><tr><th scope="col" class="num">輸贏</th><th scope="col">結束（台北）</th><th scope="col" class="num">押注</th><th scope="col" class="num">派彩</th><th scope="col" class="num">期末籌碼</th><th scope="col" class="num">排名分數</th><th scope="col">局號</th><th scope="col"><span class="sr-only">明細</span></th></tr></thead>
             <tbody id="match-rows"></tbody>
           </table>
         </div>
@@ -172,6 +173,10 @@
             <div><dt>派彩總額</dt><dd class="mono" id="md-paid"></dd></div>
             <div><dt>期末籌碼</dt><dd class="mono" id="md-chips"></dd></div>
             <div><dt>排名分數</dt><dd class="mono" id="md-score"></dd></div>
+          </dl>
+          <dl class="facts">
+            <div><dt>玩家</dt><dd class="mono" id="md-player"></dd></div>
+            <div><dt>局號</dt><dd class="mono" id="md-match"></dd></div>
           </dl>
           <p class="note" id="match-facts"></p>
         </div>
@@ -248,8 +253,8 @@
 </dialog>
 
 <template id="tpl-adj"><tr><td class="mono nowrap" data-f="at"></td><td class="mono" data-f="src"></td><td data-f="what"></td><td class="mono num" data-f="amount"></td></tr></template>
-<template id="tpl-match"><tr><td class="mono nowrap" data-label="結束" data-f="at"></td><td class="mono num" data-label="輸贏" data-f="net"></td><td class="mono num" data-label="押注" data-f="wagered"></td><td class="mono num" data-label="派彩" data-f="paid"></td><td class="mono num" data-label="期末籌碼" data-f="chips"></td><td class="mono num" data-label="排名分數" data-f="score"></td><td class="mono" data-label="局號" data-f="match"></td><td class="go"><span class="hint bad" data-f="err" role="status" hidden></span><button type="button" class="btn secondary" data-f="open">看明細</button></td></tr></template>
-<template id="tpl-shot"><tr><td class="mono" data-f="seq"></td><td class="mono nowrap" data-f="at"></td><td data-f="target"></td><td class="mono num" data-f="bet"></td><td class="mono num" data-f="payout"></td></tr></template>
+<template id="tpl-match"><tr><td class="mono num net" data-label="輸贏" data-f="net"></td><td class="mono nowrap" data-label="結束" data-f="at"></td><td class="mono num" data-label="押注" data-f="wagered"></td><td class="mono num" data-label="派彩" data-f="paid"></td><td class="mono num" data-label="期末籌碼" data-f="chips"></td><td class="mono num" data-label="排名分數" data-f="score"></td><td class="mono" data-label="局號" data-f="match"></td><td class="go"><span class="hint bad" data-f="err" role="status" hidden></span><button type="button" class="btn secondary" data-f="open">看明細</button></td></tr></template>
+<template id="tpl-shot"><tr><td class="mono" data-f="seq"></td><td class="mono nowrap" data-f="at"></td><td><span data-f="target"></span><span class="tag" data-f="refund" hidden>退款</span></td><td class="mono num" data-f="bet"></td><td class="mono num" data-f="payout"></td></tr></template>
 <template id="tpl-req"><article class="req">
   <div class="req-head"><span class="mono" data-f="id"></span><span class="hint" data-f="left"></span></div>
   <div class="req-main"><span class="amount" data-f="amount"></span><button type="button" class="linkbtn mono" data-f="player"></button><span class="hint" data-f="game"></span></div>

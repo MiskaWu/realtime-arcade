@@ -1,6 +1,8 @@
 // 工作台的局紀錄畫面（驗收 g-gm-match-screen）。回應怎麼來見 matches.ts。
-import { expect, findPlayer, openAs, test } from './gm';
+import { ACCOUNTS, expect, findPlayer, openAs, openForm, test } from './gm';
 import {
+  busyDay,
+  columnSum,
   connectRush,
   day,
   fakeRush,
@@ -13,7 +15,7 @@ import {
 } from './matches';
 
 const DEMO_BLOCKED =
-  '示範身分不能查局紀錄：這裡查的是真人的遊玩紀錄，示範身分人人都能用，所以不開放。要用管理者發給你的客服或營運帳號登入。';
+  '示範身分不能查局紀錄：這裡查的是真人的遊玩紀錄，示範身分人人都能用，所以只開放給正式的客服與營運帳號。';
 
 test.describe('誰看得到（MS1、MS2）', () => {
   test('手機直拿：四項導覽都在畫面內', async ({ page, gm }) => {
@@ -27,11 +29,17 @@ test.describe('誰看得到（MS1、MS2）', () => {
   for (const stage of ['next', 'prod'] as const) {
     test.describe(stage, () => {
       test.use({ stage });
-      test(`${stage}：示範身分原地說明為什麼查不到，沒有表單、不送查詢`, async ({ page, gm }) => {
-        const asked: string[] = [];
+      test(`${stage}：示範身分看到原因與範例，點得進每一局的明細，整段沒有送出任何查詢`, async ({
+        page,
+        gm,
+      }) => {
+        // 打開「局紀錄」之後送出的每一個請求都記下來；只排除待決申請每 30 秒一次的更新。
+        const sent: string[] = [];
+        let watching = false;
         page.on('request', (r) => {
-          if (/\/v1\/match(es)?$/.test(r.url())) {
-            asked.push(r.url());
+          const path = new URL(r.url()).pathname;
+          if (watching && !(r.method() === 'GET' && path.endsWith('/v1/requests'))) {
+            sent.push(`${r.method()} ${path}`);
           }
         });
         if (stage === 'next') {
@@ -40,17 +48,69 @@ test.describe('誰看得到（MS1、MS2）', () => {
         await page.goto(gm.url + '/gm/');
         for (const name of ['阿哲', 'Mia']) {
           await page.locator('#personas .persona').filter({ hasText: name }).click();
+          await expect(page.locator('#nav-matches')).toBeVisible();
+          await page.waitForLoadState('networkidle');
+          watching = true;
           await page.click('#nav-matches');
           await expect(page.locator('#match-blocked')).toHaveText(DEMO_BLOCKED);
           await expect(page.locator('#match-search')).toBeHidden();
+          await expect(page.locator('#match-more')).toBeHidden();
+          const label = page.locator('#match-sample');
+          const rows = page.locator('#match-rows tr');
+          await expect(label).toContainText('範例資料，不是真的玩家');
+          await expect(page.locator('#match-list-title')).toHaveText('範例：查到的局');
+          await expect(rows).toHaveCount(3);
+          for (let i = 0; i < 3; i++) {
+            const open = rows.nth(i).locator('button');
+            await open.click();
+            await expect(page.locator('#match-detail-title')).toHaveText('範例：一局的明細');
+            await expect(label).toBeVisible();
+            await expect(page.locator('#match-search')).toBeHidden();
+            // 清單的數字、明細的總額與逐筆加總是同一組
+            for (const [f, total] of [
+              ['bet', '#md-wagered'],
+              ['payout', '#md-paid'],
+            ] as const) {
+              const shown = Number((await page.locator(total).innerText()).replaceAll(',', ''));
+              expect(await columnSum(page, f), `第 ${String(i + 1)} 局的 ${f}`).toBe(shown);
+            }
+            const targets = await page.locator('#shot-rows [data-f="target"]').allTextContents();
+            expect(targets.filter((t) => /^[a-z-]+$/.test(t))).toEqual([]);
+            await page.click('#match-back');
+            await expect(open).toBeFocused();
+          }
+          watching = false;
           await page.click('#signout');
+          await expect(rows).toHaveCount(0);
         }
         await page.locator('#personas .persona').filter({ hasText: '老周' }).click();
         await expect(page.locator('#nav-matches')).toBeHidden();
-        expect(asked).toEqual([]);
+        expect(sent).toEqual([]);
       });
     });
   }
+
+  test('示範與正式輪流登入：範例不會留到正式帳號的畫面', async ({ page, gm }) => {
+    await fakeRush(page);
+    await page.goto(gm.url + '/gm/');
+    await page.locator('#personas .persona').filter({ hasText: '阿哲' }).click();
+    await page.click('#nav-matches');
+    await expect(page.locator('#match-rows tr')).toHaveCount(3);
+    await page.click('#signout');
+    // 在同一頁用登入表單換人：openAs 會重新載入，測不到留在畫面上的東西
+    await openForm(page);
+    await page.fill('#account', ACCOUNTS.sup.id);
+    await page.fill('#key', gm.key('sup'));
+    await page.click('#signin button[type="submit"]');
+    await expect(page.locator('#me-name')).toHaveText(ACCOUNTS.sup.name);
+    await page.click('#nav-matches');
+    await expect(page.locator('#match-search')).toBeVisible();
+    await expect(page.locator('#match-sample')).toBeHidden();
+    await expect(page.locator('#match-list')).toBeHidden();
+    await lookUp(page);
+    await expect(page.locator('#match-rows tr')).toHaveCount(2);
+    await expect(page.locator('#match-list-title')).toHaveText('查到的局');
+  });
 
   test('正式帳號在沒接上遊戲的環境：說明沒有接上', async ({ page, gm }) => {
     await openAs(page, gm, 'sup');
@@ -73,6 +133,7 @@ test.describe('表單（MS3）', () => {
     await expect(to).toHaveValue(day(0));
     await expect(from).toHaveAttribute('min', day(90));
     await expect(to).toHaveAttribute('max', day(0));
+    await expect(page.locator('#m-player-hint')).toContainText('玩家查詢');
     await from.fill(day(30));
     await expect(to).toHaveValue(day(24));
     await to.fill(day(26));
@@ -85,6 +146,23 @@ test.describe('表單（MS3）', () => {
     await expect(to).toHaveValue(day(0));
     await expect(page.locator('#m-range-hint')).toContainText('共 3 天');
   });
+
+  for (const width of [375, 390]) {
+    test(`手機 ${String(width)} 寬：輸入框放得下整段玩家識別碼`, async ({ page, gm }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await fakeRush(page);
+      await openAs(page, gm, 'sup');
+      for (const [nav, id] of [
+        ['#nav-player', '#player-id'],
+        ['#nav-matches', '#m-player'],
+      ] as const) {
+        await page.click(nav);
+        await page.fill(id, PLAYER);
+        const over = await page.locator(id).evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(over, `${id} 超出的寬度`).toBeLessThanOrEqual(0);
+      }
+    });
+  }
 
   test('識別碼、日期、原因不對：問題寫在那一欄下面，不送出', async ({ page, gm }) => {
     const asked = await fakeRush(page);
@@ -164,6 +242,11 @@ test.describe('清單與明細（MS4、MS5、MS7）', () => {
     ] as const) {
       await expect(first.locator(`[data-f="${f}"]`)).toHaveText(text);
     }
+    // 輸贏在最前面，字比其他欄大
+    await expect(first.locator('td').first()).toHaveAttribute('data-f', 'net');
+    const px = (f: string): Promise<number> =>
+      first.locator(`[data-f="${f}"]`).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(await px('net')).toBeGreaterThan(await px('wagered'));
     await expect(first.locator('[data-f="match"]')).toHaveAttribute('title', MATCHES[0]);
     await expect(rows.nth(1).locator('[data-f="net"]')).toHaveText('−1,000');
     await expect(rows.nth(1).locator('[data-f="net"]')).toHaveClass(/neg/);
@@ -191,15 +274,18 @@ test.describe('清單與明細（MS4、MS5、MS7）', () => {
     const shots = page.locator('#shot-rows tr');
     await expect(shots).toHaveCount(3);
     const text = async (i: number): Promise<string[]> =>
-      (await shots.nth(i).locator('td').allTextContents()).map((s) => s.trim());
+      (await shots.nth(i).locator('td').allInnerTexts()).map((s) => s.trim());
     expect(await text(0)).toEqual(['0', '11:11:15.3', '記憶卡', '100', '0']);
     expect(await text(1)).toEqual(['1', '11:11:15.5', '顯示卡 Boss', '200', '450']);
-    expect(await text(2)).toEqual(['2', '11:11:15.7', '退款', '100', '退回 100']);
+    expect(await text(2)).toEqual(['2', '11:11:15.7', '退款', '—', '退回 100']);
     await expect(page.locator('#shot-note')).toHaveText(
-      '結算 2 筆；退款 1 筆共 100，退款的押注不算進押注總額。',
+      '結算 2 筆；退款 1 筆共 100：有底色的列，押注已經退回，不算進押注與派彩總額。',
     );
-    await expect(page.locator('#match-facts')).toContainText(MATCHES[0]);
-    await expect(page.locator('#match-facts')).toContainText('v1.4.0');
+    await expect(page.locator('#md-player')).toHaveText(PLAYER);
+    await expect(page.locator('#md-match')).toHaveText(MATCHES[0]);
+    await expect(page.locator('#match-facts')).toHaveText(
+      /^座位編號 \d；規則版本 \d+；用戶端版本 v1\.4\.0$/,
+    );
     expect(asked[1]).toEqual({
       kind: 'match',
       body: { game: 'memory-rush', player: PLAYER, reason: '客訴 7', match: MATCHES[0] },
@@ -208,6 +294,32 @@ test.describe('清單與明細（MS4、MS5、MS7）', () => {
     await expect(page.locator('#match-rows tr')).toHaveCount(2);
     await expect(open).toBeFocused();
     expect(asked).toHaveLength(2);
+  });
+
+  test('退款列看得出來，照欄位加總不會多算', async ({ page, gm }) => {
+    await fakeRush(page, busyDay);
+    await openAs(page, gm, 'sup');
+    await lookUp(page);
+    await page.locator('#match-rows tr').first().locator('button').click();
+    const rows = page.locator('#shot-rows tr');
+    await expect(rows).toHaveCount(14);
+    const look = await rows.evaluateAll((trs) =>
+      trs.map((tr) => {
+        const tag = tr.querySelector<HTMLElement>('.tag');
+        const cell = tr.querySelector('td');
+        return {
+          tag: tag !== null && tag.offsetParent !== null ? tag.innerText : '',
+          ground: cell === null ? '' : getComputedStyle(cell).backgroundColor,
+        };
+      }),
+    );
+    const refunds = look.filter((r) => r.tag === '退款');
+    const hits = look.filter((r) => r.tag === '');
+    expect([refunds.length, hits.length]).toEqual([2, 12]);
+    expect(new Set(refunds.map((r) => r.ground)).size).toBe(1);
+    expect(hits.map((r) => r.ground)).not.toContain(refunds[0]?.ground);
+    await expect(page.locator('#md-wagered')).toHaveText(String(await columnSum(page, 'bet')));
+    await expect(page.locator('#md-paid')).toHaveText(String(await columnSum(page, 'payout')));
   });
 
   test('沒有逐筆紀錄：分得出整局沒開火與只留下總額', async ({ page, gm }) => {

@@ -96,7 +96,7 @@ for (const size of SIZES) {
       await shot(page, 'gm-no-points', true);
     });
 
-    // 局紀錄（驗收 g-gm-match-screen MS12）：查到的局、一局的明細、示範身分看到的說明。
+    // 局紀錄（驗收 g-gm-match-screen MS12）：查到的局、一局的明細、示範身分看到的說明與範例（清單、明細）。
     test('局紀錄', async ({ page, gm }) => {
       await fakeRush(page, busyDay);
       await openAs(page, gm, 'sup');
@@ -109,8 +109,11 @@ for (const size of SIZES) {
       await page.click('#signout');
       await page.locator('#personas .persona').filter({ hasText: '阿哲' }).click();
       await page.click('#nav-matches');
-      await expect(page.locator('#match-blocked')).toBeVisible();
+      await expect(page.locator('#match-rows tr')).toHaveCount(3);
       await shot(page, 'gm-match-demo', true);
+      await page.locator('#match-rows tr').first().locator('button').click();
+      await expect(page.locator('#shot-rows tr')).toHaveCount(14);
+      await shot(page, 'gm-match-demo-detail', true);
     });
 
     // 預備站全部接上之後（驗收 g-gm-demo-entry D12）：示範身分只剩示範帳本，選單與玩家卡片寫明示範。
