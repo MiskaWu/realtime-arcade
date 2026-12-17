@@ -42,6 +42,8 @@ export function oddsText(area: Area): string {
 // table.md §3、§9
 /** 開放下注的長度；只用來畫倒數環。 */
 export const BET_WINDOW_MS = 12_000;
+/** 前 4 張每張的翻牌間隔；演出由第一張的翻牌時刻推回發牌開始（art-direction §6.1）。 */
+export const DEAL_FIRST_FOUR_MS = 700;
 /** 路單保留幾局。 */
 export const HISTORY_MAX = 60;
 

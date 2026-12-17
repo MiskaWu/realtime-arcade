@@ -10,7 +10,7 @@ import { expect, test } from '@playwright/test';
 import type { Page, TestInfo, WebSocketRoute } from '@playwright/test';
 import { PauseReason, VoidReason } from '../src/gen/baccarat/v1/common_pb';
 import { ServerMessageSchema } from '../src/gen/baccarat/v1/realtime_pb';
-import { betBanker, reachableOutsideModal, waitPhase } from './helpers';
+import { betBanker, reachableOutsideModal, waitLanded, waitPhase } from './helpers';
 
 // tsconfig 沒有 Node 型別，只宣告用到的：Playwright 送二進位的框要 Node 的 Buffer。
 declare const Buffer: { from(bytes: Uint8Array): Uint8Array };
@@ -176,6 +176,7 @@ test('每個畫面都看得到純積分聲明：五種視窗尺寸 × 企劃書 
 
   // 驗算面板：最近的局、驗算結果
   await all(async (p) => {
+    await waitLanded(p.page);
     await p.page.getByTestId('records').click();
     await expect(
       p.page.getByTestId('verify-panel').getByRole('heading', { name: '最近的局' }),

@@ -54,7 +54,13 @@ describe('先問一次的對話框', () => {
   });
 });
 
-const area = (...chips: ChipTag[]): AreaView => ({ chips, total: '', look: 'on' });
+const area = (...chips: ChipTag[]): AreaView => ({
+  chips,
+  total: '',
+  look: 'on',
+  stake: 0,
+  back: 0,
+});
 const view = (phase: Phase, ...chips: ChipTag[]) => ({
   phase,
   areas: { P: area(), B: area(...chips), T: area() },

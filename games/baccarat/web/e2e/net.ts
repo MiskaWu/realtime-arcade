@@ -259,7 +259,8 @@ export const probe = (): Readonly<Record<string, string | number>> => {
       over !== null && !over.hidden
         ? (document.querySelector('[data-h=over-title]')?.textContent ?? '')
         : '',
-    cards: document.querySelectorAll('[data-cards] .card').length,
+    // 翻開的牌面；牌背（還沒翻）不算
+    cards: document.querySelectorAll('[data-cards] .card:not(.back)').length,
   };
 };
 
@@ -289,7 +290,7 @@ const fmt = (n: number): string => n.toLocaleString('en-US');
 
 /**
  * 伺服器的結果在結果階段該怎麼顯示（核准的牌桌稿 docs/design/table-drafts.html：一句話的結果、各區拿回或沒中）：
- * 淨贏「你贏」、淨輸「你輸」、每注原數拿回「退回本金」、有贏有輸剛好打平「不輸不贏」。
+ * 淨贏「你贏」、淨輸「你輸」、每注原數拿回「退回」、有贏有輸剛好打平「不輸不贏」。
  */
 export function expectedScreen(r: MyResult): Screen {
   const net = r.returns.reduce((n, b) => n + b.returned - b.amount, 0);
@@ -301,16 +302,20 @@ export function expectedScreen(r: MyResult): Screen {
         ? `你輸 ${fmt(-net)}`
         : r.returns.some((b) => b.returned !== b.amount)
           ? '不輸不贏'
-          : `退回本金 ${fmt(staked)}`;
+          : `退回 ${fmt(staked)}`;
   const tags = { P: [] as string[], B: [] as string[], T: [] as string[] };
   for (const a of LETTERS) {
     const mine = r.returns.filter((b) => LETTER[b.area] === a);
     if (mine.length === 0) continue;
     const back = mine.reduce((n, b) => n + b.returned, 0);
+    const stake = mine.reduce((n, b) => n + b.amount, 0);
+    // 贏分不超過押注不慶祝（art-direction §6）：和局拿回本金只寫「退回」。
     tags[a] = [
-      back > 0
-        ? `拿回 ${fmt(back)}（含本金）`
-        : `沒中 ${fmt(mine.reduce((n, b) => n + b.amount, 0))}`,
+      back === 0
+        ? `沒中 ${fmt(stake)}`
+        : back <= stake
+          ? `退回 ${fmt(back)}`
+          : `拿回 ${fmt(back)}（含本金）`,
     ];
   }
   return { balance: fmt(Number(r.balance)), amount, tags, sending: 0 };

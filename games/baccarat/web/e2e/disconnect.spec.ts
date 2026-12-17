@@ -5,10 +5,30 @@
 import { startSampler, stopSampler } from '@arcade/netsim';
 import { expect, test } from '@playwright/test';
 import { Area } from '../src/gen/baccarat/v1/common_pb';
+import { SHOW } from '../src/state/show';
 import { expectedScreen, hex, probe, readScreen, seat, sleepUntil, tryBet } from './net';
 
 /** 翻牌時刻的容許誤差：畫面每 100 ms 更新一次，加上取樣與時鐘估計。 */
 const REVEAL_TOL_MS = 300;
+
+/**
+ * 即時收到的局，每張牌在畫面上翻開的時刻（art-direction §6.1 的時間軸表；r 是伺服器的翻牌時刻，順序閒、莊、閒、莊、補牌）：
+ * 先翻閒家兩張再翻莊家，所以只有前四張會晚；補牌不晚。
+ */
+function liveFaces(r: readonly number[]): number[] {
+  const [p1, b1, p2, b2, ...third] = r;
+  if (p1 === undefined || b1 === undefined || p2 === undefined || b2 === undefined) {
+    throw new Error(`發牌只有 ${String(r.length)} 張`);
+  }
+  const banker = Math.max(b1, p2 + SHOW.PAIR_GAP);
+  return [
+    Math.max(p1, p2 - SHOW.PAIR_GAP),
+    banker,
+    p2,
+    Math.max(b2, banker + SHOW.BANKER_GAP),
+    ...third,
+  ];
+}
 
 test('斷線時的行為：按確認前、送出後、發牌中、結果中、錯過一局', async ({ browser }, info) => {
   test.setTimeout(240_000);
@@ -25,6 +45,7 @@ test('斷線時的行為：按確認前、送出後、發牌中、結果中、�
     await expect(stage).toHaveAttribute('data-net', 'ok', { timeout: 15_000 });
   };
   await startSampler(page, probe);
+  await startSampler(watcher.page, probe);
 
   const a = await wire.opened(Date.now());
   await sleepUntil(a.t + 1_000);
@@ -109,18 +130,33 @@ test('斷線時的行為：按確認前、送出後、發牌中、結果中、�
   await expect(toast).toHaveText(`上一局${wantB.amount}`);
   expect((await readScreen(page)).balance).toBe(wantB.balance);
 
-  // 發牌中斷線那段：重連前後，每個畫面翻開的牌數都和伺服器的翻牌時刻一致
+  // 發牌中斷線那段：每個畫面翻開的牌都不早於伺服器的翻牌時刻；接回來之前照即時的節奏（先閒後莊），
+  // 每張最晚到那張牌在時間軸上的時刻；接回來之後（快照帶來的局）就跟伺服器的翻牌時刻一致。
+  // 斷線的那位不到一秒就接回來，即時那一半幾乎量不到；旁觀的人一直連著，整局（含補牌）都照即時的節奏量
   const { samples } = await stopSampler(page);
-  const shown = (t: number): number => d.reveals.filter((x) => x <= t).length;
-  const off = samples.filter(
-    (s) =>
-      s.t >= cutAt &&
-      s.t <= d.untilMs &&
-      (Number(s['cards']) < shown(s.t - REVEAL_TOL_MS) ||
-        Number(s['cards']) > shown(s.t + REVEAL_TOL_MS)),
+  const dealing = samples.filter((s) => s.t >= cutAt && s.t <= d.untilMs);
+  const reconAt = dealing.find((s) => s['net'] === 'recon')?.t ?? Infinity;
+  const onlineAt = dealing.find((s) => s.t > reconAt && s['net'] === 'ok')?.t ?? Infinity;
+  const shown = (t: number, at: readonly number[] = d.reveals): number =>
+    at.filter((x) => x <= t).length;
+  const live = liveFaces(d.reveals);
+  /** 翻開的牌數不對的取樣：比伺服器的翻牌時刻早，或比 latest（每張最晚的時刻）晚。 */
+  const wrong = (of: typeof samples, latest: (t: number) => readonly number[]): string[] =>
+    of
+      .filter(
+        (s) =>
+          Number(s['cards']) < shown(s.t - REVEAL_TOL_MS, latest(s.t)) ||
+          Number(s['cards']) > shown(s.t + REVEAL_TOL_MS),
+      )
+      .map((s) => `${String(s.t)}:${String(s['cards'])}/${String(shown(s.t))}`);
+  expect(wrong(dealing, (t) => (t < onlineAt ? live : d.reveals))).toEqual([]);
+  expect(dealing.filter((s) => s.t < onlineAt).length).toBeGreaterThan(0);
+  expect(dealing.filter((s) => s.t >= onlineAt).length).toBeGreaterThan(10);
+  const watched = (await stopSampler(watcher.page)).samples.filter(
+    (s) => s.t >= d.t + REVEAL_TOL_MS && s.t <= d.untilMs,
   );
-  expect(off.map((s) => `${String(s.t)}:${String(s['cards'])}/${String(shown(s.t))}`)).toEqual([]);
-  expect(samples.filter((s) => s.t >= cutAt && s.t <= d.untilMs).length).toBeGreaterThan(10);
+  expect(wrong(watched, () => live)).toEqual([]);
+  expect(watched.length).toBeGreaterThan(20);
 
   // 不自動補送：伺服器收到的注沒有重複；斷網中確認的那注（和）始終沒有送到
   const got = wire.betsReceived();

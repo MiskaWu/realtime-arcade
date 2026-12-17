@@ -113,7 +113,7 @@
 |---|---|---|---|
 | 下注中，按確認之前 | 無事 | 未確認的籌碼已收回 | 提示籌碼已收回、沒有送出，重連後可以再押 `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
 | 下注中，送出後、收到回覆前 | 截止前收到就照常處理 | 快照有這注就顯示狀態；沒有就是「未送達，未扣積分」；不自動補送 | 兩種都做：伺服器一送出收下就切斷（重連後顯示已收下），斷網中確認再切斷（提示沒有送到、沒有扣積分，積分不變）；伺服器收到的注沒有重複 `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
-| 已截止、發牌中 | 本局照常進行 | 已翻開的牌，其餘依原時刻翻 | 第一張翻開後切斷，每個畫面翻開的牌數符合伺服器的翻牌時刻（誤差 300 ms） `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
+| 已截止、發牌中 | 本局照常進行 | 已翻開的牌，其餘依原時刻翻 | 第一張翻開後切斷，翻開的牌不早於伺服器的翻牌時刻，接回來之後符合翻牌時刻（誤差 300 ms） `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
 | 結算中、結果展示中 | 照常結算入帳 | 結果、回報與新餘額 | 結果展示中切斷，回來的結果那句、三區的籤與積分和伺服器一致 `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
 | 錯過一局以上 | 每局照常結算 | 最近一局有自己注的結果 | 押注後斷網，錯過那局的結算與下一整局，回來時「上一局…」的提示與積分和快照一致 `games/baccarat/web/e2e/disconnect.spec.ts`，由 `make verify-l4` 執行 |
 
