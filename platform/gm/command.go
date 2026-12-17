@@ -169,7 +169,7 @@ var effects = map[Action]func(ctx context.Context, x *execution, intent Record) 
 		return x.post(ctx, intent.EffectKey, intent.Input, intent.At, intent.Pin)
 	},
 	ActionApprove: func(ctx context.Context, x *execution, intent Record) verdict {
-		all, _, err := x.requests(ctx)
+		all, _, err := x.requests(ctx, x.actor)
 		if err != nil {
 			return verdict{err: err}
 		}

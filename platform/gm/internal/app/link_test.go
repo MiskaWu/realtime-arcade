@@ -202,7 +202,7 @@ func TestLinksStayInsideEdge(t *testing.T) {
 func TestStagingDemoCannotTouchBaccarat(t *testing.T) {
 	t.Parallel()
 	cfg, f := linked(t)
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestLinksNeedGMBundle(t *testing.T) {
 	if _, err := app.Links(wrong, clock{}.Now); err == nil {
 		t.Error("別人的憑據要報錯")
 	}
-	if _, err := app.New(missing, nil, clock{}, nil); err == nil {
+	if _, err := app.New(t.Context(), missing, nil, clock{}, nil); err == nil {
 		t.Error("憑據檔不存在時服務要起不來")
 	}
 }
@@ -335,7 +335,7 @@ func TestLinksReachEachSlotsTitle(t *testing.T) {
 func TestStagingSlotsTitlesConnected(t *testing.T) {
 	t.Parallel()
 	cfg, f := linkTo(t, "slots", app.SlotsTitles()...)
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

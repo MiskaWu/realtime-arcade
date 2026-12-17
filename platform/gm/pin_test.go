@@ -64,7 +64,7 @@ func newPinnedEnv(t *testing.T) (*env, *pinnedLedger) {
 	pl := &pinnedLedger{Ledger: e.ledger, next: "a/boot-1", live: "a/boot-1"}
 	ledgers := e.deps()
 	ledgers[game] = pl
-	svc, err := gm.New(policy(), gm.Deps{Ledgers: ledgers, Audit: e.audit, Clock: e.clock})
+	svc, err := gm.New(policy(), gm.Deps{Ledgers: ledgers, Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatalf("建服務：%v", err)
 	}

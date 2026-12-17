@@ -137,9 +137,12 @@
   const writeFail = (status, data) => {
     switch (status) {
       case 503:
-        return data && data.code === "store_full"
-          ? "示範資料存滿了，這次沒有生效；要等下一次部署清空才能再寫，查詢照常可以用。"
-          : "這個環境關閉了寫入，沒有生效。";
+        if (data && data.code === "store_full") {
+          return me && me.demo
+            ? "示範資料存滿了，這次沒有生效；要等下一次部署清空才能再寫，查詢照常可以用。"
+            : "稽核紀錄存滿了，這次沒有生效；要請管部署的人換新檔才能再寫，查餘額與申請照常可以用。";
+        }
+        return "這個環境關閉了寫入，沒有生效。";
       case 429:
         return "操作太頻繁，請一分鐘後再試。";
       case 400:

@@ -14,12 +14,23 @@ import (
 // 鏈被改、尾端被截掉、整條重算，下一次檢查就寫 Error（告警看這一行）。
 type chainWatch struct {
 	audit gm.Audit
-	log   *slog.Logger
-	last  gm.Record // 上一次寫進日誌的鏈尾；Seq 為 0 是還沒有
+	log   *slog.Logger // 帶著是哪一份（正式或示範）
+	last  gm.Record    // 上一次寫進日誌的鏈尾；Seq 為 0 是還沒有
+}
+
+// stored 是存在別處（檔案）的稽核紀錄：平常只讀新增的部分，舊內容有沒有被改要從頭重讀。
+type stored interface {
+	Check(ctx context.Context) error
 }
 
 // check 驗一次。只有 run 的那一條 goroutine 呼叫，不用鎖。
 func (w *chainWatch) check(ctx context.Context) error {
+	if s, ok := w.audit.(stored); ok {
+		if err := s.Check(ctx); err != nil {
+			w.log.ErrorContext(ctx, "稽核鏈驗證失敗：儲存的內容不對", "err", err)
+			return fmt.Errorf("重讀稽核紀錄：%w", err)
+		}
+	}
 	rs, err := w.audit.List(ctx, gm.Filter{})
 	if err != nil {
 		w.log.ErrorContext(ctx, "稽核鏈：讀不到稽核紀錄", "err", err)

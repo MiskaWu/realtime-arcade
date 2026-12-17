@@ -64,3 +64,17 @@ test('「重新整理」只抓上次之後的，新的排到最上面', async ({
     '第二筆',
   );
 });
+
+// 正式帳號的稽核紀錄存在檔案裡（驗收 g-gm-audit-file AF2）：重新部署之後重新登入，之前做的事與等著決定的申請都還在。
+test('服務重開之後，之前的稽核紀錄與待決申請都還在', async ({ page, gm }) => {
+  const ops = await gm.login('ops');
+  await gm.adjust(ops, 'p-keep', 500, '重開之前');
+  await gm.adjust(ops, 'p-keep', 2000, '重開之前的申請');
+  await gm.restart();
+  await openAs(page, gm, 'ops');
+  await expect(page.locator('#open-count')).toHaveText('1');
+  await page.click('#nav-audit');
+  const reasons = page.locator('#audit-rows tr [data-f="reason"]');
+  await expect(reasons.filter({ hasText: '重開之前' }).first()).toBeVisible();
+  expect((await seqs(page)).length).toBeGreaterThanOrEqual(3);
+});

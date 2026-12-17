@@ -70,7 +70,7 @@ func run(logger *slog.Logger, lookup func(string) (string, bool)) error {
 }
 
 // newService 讀設定並組起 GM 服務，頁面掛在同一個埠。
-func newService(_ context.Context, logger *slog.Logger, lookup func(string) (string, bool)) (service, error) {
+func newService(ctx context.Context, logger *slog.Logger, lookup func(string) (string, bool)) (service, error) {
 	cfg, err := app.Load(lookup)
 	if err != nil {
 		return service{}, fmt.Errorf("設定：%w", err)
@@ -81,7 +81,7 @@ func newService(_ context.Context, logger *slog.Logger, lookup func(string) (str
 	}
 	// 頁面的 /gm/readyz 跟著服務的排空狀態走：a 在開始服務之前就指定好了，請求進來時一定不是 nil。
 	var a *app.App
-	a, err = app.New(cfg, logger, realClock{}, newHandler(p, func() bool { return a.Draining() }))
+	a, err = app.New(ctx, cfg, logger, realClock{}, newHandler(p, func() bool { return a.Draining() }))
 	if err != nil {
 		return service{}, fmt.Errorf("組 GM 服務：%w", err)
 	}

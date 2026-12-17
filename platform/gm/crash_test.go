@@ -28,7 +28,7 @@ func crashEnv(t *testing.T, skip int) *env {
 // sameAs 是共用同一份帳本、稽核紀錄與時鐘、換了規定的服務（例如重啟成另一份設定）。
 func (e *env) sameAs(t *testing.T, p gm.Policy) *gm.Service {
 	t.Helper()
-	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: e.audit, Clock: e.clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,13 +173,13 @@ func TestWritesDisabledHoldsDanglingIntent(t *testing.T) {
 			ledger := &flakyLedger{Ledger: e.ledger}
 			books := e.deps()
 			books[game] = ledger
-			on, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, Clock: e.clock})
+			on, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, DemoAudit: e.demo, Clock: e.clock})
 			if err != nil {
 				t.Fatal(err)
 			}
 			p := policy()
 			p.Writes = false
-			off, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, Clock: e.clock})
+			off, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -242,7 +242,7 @@ func TestRetryPostsTheSameTransaction(t *testing.T) {
 	log := &postLog{Ledger: e.ledger}
 	books := e.deps()
 	books[game] = log
-	svc, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, Clock: e.clock})
+	svc, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: flaky, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestApproveAfterGameRemoved(t *testing.T) {
 	p.Games = []gm.GameID{game}
 	books := e.deps()
 	delete(books, "slots")
-	svc, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, Clock: e.clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

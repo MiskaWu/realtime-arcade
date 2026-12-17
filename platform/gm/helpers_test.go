@@ -53,7 +53,8 @@ type env struct {
 	svc     *gm.Service
 	ledger  *memstore.Ledger // 百家樂（game）的帳
 	ledgers map[gm.GameID]*memstore.Ledger
-	audit   *memstore.Audit
+	audit   *memstore.Audit // 正式帳號的
+	demo    *memstore.Audit // 示範身分的
 	clock   *fakeClock
 }
 
@@ -70,12 +71,12 @@ func newEnv(t *testing.T) *env {
 func newEnvWith(t *testing.T, p gm.Policy, wrap func(gm.Audit) gm.Audit) *env {
 	t.Helper()
 	books := map[gm.GameID]*memstore.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()}
-	e := &env{ledger: books[game], ledgers: books, audit: memstore.NewAudit(), clock: &fakeClock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}}
+	e := &env{ledger: books[game], ledgers: books, audit: memstore.NewAudit(), demo: memstore.NewAudit(), clock: &fakeClock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}}
 	var a gm.Audit = e.audit
 	if wrap != nil {
 		a = wrap(a)
 	}
-	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: a, Clock: e.clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: a, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatalf("建服務：%v", err)
 	}
@@ -99,9 +100,14 @@ func (e *env) balance(t *testing.T, a gm.Account) int64 {
 	return v
 }
 
-func (e *env) records(t *testing.T) []gm.Record {
+// records 是正式帳號的那一份稽核紀錄；示範身分的在 demoRecords。
+func (e *env) records(t *testing.T) []gm.Record { t.Helper(); return listAll(t, e.audit) }
+
+func (e *env) demoRecords(t *testing.T) []gm.Record { t.Helper(); return listAll(t, e.demo) }
+
+func listAll(t *testing.T, a gm.Audit) []gm.Record {
 	t.Helper()
-	rs, err := e.audit.List(t.Context(), gm.Filter{})
+	rs, err := a.List(t.Context(), gm.Filter{})
 	if err != nil {
 		t.Fatalf("讀稽核紀錄：%v", err)
 	}

@@ -209,7 +209,7 @@ func TestDisabledAccountCannotRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	audit := memstore.NewAudit()
-	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: book, slots: memstore.NewLedger()}, Audit: audit, Clock: c})
+	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: book, slots: memstore.NewLedger()}, Audit: audit, DemoAudit: memstore.NewAudit(), Clock: c})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestDisabledAccountCannotRetry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return &harness{t: t, api: a, clock: c, audit: audit}
+		return &harness{t: t, api: a, clock: c}
 	}
 	before := build(accounts)
 	ops := before.mustSignIn("ops-ming", key(1))

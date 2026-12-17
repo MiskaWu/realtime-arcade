@@ -185,13 +185,15 @@ func TestDemoActorsAreMarked(t *testing.T) {
 	demo := gm.Actor{ID: "demo-zhe", Roles: []gm.Role{gm.RoleSupport}, Demo: true}
 	e.mustDo(t, demo, adjust("d", "p1", 10))
 	e.mustDo(t, support, adjust("r", "p1", 10))
-	rs := e.records(t)
-	marks := map[gm.CommandID]bool{}
-	for _, r := range rs {
-		marks[r.Command] = r.Demo
-	}
-	if !marks["d"] || marks["r"] {
-		t.Errorf("示範標記 %v，要只有 d 是示範", marks)
+	rs := e.demoRecords(t)
+	for name, c := range map[string]struct {
+		rs   []gm.Record
+		cmd  gm.CommandID
+		demo bool
+	}{"示範": {rs, "d", true}, "正式": {e.records(t), "r", false}} {
+		if len(c.rs) != 2 || slices.ContainsFunc(c.rs, func(r gm.Record) bool { return r.Command != c.cmd || r.Demo != c.demo }) {
+			t.Errorf("%s的那一份 %+v，要只有 %s 的意圖與結果、標記 %v", name, c.rs, c.cmd, c.demo)
+		}
 	}
 	if err := gm.VerifyChain(rs); err != nil {
 		t.Fatal(err)
@@ -227,7 +229,7 @@ func TestWritesDisabledMarksOnlyHeldIntents(t *testing.T) {
 // sameAsWith 和 sameAs 相同，另外換掉各款遊戲的帳。
 func (e *env) sameAsWith(t *testing.T, p gm.Policy, books map[gm.GameID]gm.Ledger) *gm.Service {
 	t.Helper()
-	svc, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, Clock: e.clock})
+	svc, err := gm.New(p, gm.Deps{Ledgers: books, Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

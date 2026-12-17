@@ -103,7 +103,7 @@ func TestAccountsConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s：%v", name, err)
 		}
-		if _, err := app.New(cfg, nil, clock{}, nil); err == nil {
+		if _, err := app.New(t.Context(), cfg, nil, clock{}, nil); err == nil {
 			t.Errorf("%s：服務要起不來", name)
 		}
 	}
@@ -115,7 +115,7 @@ func TestStagingAccountAdjustsBaccarat(t *testing.T) {
 	t.Parallel()
 	cfg, f := linked(t)
 	cfg.Accounts = writeAccounts(t, accountsYAML())
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,8 +51,9 @@ var ErrIntentHeld = errors.New("意圖留著，寫入打開後用同一個編號
 // 儲存端的錯。
 var (
 	ErrDuplicateCommand = errors.New("這個指令編號已經有稽核紀錄")
+	ErrStale            = errors.New("判斷之後有別的紀錄先寫進來") // Audit.Append 帶了 Seq：沒有附加，重新讀、重新判斷
 	ErrCorrupt          = errors.New("稽核紀錄壞了")
-	ErrStoreFull        = errors.New("記憶體裡的紀錄到了筆數上限") // 記憶體版的儲存（memstore）：新的指令與交易不收，重新部署後清空
+	ErrStoreFull        = errors.New("紀錄到了筆數上限") // 新的指令與交易不收：記憶體版重新部署後清空，檔案版要人換新檔（README「稽核紀錄存在哪裡」）
 )
 
 // Code 是被拒的原因寫進稽核紀錄時的代碼。

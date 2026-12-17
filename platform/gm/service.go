@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -34,8 +34,10 @@ const MaxAdjustLimit = 1_000_000_000_000
 type Deps struct {
 	Ledgers map[GameID]Ledger       // 每款有積分的遊戲一本帳；Policy.Games 除了 NoPoints 的每一款都要有，NoPoints 的不能有
 	Matches map[GameID]MatchRecords // 接上局紀錄查詢的遊戲；只能給 Policy.Games 裡、而且在 NoDemo 的（示範身分查不到真人的局紀錄）
-	Audit   Audit
-	Clock   Clock
+	Audit   Audit                   // 正式帳號的稽核紀錄
+	// DemoAudit 是示範身分的稽核紀錄，和正式的分開放（ADR-0005 決策 9）：示範登入人人可用、每次部署重置，正式的要留下來。
+	DemoAudit Audit
+	Clock     Clock
 }
 
 // Actor 是發出請求的 GM 帳號與它的角色（由登入那一層給，服務不信任其他來源）。
@@ -62,14 +64,14 @@ type Service struct {
 	policy  Policy
 	ledgers map[GameID]Ledger
 	matches map[GameID]MatchRecords
-	audit   Audit
+	audit   Audit // 正式帳號的
+	demo    Audit // 示範身分的
 	clock   Clock
-	lookups atomic.Uint64 // 查詢編號的流水號
 }
 
 // New 檢查規定與連接埠後建立服務。
 func New(p Policy, d Deps) (*Service, error) {
-	if d.Audit == nil || d.Clock == nil {
+	if d.Audit == nil || d.DemoAudit == nil || d.Clock == nil {
 		return nil, fmt.Errorf("連接埠沒接齊：%w", ErrInvalid)
 	}
 	if len(p.Games) == 0 || slices.ContainsFunc(p.Games, func(g GameID) bool { return !ValidID(string(g)) }) {
@@ -92,7 +94,7 @@ func New(p Policy, d Deps) (*Service, error) {
 		}
 	}
 	p.Games, p.NoDemo, p.NoPoints = slices.Clone(p.Games), slices.Clone(p.NoDemo), slices.Clone(p.NoPoints)
-	return &Service{policy: p, ledgers: ledgers, matches: matches, audit: d.Audit, clock: d.Clock}, nil
+	return &Service{policy: p, ledgers: ledgers, matches: matches, audit: d.Audit, demo: d.DemoAudit, clock: d.Clock}, nil
 }
 
 // ledgersOf 是有積分的遊戲各一本帳：NoPoints 要在清單上、不能有帳本；其他每一款都要有。
@@ -141,8 +143,11 @@ func matchesOf(p Policy, d Deps) (map[GameID]MatchRecords, error) {
 //     帳本以交易鍵冪等，所以重送記帳不會生效第二次；交給帳本的內容（含時間）每次都從意圖算，和第一次一模一樣。
 //
 // 帳號與指令編號的格式、帳號的角色組合（CheckRoles）每次都驗：角色設定衝突的帳號什麼都不能做，連完成自己的意圖也不行。
+//
+// 換版時兩份服務同時寫同一份稽核紀錄，這裡的鎖只管得到自己這一份。所以判斷是照「目前最後一筆」做的，寫入時帶著它：
+// 判斷之後有別的紀錄先寫進來（ErrStale）就從頭再判斷一次，兩位核准人在兩份服務上同時核准同一筆，只有一位成功。
 func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
-	id, action, in := c.header()
+	id, _, _ := c.header()
 	if !ValidID(string(a.ID)) || !ValidID(string(id)) {
 		return Result{}, fmt.Errorf("帳號 %q 的指令 %q：%w", a.ID, id, ErrInvalid)
 	}
@@ -151,9 +156,33 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	prior, err := s.audit.List(ctx, Filter{Command: id})
+	for range maxRejudge {
+		res, err := s.judge(ctx, a, c)
+		if !errors.Is(err, ErrStale) {
+			return res, err
+		}
+	}
+	return Result{}, fmt.Errorf("指令 %q 判斷了 %d 次，每次都有別的紀錄先寫進來：%w", id, maxRejudge, ErrStale)
+}
+
+// maxRejudge 是一道指令最多重新判斷幾次；每一次都代表別份服務寫成了一筆，平常一次就過。
+const maxRejudge = 20
+
+// judge 是 Do 的一次嘗試：照目前最後一筆紀錄判斷並寫下決定；判斷到寫入之間有別的紀錄先進來就回 ErrStale，什麼都沒做。
+func (s *Service) judge(ctx context.Context, a Actor, c Command) (Result, error) {
+	id, action, in := c.header()
+	audit := s.own(a)
+	last, err := audit.List(ctx, Filter{Last: 1})
 	if err != nil {
-		return Result{}, fmt.Errorf("查指令 %q 的紀錄：%w", id, err)
+		return Result{}, fmt.Errorf("讀稽核紀錄的最後一筆：%w", err)
+	}
+	var next uint64 = 1
+	if len(last) > 0 {
+		next = last[0].Seq + 1
+	}
+	prior, err := s.prior(ctx, a, id)
+	if err != nil {
+		return Result{}, err
 	}
 	x := &execution{Service: s, actor: a, now: s.clock.Now().UTC().Truncate(time.Microsecond)}
 	if len(prior) > 0 {
@@ -175,7 +204,9 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 	if v.err != nil {
 		return Result{}, fmt.Errorf("指令 %q：%w", id, v.err)
 	}
-	rec, err := s.audit.Append(ctx, x.record(id, action, in, v))
+	rec := x.record(id, action, in, v)
+	rec.Seq = next
+	rec, err = audit.Append(ctx, rec)
 	if err != nil {
 		return Result{}, fmt.Errorf("寫指令 %q 的稽核紀錄：%w", id, err)
 	}
@@ -183,6 +214,37 @@ func (s *Service) Do(ctx context.Context, a Actor, c Command) (Result, error) {
 		return resultOf(rec, false)
 	}
 	return x.finish(ctx, rec)
+}
+
+// own 是 a 寫的那一份稽核紀錄：示範身分做的事永遠不會進正式的那一份。
+func (s *Service) own(a Actor) Audit {
+	if a.Demo {
+		return s.demo
+	}
+	return s.audit
+}
+
+// seen 是 a 讀得到的稽核紀錄。示範登入人人可用，所以示範身分只有示範那一份，看不到正式帳號做過什麼、對哪些玩家；正式帳號兩份都看得到。
+func (s *Service) seen(a Actor) []Audit {
+	if a.Demo {
+		return []Audit{s.demo}
+	}
+	return []Audit{s.audit, s.demo}
+}
+
+// prior 是這個編號已經有的紀錄。示範與正式共用同一組編號（帳本的交易鍵由它組成），所以兩份都查；
+// 在另一份的那一筆，帳號的示範標記一定不同，Do 當成編號衝突。
+func (s *Service) prior(ctx context.Context, a Actor, id CommandID) ([]Record, error) {
+	for _, log := range [...]Audit{s.own(a), s.own(Actor{Demo: !a.Demo})} {
+		rs, err := log.List(ctx, Filter{Command: id})
+		if err != nil {
+			return nil, fmt.Errorf("查指令 %q 的紀錄：%w", id, err)
+		}
+		if len(rs) > 0 {
+			return rs, nil
+		}
+	}
+	return nil, nil
 }
 
 // finish 照意圖紀錄做副作用（記帳），再寫結果。只讀意圖與不會變的紀錄，不看現在的權限、額度、內容的規定與申請狀態：
@@ -202,11 +264,26 @@ func (x *execution) finish(ctx context.Context, intent Record) (Result, error) {
 	if v.err != nil {
 		return Result{}, fmt.Errorf("指令 %q：%w", intent.Command, v.err)
 	}
-	rec, err := x.audit.Append(ctx, x.record(intent.Command, intent.Action, intent.Input, v))
+	rec, err := x.own(x.actor).Append(ctx, x.record(intent.Command, intent.Action, intent.Input, v))
+	if errors.Is(err, ErrDuplicateCommand) { // 別份服務先完成了同一個意圖：帳本照交易鍵只記一次，回它寫下的結果
+		return x.finished(ctx, intent.Command)
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("寫指令 %q 的結果：%w", intent.Command, err)
 	}
 	return resultOf(rec, false)
+}
+
+// finished 是這個編號已經寫下的結果。
+func (x *execution) finished(ctx context.Context, id CommandID) (Result, error) {
+	rs, err := x.prior(ctx, x.actor, id)
+	if err != nil {
+		return Result{}, err
+	}
+	if len(rs) == 0 || rs[len(rs)-1].Outcome == OutcomeApplying {
+		return Result{}, fmt.Errorf("指令 %q 說已經有結果，卻讀不到：%w", id, ErrCorrupt)
+	}
+	return resultOf(rs[len(rs)-1], true)
 }
 
 // record 是這一次執行要寫的稽核紀錄。
@@ -248,7 +325,7 @@ func (s *Service) Requests(ctx context.Context, a Actor) ([]Request, error) {
 	if err := authorize(a, ActionViewRequests); err != nil {
 		return nil, err
 	}
-	all, order, err := s.requests(ctx)
+	all, order, err := s.requests(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -256,21 +333,30 @@ func (s *Service) Requests(ctx context.Context, a Actor) ([]Request, error) {
 	out := make([]Request, 0, len(order))
 	for _, id := range order {
 		r := *all[id]
-		if !visible(a, r.Demo) {
-			continue // 示範身分只看得到示範身分提出的申請
-		}
 		r.State = r.StateAt(now)
 		out = append(out, r)
 	}
+	slices.SortStableFunc(out, func(x, y Request) int { return x.CreatedAt.Compare(y.CreatedAt) })
 	return out, nil
 }
 
-func (s *Service) requests(ctx context.Context) (map[RequestID]*Request, []RequestID, error) {
-	rs, err := s.audit.List(ctx, Filter{})
-	if err != nil {
-		return nil, nil, fmt.Errorf("讀稽核紀錄：%w", err)
+// requests 是 a 看得到的申請（seen），由稽核紀錄推出來；每一份紀錄裡照提出的順序。
+func (s *Service) requests(ctx context.Context, a Actor) (map[RequestID]*Request, []RequestID, error) {
+	all := map[RequestID]*Request{}
+	var order []RequestID
+	for _, log := range s.seen(a) {
+		rs, err := log.List(ctx, Filter{})
+		if err != nil {
+			return nil, nil, fmt.Errorf("讀稽核紀錄：%w", err)
+		}
+		reqs, ids, err := foldRequests(rs)
+		if err != nil {
+			return nil, nil, err
+		}
+		maps.Copy(all, reqs)
+		order = append(order, ids...)
 	}
-	return foldRequests(rs)
+	return all, order, nil
 }
 
 // authorize 檢查讀取動作的權限。
@@ -347,17 +433,17 @@ func (x *execution) post(ctx context.Context, key string, in Input, at time.Time
 
 // decidable 找出一筆可以決定（核准或駁回）的申請；不行時回寫進紀錄的拒絕。決定的人不能是提出的人：
 // 角色設定已經讓同一個帳號不能同時提出與決定（CheckRoles），這裡擋的是同一個帳號後來換了角色。
-// 示範身分看不到正式帳號的申請（和 Requests 的過濾同一條）：決定它和決定不存在的申請一樣，回應與紀錄都分不出來。
+// 示範身分看不到正式帳號的申請（它讀不到正式的那一份稽核紀錄，seen）：決定它和決定不存在的申請一樣，回應與紀錄都分不出來。
 // 反過來，正式帳號看得到示範的申請、但不能決定（demo_request）：示範提出者人人可登，正式核准人一旦能核准它，
 // 一個人就湊得出雙人核准；接上真帳本之前提出的示範申請（換上持久儲存後會留下來）也就進了真帳本。
 func (x *execution) decidable(ctx context.Context, id RequestID) (Request, verdict, bool) {
-	all, _, err := x.requests(ctx)
+	all, _, err := x.requests(ctx, x.actor)
 	if err != nil {
 		return Request{}, verdict{err: err}, false
 	}
 	req, ok := all[id]
 	switch {
-	case !ok || !visible(x.actor, req.Demo):
+	case !ok:
 		return Request{}, withRequest(refused(ErrNoRequest), id, ""), false
 	case req.Demo && !x.actor.Demo:
 		return *req, withRequest(refused(ErrDemoRequest), id, ""), false
@@ -385,7 +471,7 @@ func (x *execution) demoBlocked(g GameID) bool {
 // 算的是意圖紀錄（決定記帳的那一刻）：記帳途中中斷、還沒有結果的也算進去，帳本拒絕的（餘額不夠、超過上限）扣回來。
 // 被拒的、成為申請的沒有意圖，不算；核准生效的也不算（那是核准紀錄，另一個人看過）。正負不互抵：加了又扣也是兩次額度。
 func (x *execution) usedQuota(ctx context.Context, g GameID, p PlayerID) (int64, error) {
-	rs, err := x.audit.List(ctx, Filter{Player: p})
+	rs, err := x.own(x.actor).List(ctx, Filter{Player: p})
 	if err != nil {
 		return 0, fmt.Errorf("查 %s 的調整紀錄：%w", p, err)
 	}

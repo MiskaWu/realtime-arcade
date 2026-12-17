@@ -3,6 +3,7 @@ package gm_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -55,29 +56,35 @@ func (f *fakeMatches) count() int {
 	return len(f.calls)
 }
 
+// lookupPolicy：搶記憶體沒有帳本、示範身分不能動。
+func lookupPolicy() gm.Policy {
+	p := policy()
+	p.Games = append(p.Games, rush)
+	p.NoPoints = []gm.GameID{rush}
+	p.NoDemo = []gm.GameID{rush}
+	return p
+}
+
 type lookupEnv struct {
 	svc     *gm.Service
-	audit   *memstore.Audit
+	audit   *memstore.Audit // 正式帳號的
+	demo    *memstore.Audit // 示範身分的
 	matches *fakeMatches
 }
 
 // newLookupEnv：百家樂與老虎機照舊有帳本；搶記憶體沒有帳本（NoPoints）、接上局紀錄，示範身分不能動（NoDemo）。
 func newLookupEnv(t *testing.T, wrap func(gm.Audit) gm.Audit) *lookupEnv {
 	t.Helper()
-	p := policy()
-	p.Games = append(p.Games, rush)
-	p.NoPoints = []gm.GameID{rush}
-	p.NoDemo = []gm.GameID{rush}
-	e := &lookupEnv{audit: memstore.NewAudit()}
+	e := &lookupEnv{audit: memstore.NewAudit(), demo: memstore.NewAudit()}
 	var a gm.Audit = e.audit
 	if wrap != nil {
 		a = wrap(a)
 	}
 	e.matches = &fakeMatches{audit: e.audit}
-	svc, err := gm.New(p, gm.Deps{
+	svc, err := gm.New(lookupPolicy(), gm.Deps{
 		Ledgers: map[gm.GameID]gm.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()},
 		Matches: map[gm.GameID]gm.MatchRecords{rush: e.matches},
-		Audit:   a, Clock: &fakeClock{now: time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)},
+		Audit:   a, DemoAudit: e.demo, Clock: &fakeClock{now: time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)},
 	})
 	if err != nil {
 		t.Fatalf("建服務：%v", err)
@@ -88,12 +95,8 @@ func newLookupEnv(t *testing.T, wrap func(gm.Audit) gm.Audit) *lookupEnv {
 
 func (e *lookupEnv) lookups(t *testing.T) []gm.Record {
 	t.Helper()
-	rs, err := e.audit.List(t.Context(), gm.Filter{})
-	if err != nil {
-		t.Fatal(err)
-	}
 	var out []gm.Record
-	for _, r := range rs {
+	for _, r := range e.records(t) {
 		if r.Action == gm.ActionViewMatches {
 			out = append(out, r)
 		}
@@ -152,11 +155,7 @@ func TestLookupWritesAuditBeforeAsking(t *testing.T) {
 
 func (e *lookupEnv) records(t *testing.T) []gm.Record {
 	t.Helper()
-	rs, err := e.audit.List(t.Context(), gm.Filter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return rs
+	return slices.Concat(listAll(t, e.audit), listAll(t, e.demo))
 }
 
 // 驗收 ML5：只有客服與營運能查；檢視、核准被拒，不寫紀錄、不問遊戲。
@@ -266,7 +265,7 @@ func TestLookupNeedsAConnectedGame(t *testing.T) {
 	}
 }
 
-// 驗收 ML6：稽核紀錄寫不進去（例如記憶體版滿了）就不查。
+// 驗收 ML6：稽核紀錄寫不進去（例如滿了）就不查。
 func TestLookupWithoutAuditDoesNotAsk(t *testing.T) {
 	t.Parallel()
 	e := newLookupEnv(t, func(a gm.Audit) gm.Audit { return failingAudit{a} })
@@ -283,6 +282,25 @@ type failingAudit struct{ gm.Audit }
 
 func (failingAudit) Append(context.Context, gm.Record) (gm.Record, error) {
 	return gm.Record{}, gm.ErrStoreFull
+}
+
+// 稽核紀錄留過重新啟動：新啟動的服務（換版時也可能兩份同時）在同一刻查，編號不會和之前的撞。
+func TestLookupIDsSurviveRestart(t *testing.T) {
+	t.Parallel()
+	e := newLookupEnv(t, nil)
+	for i := range 3 {
+		svc, err := gm.New(lookupPolicy(), gm.Deps{
+			Ledgers: map[gm.GameID]gm.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()},
+			Matches: map[gm.GameID]gm.MatchRecords{rush: e.matches},
+			Audit:   e.audit, DemoAudit: e.demo, Clock: &fakeClock{now: time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.Match(t.Context(), support, detailQuery()); err != nil {
+			t.Errorf("第 %d 次啟動之後查：%v", i+1, err)
+		}
+	}
 }
 
 // 驗收 ML6：遊戲那邊失敗或逾時，紀錄照樣留著，錯誤原樣往上傳。
@@ -354,7 +372,7 @@ func TestNewChecksLookupPolicy(t *testing.T) {
 		return p, gm.Deps{
 			Ledgers: map[gm.GameID]gm.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()},
 			Matches: map[gm.GameID]gm.MatchRecords{rush: &fakeMatches{}},
-			Audit:   memstore.NewAudit(), Clock: &fakeClock{},
+			Audit:   memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: &fakeClock{},
 		}
 	}
 	if p, d := ok(); func() error { _, err := gm.New(p, d); return err }() != nil {

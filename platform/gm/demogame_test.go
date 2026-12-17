@@ -3,10 +3,12 @@ package gm_test
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/auditlog"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/memstore"
 )
 
@@ -45,8 +47,12 @@ func TestDemoCannotTouchLiveGames(t *testing.T) {
 		t.Fatalf("示範身分被拒之後申請是 %v，要還在等", st)
 	}
 	want := map[gm.CommandID]gm.Code{"d1": "demo_game", "a1": "no_request", "r1": "no_request"}
-	for _, r := range e.records(t) {
-		if r.Demo && (r.Outcome != gm.OutcomeRefused || r.Code != want[r.Command]) {
+	rs := e.demoRecords(t)
+	if len(rs) != len(want) {
+		t.Errorf("示範身分有 %d 筆紀錄，要 %d 筆", len(rs), len(want))
+	}
+	for _, r := range rs {
+		if r.Outcome != gm.OutcomeRefused || r.Code != want[r.Command] {
 			t.Errorf("示範身分的紀錄 %+v 要是被拒、代碼 %s", r, want[r.Command])
 		}
 	}
@@ -60,8 +66,8 @@ func TestDemoCannotTouchLiveGames(t *testing.T) {
 	}
 }
 
-// 示範身分只讀得到示範身分做的事：稽核紀錄、懸著的意圖、申請、玩家的調整明細都濾掉正式帳號的紀錄，
-// 訪客看不到正式帳號做過什麼、對哪些玩家。正式帳號照樣看得到全部。
+// 示範與正式的稽核紀錄是兩份（ADR-0005 決策 9）。示範身分只讀得到示範那一份：稽核紀錄、懸著的意圖、申請、玩家的調整明細
+// 都沒有正式帳號的，訪客看不到正式帳號做過什麼、對哪些玩家。正式帳號的稽核紀錄只有正式的；申請與調整明細兩邊都看得到。
 func TestDemoSeesOnlyDemoRecords(t *testing.T) {
 	t.Parallel()
 	e := newLiveEnv(t)
@@ -102,8 +108,20 @@ func TestDemoSeesOnlyDemoRecords(t *testing.T) {
 	if len(v.Adjustments) != 1 || v.Adjustments[0].Command != "demo-1" {
 		t.Errorf("示範身分讀到的調整明細 %+v，只要 demo-1", v.Adjustments)
 	}
-	if all, _ := e.svc.AuditLog(t.Context(), operator, 0, 0); len(all) != 6 {
-		t.Errorf("正式帳號讀到 %d 筆，要全部 6 筆", len(all))
+	all, err := e.svc.AuditLog(t.Context(), operator, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 || slices.ContainsFunc(all, func(r gm.Record) bool { return r.Demo }) { // real-1 的意圖與結果、real-big 成為申請
+		t.Errorf("正式帳號讀到 %+v，要 3 筆正式的", all)
+	}
+	for name, rs := range map[string][]gm.Record{"正式": e.records(t), "示範": e.demoRecords(t)} {
+		if err := gm.VerifyChain(rs); err != nil || len(rs) != 3 {
+			t.Errorf("%s那一份 %d 筆、%v，要 3 筆、各自串得起來", name, len(rs), err)
+		}
+	}
+	if v, _ := e.svc.Player(t.Context(), support, "slots", "p1"); len(v.Adjustments) != 2 {
+		t.Errorf("正式帳號讀到的調整明細 %+v，要兩邊各一筆", v.Adjustments)
 	}
 	if all, _ := e.svc.Requests(t.Context(), approver); len(all) != 2 {
 		t.Errorf("正式帳號讀到 %d 筆申請，要 2 筆", len(all))
@@ -118,7 +136,7 @@ func TestDemoDanglingIsFiltered(t *testing.T) {
 	slots := &flakyLedger{Ledger: memstore.NewLedger()}
 	svc, err := gm.New(p, gm.Deps{
 		Ledgers: map[gm.GameID]gm.Ledger{game: memstore.NewLedger(), "slots": slots},
-		Audit:   memstore.NewAudit(), Clock: &fakeClock{now: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)},
+		Audit:   memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: &fakeClock{now: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +164,7 @@ func TestNoDemoMustBeKnownGames(t *testing.T) {
 	t.Parallel()
 	deps := gm.Deps{
 		Ledgers: map[gm.GameID]gm.Ledger{game: memstore.NewLedger(), "slots": memstore.NewLedger()},
-		Audit:   memstore.NewAudit(), Clock: &fakeClock{},
+		Audit:   memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: &fakeClock{},
 	}
 	p := policy()
 	p.NoDemo = []gm.GameID{game}
@@ -178,7 +196,7 @@ func TestDemoCannotDecideRealRequests(t *testing.T) {
 
 	// 被拒的紀錄：拿掉編號與時間之後，決定正式申請和決定不存在的申請一模一樣。
 	byCmd := map[gm.CommandID]gm.Record{}
-	for _, r := range e.records(t) {
+	for _, r := range e.demoRecords(t) {
 		byCmd[r.Command] = r
 	}
 	shape := func(r gm.Record) gm.Record {
@@ -213,7 +231,7 @@ func TestRealDoesNotExpireDemoRequests(t *testing.T) {
 		t.Fatalf("過期的示範申請列出時是 %v，要過期", st)
 	}
 	expired := func() (n int) {
-		for _, r := range e.records(t) {
+		for _, r := range slices.Concat(e.records(t), e.demoRecords(t)) {
 			if r.Request == "demo-big" && r.Event == gm.EventExpired {
 				n++
 			}
@@ -291,5 +309,22 @@ func TestDemoCannotDecideAfterGameConnected(t *testing.T) {
 	}
 	if st := e.request(t, "demo-big").State; st != gm.StatePending {
 		t.Errorf("被拒之後申請是 %v，要還在等", st)
+	}
+}
+
+// 訪客把示範那一份稽核紀錄寫滿，只擋示範身分自己：正式帳號照常（以前共用一份，會一起被擋）。
+func TestDemoFullDoesNotBlockReal(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	for i := range auditlog.MaxRecords {
+		r := gm.Record{Actor: demoSupport.ID, Demo: true, Command: gm.CommandID(fmt.Sprintf("fill-%d", i)), Action: gm.ActionAdjust, Outcome: gm.OutcomeRefused}
+		if _, err := e.demo.Append(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.wantErr(t, demoSupport, adjust("d", "p1", 10), gm.ErrStoreFull)
+	e.mustDo(t, support, adjust("r", "p1", 10))
+	if got := e.balance(t, wallet("p1")); got != 10 {
+		t.Errorf("正式帳號調整之後餘額 %d，要 10", got)
 	}
 }
