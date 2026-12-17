@@ -371,13 +371,14 @@ has_line "預備包的搶記憶體帶位子" "$qp/$project-memory-rush@.containe
 has_line "預備包的搶記憶體掛自己的內部連線憑據" "$qp/$project-memory-rush@.container" "Secret=${project}_svc_memory_rush,type=mount,target=svc"
 has_line "預備包的搶記憶體掛自己的營運金鑰" "$qp/$project-memory-rush@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY"
 has_line "預備包的營運後台掛搶記憶體的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH"
-# 演練憑證（驗收 d-backoffice-real BR14、BR16）：表上給百家樂與搶記憶體各自的一行；沒給的遊戲與平台服務沒有
+# 演練憑證（驗收 d-backoffice-real BR14、BR16，d-slots-drill SD1）：表上給三款各自的一行；平台服務沒有
 has_line "預備包的百家樂掛自己的演練憑證" "$qp/$project-x-baccarat@.container" "Secret=${project}_drill_key_baccarat,type=env,target=MR_DRILL_KEY"
+has_line "預備包的老虎機掛自己的演練憑證" "$qp/$project-x-slots@.container" "Secret=${project}_drill_key_slots,type=env,target=MR_DRILL_KEY"
 has_line "預備包的搶記憶體掛自己的演練憑證" "$qp/$project-memory-rush@.container" "Secret=${project}_drill_key_memory_rush,type=env,target=MR_DRILL_KEY"
-if grep -qiE '^(Secret=.*drill|Environment=MR_DRILL)' "$qp/$project-x-slots@.container" "$qp/$project-x-gm@.container" "$qp/$project-x-backoffice@.container"; then
-  echo "失敗：表上沒給演練憑證的服務帶了演練憑證的行"; fail=1
+if grep -qiE '^(Secret=.*drill|Environment=MR_DRILL)' "$qp/$project-x-gm@.container" "$qp/$project-x-backoffice@.container"; then
+  echo "失敗：平台服務帶了演練憑證的行"; fail=1
 else
-  echo "通過：表上沒給演練憑證的服務（老虎機、兩個後台）沒有演練憑證的行"
+  echo "通過：平台服務（兩個後台）沒有演練憑證的行"
 fi
 for u in "$project-x-backoffice@.container" "$project-memory-rush@.container" "$project-x-slots@.container" "$project-x-baccarat@.container"; do
   has_line "${u%@.container} 的部署版本是映像的標籤" "$qp/$u" "Environment=MR_BUILD_VERSION=$tag"
@@ -493,7 +494,7 @@ bad_table "表上給了範本的資料庫密碼" "範本本來就有" 'next\tbac
 # 演練憑證（驗收 d-backoffice-real BR14）：drill_key_<遊戲> 只給那款遊戲自己、放進 MR_DRILL_KEY；改名、掛成檔案、給別的服務都擋
 bad_table "演練憑證掛成檔案" "放進環境變數" 'next\tbaccarat\tdrill_key_baccarat\tmount\tdrill_key\t-' 'drill_key_baccarat'
 bad_table "演練憑證換了變數名" "放進 MR_DRILL_KEY" 'next\tbaccarat\tdrill_key_baccarat\tenv\tMR_KEY\t-' 'drill_key_baccarat'
-bad_table "演練憑證改名" "只收 drill_key_" 'next\tslots\tslots_admin\tenv\tMR_DRILL_KEY\t-'
+bad_table "演練憑證改名" "只收 drill_key_" 'next\tslots\tslots_admin\tenv\tMR_DRILL_KEY\t-' 'drill_key_slots'
 bad_table "演練憑證的變數拿來放別的秘密" "只收 drill_key_" 'next\tbaccarat\tadmin_token\tenv\tMR_DRILL_KEY_PREVIOUS\t-'
 bad_table "遊戲掛了別款的演練憑證" "只給那款遊戲自己" 'next\tbaccarat\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-' 'drill_key_baccarat'
 bad_table "營運後台拿了百家樂的演練憑證" "只給遊戲（backoffice 不是遊戲" 'next\tbackoffice\tdrill_key_baccarat\tenv\tMR_DRILL_KEY_BACCARAT\t-'
@@ -531,7 +532,9 @@ bad_vars "老虎機開了 GM 監聽，GM 卻沒連它" "GM 要用同一個埠連
 bad_vars "GM 連百家樂的埠和百家樂開的不一樣" "GM 要用同一個埠連它" 'next\tgm\tMR_GM_BACCARAT_PORT\t9300' 'MR_GM_BACCARAT_PORT'
 bad_vars "營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY\tabc'
 bad_vars "別款的營運金鑰寫進變數表" "不寫成變數" 'next\tgm\tMR_OPS_KEY_BACCARAT\tabc'
-bad_vars "演練憑證寫進變數表" "演練憑證" 'next\tslots\tMR_DRILL_KEY\tabc'
+# 三款都有演練憑證了：先拿掉老虎機那一列，不然先撞到「兩個來源」，驗不到這條規則
+grep -vF 'drill_key_slots' "$here/secrets.tsv" >"$tmp/secrets-nodrill.tsv"
+SECRETS_TABLE=$tmp/secrets-nodrill.tsv bad_vars "演練憑證寫進變數表" "演練憑證" 'next\tslots\tMR_DRILL_KEY\tabc'
 bad_vars "平台服務開統計監聽" "只給遊戲" 'next\tbackoffice\tMR_STATS_PORT\t9100'
 # 服務名稱與埠變數的換法（驗收 g-mr-gm-lookup ML4）：和 GM 的 portVar 讀同一份例子（platform/gm/testdata/port_vars.tsv）。
 # 每一筆把 GM 連那個服務的埠設成對不上的值，per-env.sh 的成對檢查要用同一組名稱與變數報出來：遊戲那一列先查到時

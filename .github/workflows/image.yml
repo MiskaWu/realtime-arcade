@@ -363,7 +363,8 @@ jobs:
 
   drill-next:
     # 部署後的演練流量（驗收 d-backoffice-real BR14）：對依環境設定表上給了演練憑證的每一款跑一段演練 bot，
-    # 營運後台才有這一版的數字（記憶體儲存的遊戲換版歸零）。和 l6-next 同時跑：演練 bot 坐演練桌，不占真人桌。
+    # 營運後台才有這一版的數字（記憶體儲存的遊戲換版歸零）。和 l6-next 同時跑：演練 bot 坐演練桌、進演練房，不占真人的；
+    # 老虎機是單人，演練 bot 用自己的帳戶（三款 RULES.md「演練與真人不同房」）。
     # 演練憑證是 repo secret ARCADE_NEXT_DRILL_KEY_<遊戲>，只在跑演練那一步用 env 給，drill.sh 只放進 bot 的 MR_DRILL_KEY（只送 https）。
     # 表上多給一款演練憑證，這一步也要多接一個 DRILL_KEY_<遊戲>，否則 drill.sh 一輪都不跑就失敗（不會只跑一半）。
     needs: deploy-next
@@ -380,6 +381,7 @@ jobs:
       - name: 演練流量（驗收 d-backoffice-real BR14；演練編號帶這次 run）
         env:
           DRILL_KEY_BACCARAT: ${{ secrets.ARCADE_NEXT_DRILL_KEY_BACCARAT }}
+          DRILL_KEY_SLOTS: ${{ secrets.ARCADE_NEXT_DRILL_KEY_SLOTS }}
           DRILL_KEY_MEMORY_RUSH: ${{ secrets.ARCADE_NEXT_DRILL_KEY_MEMORY_RUSH }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
