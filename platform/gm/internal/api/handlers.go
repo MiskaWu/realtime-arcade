@@ -94,7 +94,7 @@ type sessionBody struct {
 
 // login 以一位示範人物登入，發一個只帶那個角色的短期權杖。
 func (a *API) login(w http.ResponseWriter, r *http.Request, c caller) {
-	if a.limited(w, a.logins, c.ip) {
+	if a.limitedSource(w, a.logins, c.ip) {
 		return
 	}
 	var body struct {

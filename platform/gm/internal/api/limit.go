@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/MiskaWu/realtime-arcade/platform/sourcelimit"
 )
 
 // 限流（每分鐘）。示範登入不用密碼，任何人都能拿到權杖，所以寫入另有全體的上限，擋住大量灌資料。
@@ -24,10 +27,26 @@ const (
 // 超過回 429，不進服務，所以不寫稽核紀錄、不問遊戲。遊戲那邊另有自己的上限（ADR-0006 決策 6）。
 const LookupsPerHour = 60
 
-// maxBuckets 是限流表的上限：滿了先清掉已補滿的桶。
-const maxBuckets = 10_000
+// maxSourceKeys 是每個來源的限流表的筆數上限（同時在用的來源數）；滿了由 sourcelimit 擠掉已經補滿或最久沒動的。
+const maxSourceKeys = 10_000
 
-// limiter 是每個 key 一個權杖桶：容量 n，每 per 補滿（平均每 per/n 補一個）。
+// sourceRate 是以來源為鍵的限流，用 platform/sourcelimit（和三款遊戲、營運後台同一套）：
+// IPv4 一個位址、IPv6 一段 /64 算一個來源，表有筆數上限。以來源為鍵的限流一律走這裡。
+type sourceRate struct {
+	rate   *sourcelimit.Rate
+	refill time.Duration // 補回一個權杖要多久（429 的 Retry-After）
+}
+
+func newSourceRate(n int, per time.Duration) (sourceRate, error) {
+	r, err := sourcelimit.NewRate(sourcelimit.RateConfig{Burst: n, Per: per, MaxKeys: maxSourceKeys})
+	if err != nil {
+		return sourceRate{}, fmt.Errorf("每個來源的限流: %w", err)
+	}
+	return sourceRate{rate: r, refill: per / time.Duration(n)}, nil
+}
+
+// limiter 是鍵為帳號或固定值（全體）的權杖桶：容量 n，每 per 補滿（平均每 per/n 補一個）。
+// 鍵只來自部署注入的帳號、四位示範身分與固定的全體鍵，筆數有限，所以不設上限；來源位址不能當它的鍵（用 sourceRate）。
 type limiter struct {
 	mu      sync.Mutex
 	n       float64
@@ -52,13 +71,6 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	defer l.mu.Unlock()
 	b, ok := l.buckets[key]
 	if !ok {
-		if len(l.buckets) >= maxBuckets {
-			for k, v := range l.buckets {
-				if now.Sub(v.last) >= l.per {
-					delete(l.buckets, k)
-				}
-			}
-		}
 		b = &bucket{tokens: l.n, last: now}
 		l.buckets[key] = b
 	}
@@ -76,20 +88,21 @@ const realIPHeader = "X-Real-IP"
 
 // clientIP 是請求的來源：對端是受信任的代理時讀 X-Real-IP（只收剛好一個、解析得了的值），否則就是對端位址。
 // X-Forwarded-For 一律不看：它由用戶端自己填，換標頭就能繞過限流。
-func clientIP(ctx context.Context, log *slog.Logger, r *http.Request, proxies []netip.Addr) string {
+// 對端位址解不開時回零值，sourcelimit 把它們歸成同一個來源；位址怎麼歸成來源（IPv6 的 /64）由 sourcelimit.Key 決定。
+func clientIP(ctx context.Context, log *slog.Logger, r *http.Request, proxies []netip.Addr) netip.Addr {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		return netip.Addr{}
 	}
-	ip := peer.Addr().Unmap()
+	ip := peer.Addr().Unmap().WithZone("")
 	if !slices.Contains(proxies, ip) {
-		return ip.String()
+		return ip
 	}
 	if vals := r.Header.Values(realIPHeader); len(vals) == 1 {
 		if addr, err := netip.ParseAddr(strings.TrimSpace(vals[0])); err == nil {
-			return addr.Unmap().String()
+			return addr.Unmap().WithZone("")
 		}
 	}
 	log.WarnContext(ctx, "受信任的代理沒有帶有效的來源位址", "proxy", ip.String())
-	return ip.String()
+	return ip
 }
