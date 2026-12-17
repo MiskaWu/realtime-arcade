@@ -184,24 +184,9 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger, clk clock.
 	})
 	a.public = &http.Server{Handler: a.api.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	a.admin = &http.Server{Handler: a.adminHandler(), ReadHeaderTimeout: 5 * time.Second}
-	// 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006）：有 MR_STATS_PORT 才開（預備站接上了的那款），沒有就不開、啟動照常。
-	if cfg.StatsPort != 0 {
-		if err := a.newStats(cfg, build, clk, logger); err != nil {
-			a.Close()
-			return nil, err
-		}
-	} else {
-		logger.WarnContext(ctx, "沒有設定 MR_STATS_PORT，統計監聽不開")
-	}
-	// GM 監聽（protocol.md §9、ADR-0006 決策 5）：有 MR_GM_PORT、而且 MR_STAGE=next 才開（讀設定時已判斷）；給了卻不開時記原因。
-	switch {
-	case cfg.GMPort != 0:
-		if err := a.newGM(cfg, logger.With("link", "gm")); err != nil {
-			a.Close()
-			return nil, err
-		}
-	case cfg.GMSkipped != "":
-		logger.WarnContext(ctx, "給了 MR_GM_PORT 但不開 GM 監聽", "reason", cfg.GMSkipped)
+	if err := a.openLinks(ctx, cfg, build, logger); err != nil {
+		a.Close()
+		return nil, err
 	}
 	return a, nil
 }
@@ -295,7 +280,7 @@ func (a *App) opsFloor() int64 {
 }
 
 // Serve 在公開埠與管理埠上服務，有設定統計監聽與 GM 監聽時也開它們，直到 ctx 取消（收到訊號）後依 backend.md §8 優雅關機。
-// 公開埠或管理埠結束都開始關機。兩個內部監聽由 svclink 自己服務：開不起來就不啟動，中途停了只記日誌（後台顯示連不上）。
+// 公開埠或管理埠結束都開始關機。兩個內部監聽由 svclink 自己服務：開不起來就不啟動（憑據過期例外，見 openLinks），中途停了只記日誌（後台顯示連不上）。
 // 關機時 GM 監聽最先關（排空房間之前），統計監聽在最後一步和公開埠、管理埠一起關。
 func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	if err := checkBound(admin.Addr()); err != nil {
