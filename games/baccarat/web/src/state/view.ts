@@ -4,6 +4,8 @@ import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
 import { AREA_NAME, BET_WINDOW_MS, CHIPS, handPoint, LAST_CALL_MS, UNIT } from '../shared/rules';
 import type { GameState } from './game';
+import type { Show, ShownCard, Squeeze, Step } from './show';
+import { atLeast, showOf } from './show';
 import {
   acceptedTotal,
   betAmounts,
@@ -13,6 +15,7 @@ import {
   msToCutoff,
   netOf,
   resultText,
+  showInput,
   toastText,
   sendingTotal,
   spendable,
@@ -23,7 +26,8 @@ import { panelOf } from './panel';
 
 /** 押注區上的一個籌碼標籤。 */
 export interface ChipTag {
-  readonly kind: 'placed' | 'draft' | 'sending' | 'won' | 'lost';
+  /** back：和局退回本金（不算贏，不用金色）。 */
+  readonly kind: 'placed' | 'draft' | 'sending' | 'won' | 'back' | 'lost';
   readonly text: string;
 }
 
@@ -33,13 +37,13 @@ export interface AreaView {
   readonly total: string;
   /** 亮、暗或正常。 */
   readonly look: 'on' | 'win' | 'dim';
+  /** 全桌押在這一區的金額（結果演出算要不要飛籌碼）。 */
+  readonly stake: number;
+  /** 自己在這一區拿回的積分（含本金）；沒有就是 0。 */
+  readonly back: number;
 }
 
-export interface ShownCard {
-  readonly card: number;
-  /** 剛翻開的那一張（播翻牌動畫）。 */
-  readonly fresh: boolean;
-}
+export type { ShownCard } from './show';
 
 export interface Overlay {
   readonly title: string;
@@ -69,6 +73,14 @@ export interface View {
   readonly areas: Readonly<Record<Area, AreaView>>;
   readonly cards: Readonly<Record<Side, readonly ShownCard[]>>;
   readonly points: Readonly<Record<Side, string>>;
+  /** 報點、天生（art-direction §6.1）。 */
+  readonly calls: Show['calls'];
+  readonly naturals: Show['naturals'];
+  readonly squeeze: Squeeze | null;
+  /** 結果演出到哪一步、這一步開始多久、時間倍數。 */
+  readonly step: Step;
+  readonly stepSince: number;
+  readonly scale: number;
   readonly history: readonly Area[];
   /** 驗算面板與路單的入口（state/panel.ts）。 */
   readonly panel: PanelView;
@@ -77,7 +89,7 @@ export interface View {
   readonly chipOn: readonly boolean[];
   readonly canClear: boolean;
   readonly canAgain: boolean;
-  readonly main: { readonly text: string; readonly action: 'confirm' | 'refill' | null };
+  readonly main: { readonly text: string; readonly action: 'confirm' | 'refill' | 'skip' | null };
 }
 
 const PAUSE_TEXT: Readonly<Record<PauseReason, string>> = {
@@ -120,56 +132,70 @@ function overlayOf(s: GameState): Overlay | null {
   }
 }
 
-/** 翻開的牌：發牌中照時刻；之後的階段一律全部翻開。 */
-function shownCards(s: GameState, now: number): Record<Side, ShownCard[]> {
-  const out: Record<Side, ShownCard[]> = { P: [], B: [] };
-  if (s.dealt === null) return out;
-  const at = serverNow(s.clock, now);
-  const dealing = s.phase === 'dealing';
-  const open = dealing ? s.dealt.cards.filter((c) => c.revealAtMs <= at) : s.dealt.cards;
-  open.forEach((c, i) => {
-    out[c.side].push({ card: c.card, fresh: dealing && i === open.length - 1 });
-  });
-  return out;
-}
-
 function pointText(cards: readonly ShownCard[]): string {
-  return cards.length === 0 ? '' : String(handPoint(cards.map((c) => c.card)));
+  const open = cards.filter((c) => c.face);
+  return open.length === 0 ? '' : String(handPoint(open.map((c) => c.card)));
 }
 
-function chipTags(s: GameState, area: Area): ChipTag[] {
-  if (s.phase === 'result' && s.mine !== null) {
-    const mine = s.mine.returns.filter((b) => b.area === area);
-    if (mine.length === 0) return [];
-    const back = mine.reduce((n, b) => n + b.returned, 0);
-    if (back > 0) return [{ kind: 'won', text: `拿回 ${fmt(back)}（含本金）` }];
-    return [{ kind: 'lost', text: `沒中 ${fmt(mine.reduce((n, b) => n + b.amount, 0))}` }];
-  }
+/** 自己在這一區拿回的積分（含本金）；結果還沒到就是 0。 */
+function backOf(s: GameState, area: Area): number {
+  if (s.phase !== 'result' || s.mine === null) return 0;
+  return s.mine.returns.filter((b) => b.area === area).reduce((n, b) => n + b.returned, 0);
+}
+
+/**
+ * 結果的籤照演出換（art-direction §6.1）：收的時候輸的換成「沒中」，派的時候贏的換成「拿回」。
+ * 拿回不超過押注（和局退回）只寫「退回」，不用贏的顏色。
+ */
+function resultTags(s: GameState, area: Area, step: Step): ChipTag[] | null {
+  if (s.phase !== 'result' || s.mine === null) return null;
+  const mine = s.mine.returns.filter((b) => b.area === area);
+  if (mine.length === 0) return null;
+  const back = mine.reduce((n, b) => n + b.returned, 0);
+  const stake = mine.reduce((n, b) => n + b.amount, 0);
+  if (back === 0)
+    return atLeast(step, 'collect') ? [{ kind: 'lost', text: `沒中 ${fmt(stake)}` }] : null;
+  if (!atLeast(step, 'payout')) return null;
+  if (back <= stake) return [{ kind: 'back', text: `退回 ${fmt(back)}` }];
+  return [{ kind: 'won', text: `拿回 ${fmt(back)}（含本金）` }];
+}
+
+function chipTags(s: GameState, area: Area, step: Step): ChipTag[] {
+  const done = resultTags(s, area, step);
+  if (done !== null) return done;
   const tags: ChipTag[] = [];
   const placed = betAmounts(s, 'accepted')[area];
   const sending = betAmounts(s, 'sending')[area];
   const draft = s.draft[area];
   if (placed > 0) tags.push({ kind: 'placed', text: fmt(placed) });
+  if (s.phase === 'result') return tags;
   if (sending > 0) tags.push({ kind: 'sending', text: `${fmt(sending)} 送出中` });
   const verb = placed + sending > 0 ? '加押' : '押';
   if (draft > 0) tags.push({ kind: 'draft', text: `${verb} ${fmt(draft)}` });
   return tags;
 }
 
-function lookOf(s: GameState, area: Area, stopped: boolean): AreaView['look'] {
-  if (s.phase !== 'result' || s.winner === null) return stopped ? 'dim' : 'on';
-  if (s.winner === area) return 'win';
-  const back = s.mine?.returns.some((b) => b.area === area && b.returned > 0) ?? false;
-  return back ? 'on' : 'dim';
+function lookOf(s: GameState, area: Area, stopped: boolean, winner: Area | null): AreaView['look'] {
+  if (winner === null) return stopped ? 'dim' : 'on';
+  if (winner === area) return 'win';
+  return backOf(s, area) > 0 ? 'on' : 'dim';
 }
 
 /** stopped：該是下注的時候卻不能下注（網路不穩、斷線）。 */
-function areaView(s: GameState, area: Area, stopped: boolean): AreaView {
+function areaView(
+  s: GameState,
+  area: Area,
+  stopped: boolean,
+  show: Show,
+  winner: Area | null,
+): AreaView {
   const t = s.totals[area];
   return {
-    chips: chipTags(s, area),
+    chips: chipTags(s, area, show.step),
     total: t.players > 0 ? `全桌 ${fmt(t.players)} 人 ${fmt(t.amount)}` : '',
-    look: lookOf(s, area, stopped),
+    look: lookOf(s, area, stopped, winner),
+    stake: t.amount,
+    back: backOf(s, area),
   };
 }
 
@@ -177,7 +203,12 @@ function secondsUp(ms: number): string {
   return String(Math.max(0, Math.ceil(ms / 1_000)));
 }
 
-function centerOf(s: GameState, now: number, cutoffMs: number): { center: string; sub: string } {
+function centerOf(
+  s: GameState,
+  now: number,
+  cutoffMs: number,
+  show: Show,
+): { center: string; sub: string } {
   switch (s.phase) {
     case 'open':
       if (cutoffMs <= 0) return { center: '已截止', sub: '' };
@@ -189,10 +220,12 @@ function centerOf(s: GameState, now: number, cutoffMs: number): { center: string
     case 'closing':
       return { center: '已截止', sub: '' };
     case 'dealing':
-      return { center: '發牌中', sub: '' };
+      return { center: '發牌中', sub: show.draw };
     case 'settling':
       return { center: '結算中', sub: '' };
     case 'result': {
+      // 瞇牌還沒開：結果演出還沒開始，勝方先不講。
+      if (show.step === 'none') return { center: '發牌中', sub: show.draw };
       if (s.winner === null) return { center: '結算中', sub: '' };
       const center = s.winner === 'T' ? '和局' : `${AREA_NAME[s.winner]}贏`;
       return { center, sub: s.mine === null && s.bets.length === 0 ? '這局沒押' : '' };
@@ -204,9 +237,12 @@ function centerOf(s: GameState, now: number, cutoffMs: number): { center: string
   }
 }
 
-function mainOf(s: GameState, now: number, cutoffMs: number): View['main'] {
+function mainOf(s: GameState, now: number, cutoffMs: number, show: Show): View['main'] {
   const idle = (text: string): View['main'] => ({ text, action: null });
   if (s.conn !== 'open' || !s.synced) return idle('連線中');
+  if (s.phase === 'result' && show.step !== 'none' && show.step !== 'done') {
+    return { text: '略過', action: 'skip' };
+  }
   if (s.balance < UNIT && s.bets.length === 0) {
     return { text: '重新領 10,000 積分', action: 'refill' };
   }
@@ -230,6 +266,7 @@ function mainOf(s: GameState, now: number, cutoffMs: number): View['main'] {
     case 'settling':
       return idle('結算中');
     case 'result': {
+      if (show.step === 'none') return idle('發牌中');
       const left = Math.max(1, Math.ceil((s.resultUntilMs - serverNow(s.clock, now)) / 1_000));
       return idle(`下一局 ${String(left)} 秒`);
     }
@@ -244,9 +281,17 @@ export function viewOf(s: GameState, now: number): View {
   const cutoffMs = msToCutoff(s, now);
   const betting = s.phase === 'open' && cutoffMs > 0;
   const can = canBet(s, now);
-  const cards = shownCards(s, now);
-  const mine = s.phase === 'result' ? s.mine : null;
+  const show = showOf(showInput(s), serverNow(s.clock, now));
+  // 籌碼到了（land）才算數：積分、結果字、路單最新一顆同時出現；之前積分先扣掉這局拿回的。
+  const landed = s.phase !== 'result' || atLeast(show.step, 'land');
+  const mine = s.phase === 'result' && landed ? s.mine : null;
+  const pending =
+    s.phase === 'result' && !landed && s.mine !== null
+      ? s.mine.returns.reduce((n, b) => n + b.returned, 0)
+      : 0;
+  const winner = s.phase === 'result' && show.step !== 'none' ? s.winner : null;
   const spend = spendable(s);
+  const stopped = betting && !can;
   return {
     // 介面已截止、伺服器還沒廣播時，畫面就當已截止。
     phase: s.phase === 'open' && !betting ? 'closing' : s.phase,
@@ -254,27 +299,33 @@ export function viewOf(s: GameState, now: number): View {
     last: can && cutoffMs <= LAST_CALL_MS,
     counting: can,
     ring: can ? Math.min(1, cutoffMs / BET_WINDOW_MS) : 0,
-    winner: s.phase === 'result' ? s.winner : null,
-    balance: fmt(s.balance),
-    ...centerOf(s, now, cutoffMs),
+    winner,
+    balance: fmt(s.balance - pending),
+    ...centerOf(s, now, cutoffMs, show),
     amount: mine !== null && mine.returns.length > 0 ? resultText(mine) : '',
     up: mine !== null && netOf(mine) > 0,
     toast: toastText(s.toast, now),
     overlay: overlayOf(s),
     areas: {
-      P: areaView(s, 'P', betting && !can),
-      B: areaView(s, 'B', betting && !can),
-      T: areaView(s, 'T', betting && !can),
+      P: areaView(s, 'P', stopped, show, winner),
+      B: areaView(s, 'B', stopped, show, winner),
+      T: areaView(s, 'T', stopped, show, winner),
     },
-    cards,
-    points: { P: pointText(cards.P), B: pointText(cards.B) },
-    history: s.history,
+    cards: show.cards,
+    points: { P: pointText(show.cards.P), B: pointText(show.cards.B) },
+    calls: show.calls,
+    naturals: show.naturals,
+    squeeze: show.squeeze,
+    step: show.step,
+    stepSince: show.stepSince,
+    scale: show.scale,
+    history: landed ? s.history : s.history.slice(0, -1),
     panel: panelOf(s),
     canBet: can,
     chip: s.chip,
     chipOn: CHIPS.map((c) => can && c <= spend),
     canClear: can && draftTotal(s) > 0,
     canAgain: can && s.lastBets !== null && draftTotal(s) === 0,
-    main: mainOf(s, now, cutoffMs),
+    main: mainOf(s, now, cutoffMs, show),
   };
 }

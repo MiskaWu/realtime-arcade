@@ -139,6 +139,16 @@ body {
   background-image: radial-gradient(circle at 35% 30%, rgb(255 255 255 / 22%), transparent 60%);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 55%);
 }
+/* 這局的那一顆：籌碼到了時從上方落下（art-direction §6）。 */
+.dots i.drop {
+  animation: drop 350ms var(--ease) both;
+}
+@keyframes drop {
+  from {
+    transform: translateY(-16px);
+    opacity: 0;
+  }
+}
 .dP {
   background-color: var(--player);
 }
@@ -210,7 +220,7 @@ body {
 .half[data-mood='dim'] .card {
   opacity: 0.6;
 }
-/* 贏的那一區：金框加內光，亮兩下後停在亮的狀態。 */
+/* 贏的那一區：金框加內光，淡入一次後停在亮的狀態；不閃，莊的紅區也一樣（art-direction §6）。 */
 .half[data-mood='win']::after,
 .aT[data-mood='win']::after {
   content: '';
@@ -221,17 +231,11 @@ body {
     inset 0 0 0 4px var(--gold),
     inset 0 0 30px rgb(242 205 107 / 45%);
   pointer-events: none;
-  animation: shine 0.9s var(--ease) 2;
+  animation: fadein 400ms var(--ease) both;
 }
-@keyframes shine {
-  0% {
-    opacity: 0.25;
-  }
-  45% {
-    opacity: 1;
-  }
-  70% {
-    opacity: 0.6;
+@keyframes fadein {
+  from {
+    opacity: 0;
   }
 }
 .area {
@@ -392,6 +396,26 @@ body {
     opacity: 0;
   }
 }
+/* 發出來還沒翻的牌：牌背從上方滑到牌位（art-direction §6.1 的 SLIDE）。 */
+.card.back {
+  background: url('../assets/card-back.webp') center / 100% 100%;
+}
+.hfP {
+  --shoe-x: 80px;
+}
+.hfB {
+  --shoe-x: -80px;
+}
+.card.back.in {
+  animation: slide 300ms var(--ease) both;
+}
+/* 從牌靴（中欄上方）的方向滑進來：閒在左、莊在右，所以閒從右上、莊從左上。 */
+@keyframes slide {
+  from {
+    transform: translate(var(--shoe-x, 0), -40px) scale(0.9);
+    opacity: 0;
+  }
+}
 .slot {
   flex: none;
   height: min(calc(var(--cw) * 1.4), 100%);
@@ -400,10 +424,185 @@ body {
   background: rgb(0 0 0 / 18%);
   box-shadow: inset 0 0 0 2px rgb(201 163 90 / 35%);
 }
-/* 發牌中還沒翻開的位置：蓋著的牌。 */
-.stage[data-phase='dealing'] .slot {
-  background: url('../assets/card-back.webp') center / 100% 100%;
+/* 報點：一方翻完（頭兩張、補牌）後在牌的下緣浮出一下；天生標在點數下方，留著到這局結束。 */
+.call,
+.nat {
+  position: absolute;
+  border-radius: 8px;
+  font-weight: 800;
+  line-height: 1.2;
+  pointer-events: none;
+}
+.call {
+  left: 50%;
+  top: 62%;
+  translate: -50% 0;
+  padding: 4px 14px;
+  background: var(--card);
+  color: var(--card-ink);
+  font-size: 20px;
   box-shadow: 0 3px 8px rgb(0 0 0 / 45%);
+  animation: fadein 200ms var(--ease);
+}
+.nat {
+  top: 56px;
+  padding: 2px 10px;
+  background: var(--gold);
+  color: #231a02;
+  font-size: 16px;
+  animation: fadein 200ms var(--ease);
+}
+.hfP .nat {
+  right: 16px;
+}
+.hfB .nat {
+  left: 16px;
+}
+.call:empty,
+.nat:empty {
+  display: none;
+}
+.desk .call {
+  font-size: 30px;
+  padding: 6px 22px;
+}
+.desk .nat {
+  top: 106px;
+  font-size: 22px;
+  padding: 4px 14px;
+}
+.desk .hfP .nat {
+  right: 34px;
+}
+.desk .hfB .nat {
+  left: 34px;
+}
+
+/* 停止下注：倒數結束時在桌面中間浮出一下（art-direction §6.1 的 STOP_BANNER），不擋操作。 */
+.stopb {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  z-index: 6;
+  translate: -50% -50%;
+  padding: 8px 28px;
+  border-radius: 12px;
+  background: rgb(10 15 20 / 88%);
+  box-shadow: inset 0 0 0 2px var(--brass);
+  color: var(--ink);
+  font-size: 32px;
+  font-weight: 800;
+  pointer-events: none;
+  opacity: 0;
+}
+.stopb.on {
+  animation: stop 900ms var(--ease);
+}
+@keyframes stop {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  20%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.desk .stopb {
+  font-size: 52px;
+  padding: 12px 44px;
+}
+
+/* 瞇牌：決定勝負的補牌放大蓋在中欄上（art-direction §6.1）。--peel 是掀開的比例，由下往上露出牌面。 */
+.core {
+  position: relative;
+}
+.sq {
+  --sw: 76px;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  /* 整塊都是按住、拖曳的目標：手機上拖曳不捲動、不縮放。 */
+  touch-action: none;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 3px;
+  /* 手機的中欄只有 216 高：牌、兩行字與 56 高的按鈕剛好裝得下（show.spec.ts 量）。 */
+  line-height: 1.1;
+  border-radius: 12px;
+  /* 幾乎不透：底下的「發牌中」與和的區不再透出來，只留一點桌面的層次。 */
+  background: color-mix(in srgb, var(--bg) 95%, transparent);
+  box-shadow: inset 0 0 0 2px var(--brass-dim);
+  animation: fadein 200ms var(--ease);
+  white-space: normal;
+  text-align: center;
+}
+.sqc {
+  position: relative;
+  width: var(--sw);
+  aspect-ratio: 5 / 7;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--sw) * 0.1);
+  background: url('../assets/card-back.webp') center / 100% 100%;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 55%);
+}
+.sq[data-state='offer'] .sqc {
+  box-shadow:
+    0 6px 16px rgb(0 0 0 / 55%),
+    0 0 0 3px var(--gold);
+}
+.sqf {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  clip-path: inset(calc((1 - var(--peel, 0)) * 100%) 0 0 0 round calc(var(--sw) * 0.1));
+  transition: clip-path 100ms linear;
+}
+.sqf .card {
+  --cw: var(--sw);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sqh {
+  font-size: 16px;
+  font-weight: 700;
+}
+.sqt {
+  font-size: 16px;
+  color: rgb(241 245 249 / 75%);
+}
+.sqt:empty {
+  display: none;
+}
+.sqo {
+  height: 56px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-size: 17px;
+  font-weight: 800;
+}
+.desk .sq {
+  --sw: 140px;
+  gap: 8px;
+}
+.desk .sqh,
+.desk .sqt {
+  font-size: 20px;
+}
+.desk .sqo {
+  height: 66px;
+  font-size: 19px;
 }
 
 /* 自己押的籤：虛線只給還沒確認的。出現或換內容時彈一下。 */
@@ -450,8 +649,9 @@ body {
 .my .sending {
   background: rgb(0 0 0 / 45%);
 }
-/* 拿回：贏的那一區用金色；和局時押閒或莊退回本金，不是贏，用白框。 */
-.my .won {
+/* 拿回：贏的那一區用金色；和局時押閒或莊退回本金（退回）不是贏，用白框，不亮金。 */
+.my .won,
+.my .back {
   background: rgb(0 0 0 / 45%);
   border-color: var(--ink);
 }
@@ -1571,9 +1771,9 @@ body {
   min-width: 250px;
   font-size: 23px;
 }
-/* 減少動態：所有動效關掉，狀態照樣看得出來（贏的金框、選中籌碼的白圈都留著，只是不動）。 */
+/* 減少動態：不移動、不翻轉、不縮放，只留淡入淡出（art-direction §6）；狀態照樣看得出來（贏的金框、選中籌碼的白圈都留著，只是不動）。
+   籌碼不飛（程式那邊同一條件不建），瞇牌只分三段掀開。 */
 @media (prefers-reduced-motion: reduce) {
-  .card.new,
   .card.new::after,
   .pt.late,
   .last .count,
@@ -1585,7 +1785,28 @@ body {
   .aT[data-mood='win']::after {
     animation: none;
   }
+  .card.new,
+  .card.back.in,
+  .dots i.drop {
+    animation: fadein 300ms linear both;
+  }
+  .stopb.on {
+    animation: stopfade 900ms linear;
+  }
+  .sqf {
+    transition: none;
+  }
   .lobby-link {
     transition: none;
+  }
+}
+@keyframes stopfade {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  20%,
+  75% {
+    opacity: 1;
   }
 }

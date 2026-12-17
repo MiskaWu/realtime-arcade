@@ -3,17 +3,33 @@ import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
 import { AREA_NAME, AREAS, CHIPS, oddsText, rankOf, suitOf } from '../shared/rules';
 import type { PanelAsk } from '../state/panel';
+import type { Step } from '../state/show';
+import { SHOW } from '../state/show';
 import type { AreaView, ChipTag, ShownCard, View } from '../state/view';
 import { layoutOf } from './layout';
 import { LEAVE_DIALOG, LOBBY_LINK, leaveNeedsConfirm } from './lobby';
-import { balanceGlows, chipFlies, draftAmount, flyingChip } from './motion';
+import type { Flight } from './motion';
+import {
+  balanceGlows,
+  beadDrops,
+  chipFlies,
+  draftAmount,
+  flightsFor,
+  flyingChip,
+  squeezeShown,
+  stopBanner,
+} from './motion';
 import { NOTICE } from './notice';
 import { VerifyPanel } from './panel';
 
 export type Intent =
   | { readonly type: 'place'; readonly area: Area }
   | { readonly type: 'chip'; readonly value: number }
-  | { readonly type: 'clear' | 'again' | 'confirm' | 'refill' | 'resume' | 'reload' | 'verify' }
+  | {
+      readonly type:
+        'clear' | 'again' | 'confirm' | 'refill' | 'resume' | 'reload' | 'verify' | 'skip';
+    }
+  | { readonly type: 'squeeze'; readonly act: 'hold' | 'open' }
   | { readonly type: 'panel'; readonly ask: PanelAsk };
 
 const ODDS: Readonly<Record<Area, string>> = {
@@ -36,6 +52,8 @@ function half(side: Side): string {
         <b class="pt" data-pt="${side}"></b></div>
       <div class="cards" data-cards="${side}"></div>
       <div class="my" data-my="${side}"></div>
+      <span class="nat" data-nat="${side}"></span>
+      <span class="call" data-call="${side}"></span>
     </div></div>`;
 }
 
@@ -58,9 +76,15 @@ const HTML = `
         <span class="an">${AREA_NAME.T}<span class="od">${ODDS.T}</span></span>
         <span class="tt" data-tt="T"></span><span class="my" data-my="T"></span>
       </button>
+      <div class="sq" data-h="sq" hidden>
+        <button type="button" class="sqc" data-h="sq-card"><span class="sqf" data-h="sq-face"></span></button>
+        <span class="sqh" data-h="sq-hint"></span><span class="sqt" data-h="sq-left"></span>
+        <button type="button" class="sqo" data-act="sq-open">直接開</button>
+      </div>
     </div>
     ${half('B')}
   </div>
+  <div class="stopb" data-h="stop" aria-hidden="true" hidden>停止下注</div>
   <div class="say"><span class="toast" data-h="toast" role="status"></span></div>
   <div class="bar">
     <div class="bal"><small>積分</small><b data-h="balance"></b></div>
@@ -111,17 +135,32 @@ function list(e: HTMLElement, key: string, build: () => Node[]): void {
   e.replaceChildren(...build());
 }
 
+/**
+ * 一張牌：牌背（滑到牌位）或牌面（從牌背翻過來）。動畫從 since 接著播（負的延遲）：
+ * 每 100 ms 重畫一次，重建的節點不會從頭再播。
+ */
 function cardNode(c: ShownCard): HTMLElement {
   const e = document.createElement('div');
-  const suit = suitOf(c.card);
+  e.style.animationDelay = `${String(-c.since)}ms`;
+  if (!c.face) {
+    e.className = `card back${c.since < SHOW.SLIDE ? ' in' : ''}`;
+    return e;
+  }
+  faceOf(e, c.card);
+  if (c.since < FLIP_MS) e.classList.add('new');
+  return e;
+}
+
+/** 牌面：左上牌面、右下花色。 */
+function faceOf(e: HTMLElement, card: number): void {
+  const suit = suitOf(card);
   const red = suit === 1 || suit === 2;
-  e.className = `card${red ? ' r' : ''}${c.fresh ? ' new' : ''}`;
+  e.className = `card${red ? ' r' : ''}`;
   const rank = document.createElement('b');
-  rank.textContent = RANKS[rankOf(c.card) - 1] ?? '';
+  rank.textContent = RANKS[rankOf(card) - 1] ?? '';
   const mark = document.createElement('i');
   mark.textContent = (SUITS[suit] ?? '') + TEXT_STYLE;
-  e.append(rank, mark);
-  return e;
+  e.replaceChildren(rank, mark);
 }
 
 function tagNode(t: ChipTag): HTMLElement {
@@ -143,6 +182,11 @@ const BEAD_GAP = 4;
 const BEADS_MAX = { phone: 14, desk: 20 } as const;
 /** 押注時籌碼飛過去的時間（art/styles/baccarat/tokens.json 的 motion.slow）。 */
 const FLY_MS = 320;
+/** 翻牌動畫的長度（style.css 的 --deal）。 */
+const FLIP_MS = 420;
+/** 結果演出裡籌碼飛的時間（art-direction §6）：收、派、飛向玩家；演出壓縮時照比例縮短，最短 150 ms。 */
+const FLIGHT_MS: Readonly<Partial<Record<Step, number>>> = { collect: 450, payout: 450, home: 500 };
+const FLIGHT_MIN_MS = 150;
 
 /** 主要的指標是手指（不是滑鼠或觸控筆）。 */
 function touchFirst(): boolean {
@@ -203,6 +247,16 @@ export class TableUi {
   private balance = '';
   /** 這時候按回大廳要不要先問（上一次畫的畫面算出來的）。 */
   private leaveAsk = false;
+  /** 上一次畫的時候：還在倒數嗎、結果演出到哪一步（動效看變化）。 */
+  private counting = false;
+  private step: Step = 'none';
+  /** 瞇牌（只在這個畫面上）：掀開的比例、正在按住嗎、按下去的位置、上一次重畫的時刻。 */
+  private sq: View['squeeze'] = null;
+  private peel = 0;
+  private holding = false;
+  private drag: { readonly x: number; readonly y: number; readonly base: number } | null = null;
+  private peelAt = 0;
+  private opened = false;
 
   constructor(
     private readonly frame: HTMLElement,
@@ -233,6 +287,7 @@ export class TableUi {
     this.road = mustButton(this.stage, '[data-h=dots]');
     this.bar = must(this.stage, '.top');
     this.bind();
+    this.bindSqueeze();
     this.bindLeave();
     new ResizeObserver(() => {
       this.fit();
@@ -256,11 +311,55 @@ export class TableUi {
     this.put('toast', v.toast);
     for (const area of AREAS) this.renderArea(area, v.areas[area], v);
     for (const side of SIDES) this.renderHand(side, v);
+    this.renderSqueeze(v);
     this.renderHistory(v);
     this.renderControls(v);
     this.renderOverlay(v.overlay);
     this.leaveAsk = leaveNeedsConfirm(v);
     this.renderPanel(v);
+    this.renderMotion(v);
+  }
+
+  /** 只看兩次畫面之間的變化播的動效（ui/motion.ts 決定播不播）：停止下注、結果演出的籌碼、路單落下。 */
+  private renderMotion(v: View): void {
+    if (stopBanner(this.counting, v)) {
+      const stop = this.slot('stop');
+      stop.hidden = false;
+      replay(stop, 'on');
+      window.setTimeout(() => {
+        stop.hidden = true;
+      }, SHOW.STOP_BANNER);
+    }
+    this.counting = v.counting;
+    const ms = FLIGHT_MS[v.step] ?? 0;
+    for (const f of flightsFor(this.step, v.step, v, still())) {
+      this.flyResult(f, Math.max(FLIGHT_MIN_MS, ms * v.scale));
+    }
+    if (beadDrops(this.step, v.step)) {
+      const last = this.road.lastElementChild;
+      if (last instanceof HTMLElement) {
+        replay(last, 'drop');
+        // 落完就拿掉：drop 只代表「正在落下」，不留到下一局。
+        last.addEventListener(
+          'animationend',
+          () => {
+            last.classList.remove('drop');
+          },
+          { once: true },
+        );
+      }
+    }
+    this.step = v.step;
+  }
+
+  /** 結果演出的一枚籌碼：從押注區、莊家（中欄上緣）飛到莊家、押注區或積分，到了就淡掉。 */
+  private flyResult(f: Flight, ms: number): void {
+    const at = (p: Flight['from'] | Flight['to']): { x: number; y: number } => {
+      if (p === 'dealer') return pointIn(this.stage, must(this.stage, '.clock'), 0);
+      if (p === 'balance') return pointIn(this.stage, must(this.stage, '.bal'), 0.5);
+      return pointIn(this.stage, must(this.stage, `[data-look=${p}]`), 0.5);
+    };
+    this.flyBetween(f.chip, at(f.from), at(f.to), ms);
   }
 
   /** 驗算面板開著時鎖住框外（焦點只在面板裡）；開關有變才動，不蓋掉回大廳對話框的鎖。 */
@@ -302,11 +401,20 @@ export class TableUi {
   /** 籌碼從籌碼列飛向那張還沒確認的籤，到籤的下緣就淡掉，不蓋住籤上的字。 */
   private fly(chip: number, to: HTMLElement): void {
     const from = this.stage.querySelector<HTMLElement>(`[data-chip="${String(chip)}"]`);
-    if (from === null || still()) return;
+    if (from === null) return;
+    this.flyBetween(chip, pointIn(this.stage, from, 0.5), pointIn(this.stage, to, 1), FLY_MS);
+  }
+
+  /** 一枚籌碼從 a 飛到 b（舞台座標）；減少動態時不飛。 */
+  private flyBetween(
+    chip: number,
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    ms: number,
+  ): void {
+    if (still()) return;
     const e = document.createElement('i');
     if (typeof e.animate !== 'function') return;
-    const a = pointIn(this.stage, from, 0.5);
-    const b = pointIn(this.stage, to, 1);
     e.className = `fly c${String(chip)}`;
     e.setAttribute('aria-hidden', 'true');
     e.style.left = px(a.x);
@@ -322,7 +430,7 @@ export class TableUi {
         },
         { transform: `translate(${px(b.x - a.x)}, ${px(b.y - a.y)}) scale(0.55)`, opacity: 0 },
       ],
-      { duration: FLY_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+      { duration: ms, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
     );
     const done = (): void => {
       e.remove();
@@ -337,8 +445,11 @@ export class TableUi {
     const moved = pt.textContent !== v.points[side];
     text(pt, v.points[side]);
     // 點數跟著新翻的那張牌變：等牌翻過一半（露出牌面）才出現，不要比牌先洩底。
-    if (moved && cards.some((c) => c.fresh) && !still()) replay(pt, 'late');
-    const key = cards.map((c) => c.card).join(',');
+    if (moved && cards.some((c) => c.face && c.since < FLIP_MS) && !still()) replay(pt, 'late');
+    text(must(this.stage, `[data-call=${side}]`), v.calls[side]);
+    text(must(this.stage, `[data-nat=${side}]`), v.naturals[side]);
+    // 牌背只記位置，不把牌放進 DOM 的屬性裡（還沒翻的牌不能從頁面讀出來）。
+    const key = cards.map((c) => (c.face ? String(c.card) : 'b')).join(',');
     list(must(this.stage, `[data-cards=${side}]`), key, () => {
       const nodes: Node[] = cards.map(cardNode);
       while (nodes.length < 2) {
@@ -347,6 +458,112 @@ export class TableUi {
         nodes.push(empty);
       }
       return nodes;
+    });
+  }
+
+  /**
+   * 瞇牌（art-direction §6.1）：決定勝負的補牌放大在中欄。牌背發出時按住就要瞇；到翻牌時刻起，
+   * 按住或拖曳慢慢掀開，放開就停，掀到底或按「直接開」就開。掀多少只在這個畫面上，時限由 state 管。
+   */
+  private renderSqueeze(v: View): void {
+    const sq = v.squeeze;
+    const box = this.slot('sq');
+    const t = performance.now();
+    if (sq === null || this.sq?.card !== sq.card) {
+      this.peel = 0;
+      this.opened = false;
+      if (sq === null) this.holding = false;
+    }
+    if (sq !== null && sq.state === 'peek' && this.holding) {
+      this.peel += (t - this.peelAt) / SHOW.SQUEEZE_HOLD;
+    }
+    this.peelAt = t;
+    this.sq = sq;
+    box.hidden = sq === null;
+    if (sq === null) return;
+    box.dataset['state'] = sq.state;
+    const peek = sq.state === 'peek';
+    const who = AREA_NAME[sq.side];
+    this.put('sq-hint', peek ? '按住或拖曳掀開' : `${who}的補牌，按住瞇牌`);
+    this.put(
+      'sq-left',
+      peek ? `${String(Math.max(1, Math.ceil(sq.left / 1_000)))} 秒後自動開` : '',
+    );
+    mustButton(this.stage, '[data-act=sq-open]').hidden = !peek;
+    this.slot('sq-card').setAttribute(
+      'aria-label',
+      peek ? `${who}的補牌：按住空白鍵慢慢掀開` : `${who}的補牌：按住空白鍵瞇牌`,
+    );
+    // 翻牌時刻之前牌面不放進畫面（還沒翻的牌不能從頁面讀出來）。
+    const face = this.slot('sq-face');
+    list(face, peek ? String(sq.card) : '', () => {
+      if (!peek) return [];
+      const e = document.createElement('span');
+      faceOf(e, sq.card);
+      return [e];
+    });
+    this.showPeel();
+  }
+
+  /** 把掀開的比例畫上去；掀到底就開（下一輪再送，不在重畫的途中改狀態）。 */
+  private showPeel(): void {
+    const box = this.slot('sq');
+    box.style.setProperty('--peel', squeezeShown(this.peel, still()).toFixed(3));
+    if (this.peel < 1 || this.opened || this.sq?.state !== 'peek') return;
+    this.opened = true;
+    queueMicrotask(() => {
+      this.onIntent({ type: 'squeeze', act: 'open' });
+    });
+  }
+
+  private holdSqueeze(on: boolean): void {
+    this.holding = on;
+    this.peelAt = performance.now();
+    if (on && this.sq !== null) this.onIntent({ type: 'squeeze', act: 'hold' });
+  }
+
+  private bindSqueeze(): void {
+    const box = this.slot('sq');
+    const card = this.slot('sq-card');
+    // 按中欄任何地方都算（能按住的時間不到一秒，目標要大）；「直接開」除外。
+    box.addEventListener('pointerdown', (e) => {
+      if (e.target instanceof Element && e.target.closest('[data-act=sq-open]') !== null) return;
+      e.preventDefault();
+      box.setPointerCapture(e.pointerId);
+      this.drag = { x: e.clientX, y: e.clientY, base: this.peel };
+      this.holdSqueeze(true);
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (this.drag === null || this.sq?.state !== 'peek') return;
+      // 往哪個方向拖都算（手機直拿時舞台轉了 90 度），拖過一張牌高就掀到底。
+      const dist = Math.hypot(e.clientX - this.drag.x, e.clientY - this.drag.y);
+      const size = Math.max(
+        1,
+        card.getBoundingClientRect().height,
+        card.getBoundingClientRect().width,
+      );
+      this.peel = Math.max(this.peel, this.drag.base + dist / size);
+      this.showPeel();
+    });
+    const release = (): void => {
+      this.drag = null;
+      this.holdSqueeze(false);
+    };
+    box.addEventListener('pointerup', release);
+    box.addEventListener('pointercancel', release);
+    card.addEventListener('keydown', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!e.repeat) this.holdSqueeze(true);
+    });
+    card.addEventListener('keyup', (e) => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault();
+      this.holdSqueeze(false);
+    });
+    must(this.stage, '[data-act=sq-open]').addEventListener('click', () => {
+      this.opened = true;
+      this.onIntent({ type: 'squeeze', act: 'open' });
     });
   }
 

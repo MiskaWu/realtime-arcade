@@ -133,6 +133,10 @@ describe('前端規則常數 = Go 原始碼', () => {
   it('table/core.go 的下注時間', () => {
     expect(R.BET_WINDOW_MS).toBe(goDurationMs(coreGo, 'BetWindow'));
   });
+
+  it('table/core.go 的前 4 張翻牌間隔（演出由第一張的翻牌時刻推回發牌開始）', () => {
+    expect(R.DEAL_FIRST_FOUR_MS).toBe(goDurationMs(coreGo, 'DealFirstFour'));
+  });
 });
 
 describe('賠率文字由派彩表算出', () => {

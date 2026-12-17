@@ -19,6 +19,8 @@ import { addSample, initialClock, leadMs, serverNow, startClock } from './clock'
 import type { PanelEvent, PanelState } from './panel';
 import { initialPanel, reducePanel } from './panel';
 import { trackRound } from './rounds';
+import type { ShowInput, ShowState } from './show';
+import { dealtLive, noShow, resultArrived, skipShow, squeezeHold, squeezeOpen } from './show';
 import type { RoundRecord } from './verify';
 
 export type Conn = 'connecting' | 'open' | 'reconnecting' | 'replaced' | 'outdated';
@@ -95,6 +97,8 @@ export interface GameState {
   /** 驗算面板（state/panel.ts）。 */
   readonly panel: PanelState;
   readonly toast: Toast | null;
+  /** 這一局的演出輸入（state/show.ts）。 */
+  readonly show: ShowState;
 }
 
 export const initialState: GameState = {
@@ -121,6 +125,7 @@ export const initialState: GameState = {
   rounds: [],
   panel: initialPanel,
   toast: null,
+  show: noShow,
 };
 
 /** 玩家操作、連線狀態、伺服器訊息與時間；now 一律是本機單調毫秒。 */
@@ -134,7 +139,9 @@ export type GameEvent =
   | { readonly type: 'again'; readonly now: number }
   | { readonly type: 'confirm'; readonly ids: Readonly<Record<Area, string>>; readonly now: number }
   | { readonly type: 'unsent'; readonly betId: string; readonly now: number }
-  | { readonly type: 'panel'; readonly ev: PanelEvent };
+  | { readonly type: 'panel'; readonly ev: PanelEvent }
+  | { readonly type: 'squeeze'; readonly act: 'hold' | 'open'; readonly now: number }
+  | { readonly type: 'skip'; readonly now: number };
 
 const sum = (a: Amounts): number => a.P + a.B + a.T;
 
@@ -247,6 +254,7 @@ function newRound(s: GameState, roundId: string): GameState {
     winner: null,
     mine: null,
     totals: NO_TOTALS,
+    show: { ...noShow, roundId },
   };
 }
 
@@ -255,13 +263,13 @@ export function netOf(r: MyResult): number {
   return r.returns.reduce((n, b) => n + b.returned - b.amount, 0);
 }
 
-/** 一句話的結果：你贏／你輸／退回本金（每注都原數拿回）／不輸不贏（有贏有輸、剛好打平）。 */
+/** 一句話的結果：你贏／你輸／退回（每注都原數拿回，不慶祝）／不輸不贏（有贏有輸、剛好打平）。 */
 export function resultText(r: MyResult): string {
   const net = netOf(r);
   if (net > 0) return `你贏 ${fmt(net)}`;
   if (net < 0) return `你輸 ${fmt(-net)}`;
   if (r.returns.some((b) => b.returned !== b.amount)) return '不輸不贏';
-  return `退回本金 ${fmt(r.returns.reduce((n, b) => n + b.amount, 0))}`;
+  return `退回 ${fmt(r.returns.reduce((n, b) => n + b.amount, 0))}`;
 }
 
 const label = (bet: MyBet): string => `${AREA_NAME[bet.area]} ${fmt(bet.amount)}`;
@@ -347,6 +355,8 @@ function onSnapshot(s: GameState, m: SnapshotMsg, now: number): GameState {
     mine: sameRound ? m.lastResult : null,
     totals: m.totals,
     history: m.history.slice(-HISTORY_MAX),
+    // 快照帶來的局不演（重連不補播，art-direction §6.1）。
+    show: { ...noShow, roundId: m.roundId },
   };
   const last = m.lastResult;
   if (last !== null && !(inResult && sameRound)) {
@@ -390,7 +400,10 @@ function onMsg(s: GameState, m: ServerMsg, now: number): GameState {
       return m.roundId === s.roundId ? takeBack({ ...s, phase: 'closing' }, now) : s;
     case 'dealt':
       return m.dealt.roundId === s.roundId
-        ? takeBack({ ...s, phase: 'dealing', dealt: m.dealt }, now)
+        ? takeBack(
+            { ...s, phase: 'dealing', dealt: m.dealt, show: dealtLive(m.dealt.roundId) },
+            now,
+          )
         : s;
     case 'result':
       if (m.roundId !== s.roundId) return s;
@@ -400,6 +413,7 @@ function onMsg(s: GameState, m: ServerMsg, now: number): GameState {
         winner: m.winner,
         resultUntilMs: m.resultUntilMs,
         history: [...s.history, m.winner].slice(-HISTORY_MAX),
+        show: resultArrived(s.show, m.roundId, serverNow(s.clock, now)),
       };
     case 'my-result': {
       const updated = { ...s, balance: m.result.balance };
@@ -497,5 +511,24 @@ export function reduce(s: GameState, ev: GameEvent): GameState {
     }
     case 'panel':
       return { ...s, panel: reducePanel(s.panel, s.rounds, ev.ev) };
+    case 'squeeze': {
+      const at = serverNow(s.clock, ev.now);
+      const show =
+        ev.act === 'hold' ? squeezeHold(showInput(s), at) : squeezeOpen(showInput(s), at);
+      return { ...s, show };
+    }
+    case 'skip':
+      return { ...s, show: skipShow(showInput(s), serverNow(s.clock, ev.now)) };
   }
+}
+
+/** 算演出（state/show.ts）要的牌桌狀態。 */
+export function showInput(s: GameState): ShowInput {
+  return {
+    phase: s.phase,
+    dealt: s.dealt,
+    show: s.show,
+    hasBet: s.bets.some((b) => b.state === 'accepted'),
+    resultUntilMs: s.resultUntilMs,
+  };
 }

@@ -1,7 +1,8 @@
 // L4 共用：開牌桌、等階段、押一注、打開驗算面板。
-import { fromBinary, toBinary } from '@bufbuild/protobuf';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
+import { Area, DealtCardSchema } from '../src/gen/baccarat/v1/common_pb';
 import { ServerMessageSchema } from '../src/gen/baccarat/v1/realtime_pb';
 
 // tsconfig 沒有 Node 型別，只宣告用到的：Playwright 送二進位的框要 Node 的 Buffer，Uint8Array 會被當成字串送出。
@@ -35,7 +36,8 @@ export async function betBanker(page: Page): Promise<void> {
   await page.locator('[data-chip="100"]').click();
   await page.locator('button[data-area=B]').click();
   await page.locator('[data-act=main]').click();
-  await expect(page.locator('[data-my=B]')).toContainText('100');
+  // 等伺服器收下（不是草稿的「押 100」）：之後讀到的積分才是扣過的。
+  await expect(page.locator('[data-my=B] .placed')).toHaveText('100');
 }
 
 /** 在瀏覽器和伺服器之間改發牌訊息的開關：arm 之後的第一則發牌訊息被換掉一張，swapped 說換了沒。 */
@@ -98,4 +100,89 @@ export function reachableOutsideModal(page: Page): Promise<string[]> {
       .filter((e) => !(e instanceof HTMLButtonElement && e.disabled))
       .map((e) => e.dataset['testid'] ?? e.getAttribute('aria-label') ?? e.textContent.trim());
   });
+}
+
+/**
+ * 演出用的局（art-direction §6.1）：arm 之後的第一則發牌訊息換成閒補牌的五張牌，勝方照伺服器的那一局，
+ * 結果與積分都對得上；翻牌時刻排進伺服器的發牌時間裡（第 5 張在發牌開始後 3.2 秒，牌背 2.4 秒發出），一定有瞇牌可以按。
+ * 瞇牌只能在牌背發出到翻牌之間按住（不到一秒）：等的時候用 pressSqueeze，不要用一般的輪詢。
+ * 閒 3♣ 2♦、莊 K♠ 6♥：閒 5 點補牌、莊 6 點停牌；補 4♠ 閒贏 9:6、補 K♣ 莊贏 6:5、補 A♠ 和局 6:6。
+ */
+export async function fiveCardRound(page: Page): Promise<CardSwap> {
+  const FIRST = [41, 12, 27, 18] as const;
+  const THIRD: Readonly<Record<number, readonly [number, number, number]>> = {
+    [Area.PLAYER]: [3, 9, 6],
+    [Area.BANKER]: [51, 5, 6],
+    [Area.TIE]: [0, 6, 6],
+  };
+  const AT = [700, 1_050, 1_400, 1_750, 3_200] as const;
+  let armed = false;
+  let swapped = false;
+  await page.routeWebSocket(/\/v1\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      if (!armed || swapped || typeof m === 'string') {
+        ws.send(m);
+        return;
+      }
+      const msg = fromBinary(ServerMessageSchema, new Uint8Array(m as ArrayLike<number>));
+      const d = msg.payload.case === 'dealt' ? msg.payload.value : undefined;
+      const third = d === undefined ? undefined : THIRD[d.winner];
+      const first = d?.cards[0];
+      if (d === undefined || third === undefined || first === undefined) {
+        ws.send(m);
+        return;
+      }
+      const start = first.revealAtMs - 700n;
+      const sides = [Area.PLAYER, Area.BANKER, Area.PLAYER, Area.BANKER, Area.PLAYER];
+      d.cards = [...FIRST, third[0]].map((card, i) =>
+        create(DealtCardSchema, {
+          card,
+          side: sides[i] ?? Area.PLAYER,
+          revealAtMs: start + BigInt(AT[i] ?? 0),
+        }),
+      );
+      d.playerPoints = third[1];
+      d.bankerPoints = third[2];
+      swapped = true;
+      ws.send(Buffer.from(toBinary(ServerMessageSchema, msg)));
+    });
+  });
+  return {
+    arm: () => {
+      armed = true;
+    },
+    swapped: () => swapped,
+  };
+}
+
+/** 瞇牌一出現就按住（逐格檢查，不用輪詢：能按住的時間不到一秒）。 */
+export async function pressSqueeze(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const box = document.querySelector<HTMLElement>('.sq');
+      return box !== null && !box.hidden && box.dataset['state'] === 'offer';
+    },
+    undefined,
+    { polling: 'raf', timeout: 30_000 },
+  );
+  const card = await page.locator('.sqc').boundingBox();
+  if (card === null) throw new Error('瞇牌的牌不在畫面上');
+  await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2);
+  await page.mouse.down();
+}
+
+/**
+ * 等主按鈕出現「下一局」（逐格檢查）：瞇牌拖久了，演完到下一局開始只剩幾百毫秒（art-direction §6.1 的壓縮），
+ * 一般的輪詢約一秒一次會漏掉。
+ */
+export async function waitNextRound(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => document.querySelector('[data-act=main]')?.textContent.includes('下一局') === true,
+    undefined,
+    { polling: 'raf', timeout: 10_000 },
+  );
 }

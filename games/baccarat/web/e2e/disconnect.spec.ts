@@ -9,6 +9,8 @@ import { expectedScreen, hex, probe, readScreen, seat, sleepUntil, tryBet } from
 
 /** 翻牌時刻的容許誤差：畫面每 100 ms 更新一次，加上取樣與時鐘估計。 */
 const REVEAL_TOL_MS = 300;
+/** 即時收到的局先翻閒家兩張再翻莊家（art-direction §6.1）：閒的第一張最多比伺服器的翻牌時刻晚這麼久。 */
+const LIVE_LATE_MS = 1_000;
 
 test('斷線時的行為：按確認前、送出後、發牌中、結果中、錯過一局', async ({ browser }, info) => {
   test.setTimeout(240_000);
@@ -109,18 +111,22 @@ test('斷線時的行為：按確認前、送出後、發牌中、結果中、�
   await expect(toast).toHaveText(`上一局${wantB.amount}`);
   expect((await readScreen(page)).balance).toBe(wantB.balance);
 
-  // 發牌中斷線那段：重連前後，每個畫面翻開的牌數都和伺服器的翻牌時刻一致
+  // 發牌中斷線那段：每個畫面翻開的牌都不早於伺服器的翻牌時刻；接回來之前照即時的節奏（先閒後莊），只會晚、
+  // 而且有上限；接回來之後（快照帶來的局）就跟伺服器的翻牌時刻一致
   const { samples } = await stopSampler(page);
+  const dealing = samples.filter((s) => s.t >= cutAt && s.t <= d.untilMs);
+  const reconAt = dealing.find((s) => s['net'] === 'recon')?.t ?? Infinity;
+  const onlineAt = dealing.find((s) => s.t > reconAt && s['net'] === 'ok')?.t ?? Infinity;
   const shown = (t: number): number => d.reveals.filter((x) => x <= t).length;
-  const off = samples.filter(
-    (s) =>
-      s.t >= cutAt &&
-      s.t <= d.untilMs &&
-      (Number(s['cards']) < shown(s.t - REVEAL_TOL_MS) ||
-        Number(s['cards']) > shown(s.t + REVEAL_TOL_MS)),
-  );
+  const off = dealing.filter((s) => {
+    const late = REVEAL_TOL_MS + (s.t < onlineAt ? LIVE_LATE_MS : 0);
+    return (
+      Number(s['cards']) < shown(s.t - late) || Number(s['cards']) > shown(s.t + REVEAL_TOL_MS)
+    );
+  });
   expect(off.map((s) => `${String(s.t)}:${String(s['cards'])}/${String(shown(s.t))}`)).toEqual([]);
-  expect(samples.filter((s) => s.t >= cutAt && s.t <= d.untilMs).length).toBeGreaterThan(10);
+  expect(dealing.filter((s) => s.t < onlineAt).length).toBeGreaterThan(0);
+  expect(dealing.filter((s) => s.t >= onlineAt).length).toBeGreaterThan(10);
 
   // 不自動補送：伺服器收到的注沒有重複；斷網中確認的那注（和）始終沒有送到
   const got = wire.betsReceived();

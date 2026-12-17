@@ -108,6 +108,12 @@ function boot(root: HTMLElement): void {
       case 'verify':
         void verify();
         break;
+      case 'skip':
+        dispatch({ type: 'skip', now: now() });
+        break;
+      case 'squeeze':
+        dispatch({ type: 'squeeze', act: i.act, now: now() });
+        break;
     }
   };
 
