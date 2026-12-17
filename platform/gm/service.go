@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -232,10 +231,11 @@ func (s *Service) seen(a Actor) []Audit {
 	return []Audit{s.audit, s.demo}
 }
 
-// prior 是這個編號已經有的紀錄。示範與正式共用同一組編號（帳本的交易鍵由它組成），所以兩份都查；
-// 在另一份的那一筆，帳號的示範標記一定不同，Do 當成編號衝突。
+// prior 是這個編號已經有的紀錄，只查 a 讀得到的（seen）。正式帳號兩份都查：在示範那一份的那一筆，帳號的示範標記一定不同，
+// Do 當成編號衝突，所以正式帳號用不到示範已有的編號。示範身分只查示範那一份：正式紀錄的編號對它一律當成不存在，
+// 用了也和沒用過的編號一樣；兩份的交易鍵分開（effectKey），各記各的帳。同一個申請編號因此可能兩份各有一筆，見 requests。
 func (s *Service) prior(ctx context.Context, a Actor, id CommandID) ([]Record, error) {
-	for _, log := range [...]Audit{s.own(a), s.own(Actor{Demo: !a.Demo})} {
+	for _, log := range s.seen(a) {
 		rs, err := log.List(ctx, Filter{Command: id})
 		if err != nil {
 			return nil, fmt.Errorf("查指令 %q 的紀錄：%w", id, err)
@@ -341,6 +341,8 @@ func (s *Service) Requests(ctx context.Context, a Actor) ([]Request, error) {
 }
 
 // requests 是 a 看得到的申請（seen），由稽核紀錄推出來；每一份紀錄裡照提出的順序。
+// 同一個編號兩份各有一筆時（示範身分用了正式已有的編號，見 prior），正式那一筆優先：正式帳號看到、決定的是它，
+// 示範那一筆只有示範身分看得到。seen 先列正式的那一份。
 func (s *Service) requests(ctx context.Context, a Actor) (map[RequestID]*Request, []RequestID, error) {
 	all := map[RequestID]*Request{}
 	var order []RequestID
@@ -353,8 +355,13 @@ func (s *Service) requests(ctx context.Context, a Actor) (map[RequestID]*Request
 		if err != nil {
 			return nil, nil, err
 		}
-		maps.Copy(all, reqs)
-		order = append(order, ids...)
+		for _, id := range ids {
+			if _, taken := all[id]; taken {
+				continue
+			}
+			all[id] = reqs[id]
+			order = append(order, id)
+		}
 	}
 	return all, order, nil
 }
@@ -391,8 +398,17 @@ func (x *execution) decide(ctx context.Context, action Action, c Command) verdic
 	return c.run(ctx, x)
 }
 
-// effectKey 是調整記進帳本的交易鍵 gm/<ref>：直接生效的調整用指令編號，核准的申請用申請編號（就是提出它的指令編號）。
-func effectKey(ref string) string { return "gm/" + ref }
+// effectKey 是調整記進帳本的交易鍵 gm/<ref>（示範身分是 gm-demo/<ref>）：直接生效的調整用指令編號，核准的申請用申請編號（就是提出它的指令編號）。
+func effectKey(demo bool, ref string) string {
+	if demo {
+		return demoKeyPrefix + ref
+	}
+	return "gm/" + ref
+}
+
+// demoKeyPrefix 是示範身分的交易鍵開頭：和正式的（gm/）分開，同一個編號在兩份各記各的帳；
+// 接遊戲的轉接器只送 gm/ 開頭的交易，示範的交易到不了遊戲。
+const demoKeyPrefix = "gm-demo/"
 
 // post 照意圖把一筆調整記進帳本。時間與位子標記用意圖的，重送時交給帳本的內容和第一次一模一樣。
 // 遊戲在寫意圖之後才從設定拿掉時，帳可能已經記了、也可能還沒，所以回結果不明（不寫結果），遊戲放回設定後重送完成。

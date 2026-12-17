@@ -16,8 +16,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 	"syscall"
+	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/auditlog"
@@ -26,13 +26,21 @@ import (
 // nearlyFull 是筆數用到上限的幾成時，開檔就寫警告：到滿之前要有人換新檔（README「稽核紀錄存在哪裡」）。
 const nearlyFull = 0.8
 
+// lockWait 是一次讀寫最多等多久（同一個程序裡排隊，加上等別份放開檔案鎖）。別份拿著鎖的時間平常是毫秒級，
+// 最長的是換版時新的那份開檔、驗完全部紀錄：1 萬筆指令、10 MB 的檔開發機實測 0.06 秒，所以 5 秒是很寬的上限。
+const lockWait = 5 * time.Second
+
+// ErrBusy 是等了 lockWait 還拿不到檔案鎖：別份拿著太久（卡住、磁碟很慢）。這一次什麼都沒做，稍後用同一個編號重送。
+var ErrBusy = errors.New("等不到稽核紀錄的檔案鎖")
+
 // Audit 是檔案版的稽核紀錄。同一個檔可以開好幾次（兩份服務，或同一個程序裡）。
 type Audit struct {
-	mu  sync.Mutex
-	f   file
-	log *slog.Logger
-	mem auditlog.Log
-	end int64 // 讀進 mem 的長度：最後一筆完整紀錄的結尾
+	turn chan struct{} // 同一次開檔一次只給一個呼叫者（容量 1）；用 channel 而不是 Mutex，排隊才看得到期限
+	wait time.Duration // 等的上限，平常是 lockWait（測試改短）
+	f    file
+	log  *slog.Logger
+	mem  auditlog.Log
+	end  int64 // 讀進 mem 的長度：最後一筆完整紀錄的結尾
 }
 
 // file 是 Audit 用到的檔案動作；正式的是 *os.File，測試換成會壞的磁碟。
@@ -50,11 +58,15 @@ var _ gm.Audit = (*Audit)(nil)
 
 // Open 開檔（沒有就建），從第一筆驗到最後一筆。中間有一筆對不上就回 gm.ErrCorrupt、檔案一個位元組都不動：服務不啟動，
 // 換版時舊的那一份繼續服務。最後一行沒寫完的（當掉時還沒回覆成功的那一筆）丟掉並記日誌。資料夾要已經在（部署掛的卷）。
+// 已經在的檔權限比 0600 寬（例如從備份抄回來）就收緊並記 Warn；收不緊（擁有者不是執行的帳號）就不啟動。
 func Open(ctx context.Context, path string, log *slog.Logger) (*Audit, error) {
 	path = filepath.Clean(path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("開稽核紀錄：%w", err)
+	}
+	if err = private(ctx, f, log); err != nil {
+		return nil, errors.Join(err, f.Close())
 	}
 	if err = syncDir(filepath.Dir(path)); err != nil {
 		return nil, errors.Join(err, f.Close())
@@ -66,9 +78,24 @@ func Open(ctx context.Context, path string, log *slog.Logger) (*Audit, error) {
 	return a, nil
 }
 
+// private 讓檔案只有擁有者讀寫得到：O_CREATE 的 0600 只管新建的檔。
+func private(ctx context.Context, f *os.File, log *slog.Logger) error {
+	st, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("看稽核紀錄的權限：%w", err)
+	}
+	if was := st.Mode().Perm(); was&^0o600 != 0 {
+		if err = f.Chmod(0o600); err != nil {
+			return fmt.Errorf("稽核紀錄的權限是 %o，收不緊成 600：%w", was, err)
+		}
+		log.WarnContext(ctx, "稽核紀錄的權限比 600 寬，收緊了", "was", fmt.Sprintf("%o", was))
+	}
+	return nil
+}
+
 func open(ctx context.Context, f file, log *slog.Logger) (*Audit, error) {
-	a := &Audit{f: f, log: log}
-	if err := a.locked(syscall.LOCK_EX, func() error { return a.dropHalfLine(ctx) }); err != nil {
+	a := &Audit{turn: make(chan struct{}, 1), wait: lockWait, f: f, log: log}
+	if err := a.locked(ctx, syscall.LOCK_EX, func() error { return a.dropHalfLine(ctx) }); err != nil {
 		return nil, err
 	}
 	if u := a.mem.Usage(); u >= nearlyFull {
@@ -89,10 +116,10 @@ func syncDir(dir string) error {
 	return nil
 }
 
-// Close 關檔。
+// Close 關檔；等手上的讀寫做完。
 func (a *Audit) Close() error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+	a.turn <- struct{}{}
+	defer func() { <-a.turn }()
 	if err := a.f.Close(); err != nil {
 		return fmt.Errorf("關稽核紀錄：%w", err)
 	}
@@ -101,10 +128,8 @@ func (a *Audit) Close() error {
 
 // Append 見 gm.Audit：拿檔案鎖、讀進別份剛寫的、接在後面，落盤之後才回成功。
 func (a *Audit) Append(ctx context.Context, r gm.Record) (gm.Record, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
 	var next gm.Record
-	err := a.locked(syscall.LOCK_EX, func() error {
+	err := a.locked(ctx, syscall.LOCK_EX, func() error {
 		err := a.dropHalfLine(ctx)
 		if err != nil {
 			return err
@@ -121,21 +146,23 @@ func (a *Audit) Append(ctx context.Context, r gm.Record) (gm.Record, error) {
 }
 
 // List 見 gm.Audit。
-func (a *Audit) List(_ context.Context, f gm.Filter) ([]gm.Record, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.locked(syscall.LOCK_SH, func() error { _, err := a.catchUp(); return err }); err != nil {
-		return nil, err
-	}
-	return a.mem.List(f) //nolint:wrapcheck // 同 Append
+func (a *Audit) List(ctx context.Context, f gm.Filter) ([]gm.Record, error) {
+	var out []gm.Record
+	err := a.locked(ctx, syscall.LOCK_SH, func() error {
+		if _, err := a.catchUp(); err != nil {
+			return err
+		}
+		var err error
+		out, err = a.mem.List(f)
+		return err //nolint:wrapcheck // 同 Append
+	})
+	return out, err
 }
 
 // Check 從頭重讀檔案，每一筆都要和記憶體裡的同一筆相同：有人在服務執行中改了檔案的舊內容或截短它，這裡會報 gm.ErrCorrupt。
 // 平常的讀寫只讀新增的部分，看不到舊內容被改。
-func (a *Audit) Check(context.Context) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.locked(syscall.LOCK_SH, func() error {
+func (a *Audit) Check(ctx context.Context) error {
+	return a.locked(ctx, syscall.LOCK_SH, func() error {
 		if _, err := a.catchUp(); err != nil {
 			return err
 		}
@@ -157,22 +184,48 @@ func (a *Audit) Check(context.Context) error {
 	})
 }
 
-// locked 拿著檔案鎖做 fn。鎖跟著這次開檔走，同一個檔開兩次就是兩個人；程序死掉時系統會放開。
-func (a *Audit) locked(how int, fn func() error) (err error) {
-	if err = flock(a.f, how); err != nil {
+// locked 輪到這個呼叫者、拿到檔案鎖之後做 fn。鎖跟著這次開檔走，同一個檔開兩次就是兩個人；程序死掉時系統會放開。
+// 排隊與等鎖合計最多等到 ctx 的期限或 a.wait（先到的那個）：等不到回錯，什麼都沒做，不讓整個服務卡在別份手上。
+func (a *Audit) locked(ctx context.Context, how int, fn func() error) (err error) {
+	ctx, cancel := context.WithTimeoutCause(ctx, a.wait, ErrBusy)
+	defer cancel()
+	select {
+	case a.turn <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("排隊讀寫稽核紀錄：%w", context.Cause(ctx))
+	}
+	defer func() { <-a.turn }()
+	if err = flock(ctx, a.f, how); err != nil {
 		return fmt.Errorf("稽核紀錄的檔案鎖：%w", err)
 	}
 	defer func() {
-		if uerr := flock(a.f, syscall.LOCK_UN); uerr != nil {
+		if uerr := unlock(a.f); uerr != nil {
 			err = errors.Join(err, fmt.Errorf("放開稽核紀錄的檔案鎖：%w", uerr))
 		}
 	}()
 	return fn()
 }
 
-func flock(f file, how int) error {
+// flock 不擋著等：拿不到就隔一下再試（最多隔 20 毫秒），直到 ctx 結束。只有換版時兩份會搶，平常一次就拿到。
+func flock(ctx context.Context, f file, how int) error {
+	for gap := time.Millisecond; ; gap = min(2*gap, 20*time.Millisecond) {
+		err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return err //nolint:wrapcheck // locked 包說明
+		}
+		wait := time.NewTimer(gap)
+		select {
+		case <-ctx.Done():
+			wait.Stop()
+			return context.Cause(ctx) //nolint:wrapcheck // locked 包說明；呼叫端用 errors.Is 認 ErrBusy 或 ctx 的錯
+		case <-wait.C:
+		}
+	}
+}
+
+func unlock(f file) error {
 	for {
-		if err := syscall.Flock(int(f.Fd()), how); !errors.Is(err, syscall.EINTR) {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); !errors.Is(err, syscall.EINTR) {
 			return err //nolint:wrapcheck // locked 包說明
 		}
 	}
