@@ -100,7 +100,7 @@ func TestConsoleWorkbench(t *testing.T) {
 	for _, want := range []string{
 		`<div class="bench" id="bench" hidden>`,
 		`<nav class="side" aria-label="功能">`,
-		`data-view="player"`, `data-view="requests"`, `data-view="audit"`,
+		`data-view="player"`, `data-view="matches"`, `data-view="requests"`, `data-view="audit"`,
 		`<span class="count" id="open-count">`,
 		`<form id="search" class="search" role="search" method="post" novalidate>`,
 		`<input id="player-id" name="player" type="text"`,
@@ -112,6 +112,9 @@ func TestConsoleWorkbench(t *testing.T) {
 		`<input type="radio" name="dir" value="debit">`,
 		`<input id="amount" name="amount" type="text" inputmode="numeric"`,
 		`<input id="reason" name="reason" type="text" maxlength="166"`,
+		`<form id="match-search" class="lookup" role="search" method="post" novalidate>`,
+		`<input id="m-reason" name="reason" type="text" maxlength="166" autocomplete="off" required`,
+		`<template id="tpl-match">`, `<template id="tpl-shot">`,
 		`<template id="tpl-adj">`, `<template id="tpl-req">`, `<template id="tpl-done">`, `<template id="tpl-audit">`,
 	} {
 		if !strings.Contains(body, want) {

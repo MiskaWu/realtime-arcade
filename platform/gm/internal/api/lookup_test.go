@@ -2,8 +2,11 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -240,5 +243,72 @@ func TestLookupLimitWritesNoAudit(t *testing.T) {
 	after, _ := audit.List(t.Context(), gm.Filter{})
 	if len(before) != api.LookupsPerHour || len(after) != len(before) || src.n.Load() != int64(api.LookupsPerHour) {
 		t.Errorf("稽核紀錄 %d → %d 筆、遊戲被問 %d 次；要 %d → %d、%d", len(before), len(after), src.n.Load(), api.LookupsPerHour, api.LookupsPerHour, api.LookupsPerHour)
+	}
+}
+
+// 驗收 g-gm-match-screen MS8：查詢的上限由 /v1/me 給畫面，值和服務擋的是同一份常數。
+func TestMeCarriesLookupLimits(t *testing.T) {
+	t.Parallel()
+	h, _ := lookupHarness(t)
+	me := h.call(http.MethodGet, "/v1/me", h.login("support"), nil)
+	limits, _ := me.body["limits"].(map[string]any)
+	for k, want := range map[string]int{"lookup_range_days": gm.MaxRangeDays, "lookup_age_days": gm.MaxAgeDays, "lookups_per_hour": api.LookupsPerHour} {
+		if limits[k] != float64(want) {
+			t.Errorf("limits.%s 是 %v，要 %d：%s", k, limits[k], want, me.raw)
+		}
+	}
+}
+
+// 驗收 g-gm-match-screen MS11：瀏覽器測試拿 matchlink_examples.json 的回應當這個 API 的回應，所以兩邊的鍵集合要相同。
+func TestLookupReplyHasExampleKeys(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../testdata/matchlink_examples.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Cases []struct {
+			Name   string         `json:"name"`
+			Result string         `json:"result"`
+			Reply  map[string]any `json:"reply"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	h, f := lookupHarness(t)
+	row := gm.MatchSummary{Match: "m-1", EndedAt: h.clock.Now()}
+	f.page = gm.MatchPage{Matches: []gm.MatchSummary{row}, Next: "c-1"}
+	f.detail = gm.MatchDetail{MatchSummary: row, Settlements: []gm.Settlement{{Target: "ssd", Build: "v1"}}, Refunds: []gm.Refund{{Build: "v1"}}}
+	tok := h.login("support")
+	got := map[string]map[string]any{
+		"page":   h.call(http.MethodPost, "/v1/matches", tok, listBody()).body,
+		"detail": h.call(http.MethodPost, "/v1/match", tok, map[string]any{"game": "memory-rush", "player": rushPlayer, "reason": "客訴", "match": "m-1"}).body,
+	}
+	checked := map[string]bool{}
+	for _, c := range file.Cases {
+		reply, ok := got[c.Result]
+		if !ok {
+			continue
+		}
+		for key, v := range c.Reply {
+			if _, has := reply[key]; !has {
+				t.Errorf("%s：樣例有 %s，API 的回應沒有", c.Name, key)
+			}
+			list, _ := v.([]any)
+			if len(list) == 0 {
+				continue
+			}
+			want, _ := list[0].(map[string]any)
+			rows, _ := reply[key].([]any)
+			have, _ := rows[0].(map[string]any)
+			if !slices.Equal(slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(have))) {
+				t.Errorf("%s 的 %s：樣例的鍵 %v，API 的 %v", c.Name, key, slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(have)))
+			}
+			checked[key] = true
+		}
+	}
+	if len(checked) != 3 {
+		t.Errorf("比對到的列 %v，要有 matches、settlements、refunds", checked)
 	}
 }

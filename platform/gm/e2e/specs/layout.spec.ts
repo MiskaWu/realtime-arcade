@@ -1,5 +1,6 @@
 // E10 版面量測：三種尺寸的玩家查詢、待決申請、稽核紀錄整頁不用左右捲；每段看得到的字對實際背景的對比到門檻。
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
+import { busyDay, fakeRush, lookUp } from './matches';
 import { contrast, seedDemo, sideways } from './measure';
 
 for (const size of SIZES) {
@@ -73,6 +74,39 @@ for (const size of SIZES) {
       const audit = await contrast(page);
       expect(audit.bad, `稽核紀錄 最低 ${String(audit.min)}`).toEqual([]);
       expect(await sideways(page), '稽核紀錄').toBe(false);
+    });
+
+    // 驗收 g-gm-match-screen MS12
+    test('局紀錄：清單、明細、標出問題與示範身分的說明，不用左右捲，對比到門檻', async ({
+      page,
+      gm,
+    }) => {
+      await fakeRush(page, busyDay);
+      await openAs(page, gm, 'sup');
+      const check = async (what: string): Promise<void> => {
+        const c = await contrast(page);
+        expect(c.bad, `${what} 最低 ${String(c.min)}`).toEqual([]);
+        expect(await sideways(page), what).toBe(false);
+      };
+      await page.click('#nav-matches');
+      await page.click('#match-go');
+      await expect(page.locator('#m-reason')).toHaveAttribute('aria-invalid', 'true');
+      await check('標出問題');
+      await lookUp(page);
+      await expect(page.locator('#match-rows tr')).toHaveCount(6);
+      await check('清單');
+      const wide = (id: string): Promise<boolean> =>
+        page.locator(id).evaluate((el) => el.scrollWidth > el.clientWidth);
+      expect(await wide('#match-wrap'), '清單的表要左右捲').toBe(false);
+      await page.locator('#match-rows tr').first().locator('button').click();
+      await expect(page.locator('#shot-rows tr')).toHaveCount(14);
+      await check('明細');
+      expect(await wide('#shot-wrap'), '明細的表要左右捲').toBe(false);
+      await page.click('#signout');
+      await page.locator('#personas .persona').filter({ hasText: '阿哲' }).click();
+      await page.click('#nav-matches');
+      await expect(page.locator('#match-blocked')).toBeVisible();
+      await check('示範身分的說明');
     });
 
     test('核准角色展開確認步驟時：對比到門檻', async ({ page, gm }) => {

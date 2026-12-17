@@ -33,6 +33,8 @@ type game struct {
 	Features []feature `yaml:"features"` // 沒寫是 [points]（ADR-0005 決策 11）
 	Note     string    `yaml:"note"`     // 這一列的說明：畫面照它講這一款（沒有 points 的列一定要有）
 	Envs     []api.Env `yaml:"envs"`     // 只在這幾個環境出現（next、prod）；沒寫是每個環境都有
+	// Targets 是局紀錄明細裡目標種類的名稱（代號 → 名稱），給畫面顯示；遊戲回了表上沒有的代號，畫面照原樣寫代號。
+	Targets map[string]string `yaml:"targets"`
 }
 
 // in 是這一列在不在這個環境的清單上；空的環境是正式（同 api.Env 的零值）。
@@ -134,6 +136,9 @@ func parseGames(b []byte) ([]game, error) {
 		if err := checkEnvs(g); err != nil {
 			return nil, err
 		}
+		if err := checkTargets(g); err != nil {
+			return nil, err
+		}
 		if g.Link == nil {
 			continue
 		}
@@ -201,6 +206,25 @@ func checkFeatures(g game) error {
 		return fmt.Errorf("遊戲 %q 沒有積分，要寫說明（畫面在調整的位置顯示）：%w", g.ID, ErrConfig)
 	case len(g.Note) > maxNote:
 		return fmt.Errorf("遊戲 %q 的說明超過 %d 位元組：%w", g.ID, maxNote, ErrConfig)
+	}
+	return nil
+}
+
+// targetCode 是目標種類的代號：小寫英數與連字號，最多 64 字（和局紀錄轉接器收的長度相同）。
+var targetCode = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// maxTargetName 是目標名稱的上限（位元組）：表格的一格。
+const maxTargetName = 60
+
+// checkTargets 驗一列的目標名稱：只有能查局紀錄的列可以寫；代號合格式，名稱不空、不太長。
+func checkTargets(g game) error {
+	if g.Targets != nil && !g.has(featureMatches) {
+		return fmt.Errorf("遊戲 %q 不能查局紀錄，不用寫目標名稱：%w", g.ID, ErrConfig)
+	}
+	for code, name := range g.Targets {
+		if !targetCode.MatchString(code) || strings.TrimSpace(name) == "" || len(name) > maxTargetName {
+			return fmt.Errorf("遊戲 %q 的目標 %q 名稱 %q：代號要是小寫英數與連字號、名稱不空且不超過 %d 位元組：%w", g.ID, code, name, maxTargetName, ErrConfig)
+		}
 	}
 	return nil
 }

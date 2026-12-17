@@ -1,13 +1,13 @@
 "use strict";
 // GM 後台的主控台腳本：每個環境的頁面都載入它。
-// 管登入（示範身分一鍵進入、帳號＋金鑰）、示範身分之間換人與登出，以及登入後的工作台：查玩家、調整積分（右側抽屜）、
+// 管登入（示範身分一鍵進入、帳號＋金鑰）、示範身分之間換人與登出，以及登入後的工作台：查玩家、查局紀錄、調整積分（右側抽屜）、
 // 待決申請的核准與駁回、稽核紀錄。
 // - 金鑰只放進登入請求的本文，送出後清掉欄位；這支腳本不把它存在任何地方。
 // - 權杖只放在這個分頁的 sessionStorage：關掉分頁就沒了，別的分頁拿不到。API 只認 Authorization 標頭（不認 cookie）。
 // - 畫面上的字一律用 textContent 寫，重複的列從頁面的 <template> 複製；伺服器回的名稱與原因不會變成 HTML。
 // - 角色、角色能做什麼、動作、結果、申請事件、拒絕原因、申請狀態的名稱由頁面的 data-* 給，這裡不另抄。
 // - 寫入的指令編號由這裡產生；結果不明時保留編號、鎖住內容，重送用同一個編號，服務保證不會做兩次。
-// - 門檻、單筆上限、時間範圍、申請的有效期限都取自 GET /v1/me 的 limits；畫面上的預估只是提示，結果以服務回的為準。
+// - 門檻、單筆上限、時間範圍、申請的有效期限、查局紀錄的上限都取自 GET /v1/me 的 limits；畫面上的預估只是提示，結果以服務回的為準。
 (() => {
   const root = document.getElementById("console");
   if (!root) {
@@ -420,10 +420,11 @@
   };
 
   // ---- 工作台：導覽 ----
-  const views = { player: byId("view-player"), requests: byId("view-requests"), audit: byId("view-audit") };
+  const views = { player: byId("view-player"), matches: byId("view-matches"), requests: byId("view-requests"), audit: byId("view-audit") };
+  const viewAction = { player: "player.view", matches: "match.view", requests: "request.view", audit: "audit.view" }; // 能做這個動作才看得到那一項
   const navs = Array.from(document.querySelectorAll(".nav-item"));
   const workMsg = byId("work-msg");
-  const viewAllowed = (v) => can(v === "player" ? "player.view" : v === "requests" ? "request.view" : "audit.view");
+  const viewAllowed = (v) => can(viewAction[v]);
   let current = "player";
 
   const show = (v, focus) => {
@@ -437,6 +438,9 @@
     }
     for (const [name, el] of Object.entries(views)) {
       el.hidden = name !== v;
+    }
+    if (v === "matches" && lookup) {
+      describeRange();
     }
     if (v === "requests") {
       loadRequests(false);
@@ -457,7 +461,7 @@
 
   // pickView 是換人之後要看的檢視：能核准的人看待決申請，其他人留在原本的檢視，不能看的就到第一個能看的。
   const pickView = (prefer) => {
-    const first = ["player", "requests", "audit"].find(viewAllowed);
+    const first = Object.keys(views).find(viewAllowed);
     if (prefer === undefined) {
       return first;
     }
@@ -472,6 +476,7 @@
     fillGames();
     renderSwitch();
     readLimits(me.limits);
+    setupMatches();
     byId("me-name").textContent = me.name || me.id;
     const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
     byId("me-roles").textContent = me.demo ? roles + "・示範" : roles;
@@ -518,6 +523,7 @@
     note(playerMsg, "");
     search.reset();
     describeGame();
+    resetMatches();
     requests = [];
     decisions.clear();
     asking.clear();
@@ -544,6 +550,7 @@
   const blocked = byId("adjust-blocked");
   // validId 和服務的 gm.ValidID 相同：1 到 128 個英數字或 ._:-，不能只是「.」或「..」
   const validId = (id) => /^[A-Za-z0-9._:-]{1,128}$/.test(id) && id !== "." && id !== "..";
+  const badId = "識別碼是 1 到 128 個英數字或 . _ : -，不含空白，也不能只有 . 或 ..";
   let player = null; // GET /v1/players/{game}/{player} 的回應
   // points：這款有跨局的積分（功能 points）。沒有的（搶記憶體）沒有餘額、不能調整（驗收 g-mr-gm-lookup ML3）。
   const points = (g) => !!g && (g.features || []).includes("points");
@@ -600,6 +607,7 @@
     byId("p-label").textContent = "玩家・" + p.game_name;
     byId("p-id").textContent = p.player;
     placeAdjust(p.points);
+    toMatches.hidden = !canLookUp(gameOf(p.game));
     byId("p-balance-box").hidden = !p.points;
     byId("p-kind-box").hidden = !p.points;
     byId("adj-part").hidden = !p.points;
@@ -692,7 +700,7 @@
     ev.preventDefault();
     const id = playerId.value.trim();
     const ok = validId(id);
-    mark(playerHint, playerId, ok ? "" : "識別碼是 1 到 128 個英數字或 . _ : -，不含空白，也不能只有 . 或 ..", playerHintText);
+    mark(playerHint, playerId, ok ? "" : badId, playerHintText);
     if (!ok) {
       playerId.focus();
       return;
@@ -708,6 +716,387 @@
     show("player", true);
     await loadPlayer(game, id);
   };
+
+  // ---- 局紀錄（ADR-0005 決策 11）：查一位玩家的局與一局的明細；每查一次服務都先寫一筆稽核紀錄 ----
+  const matchForm = byId("match-search");
+  const mPlayer = byId("m-player");
+  const mGame = byId("m-game");
+  const mFrom = byId("m-from");
+  const mTo = byId("m-to");
+  const mReason = byId("m-reason");
+  const mPlayerHint = byId("m-player-hint");
+  const mRangeHint = byId("m-range-hint");
+  const mReasonHint = byId("m-reason-hint");
+  const mPlayerText = mPlayerHint.textContent;
+  const mReasonText = mReasonHint.textContent;
+  const matchBlocked = byId("match-blocked");
+  const matchMsg = byId("match-msg");
+  const matchList = byId("match-list");
+  const matchRows = byId("match-rows");
+  const matchDetail = byId("match-detail");
+  const shotRows = byId("shot-rows");
+  const matchGo = byId("match-go");
+  const matchMore = byId("match-more");
+  const toMatches = byId("to-matches");
+  const goText = matchGo.textContent;
+  const moreText = matchMore.textContent;
+  let lookup = null; // 查詢的上限 { range, age, perHour }；服務少給任何一項就是 null，不給查
+  let asked = null; // 畫面上這份清單是怎麼查的：下一頁與明細都照它，不看欄位現在的值
+  let next = ""; // 更舊一頁的游標；空的是沒有了
+  let matchRound = 0; // 清空一次加一：回來時對不上的結果丟掉
+  let lookingUp = false; // 一次只送一個查詢：每一次都算額度、都寫稽核紀錄
+  let backTo = null; // 從明細回到清單時，焦點要回去的按鈕
+
+  const hasMatches = (g) => (g.features || []).includes("matches");
+  const canLookUp = (g) => can("match.view") && !me.demo && !!lookup && g.connected && hasMatches(g);
+
+  // 日期是台北時區的 YYYY-MM-DD，字串比大小就是比先後；加減天數時當成 UTC 的午夜算。
+  const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei" }).format(new Date());
+  const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+  const monthDay = (d) => d.slice(5).replace("-", "/");
+  const oldest = () => addDays(today(), -lookup.age);
+
+  const rangeProblem = () => {
+    const from = mFrom.value;
+    const to = mTo.value;
+    if (!from || !to) {
+      return { el: from ? mTo : mFrom, text: "起日和訖日都要選" };
+    }
+    if (to > today()) {
+      return { el: mTo, text: "訖日不能晚於今天" };
+    }
+    if (from < oldest()) {
+      return { el: mFrom, text: "只查得到最近 " + lookup.age + " 天，起日最早 " + oldest().replace(/-/g, "/") };
+    }
+    if (from > to) {
+      return { el: mFrom, text: "起日不能晚於訖日" };
+    }
+    return addDays(from, lookup.range) <= to ? { el: mFrom, text: "一次最多查 " + lookup.range + " 天" } : null;
+  };
+  // describeRange 更新選得到的日期與範圍的說明，並清掉上一次標的問題。
+  const describeRange = () => {
+    for (const el of [mFrom, mTo]) {
+      el.min = oldest();
+      el.max = today();
+      el.setAttribute("aria-invalid", "false");
+    }
+    const days = rangeProblem() ? 0 : (Date.parse(mTo.value) - Date.parse(mFrom.value)) / 86400000 + 1;
+    mRangeHint.className = "hint";
+    mRangeHint.textContent =
+      (days ? monthDay(mFrom.value) + " 到 " + monthDay(mTo.value) + "，共 " + days + " 天（台北時間）；" : "台北時間；") +
+      "一次最多 " + lookup.range + " 天，最早查到 " + monthDay(oldest());
+  };
+  // follow：改了一天，範圍超過上限或前後顛倒時另一天跟著移動；改成選不到的日期就不動，送出時再說。
+  const follow = (moved) => {
+    const v = moved.value;
+    if (v && v >= oldest() && v <= today()) {
+      const span = lookup.range - 1;
+      if (moved === mFrom && (!mTo.value || mTo.value < v || mTo.value > addDays(v, span))) {
+        mTo.value = addDays(v, span) < today() ? addDays(v, span) : today();
+      }
+      if (moved === mTo && (!mFrom.value || mFrom.value > v || mFrom.value < addDays(v, -span))) {
+        mFrom.value = addDays(v, -span) > oldest() ? addDays(v, -span) : oldest();
+      }
+    }
+    describeRange();
+  };
+  mFrom.addEventListener("change", () => follow(mFrom));
+  mTo.addEventListener("change", () => follow(mTo));
+
+  // clearMatches 清掉查到的局與明細，回到只有表單的樣子；還在路上的查詢回來時對不上 matchRound，會被丟掉。
+  const clearMatches = () => {
+    matchRound++;
+    lookingUp = false;
+    asked = null;
+    next = "";
+    backTo = null;
+    matchGo.disabled = false;
+    matchGo.textContent = goText;
+    matchMore.disabled = false;
+    matchMore.textContent = moreText;
+    note(matchMsg, "");
+    sayMore("");
+    matchRows.textContent = "";
+    byId("match-count").textContent = "";
+    matchList.hidden = true;
+    clearDetail();
+  };
+  const clearDetail = () => {
+    shotRows.textContent = "";
+    for (const id of ["md-at", "md-net", "md-wagered", "md-paid", "md-chips", "md-score", "match-facts", "shot-note", "shot-empty"]) {
+      byId(id).textContent = "";
+    }
+    matchDetail.hidden = true;
+    matchForm.hidden = matchBlocked.textContent !== "";
+  };
+  const clearMarks = () => {
+    mark(mPlayerHint, mPlayer, "", mPlayerText);
+    mark(mReasonHint, mReason, "", mReasonText);
+  };
+  const resetMatches = () => {
+    matchForm.reset();
+    clearMarks();
+    clearMatches();
+  };
+
+  // setupMatches 依登入的人與環境決定這一項能不能查：不能查就原地寫原因、不出現表單（驗收 MS2、MS8）。
+  const setupMatches = () => {
+    const l = me.limits || {};
+    const whole = (v) => Number.isSafeInteger(v) && v >= 1;
+    const ok = whole(l.lookup_range_days) && whole(l.lookup_age_days) && whole(l.lookups_per_hour);
+    lookup = ok ? { range: l.lookup_range_days, age: l.lookup_age_days, perHour: l.lookups_per_hour } : null;
+    const all = games.filter(hasMatches);
+    const usable = all.filter((g) => g.connected);
+    const list = all.map((g) => g.name).join("、");
+    byId("match-note").textContent = "查一位玩家在" + (list || "遊戲裡") + "玩過的局，以及一局裡的每一筆押注與派彩；只看得到他自己的座位。";
+    let why = "";
+    if (me.demo) {
+      why = "示範身分不能查局紀錄：這裡查的是真人的遊玩紀錄，示範身分人人都能用，所以不開放。要用管理者發給你的客服或營運帳號登入。";
+    } else if (!lookup) {
+      why = "GM 服務沒有給查詢的上限，現在不能查；請重新整理頁面，還是這樣請找管理者。";
+    } else if (usable.length === 0) {
+      why = "這個環境沒有接上" + (list || "能查局紀錄的遊戲") + "，查不到局紀錄。";
+    }
+    matchBlocked.textContent = why;
+    matchBlocked.hidden = why === "";
+    matchForm.hidden = why !== "";
+    mGame.textContent = "";
+    for (const g of usable) {
+      const o = document.createElement("option");
+      o.value = g.id;
+      o.textContent = g.name;
+      mGame.append(o);
+    }
+    byId("m-game-box").hidden = usable.length < 2; // 只有一款時不用選，上面的說明已經寫了是哪一款
+    if (why === "") {
+      mTo.value = today();
+      mFrom.value = addDays(today(), 1 - lookup.range);
+      describeRange();
+      byId("match-quota").textContent =
+        "每次查詢都寫進稽核紀錄。清單的每一頁、每一局的明細各算一次，每個帳號每小時最多 " + lookup.perHour + " 次。";
+    }
+  };
+
+  const lookupFail = (status, data) => {
+    switch (data && data.code) {
+      case "no_match":
+        return "查不到這一局：這位玩家沒有坐這一局，或它已經超過 " + lookup.age + " 天。";
+      case "no_lookup":
+        return "這個環境沒有接上這款遊戲，查不到局紀錄。";
+      case "demo_game":
+      case "forbidden":
+        return "你的帳號不能查局紀錄。";
+      case "rate_limited":
+        return "查得太頻繁：每個帳號每小時最多查 " + lookup.perHour + " 次，請過一分鐘再試。";
+      case "busy":
+        return "遊戲那邊查詢的人太多，請過一分鐘再試。";
+      case "store_full":
+        return "稽核紀錄滿了：查詢要先寫進紀錄，寫不進去就不能查。請找管理者。";
+      case "unavailable":
+        return "遊戲沒有回應，這次查不到，請稍後再試。";
+      case "invalid":
+        return "內容不合規定（例如日期超出範圍，或原因有看不見的字元），沒有查。";
+      default:
+        return "GM 服務出了問題（" + status + "），請稍後再試。";
+    }
+  };
+  // ask 送一次查詢：等的時候按鈕停用；查不到把原因交給 say、回 null。登出、換人或清空之後才回來的結果丟掉，也回 null。
+  const ask = async (path, body, btn, say) => {
+    const round = matchRound;
+    const text = btn.textContent;
+    lookingUp = true;
+    btn.disabled = true;
+    btn.textContent = "查詢中…";
+    say("");
+    let r = null;
+    try {
+      r = await send("POST", path, body);
+    } catch {
+      r = null;
+    }
+    if (round !== matchRound) {
+      return null;
+    }
+    lookingUp = false;
+    btn.disabled = false;
+    btn.textContent = text;
+    if (r && r.status === 200 && r.data) {
+      return r.data;
+    }
+    say(r ? lookupFail(r.status, r.data) : offline);
+    return null;
+  };
+
+  // net 是這一局的輸贏：派彩減押注（退款的押注本來就不算在押注總額裡）。
+  const putNet = (el, m) => {
+    const n = m.paid_out - m.wagered;
+    el.textContent = signed(n);
+    tint(el, n);
+  };
+  const addMatches = (data) => {
+    next = data.next || "";
+    for (const m of data.matches || []) {
+      const tr = clone("tpl-match");
+      const at = taipei(m.ended_at);
+      put(tr, "at", at);
+      putNet(part(tr, "net"), m);
+      put(tr, "wagered", plain(m.wagered));
+      put(tr, "paid", plain(m.paid_out));
+      put(tr, "chips", plain(m.chips));
+      put(tr, "score", plain(m.score));
+      const id = part(tr, "match");
+      id.textContent = m.match.length > 8 ? m.match.slice(0, 8) + "…" : m.match;
+      id.title = m.match;
+      const open = part(tr, "open");
+      open.setAttribute("aria-label", "看 " + at + " 那一局的明細");
+      open.addEventListener("click", () => openDetail(m, tr));
+      matchRows.append(tr);
+    }
+    const n = matchRows.childElementCount;
+    byId("match-count").textContent =
+      "玩家 " + asked.player + "，" + monthDay(asked.from) + " 到 " + monthDay(asked.to) + "：" +
+      (next ? "已列出 " + n + " 局，還有更舊的；新的在上面。" : "共 " + n + " 局" + (n ? "，新的在上面。" : "。"));
+    byId("match-empty").hidden = n > 0;
+    byId("match-wrap").hidden = n === 0;
+    matchMore.hidden = next === "";
+    matchList.hidden = false;
+  };
+  const sayMore = (text) => {
+    const el = byId("match-more-msg");
+    el.textContent = text;
+    el.hidden = text === "";
+  };
+
+  matchForm.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    if (lookingUp) {
+      return;
+    }
+    const q = { game: mGame.value, player: mPlayer.value.trim(), reason: mReason.value.trim(), from: mFrom.value, to: mTo.value };
+    const okPlayer = validId(q.player);
+    const range = rangeProblem();
+    const badReason = textProblem(mReason.value, true, "原因");
+    mark(mPlayerHint, mPlayer, okPlayer ? "" : badId, mPlayerText);
+    mark(mReasonHint, mReason, badReason, mReasonText);
+    describeRange();
+    if (range) {
+      mark(mRangeHint, range.el, range.text, "");
+    }
+    if (!okPlayer || range || badReason) {
+      (!okPlayer ? mPlayer : range ? range.el : mReason).focus();
+      return;
+    }
+    clearMatches();
+    const data = await ask("matches", q, matchGo, (text) => note(matchMsg, text));
+    if (data) {
+      asked = q;
+      addMatches(data);
+    }
+  });
+
+  matchMore.addEventListener("click", async () => {
+    if (lookingUp || !asked || !next) {
+      return;
+    }
+    const data = await ask("matches", Object.assign({}, asked, { before: next }), matchMore, sayMore);
+    if (data) {
+      addMatches(data);
+    }
+  });
+
+  // openDetail 查一局的明細，換掉清單的位置；清單留著，回來時不重新查（每查一次都算額度、都寫稽核紀錄）。
+  const openDetail = async (m, tr) => {
+    if (lookingUp || !asked) {
+      return;
+    }
+    const say = (text) => {
+      put(tr, "err", text);
+      part(tr, "err").hidden = text === "";
+    };
+    const btn = part(tr, "open");
+    const body = { game: asked.game, player: asked.player, reason: asked.reason, match: m.match };
+    const d = await ask("match", body, btn, say);
+    if (d) {
+      backTo = btn;
+      renderDetail(d);
+    }
+  };
+
+  const shotTime = (ms) =>
+    new Date(ms).toLocaleTimeString("zh-TW", {
+      timeZone: "Asia/Taipei", hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 1, hourCycle: "h23",
+    });
+  const renderDetail = (d) => {
+    const targets = gameOf(asked.game).targets || {};
+    const targetName = (code) => (Object.hasOwn(targets, code) ? targets[code] : code); // 清單沒列的代號照原樣寫
+    const settled = d.settlements || [];
+    const refunds = d.refunds || [];
+    const shots = settled
+      .map((x) => ({ x, target: targetName(x.target), bet: x.bet, payout: plain(x.payout), won: x.payout }))
+      .concat(refunds.map((x) => ({ x, target: "退款", bet: x.amount, payout: "退回 " + plain(x.amount), won: 0 })))
+      .sort((a, b) => a.x.seq - b.x.seq);
+    byId("md-at").textContent = taipei(d.ended_at);
+    putNet(byId("md-net"), d);
+    byId("md-wagered").textContent = plain(d.wagered);
+    byId("md-paid").textContent = plain(d.paid_out);
+    byId("md-chips").textContent = plain(d.chips);
+    byId("md-score").textContent = plain(d.score);
+    const builds = Array.from(new Set(shots.map((s) => s.x.build))).join("、");
+    byId("match-facts").textContent =
+      "玩家 " + asked.player + "；局號 " + d.match + "；座位編號 " + d.seat + "；規則版本 " + d.rules_version + (builds ? "；用戶端版本 " + builds : "");
+    shotRows.textContent = "";
+    for (const s of shots) {
+      const tr = clone("tpl-shot");
+      put(tr, "seq", String(s.x.seq));
+      put(tr, "at", shotTime(s.x.at_ms));
+      put(tr, "target", s.target);
+      put(tr, "bet", plain(s.bet));
+      put(tr, "payout", s.payout);
+      tint(part(tr, "payout"), s.won);
+      shotRows.append(tr);
+    }
+    const none = shots.length === 0;
+    const back = refunds.reduce((sum, x) => sum + x.amount, 0);
+    byId("shot-note").textContent = none
+      ? ""
+      : "結算 " + settled.length + " 筆；" +
+        (refunds.length ? "退款 " + refunds.length + " 筆共 " + plain(back) + "，退款的押注不算進押注總額。" : "沒有退款。");
+    byId("shot-empty").textContent = !none
+      ? ""
+      : d.wagered > 0 || d.paid_out > 0
+        ? "這一局只留下總額，沒有逐筆紀錄，對不了每一發。"
+        : "這位玩家整局沒有任何一筆結算或退款。";
+    byId("shot-empty").hidden = !none;
+    byId("shot-wrap").hidden = none;
+    byId("match-back-end").hidden = shots.length <= 12; // 表長到看不到上面那顆時，底下再放一顆
+    matchForm.hidden = true;
+    matchList.hidden = true;
+    matchDetail.hidden = false;
+    byId("match-detail-title").focus();
+  };
+  const backToList = () => {
+    clearDetail();
+    matchList.hidden = false;
+    if (backTo) {
+      backTo.focus();
+    }
+  };
+  byId("match-back").addEventListener("click", backToList);
+  byId("match-back-end").firstElementChild.addEventListener("click", backToList);
+
+  // 從玩家卡片過來：帶著識別碼，只差原因；上一次查到的局先清掉。
+  toMatches.addEventListener("click", () => {
+    const p = player;
+    if (!p) {
+      return;
+    }
+    clearMatches();
+    clearMarks();
+    mPlayer.value = p.player;
+    mGame.value = p.game;
+    show("matches", false);
+    mReason.focus();
+  });
 
   // ---- 調整積分的抽屜 ----
   const drawer = byId("drawer");

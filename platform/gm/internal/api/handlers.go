@@ -66,6 +66,10 @@ type limitsBody struct {
 	Limit         int64 `json:"adjust_limit"`
 	WindowSeconds int64 `json:"adjust_window_seconds"`
 	TTLSeconds    int64 `json:"request_ttl_seconds"`
+	// 查局紀錄的上限（ADR-0005 決策 11）：畫面照它限制日期與寫說明，服務照樣再擋一次。
+	LookupRangeDays int64 `json:"lookup_range_days"`
+	LookupAgeDays   int64 `json:"lookup_age_days"`
+	LookupsPerHour  int64 `json:"lookups_per_hour"`
 }
 
 func (a *API) meOf(s session) meBody {
@@ -78,7 +82,10 @@ func (a *API) meOf(s session) meBody {
 	l := a.cfg.Limits
 	return meBody{
 		ID: s.actor.ID, Name: s.name, Roles: s.actor.Roles, Demo: s.actor.Demo, ExpiresAt: s.expires, Allowed: allowed,
-		Limits: limitsBody{Threshold: l.Threshold, Limit: l.Limit, WindowSeconds: int64(l.Window / time.Second), TTLSeconds: int64(l.TTL / time.Second)},
+		Limits: limitsBody{
+			Threshold: l.Threshold, Limit: l.Limit, WindowSeconds: int64(l.Window / time.Second), TTLSeconds: int64(l.TTL / time.Second),
+			LookupRangeDays: gm.MaxRangeDays, LookupAgeDays: gm.MaxAgeDays, LookupsPerHour: LookupsPerHour,
+		},
 	}
 }
 
