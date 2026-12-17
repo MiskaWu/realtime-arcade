@@ -18,11 +18,9 @@ const CUTINS: Readonly<Record<string, string>> = import.meta.glob<string>(
 const FADE_MS = 300;
 /** 鎚落時轉輪區小震一下。 */
 const SHAKE_MS = 350;
-/** 角色切入的長度：進場 0.35、蓄力 0.4、揮下 0.25、停留 0.6、退場 0.45 秒（§16「約 2 秒」）；揮下結束的那一刻是鎚落。 */
+/** 角色切入的長度：淡入 0.35、站定 0.4、揮下 0.25、停留 0.6、淡出 0.45 秒（§16「約 2 秒」）；揮下結束的那一刻是鎚落。 */
 const CUTIN_MS = 2050;
-const EASE_OUT = 'cubic-bezier(0.2, 0.7, 0.3, 1)';
 const EASE_IN = 'cubic-bezier(0.5, 0, 0.9, 0.6)';
-const EASE_IN_OUT = 'ease-in-out';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
@@ -30,6 +28,16 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string): HTMLEle
   const e = document.createElement(tag);
   e.className = cls;
   return e;
+}
+
+/** 慶祝要主畫面做的事。 */
+export interface Host {
+  /** 贏分欄跑分（中獎級）：寫目前跑到的數字。 */
+  readonly count: (text: string) => void;
+  /** 贏分欄與中獎說明等看板的那一段開始（held 為真）、結束（看板跑完或略過）。 */
+  readonly hold: (held: boolean) => void;
+  /** 慶祝收掉時鍵盤焦點還在略過鍵上：移回旋轉鍵。 */
+  readonly refocus: () => void;
 }
 
 export class Celebration {
@@ -45,13 +53,14 @@ export class Celebration {
   private frame = 0;
   private fired = 0;
   private cutinStarted = false;
+  private held = false;
   private readonly running: Animation[] = [];
 
   constructor(
     private readonly t: TitleView,
     private readonly mach: HTMLElement,
     private readonly still: () => boolean,
-    private readonly panel: (text: string) => void,
+    private readonly host: Host,
   ) {
     this.el = el('div', 'fx');
     this.el.hidden = true;
@@ -97,11 +106,30 @@ export class Celebration {
     this.fired = 0;
     this.cutinStarted = false;
     if (p.board) {
+      this.reserve(p);
       this.el.hidden = false;
       this.el.animate({ opacity: [0, 1] }, FADE_MS);
     }
+    if (p.panel === 'after') this.hold(true);
     this.paint(0);
     this.frame = requestAnimationFrame(this.tick);
+  }
+
+  /** 贏分欄與中獎說明還在等看板跑完（主畫面寫中獎說明前先看這個）。 */
+  get holding(): boolean {
+    return this.held;
+  }
+
+  private hold(held: boolean): void {
+    if (this.held === held) return;
+    this.held = held;
+    this.host.hold(held);
+  }
+
+  /** 看板一開始就照最後的數字留寬度：跑分多一位數時框不會跳。 */
+  private reserve(p: FxPlan): void {
+    this.board.style.setProperty('--num', String(fmt(p.total).length));
+    this.board.style.setProperty('--x', String(String(Math.floor(p.total / p.bet)).length));
   }
 
   /** 「略過」：跑分中跳到最後（看板與贏分欄都是總贏分），跑完之後收掉。不改結果與積分。 */
@@ -123,7 +151,11 @@ export class Celebration {
   close(): void {
     cancelAnimationFrame(this.frame);
     this.plan = null;
+    // 跑分中按旋轉開始下一局：贏分欄由下一局接手寫，這裡不補寫總贏分
+    this.held = false;
+    const focused = this.el.contains(document.activeElement);
     this.el.hidden = true;
+    if (focused) this.host.refocus();
     this.stopMotion();
   }
 
@@ -154,7 +186,8 @@ export class Celebration {
     const p = this.plan;
     if (p === null) return;
     const v = valueAt(p, ms);
-    if (p.panel) this.panel(fmt(v));
+    if (p.panel === 'count') this.host.count(fmt(v));
+    if (ms >= p.countMs) this.hold(false);
     if (!p.board) return;
     const tier = tierAt(p, ms);
     if (this.el.dataset['tier'] !== tier) this.el.dataset['tier'] = tier;
@@ -174,7 +207,7 @@ export class Celebration {
     }
   }
 
-  /** 角色從左側淡入滑進、蓄力、揮下、停一下、淡出（§16）；減少動態時只淡入淡出。 */
+  /** 角色在左側淡入、站定、揮下、停一下、淡出（§16）；減少動態時只淡入淡出。 */
   private playCutin(c: Cutin): void {
     const img = this.cutin;
     if (img === null) return;
@@ -188,37 +221,17 @@ export class Celebration {
       this.running.push(a);
       return;
     }
-    // 進場是淡入加短距離滑進、退場是淡出，不讓整張圖從畫面外掃過：細紋理高速掃過時，同一個像素一秒內會被亮的晶簇與暗的石頭
-    // 輪流蓋過十幾次，照 WCAG 2.3.1 的算法就是閃光（2026-12-17 逐幀量過，原本的掃入是 14 次變化）。緩動寫在每一段，
-    // 鎚落（第 4 個關鍵影格）才準確落在 c.impact。
+    // 只淡入、鎚落時往前傾一次、淡出，不滑不來回轉：細紋理每掃過一次，同一個像素就多一輪明暗，照 WCAG 2.3.1 的算法就是閃光。
+    // 逐幀量過（2026-12-17，桌機，較嚴的兩種算法，門檻每秒 6 次）：滑進加前後擺 10 與 15 次，先後仰再揮 6 與 4 次，這個做法 4 與 1 次。
+    // 緩動寫在每一段，鎚落（第 4 個關鍵影格）才準確落在 c.impact。
     const a = img.animate(
       [
-        { offset: 0, transform: 'translateX(-18%) rotate(0deg)', opacity: 0, easing: EASE_OUT },
-        {
-          offset: 350 / CUTIN_MS,
-          transform: 'translateX(0) rotate(0deg)',
-          opacity: 1,
-          easing: EASE_IN_OUT,
-        },
-        {
-          offset: 750 / CUTIN_MS,
-          transform: 'translateX(-2%) rotate(-4deg)',
-          opacity: 1,
-          easing: EASE_IN,
-        },
-        {
-          offset: 1000 / CUTIN_MS,
-          transform: 'translateX(2%) rotate(3deg)',
-          opacity: 1,
-          easing: EASE_OUT,
-        },
-        {
-          offset: 1600 / CUTIN_MS,
-          transform: 'translateX(1%) rotate(1deg)',
-          opacity: 1,
-          easing: EASE_IN,
-        },
-        { offset: 1, transform: 'translateX(-8%) rotate(0deg)', opacity: 0 },
+        { offset: 0, transform: 'rotate(0deg)', opacity: 0 },
+        { offset: 350 / CUTIN_MS, transform: 'rotate(0deg)', opacity: 1 },
+        { offset: 750 / CUTIN_MS, transform: 'rotate(0deg)', opacity: 1, easing: EASE_IN },
+        { offset: 1000 / CUTIN_MS, transform: 'rotate(3deg)', opacity: 1 },
+        { offset: 1600 / CUTIN_MS, transform: 'rotate(3deg)', opacity: 1 },
+        { offset: 1, transform: 'rotate(3deg)', opacity: 0 },
       ],
       { duration: CUTIN_MS },
     );
@@ -248,7 +261,7 @@ function setText(e: HTMLElement, text: string): void {
   if (e.textContent !== text) e.textContent = text;
 }
 
-/** 晶屑：一層 canvas，從看板中央往外噴、受重力落下、淡出。顏色是這一款的外框、內框與中獎色。 */
+/** 晶屑：一層 canvas，從轉輪區中央往上噴、受重力落下、淡出。顏色是這一款的外框、內框與中獎色。 */
 class Shards {
   readonly canvas: HTMLCanvasElement;
   private parts: Part[] = [];

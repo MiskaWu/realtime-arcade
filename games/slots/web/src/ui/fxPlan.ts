@@ -9,8 +9,8 @@ const COUNT_MS: Readonly<Record<Tier, number>> = { win: 1500, big: 3600, mega: 6
 /** 跑分跨過大獎、巨獎、頂級門檻的時刻；看板在這一刻升級、噴一次晶屑。 */
 const CROSS_MS = { big: 800, mega: 4300, top: 7800 } as const;
 /** 每跨過一級噴幾片晶屑。 */
-const SHARDS = { big: 36, mega: 64, top: 96 } as const;
-/** 角色從衝進來到鎚落（§16：衝入 0.35、蓄力 0.4、揮下 0.25）。 */
+const SHARDS = { big: 36, mega: 56, top: 72 } as const;
+/** 角色從開始淡入到鎚落（§16：淡入 0.35、站定 0.4、揮下 0.25）。 */
 const CUTIN_LEAD_MS = 1000;
 /** 跑完之後看板停多久才自己收掉（§16）。 */
 export const HOLD_MS = 3000;
@@ -38,18 +38,20 @@ export interface Cutin {
   readonly motion: boolean;
 }
 
+/**
+ * 贏分欄怎麼寫（§12.3）：count 從 0 跑到總贏分（中獎級，沒有看板）；after 先空著，看板跑完或按略過才寫總贏分，
+ * 中獎說明跟著一起出現，同一個畫面不會有兩個數字（大獎以上）；keep 不動（接管主鍵的追加流程播完時已經是總贏分）。
+ */
+export type PanelMode = 'count' | 'after' | 'keep';
+
 export interface FxPlan {
   readonly fx: FxTiers;
   readonly tier: Tier;
   readonly total: number;
   readonly bet: number;
-  /** 大獎以上：轉輪區正中的看板、略過鍵。 */
+  /** 大獎以上：轉輪區下緣的看板、略過鍵。 */
   readonly board: boolean;
-  /**
-   * 贏分欄要不要從 0 跑：只有中獎級（沒有看板）。大獎以上由看板跑，贏分欄直接寫總贏分，和下面的中獎說明對得上；
-   * 接管主鍵的追加流程播完時贏分欄已經是總贏分，也不再跑。
-   */
-  readonly panel: boolean;
+  readonly panel: PanelMode;
   /** 跑分的折點 [毫秒, 數字]，之間線性；最後一點是總贏分。 */
   readonly knots: readonly (readonly [number, number])[];
   readonly countMs: number;
@@ -67,9 +69,9 @@ export function fxPlan(t: TitleView, total: number, bet: number, o: FxOptions): 
   const tier = tierOf(t.fx, total, bet);
   if (tier === null) return null;
   const board = atLeast(tier, 'big');
-  const panel = !o.takeover && !board;
+  const panel = panelMode(board, o.takeover);
   const base = { fx: t.fx, tier, total, bet, board, panel };
-  if (o.still || (!board && !panel)) {
+  if (o.still || (!board && panel === 'keep')) {
     return {
       ...base,
       knots: [[0, total]],
@@ -89,6 +91,11 @@ export function fxPlan(t: TitleView, total: number, bet: number, o: FxOptions): 
     bursts: crossed.map((k) => ({ at: CROSS_MS[k], count: SHARDS[k] })),
     cutin: cutinOf(t, tier, true),
   };
+}
+
+function panelMode(board: boolean, takeover: boolean): PanelMode {
+  if (takeover) return 'keep';
+  return board ? 'after' : 'count';
 }
 
 function cutinOf(t: TitleView, tier: Tier, motion: boolean): Cutin | null {

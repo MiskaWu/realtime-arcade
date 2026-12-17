@@ -1,5 +1,5 @@
 // 停輪節奏不看還沒停的輪（game-rules §12.2，GLI-19 v4.0 §6.7.1(a)(iii)）：不製造「差一格」的演出；
-// 唯一的例外是醞釀，它只看已經停好的第 1 到第 4 輪（驗收 c-slots-fx F5）。
+// 唯一的例外是醞釀，它只看已經停好的第 1 到第 4 輪（驗收 c-slots-fx F5）。轉動時符號調暗，也只看那一輪還在不在轉（F18）。
 // 測試環境沒有 DOM：轉輪只用到建元素、樣式、class 與 append，這裡用最小的替身，時間與動畫影格由測試推進。
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Round } from '../shared/domain';
@@ -112,7 +112,7 @@ function stopTimes(
   arriveAt: number,
   still: boolean,
   t: TitleView = NEON_ORCHARD,
-): { reels: number[]; done: number; teased: number[] } {
+): { reels: number[]; done: number; teased: number[]; dimmed: number[] } {
   now = 0;
   frames = [];
   const reels = new Reels(t, () => still);
@@ -122,6 +122,8 @@ function stopTimes(
   const settled = strips.map(() => -1);
   /** 每一輪亮著醞釀外框的時段：[開始, 結束]；沒亮過是空的。 */
   const teased: number[] = [];
+  /** 每一輪符號調暗的最後一個影格；沒暗過是 -1。 */
+  const dimmed = els.map(() => -1);
   let done = -1;
   reels.roll();
   for (now = 0; now <= 10_000 && done < 0; now += FRAME_MS) {
@@ -134,11 +136,14 @@ function stopTimes(
       last[i] = s.style.transform;
       settled[i] = now;
     });
+    els.forEach((e, i) => {
+      if (e.classList.contains('fast')) dimmed[i] = now;
+    });
     const on = els[t.reels - 1]?.classList.contains('tease') === true;
     if (on && teased.length === 0) teased.push(now);
     if (!on && teased.length === 1) teased.push(now);
   }
-  return { reels: settled, done, teased };
+  return { reels: settled, done, teased, dimmed };
 }
 
 describe('停輪節奏與結果無關', () => {
@@ -224,5 +229,39 @@ describe('醞釀只看已經停好的輪（game-rules §12.2；驗收 c-slots-fx
     const tease = stopTimes(geodeRound(4, ['JACK', 'QUEEN', 'KING']), 208, true, NEON_GEODE);
     expect(tease).toEqual(plain);
     expect(tease.teased).toEqual([]);
+  });
+});
+
+describe('轉動時符號調暗（game-rules §12.3「閃光」；驗收 c-slots-fx F18）', () => {
+  test('每一輪轉的時候暗著，開始停的那一刻恢復，停好之後不再暗；結果不同也一樣', () => {
+    const [first, ...rest] = RESULTS.map((r) => stopTimes(r, 208, false));
+    if (first === undefined) throw new Error('沒有結果可比');
+    first.dimmed.forEach((last, i) => {
+      // 停輪的動畫 300 ms：調暗在它開始之前就結束
+      expect(last, `第 ${String(i + 1)} 輪`).toBeGreaterThan(900);
+      expect(last).toBeLessThanOrEqual((first.reels[i] ?? 0) - 300 + FRAME_MS);
+    });
+    for (const t of rest) expect(t.dimmed).toEqual(first.dimmed);
+  });
+
+  test('醞釀的第 5 輪暗到它開始停；減少動態時不轉也不暗', () => {
+    const tease = stopTimes(geodeRound(4, ['JACK', 'QUEEN', 'KING']), 208, false, NEON_GEODE);
+    expect((tease.dimmed[4] ?? 0) - (tease.dimmed[3] ?? 0)).toBeGreaterThanOrEqual(TEASE_MS);
+    expect(
+      stopTimes(geodeRound(4, ['JACK', 'QUEEN', 'KING']), 208, true, NEON_GEODE).dimmed,
+    ).toEqual([-1, -1, -1, -1, -1]);
+  });
+
+  test('這一局沒有成立：停回原來的盤面，也恢復亮度', () => {
+    now = 0;
+    frames = [];
+    const reels = new Reels(NEON_ORCHARD, () => false);
+    const els = (reels.el as unknown as FakeEl).children.slice(0, NEON_ORCHARD.reels);
+    reels.roll();
+    now = FRAME_MS;
+    for (const cb of frames.splice(0)) cb(now);
+    expect(els.every((e) => e.classList.contains('fast'))).toBe(true);
+    reels.cancel();
+    expect(els.some((e) => e.classList.contains('fast'))).toBe(false);
   });
 });

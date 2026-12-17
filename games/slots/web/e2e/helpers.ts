@@ -46,6 +46,20 @@ export async function spin(page: Page): Promise<void> {
   );
 }
 
+/**
+ * 慶祝的看板只佔轉輪最下面一列（game-rules §12.3；驗收 c-slots-fx F13），上面兩列的中獎格子與連線看得到。
+ * 容許往上多出一列高的一成：那是符號四周的留白（符號佔格子 84%）。回傳看板的寬度。
+ */
+export async function boardOnLastRow(page: Page): Promise<number> {
+  const board = await page.locator('.fx-board').boundingBox();
+  const reel = await page.locator('.reel').first().boundingBox();
+  if (board === null || reel === null) throw new Error('看板或轉輪不在畫面上');
+  const row = reel.height / 3;
+  expect(board.y).toBeGreaterThanOrEqual(reel.y + row * 1.9);
+  expect(board.y + board.height).toBeLessThanOrEqual(reel.y + reel.height + row * 0.1);
+  return board.width;
+}
+
 /** 重新整理或重開後記下的畫面變化（watchNextLoad）。 */
 export interface Seen {
   labels: string[];
