@@ -164,7 +164,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 
 百家樂的 L4 由 `games/baccarat/web/playwright.config.ts` 起 `bin/server`（`MR_TEST_MODE=1`、記憶體裡的積分；埠 18180、管理埠 9190，加 `PORT_OFFSET`，和搶記憶體錯開）。一局約 21 秒，五個測試合計約 5 分（弱網路與斷線兩個各要看三、四局）。截圖不屬於 L4：`games/baccarat/web/playwright.shots.config.ts`（四種視窗尺寸加平板直拿）。
 
-要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。兩條都有 ESLint 規則擋舊寫法（lessons L-040）。
+要互相比較的值（籌碼、鏡像狀態）一律用 `e2e/helpers.ts` 的 `sample()`／`sampleAround()` 在同一個 JS 工作內讀：兩次 `page.evaluate` 之間會處理新到的 Frame。擊破演出用 `runFx()` 在頁面裡一次播完並讀：演出照畫面時間走，分成兩次呼叫的話，畫得慢時讀到之前金幣已經落袋。多頁同房用 `joinTogether()`：頁面載入的時間不能算進 3 秒的湊人窗。三條都有 ESLint 規則擋舊寫法（lessons L-040）。
 失敗時保存 trace、影片；`four-players` 另附四頁的 `publicState()`。
 指令：`corepack pnpm -C games/memory-rush/web exec playwright test`（瀏覽器：`corepack pnpm -C games/memory-rush/web exec playwright install chromium`）。
 

@@ -1,30 +1,19 @@
 // L4：擊破演出（art-direction §6、§6.1、§8；docs/acceptance/m-fx-memory-rush.md）。在 `?gallery=1` 上用 demoFx 播，
-// 走和對局相同的路徑（場景的 playKill），讀 fxStats 看演出狀態；閃光量測用 fxProbe 停下畫面時鐘逐幀讀像素。
+// 走和對局相同的路徑（場景的 playKill），讀 fxStats 看演出狀態。播和讀一律經 helpers.ts 的 runFx 在頁面裡一次做完：
+// 演出照畫面時間走，分成兩次呼叫就會跟機器快慢賽跑（lessons L-040）。閃光量測用 fxProbe 停下畫面時鐘逐幀讀像素。
 // 截圖存到這個測試的輸出夾（PR 附圖用），不做基準比對：動畫的畫格對時間太敏感。
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { atLeast, openGame } from './helpers';
-import type { FxProbePlan, FxStats } from '../src/app/test-hook';
+import { openGame, runFx } from './helpers';
+import type { FxRun } from './helpers';
+import type { FxProbePlan } from '../src/app/test-hook';
 
 const ME = 0;
 const OTHER = 2;
 const Kind = { MemoryCard: 1, RAM: 2, SSD: 3, Refurb: 4, GPUBoss: 5 } as const;
 
-const stats = (page: Page): Promise<FxStats> =>
-  page.evaluate(() => {
-    const s = window.__MR_TEST__?.fxStats();
-    if (s === undefined) throw new Error('沒有測試鉤子');
-    return s;
-  });
-
-async function demo(page: Page, what: string, kind: number, seat = ME): Promise<void> {
-  await page.evaluate(
-    ([w, k, s]) => {
-      window.__MR_TEST__?.demoFx(w, k, s);
-    },
-    [what, kind, seat] as const,
-  );
-}
+/** 看的這段時間裡最暗壓到多少。 */
+const darkest = (r: FxRun): number => Math.max(...r.frames.map((f) => f.dim));
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
@@ -33,97 +22,88 @@ async function shot(page: Page, name: string): Promise<void> {
 test.describe('擊破演出', () => {
   test('自己打下 Boss 才滿版；開頭 1 秒內按開火（空白鍵）不收掉', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    // 擊破與按鍵在同一次呼叫裡送出：一定落在開頭 1 秒內，不受機器快慢影響
-    await page.evaluate((kind) => {
-      window.__MR_TEST__?.demoFx('kill', kind, 0);
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
-      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
-    }, Kind.GPUBoss);
+    const r = await runFx(page, [{ play: ['kill', Kind.GPUBoss] }, { press: true }], 500);
     // 擊殺的那一刻就開始：滿版、震動、28 枚金幣
-    const s = await stats(page);
-    expect(s.bossShow).toBe(true);
-    expect(s.shaking).toBe(true);
-    expect(s.coins).toBe(28);
-    await expect.poll(async () => (await stats(page)).dim).toBeGreaterThan(0.3);
-    await atLeast(page, 300); // 讓大字彈完、金幣噴起來再截；被略過的話 150 ms 內就收掉了
-    expect((await stats(page)).bossShow).toBe(true);
-    await shot(page, 'desktop-boss-kill');
+    expect(r.start.bossShow).toBe(true);
+    expect(r.start.shaking).toBe(true);
+    expect(r.start.coins).toBe(28);
+    expect(darkest(r)).toBeGreaterThan(0.3);
+    // 被略過的話 150 ms 內就收掉了
+    expect(r.frames.every((f) => f.bossShow)).toBe(true);
+    await shot(page, 'desktop-boss-kill'); // 大字彈完、金幣噴起來了
   });
 
   test('滿版 1 秒後按開火才略過：150 ms 內收掉壓暗與大字，金幣照常飛', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    // 等待與按鍵都在頁面裡計時：機器慢時，測試程式和頁面之間的來回不會吃掉滿版剩下的時間
-    const r = await page.evaluate(async (kind) => {
-      const hook = window.__MR_TEST__;
-      if (hook === undefined) throw new Error('沒有測試鉤子');
-      const wait = (ms: number): Promise<void> =>
-        new Promise((done) => {
-          setTimeout(done, ms);
-        });
-      hook.demoFx('kill', kind, 0);
-      await wait(1050);
-      const before = hook.fxStats();
-      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
-      window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', bubbles: true }));
-      await wait(400);
-      return { before, after: hook.fxStats() };
-    }, Kind.GPUBoss);
-    expect(r.before.bossShow).toBe(true);
-    expect(r.after.bossShow).toBe(false);
-    expect(r.after.dim).toBe(0);
+    const r = await runFx(page, [{ play: ['kill', Kind.GPUBoss] }, { at: 1050, press: true }], 400);
+    expect(r.before[0]?.bossShow).toBe(true);
+    const closed = r.frames.find((f) => !f.bossShow);
+    expect(closed?.dim).toBe(0);
     // 最後一枚金幣在擊殺後約 2.1 秒才到，滿版自己演完要 2.5 秒：還有金幣在飛，代表是按鍵收掉的
-    expect(r.after.coins).toBeGreaterThan(0);
+    expect(closed?.coins).toBeGreaterThan(0);
+    expect(r.frames.at(-1)?.bossShow).toBe(false);
   });
 
   test('別人的大獎只在他的名牌旁提示，不壓暗、不震、不滿版', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    await demo(page, 'kill', Kind.Refurb, OTHER);
-    await demo(page, 'kill', Kind.GPUBoss, OTHER);
-    await expect.poll(async () => (await stats(page)).badges).toBe(2);
-    const s = await stats(page);
-    expect(s.bossShow).toBe(false);
-    expect(s.shaking).toBe(false);
-    expect(s.dim).toBe(0);
-    expect(s.coins).toBe(12 + 28);
-    await atLeast(page, 500); // 金幣開始往他的名牌飛
-    await shot(page, 'desktop-other-big-win');
+    const r = await runFx(
+      page,
+      [{ play: ['kill', Kind.Refurb, OTHER] }, { play: ['kill', Kind.GPUBoss, OTHER] }],
+      500,
+    );
+    expect(r.start.badges).toBe(2);
+    expect(r.start.coins).toBe(12 + 28);
+    // 滿版與震動一開始就看得出來；壓暗要等下一幀才畫，所以看整段（自己打下 Boss 時同樣 500 ms 會壓到 0.3 以上）
+    for (const f of [r.start, ...r.frames]) {
+      expect(f).toMatchObject({ bossShow: false, shaking: false, dim: 0 });
+    }
+    await shot(page, 'desktop-other-big-win'); // 金幣開始往他的名牌飛
   });
 
   test('一般擊破分級：SSD 起有倍率字，假貨不噴金幣', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    await demo(page, 'kill', Kind.MemoryCard);
-    await demo(page, 'kill', Kind.SSD);
-    await demo(page, 'fake', Kind.Refurb);
-    const s = await stats(page);
-    expect(s.coins).toBe(3 + 8);
+    const r = await runFx(
+      page,
+      [
+        { play: ['kill', Kind.MemoryCard] },
+        { play: ['kill', Kind.SSD] },
+        { play: ['fake', Kind.Refurb] },
+      ],
+      400,
+    );
+    expect(r.start.coins).toBe(3 + 8);
     // 記憶卡 +派彩；SSD +派彩、×10；假貨「假貨 +0」
-    expect(s.floaters).toBe(4);
-    expect(s.badges).toBe(0);
-    await atLeast(page, 400);
+    expect(r.start.floaters).toBe(4);
+    expect(r.start.badges).toBe(0);
     await shot(page, 'desktop-tiers');
   });
 
   test('Boss 警告依固定時刻：2.5 秒的邊緣警告條與壓暗，之後收掉', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    expect((await stats(page)).warning).toBe(false);
-    await demo(page, 'warning', 0);
-    await expect.poll(async () => (await stats(page)).warning).toBe(true);
-    await atLeast(page, 1000); // 停在中段（壓暗 30%）再截
-    expect((await stats(page)).dim).toBeGreaterThan(0.25);
+    expect((await runFx(page, [], 0)).start.warning).toBe(false);
+    const mid = (await runFx(page, [{ play: ['warning', 0] }], 1000)).frames.at(-1);
+    expect(mid?.warning).toBe(true);
+    expect(mid?.dim).toBeGreaterThan(0.25); // 中段壓暗 30%
     await shot(page, 'desktop-boss-warning');
-    await expect.poll(async () => (await stats(page)).warning, { timeout: 5_000 }).toBe(false);
-    expect((await stats(page)).dim).toBe(0);
+    const end = (await runFx(page, [], 2500)).frames.at(-1);
+    expect(end).toMatchObject({ warning: false, dim: 0 });
   });
 
   test('分頁回來不補播：特效、金幣、滿版、提示全部收掉', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    await demo(page, 'kill', Kind.GPUBoss);
-    await demo(page, 'kill', Kind.Refurb, OTHER);
-    await expect.poll(async () => (await stats(page)).bossShow).toBe(true);
-    // 分頁回到前景時瀏覽器會送 visibilitychange（document.hidden 是 false），走的是遊戲裡真正的那條路
-    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    const s = await stats(page);
-    expect(s).toEqual({
+    const r = await runFx(
+      page,
+      [
+        { play: ['kill', Kind.GPUBoss] },
+        { play: ['kill', Kind.Refurb, OTHER] },
+        { at: 300, resume: true },
+      ],
+      100,
+    );
+    // 回來的前一刻都還在演
+    expect(r.before[0]).toMatchObject({ coins: 28 + 12, badges: 1, bossShow: true });
+    expect(r.before[0]?.dim).toBeGreaterThan(0);
+    expect(r.frames.at(-1)).toMatchObject({
       particles: 0,
       coins: 0,
       floaters: 0,
@@ -139,12 +119,14 @@ test.describe('擊破演出', () => {
 test('手機橫拿（852×393）：滿版與別人的提示都在畫面內', async ({ page }) => {
   await page.setViewportSize({ width: 852, height: 393 });
   await openGame(page, '?gallery=1');
-  await demo(page, 'kill', Kind.Refurb, OTHER);
-  await demo(page, 'kill', Kind.GPUBoss);
-  expect((await stats(page)).bossShow).toBe(true);
-  expect((await stats(page)).badges).toBe(1);
-  await atLeast(page, 400); // 大字彈完、金幣噴起來再截
-  await shot(page, 'phone-boss-kill-and-badge');
+  const r = await runFx(
+    page,
+    [{ play: ['kill', Kind.Refurb, OTHER] }, { play: ['kill', Kind.GPUBoss] }],
+    400,
+  );
+  expect(r.start.bossShow).toBe(true);
+  expect(r.start.badges).toBe(1);
+  await shot(page, 'phone-boss-kill-and-badge'); // 大字彈完、金幣噴起來了
 });
 
 test.describe('減少動態', () => {
@@ -152,16 +134,17 @@ test.describe('減少動態', () => {
 
   test('不震、沒有粒子與金幣，文字與壓暗照常淡入淡出', async ({ page }) => {
     await openGame(page, '?gallery=1');
-    await demo(page, 'hit', Kind.RAM);
-    await demo(page, 'kill', Kind.SSD);
-    await demo(page, 'kill', Kind.GPUBoss);
-    await expect.poll(async () => (await stats(page)).dim).toBeGreaterThan(0.3);
-    const s = await stats(page);
-    expect(s.particles).toBe(0);
-    expect(s.coins).toBe(0);
-    expect(s.shaking).toBe(false);
-    expect(s.bossShow).toBe(true);
-    expect(s.floaters).toBeGreaterThan(0);
+    const r = await runFx(
+      page,
+      [{ play: ['hit', Kind.RAM] }, { play: ['kill', Kind.SSD] }, { play: ['kill', Kind.GPUBoss] }],
+      400,
+    );
+    expect(r.start.bossShow).toBe(true);
+    expect(r.start.floaters).toBeGreaterThan(0);
+    for (const f of [r.start, ...r.frames]) {
+      expect(f).toMatchObject({ particles: 0, coins: 0, shaking: false });
+    }
+    expect(darkest(r)).toBeGreaterThan(0.3);
     await shot(page, 'desktop-reduced-motion');
   });
 });
