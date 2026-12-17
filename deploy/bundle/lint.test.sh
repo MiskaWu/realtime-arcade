@@ -41,7 +41,8 @@ G='game/quadlet/__PROJECT__-x-__GAME__@.container'
 GM='services/gm/quadlet/__PROJECT__-x-gm@.container'
 BO='services/backoffice/quadlet/__PROJECT__-x-backoffice@.container'
 BOV='services/backoffice/quadlet/__PROJECT__-x-backoffice.volume'
-export M MIG DB NET DBV G GM BO BOV
+GMV='services/gm/quadlet/__PROJECT__-x-gm.volume'
+export M MIG DB NET DBV G GM BO BOV GMV
 # add_to <段> <檔> <行>：把這一行加在那一段的開頭（段名那一行的下一行）
 add_to() { S=$1 L=$3 perl -0pi -e 's/^\[\Q$ENV{S}\E\]\n/[$ENV{S}]\n$ENV{L}\n/m or die "沒有 [$ENV{S}]\n"' "$2"; }
 # sub <檔> <perl 的取代>：逐行改
@@ -128,6 +129,7 @@ cases=(
   '同一條網路加入兩次|add_to Container "$GM" "Network=edge.network"|同一條網路只加入一次'
   '指到別的服務的單元|add_to Unit "$M" "Requires=__PROJECT__-x-gm.service"|只收 memory-rush 在 next 放的單元'
   '遊戲掛營運後台的卷|add_to Container "$G" "Volume=__PROJECT__-x-backoffice.volume:/data"|平台服務 backoffice 的卷只給它自己'
+  '遊戲掛 GM 的卷|add_to Container "$G" "Volume=__PROJECT__-x-gm.volume:/data"|平台服務 gm 的卷只給它自己'
   '遊戲掛資料庫的卷|add_to Container "$G" "Volume=__PROJECT__-db.volume:/data"|只掛 baccarat 在 next 放的卷'
   # 秘密：恰好是角色本來就有的（L-1301）
   '遊戲拿資料庫連線字串|add_to Container "$G" "Secret=__PROJECT___database_url,type=env,target=MR_DATABASE_URL"|秘密要恰好是 game 本來就有的'
@@ -193,10 +195,17 @@ cases=(
   '營運後台把卷掛到別的路徑|sub "$BO" "s#^Volume=.*#Volume=__PROJECT__-x-backoffice.volume:/data#"|只掛自己的卷'
   '營運後台沒掛卷|sub "$BO" "s/^Volume=.*\n//"|只掛自己的卷'
   '營運後台的狀態資料夾不在卷上|sub "$BO" "s#^Environment=MR_STATE_DIR=.*#Environment=MR_STATE_DIR=/tmp#"|MR_STATE_DIR=/var/lib/backoffice'
+  # GM 的稽核紀錄卷（驗收 b-gm-audit-volume AV1）：照營運後台的規則
+  'GM 把卷掛到別的路徑|sub "$GM" "s#^Volume=.*#Volume=__PROJECT__-x-gm.volume:/data#"|只掛自己的卷'
+  'GM 沒掛卷|sub "$GM" "s/^Volume=.*\n//"|只掛自己的卷'
+  'GM 的狀態資料夾不在卷上|sub "$GM" "s#^Environment=MR_STATE_DIR=.*#Environment=MR_STATE_DIR=/tmp#"|MR_STATE_DIR=/var/lib/gm'
+  'GM 掛營運後台的卷|sub "$GM" "s#^Volume=.*#Volume=__PROJECT__-x-backoffice.volume:/var/lib/gm#"|平台服務 backoffice 的卷只給它自己'
+  '營運後台掛 GM 的卷|add_to Container "$BO" "Volume=__PROJECT__-x-gm.volume:/var/lib/gm"|平台服務 gm 的卷只給它自己'
   # 網路檔與卷檔
   '內部網路沒設 Internal|sub "$NET" "s/^Internal=.*\n//"|Internal=true'
   'NetworkName 不等於檔名|sub "$NET" "s/^NetworkName=.*/NetworkName=__PROJECT__-other/"|NetworkName 要等於檔名'
   'VolumeName 不等於檔名|sub "$BOV" "s/^VolumeName=.*/VolumeName=__PROJECT__-other/"|VolumeName 要等於檔名'
+  'GM 的 VolumeName 不等於檔名|sub "$GMV" "s/^VolumeName=.*/VolumeName=__PROJECT__-other/"|VolumeName 要等於檔名'
   # 執行位元與佔位
   '備份腳本不可執行|chmod -x templates/backup.sh|backup.sh 的範本要可執行'
   '單元範本可執行|chmod +x "$DBV"|只有 backup.sh 的範本可執行'
