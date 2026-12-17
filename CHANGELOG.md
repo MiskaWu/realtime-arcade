@@ -2,9 +2,9 @@
 
 正式環境（arcade.miskawu.com）每一版的內容。版本號是 `release/manifest.json` 的 `version`，部署成功後打同名的 tag；
 格式照 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號照語意化版本。預備環境跟著 `main` 每次更新，不另列。
-v1.0.0 到 v1.1.1 四版都部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這四版的連結指向當時的 commit。
+v1.0.0 到 v1.1.2 五版都部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這五版的連結指向當時的 commit。
 
-## [v1.1.2] - 未上架
+## [v1.1.2] - 2026-12-17
 
 老虎機可以自己填玩家種子；百家樂與 GM 後台的來源限制和其他服務一致。三款遊戲照舊試營運。
 
@@ -75,6 +75,7 @@ v1.0.0 到 v1.1.1 四版都部署成功，但 tag 沒建立：repo 的規則不�
 - 大廳：遊戲選單，列出這一版上架的每一款與主視覺、一句話介紹，卡片標「試營運」。
 - 部署：每款兩個位子輪替換版，部署後檢查同主機其他服務的健康與主機記憶體；正式環境只在上架清單變更、擁有者核准後部署。
 
+[v1.1.2]: https://github.com/MiskaWu/realtime-arcade/commit/a32520eac9c192c5ca68fc6293155051fbf272c6
 [v1.1.1]: https://github.com/MiskaWu/realtime-arcade/commit/4fe3156394f0d2a08cdadb89e08f710d2053c803
 [v1.1.0]: https://github.com/MiskaWu/realtime-arcade/commit/7772829a3660a1b75b523c7ffd7e4c223a9797f3
 [v1.0.1]: https://github.com/MiskaWu/realtime-arcade/commit/95365fd8353a0378a73c216b45f47c5a849d301d
