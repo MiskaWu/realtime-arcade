@@ -3,6 +3,7 @@
 import type { Round, TitleView } from '../shared/domain';
 import type { CascadeBoard, CascadePlan } from '../shared/cascade';
 import { symbolName } from '../shared/title';
+import { outcome } from '../shared/tiers';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
 
@@ -37,5 +38,5 @@ export function cascadeEndText(r: Round, plan: CascadePlan): string {
 /** 贏分面板的標籤：播放中是累計；播完以整局的總贏分和總押注比較，和沒有連消的局同一個規則（§12.3、copy.ts 的 resultShow）。 */
 export function cascadeLabel(r: Round, final: boolean): string {
   if (!final) return '累計贏分';
-  return r.totalWin > 0 && r.totalWin < r.totalBet ? '回收' : '贏分';
+  return outcome(r.totalWin, r.totalBet) === 'return' ? '回收' : '贏分';
 }

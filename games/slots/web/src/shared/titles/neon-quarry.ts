@@ -42,6 +42,8 @@ export const NEON_QUARRY: TitleView = {
       strips: ['K Q R Q B D D D A Q K Q K E J B J A Q R K J Q B K B J K Q J', ...REST],
     },
   ],
+  /** 慶祝的門檻（總押注的倍數，game-rules §12.3 的表）；演出用，不影響機率與結算。 */
+  fx: { big: 20, mega: 50, top: 200 },
   rules:
     '243 路：從最左邊起，連續 3 輪以上都有同一個符號就中獎，不看在哪一列。礦燈只出現在中間三輪，可以代替任何符號。每一輪有幾個，路數就乘幾：例如前三輪各有 1、2、1 個鑽石，是 2 路，贏 2 倍的賠付。鑽石在每一輪都是三格一面牆，五輪都停在牆上是 243 路。',
 };

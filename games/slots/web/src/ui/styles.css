@@ -7,6 +7,7 @@
 @import './themes/neon-glacier.css';
 @import './themes/neon-hive.css';
 @import './meter.css';
+@import './fx.css';
 :root {
   color-scheme: dark;
   --bg: #0a0f14;
@@ -260,6 +261,22 @@ p {
   z-index: -2;
   background: linear-gradient(#0c131b, #162230 50%, #0c131b);
 }
+/* 醞釀（game-rules §12.2）：第 5 輪的外框亮起、不閃，亮到它停好 */
+.reel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  box-shadow:
+    inset 0 0 0 calc(2 * var(--u)) var(--frame-inner),
+    inset 0 0 calc(16 * var(--u)) color-mix(in srgb, var(--frame-inner) 55%, transparent);
+  opacity: 0;
+  transition: opacity 0.2s;
+  pointer-events: none;
+}
+.reel.tease::after {
+  opacity: 1;
+}
 .strip {
   position: absolute;
   inset: 0 0 auto;
@@ -361,14 +378,6 @@ p {
 }
 .won .win .num {
   color: var(--win);
-}
-.big .win .num {
-  animation: pop 0.55s 3;
-}
-@keyframes pop {
-  45% {
-    transform: scale(1.18);
-  }
 }
 .why {
   min-height: 1.3em;

@@ -14,10 +14,12 @@ import {
   startText,
   stopDialog,
 } from './copy';
+import { Celebration } from './celebrate';
 import { HISTORY_SHELL, HistorySheet } from './history';
 import type { HistoryData } from './history';
 import { winText } from './historyCopy';
 import { isFeatureWin } from '../shared/respin';
+import { tierOf } from '../shared/tiers';
 import { featurePlayer } from './feature';
 import type { FeaturePlayer, TakeoverPlayer } from './player';
 import { Reels } from './reels';
@@ -41,7 +43,6 @@ export interface Actions {
   reseed(custom: string): void;
 }
 
-const COUNT_UP_MS = 500;
 const CYCLE_MS = 1300;
 
 /** 離線時旋轉鍵換成「重新連線」（§12.1 條件 2：「已離線」與重新連線按鈕）。 */
@@ -86,6 +87,7 @@ export class View {
   private readonly reels: Reels;
   private readonly hist: HistorySheet;
   private readonly skipButton: HTMLElement;
+  private readonly fx: Celebration;
   /** 有追加流程的款式才有（鎖定重轉、連消；ui/feature.ts 的註冊表）。 */
   private readonly feature: FeaturePlayer | null;
   /** 正在播追加流程。 */
@@ -114,13 +116,24 @@ export class View {
     this.sheet = must(root, '.sheet');
     this.stop = must(root, '.stop');
     this.reels = new Reels(t, () => this.still.matches);
-    must(root, '.mach').append(this.reels.el);
+    const mach = must(root, '.mach');
+    mach.append(this.reels.el);
     this.skipButton = must(root, '.skip');
     this.feature = featurePlayer(t, () => this.still.matches);
     // data-takeover：接管主鍵的流程（播放中出現「略過全部」），直拿時從閒置就替那顆鍵留位置（styles.css 直拿那一段；L-1601）。
     // 跟著播放的 takeover 走，和顯示「略過全部」是同一個判斷；短演出（蜂巢）不留，免得白空一列。
     this.main.toggleAttribute('data-takeover', this.feature?.takeover === true);
-    if (this.feature !== null) must(root, '.mach').append(this.feature.el);
+    if (this.feature !== null) mach.append(this.feature.el);
+    // 慶祝蓋在轉輪與追加流程的播放層上（game-rules §12.3）
+    this.fx = new Celebration(
+      t,
+      mach,
+      () => this.still.matches,
+      (text) => {
+        this.text('.win .num', text);
+      },
+    );
+    mach.append(this.fx.el);
     const panel = this.feature?.panel ?? null;
     if (panel !== null) must(root, '.win').append(panel);
     // 常駐的一塊（收集條）接在贏分後面：讀屏的順序是餘額、贏分、它，版面上的位置由 .side 的格線決定
@@ -267,6 +280,7 @@ export class View {
     // 追加流程播放中轉輪已經停了，但這一局還沒呈現完（階段仍是 landing），不能當成新的一局再轉一次。
     if (!this.playing && (this.shown !== null || !this.reels.rolling)) {
       clearInterval(this.cycle);
+      this.fx.close();
       this.shown = null;
       this.landing = '';
       this.main.classList.remove('won', 'big');
@@ -303,6 +317,7 @@ export class View {
    */
   private showResumed(r: Round): void {
     clearInterval(this.cycle);
+    this.fx.close();
     this.landing = r.roundId;
     this.feature?.clear();
     this.reels.jump(r);
@@ -383,7 +398,10 @@ export class View {
     this.shown = this.state?.round ?? null;
   }
 
-  /** 補看的局（斷線期間完成）只標出結果，不演慶祝：不跳數字、不亮框，玩家才不會以為剛剛才贏（#85 U3）。 */
+  /**
+   * 這一局呈現完：標出結果，照常演出的中獎局接著慶祝（game-rules §12.3）。補看的局（斷線期間完成）與接回的局
+   * 只標出結果、不慶祝：不跑分、不亮框，玩家才不會以為剛剛才贏（#85 U3），也不補播錯過的演出。
+   */
   private showResult(r: Round): void {
     this.shown = r;
     const playback = this.state?.playback ?? 'live';
@@ -397,11 +415,12 @@ export class View {
     this.text('.sr', show.said);
     this.reels.light(take === null ? baseWins(this.t, r) : [], r.window);
     f?.show(r);
-    this.main.classList.toggle('won', show.cheer);
-    this.main.classList.toggle('big', show.big);
-    // 接回的局直接寫總贏分，不從 0 數上來
-    if (show.cheer && !this.still.matches && take === null && playback === 'live') this.countUp(r);
-    else this.text('.win .num', fmt(r.totalWin));
+    const cheer = show.cheer && playback === 'live';
+    const tier = cheer ? tierOf(this.t.fx, r.totalWin, r.totalBet) : null;
+    this.main.classList.toggle('won', cheer);
+    this.main.classList.toggle('big', tier !== null && tier !== 'win');
+    this.text('.win .num', fmt(r.totalWin));
+    if (cheer) this.fx.start(r, take !== null);
     if (take !== null) {
       this.text('.why', take.endText(r));
       return;
@@ -421,17 +440,6 @@ export class View {
   private tail(r: Round): string {
     const f = this.feature;
     return f === null || f.takeover ? '' : f.endText(r);
-  }
-
-  private countUp(r: Round): void {
-    const start = performance.now();
-    const tick = (t: number): void => {
-      if (this.shown !== r) return;
-      const k = Math.max(0, Math.min(1, (t - start) / COUNT_UP_MS));
-      this.text('.win .num', fmt(Math.round(r.totalWin * k)));
-      if (k < 1) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
   }
 
   private renderStatus(s: State): void {

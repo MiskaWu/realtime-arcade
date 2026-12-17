@@ -244,6 +244,17 @@ export interface Cascade {
 /** 追加流程：每一種一個 kind，聯集多一個成員就是多一種；畫面依 kind 從註冊表取播放（ui/feature.ts）。 */
 export type Feature = HoldRespin | Cascade | MeterParams;
 
+/**
+ * 慶祝的分級（game-rules §12.3）：大獎、巨獎、頂級的門檻是總押注的倍數，各款依自己的贏分分布定；演出用，不影響機率與結算。
+ * cutin 是主題角色從哪一級起出現；沒有角色的款式不寫。
+ */
+export interface FxTiers {
+  readonly big: number;
+  readonly mega: number;
+  readonly top: number;
+  readonly cutin?: 'mega' | 'top';
+}
+
 /** 一款的呈現資料（shared/titles/<id>.ts）。 */
 export interface TitleView {
   readonly id: string;
@@ -260,6 +271,8 @@ export interface TitleView {
   readonly rules: string;
   /** 追加流程；沒有的款式不寫。 */
   readonly feature?: Feature;
+  /** 慶祝的門檻與主題角色（§12.3）。 */
+  readonly fx: FxTiers;
 }
 
 /** 訪客登入失敗的原因：沒有網路、太頻繁、伺服器的問題；空字串是沒有失敗。登入會自己重試（#85 U2）。 */
