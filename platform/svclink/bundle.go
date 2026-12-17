@@ -51,7 +51,7 @@ type Bundle struct {
 // LoadBundle 讀一個服務的憑據（Parameter Store 的 /<專案>/svc_<名稱>，以檔案掛載進容器）：
 // 一塊 PRIVATE KEY（PKCS#8、ECDSA P-256）、一張葉憑證、簽它的 CA，恰好這三塊，都不帶 PEM 標頭。
 // 葉憑證要恰好一個 DNS SAN 而且等於 self、沒有 IP／URI／信箱 SAN、EKU 恰好是 role 那一個、不是 CA、在 now 時有效；
-// CA 要 pathlen:0 而且簽了這張葉憑證。任何一條不合回 ErrConfig。
+// CA 要 pathlen:0、簽了這張葉憑證、在 now 時有效。任何一條不合回 ErrConfig；有效期最後才看，其他都過、只是過期的另外也是 ErrExpired。
 func LoadBundle(pemBytes []byte, self Identity, role Role, now time.Time) (*Bundle, error) {
 	if _, err := ParseIdentity(string(self)); err != nil {
 		return nil, err
@@ -66,18 +66,18 @@ func LoadBundle(pemBytes []byte, self Identity, role Role, now time.Time) (*Bund
 	if err = checkLeaf(leaf, self, role); err != nil {
 		return nil, err
 	}
-	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-		return nil, fmt.Errorf("%w：葉憑證不在有效期內（%s 到 %s）", ErrConfig, leaf.NotBefore.Format(time.RFC3339), leaf.NotAfter.Format(time.RFC3339))
-	}
 	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
 	if !ok || !pub.Equal(key.Public()) {
 		return nil, fmt.Errorf("%w：私鑰和葉憑證對不上", ErrConfig)
 	}
-	if err = checkCA(ca, now); err != nil {
+	if err = checkCA(ca); err != nil {
 		return nil, err
 	}
 	if leaf.CheckSignatureFrom(ca) != nil {
 		return nil, fmt.Errorf("%w：包裡的 CA 沒有簽自己的葉憑證", ErrConfig)
+	}
+	if err = checkValidity(leaf, ca, now); err != nil {
+		return nil, err
 	}
 	b := &Bundle{self: self, role: role, leaf: leaf, ca: ca, roots: x509.NewCertPool()}
 	b.roots.AddCert(ca)
@@ -170,12 +170,20 @@ func checkLeaf(c *x509.Certificate, want Identity, role Role) error {
 }
 
 // checkCA：專案 CA 只簽葉憑證（pathlen:0），簽不出中繼 CA。
-func checkCA(c *x509.Certificate, now time.Time) error {
+func checkCA(c *x509.Certificate) error {
 	if !c.BasicConstraintsValid || !c.IsCA || c.MaxPathLen != 0 || !c.MaxPathLenZero || c.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return fmt.Errorf("%w：CA 憑證要 basicConstraints CA:TRUE、pathlen:0，並能簽憑證", ErrConfig)
 	}
-	if now.Before(c.NotBefore) || now.After(c.NotAfter) {
-		return fmt.Errorf("%w：CA 憑證不在有效期內（%s 到 %s）", ErrConfig, c.NotBefore.Format(time.RFC3339), c.NotAfter.Format(time.RFC3339))
+	return nil
+}
+
+// checkValidity 看葉憑證與 CA 的有效期。先看兩張都生效了，再看過期：ErrExpired 只留給「原本是好的、放到過期」的憑據。
+func checkValidity(leaf, ca *x509.Certificate, now time.Time) error {
+	if now.Before(leaf.NotBefore) || now.Before(ca.NotBefore) {
+		return fmt.Errorf("%w：憑據還沒生效（葉憑證從 %s、CA 從 %s）", ErrConfig, leaf.NotBefore.Format(time.RFC3339), ca.NotBefore.Format(time.RFC3339))
+	}
+	if now.After(leaf.NotAfter) || now.After(ca.NotAfter) {
+		return fmt.Errorf("%w：%w（葉憑證到 %s、CA 到 %s）", ErrConfig, ErrExpired, leaf.NotAfter.Format(time.RFC3339), ca.NotAfter.Format(time.RFC3339))
 	}
 	return nil
 }

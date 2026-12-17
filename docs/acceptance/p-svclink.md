@@ -21,3 +21,4 @@
 | SL14 | 改壞就會紅：拿掉 SAN 比對、改成看 CN、接受沒有 EKU 的憑證、載入收下第二張 CA、讀取路由也檢查前置條件或寫入路由不檢查、寫入在「可能已送到」時換位址、不檢查來源網段、外殼放行任一種範圍外的形狀、不傳排除條件或不濾空的演練列，各有測試會紅 | 逐一改壞重跑，結果寫在 PR 的證據欄 |
 | SL15 | 模組的規矩（ADR-0003）：兩個模組各有 README（保證、介面、使用者、不做什麼）；對外的介面不超過五個方法；只用標準函式庫與 repo 已登記的依賴；`platform/` 不 import 遊戲；`platform/README.md` 的模組表與 `scripts/platform-modules.tsv` 跟上；`docs/references.md` 登記 `openssl` | README；`make lint-go`（depguard）；`scripts/check-game-conformance.sh` |
 | SL16 | 內部監聽不綁到公網（決策 9、L-103）：edge 網段要是本機或私有網段（127/8、RFC 1918），公網、文件保留位址、鏈路本地、共用位址空間（100.64/10）、群播都回 `ErrConfig`；`Start` 開埠之後再驗實際綁到的位址是 edge 網段裡的 IPv4，不是就關掉監聽、回 `ErrConfig`、不開始收連線 | `TestEdgeMustBeInternal`、`TestStartChecksBoundAddress` |
+| SL17 | 分得出「只是過期」（2026-12-18 補）：葉憑證或 CA 過了有效期、其他檢查都過，`LoadBundle` 的錯誤同時是 `ErrConfig` 與 `ErrExpired`；還沒生效，或過期又有身分、角色、SAN、私鑰、CA、檔案內容任一處不對，只有 `ErrConfig`。過期照樣不回憑據，開不了監聽 | `TestLoadBundleExpired` |

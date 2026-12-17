@@ -133,3 +133,49 @@ func TestLoadBundleErrorHidesKey(t *testing.T) {
 		t.Fatalf("錯誤訊息帶出私鑰：%v", err)
 	}
 }
+
+// 驗收 SL17：其他檢查都過、只是過了有效期，才認得出是過期（ErrExpired，同時仍是 ErrConfig）。
+// 過期又有別處不對、還沒生效，都不算：呼叫端拿 ErrExpired 當「可以少開監聽、照常啟動」，多認一種就會把設錯的憑據也放過去。
+func TestLoadBundleExpired(t *testing.T) {
+	t.Parallel()
+	past := t0.Add(-time.Minute)
+	gone, early := expiredAt(past), func(c *x509.Certificate) { c.NotBefore = t0.Add(time.Hour) }
+	ca, goneCA, earlyCA, stranger := newCA(t), newCA(t, gone), newCA(t, early), newCA(t)
+	loose := newCA(t, func(c *x509.Certificate) { c.MaxPathLen, c.MaxPathLenZero = -1, false })
+	pack := func(ca *testCA, mutate ...func(*x509.Certificate)) []byte {
+		k, c := ca.issue(t, gameID, RoleServer, mutate...)
+		return join(k, c, ca.pem())
+	}
+	key, cert := ca.issue(t, gameID, RoleServer, gone)
+	for _, c := range []struct {
+		name    string
+		pem     []byte
+		id      Identity
+		role    Role
+		expired bool
+	}{
+		{"葉憑證過期", pack(ca, gone), gameID, RoleServer, true},
+		{"CA 過期", pack(goneCA), gameID, RoleServer, true},
+		{"葉憑證與 CA 都過期", pack(goneCA, gone), gameID, RoleServer, true},
+		{"葉憑證還沒生效", pack(ca, early), gameID, RoleServer, false},
+		{"CA 還沒生效", pack(earlyCA), gameID, RoleServer, false},
+		{"葉憑證過期，CA 還沒生效", pack(earlyCA, gone), gameID, RoleServer, false},
+		{"CA 過期，葉憑證還沒生效", pack(goneCA, early), gameID, RoleServer, false},
+		{"過期，身分不同", pack(ca, gone), otherGame, RoleServer, false},
+		{"過期，角色不同", pack(ca, gone), gameID, RoleClient, false},
+		{"過期，兩個 DNS SAN", pack(ca, gone, withDNS(string(gameID), string(otherGame))), gameID, RoleServer, false},
+		{"過期，私鑰對不上", join(keyPEMOf(t, newKey(t)), cert, ca.pem()), gameID, RoleServer, false},
+		{"過期，CA 沒簽它", join(key, cert, stranger.pem()), gameID, RoleServer, false},
+		{"過期，CA 沒有 pathlen:0", pack(loose, gone), gameID, RoleServer, false},
+		{"過期，檔案後面有雜訊", join(key, cert, ca.pem(), []byte("garbage")), gameID, RoleServer, false},
+		{"過期，沒有 CA", join(key, cert), gameID, RoleServer, false},
+	} {
+		b, err := LoadBundle(c.pem, c.id, c.role, t0)
+		if b != nil || !errors.Is(err, ErrConfig) {
+			t.Errorf("%s：應該回 ErrConfig、不回憑據，得 %v", c.name, err)
+		}
+		if got := errors.Is(err, ErrExpired); got != c.expired {
+			t.Errorf("%s：ErrExpired 應為 %v，得 %v（%v）", c.name, c.expired, got, err)
+		}
+	}
+}
