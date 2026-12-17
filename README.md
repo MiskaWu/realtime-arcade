@@ -28,7 +28,7 @@
 
 ## 七項主張與目前的證據
 
-證據對照的是 `main` 的現況（`a32520ea`，正式站 v1.1.2）。還沒有的寫「進行中」並連到追蹤項目。
+證據對照的是 `main` 的現況（`9ee8b428`，正式站 v1.1.3）。還沒有的寫「進行中」並連到追蹤項目。
 
 | 主張 | 目前的證據 |
 |---|---|
@@ -36,7 +36,7 @@
 | C2 做得對 | 百家樂：[數學複核](games/baccarat/docs/math-review)通過；玩家端的驗算面板在瀏覽器用公開種子重算承諾、牌、勝方與派彩；每注只結算一次在兩個分頁與斷線重送下有測試；[四種網路條件](tools/netsim)與各個斷線時機都有瀏覽器測試。搶記憶體：每局只結算一次在重複、亂序、重送下有測試，數學報告由腳本重算並在單元測試比對；數學複核還缺。老虎機：第二到第五款的[數學複核](games/slots/docs/math-review)通過，上線的第一款還沒有通過的複核（種子期的兩項必須修已在規格改好，待重新複核，見 [fable-queue.md](docs/fable-queue.md) FQ-004）；紀錄頁、驗算面板與重新整理後記得還沒結算的局 v1.1.0 起在正式站（狀態層有測試，瀏覽器測試待建）。演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。其餘見[門檻進度](scripts/conformance-pending.tsv)。 |
 | C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
 | C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）、[svclink](platform/svclink/README.md)（後台呼叫遊戲的內部連線，認人靠專案自己的 CA）。兩個後台在正式站是示範版：營運後台照決策放示範資料（[D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md)），GM 是示範身分入口、只記在後台自己的帳本；預備環境的 GM 已有正式帳號登入、雙人核准的積分調整與稽核，調整直接記進百家樂與老虎機的帳，營運後台已接上三款的真實統計，進度看[交接文件](docs/handoff.md)。SinShot 進行中。 |
-| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，已用來上 v1.0.0、v1.0.1（2026-12-11；第一次因正式環境缺三個秘密參數失敗，補上後重跑）、v1.1.0（2026-12-16）、v1.1.1 與 v1.1.2（2026-12-17）；打版本標籤那一步一直被 repo 規則擋下，版本連結先指向當時的 commit（[CHANGELOG](CHANGELOG.md)）；三款都有每來源的連線上限與登入限流（[sourcelimit](platform/sourcelimit/README.md)），部署單元的秘密改成允許清單；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測的 PR（#112）擱置。 |
+| C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，已用來上 v1.0.0、v1.0.1（2026-12-11；第一次因正式環境缺三個秘密參數失敗，補上後重跑）、v1.1.0（2026-12-16）、v1.1.1 與 v1.1.2（2026-12-17）、v1.1.3（2026-12-18）；打版本標籤那一步一直被 repo 規則擋下，版本連結先指向當時的 commit（[CHANGELOG](CHANGELOG.md)）；三款都有每來源的連線上限與登入限流（[sourcelimit](platform/sourcelimit/README.md)），部署單元的秘密改成允許清單；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測的 PR（#112）擱置。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
 | C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有，審查改成每張 PR 一份、一輪、只擋三類（[D-2026-12-11-Z-01](docs/decisions/2026-12-11-Z-01.md)）；[觀點文](docs/viewpoint.md)已有草稿（擁有者還會改寫），帳本另兩個轉接器、新增一款的引擎改動量等數字還沒量到。 |
 
@@ -414,7 +414,7 @@ make bot-py       # Python bot 跨語言冒煙
 | 開發 | 搶記憶體 | 2026-12-05 | 照路線圖做完 D1–D6：sim、房間與配對、HTTPS API、落庫、Go 與 Python bot、PixiJS 前端（預測、回滾、驗牌）、行動版。AI 素材延後 | 主對話 Claude Opus 5.5（Claude Code，無人值守）；前端與 Playwright 規格交給一個 Opus 子代理 | L-001～L-007：憑記憶寫版本、正則改表格、序號重用、雜湊含私下欄位、`-0`、壓測失敗落在量測窗外、局末寫入已關的連線 | [docs/lessons.md](docs/lessons.md) |
 | 驗證 | 搶記憶體 | 2026-12-05 | L0–L4 全套；三個沒看過實作過程的審查代理（模擬核心、執行期與資料庫、資安）各審一遍全部程式，「必須修」全部修掉並補上先紅後綠的測試，其餘列進路線圖「之後」；壓測與 lint 之後的改動再審一輪，「必須修」0 項、8 項建議全改，複核兩次後沒有新問題 | 審查代理三個：Opus 5.5、思考等級 high，指示沿用 [.claude/agents/](.claude/agents/)；第二輪一個（code + security 合併） | L-008～L-011：重試規則寫兩份、關機沒有總期限、配對可灌房、對照表上的測試不存在；L-013、L-014：lint 模式的格式檢查把本模組當成標準函式庫、一個已知原因的失敗遮住了 78 個 lint 問題；L-017：註解宣稱的安全性質（讀不到網站目錄外）沒有測試釘住 | [docs/verification.md](docs/verification.md)、[docs/lessons.md](docs/lessons.md) |
 | 壓測 | 搶記憶體 | 2026-12-05 | L5 階梯壓測（bot 與伺服器同機）、CPU profile、`sim.Step` benchmark；壓測數字揭露房間漏掉的 tick 不會補回，改成房間只有一條時間軸、依排程補跑；壓測端改成照協定重試登入、修掉時間到之後 bot 卡住不回的問題 | 主對話 | L-006、L-012、L-015、L-016：壓測失敗落在量測窗外、漏掉的 tick 不補、資料庫一卡就量不到容量、協程有一條退出路徑沒回報 | [games/memory-rush/perf/results/](games/memory-rush/perf/results/)、本頁指標表 |
-| 上線 | 三款 | 2026-12-11 起 | 經 `release.yml`、擁有者核准部署正式站：v1.0.0、v1.0.1（12-11）、v1.1.0（12-16，老虎機五款與大廳七格）、v1.1.1（12-17，大廳版面）、v1.1.2（12-17，老虎機自訂玩家種子、百家樂與 GM 的來源限制） | 協調線開發布 PR，擁有者在 `prod` 環境核准 | 第一次因正式環境缺三個秘密參數失敗；打 tag 那一步一直被 repo 規則擋（GH013） | [CHANGELOG](CHANGELOG.md) |
+| 上線 | 三款 | 2026-12-11 起 | 經 `release.yml`、擁有者核准部署正式站：v1.0.0、v1.0.1（12-11）、v1.1.0（12-16，老虎機五款與大廳七格）、v1.1.1（12-17，大廳版面）、v1.1.2（12-17，老虎機自訂玩家種子、百家樂與 GM 的來源限制）、v1.1.3（12-18，三款的中獎、擊破與開牌演出） | 協調線開發布 PR，擁有者在 `prod` 環境核准 | 第一次因正式環境缺三個秘密參數失敗；打 tag 那一步一直被 repo 規則擋（GH013） | [CHANGELOG](CHANGELOG.md) |
 | 平台化 | （平台） | 2026-12-07 | 改成遊戲平台 monorepo：搶記憶體與全部程式移入 `games/memory-rush/`、Go 模組改為 `github.com/MiskaWu/realtime-arcade`、根目錄單一 pnpm workspace、憲法新增第 13 條、ADR-0001；L0–L4 重跑 | 主對話 Claude Opus 5.5（Claude Code）；審查：`code-reviewer` 子代理 | README 第一行誤接了一段重複的階段紀錄文字（前一階段改表格時留下），重排時一併拿掉 | [docs/adr/0001-monorepo-platform.md](docs/adr/0001-monorepo-platform.md) |
 | 多線並行 | （平台）、百家樂、老虎機 | 2026-12-08 起 | 依交接包的啟動順序開線：治理、地基、文件、設計、百家樂與老虎機規格、營運後台介面共 7 條線並行；開啟無人值守（伺服器端規則集加本機拒絕清單） | 協調線 Claude Opus 5.5（high）；各線用 Sonnet 5.5 或 Opus 5.5（各線配置見開發紀錄 §3，原則見 §4）；審查：每個 PR 派全新的本機子代理（審查 workflow 啟用前的退路；#3、#4 為合併後補審；組合應照 `scripts/review-plan.sh`，治理合併後漏派的幾個 PR 補審中，見開發紀錄 7.11） | L-018～L-024：CI 把合成的合併節點當成 PR 的 commit、照規定貼的證據表必紅、腳本測試在 git hook 裡不封閉、本機 workflow 檢查比 CI 寬、必要檢查只看名稱與結論、workflow 沒寫 shell 時不帶 pipefail、stderr 混進要解析的輸出；PR #3、#4 在閘門生效前合併；commit 帶到個人信箱；衝突的 PR 開新分支取代 | [docs/build-log.md](docs/build-log.md) |
 
