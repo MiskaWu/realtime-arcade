@@ -16,6 +16,9 @@ import (
 var (
 	// ErrConfig 是設定或憑據不合規則：建立時就失敗，不帶著錯的設定跑。
 	ErrConfig = errors.New("svclink 的設定不合規則")
+	// ErrExpired 是憑據的其他檢查都過、只是葉憑證或 CA 過了有效期（LoadBundle）。同一個錯誤也是 ErrConfig。
+	// 給想在憑據到期之後照常啟動、只是不開內部監聽的呼叫端分辨用；還沒生效、或過期又有別處不對，都不是它。
+	ErrExpired = errors.New("憑據過期")
 	// ErrNotDelivered 是請求一定沒送到：解析不到位址、連線被拒、握手失敗。可以換位子。
 	ErrNotDelivered = errors.New("請求沒有送到")
 	// ErrMaybeDelivered 是握手成功之後才失敗：請求可能已經送到（逾時、讀回應失敗、TLS 1.3 下伺服器拒絕用戶端憑證）。
