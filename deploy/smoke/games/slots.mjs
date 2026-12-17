@@ -21,6 +21,7 @@ if (!base || !outDir) {
 const noticePending = process.env.L6_NOTICE_PENDING === "1";
 const LINE_BET = 2;
 const BET_UNITS = 10; // 10 條線，總押注 = 線注 × 10（games/slots/docs/spec/titles/neon-orchard.md）
+const WIN_TIMEOUT_MS = 20_000; // 最大的獎跑分 10 秒，留一倍
 mkdirSync(outDir, { recursive: true });
 
 const { defaultBrowserType: _ignored, ...phone } =
@@ -74,12 +75,26 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(outDir, "2-spinning.png") });
   await ready();
-  await page.waitForTimeout(1500); // 贏分數字跳完、中獎線亮過一輪
-  const won = num(await page.getByTestId("win").textContent()) || 0;
+  // 停輪時餘額已經是最後的值，贏分還在跑數字，時間依中獎大小不同（games/slots/docs/spec/game-rules.md §12.3）。
+  // 等贏分跑到和餘額對得上，不等固定的時間；一直對不上就是帳錯，等到上限後照樣失敗（lessons L-041）。
   const after = await balance();
+  const want = after - before + LINE_BET * BET_UNITS;
+  await page
+    .waitForFunction(
+      (n) =>
+        Number(
+          document
+            .querySelector('[data-testid="win"]')
+            ?.textContent?.replaceAll(",", ""),
+        ) === n,
+      want,
+      { timeout: WIN_TIMEOUT_MS },
+    )
+    .catch(() => {});
+  const won = num(await page.getByTestId("win").textContent());
   await page.screenshot({ path: join(outDir, "3-result.png") });
   log(`餘額 ${before} → ${after}（總押注 ${LINE_BET * BET_UNITS}、贏 ${won}）`);
-  if (after !== before - LINE_BET * BET_UNITS + won)
+  if (won !== want)
     throw new Error(
       `餘額對不上：${before} - ${LINE_BET * BET_UNITS} + ${won} ≠ ${after}`,
     );
