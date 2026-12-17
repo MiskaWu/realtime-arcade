@@ -1,5 +1,6 @@
 // 牌桌畫面狀態的測試：期望值從 table.md §6、§7、§9 與 game-rules.md §4 推導。
 import { describe, expect, it } from 'vitest';
+import smoke from '../../../../../deploy/smoke/games/baccarat.mjs?raw';
 import type { Dealt, MyResult, ServerMsg, SnapshotMsg } from '../shared/domain';
 import type { Area } from '../shared/rules';
 import type { GameState } from './game';
@@ -636,6 +637,29 @@ describe('結果演出（art-direction §6.1）', () => {
     expect(viewOf(winP, S + 2_600).main).toEqual({ text: '下一局 2 秒', action: null });
   });
 
+  it('自己的結果比這局的結果先到：積分、結果字、路單照樣等籌碼到了才變', () => {
+    let s = msg(seated(), {
+      type: 'accepted',
+      roundId: 't-1',
+      bet: { id: 'P1', area: 'P', amount: 100, state: 'accepted' },
+      balance: 9_900,
+    });
+    s = msg(msg(s, { type: 'closed', roundId: 't-1' }), { type: 'dealt', dealt });
+    s = msg(s, { type: 'my-result', result: won }, ARRIVE - 10);
+    const early = viewOf(s, ARRIVE - 10);
+    expect([early.phase, early.balance, early.amount]).toEqual(['dealing', '9,900', '']);
+    expect(early.history).toEqual(['P', 'B']);
+    const result = { roundId: 't-1', winner: 'P', seed: '', resultUntilMs: until } as const;
+    s = msg(s, { type: 'result', ...result }, ARRIVE);
+    for (const at of [0, 499, 1_100, 2_199, 2_200, 2_600]) {
+      expect(viewOf(s, S + at), String(at)).toEqual({
+        ...viewOf(winP, S + at),
+        toast: viewOf(s, S + at).toast,
+        panel: viewOf(s, S + at).panel,
+      });
+    }
+  });
+
   it('全桌各區的金額與自己拿回的積分交給畫面算飛哪幾枚', () => {
     let s = msg(winP, {
       type: 'totals',
@@ -657,6 +681,21 @@ describe('結果演出（art-direction §6.1）', () => {
     expect(viewOf(s, S + 1_100).areas.P.chips).toEqual([{ kind: 'back', text: '退回 100' }]);
     const v = viewOf(s, S + 2_200);
     expect([v.amount, v.up, v.balance]).toEqual(['退回 100', false, '10,000']);
+  });
+
+  // 部署後的檢查（L6）在瀏覽器裡等這些字；開和約一成才遇到，前端改了字而腳本沒跟上，會到部署後才紅（L-825）。
+  it.each<[string, Area, number]>([
+    ['莊贏', 'B', 195],
+    ['和局', 'T', 100],
+    ['閒贏', 'P', 0],
+  ])('部署後檢查等的字和前端一致：押莊 100、開「%s」', (center, winner, returned) => {
+    const v = viewOf(
+      played([{ betId: 'B1', area: 'B', amount: 100, returned }], winner, [['B', 100]]),
+      S + 2_200,
+    );
+    const row = new RegExp(`${center}: \\[.+, \`(.+)\`\\]`).exec(smoke)?.[1];
+    const want = row?.replaceAll('${STAKE * 0.95}', '95').replaceAll('${STAKE}', '100');
+    expect([v.center, v.amount]).toEqual([center, want]);
   });
 
   it('略過：直接跳到最後，不改結果與積分', () => {

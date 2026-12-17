@@ -389,54 +389,65 @@ function randomCase(rnd: () => number): { s: ShowInput; resultAt: number } {
 const phaseAt = (d: Dealt, resultAt: number, t: number): Phase =>
   t < dealUntil(d) ? 'dealing' : t < resultAt ? 'settling' : 'result';
 
+/**
+ * 一局要看的時刻：每個會換樣子的時刻（翻牌、瞇牌與略過的操作、結算、結果到達、下一局開始）和它的前一毫秒，
+ * 加上從隨機位置起、每 150 毫秒一個的抽樣。
+ */
+function moments(s: ShowInput, resultAt: number, rnd: () => number): number[] {
+  const d = s.dealt;
+  if (d === null) throw new Error('沒有牌');
+  const { armedAt, openAt, skipAt } = s.show;
+  const edges = [...d.cards.map((c) => c.revealAtMs), dealUntil(d), resultAt, s.resultUntilMs];
+  for (const at of [armedAt, openAt, skipAt]) if (at !== null) edges.push(at);
+  const out = edges.flatMap((at) => [at - 1, at]);
+  for (let at = D - 100 + Math.floor(rnd() * 150); at <= s.resultUntilMs; at += 150) out.push(at);
+  return out;
+}
+
+/** 這一刻的畫面違反了哪幾條性質；都守住就是空的。 */
+function broken(s: ShowInput, resultAt: number, t: number): string[] {
+  const cards = s.dealt?.cards ?? [];
+  const v = showOf(s, t);
+  const out: string[] = [];
+  for (const side of ['P', 'B'] as const) {
+    const mine = cards.filter((c) => c.side === side);
+    const open = v.cards[side].filter((c) => c.face);
+    if (v.cards[side].some((c, i) => c.card !== mine[i]?.card)) out.push('牌沒有照發牌順序');
+    if (v.cards[side].some((c, i) => c.face && t < (mine[i]?.revealAtMs ?? Infinity))) {
+      out.push('牌面早於翻牌時刻');
+    }
+    const says = `${AREA_NAME[side]} ${String(handPoint(open.map((c) => c.card)))} 點`;
+    if (v.calls[side] !== '' && v.calls[side] !== says) out.push('報點說了還沒翻開的牌');
+    if (v.draw !== '' && open.length < 2) out.push('前四張還沒翻完就說誰補');
+  }
+  if (v.step !== 'none') {
+    const open = [...v.cards.P, ...v.cards.B].filter((c) => c.face);
+    if (open.length !== cards.length) out.push('結果演出開始了，牌還沒全部翻開');
+    if (t < resultAt) out.push('結果演出早於結果訊息');
+  }
+  return out;
+}
+
 describe('性質：2,000 組隨機的局', () => {
   // 固定種子加一個隨機種子（失敗時標題印出種子，照它重跑）。
   const seeds = [1, 2, 3, (crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) >>> 1];
+  // 違規先收起來，一個種子只比一次：每個時刻都呼叫 expect 時，CI 的機器會超過 5 秒的上限。
   it.each(seeds)('種子 %d', (seed) => {
     const rnd = lcg(seed);
+    const bad: string[] = [];
     for (let k = 0; k < 500; k++) {
       const { s: base, resultAt } = randomCase(rnd);
       const d = base.dealt;
       if (d === null) throw new Error('沒有牌');
-      const until = base.resultUntilMs;
-      for (let t = D - 100; t <= until; t += 25) {
+      for (const t of moments(base, resultAt, rnd)) {
         const s = { ...base, phase: phaseAt(d, resultAt, t) };
-        const v = showOf(s, t);
-        const why = `種子 ${String(seed)}、第 ${String(k)} 局、時刻 D+${String(t - D)}`;
-        // 牌面不早於翻牌時刻；同一方的牌照發牌順序
-        for (const side of ['P', 'B'] as const) {
-          const mine = d.cards.filter((c) => c.side === side);
-          v.cards[side].forEach((c, i) => {
-            expect(c.card, why).toBe(mine[i]?.card);
-            if (c.face) expect(t, why).toBeGreaterThanOrEqual(mine[i]?.revealAtMs ?? Infinity);
-          });
-          // 報點只說翻開的牌
-          const shown = v.cards[side].filter((c) => c.face).map((c) => c.card);
-          if (v.calls[side] !== '') {
-            expect(v.calls[side], why).toBe(`${AREA_NAME[side]} ${String(handPoint(shown))} 點`);
-          }
-        }
-        // 說明誰補之前，前四張都已翻開
-        if (v.draw !== '') {
-          expect(
-            v.cards.P.slice(0, 2).every((c) => c.face) &&
-              v.cards.B.slice(0, 2).every((c) => c.face),
-            why,
-          ).toBe(true);
-        }
-        // 結果演出開始時，牌全部翻開，而且結果訊息已經到了
-        if (v.step !== 'none') {
-          expect(v.cards.P.length + v.cards.B.length, why).toBe(d.cards.length);
-          expect(
-            [...v.cards.P, ...v.cards.B].every((c) => c.face),
-            why,
-          ).toBe(true);
-          expect(t, why).toBeGreaterThanOrEqual(resultAt);
+        for (const why of broken(s, resultAt, t)) {
+          bad.push(`第 ${String(k)} 局、時刻 D+${String(t - D)}：${why}`);
         }
       }
-      // 下一局開始時一定演完
-      const end = showOf({ ...base, phase: 'result' }, until);
-      expect(end.step, `種子 ${String(seed)}、第 ${String(k)} 局`).toBe('done');
+      const end = showOf({ ...base, phase: 'result' }, base.resultUntilMs);
+      if (end.step !== 'done') bad.push(`第 ${String(k)} 局：下一局開始時還沒演完`);
     }
+    expect(bad).toEqual([]);
   });
 });

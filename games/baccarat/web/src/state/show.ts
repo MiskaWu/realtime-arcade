@@ -72,6 +72,13 @@ export interface Squeeze {
 
 export interface Show {
   readonly cards: Readonly<Record<Side, readonly ShownCard[]>>;
+  /** 兩邊翻開的牌算出的點數；一張都還沒翻開是空字串。 */
+  readonly points: Readonly<Record<Side, string>>;
+  /**
+   * 籌碼到了沒有（發牌中、結算中、結果演到 land 之前都還沒）。這局的勝負、積分、路單最新一顆、
+   * 「紀錄」裡的整局都以它為準，不各自判斷（§6.1 原則 4）。
+   */
+  readonly landed: boolean;
   /** 報點：「閒 9 點」，沒有就是空字串。 */
   readonly calls: Readonly<Record<Side, string>>;
   /** 「天生 9」，沒有就是空字串。 */
@@ -245,6 +252,16 @@ function stepOf(
   return { step, since, scale: span / SHOW.STEP_DONE };
 }
 
+function landedOf(phase: Phase, step: Step): boolean {
+  if (phase === 'dealing' || phase === 'settling') return false;
+  return phase !== 'result' || atLeast(step, 'land');
+}
+
+function pointText(cards: readonly ShownCard[]): string {
+  const open = cards.filter((c) => c.face);
+  return open.length === 0 ? '' : String(handPoint(open.map((c) => c.card)));
+}
+
 export function showOf(s: ShowInput, at: number): Show {
   const cards = s.dealt === null ? [] : plan(s.dealt, s.show.live);
   const dec = deciderOf(s, cards);
@@ -289,7 +306,18 @@ export function showOf(s: ShowInput, at: number): Show {
           left: dec.p.reveal + SHOW.SQUEEZE_LIMIT - at,
         }
       : null;
-  return { cards: shown, calls, naturals, draw, squeeze, step, stepSince: since, scale };
+  return {
+    cards: shown,
+    points: { P: pointText(shown.P), B: pointText(shown.B) },
+    landed: landedOf(s.phase, step),
+    calls,
+    naturals,
+    draw,
+    squeeze,
+    step,
+    stepSince: since,
+    scale,
+  };
 }
 
 /** 收到即時的發牌訊息。 */

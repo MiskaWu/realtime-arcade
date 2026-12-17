@@ -2,7 +2,7 @@
 // 加上平板直拿（觸控為主、照目前的轉向規則轉 90 度）。每種截四張：牌桌（入口）、牌被換過那局驗算完（不符）、清單、下一局驗算完（相符）。
 // pnpm exec playwright test -c playwright.shots.config.ts；存到 test-results/shots/。
 import { expect, test } from '@playwright/test';
-import { betBanker, joinAtRoundStart, swapBankerSecond, waitPhase } from './helpers';
+import { betBanker, joinAtRoundStart, swapBankerSecond, waitLanded, waitPhase } from './helpers';
 
 const SIZES = [
   { name: 'phoneLandscapeS', width: 844, height: 390, touch: true },
@@ -27,6 +27,7 @@ for (const size of SIZES) {
       await joinAtRoundStart(page);
       swap.arm();
       await waitPhase(page, 'result');
+      await waitLanded(page);
       expect(swap.swapped()).toBe(true);
       const panel = page.getByTestId('verify-panel');
       await shot('table');
@@ -40,6 +41,7 @@ for (const size of SIZES) {
       await waitPhase(page, 'open');
       await betBanker(page);
       await waitPhase(page, 'result');
+      await waitLanded(page);
       await page.getByTestId('records').click();
       const row = panel.locator('.rows button').filter({ hasText: '可驗算' }).first();
       await expect(row).toBeVisible();

@@ -197,3 +197,101 @@ test('減少動態：籌碼不飛、牌不翻轉只淡入，瞇牌分三段掀�
   expect(anims.length).toBeGreaterThan(0);
   expect(new Set(anims)).toEqual(new Set(['fadein']));
 });
+
+/** 同一格畫面裡，牌桌演到哪、打開的「紀錄」露到哪。 */
+interface Frame {
+  readonly phase: string;
+  readonly squeezing: boolean;
+  /** 牌桌翻開幾張、紀錄裡畫了幾張。 */
+  readonly table: number;
+  readonly record: number;
+  /** 牌桌的結果字（籌碼到了才有）。 */
+  readonly amount: string;
+  /** 紀錄面板的標題（打開一局時是局名）、整面的字，與路單按鈕給讀屏軟體的文字。 */
+  readonly title: string;
+  readonly panel: string;
+  readonly road: string;
+}
+
+/** 每一格畫面記一次，樣子沒變就不重複記。 */
+async function watchRecord(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const frames: Frame[] = [];
+    (window as unknown as { __frames: Frame[] }).__frames = frames;
+    const count = (sel: string): number => document.querySelectorAll(sel).length;
+    const say = (sel: string): string => document.querySelector(sel)?.textContent ?? '';
+    const look = (): void => {
+      const f: Frame = {
+        phase: document.querySelector<HTMLElement>('.stage')?.dataset['phase'] ?? '',
+        squeezing: document.querySelector<HTMLElement>('.sq')?.hidden === false,
+        table: count('[data-cards] .card:not(.back)'),
+        record: count('.vsheet .hand .cd'),
+        amount: say('[data-h=amount]'),
+        title: say('#vs-title'),
+        panel: say('.vsheet'),
+        road: document.querySelector('.dots')?.getAttribute('aria-label') ?? '',
+      };
+      if (JSON.stringify(frames[frames.length - 1]) !== JSON.stringify(f)) frames.push(f);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+}
+
+const framesOf = (page: Page): Promise<Frame[]> =>
+  page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
+
+/** 打開「紀錄」、點最上面（這一局），等到整局的結果出來；回傳局名與打開之後的每一格。 */
+async function openRecord(page: Page): Promise<{ label: string; frames: Frame[] }> {
+  const sheet = page.locator('.vsheet');
+  await watchRecord(page);
+  await page.getByTestId('records').click();
+  const row = sheet.locator('.rows button').first();
+  await expect(row).toContainText('進行中');
+  await row.click();
+  const label = (await sheet.locator('#vs-title').textContent()) ?? '';
+  expect(label).toMatch(/^第 .+ 局$/);
+  await expect(page.locator('[data-h=amount]')).not.toBeEmpty({ timeout: 15_000 });
+  await expect(sheet.locator('.hand .ann')).toContainText('公布');
+  const frames = await framesOf(page);
+  return { label, frames: frames.filter((f) => f.title === label) };
+}
+
+/** 牌桌還沒演到的，紀錄與路單按鈕都不能先露出來。 */
+function expectNoLead(label: string, frames: readonly Frame[]): void {
+  const told = (f: Frame): boolean => /公布|閒勝|莊勝|和局/.test(f.panel);
+  const lead = frames.filter(
+    (f) => f.record > f.table || (f.amount === '' && (told(f) || f.road.includes(label))),
+  );
+  expect(lead).toEqual([]);
+  expect(frames.some((f) => f.amount !== '' && told(f) && f.road.includes(label))).toBe(true);
+}
+
+test('發牌中、瞇牌中打開「紀錄」：只看得到牌桌翻開的牌，勝負、輸贏、路單的按鈕都等籌碼到了才出現', async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const deal = await fiveCardRound(page);
+  await joinAtRoundStart(page);
+  await betBanker(page);
+  await waitPhase(page, 'dealing');
+  const plain = await openRecord(page);
+  expectNoLead(plain.label, plain.frames);
+  // 牌一張一張跟著牌桌出現，不是等全部翻完。
+  expect(new Set(plain.frames.map((f) => f.record)).size).toBeGreaterThanOrEqual(4);
+
+  await page.keyboard.press('Escape');
+  await waitPhase(page, 'open');
+  await betBanker(page);
+  deal.arm();
+  await pressSqueeze(page);
+  expect(deal.swapped()).toBe(true);
+  await expect(page.locator('.sq')).toHaveAttribute('data-state', 'peek');
+  await page.mouse.up();
+  const peek = await openRecord(page);
+  expectNoLead(peek.label, peek.frames);
+  // 結果與種子已經到了、牌還沒開：紀錄照樣只有四張。
+  const waiting = peek.frames.filter((f) => f.squeezing && f.phase === 'result');
+  expect(waiting.length).toBeGreaterThan(0);
+  expect(waiting.map((f) => f.record)).toEqual(waiting.map(() => 4));
+});

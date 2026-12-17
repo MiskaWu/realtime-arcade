@@ -3,6 +3,7 @@
 // 純函式：面板的狀態（開著哪一局、展開了什麼、各局驗算的結果）與畫面模型。驗算本身是非同步的，由 app 呼叫 verifyRound 再把結果送回來。
 import { fmt } from '../shared/format';
 import type { Side } from '../shared/rules';
+import type { Show } from './show';
 import type { CardCompare, Diff, Mark, RoundRecord, VerifyKey, VerifyReport } from './verify';
 import { winText } from './verify';
 
@@ -209,10 +210,13 @@ export interface DetailView {
   readonly past: string;
   /** 還沒開牌：種子還沒公開，不能驗。 */
   readonly pending: boolean;
-  /** 畫面上翻開的兩手牌與公布的結果；作廢或還沒發牌是 null。 */
+  /**
+   * 兩手牌。開完的局是整手與公布的結果；牌桌正在演的局只有已經翻開的牌與它們的點數（一張都沒有的那邊是空字串），
+   * note 是空字串。作廢或一張都還沒翻開是 null。
+   */
   readonly hands: {
     readonly cards: Readonly<Record<Side, readonly number[]>>;
-    readonly points: Readonly<Record<Side, number>>;
+    readonly points: Readonly<Record<Side, string>>;
     readonly note: string;
   } | null;
   readonly voidNote: string | null;
@@ -257,7 +261,26 @@ function itemView(p: PanelState, i: VerifyReport['items'][number]): ItemView {
   };
 }
 
-function detailOf(p: PanelState, r: RoundRecord): DetailView {
+/** 牌桌上已經翻開的牌；一張都沒有就不畫。 */
+function openHands(show: TableShow): DetailView['hands'] {
+  const open = (s: Side): number[] => show.cards[s].filter((c) => c.face).map((c) => c.card);
+  const cards = { P: open('P'), B: open('B') };
+  return cards.P.length + cards.B.length === 0 ? null : { cards, points: show.points, note: '' };
+}
+
+function fullHands(r: RoundRecord): DetailView['hands'] {
+  const d = r.dealt;
+  const w = r.winner ?? d?.winner ?? null;
+  if (d === null || r.voided || w === null) return null;
+  const side = (s: Side): number[] => d.cards.filter((c) => c.side === s).map((c) => c.card);
+  return {
+    cards: { P: side('P'), B: side('B') },
+    points: { P: String(d.playerPoints), B: String(d.bankerPoints) },
+    note: `公布 ${winText(w, d.playerPoints, d.bankerPoints)}・${netText(r)}`,
+  };
+}
+
+function detailOf(p: PanelState, r: RoundRecord, hands: DetailView['hands']): DetailView {
   const pending = r.seed === null;
   const run = runOf(p, r.roundId) ?? null;
   const live = run?.record === r ? run : null;
@@ -266,23 +289,12 @@ function detailOf(p: PanelState, r: RoundRecord): DetailView {
   let hint = pending ? HINT_PENDING : HINT_RUN;
   if (live !== null && live.failed !== null) hint = HINT_FAILED[live.failed];
   else if (run !== null && live === null) hint = HINT_STALE;
-  const d = r.dealt;
-  const w = r.winner ?? d?.winner ?? null;
-  const side = (s: Side): number[] =>
-    (d?.cards ?? []).filter((c) => c.side === s).map((c) => c.card);
   return {
     roundId: r.roundId,
     label: roundLabel(r.roundId),
     past: pending ? '還在進行' : '過去的局，不是現在的牌桌',
     pending,
-    hands:
-      d === null || r.voided || w === null
-        ? null
-        : {
-            cards: { P: side('P'), B: side('B') },
-            points: { P: d.playerPoints, B: d.bankerPoints },
-            note: `公布 ${winText(w, d.playerPoints, d.bankerPoints)}・${netText(r)}`,
-          },
+    hands,
     voidNote: r.voided ? '這局作廢，沒有開牌；押的注全數退回。' : null,
     canRun: !pending && !busy,
     busy,
@@ -313,23 +325,39 @@ export interface PanelView {
   readonly road: { readonly roundId: string; readonly label: string } | null;
 }
 
-/** 面板的畫面模型；紀錄在 GameState.rounds，面板狀態在 GameState.panel。 */
-export function panelOf(s: {
-  readonly panel: PanelState;
-  readonly rounds: readonly RoundRecord[];
-}): PanelView {
+/** 牌桌這一局演到哪（state/show.ts）。 */
+type TableShow = Pick<Show, 'cards' | 'points' | 'landed'>;
+
+/**
+ * 面板的畫面模型；紀錄在 GameState.rounds，面板狀態在 GameState.panel，牌桌這一局（roundId）演到哪在 show。
+ * 紀錄不早於牌桌（art-direction §6.1 原則 4）：籌碼到了之前，這一局的紀錄先遮成還沒開牌的樣子，
+ * 清單、內容、驗算、路單都只讀遮過的；牌桌上已經翻開的牌另外畫。
+ */
+export function panelOf(
+  s: {
+    readonly panel: PanelState;
+    readonly rounds: readonly RoundRecord[];
+    readonly roundId: string;
+  },
+  show: TableShow,
+): PanelView {
   const p = s.panel;
-  const done = [...s.rounds]
-    .reverse()
-    .find((r) => r.seed !== null && !r.voided && r.winner !== null);
+  const onTable = (r: RoundRecord): boolean => r.roundId === s.roundId && !show.landed;
+  const rounds = s.rounds.map((r) =>
+    onTable(r) ? { ...r, dealt: null, winner: null, seed: null, returns: null } : r,
+  );
+  const done = [...rounds].reverse().find((r) => r.seed !== null && !r.voided && r.winner !== null);
   const road =
     done === undefined
       ? null
       : { roundId: done.roundId, label: `驗算剛開完牌的${roundLabel(done.roundId)}` };
   if (!p.open) return { open: false, list: null, detail: null, road };
-  const r = p.roundId === null ? undefined : s.rounds.find((x) => x.roundId === p.roundId);
-  if (r !== undefined) return { open: true, list: null, detail: detailOf(p, r), road };
-  return { open: true, list: [...s.rounds].reverse().map((x) => rowOf(p, x)), detail: null, road };
+  const r = p.roundId === null ? undefined : rounds.find((x) => x.roundId === p.roundId);
+  if (r !== undefined) {
+    const hands = onTable(r) ? openHands(show) : fullHands(r);
+    return { open: true, list: null, detail: detailOf(p, r, hands), road };
+  }
+  return { open: true, list: [...rounds].reverse().map((x) => rowOf(p, x)), detail: null, road };
 }
 
 /** 打開的那一局的紀錄（app 按「驗算這一局」時拿去驗）。 */

@@ -34,7 +34,7 @@ module.exports = {
       name: 'no-escape-package',
       severity: 'error',
       comment:
-        '不得以相對路徑跨出本套件；遊戲之間互不依賴（憲法第 13 條）。例外：本遊戲的 Go/TS 共用資料 ../shared/（驗算的發牌向量），關線碼對照測試讀本遊戲的 protocol.md（lessons L-802），演出參數對照測試讀本遊戲的 art-direction.md（§6.1），規則常數對照測試讀本遊戲的 rules.go 與 table/core.go',
+        '不得以相對路徑跨出本套件；遊戲之間互不依賴（憲法第 13 條）。例外：本遊戲的 Go/TS 共用資料 ../shared/（驗算的發牌向量），關線碼對照測試讀本遊戲的 protocol.md（lessons L-802），演出參數對照測試讀本遊戲的 art-direction.md（§6.1），規則常數對照測試讀本遊戲的 rules.go 與 table/core.go，結果字的對照測試讀本遊戲部署後檢查的腳本（lessons L-825）',
       from: { path: '^src/' },
       to: {
         dependencyTypes: ['local'],
@@ -45,6 +45,7 @@ module.exports = {
           '^\\.\\./docs/art-direction\\.md$',
           '^\\.\\./internal/sim/rules/rules\\.go$',
           '^\\.\\./internal/table/core\\.go$',
+          '^(\\.\\./)+deploy/smoke/games/baccarat\\.mjs$',
         ],
       },
     },

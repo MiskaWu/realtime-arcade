@@ -1,7 +1,7 @@
 // L4：驗算面板（docs/acceptance/h-verify.md V5）。實際打開面板、按「驗算這一局」，在瀏覽器裡用公開的種子重算。
 // 一局照常玩完要看到「相符」；伺服器送來的牌被換掉一張（在瀏覽器和伺服器之間改掉發牌訊息）要看到「不符」，並框出那張牌。
 import { expect, test } from '@playwright/test';
-import { betBanker, joinAtRoundStart, swapBankerSecond, waitPhase } from './helpers';
+import { betBanker, joinAtRoundStart, swapBankerSecond, waitLanded, waitPhase } from './helpers';
 
 test('玩完一局，從「紀錄」打開那一局驗算：四項都相符', async ({ page }) => {
   await joinAtRoundStart(page);
@@ -50,6 +50,7 @@ test.describe('手機橫放小螢幕', () => {
     await joinAtRoundStart(page);
     swap.arm();
     await waitPhase(page, 'result');
+    await waitLanded(page);
     expect(swap.swapped()).toBe(true);
 
     const road = page.locator('.top button.dots');

@@ -176,6 +176,20 @@ export async function pressSqueeze(page: Page): Promise<void> {
 }
 
 /**
+ * 結果到了之後等籌碼到了：在那之前，「紀錄」與路單的按鈕都還不講這一局（art-direction §6.1 原則 4）。
+ * 已經換到下一局也算，上一局一定看得到。
+ */
+export async function waitLanded(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      document.querySelector<HTMLElement>('.stage')?.dataset['phase'] !== 'result' ||
+      document.querySelector('[data-act=main]')?.textContent.includes('下一局') === true,
+    undefined,
+    { polling: 'raf', timeout: 10_000 },
+  );
+}
+
+/**
  * 等主按鈕出現「下一局」（逐格檢查）：瞇牌拖久了，演完到下一局開始只剩幾百毫秒（art-direction §6.1 的壓縮），
  * 一般的輪詢約一秒一次會漏掉。
  */

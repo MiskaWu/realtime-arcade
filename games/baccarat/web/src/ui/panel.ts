@@ -241,10 +241,11 @@ export class VerifyPanel {
     const body: Child[] = [];
     if (d.hands !== null) {
       const hand = (side: Side): Child[] => [
-        sideTag(side, `${SIDE_NAME[side]} ${String(d.hands?.points[side] ?? '')}`, 'sdl'),
+        sideTag(side, `${SIDE_NAME[side]} ${d.hands?.points[side] ?? ''}`.trim(), 'sdl'),
         ...(d.hands?.cards[side] ?? []).map((c) => mini(c, false)),
       ];
-      body.push(h('div', 'hand', ...hand('P'), ...hand('B'), h('span', 'ann', d.hands.note)));
+      const note = d.hands.note === '' ? [] : [h('span', 'ann', d.hands.note)];
+      body.push(h('div', 'hand', ...hand('P'), ...hand('B'), ...note));
     }
     if (d.voidNote !== null) body.push(h('p', 'ann', d.voidNote));
     if (d.busy) {

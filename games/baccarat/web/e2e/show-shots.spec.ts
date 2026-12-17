@@ -1,7 +1,16 @@
-// 一局演出的截圖（不屬於 L4，跟驗算面板的截圖一起跑）：五種視窗尺寸，每種截五張：報點、瞇牌、勝方亮、籌碼飛、演完。
+// 一局演出的截圖（不屬於 L4，跟驗算面板的截圖一起跑）：五種視窗尺寸，每種截七張：報點、瞇牌、勝方亮、籌碼飛、演完、
+// 發牌中打開「紀錄」的這一局（只有牌桌翻開的牌）、籌碼到了之後的同一局。
 // pnpm exec playwright test -c playwright.shots.config.ts show-shots；存到 test-results/shots/。
 import { expect, test } from '@playwright/test';
-import { betBanker, fiveCardRound, joinAtRoundStart, pressSqueeze, waitNextRound } from './helpers';
+import {
+  betBanker,
+  fiveCardRound,
+  joinAtRoundStart,
+  pressSqueeze,
+  waitLanded,
+  waitNextRound,
+  waitPhase,
+} from './helpers';
 
 const SIZES = [
   { name: 'phoneLandscapeS', width: 844, height: 390, touch: true },
@@ -18,7 +27,7 @@ for (const size of SIZES) {
       hasTouch: size.touch,
       isMobile: size.touch,
     });
-    test('報點、瞇牌、勝方亮、籌碼飛、演完', async ({ page }, info) => {
+    test('報點、瞇牌、勝方亮、籌碼飛、演完、發牌中的紀錄', async ({ page }, info) => {
       const shot = async (name: string): Promise<void> => {
         await page.screenshot({
           path: `${info.project.outputDir}/shots/${size.name}-show-${name}.png`,
@@ -66,6 +75,22 @@ for (const size of SIZES) {
       });
       await waitNextRound(page);
       await shot('done');
+      // 下一局發牌中打開「紀錄」：閒家兩張翻開、莊家還沒翻時截一張，籌碼到了再截同一局。
+      await waitPhase(page, 'open');
+      await waitPhase(page, 'dealing');
+      await page.getByTestId('records').click();
+      const sheet = page.locator('.vsheet');
+      await sheet.locator('.rows button').first().click();
+      await page.waitForFunction(
+        () => document.querySelectorAll('.vsheet .hand .cd').length === 2,
+        undefined,
+        { polling: 'raf', timeout: 10_000 },
+      );
+      await shot('record-dealing');
+      await waitPhase(page, 'result');
+      await waitLanded(page);
+      await expect(sheet.locator('.hand .ann')).toContainText('公布');
+      await shot('record-done');
     });
   });
 }

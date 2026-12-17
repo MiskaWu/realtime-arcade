@@ -82,19 +82,25 @@ try {
   await page.waitForTimeout(2_000);
   await page.screenshot({ path: join(outDir, '3-dealing.png') });
   await waitPhase('result');
-  // 結算畫面在收到全桌結果（RoundResult）時就切過來；自己的派彩文字與積分要等個人結果（MyResult）才更新。
-  // 新的一局會清掉上一局的個人結果，所以等派彩文字出現就是這一局的。沒等到就失敗，不拿押前 −100 當成閒贏。
-  await page.waitForFunction(() => (document.querySelector('[data-h=amount]')?.textContent ?? '') !== '', undefined, {
-    timeout: 5_000,
-  });
+  // 進入結果階段後先演收籌碼與派彩，約 2.2 秒後派彩文字與積分在同一次重畫更新（art-direction §6.1；這裡不按瞇牌，
+  // 不會再延後）。結果只展示 4 秒，新的一局會清掉派彩文字，所以 5 秒一定夠；沒等到就失敗，不拿押前 −100 當成閒贏。
+  // 三個字在同一刻一起讀：離下一局開始只剩不到 2 秒，先截圖再讀，慢的機器會讀到下一局的。
+  const shown = await page.waitForFunction(
+    () => {
+      const say = (h) => document.querySelector(`[data-h=${h}]`)?.textContent ?? '';
+      return say('amount') === '' ? null : { center: say('center'), said: say('amount'), balance: say('balance') };
+    },
+    undefined,
+    { timeout: 5_000 },
+  );
+  const { center, said, balance: shownBalance } = await shown.jsonValue();
+  const after = Number(shownBalance.replaceAll(',', ''));
   await page.screenshot({ path: join(outDir, '4-result.png') });
-  const center = (await page.locator('[data-h=center]').textContent()) ?? '';
-  const said = (await page.locator('[data-h=amount]').textContent()) ?? '';
-  const after = await balance();
-  // 押莊的唯一正解由勝方決定（game-rules.md）：莊贏拿回本金加 0.95 倍、開和退回本金、閒贏輸掉本金
+  // 押莊的唯一正解由勝方決定（game-rules.md）：莊贏拿回本金加 0.95 倍、開和退回、閒贏輸掉。
+  // 字要和前端一致：games/baccarat/web/src/state/game.test.ts「部署後檢查等的字和前端一致」逐列比對這三行。
   const expected = {
     莊贏: [before + STAKE * 0.95, `你贏 ${STAKE * 0.95}`],
-    和局: [before, `退回本金 ${STAKE}`],
+    和局: [before, `退回 ${STAKE}`],
     閒贏: [before - STAKE, `你輸 ${STAKE}`],
   }[center];
   if (expected === undefined) throw new Error(`結算畫面的勝方是「${center}」，不是莊贏、閒贏或和局`);

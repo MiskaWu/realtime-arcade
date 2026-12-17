@@ -2,7 +2,7 @@
 import type { PauseReason, Phase } from '../shared/domain';
 import { fmt } from '../shared/format';
 import type { Area, Side } from '../shared/rules';
-import { AREA_NAME, BET_WINDOW_MS, CHIPS, handPoint, LAST_CALL_MS, UNIT } from '../shared/rules';
+import { AREA_NAME, BET_WINDOW_MS, CHIPS, LAST_CALL_MS, UNIT } from '../shared/rules';
 import type { GameState } from './game';
 import type { Show, ShownCard, Squeeze, Step } from './show';
 import { atLeast, showOf } from './show';
@@ -130,11 +130,6 @@ function overlayOf(s: GameState): Overlay | null {
       if (s.phase !== 'paused') return null;
       return { title: '牌桌暫停', text: PAUSE_TEXT[s.pauseReason], action: null };
   }
-}
-
-function pointText(cards: readonly ShownCard[]): string {
-  const open = cards.filter((c) => c.face);
-  return open.length === 0 ? '' : String(handPoint(open.map((c) => c.card)));
 }
 
 /** 自己在這一區拿回的積分（含本金）；結果還沒到就是 0。 */
@@ -283,12 +278,10 @@ export function viewOf(s: GameState, now: number): View {
   const can = canBet(s, now);
   const show = showOf(showInput(s), serverNow(s.clock, now));
   // 籌碼到了（land）才算數：積分、結果字、路單最新一顆同時出現；之前積分先扣掉這局拿回的。
-  const landed = s.phase !== 'result' || atLeast(show.step, 'land');
+  const { landed } = show;
   const mine = s.phase === 'result' && landed ? s.mine : null;
   const pending =
-    s.phase === 'result' && !landed && s.mine !== null
-      ? s.mine.returns.reduce((n, b) => n + b.returned, 0)
-      : 0;
+    !landed && s.mine !== null ? s.mine.returns.reduce((n, b) => n + b.returned, 0) : 0;
   const winner = s.phase === 'result' && show.step !== 'none' ? s.winner : null;
   const spend = spendable(s);
   const stopped = betting && !can;
@@ -312,15 +305,16 @@ export function viewOf(s: GameState, now: number): View {
       T: areaView(s, 'T', stopped, show, winner),
     },
     cards: show.cards,
-    points: { P: pointText(show.cards.P), B: pointText(show.cards.B) },
+    points: show.points,
     calls: show.calls,
     naturals: show.naturals,
     squeeze: show.squeeze,
     step: show.step,
     stepSince: show.stepSince,
     scale: show.scale,
-    history: landed ? s.history : s.history.slice(0, -1),
-    panel: panelOf(s),
+    // 結果訊息到了才多一顆；還沒到就沒有東西要藏。
+    history: landed || s.phase !== 'result' ? s.history : s.history.slice(0, -1),
+    panel: panelOf(s, show),
     canBet: can,
     chip: s.chip,
     chipOn: CHIPS.map((c) => can && c <= spend),
