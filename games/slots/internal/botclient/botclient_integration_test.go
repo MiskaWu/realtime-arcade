@@ -4,6 +4,7 @@ package botclient_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -55,5 +56,32 @@ func TestBotPlays(t *testing.T) {
 func TestBotRejectsABadLineBet(t *testing.T) {
 	if _, err := (&botclient.Client{Base: serve(t)}).Play(t.Context(), botclient.Options{Title: "neon-orchard", Rounds: 1, LineBet: 3, ClientSeed: "bot-test"}); err == nil {
 		t.Fatal("線注 3 不在選項裡，要失敗")
+	}
+}
+
+// 驗收 c-slots-drill-bot DB3：伺服器每條連線每秒收 10 則、最多連發 20 則，一局是轉與確認兩則。轉超過連發量的局數也不會被以太頻繁關線。
+func TestBotPacesLongRuns(t *testing.T) {
+	const rounds = 24
+	r, err := (&botclient.Client{Base: serve(t)}).Play(t.Context(), botclient.Options{Title: "neon-orchard", Rounds: rounds, LineBet: 1, ClientSeed: "bot-pace"})
+	if err != nil || r.Rounds != rounds {
+		t.Fatalf("轉 %d 局：%+v, %v", rounds, r, err)
+	}
+}
+
+// 驗收 c-slots-drill-bot DB2：一次登入可以依序玩好幾款，每一款各有自己的帳戶（開戶 5,000 分）；款式沒開放時回 ErrTitleClosed，分得出來。
+func TestBotPlaysTitlesWithOneLogin(t *testing.T) {
+	c := &botclient.Client{Base: serve(t)}
+	tok, err := c.Login(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"neon-orchard", "neon-hive"} {
+		r, err := c.Play(t.Context(), botclient.Options{Title: title, Rounds: 2, LineBet: 1, ClientSeed: "bot-tour", Token: tok})
+		if err != nil || r.Rounds != 2 || r.Balance != 5000-r.Wagered+r.Won {
+			t.Errorf("%s：%+v, %v", title, r, err)
+		}
+	}
+	if _, err := c.Play(t.Context(), botclient.Options{Title: "no-such-title", Rounds: 1, LineBet: 1, ClientSeed: "bot-tour", Token: tok}); !errors.Is(err, botclient.ErrTitleClosed) {
+		t.Errorf("沒開放的款式要回 ErrTitleClosed，得 %v", err)
 	}
 }

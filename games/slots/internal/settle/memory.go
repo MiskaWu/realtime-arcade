@@ -8,10 +8,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/drill"
 )
 
 // Memory 是記憶體內的 Store：重啟就清空，用在測試與還沒接資料庫的第一版。
 // 存的筆數有上限（見 cost），超過時整個移除最久沒動的玩家（連同他的分錄，加總仍然守恆）；被移除的人回來會重新開戶。
+// 演練 bot 一律排在真人前面移除，它們自己的寫入也不會把真人移出（evict）。
 type Memory struct {
 	mu    sync.Mutex
 	limit int // 筆數的上限
@@ -25,6 +28,7 @@ type Memory struct {
 }
 
 type memPlayer struct {
+	bot      bool   // 演練 bot（drill.Of）：移除時排在真人前面
 	seq      uint64 // 最後一次寫入的順序
 	account  Account
 	ledger   []Entry
@@ -129,6 +133,7 @@ func (m *Memory) Update(ctx context.Context, player, roundID string, fn func(Sna
 	if c.Account != nil {
 		if p == nil {
 			p = &memPlayer{
+				bot:    drill.Of(player).Bot,
 				rounds: map[string]Round{}, acked: map[string]bool{}, revealed: map[uint64][32]byte{},
 				folded: map[route]int64{}, forgotten: map[[16]byte]struct{}{},
 			}
@@ -193,12 +198,23 @@ func (p *memPlayer) trim() {
 	maps.DeleteFunc(p.revealed, func(id uint64, _ [32]byte) bool { return id < oldest })
 }
 
-// evict 在超過上限時移除最久沒動的玩家，留一成餘裕；keep 是正在寫的那一位。
+// evict 在超過上限時移除最久沒動的玩家，留一成餘裕；keep 是正在寫的那一位，輪到它就停。
+// 先移除演練 bot、再移除真人：真人被移出等於積分與紀錄歸零，演練的流量不能造成這件事。演練 bot 正在寫時，它排在所有真人前面，
+// 別的 bot 移完就停，所以輪不到真人；這時超過上限的部分最多是這一個 bot 自己的筆數。
 func (m *Memory) evict(keep *memPlayer) {
 	if m.used <= m.limit {
 		return
 	}
-	ids := slices.SortedFunc(maps.Keys(m.players), func(a, b string) int { return cmp.Compare(m.players[a].seq, m.players[b].seq) })
+	ids := slices.SortedFunc(maps.Keys(m.players), func(a, b string) int {
+		pa, pb := m.players[a], m.players[b]
+		if pa.bot != pb.bot {
+			if pa.bot {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(pa.seq, pb.seq)
+	})
 	for _, id := range ids {
 		p := m.players[id]
 		if m.used <= m.limit-m.limit/10 || p == keep {

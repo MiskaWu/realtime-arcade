@@ -365,10 +365,10 @@ func TestQueryReturnTotal(t *testing.T) {
 	}
 }
 
-// 驗收 S4：記憶體儲存修剪舊局、移除最久沒動的玩家之後，統計不變。
+// 驗收 S4：記憶體儲存修剪舊局、移除玩家之後，統計不變。演練 bot 排在真人前面移除（c-slots-drill-bot DB5）。
 func TestStatsSurviveTrimAndEviction(t *testing.T) {
 	j := newJournal("b1", 0)
-	store := settle.NewMemory(200) // 四位玩家各 60 局：每位約占 52 筆，第四位寫入時移除最早的玩家
+	store := settle.NewMemory(200) // 四位玩家各 60 局：每位約占 52 筆，第四位寫入時移除另一個演練 bot
 	store.SetJournal(j)
 	players := []string{human1, human2, botD1A, botD2A}
 	spins := make([]spin, 0, 60*len(players))
@@ -384,8 +384,13 @@ func TestStatsSurviveTrimAndEviction(t *testing.T) {
 			spins = append(spins, s)
 		}
 	}
-	if h, _ := store.History(t.Context(), human1, 100); len(h) != 0 {
-		t.Fatalf("最早的玩家應該已被移除，還有 %d 局", len(h))
+	if h, _ := store.History(t.Context(), botD1A, 100); len(h) != 0 {
+		t.Fatalf("先玩的演練 bot 應該已被移除，還有 %d 局", len(h))
+	}
+	for _, p := range []string{human1, human2} {
+		if h, _ := store.History(t.Context(), p, 100); len(h) != settle.MaxHistory {
+			t.Fatalf("演練 bot 寫入時真人 %s 要留著（修剪到 %d 局），得 %d", p, settle.MaxHistory, len(h))
+		}
 	}
 	if h, _ := store.History(t.Context(), botD2A, 100); len(h) != settle.MaxHistory {
 		t.Fatalf("最後一位玩家應該被修剪到 %d 局，得 %d", settle.MaxHistory, len(h))

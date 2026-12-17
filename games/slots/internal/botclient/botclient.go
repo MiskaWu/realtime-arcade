@@ -30,6 +30,8 @@ var (
 	ErrRejected = errors.New("伺服器拒絕")
 	ErrLedger   = errors.New("餘額和自己記的帳對不上")
 	ErrOption   = errors.New("設定不合用")
+	// ErrTitleClosed：伺服器沒有開放這一款（不存在、沒在這個部署環境開放、或維護中）。
+	ErrTitleClosed = errors.New("這一款沒有開放")
 )
 
 // protocolVersion 是 Hello 帶的協定版本。
@@ -37,6 +39,19 @@ const protocolVersion = 1
 
 // replyWait 是等一則回覆的上限。
 const replyWait = 10 * time.Second
+
+// 一條連線每秒收 wsconn.RatePerSecond 則、最多連發 wsconn.RateBurst 則，超過就關線；一局是轉與確認兩則。
+// 前 BurstRounds 局不等，之後平均每 SpinGap 最多開一局（上限的八成速度），所以轉幾局都不會被關線；來回本來就比它久時不再多等。
+const (
+	BurstRounds = 8
+	SpinGap     = 250 * time.Millisecond
+)
+
+// 進場（Hello、ActivateSeed）加上不等的那幾局放得進連發量，間隔不短於速率上限；改了任一邊而放不進去時這裡編譯失敗。
+const (
+	_ = uint(wsconn.RateBurst - 2 - 2*BurstRounds)
+	_ = uint(SpinGap - 2*time.Second/wsconn.RatePerSecond)
+)
 
 // Client 連到一個服務根。Base 是伺服器網址，掛在網址前綴底下時帶前綴（例如 https://host/slots），結尾有沒有斜線都可以。
 type Client struct {
@@ -51,6 +66,7 @@ type Options struct {
 	LineBet    int64
 	ClientSeed string
 	Drill      *Drill // nil = 訪客登入（真人）
+	Token      string // 已經登入的憑證（Login 給的）：有給就不再登入，同一位玩家可以依序玩好幾款；空字串用 Drill 登入
 }
 
 // Drill 是演練登入：帶演練憑證、演練編號與 bot 族群，統計才分得出這個 bot（platform/opsmetrics/SPEC.md §3）。
@@ -68,21 +84,19 @@ type Result struct {
 	Wagered int64 // 各局總押注的合計（驗收 F2：和統計的 wager_total 逐位對帳）
 }
 
-// Play 以新的訪客登入（或演練登入）、啟用種子期，轉 Rounds 局。
+// Play 以新的訪客登入（或演練登入，或 Token 那位玩家）、啟用種子期，轉 Rounds 局。
 func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 	if o.Title == "" {
 		return Result{}, fmt.Errorf("沒有指定款式: %w", ErrOption)
 	}
-	base := strings.TrimSuffix(c.Base, "/")
-	if o.Drill != nil {
-		if err := safeForSecret(base); err != nil {
+	tok := o.Token
+	if tok == "" {
+		var err error
+		if tok, err = c.Login(ctx, o.Drill); err != nil {
 			return Result{}, err
 		}
 	}
-	tok, err := c.login(ctx, base, o.Drill)
-	if err != nil {
-		return Result{}, err
-	}
+	base := strings.TrimSuffix(c.Base, "/")
 	ws, res, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(base, "http")+"/v1/ws", &websocket.DialOptions{HTTPClient: c.HTTP})
 	if res != nil && res.Body != nil {
 		_ = res.Body.Close()
@@ -95,6 +109,9 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 	s := &session{ws: ws}
 
 	m, err := s.call(ctx, &pb.ClientMessage{Payload: &pb.ClientMessage_Hello{Hello: &pb.Hello{ProtocolVersion: protocolVersion, AccessToken: tok, TitleId: o.Title}}})
+	if websocket.CloseStatus(err) == wsconn.CloseTitle {
+		return Result{}, fmt.Errorf("款式 %s: %w", o.Title, ErrTitleClosed)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -112,7 +129,16 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 		}
 	}
 	r := Result{Balance: w.GetBalance()}
-	for range o.Rounds {
+	pace := time.NewTicker(SpinGap)
+	defer pace.Stop()
+	for n := range o.Rounds {
+		if n >= BurstRounds {
+			select {
+			case <-pace.C:
+			case <-ctx.Done():
+				return r, fmt.Errorf("第 %d 局: %w", r.Rounds+1, ctx.Err())
+			}
+		}
 		if err := s.spin(ctx, o, commit, w.GetBetUnits(), &r); err != nil {
 			return r, fmt.Errorf("第 %d 局: %w", r.Rounds+1, err)
 		}
@@ -121,9 +147,14 @@ func (c *Client) Play(ctx context.Context, o Options) (Result, error) {
 	return r, nil
 }
 
-func (c *Client) login(ctx context.Context, base string, d *Drill) (string, error) {
+// Login 登入一位新玩家，回傳憑證：d 是 nil 就是訪客（真人），有給就是演練登入（演練 bot）。
+func (c *Client) Login(ctx context.Context, d *Drill) (string, error) {
+	base := strings.TrimSuffix(c.Base, "/")
 	url := base + "/v1/auth/guest"
 	if d != nil {
+		if err := safeForSecret(base); err != nil {
+			return "", err
+		}
 		url = base + "/v1/auth/drill?" + neturl.Values{"drill_id": {d.ID}, "bot_cohort": {d.Cohort}}.Encode()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(nil))
