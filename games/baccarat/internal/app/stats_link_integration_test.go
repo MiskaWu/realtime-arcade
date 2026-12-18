@@ -128,7 +128,7 @@ func wantStatus(t *testing.T, name string, res *svclink.Response, err error, sta
 func TestStatsLink(t *testing.T) {
 	ca := svclinktest.NewCA(t)
 	svc := opsstats.NewService(fillBotJournal(), "l3", svclinktest.Now())
-	srv, err := newStatsLink(linkConfig(t, ca, 9100), svc, netip.MustParseAddrPort("127.0.0.1:0"), svclinktest.Now, slog.New(slog.DiscardHandler))
+	srv, err := newStatsLink(linkConfig(t, ca, 9100), ca.Bundle(t, linkSelf, svclink.RoleServer), svc, netip.MustParseAddrPort("127.0.0.1:0"), svclinktest.Now, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,12 +278,7 @@ func TestStatsLinkFailsFast(t *testing.T) {
 				}
 				t.Cleanup(func() { _ = (*p).Close() })
 			}
-			if err := a.Serve(t.Context(), l); err == nil {
-				t.Fatal("應該不開始服務")
-			}
-			if a.stopTables != nil {
-				t.Fatal("牌桌不該開始")
-			}
+			mustNotServe(t, a, l)
 		})
 	}
 }
