@@ -484,9 +484,14 @@
     const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
     byId("me-roles").textContent = me.demo ? roles + "・示範" : roles;
     byId("me-until").textContent = "登入到 " + taipei(session.expires_at) + "（台北）";
-    // 上次登入：不是自己登的就看得出來。示範身分人人可登，沒有「上次」
+    // 上次登入：不是自己登的就看得出來。示範身分人人可登，沒有「上次」。
+    // 登入紀錄已滿時這一次沒記下來，伺服器給的那一筆不是真的上一次，照實說
     const last = byId("me-last");
-    last.textContent = me.last_sign_in ? "上次登入 " + taipei(me.last_sign_in) : "沒有更早的登入紀錄";
+    if (me.sign_ins_full) {
+      last.textContent = "登入紀錄已滿，上次登入不準";
+    } else {
+      last.textContent = me.last_sign_in ? "上次登入 " + taipei(me.last_sign_in) : "沒有更早的登入紀錄";
+    }
     last.hidden = me.demo;
     for (const b of navs) {
       b.hidden = !viewAllowed(b.dataset.view);
@@ -1712,24 +1717,32 @@
   };
 
   // stuckCard 是一筆等人接手的指令：直接調整看它自己的內容，核准看它核准的那筆申請。
+  // 核准的紀錄只帶申請編號，申請清單裡找不到那一筆時不知道給誰多少：不寫金額與玩家，也不拿核准的備註當原因
   const stuckCard = (rec) => {
     const el = clone("tpl-stuck");
     const q = rec.request ? requests.find((x) => x.id === rec.request) : undefined;
-    const what = q || rec;
+    const what = rec.request ? q : rec;
     putId(el, "id", rec.request || rec.command, rec.request ? "申請 " : "");
     put(el, "at", taipei(rec.at));
     const amt = part(el, "amount");
-    amt.textContent = signed(what.amount || 0);
-    tint(amt, what.amount || 0);
     const link = part(el, "player");
-    link.textContent = what.player || "";
-    link.setAttribute("aria-label", "查看" + gameName(what.game) + "玩家 " + what.player);
-    link.addEventListener("click", () => openPlayer(what.game, what.player));
-    put(el, "game", gameName(what.game));
+    amt.parentElement.hidden = !what; // 金額、玩家、遊戲那一列
+    if (what) {
+      amt.textContent = signed(what.amount);
+      tint(amt, what.amount);
+      link.textContent = what.player;
+      link.setAttribute("aria-label", "查看" + gameName(what.game) + "玩家 " + what.player);
+      link.addEventListener("click", () => openPlayer(what.game, what.player));
+      put(el, "game", gameName(what.game));
+    }
     const who = rec.actor_name || rec.actor;
-    put(el, "who", who + "（已停用）" + (q ? "核准，" + (q.requester_name || q.requester) + "提出" : "直接調整"));
-    put(el, "reason", what.reason || "");
-    put(el, "confirm-text", "照" + who + "的決定完成：給 " + what.player + (what.amount > 0 ? " 補發 " : " 扣回 ") + plain(Math.abs(what.amount || 0)) + "。稽核紀錄會寫是你接手的，完成後不能撤回。");
+    const by = q ? "，" + (q.requester_name || q.requester) + "提出" : "";
+    put(el, "who", who + "（已停用）" + (rec.request ? "核准" + by : "直接調整"));
+    put(el, "reason", what ? what.reason || "" : "這筆申請的內容沒有載入");
+    const target = what
+      ? "：給 " + what.player + (what.amount > 0 ? " 補發 " : " 扣回 ") + plain(Math.abs(what.amount)) + "。"
+      : "申請 " + shortId(rec.request) + "。這筆申請的內容沒有載入，確定之前先按「重新整理」看清楚給誰多少。";
+    put(el, "confirm-text", "照" + who + "的決定完成" + target + "稽核紀錄會寫是你接手的，完成後不能撤回。");
     const decide = part(el, "decide");
     const confirm = part(el, "confirm");
     const say = part(el, "msg");
@@ -1761,13 +1774,13 @@
         return;
       }
       const out = r && r.status === 200 && r.data ? r.data : null;
-      const line = what.player + " " + signed(what.amount || 0);
+      const line = what ? " " + what.player + " " + signed(what.amount) : "申請 " + shortId(rec.request);
       if (out) {
-        note(reqMsg, out.outcome === "done" ? "已接手 " + line + "，帳已記上。" : "接手了 " + line + "，但套用時被拒：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。", out.outcome === "done" ? "ok" : undefined);
+        note(reqMsg, out.outcome === "done" ? "已接手" + line + "，帳已記上。" : "接手了" + line + "，但套用時被拒：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。", out.outcome === "done" ? "ok" : undefined);
         confirm.hidden = true;
         await loadRequests(false);
         reqMsg.focus();
-        if (player && player.player === what.player && player.game === what.game) {
+        if (what && player && player.player === what.player && player.game === what.game) {
           loadPlayer(what.game, what.player);
         }
         return;

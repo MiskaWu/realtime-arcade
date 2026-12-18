@@ -208,6 +208,7 @@ func TestDisabledAccountIsTakenOver(t *testing.T) {
 	if err := book.Ledger.(*memstore.Ledger).Grant(t.Context(), "p1", 100); err != nil {
 		t.Fatal(err)
 	}
+	var log bytes.Buffer
 	audit := memstore.NewAudit()
 	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: book, slots: memstore.NewLedger()}, Audit: audit, DemoAudit: memstore.NewAudit(), Clock: c})
 	if err != nil {
@@ -216,7 +217,7 @@ func TestDisabledAccountIsTakenOver(t *testing.T) {
 	build := func(list []api.Account) *harness {
 		a, err := api.New(api.Config{
 			Service: svc, Games: []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機"}},
-			Env: api.EnvNext, Clock: c, Accounts: list, Log: slog.New(slog.DiscardHandler),
+			Env: api.EnvNext, Clock: c, Accounts: list, Log: slog.New(slog.NewTextHandler(&log, nil)),
 			Limits: api.Limits{Threshold: 1_000, Limit: 100_000, Window: time.Hour, TTL: time.Hour},
 		})
 		if err != nil {
@@ -238,6 +239,12 @@ func TestDisabledAccountIsTakenOver(t *testing.T) {
 	}
 	wantStatus(t, before.call(http.MethodPost, "/v1/takeover", ap, takeOver), http.StatusConflict, "account_active")
 	wantStatus(t, before.call(http.MethodPost, "/v1/takeover", ops, takeOver), http.StatusForbidden, "forbidden")
+	// 被擋的接手不寫稽核紀錄（編號是原本那道指令的），日誌要查得到誰、哪一道、為什麼
+	for code, who := range map[string]string{"account_active": "ap-fang", "forbidden": "ops-ming"} {
+		if !hasLine(log.String(), "code="+code, "actor="+who, "command=ops-ming:c0ffee00c0ffee00") {
+			t.Errorf("接手被擋（%s）要記一行日誌，帶帳號、指令編號與原因：\n%s", code, log.String())
+		}
+	}
 
 	disabled := append([]api.Account{}, accounts...)
 	disabled[0].Disabled = true
@@ -304,4 +311,18 @@ func mustWallet(t *testing.T, p gm.PlayerID) gm.Account {
 		t.Fatal(err)
 	}
 	return a
+}
+
+// hasLine 回答日誌裡有沒有一行同時含有每一段文字。
+func hasLine(log string, parts ...string) bool {
+	for l := range strings.Lines(log) {
+		all := true
+		for _, p := range parts {
+			all = all && strings.Contains(l, p)
+		}
+		if all {
+			return true
+		}
+	}
+	return false
 }

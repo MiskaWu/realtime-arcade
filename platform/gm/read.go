@@ -1,6 +1,7 @@
 package gm
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -71,14 +72,23 @@ func (s *Service) Player(ctx context.Context, a Actor, g GameID, p PlayerID) (Pl
 func (s *Service) adjustments(ctx context.Context, a Actor, g GameID, p PlayerID) ([]Adjustment, error) {
 	var out []Adjustment
 	for _, log := range s.seen(a) {
-		rs, err := log.List(ctx, Filter{})
+		// 只取要的：申請的進展（核准要對照它套用的申請）與這位玩家的直接調整；查這位玩家的局紀錄也帶著玩家，不讀。
+		// 列整份會連查詢與登入一起複製：兩份三類都滿時，開一次頁面配置約 180 MiB，只取要的約 17 MiB（實測，見 MaxRecords 的說明）。
+		reqRecs, err := log.List(ctx, Filter{Requests: true})
 		if err != nil {
 			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 		}
-		reqs, _, err := foldRequests(rs)
+		reqs, _, err := foldRequests(reqRecs)
 		if err != nil {
 			return nil, err
 		}
+		mine, err := log.List(ctx, Filter{Player: p, Action: ActionAdjust})
+		if err != nil {
+			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+		}
+		// 照寫進紀錄的先後排好：同一刻生效的調整，後寫的排在前面。提出申請的那一筆兩邊都有，它不是生效的調整，重複了不影響結果
+		rs := slices.Concat(reqRecs, mine)
+		slices.SortStableFunc(rs, func(x, y Record) int { return cmp.Compare(x.Seq, y.Seq) })
 		by := map[CommandID]OperatorID{} // 每道指令是誰下的：第一筆紀錄的帳號（結果可能是接手的人寫的）
 		for _, r := range rs {
 			if _, seen := by[r.Command]; !seen {
@@ -142,21 +152,11 @@ func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
 	}
 	var out []Record
 	for _, log := range s.seen(a) {
-		rs, err := log.List(ctx, Filter{})
+		rs, err := log.List(ctx, Filter{Dangling: true}) // 只取懸著的：列整份會每一筆都複製一份
 		if err != nil {
 			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 		}
-		done := map[CommandID]bool{}
-		for _, r := range rs {
-			if r.Outcome != OutcomeApplying {
-				done[r.Command] = true
-			}
-		}
-		for _, r := range rs {
-			if r.Outcome == OutcomeApplying && !done[r.Command] {
-				out = append(out, r)
-			}
-		}
+		out = append(out, rs...)
 	}
 	return out, nil
 }

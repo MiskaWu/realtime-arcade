@@ -12,6 +12,8 @@ import (
 // MaxRecords 是一份稽核紀錄裡指令的筆數上限（#289 審查：示範身分人人能寫，沒有上限會撐爆記憶體；檔案版也整份放在記憶體裡）。
 // GM 同時放兩份（正式與示範），單元的記憶體上限是 128 MB（GOMEMLIMIT 96 MiB）：原因與玩家碼都放到最長、兩份都滿時，
 // 連替身帳本與列一次申請在內量到約 85 MiB。要調高，先重量一次。
+// 頁面只取要的那幾筆（gm.Filter 的 Requests、Dangling、Player）：兩份三類都滿、三個人同時打開「待決申請」與玩家明細，
+// 堆積最高約 54 MiB；以前整份複製時約 81 MiB，開一次頁面配置約 180 MiB（實測，同樣放到最長、GOMEMLIMIT 96 MiB）。
 // 到了上限，新的指令回 gm.ErrStoreFull、不寫；已經寫了意圖的指令照收結果，意圖才不會卡在半路，所以最多 2×MaxRecords 筆。
 // 不整份輪替：那會刪掉稽核紀錄，同一個指令編號重送也不再回同一個結果。記憶體版重新部署就清空；檔案版要人換新檔（platform/gm/README.md）。
 const MaxRecords = 10000
@@ -157,15 +159,17 @@ func (l *Log) List(f gm.Filter) ([]gm.Record, error) {
 		if f.Limit > 0 && len(out) == f.Limit {
 			break
 		}
-		if match(r, f) {
+		if l.match(r, f) {
 			out = append(out, Clone(r))
 		}
 	}
 	return out, nil
 }
 
-func match(r gm.Record, f gm.Filter) bool {
+func (l *Log) match(r gm.Record, f gm.Filter) bool {
 	return r.Seq > f.After &&
+		(!f.Requests || r.Event != "") &&
+		(!f.Dangling || (r.Outcome == gm.OutcomeApplying && !l.commands[r.Command].result)) &&
 		(f.Command == "" || r.Command == f.Command) &&
 		(f.Request == "" || r.Request == f.Request) &&
 		(f.Player == "" || r.Input.Player == f.Player) &&

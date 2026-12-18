@@ -13,4 +13,6 @@
 | SA4 | 稽核紀錄寫不進去時不發權杖（503）：沒有留下紀錄的登入不放行。只有登入的筆數滿了例外：照樣登入並記 Error，否則所有人都被鎖在外面 | `TestSignInWhenAuditFails` |
 | SA5 | 登入另算一份筆數上限，灌滿了擋不住調整、申請與查詢 | `gmtest.RunAudit` 的上限那一組，兩種儲存都跑 |
 | SA6 | 稽核紀錄頁列出登入，動作寫「登入」；登入不在權限表上，送不進指令 | `console_test.go`、`signin.spec.ts`、`TestSignInIsForRealAccountsOnly` |
-| SA7 | 三種尺寸的頁首不超出、不蓋到登出與換身分 | `layout.spec.ts`、`make gm-shots` 的截圖 |
+| SA7 | 三種尺寸的頁首不超出、不蓋到登出與換身分；登入紀錄已滿時那一句也一樣 | `layout.spec.ts`、`make gm-shots` 的截圖 |
+| SA8 | 登入紀錄已滿時照樣登入（SA4），登入回應與 `GET /v1/me` 帶 `sign_ins_full`，頁首寫「登入紀錄已滿，上次登入不準」 | `TestSignInWhenAuditFails`、`TestSignInShowsLastTime`；`signin.spec.ts` |
+| SA9 | 發權杖失敗時記一行日誌，帶帳號與原因 | `TestSignInLogsWhenNoToken` |

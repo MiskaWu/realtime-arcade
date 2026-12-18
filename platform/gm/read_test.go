@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -245,5 +246,132 @@ func consistentWith(t *testing.T, e *env, _ gm.Ledger) {
 	}
 	if err := gm.VerifyChain(rs); err != nil {
 		t.Error(err)
+	}
+}
+
+// readSpy 記下稽核紀錄 List 交出去的每一筆與當時的條件：讀了哪些紀錄就是複製了哪些。
+type readSpy struct {
+	gm.Audit
+	mu   *sync.Mutex
+	read *[]spied
+}
+
+type spied struct {
+	f gm.Filter
+	r gm.Record
+}
+
+func (s readSpy) List(ctx context.Context, f gm.Filter) ([]gm.Record, error) {
+	rs, err := s.Audit.List(ctx, f)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, r := range rs {
+		*s.read = append(*s.read, spied{f, r})
+	}
+	return rs, err
+}
+
+// 頁面與指令只讀要的那幾筆：查詢、登入、和這一步無關的指令都不複製。
+// 列整份時，兩份三類都滿、開一次待決申請、卡住的調整與玩家明細要配置約 180 MiB（auditlog.MaxRecords 的說明）。
+// 判斷前讀的「最後一筆」只有一筆，不管是哪一類。
+func TestReadsTakeOnlyWhatTheyNeed(t *testing.T) {
+	t.Parallel()
+	var (
+		mu   sync.Mutex
+		read []spied
+	)
+	e := newEnvWith(t, policy(), func(a gm.Audit) gm.Audit { return readSpy{a, &mu, &read} })
+	ctx := t.Context()
+	e.grant(t, "p1", 200)
+	e.mustDo(t, support, adjust("c1", "p1", 300))
+	e.mustDo(t, support, adjust("other", "p2", 50))
+	e.mustDo(t, support, adjust("big", "p1", 2*threshold))  // 成為申請
+	e.mustDo(t, support, adjust("big2", "p2", 2*threshold)) // 成為申請，後面核准
+	e.mustDo(t, approver, gm.Approve{ID: "ok", Request: "big", Note: "看過工單"})
+	if _, err := e.svc.SignIn(ctx, approver); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.audit.Append(ctx, gm.Record{At: e.clock.Now(), Actor: support.ID, Roles: support.Roles, Command: "look", Action: gm.ActionViewMatches, Outcome: gm.OutcomeDone, Input: gm.Input{Game: game, Player: "p1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.audit.Append(ctx, gm.Record{At: e.clock.Now(), Actor: support.ID, Roles: support.Roles, Command: "left", Action: gm.ActionAdjust, Outcome: gm.OutcomeApplying, Input: gm.Input{Game: game, Player: "p3", Amount: 5, Reason: "活動補償"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []struct {
+		name string
+		run  func() error
+		want func(spied) bool // 這一步可以讀的紀錄
+	}{
+		{
+			"待決申請", func() error { _, err := e.svc.Requests(ctx, approver); return err },
+			func(s spied) bool { return s.r.Event != "" },
+		},
+		{"卡住的調整", func() error {
+			ds, err := e.svc.Dangling(ctx, approver)
+			if len(ds) != 1 || ds[0].Command != "left" {
+				t.Errorf("卡住的調整 %+v，要 left 一筆", ds)
+			}
+			return err
+		}, func(s spied) bool { return s.r.Command == "left" }},
+		{"玩家明細", func() error {
+			v, err := e.svc.Player(ctx, support, game, "p1")
+			if len(v.Adjustments) != 2 {
+				t.Errorf("p1 的明細 %+v，要兩筆", v.Adjustments)
+			}
+			return err
+		}, func(s spied) bool {
+			return s.r.Event != "" || (s.r.Input.Player == "p1" && s.r.Action == gm.ActionAdjust)
+		}},
+		{
+			"直接調整（算累計門檻）", func() error { _, err := e.do(t, support, adjust("c2", "p1", 10)); return err },
+			func(s spied) bool {
+				return s.f.Last == 1 || s.r.Command == "c2" ||
+					(s.r.Actor == support.ID && s.r.Action == gm.ActionAdjust && s.r.Input.Player == "p1")
+			},
+		},
+		{
+			"核准", func() error {
+				_, err := e.do(t, approver, gm.Approve{ID: "ok2", Request: "big2", Note: "看過工單"})
+				return err
+			},
+			func(s spied) bool { return s.f.Last == 1 || s.r.Event != "" || s.r.Command == "ok2" },
+		},
+	}
+	for _, st := range steps {
+		mu.Lock()
+		read = nil
+		mu.Unlock()
+		if err := st.run(); err != nil {
+			t.Fatalf("%s：%v", st.name, err)
+		}
+		mu.Lock()
+		for _, s := range read {
+			if !st.want(s) {
+				t.Errorf("%s 讀了不需要的紀錄：%s %s %s（條件 %+v）", st.name, s.r.Command, s.r.Action, s.r.Input.Player, s.f)
+			}
+		}
+		mu.Unlock()
+	}
+}
+
+// 同一刻生效的調整照寫進紀錄的先後，後寫的在前；直接調整與核准混在一起時也一樣。
+func TestSameInstantAdjustmentsKeepLogOrder(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t) // 時鐘不動：每一筆都在同一刻
+	e.mustDo(t, support, adjust("big", "p1", 2*threshold))
+	e.mustDo(t, support, adjust("c1", "p1", 10))
+	e.mustDo(t, approver, gm.Approve{ID: "ok", Request: "big", Note: "看過工單"})
+	e.mustDo(t, support, adjust("c2", "p1", 10))
+	v, err := e.svc.Player(t.Context(), support, game, "p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]gm.CommandID, 0, len(v.Adjustments))
+	for _, a := range v.Adjustments {
+		got = append(got, a.Command)
+	}
+	if want := []gm.CommandID{"c2", "ok", "c1"}; !slices.Equal(got, want) {
+		t.Errorf("明細的順序 %v，要 %v", got, want)
 	}
 }

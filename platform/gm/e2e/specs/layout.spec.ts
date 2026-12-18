@@ -31,6 +31,24 @@ for (const size of SIZES) {
       expect(out && name && Math.abs(out.y - name.y) < out.height, '登出和名字同一行').toBe(true);
     });
 
+    // 驗收 g-gm-signin-audit SA7、SA8：「登入紀錄已滿，上次登入不準」比日期長，頁首照樣放得下
+    test('登入紀錄已滿的頁首：不用左右捲，對比到門檻，登出和名字同一行', async ({ page, gm }) => {
+      await page.route('**/v1/me', async (route) => {
+        const r = await route.fetch();
+        const me = (await r.json()) as Record<string, unknown>;
+        await route.fulfill({ response: r, json: { ...me, sign_ins_full: true } });
+      });
+      await openAs(page, gm, 'apv');
+      await expect(page.locator('#me-last')).toHaveText('登入紀錄已滿，上次登入不準');
+      await expect(page.locator('#me-last')).toBeInViewport({ ratio: 1 });
+      const c = await contrast(page);
+      expect(c.bad, `最低 ${String(c.min)}`).toEqual([]);
+      expect(await sideways(page)).toBe(false);
+      const out = await page.locator('#signout').boundingBox();
+      const name = await page.locator('#me-name').boundingBox();
+      expect(out && name && Math.abs(out.y - name.y) < out.height, '登出和名字同一行').toBe(true);
+    });
+
     test('登入表單：問題標在欄位下方時對比到門檻', async ({ page, gm }) => {
       await page.goto(gm.url + '/gm/');
       await openForm(page);

@@ -343,11 +343,12 @@ func (s *Service) Requests(ctx context.Context, a Actor) ([]Request, error) {
 // requests 是 a 看得到的申請（seen），由稽核紀錄推出來；每一份紀錄裡照提出的順序。
 // 同一個編號兩份各有一筆時（示範身分用了正式已有的編號，見 prior），正式那一筆優先：正式帳號看到、決定的是它，
 // 示範那一筆只有示範身分看得到。seen 先列正式的那一份。
+// 只取申請的進展：列整份會連查詢、登入與直接調整一起複製，每次開「待決申請」都要一次。
 func (s *Service) requests(ctx context.Context, a Actor) (map[RequestID]*Request, []RequestID, error) {
 	all := map[RequestID]*Request{}
 	var order []RequestID
 	for _, log := range s.seen(a) {
-		rs, err := log.List(ctx, Filter{})
+		rs, err := log.List(ctx, Filter{Requests: true})
 		if err != nil {
 			return nil, nil, fmt.Errorf("讀稽核紀錄：%w", err)
 		}
@@ -487,7 +488,8 @@ func (x *execution) demoBlocked(g GameID) bool {
 // 算的是意圖紀錄（決定記帳的那一刻）：記帳途中中斷、還沒有結果的也算進去，帳本拒絕的（餘額不夠、超過上限）扣回來。
 // 被拒的、成為申請的沒有意圖，不算；核准生效的也不算（那是核准紀錄，另一個人看過）。正負不互抵：加了又扣也是兩次額度。
 func (x *execution) usedQuota(ctx context.Context, g GameID, p PlayerID) (int64, error) {
-	rs, err := x.own(x.actor).List(ctx, Filter{Player: p})
+	// 只取這個帳號對這位玩家的調整：查這位玩家的局紀錄也帶著玩家，每一次調整都要讀一次，不複製
+	rs, err := x.own(x.actor).List(ctx, Filter{Player: p, Actor: x.actor.ID, Action: ActionAdjust})
 	if err != nil {
 		return 0, fmt.Errorf("查 %s 的調整紀錄：%w", p, err)
 	}

@@ -147,7 +147,7 @@ func record(cmd string, p gm.PlayerID) gm.Record {
 }
 
 // RunAudit 跑稽核紀錄的契約：只能附加、序號連續、雜湊串得起來、同一個指令編號最多一筆意圖（applying）與一筆結果、拿出來的是副本、
-// 舊紀錄不會變、每個欄位原樣存得回來、判斷之後有別人先寫就不附加、到了筆數上限新的不收。
+// 舊紀錄不會變、每個欄位原樣存得回來、判斷之後有別人先寫就不附加、到了筆數上限新的不收、篩選條件（含只列申請的進展與懸著的意圖）。
 // newAudit 回一份已經有 seed 這些紀錄的稽核紀錄（依序附加過；沒給就是空的）：檔案版可以直接寫成檔案，不必一筆一筆落盤。
 func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Audit) {
 	t.Helper()
@@ -314,6 +314,54 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Au
 		for _, f := range []gm.Filter{{Limit: -1}, {Last: -1}} {
 			if _, err := a.List(t.Context(), f); !errors.Is(err, gm.ErrInvalid) {
 				t.Errorf("List(%+v) = %v，要 ErrInvalid", f, err)
+			}
+		}
+	})
+	// 列申請與卡住的調整只拿要的那幾筆：列整份會把查詢與登入也複製一份。
+	t.Run("只列申請的進展與懸著的意圖", func(t *testing.T) {
+		a := newAudit(t)
+		for _, s := range []struct {
+			cmd string
+			out gm.Outcome
+			ev  gm.Event
+		}{
+			{"adj", gm.OutcomeApplying, ""},               // 直接調整的意圖，後面有結果
+			{"new", gm.OutcomePending, gm.EventCreated},   // 提出申請
+			{"ok", gm.OutcomeApplying, gm.EventApproving}, // 核准的意圖，懸著
+			{"adj", gm.OutcomeDone, ""},
+			{"look", gm.OutcomeDone, ""},     // 查詢
+			{"left", gm.OutcomeApplying, ""}, // 直接調整的意圖，懸著
+		} {
+			r := record(s.cmd, "p")
+			r.Outcome, r.Event = s.out, s.ev
+			switch {
+			case s.ev == gm.EventApproving:
+				r.Action, r.Request = gm.ActionApprove, "new"
+			case s.ev != "":
+				r.Request = "new"
+			case s.cmd == "look":
+				r.Action = gm.ActionViewMatches
+			}
+			if _, err := a.Append(t.Context(), r); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cases := []struct {
+			f    gm.Filter
+			want []gm.CommandID
+		}{
+			{gm.Filter{Requests: true}, []gm.CommandID{"new", "ok"}},
+			{gm.Filter{Dangling: true}, []gm.CommandID{"ok", "left"}},
+			{gm.Filter{Dangling: true, Requests: true}, []gm.CommandID{"ok"}},
+			{gm.Filter{Dangling: true, Player: "q"}, nil},
+		}
+		for _, c := range cases {
+			var got []gm.CommandID
+			for _, r := range list(t, a, c.f) {
+				got = append(got, r.Command)
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("List(%+v) = %v，要 %v", c.f, got, c.want)
 			}
 		}
 	})

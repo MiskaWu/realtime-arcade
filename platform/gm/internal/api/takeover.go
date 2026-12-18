@@ -41,7 +41,7 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !gm.Allowed(c.sess.actor.Roles, gm.ActionTakeOver) {
-		fail(w, http.StatusForbidden, "forbidden")
+		a.refuseTakeOver(w, r, c, body.Command, http.StatusForbidden, "forbidden", "這個角色不能接手")
 		return
 	}
 	rs, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
@@ -51,10 +51,17 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, rec := range rs {
 		if rec.Command == body.Command && !a.gone(rec) {
-			fail(w, http.StatusConflict, "account_active")
+			a.refuseTakeOver(w, r, c, body.Command, http.StatusConflict, "account_active", "原帳號還能用，由他用同一個編號重送")
 			return
 		}
 	}
 	res, err := a.cfg.Service.TakeOver(r.Context(), c.sess.actor, body.Command)
 	a.reply(w, r, c, res, err)
+}
+
+// refuseTakeOver 回一個沒有留下結果的接手拒絕，照 reply 的寫法記一行日誌：被擋的接手不寫稽核紀錄
+// （編號是原本那道指令的，不能多寫一筆），日誌是唯一查得到誰、哪一道、為什麼的地方。
+func (a *API) refuseTakeOver(w http.ResponseWriter, r *http.Request, c caller, cmd gm.CommandID, status int, code, why string) {
+	a.log.WarnContext(r.Context(), "指令沒有留下結果", "actor", string(c.sess.actor.ID), "path", r.URL.Path, "command", string(cmd), "code", code, "err", why)
+	fail(w, status, code)
 }
