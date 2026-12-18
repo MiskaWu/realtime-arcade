@@ -21,8 +21,8 @@
 
 只有一個進入點 `cmd/server`，部署單元的 `MR_STAGE` 選模式（驗收 [d-backoffice-real.md](../../docs/acceptance/d-backoffice-real.md) BR4）：
 
-- **示範模式**（`MR_STAGE` 沒設或 `prod`；示範資料在 `demo/`）：三款都接契約替身（`statsfake`），數字是寫好的。正式環境在主機平台修好前沒有到遊戲的連線（ADR-0006 決策 5），所以正式站是這個模式。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
-- **正式模式**（`MR_STAGE=next`，預備站）：讀內嵌的 [sites/next.yaml](sites/next.yaml)，經 `platform/svclink` 呼叫各款的統計監聽，沒有示範標示。開關關著的款不連、不需要金鑰與憑據，顯示「檢查中」；開關打開的款要有憑據與營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，遊戲回界線 0 就顯示「等待資料」。三種都沒有任何數字。允許的版本是部署單元給的 `MR_BUILD_VERSION`（SPEC §11 預備環境的寫法，裁決 [D-2026-12-11-D-01](../../docs/decisions/2026-12-11-D-01.md)），頁面照實寫明只顯示整次都跑在這一版上的演練；它沒給或不是 `sha-` 加 7 位十六進位就不啟動。其他 `MR_STAGE` 值不啟動。
+- **示範模式**（沒設 `MR_STAGE`；示範資料在 `demo/`）：只給本機看畫面，部署的單元一定有 `MR_STAGE`。三款都接契約替身（`statsfake`），數字是寫好的。頁首在大標之前標「示範資料：以下數字由契約替身產生，不是實際營運數字」（`DemoNotice`），分頁標題加「（示範資料）」，開頭那句改成「這一頁目前是示範」。任何一屏單獨截圖都看得出是示範：頁首大標以「示範：」開頭，每款帳目標題旁有「示範」膠囊，頁尾聲明重複一次標示；h1 用 `aria-describedby` 指到標示；不寫「每 30 秒更新」（示範數字啟動後不會增加）。
+- **正式模式**（`MR_STAGE=next` 預備站、`MR_STAGE=prod` 正式站）：讀那個環境內嵌的設定（[sites/next.yaml](sites/next.yaml)、[sites/prod.yaml](sites/prod.yaml)），經 `platform/svclink` 呼叫各款的統計監聽，沒有示範標示。開關關著的款不連、不需要金鑰與憑據，顯示「檢查中」；開關打開的款要有憑據與營運金鑰才啟動得了，連不上就顯示「暫停顯示：這次沒拿到完整資料」，遊戲回界線 0 就顯示「等待資料」。三種都沒有任何數字。允許的版本是部署單元給的 `MR_BUILD_VERSION`（SPEC §11「本次部署的版本」，裁決 [D-2026-12-11-D-01](../../docs/decisions/2026-12-11-D-01.md)、[D-2026-12-18-D-01](../../docs/decisions/2026-12-18-D-01.md)），頁面照實寫明只顯示整次都跑在這一版上的演練；它沒給或不是 `sha-` 加 7 位十六進位就不啟動。其他 `MR_STAGE` 值不啟動。
 - 頁面標不標示範跟著資料來源走：用戶端實作 `statsapi.Synthetic` 而且回 true（替身就是），這次刷新就是示範模式。只要有一款是替身，整頁都標示範，寧可把真數字也標成示範，不會把替身的數字當成實際營運數字。
 
 ## 怎麼做的
@@ -35,7 +35,7 @@
 | `rtp.go` | 容許帶與判定 |
 | `server.go`、`page.go`、`templates/`、`static/` | 公開頁：只收 GET、HEAD，回應一律從快取給，每個來源限流（鍵與表用 `platform/sourcelimit` 的 `Rate`：IPv4 一個位址、IPv6 一段 /64 算一個來源）；CSP 不允許腳本與外部資源，只允許同源的樣式表與圖片 |
 | `statsapi/` | 後台呼叫統計端點的連接埠，與經 `platform/svclink` 的轉接器（`LinkClient`）；每個回應的位子與開機編號由 `WithOrigin` 交給要的呼叫端 |
-| `config.go`、`sites/` | 各環境的設定（內嵌；目前只有預備站）：連線、每款的上線日與公開開關；營運金鑰與憑據不在設定裡 |
+| `config.go`、`sites/` | 預備站與正式站的設定（內嵌）：連線、每款的上線日與公開開關；營運金鑰與憑據不在設定裡 |
 | `statsfake/` | 契約替身：照 `backoffice` 範圍回答（範圍外 403、排除沒有演練編號的紀錄），用它做頁面、測試與展示；`Backend()` 把它掛到 `opsmetrics` 外殼與真的 `svclink` 監聽上測用戶端 |
 | `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
 | `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200 |
@@ -54,15 +54,16 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 ## 已知限制
 
 - **記憶體儲存的遊戲**（老虎機、百家樂；設定的 `memory_store`，SPEC §4，裁決 [D-2026-12-11-D-02](../../docs/decisions/2026-12-11-D-02.md)）：統計只在伺服器記憶體裡，伺服器重啟（每次部署、當掉）後從零重算，之前的數字從頁面消失、沒有地方留底。頁面在那款的資料完整時刻旁寫明。兩款落庫後拿掉這條。
-- **界線倒退的標記**重啟後台就清掉（下面「狀態檔」）；接上第一款前補卷與清除指令。
+- **RTP 判定多半是「樣本不足」**：部署後的演練量小，不到容許帶要的 10,000 筆有效樣本（SPEC §6.1.1），頁面看得到局數與實際 RTP，看不到有沒有超出容許帶。
+- **正式站的數字只有發布時那一段演練**：換版就從零重新累計，兩次發布之間不會增加。
 
 ## 部署需要（交 B 線）
 
 - **進入點**：部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`，不受限流。第一次刷新完成前頁面回 503。
 - **限流**：每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；格式不對就不啟動。
 - **環境**：`MR_STAGE`（預備站 `next`、正式站 `prod`）與 `MR_BUILD_VERSION`（映像標籤，和遊戲的單元同一個值）。
-- **連到遊戲**（預備站、開關打開的款才需要）：遊戲的統計監聽走 `edge` 網路上的雙向憑證（ADR-0006）。設定只寫專案與埠（`link.project`、`link.port`）：後台出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`，依序試位子別名 `<專案>-<遊戲>-a`、`-b`。憑據是 podman secret `<專案>_svc_backoffice` 以檔案掛在 `link.bundle_file`（`/run/secrets/svc`）；每款一把營運金鑰，環境變數 `MR_OPS_KEY_<遊戲代號轉大寫、連字號換底線>`（例如 `MR_OPS_KEY_SLOTS`），至少 32 位元組。後台不連任何資料庫。
-- **狀態檔**：界線倒退的標記（SPEC §4）寫在 `MR_STATE_DIR`（部署給的卷，見 deploy/README.md），重啟、換位子都還在；預備站沒設就不啟動，示範模式與本機試跑沒設時用暫存資料夾。人工確認後在容器裡跑 `/app/backoffice/server clear-regressed <遊戲>` 清除，執行中的後台下一次刷新（30 秒內）就照常判斷。
+- **連到遊戲**（開關打開的款才需要）：遊戲的統計監聽走 `edge` 網路上的雙向憑證（ADR-0006）。設定只寫專案與埠（`link.project`、`link.port`）：後台出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`，依序試位子別名 `<專案>-<遊戲>-a`、`-b`。憑據是 podman secret `<專案>_svc_backoffice` 以檔案掛在 `link.bundle_file`（`/run/secrets/svc`）；每款一把營運金鑰，環境變數 `MR_OPS_KEY_<遊戲代號轉大寫、連字號換底線>`（例如 `MR_OPS_KEY_SLOTS`），至少 32 位元組。後台不連任何資料庫。
+- **狀態檔**：界線倒退的標記（SPEC §4）寫在 `MR_STATE_DIR`（部署給的卷，見 deploy/README.md），重啟、換位子都還在；正式模式沒設就不啟動，示範模式用暫存資料夾。人工確認後在容器裡跑 `/app/backoffice/server clear-regressed <遊戲>` 清除，執行中的後台下一次刷新（30 秒內）就照常判斷。
 
 ## 每款遊戲要實作的最小端點（交協調線分派）
 
@@ -79,9 +80,9 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
    - 營運列：`rounds`、`online_peak`、`online_sample_sum`；`buckets[].online_sample_count`。
    - `complete_until_unix_ms`：通過 SPEC §9「完整界線」四條性質測試之前回 0（後台那款就顯示「尚無已完成的資料」）。
 4. **演練身分**：bot 用演練憑證登入，工作階段帶 `drill_id`、`bot_cohort`（SPEC §3）；補位 bot 是 `drill_id` 空字串、`bot_cohort = "fill"`。
-5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，並寫進該款 `RULES.md`（一行裡有「演練與真人不同房」與反引號的測試名；預備站的設定打開開關時，`TestSiteOpenGamesHaveIsolationRule` 讀這一行，沒有就紅）。之後由後台設定打開開關：正式環境填入允許的版本；預備站用本次部署的版本，遊戲要讀部署單元給的 `MR_BUILD_VERSION` 當 `build_version`，對不上的演練不公開。
-6. **記憶體儲存的遊戲**（SPEC §4）：`RULES.md` 寫明「記憶體儲存」與界線的做法、標「待遷移」（預備站的設定打開開關時 `TestSiteOpenGamesHaveIsolationRule` 一起查）；§9 的界線測試在同一次啟動之內跑。開機編號由 `svclink` 的回應標頭自動帶，遊戲不用另外做。
-7. **部署接上**（ADR-0006、裁決 [D-2026-12-15-D-01](../../docs/decisions/2026-12-15-D-01.md)）：打開預備站開關的同一個 PR 在部署的依環境設定表加那款的列（[`deploy/bundle/vars.tsv`](../../deploy/bundle/vars.tsv) 的 `MR_STATS_PORT`，[`deploy/bundle/secrets.tsv`](../../deploy/bundle/secrets.tsv) 的那款自己的營運金鑰與後台的那款的金鑰），部署包照表替那款的單元加上統計監聽與營運金鑰，替後台加上那款的金鑰（`TestSiteStatsLinkMatchesDeploy` 綁住設定與表，表的規則在 `deploy/bundle/per-env.sh`）。合併前擁有者要把那款的 `svc_<遊戲>`、`ops_key_<遊戲>`（與第一次的 `svc_backoffice`）放進 Parameter Store。遊戲的範本都有依環境設定的佔位，不用改範本。
+5. **開放的前提**（SPEC §9、§11）：「演練與真人不同房」的契約測試成為該款 CI 的必要檢查，並寫進該款 `RULES.md`（一行裡有「演練與真人不同房」與反引號的測試名；站台設定打開開關時，`TestSiteOpenGamesHaveIsolationRule` 讀這一行，沒有就紅）。之後由後台設定打開開關，兩個環境都用本次部署的版本，遊戲要讀部署單元給的 `MR_BUILD_VERSION` 當 `build_version`，對不上的演練不公開。
+6. **記憶體儲存的遊戲**（SPEC §4）：`RULES.md` 寫明「記憶體儲存」與界線的做法、標「待遷移」（站台設定打開開關時 `TestSiteOpenGamesHaveIsolationRule` 一起查）；§9 的界線測試在同一次啟動之內跑。開機編號由 `svclink` 的回應標頭自動帶，遊戲不用另外做。
+7. **部署接上**（ADR-0006、裁決 [D-2026-12-15-D-01](../../docs/decisions/2026-12-15-D-01.md)）：打開一個環境的開關的同一個 PR 在部署的依環境設定表加那款在那個環境的列（[`deploy/bundle/vars.tsv`](../../deploy/bundle/vars.tsv) 的 `MR_STATS_PORT`，[`deploy/bundle/secrets.tsv`](../../deploy/bundle/secrets.tsv) 的那款自己的營運金鑰與後台的那款的金鑰），部署包照表替那款的單元加上統計監聽與營運金鑰，替後台加上那款的金鑰（`TestSiteStatsLinkMatchesDeploy` 綁住設定與表，表的規則在 `deploy/bundle/per-env.sh`）。合併前擁有者要把那款的 `svc_<遊戲>`、`ops_key_<遊戲>`（與第一次的 `svc_backoffice`）放進那個環境的 Parameter Store；正式環境的前提與順序見 [deploy/README.md](../../deploy/README.md)「正式環境的統計連線」。遊戲的範本都有依環境設定的佔位，不用改範本。
 
 各款要注意的地方：
 

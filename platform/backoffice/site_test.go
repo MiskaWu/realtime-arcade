@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -45,7 +46,7 @@ func parse(t *testing.T, public, stage string) (*backoffice.Config, error) {
 	return backoffice.ParseConfig([]byte(sprintf(siteYAML, public)), stage)
 }
 
-// 驗收 BR5（裁決 D-2026-12-11-D-01 條件 1、3、4）：允許本次部署的版本只有預備站的設定能寫；
+// 驗收 BR5、BR18（裁決 D-2026-12-11-D-01 條件 1、3、4，D-2026-12-18-D-01）：允許本次部署的版本只有會部署的兩個環境（next、prod）的設定能寫；
 // 用了它就要有合格式的 MR_BUILD_VERSION（dev、unknown、空字串都不行），不能和手填清單並用；
 // 合格時允許的版本就是那一個值。
 func TestDeployedBuild(t *testing.T) {
@@ -68,8 +69,13 @@ func TestDeployedBuild(t *testing.T) {
 		t.Errorf("沒寫 allow_deployed_build 的遊戲不受影響，得到 %v", got)
 	}
 
-	if _, err = parse(t, openDeployed, "prod"); !errors.Is(err, backoffice.ErrConfig) {
-		t.Errorf("預備以外的設定帶 allow_deployed_build 應該不啟動，得到 %v", err)
+	if _, err = parse(t, openDeployed, backoffice.StageProd); err != nil {
+		t.Errorf("正式站的設定也能用本次部署的版本，得到 %v", err)
+	}
+	for _, stage := range []string{"", "staging", "dev"} {
+		if _, err = parse(t, openDeployed, stage); !errors.Is(err, backoffice.ErrConfig) {
+			t.Errorf("環境 %q 的設定帶 allow_deployed_build 應該不啟動，得到 %v", stage, err)
+		}
 	}
 	if _, err = parse(t, openDeployed+"\n      allowed_builds: [sha-0000000]", backoffice.StageNext); !errors.Is(err, backoffice.ErrConfig) {
 		t.Errorf("同一款兩種寫法並用應該不啟動，得到 %v", err)
@@ -85,37 +91,42 @@ func TestDeployedBuild(t *testing.T) {
 	}
 }
 
-// 驗收 BR4、BR5：內嵌的站台設定只有預備站一份，每一份都照它的環境解析得過；
-// 遊戲代號對得上 games/<id>；預備站三款都用本次部署的版本。
+// siteProjects 是每個會部署的環境與它的專案（deploy/ci/services.sh env-of）：有一份站台設定的環境恰好是這幾個。
+var siteProjects = map[string]string{backoffice.StageNext: "arcade-next", backoffice.StageProd: "arcade"}
+
+// 驗收 BR4、BR5、BR18：內嵌的站台設定是預備站與正式站各一份，每一份都照它的環境解析得過；
+// 遊戲代號對得上 games/<id>；兩個環境的三款都用本次部署的版本，各連自己專案的遊戲。
 func TestSiteConfigs(t *testing.T) {
-	if got := backoffice.SiteStages(); !slices.Equal(got, []string{backoffice.StageNext}) {
-		t.Fatalf("內嵌的站台設定應該只有預備站，得到 %v", got)
+	if got, want := backoffice.SiteStages(), slices.Sorted(maps.Keys(siteProjects)); !slices.Equal(got, want) {
+		t.Fatalf("內嵌的站台設定應該是 %v，得到 %v", want, got)
 	}
-	c, err := backoffice.Site(backoffice.StageNext)
-	if err != nil {
-		t.Fatalf("預備站的設定解析失敗：%v", err)
-	}
-	if c.Link.Project != "arcade-next" || c.Link.Port != 9100 || c.Link.BundleFile != "/run/secrets/svc" {
-		t.Errorf("預備站的連線設定不對：%+v", c.Link)
-	}
-	ids := make([]string, 0, len(c.Games))
-	for _, g := range c.Games {
-		ids = append(ids, g.ID)
-		if _, err := os.Stat(filepath.Join("..", "..", "games", g.ID)); err != nil {
-			t.Errorf("遊戲 %s 不在 games/ 底下：%v", g.ID, err)
+	for stage, project := range siteProjects {
+		c, err := backoffice.Site(stage)
+		if err != nil {
+			t.Fatalf("%s 的設定解析失敗：%v", stage, err)
 		}
-		if !g.Public.AllowDeployedBuild || len(g.Public.AllowedBuilds) != 0 {
-			t.Errorf("預備站的 %s 應該用本次部署的版本、不手填清單：%+v", g.ID, g.Public)
+		if c.Link.Project != project || c.Link.Port != 9100 || c.Link.BundleFile != "/run/secrets/svc" {
+			t.Errorf("%s 的連線設定不對（專案應該是 %s）：%+v", stage, project, c.Link)
 		}
-		// 老虎機、百家樂的統計只在記憶體裡（裁決 D-2026-12-11-D-02）；搶記憶體落庫
-		if want := g.ID != "memory-rush"; g.MemoryStore != want {
-			t.Errorf("預備站的 %s 的 memory_store 應該是 %v", g.ID, want)
+		ids := make([]string, 0, len(c.Games))
+		for _, g := range c.Games {
+			ids = append(ids, g.ID)
+			if _, err := os.Stat(filepath.Join("..", "..", "games", g.ID)); err != nil {
+				t.Errorf("遊戲 %s 不在 games/ 底下：%v", g.ID, err)
+			}
+			if !g.Public.AllowDeployedBuild || len(g.Public.AllowedBuilds) != 0 {
+				t.Errorf("%s 的 %s 應該用本次部署的版本、不手填清單：%+v", stage, g.ID, g.Public)
+			}
+			// 老虎機、百家樂的統計只在記憶體裡（裁決 D-2026-12-11-D-02）；搶記憶體落庫
+			if want := g.ID != "memory-rush"; g.MemoryStore != want {
+				t.Errorf("%s 的 %s 的 memory_store 應該是 %v", stage, g.ID, want)
+			}
+		}
+		if !slices.Equal(ids, []string{"memory-rush", "slots", "baccarat"}) {
+			t.Errorf("%s 應該列三款，得到 %v", stage, ids)
 		}
 	}
-	if !slices.Equal(ids, []string{"memory-rush", "slots", "baccarat"}) {
-		t.Errorf("預備站應該列三款，得到 %v", ids)
-	}
-	for _, bad := range []string{"", "prod", "../next", "staging"} {
+	for _, bad := range []string{"", "../next", "staging"} {
 		if _, err := backoffice.Site(bad); !errors.Is(err, backoffice.ErrConfig) {
 			t.Errorf("環境 %q 沒有站台設定，應該不啟動，得到 %v", bad, err)
 		}
@@ -269,44 +280,47 @@ func TestLinkClientsFromConfig(t *testing.T) {
 	}
 }
 
-// 驗收 BR13（C 顆、ADR-0006、裁決 D-2026-12-15-D-01）：預備站設定打開公開開關的遊戲，就是部署的依環境設定
-// （deploy/bundle/vars.tsv、secrets.tsv）接上統計連線的遊戲：遊戲開了統計監聽（MR_STATS_PORT），營運後台掛了它的營運金鑰。
+// 驗收 BR13、BR18（ADR-0006、裁決 D-2026-12-15-D-01、D-2026-12-18-D-01）：每個環境的站台設定打開公開開關的遊戲，就是部署的依環境設定
+// （deploy/bundle/vars.tsv、secrets.tsv）在那個環境接上統計連線的遊戲：遊戲開了統計監聽（MR_STATS_PORT），營運後台掛了它的營運金鑰。
 // 後台只對打開的那幾款讀憑據與營運金鑰；部署多接一款是多開一個沒人問的監聽，少接一款是後台啟動就失敗（找不到金鑰）。
-// 部署包只讀那兩張表（部署的 job 沒有 Go，不解析這份 YAML），所以兩邊由這條綁住；統計監聽的埠和預備站設定的 link.port 一樣。
+// 部署包只讀那兩張表（部署的 job 沒有 Go，不解析這份 YAML），所以兩邊由這條綁住；統計監聽的埠和站台設定的 link.port 一樣。
 func TestSiteStatsLinkMatchesDeploy(t *testing.T) {
-	c, err := backoffice.Site("next")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if c.Link.Project != "arcade-next" {
-		t.Errorf("預備站的 link.project 是 %s，預備環境的專案是 arcade-next", c.Link.Project)
-	}
-	var open []string
-	for _, g := range c.Games {
-		if g.Public.Enabled {
-			open = append(open, g.ID)
-		}
-	}
-	var listening, keyed []string
-	for _, f := range tsvRows(t, "vars.tsv") {
-		if f[0] != "next" || f[2] != "MR_STATS_PORT" {
-			continue
-		}
-		listening = append(listening, f[1])
-		if f[3] != strconv.FormatUint(uint64(c.Link.Port), 10) {
-			t.Errorf("%s 的統計監聽開在 %s，預備站設定的 link.port 是 %d：兩邊要一樣", f[1], f[3], c.Link.Port)
-		}
-	}
-	for _, f := range tsvRows(t, "secrets.tsv") {
-		if f[0] == "next" && f[1] == "backoffice" && strings.HasPrefix(f[2], "ops_key_") {
-			keyed = append(keyed, strings.ReplaceAll(strings.TrimPrefix(f[2], "ops_key_"), "_", "-"))
-		}
-	}
-	for _, s := range [][]string{open, listening, keyed} {
-		slices.Sort(s)
-	}
-	if !slices.Equal(open, listening) || !slices.Equal(open, keyed) {
-		t.Errorf("預備站設定打開的是 %v；依環境的設定裡開了統計監聽的是 %v、營運後台掛了營運金鑰的是 %v：三邊要一樣", open, listening, keyed)
+	for stage := range siteProjects {
+		t.Run(stage, func(t *testing.T) {
+			c, err := backoffice.Site(stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var open, listening, keyed []string
+			for _, g := range c.Games {
+				if g.Public.Enabled {
+					open = append(open, g.ID)
+				}
+			}
+			if len(open) == 0 {
+				t.Fatal("站台設定沒有打開任何一款，這條測試的前提不成立")
+			}
+			for _, f := range tsvRows(t, "vars.tsv") {
+				if f[0] != stage || f[2] != "MR_STATS_PORT" {
+					continue
+				}
+				listening = append(listening, f[1])
+				if f[3] != strconv.FormatUint(uint64(c.Link.Port), 10) {
+					t.Errorf("%s 的統計監聽開在 %s，站台設定的 link.port 是 %d：兩邊要一樣", f[1], f[3], c.Link.Port)
+				}
+			}
+			for _, f := range tsvRows(t, "secrets.tsv") {
+				if f[0] == stage && f[1] == "backoffice" && strings.HasPrefix(f[2], "ops_key_") {
+					keyed = append(keyed, strings.ReplaceAll(strings.TrimPrefix(f[2], "ops_key_"), "_", "-"))
+				}
+			}
+			for _, s := range [][]string{open, listening, keyed} {
+				slices.Sort(s)
+			}
+			if !slices.Equal(open, listening) || !slices.Equal(open, keyed) {
+				t.Errorf("站台設定打開的是 %v；依環境的設定裡開了統計監聽的是 %v、營運後台掛了營運金鑰的是 %v：三邊要一樣", open, listening, keyed)
+			}
+		})
 	}
 }
 

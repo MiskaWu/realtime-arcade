@@ -21,8 +21,8 @@ var (
 )
 
 // stateDir 決定狀態檔放哪（驗收 BR12）：MR_STATE_DIR 是部署單元給卷的掛載點，後台重啟、換位子都還在；
-// 預備站（正式模式）一定要有，沒設就不啟動，免得倒退標記一重啟就消失。
-// 示範模式與本機試跑沒設時用暫存資料夾，cleanup 結束時刪掉（示範資料沒有要長期記住的界線）。
+// 有 MR_STAGE 的（預備站與正式站，正式模式）一定要有，沒設就不啟動，免得倒退標記一重啟就消失。
+// 示範模式（沒設 MR_STAGE，本機看畫面）用暫存資料夾，cleanup 結束時刪掉（示範資料沒有要長期記住的界線）。
 func stateDir(getenv func(string) string) (dir string, cleanup func(), err error) {
 	if dir = getenv("MR_STATE_DIR"); dir != "" {
 		st, serr := os.Stat(dir)
@@ -31,8 +31,8 @@ func stateDir(getenv func(string) string) (dir string, cleanup func(), err error
 		}
 		return dir, func() {}, nil
 	}
-	if getenv("MR_STAGE") == backoffice.StageNext {
-		return "", nil, fmt.Errorf("%w: 預備站要有 MR_STATE_DIR（狀態檔的卷），倒退標記才不會一重啟就消失", backoffice.ErrConfig)
+	if stage := getenv("MR_STAGE"); stage != "" {
+		return "", nil, fmt.Errorf("%w: MR_STAGE=%s 要有 MR_STATE_DIR（狀態檔的卷），倒退標記才不會一重啟就消失", backoffice.ErrConfig, stage)
 	}
 	dir, err = os.MkdirTemp("", "backoffice-")
 	if err != nil {

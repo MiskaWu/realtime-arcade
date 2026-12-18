@@ -15,7 +15,7 @@
 | 搶記憶體：四人同房的即時射擊 | [試玩](https://arcade.miskawu.com/memory-rush/) | 正式站，試營運 |
 | 百家樂：共用牌桌、三區下注 | [試玩](https://arcade.miskawu.com/baccarat/) | 正式站，試營運 |
 | 老虎機：四種線注、一局結算 | [試玩](https://arcade.miskawu.com/slots/) | 正式站，試營運；五款各在大廳佔一格：霓虹果園、霓虹礦坑、第三款「霓虹晶洞」（鎖定重轉）、第四款「霓虹冰川」（連消：中獎的格子碎掉、上方往下補位再判一次，倍數照 ×1、×2、×3、×5、×8 往上走）、第五款「霓虹蜂巢」（跨局收集條：每局存花蜜，滿了一次付出） |
-| 營運後台：只讀各款的統計 | [/backoffice/](https://arcade.miskawu.com/backoffice/) | 正式站是示範資料：數字由演練 bot 的契約替身產生，不是實際營運數字（[ADR-0002](docs/adr/0002-ops-backoffice.md)；正式站不接統計連線，[D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md)）；[預備環境](https://arcade-next.miskawu.com/backoffice/)已接上搶記憶體、百家樂、老虎機三款的真實統計 |
+| 營運後台：只讀各款的統計 | [/backoffice/](https://arcade.miskawu.com/backoffice/) | 正式站與[預備環境](https://arcade-next.miskawu.com/backoffice/)都接上搶記憶體、百家樂、老虎機三款的真實統計。頁面只公開演練 bot 的數字、沒有真人的（[ADR-0002](docs/adr/0002-ops-backoffice.md)），只算目前這一版 |
 | GM 後台：積分調整與雙人核准 | [/gm/](https://arcade.miskawu.com/gm/) | 正式站是示範身分（v1.1.0 起）：點一位就進去，自己走完「提出申請、換人核准」，只記在後台自己的帳本、不接任何遊戲（[ADR-0005](docs/adr/0005-gm-backoffice.md)）；[預備環境](https://arcade-next.miskawu.com/gm/)已有正式帳號登入、查玩家、雙人核准的積分調整與稽核，調整直接記進百家樂與老虎機（五款）的帳；示範身分在預備環境只動「示範帳本」，不動遊戲的帳；搶記憶體沒有跨局積分，只接局紀錄查詢（唯讀，預備環境已接上，客服與營運在工作台查） |
 
 各款還缺的門檻項目（來源 [`scripts/conformance-pending.tsv`](scripts/conformance-pending.tsv)）：
@@ -35,7 +35,7 @@
 | C1 做得出博弈玩法的產品，不只一款 | 搶記憶體（即時射擊）、百家樂（牌桌）、老虎機（單次請求）三種形狀都在[正式站](https://arcade.miskawu.com/)以試營運上線，部署包用同一份映像收三款（[deploy/README.md](deploy/README.md)）。老虎機共用一個引擎、每款一份款式資料，五款都在正式站：第三款「霓虹晶洞」（鎖定重轉）、第四款「霓虹冰川」（連消掉落）與第五款「霓虹蜂巢」（跨局收集條）v1.1.0 起上線。 |
 | C2 做得對 | 百家樂：[數學複核](games/baccarat/docs/math-review)通過；玩家端的驗算面板在瀏覽器用公開種子重算承諾、牌、勝方與派彩；每注只結算一次在兩個分頁與斷線重送下有測試；[四種網路條件](tools/netsim)與各個斷線時機都有瀏覽器測試。搶記憶體：每局只結算一次在重複、亂序、重送下有測試，數學報告由腳本重算並在單元測試比對；數學複核還缺。老虎機：第二到第五款的[數學複核](games/slots/docs/math-review)通過，上線的第一款還沒有通過的複核（種子期的兩項必須修已在規格改好，待重新複核，見 [fable-queue.md](docs/fable-queue.md) FQ-004）；紀錄頁、驗算面板與重新整理後記得還沒結算的局 v1.1.0 起在正式站（狀態層有測試，瀏覽器測試待建）。演練時 bot 的總帳與伺服器的帳會[逐筆對帳](tools/gameday)。其餘見[門檻進度](scripts/conformance-pending.tsv)。 |
 | C3 做得快且可重複 | 見下面的數字：每款規格到第一個可玩版本的時數、被門檻擋下的 PR；新增一款靠[腳手架](scripts/new-game.sh)與[能力宣告](deploy/README.md)，部署與冒煙不用改 workflow。新增一款的邊際成本還沒量，進行中。 |
-| C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）、[svclink](platform/svclink/README.md)（後台呼叫遊戲的內部連線，認人靠專案自己的 CA）。兩個後台在正式站是示範版：營運後台照決策放示範資料（[D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md)），GM 是示範身分入口、只記在後台自己的帳本；預備環境的 GM 已有正式帳號登入、雙人核准的積分調整與稽核，調整直接記進百家樂與老虎機的帳，營運後台已接上三款的真實統計，進度看[交接文件](docs/handoff.md)。SinShot 進行中。 |
+| C4 懂整門生意 | 共用模組：[session](platform/session/README.md)（訪客憑證）、[ledger](platform/ledger/README.md)（複式帳本）、[opsmetrics](platform/opsmetrics/SPEC.md)（統計介面，營運後台只經它取資料）、[gm](platform/gm/README.md)（權限表、雙人核准、雜湊串起的稽核）、[svclink](platform/svclink/README.md)（後台呼叫遊戲的內部連線，認人靠專案自己的 CA）。營運後台在正式站讀真的統計（只公開演練 bot 的數字，[D-2026-12-18-D-01](docs/decisions/2026-12-18-D-01.md)）；GM 在正式站是示範身分入口、只記在後台自己的帳本；預備環境的 GM 已有正式帳號登入、雙人核准的積分調整與稽核，調整直接記進百家樂與老虎機的帳，營運後台已接上三款的真實統計，進度看[交接文件](docs/handoff.md)。SinShot 進行中。 |
 | C5 能上線與維運 | `main` 更新自動部署預備環境並跑部署後冒煙（[image.yml](.github/workflows/image.yml)）；上架流程（[release.yml](.github/workflows/release.yml)）每次發布都等擁有者核准才部署正式環境，已用來上 v1.0.0、v1.0.1（2026-12-11；第一次因正式環境缺三個秘密參數失敗，補上後重跑）、v1.1.0（2026-12-16）、v1.1.1 與 v1.1.2（2026-12-17）、v1.1.3（2026-12-18）；打版本標籤那一步一直被 repo 規則擋下，版本連結先指向當時的 commit（[CHANGELOG](CHANGELOG.md)）；三款都有每來源的連線上限與登入限流（[sourcelimit](platform/sourcelimit/README.md)），部署單元的秘密改成允許清單；EKS 平行驗證有 [Helm 套件](deploy/helm/README.md)，叢集實測的 PR（#112）擱置。 |
 | C6 誠實、會取捨 | 驗收條件先訂，[每項一檔](docs/acceptance/README.md)；已知限制在本頁；沒過門檻不計數；每個數字都連到結果檔，[教訓一條一檔](docs/lessons.md)並盡量補成靜態檢查。 |
 | C7 能把做法帶進團隊 | [憲法](CONSTITUTION.md)加[每款的規章](games/baccarat/RULES.md)、[腳手架](scripts/new-game.sh)、[獨立審查流程](.github/workflows/review.yml)、[AI 開發流程](#ai-開發流程)已有，審查改成每張 PR 一份、一輪、只擋三類（[D-2026-12-11-Z-01](docs/decisions/2026-12-11-Z-01.md)）；[觀點文](docs/viewpoint.md)已有草稿（擁有者還會改寫），帳本另兩個轉接器、新增一款的引擎改動量等數字還沒量到。 |
@@ -67,7 +67,7 @@
 - AI 代理使用擁有者的 GitHub 身分；審查與上架核准是流程規則加減速帶，不是技術隔離。
 - 百家樂與老虎機的帳放在伺服器記憶體，伺服器重啟就清空：正式站每次發布新版本、預備環境每次部署、主機重開都會；只有搶記憶體用 PostgreSQL。
 - GM 的積分調整在預備環境接上百家樂與老虎機；搶記憶體每局從 1,000 起算、沒有跨局積分，GM 對它只做局紀錄查詢，預備環境已接上，客服與營運的帳號在工作台查，示範身分不能查（那是真人的遊玩紀錄），看到的是標明的範例資料。正式環境的 GM 只有示範身分、不接任何遊戲的帳，緊急停收走部署流程。
-- 正式站的兩個後台是示範版：營運後台顯示演練 bot 的示範數字（真實資料只接在預備環境，正式站照決策不接，[D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md)），GM 只有示範身分入口、只記在後台自己的帳本；GM 的正式帳號與接上遊戲的真帳只在預備環境。
+- 營運後台只有每次部署後那一段演練 bot 的數字，換版從零累計；量小，RTP 判定多半是「樣本不足」。正式站的 GM 只有示範身分入口、只記在後台自己的帳本；GM 的正式帳號與接上遊戲的真帳只在預備環境。
 - 老虎機可以自己填玩家種子（v1.1.2 起），太好猜的只提醒、不擋；送出過的種子只記在同一個瀏覽器，換裝置或清掉瀏覽器資料就沒有了。
 - 搶記憶體的場地、目標、砲台與打擊特效已換成第一批 AI 素材（等擁有者過目）；HUD、押注鈕、行情與新聞列、結算面板仍是 CSS 排版，下一批才換。手感調校需要真人在弱網路上試玩，尚未做。
 - 斷線重連只重試約 5 秒，重新整理頁面會丟座位。
@@ -100,7 +100,7 @@
 |---|---|---|
 | [session](platform/session/README.md) | 訪客憑證的簽發與驗證、訪客取名 | 搶記憶體已改用；百家樂、老虎機待改用，期限記在 [scripts/platform-modules.tsv](scripts/platform-modules.tsv) |
 | [ledger](platform/ledger/README.md) | 複式、只增不改、交易鍵冪等的積分帳本（連接埠、記憶體轉接器、契約測試） | GM 後台的帳本連接埠照它的形狀；遊戲端改用待接 |
-| [opsmetrics](platform/opsmetrics/SPEC.md) | 各款統計端點的共同介面與協定（`arcadeops.v1`） | 營運後台只經它取資料；預備環境接上三款的統計端點，正式站照 [D-2026-12-15-D-01](docs/decisions/2026-12-15-D-01.md) 不接 |
+| [opsmetrics](platform/opsmetrics/SPEC.md) | 各款統計端點的共同介面與協定（`arcadeops.v1`） | 營運後台只經它取資料；預備環境與正式站都接上三款的統計端點 |
 | [gm](platform/gm/README.md) | GM 後台的核心：四種角色的權限表、積分調整、雙人核准、雜湊串起的稽核紀錄 | GM 後台頁面；預備環境接百家樂與老虎機 |
 
 每個模組有自己的 README（介面、使用者、不做什麼），對外介面不超過五個方法。模組的線上格式（憑證欄位、交易鍵）由模組的測試釘住，改名會讓已經發出去的東西失效。
