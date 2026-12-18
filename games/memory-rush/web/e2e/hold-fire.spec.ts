@@ -16,6 +16,12 @@ import type { PredictionView } from './helpers';
 const COOLDOWN_MS = FIRE_COOLDOWN * TICK_MS;
 
 /**
+ * 本地間隔照規則值算：伺服器冷卻多留 25 ms 吸收網路抖動（netcode §6 第 1 步；fire-spacing.ts）。下面的「到期」取自它，
+ * 不取自扳機自己用的常數：常數被改錯時，扳機和判斷會一起錯，測試照樣綠。
+ */
+const SPACING_MS = COOLDOWN_MS + 25;
+
+/**
  * 開始記頁面畫的每一幀：requestAnimationFrame 的時間戳是那一幀開始的時間，和主迴圈的 performance.now() 同一個時鐘，
  * 主迴圈在同一幀裡讀到的時間只會更晚。回傳讀出目前記錄的函式。
  */
@@ -33,13 +39,13 @@ async function recordFrames(page: Page): Promise<() => Promise<number[]>> {
 }
 
 /**
- * 按住連射不能打太慢：每一發都在本地間隔（FIRE_SPACING_MS）到期後頁面畫的第一幀開出（頁面每幀才試一次）。
+ * 按住連射不能打太慢：每一發都在本地間隔（SPACING_MS）到期後頁面畫的第一幀開出（頁面每幀才試一次）。
  * 到期到開火之間頁面畫過的幀，除了開火的那一幀都是漏掉的。不用固定的毫秒門檻：CI 的軟體繪圖一幀可以拉到
  * 一百多毫秒，門檻量到的是機器的幀長，不是扳機（lessons L-917）。
  */
 function expectFirstFrame(shots: PredictionView[], frames: readonly number[]): void {
   shots.slice(1).forEach((p, i) => {
-    const ready = (shots[i]?.pressedAt ?? 0) + FIRE_SPACING_MS;
+    const ready = (shots[i]?.pressedAt ?? 0) + SPACING_MS;
     const drawn = frames.filter((f) => f >= ready && f <= p.pressedAt);
     expect(
       drawn.length,
@@ -111,6 +117,7 @@ async function segment(
 }
 
 test('按住連射、冷卻中補開一發：每一發都被伺服器接受', async ({ page }) => {
+  expect(FIRE_SPACING_MS, '扳機用的本地間隔要是伺服器冷卻加 25 ms').toBe(SPACING_MS);
   await joinGame(page, 'e2e-hold');
   await waitPhase(page, Phase.Playing);
   await page.waitForFunction(() => (window.__MR_TEST__?.clock().rttMs ?? 0) > 0, undefined, {
