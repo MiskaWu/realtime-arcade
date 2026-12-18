@@ -219,6 +219,16 @@ GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析�
 - 搶記憶體連資料庫另開分支改用固定位址（#114 的緩解）。
 - Helm（EKS 平行驗證，`deploy/helm/`）只部署遊戲，還沒有 GM。
 
+### 內部連線憑據的到期提醒
+
+內部連線憑據 90 天到期，過期之後統計與 GM 的內部連線都連不上（遊戲照常收玩家）。排程 `.github/workflows/svc-cert-expiry.yml` 每天台灣 09:23 跑 `scripts/svc-cert-expiry.sh`（ADR-0006 決策 10，驗收 [d-cert-expiry](../docs/acceptance/d-cert-expiry.md)）：
+
+- 讀什麼：營運後台正式在用的那份憑據的到期日，從 `https://<網域>/backoffice/healthz` 回應的 `Svclink-Not-After` 標頭讀（葉憑證與 CA 較早的那個，UTC 的日期）。同一次 `svc-certs.sh` 產的整組到期日相同，這一個日期就代表整組。示範模式不讀憑據，也就沒有這個標頭。
+- 查哪幾站：`secrets.tsv` 上掛了 `svc_backoffice` 的環境；網域與專案讀 `image.yml` 的 `NEXT_*`、`release.yml` 的 `PROD_*`。換發名單是那個環境每一個 `svc_` 的服務。
+- 什麼時候開 issue：剩 14 天以內（含今天到期、已過期），標題是「內部連線憑證到期提醒：<環境> <到期日> 到期」；讀不到（連不上、不是 200、沒有標頭、不是日期）也開一張「…讀不到到期日」，內文寫原因。同一個標題開著就不再開；列或開 issue 失敗時排程紅。
+- 收到之後：照 issue 內文跑 `scripts/svc-certs.sh <專案> <名單>`（整組換，名單要列齊），再部署那個環境一次；隔天排程讀到新的日期，就關掉那張 issue。
+- 手動跑：GitHub Actions 的 `svc-cert-expiry` 按「Run workflow」。本機 `scripts/svc-cert-expiry.sh --plan` 只列出會查哪幾站、名單是誰，不連網。
+
 ## 部署包（deploy/bundle）
 
 ```bash
@@ -293,7 +303,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 3. 十份 Parameter Store 的值都在了才合併。合併後的下一次發布就會帶上；少任何一份，那次部署整次失敗。少了 GitHub 那三個的任何一個時網站照常，只有 `drill-prod` 紅、營運後台沒有數字，補上後重跑那個 job。
 4. 發布後：`drill-prod` 綠，營運後台的頁首沒有示範標示，三款都有這一版的演練。RTP 判定是「樣本不足」屬於預期：演練量不到容許帶要的 10,000 筆有效樣本（SPEC §6.1.1），不為了它加量。
 
-**憑據 90 天到期，到期前一定要整組換發**：重跑第 2 步的第 1 項，再部署一次讓新的憑據生效：30 天內發布過就重跑那次的 `deploy-prod`（秘密變了，平台會換位子），超過 30 天 GitHub 不給重跑，要發一版。過期之後執行中的遊戲不受影響、營運後台顯示「暫停顯示」；之後重啟的遊戲照常收玩家，只有內部監聽不開（D-2026-12-18-Z-01；三款各一個 PR，還沒合併的那款，過期後重啟會起不來）。到期提醒還沒有實作，放好的當天就把換發日排進行事曆。
+**憑據 90 天到期，到期前一定要整組換發**：重跑第 2 步的第 1 項，再部署一次讓新的憑據生效：30 天內發布過就重跑那次的 `deploy-prod`（秘密變了，平台會換位子），超過 30 天 GitHub 不給重跑，要發一版。過期之後執行中的遊戲不受影響、營運後台顯示「暫停顯示」；之後重啟的遊戲照常收玩家，只有內部監聽不開（D-2026-12-18-Z-01；三款各一個 PR，還沒合併的那款，過期後重啟會起不來）。剩 14 天以內時，排程會在 GitHub 開一張 issue 提醒換發（下面「內部連線憑據的到期提醒」）。
 
 撤回：還原加上這條連線的 PR（兩張表的正式環境那一段、`platform/backoffice/sites/prod.yaml`、進入點與 `drill-prod` 一起），下一次發布回到示範頁。只撤一款時，那款的表列與 `prod.yaml` 的開關同一個 PR 改：`TestSiteStatsLinkMatchesDeploy` 要兩邊一致，只改一邊會紅。
 

@@ -38,7 +38,7 @@
 | `config.go`、`sites/` | 預備站與正式站的設定（內嵌）：連線、每款的上線日與公開開關；營運金鑰與憑據不在設定裡 |
 | `statsfake/` | 契約替身：照 `backoffice` 範圍回答（範圍外 403、排除沒有演練編號的紀錄），用它做頁面、測試與展示；`Backend()` 把它掛到 `opsmetrics` 外殼與真的 `svclink` 監聽上測用戶端 |
 | `demo/` | 示範資料：三款遊戲的設定與寫好帳目的替身，`cmd/server` 用它 |
-| `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200 |
+| `edge.go` | 部署在 edge 後面：補回被剝掉的 `/backoffice` 前綴，根路徑的 `/readyz`、`/healthz` 回 200；載入了內部連線憑據時，健康回應帶它的到期日（`Svclink-Not-After`，UTC 的日期，排程 `svc-cert-expiry` 讀它提醒換發） |
 
 頁面由伺服器直接產生，沒有前端建置、沒有腳本（ADR-0002：不引入新的前端框架）；點開數字用 HTML 的 `<details>`。樣式只用平台設計符記，`TestStyleUsesPlatformTokens` 對照 `art/styles/platform/tokens.json`。
 ui-kit 的元件程式還沒有；有了之後換成 ui-kit 的元件與 uicheck。
@@ -59,7 +59,7 @@ MR_ADDR=127.0.0.1:18090 go run ./platform/backoffice/cmd/server
 
 ## 部署需要（交 B 線）
 
-- **進入點**：部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`，不受限流。第一次刷新完成前頁面回 503。
+- **進入點**：部署包編 `platform/backoffice/cmd/server`；監聽位址讀 `MR_ADDR`（沒設時只聽 127.0.0.1:8080）；網址前綴 `/backoffice/`，edge 剝掉前綴再轉進來，`EdgeHandler` 補回去，直接連服務帶前綴也行；健康檢查是根路徑的 `/readyz`、`/healthz`，不受限流；預備站與正式站載入了憑據時，健康回應帶 `Svclink-Not-After: <到期日>`（ADR-0006 決策 10，驗收 d-cert-expiry），示範模式不帶。第一次刷新完成前頁面回 503。
 - **限流**：每個訪客每分鐘 600、突發 100：`MR_TRUSTED_PROXIES` 列的代理（部署時是 edge-caddy 的 `172.30.0.2`）連進來時採用它覆寫的 `X-Real-IP`，其他來源一律用連線位址，`X-Forwarded-For` 不看；格式不對就不啟動。
 - **環境**：`MR_STAGE`（預備站 `next`、正式站 `prod`）與 `MR_BUILD_VERSION`（映像標籤，和遊戲的單元同一個值）。
 - **連到遊戲**（開關打開的款才需要）：遊戲的統計監聽走 `edge` 網路上的雙向憑證（ADR-0006）。設定只寫專案與埠（`link.project`、`link.port`）：後台出示 `backoffice.<專案>.internal`、只認 `<遊戲>.<專案>.internal`，依序試位子別名 `<專案>-<遊戲>-a`、`-b`。憑據是 podman secret `<專案>_svc_backoffice` 以檔案掛在 `link.bundle_file`（`/run/secrets/svc`）；每款一把營運金鑰，環境變數 `MR_OPS_KEY_<遊戲代號轉大寫、連字號換底線>`（例如 `MR_OPS_KEY_SLOTS`），至少 32 位元組。後台不連任何資料庫。

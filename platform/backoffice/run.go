@@ -27,7 +27,8 @@ type LinkEnv struct {
 
 // Clients 依設定為每款打開公開開關的遊戲建立經 svclink 的用戶端（ADR-0006）。開關關閉的遊戲不連；
 // 一款都沒打開時不讀憑據。憑據的身分不是 backoffice.<專案>.internal、營運金鑰沒設或太短時回錯誤，不啟動。
-func Clients(c *Config, env LinkEnv) (map[string]statsapi.Client, error) {
+// 另外回傳憑據的到期時刻（svclink.Bundle.Expiry），給健康回應帶出去（Server.SetLinkNotAfter）；沒讀憑據時是零值。
+func Clients(c *Config, env LinkEnv) (map[string]statsapi.Client, time.Time, error) {
 	out := map[string]statsapi.Client{}
 	var bundle *svclink.Bundle
 	for _, g := range c.Games {
@@ -37,16 +38,16 @@ func Clients(c *Config, env LinkEnv) (map[string]statsapi.Client, error) {
 		if bundle == nil {
 			pem, err := env.ReadFile(c.Link.BundleFile)
 			if err != nil {
-				return nil, fmt.Errorf("讀內部連線的憑據 %s: %w", c.Link.BundleFile, err)
+				return nil, time.Time{}, fmt.Errorf("讀內部連線的憑據 %s: %w", c.Link.BundleFile, err)
 			}
 			bundle, err = svclink.LoadBundle(pem, svclink.Identity(selfIdentity(c.Link.Project)), svclink.RoleClient, env.Now())
 			if err != nil {
-				return nil, fmt.Errorf("載入內部連線的憑據: %w", err)
+				return nil, time.Time{}, fmt.Errorf("載入內部連線的憑據: %w", err)
 			}
 		}
 		key := env.Getenv(OpsKeyEnv(g.ID))
 		if len(key) < opsmetrics.MinKeyBytes {
-			return nil, fmt.Errorf("%w: %s 的營運金鑰（環境變數 %s）沒設或短於 %d 位元組", ErrConfig, g.ID, OpsKeyEnv(g.ID), opsmetrics.MinKeyBytes)
+			return nil, time.Time{}, fmt.Errorf("%w: %s 的營運金鑰（環境變數 %s）沒設或短於 %d 位元組", ErrConfig, g.ID, OpsKeyEnv(g.ID), opsmetrics.MinKeyBytes)
 		}
 		link, err := svclink.NewClient(svclink.ClientConfig{
 			Bundle:           bundle,
@@ -58,11 +59,14 @@ func Clients(c *Config, env LinkEnv) (map[string]statsapi.Client, error) {
 			Now:              env.Now,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("%s 的內部連線: %w", g.ID, err)
+			return nil, time.Time{}, fmt.Errorf("%s 的內部連線: %w", g.ID, err)
 		}
 		out[g.ID] = statsapi.NewLinkClient(link, key)
 	}
-	return out, nil
+	if bundle == nil {
+		return out, time.Time{}, nil
+	}
+	return out, bundle.Expiry(), nil
 }
 
 // Run 在 listen 上提供 h，並每隔 refresh 刷新一次 srv 的資料，直到 ctx 結束。

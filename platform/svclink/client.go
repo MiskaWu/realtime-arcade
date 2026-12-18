@@ -139,7 +139,7 @@ func (c *Client) Write(ctx context.Context, t Target, req Request) (*Response, e
 	return res, nil
 }
 
-// Expiry 是自己葉憑證的到期時刻，與最近一次握手時對方葉憑證的到期時刻（還沒握手過是零值），給到期提醒用。
+// Expiry 是自己憑據的到期時刻（葉憑證與 CA 較早的那個，Bundle.Expiry），與最近一次握手時對方葉憑證的到期時刻（還沒握手過是零值），給到期提醒用。
 func (c *Client) Expiry() (self, peer time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

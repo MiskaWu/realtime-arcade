@@ -104,7 +104,7 @@ func TestLinkClientsUseEachGamesOwnKey(t *testing.T) {
 	}
 
 	own := map[string]string{"MR_OPS_KEY_SLOTS": keys["slots"], "MR_OPS_KEY_MEMORY_RUSH": keys["memory-rush"]}
-	clients, err := backoffice.Clients(c, envWith(own))
+	clients, _, err := backoffice.Clients(c, envWith(own))
 	if err != nil || len(clients) != 2 {
 		t.Fatalf("兩款都打開，應該建兩個用戶端，得到 %v %v", clients, err)
 	}
@@ -115,7 +115,7 @@ func TestLinkClientsUseEachGamesOwnKey(t *testing.T) {
 	}
 
 	swapped := map[string]string{"MR_OPS_KEY_SLOTS": keys["memory-rush"], "MR_OPS_KEY_MEMORY_RUSH": keys["slots"]}
-	clients, err = backoffice.Clients(c, envWith(swapped))
+	clients, _, err = backoffice.Clients(c, envWith(swapped))
 	if err != nil {
 		t.Fatalf("金鑰長度都合格，建用戶端不該失敗：%v", err)
 	}
