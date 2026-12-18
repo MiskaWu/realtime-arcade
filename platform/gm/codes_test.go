@@ -12,7 +12,7 @@ func TestCodesListsEveryRefusal(t *testing.T) {
 	t.Parallel()
 	want := []gm.Code{
 		"forbidden", "writes_disabled", "self_approval", "insufficient", "no_request", "not_pending", "expired",
-		"balance_limit", "game_unavailable", "no_player", "game_cap", "demo_game", "demo_request", "not_adjustable",
+		"balance_limit", "game_unavailable", "no_player", "game_cap", "demo_game", "demo_request", "not_adjustable", "not_applied",
 	}
 	got := gm.Codes()
 	if !slices.Equal(got, want) {

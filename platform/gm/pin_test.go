@@ -20,6 +20,7 @@ type pinnedLedger struct {
 	live     string // 收寫入的位子；交易的標記和它不同回 ErrLedgerTargetChanged
 	pinErr   error
 	postErr  error // 不是 nil 時 Post 不記帳、回它（一直回，直到改掉）
+	lost     bool  // 照樣記帳，但回 errDisk：帳記上了、回應在路上丟了
 	pinCalls int
 	posts    []gm.Tx
 }
@@ -34,7 +35,7 @@ func (l *pinnedLedger) Pin(context.Context) (string, error) {
 func (l *pinnedLedger) Post(ctx context.Context, tx gm.Tx) error {
 	l.mu.Lock()
 	l.posts = append(l.posts, tx)
-	live, postErr := l.live, l.postErr
+	live, postErr, lost := l.live, l.postErr, l.lost
 	l.mu.Unlock()
 	switch {
 	case tx.Pin != live:
@@ -42,7 +43,13 @@ func (l *pinnedLedger) Post(ctx context.Context, tx gm.Tx) error {
 	case postErr != nil:
 		return postErr
 	}
-	return l.Ledger.Post(ctx, tx)
+	if err := l.Ledger.Post(ctx, tx); err != nil {
+		return err
+	}
+	if lost {
+		return errDisk
+	}
+	return nil
 }
 
 func (l *pinnedLedger) set(f func(*pinnedLedger)) {

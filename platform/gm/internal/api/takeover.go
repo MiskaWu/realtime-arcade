@@ -11,6 +11,8 @@ import (
 type danglingBody struct {
 	recordBody
 	Stuck   bool        `json:"stuck"`
+	Moved   bool        `json:"moved"`  // 遊戲換了位子或重開過：重送與接手都完成不了，要查帳結案
+	Effect  string      `json:"effect"` // 記進遊戲帳本的交易鍵：查帳結案時到遊戲那邊查它
 	Applies appliesBody `json:"applies"`
 }
 
@@ -37,7 +39,7 @@ func (a *API) dangling(w http.ResponseWriter, r *http.Request, c caller) {
 	out := make([]danglingBody, 0, len(ds))
 	for i, b := range a.recordsOf(rs) {
 		d, in := ds[i], ds[i].Applies
-		out = append(out, danglingBody{recordBody: b, Stuck: a.gone(d.Record), Applies: appliesBody{
+		out = append(out, danglingBody{recordBody: b, Stuck: a.gone(d.Record), Moved: d.Moved, Effect: d.EffectKey, Applies: appliesBody{
 			Game: in.Game, Player: string(in.Player), Amount: in.Amount, Reason: in.Reason,
 			Requester: string(d.Requester), RequesterName: a.nameOf(d.Requester),
 		}})
@@ -61,7 +63,7 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	if !gm.Allowed(c.sess.actor.Roles, gm.ActionTakeOver) {
-		a.refuseTakeOver(w, r, c, body.Command, http.StatusForbidden, "forbidden", "這個角色不能接手")
+		a.refuseOnIntent(w, r, c, body.Command, http.StatusForbidden, "forbidden", "這個角色不能接手")
 		return
 	}
 	rs, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
@@ -71,7 +73,7 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	for _, rec := range rs {
 		if rec.Command == body.Command && !a.gone(rec.Record) {
-			a.refuseTakeOver(w, r, c, body.Command, http.StatusConflict, "account_active", "原帳號還能用，由他用同一個編號重送")
+			a.refuseOnIntent(w, r, c, body.Command, http.StatusConflict, "account_active", "原帳號還能用，由他用同一個編號重送")
 			return
 		}
 	}
@@ -79,9 +81,40 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 	a.reply(w, r, c, res, err)
 }
 
-// refuseTakeOver 回一個沒有留下結果的接手拒絕，照 reply 的寫法記一行日誌：被擋的接手不寫稽核紀錄
+// refuseOnIntent 回一個沒有留下結果的拒絕（接手或查帳結案），照 reply 的寫法記一行日誌：被擋的接手與結案不寫稽核紀錄
 // （編號是原本那道指令的，不能多寫一筆），日誌是唯一查得到誰、哪一道、為什麼的地方。
-func (a *API) refuseTakeOver(w http.ResponseWriter, r *http.Request, c caller, cmd gm.CommandID, status int, code, why string) {
+func (a *API) refuseOnIntent(w http.ResponseWriter, r *http.Request, c caller, cmd gm.CommandID, status int, code, why string) {
 	a.log.WarnContext(r.Context(), "指令沒有留下結果", "actor", string(c.sess.actor.ID), "path", r.URL.Path, "command", string(cmd), "code", code, "err", why)
 	fail(w, status, code)
+}
+
+// closeOut 是查帳結案（ADR-0005 決策 12）：command 是 GET /v1/audit/dangling 列出的完整指令編號，found 是查到的結果
+// （applied、not_applied），note 寫查了哪裡、哪張工單。服務先照原決定重送一次，遊戲還是回換了位子才照查到的寫結果。
+// 原帳號還能用、遊戲也沒換位子的不給結：他用同一個編號重送就會完成，和接手的規矩一樣。
+func (a *API) closeOut(w http.ResponseWriter, r *http.Request, c caller) {
+	var body struct {
+		Command gm.CommandID `json:"command"`
+		Found   gm.Finding   `json:"found"`
+		Note    string       `json:"note"`
+	}
+	if !a.decode(w, r, &body) {
+		return
+	}
+	if !gm.Allowed(c.sess.actor.Roles, gm.ActionCloseOut) {
+		a.refuseOnIntent(w, r, c, body.Command, http.StatusForbidden, "forbidden", "這個角色不能查帳結案")
+		return
+	}
+	ds, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
+	if err != nil {
+		a.readFailed(w, r, c, err)
+		return
+	}
+	for _, d := range ds {
+		if d.Command == body.Command && !a.gone(d.Record) && !d.Moved {
+			a.refuseOnIntent(w, r, c, body.Command, http.StatusConflict, "account_active", "原帳號還能用、遊戲也沒換位子，由他用同一個編號重送")
+			return
+		}
+	}
+	res, err := a.cfg.Service.CloseOut(r.Context(), c.sess.actor, gm.CloseOut{Command: body.Command, Found: body.Found, Note: body.Note})
+	a.reply(w, r, c, res, err)
 }

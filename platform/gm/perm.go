@@ -35,6 +35,7 @@ const (
 	ActionApprove      Action = "request.approve"
 	ActionReject       Action = "request.reject"
 	ActionTakeOver     Action = "command.takeover"
+	ActionCloseOut     Action = "command.closeout"
 )
 
 // 角色設定的錯。
@@ -85,6 +86,7 @@ var table = [...]grant{
 	{ActionApprove, write, decide, [...]bool{deny, deny, deny, allow}},
 	{ActionReject, write, decide, [...]bool{deny, deny, deny, allow}},
 	{ActionTakeOver, write, decide, [...]bool{deny, deny, deny, allow}},
+	{ActionCloseOut, write, decide, [...]bool{deny, deny, deny, allow}},
 }
 
 // Roles 列出全部角色，順序同權限表的欄。回的是副本。

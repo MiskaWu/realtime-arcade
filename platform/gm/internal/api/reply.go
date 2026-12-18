@@ -165,6 +165,7 @@ type recordBody struct {
 	Code      string    `json:"code,omitempty"`
 	Request   string    `json:"request,omitempty"`
 	Event     string    `json:"event,omitempty"`
+	Note      string    `json:"note,omitempty"` // 查帳結案寫下的結果才有
 }
 
 func (a *API) recordsOf(rs []gm.Record) []recordBody {
@@ -179,7 +180,7 @@ func (a *API) recordsOf(rs []gm.Record) []recordBody {
 			Command: string(r.Command), Action: string(r.Action), Game: r.Input.Game, Player: string(r.Input.Player),
 			Amount: r.Input.Amount, Reason: r.Input.Reason, From: r.Input.From, To: r.Input.To, Before: r.Input.Before, Match: string(r.Input.Match),
 			Outcome: string(r.Outcome), Code: string(r.Code),
-			Request: string(req), Event: string(r.Event),
+			Request: string(req), Event: string(r.Event), Note: r.Note,
 		})
 	}
 	return out

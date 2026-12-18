@@ -199,7 +199,7 @@
       <p class="msg" id="req-msg" role="status" hidden></p>
       <div class="stuck" id="stuck" hidden>
         <h3 id="stuck-title">卡住的調整</h3>
-        <p class="note">下決定的帳號停用了，帳可能還沒記、也可能記了沒寫結果。接手會照原本的決定完成，不會記兩次。</p>
+        <p class="note">下決定的帳號停用了、或遊戲換了位子，帳可能還沒記、也可能記了沒寫結果。接手會照原本的決定完成，不會記兩次；遊戲換了位子的，查過遊戲那邊的帳再結案。</p>
         <div class="cards" id="stuck-list" role="group" aria-labelledby="stuck-title"></div>
       </div>
       <p class="empty" id="req-empty" hidden>目前沒有待決申請。超過門檻的調整送出後會出現在這裡。</p>
@@ -279,10 +279,23 @@
   <div class="req-head"><span class="mono" data-f="id"></span><span class="hint" data-f="at"></span></div>
   <div class="req-main"><span class="amount" data-f="amount"></span><button type="button" class="linkbtn mono" data-f="player"></button><span class="hint" data-f="game"></span></div>
   <p class="req-body"><span data-f="who"></span><br>原因：<span data-f="reason"></span></p>
-  <div class="actions" data-f="decide"><button type="button" class="btn primary" data-act="ask">接手完成</button></div>
+  <p class="req-note" data-f="moved" hidden>遊戲換了位子或重開過，重送與接手都完成不了：查過遊戲那邊的帳才能結案。</p>
+  <p class="req-note" data-f="own" hidden>這是你寫下的決定，要另一位核准人查過遊戲那邊的帳後結案。</p>
+  <div class="actions" data-f="decide"><button type="button" class="btn primary" data-act="ask">接手完成</button><button type="button" class="btn primary" data-act="close" hidden>查帳結案</button></div>
   <div class="confirm" data-f="confirm" hidden>
     <p class="confirm-text" data-f="confirm-text"></p>
     <div class="actions"><button type="button" class="btn secondary" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="confirm">確定接手</button></div>
+  </div>
+  <div class="confirm" data-f="closeout" hidden>
+    <p class="confirm-text" data-f="closeout-text"></p>
+    <p class="hint" data-f="closeout-where">到<span data-f="closeout-game"></span>的帳上查交易鍵 <span class="mono" data-f="closeout-key"></span></p>
+    <fieldset class="seg"><legend>遊戲的帳上有這筆嗎</legend>
+      <label><input type="radio" data-f="found-applied" value="applied"><span>有</span></label>
+      <label><input type="radio" data-f="found-not" value="not_applied"><span>沒有</span></label>
+    </fieldset>
+    <label class="field"><span class="label">查了哪裡、哪張工單</span><input type="text" data-f="closeout-note" maxlength="166" autocomplete="off"></label>
+    <p class="hint bad" data-f="closeout-err" hidden></p>
+    <div class="actions"><button type="button" class="btn secondary" data-act="close-cancel">取消</button><button type="button" class="btn primary" data-act="close-confirm">確定結案</button></div>
   </div>
   <p class="msg" data-f="msg" role="status" hidden></p>
 </article></template>

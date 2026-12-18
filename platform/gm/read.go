@@ -150,6 +150,9 @@ type DanglingIntent struct {
 	Record
 	Applies   Input      // 完成時記的帳：直接調整是意圖自己的內容，核准是它核准的那筆申請提出時的內容
 	Requester OperatorID // 核准的那筆申請是誰提出的；直接調整是空的
+	// Moved 為真時遊戲換了位子或重開過：遊戲現在的位子標記和意圖帶的不同，重送與接手都只會拿到 ErrTargetChanged，
+	// 要人查過遊戲那邊的帳後結案（CloseOut）。讀不到現在的標記時當成不知道，是 false。
+	Moved bool
 }
 
 // Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷），帶著完成時會記的帳。
@@ -165,6 +168,7 @@ func (s *Service) Dangling(ctx context.Context, a Actor) ([]DanglingIntent, erro
 			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 		}
 		var reqs map[RequestID]*Request // 有懸著的核准才讀申請：讀申請要把申請的進展列一遍
+		pins := map[GameID]string{}     // 遊戲現在的位子標記，每款只問一次；讀不到是空的
 		for _, r := range rs {
 			d := DanglingIntent{Record: r, Applies: r.Input}
 			if r.Action == ActionApprove {
@@ -180,8 +184,27 @@ func (s *Service) Dangling(ctx context.Context, a Actor) ([]DanglingIntent, erro
 				}
 				d.Applies, d.Requester = req.Input, req.Requester
 			}
+			d.Moved = s.moved(ctx, d.Applies.Game, d.Pin, pins)
 			out = append(out, d)
 		}
 	}
 	return out, nil
+}
+
+// moved 回答遊戲現在的位子標記是不是已經和意圖帶的 pin 不同（ADR-0005 決策 3）：不同就表示重送只會拿到 ErrTargetChanged。
+// 意圖沒帶標記（帳本不分位子）、帳本不是 Pinner、或讀不到現在的標記，都當成不知道，回 false。pins 記著問過的，每款只問一次。
+func (s *Service) moved(ctx context.Context, g GameID, pin string, pins map[GameID]string) bool {
+	if pin == "" {
+		return false
+	}
+	now, asked := pins[g]
+	if !asked {
+		if p, ok := s.ledgers[g].(Pinner); ok {
+			if v, err := p.Pin(ctx); err == nil {
+				now = v
+			}
+		}
+		pins[g] = now
+	}
+	return now != "" && now != pin
 }
