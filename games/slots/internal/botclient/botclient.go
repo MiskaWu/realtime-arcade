@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/ids"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/roundwin"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/wsconn"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
@@ -240,12 +241,7 @@ func (s *session) spin(ctx context.Context, o Options, commit string, betUnits i
 	if rd.GetRoundId() != id || rd.GetCommit() != commit || rd.GetLineBet() != o.LineBet {
 		return fmt.Errorf("回的不是這一局: %v: %w", m, ErrProtocol)
 	}
-	var won int64 // 基本局加免費遊戲的每一轉（game-rules §9.1）
-	for _, ws := range append([][]*pb.Win{rd.GetWins()}, freeWins(rd)...) {
-		for _, w := range ws {
-			won += w.GetAmount()
-		}
-	}
+	won := roundwin.Sum(rd) // 基本局、追加流程的每一轉，再加收集條滿格的付出（game-rules §9.1–§9.4）
 	bet := o.LineBet * betUnits
 	if rd.GetTotalBet() != bet || won != rd.GetTotalWin() || rd.GetBalanceBefore() != r.Balance || rd.GetBalanceAfter() != r.Balance-bet+won {
 		return fmt.Errorf("帳上 %d、押 %d、贏 %d，伺服器回 %d→%d（贏 %d）: %w",
@@ -256,14 +252,6 @@ func (s *session) spin(ctx context.Context, o Options, commit string, betUnits i
 	}
 	r.Rounds, r.Balance, r.Won, r.Wagered = r.Rounds+1, rd.GetBalanceAfter(), r.Won+won, r.Wagered+bet
 	return nil
-}
-
-func freeWins(rd *pb.Round) [][]*pb.Win {
-	out := make([][]*pb.Win, len(rd.GetFreeSpins()))
-	for i, f := range rd.GetFreeSpins() {
-		out[i] = f.GetWins()
-	}
-	return out
 }
 
 func (s *session) send(ctx context.Context, m *pb.ClientMessage) error {

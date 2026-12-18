@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/fair"
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/roundwin"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
 
@@ -163,17 +164,14 @@ func (b *book) settle(id string, lineBet int64, commit string, r *pb.Round) bool
 		bad("回的不是送出的這一局（局號、線注或承諾不同）", lineBet, r.GetLineBet(), false)
 	}
 	bet := lineBet * b.units
-	var won int64
-	for _, w := range r.GetWins() {
-		won += w.GetAmount()
-	}
+	won := roundwin.Sum(r) // 基本局、追加流程的每一轉，再加收集條滿格的付出（game-rules §9.1–§9.4）
 	if r.GetTotalBet() != bet {
 		rec.betOff = true
 		bad("總押注不是線注 × 線數", bet, r.GetTotalBet(), true)
 	}
 	if won != r.GetTotalWin() {
 		rec.winOff = true
-		bad("各線贏分加總和總贏分不同", won, r.GetTotalWin(), true)
+		bad("贏分明細加總（基本局、子局、收集條付出）和總贏分不同", won, r.GetTotalWin(), true)
 	}
 	if r.GetBalanceBefore() != b.balance {
 		bad("結算前餘額和自己記的不同", b.balance, r.GetBalanceBefore(), true)

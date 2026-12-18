@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/MiskaWu/realtime-arcade/games/slots/internal/roundwin"
 	"github.com/MiskaWu/realtime-arcade/games/slots/internal/settle"
 	pb "github.com/MiskaWu/realtime-arcade/gen/go/slots/v1"
 )
@@ -34,6 +35,7 @@ func TestRoundCarriesFreeSpins(t *testing.T) {
 	if got := round(r); !proto.Equal(got, want) {
 		t.Errorf("局訊息\n%v\n應為\n%v", got, want)
 	}
+	sumsToTotal(t, round(r))
 	r.Subs = nil
 	if got := round(r); len(got.GetFreeSpins()) != 0 {
 		t.Errorf("沒有免費遊戲的局帶了 %d 轉", len(got.GetFreeSpins()))
@@ -55,6 +57,7 @@ func TestRoundCarriesValues(t *testing.T) {
 	if !slices.Equal(got.GetValues(), []int64{50, 0}) || len(got.GetFreeSpins()) != 2 {
 		t.Fatalf("局訊息的面額 %v、%d 轉", got.GetValues(), len(got.GetFreeSpins()))
 	}
+	sumsToTotal(t, got)
 	if f := got.GetFreeSpins()[1]; f.GetIndex() != 2 || !slices.Equal(f.GetValues(), []int64{50, 25}) || len(f.GetStops()) != 0 || len(f.GetWindow()) != 0 || len(f.GetWins()) != 0 {
 		t.Errorf("第 2 轉 %v", f)
 	}
@@ -78,9 +81,19 @@ func TestRoundCarriesMeter(t *testing.T) {
 		got.GetMeterDrops() != 2 || got.GetMeterPaid() != 672 || got.GetTotalWin() != 672 {
 		t.Fatalf("局訊息的收集條 %v、%v、%d、%d", got.GetMeterBefore(), got.GetMeterAfter(), got.GetMeterDrops(), got.GetMeterPaid())
 	}
+	sumsToTotal(t, got)
 	r.MeterBefore, r.MeterAfter, r.MeterDrops, r.MeterPaid = nil, nil, 0, 0
 	if got := round(r); got.MeterBefore != nil || got.MeterAfter != nil || got.MeterDrops != 0 || got.MeterPaid != 0 {
 		t.Errorf("沒有收集條的局帶了 %v、%v、%d、%d", got.MeterBefore, got.MeterAfter, got.MeterDrops, got.MeterPaid)
+	}
+}
+
+// sumsToTotal：局訊息的贏分明細照用戶端的加法（roundwin.Sum）加起來等於總贏分。bot 與演練日拿這個加總對帳，
+// 伺服器送出的局對不上就是兩邊對總贏分的組成看法不同（L-1608）。
+func sumsToTotal(t *testing.T, r *pb.Round) {
+	t.Helper()
+	if got := roundwin.Sum(r); got != r.GetTotalWin() {
+		t.Errorf("贏分明細加總 %d ≠ 總贏分 %d", got, r.GetTotalWin())
 	}
 }
 

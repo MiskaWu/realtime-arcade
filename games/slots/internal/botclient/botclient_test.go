@@ -134,6 +134,42 @@ func TestPlayCountsFreeSpins(t *testing.T) {
 	}
 }
 
+// 收集條滿格的付出含在總贏分裡（game-rules §9.4、settle.Round.MeterPaid）：滿格那一局可能沒有任何一筆判獎贏分，
+// 總贏分全是付出。bot 對帳要算進去，否則每一次滿格都誤報對帳錯誤（L-1608：預備站演練第五款第 19 局）。
+func TestPlayCountsMeterPaid(t *testing.T) {
+	t.Parallel()
+	meter := func(wins, free, paid, total int64) func(*pb.Round) {
+		return func(r *pb.Round) {
+			r.Wins, r.FreeSpins = nil, nil
+			if wins > 0 {
+				r.Wins = []*pb.Win{{Symbol: "BEE", Count: 3, Amount: wins}}
+			}
+			if free > 0 {
+				r.FreeSpins = []*pb.FreeSpin{{Index: 1, Wins: []*pb.Win{{Symbol: "BEE", Count: 3, Amount: free}}}}
+			}
+			r.MeterPaid, r.TotalWin = paid, total
+		}
+	}
+	o := Options{Title: "t", Rounds: 1, LineBet: 1, ClientSeed: "x"}
+	for _, c := range []struct {
+		name                    string
+		wins, free, paid, total int64
+	}{
+		{"只有付出（判獎沒有贏分）", 0, 0, 152, 152},
+		{"判獎、子局與付出都有", 8, 30, 152, 190},
+	} {
+		after := 5000 - 10 + c.total
+		r, err := (&Client{Base: fakeServer(t, after, meter(c.wins, c.free, c.paid, c.total))}).Play(t.Context(), o)
+		if err != nil || r.Balance != after || r.Won != c.total {
+			t.Fatalf("%s：%+v, %v", c.name, r, err)
+		}
+	}
+	// 對照組：伺服器的總贏分漏了付出（餘額也照漏的算），bot 自己加的含付出，要報對帳錯誤。
+	if _, err := (&Client{Base: fakeServer(t, 4998, meter(8, 0, 152, 8))}).Play(t.Context(), o); !errors.Is(err, ErrLedger) {
+		t.Fatalf("總贏分漏了收集條的付出要報對帳錯誤，得到 %v", err)
+	}
+}
+
 // 演練登入（驗收 S8）：帶演練憑證、演練編號與族群；押注合計和自己轉的局數對得上。憑證錯就是登入失敗。
 func TestPlayWithDrillLogin(t *testing.T) {
 	t.Parallel()
