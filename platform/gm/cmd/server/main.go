@@ -75,7 +75,7 @@ func newService(ctx context.Context, logger *slog.Logger, lookup func(string) (s
 	if err != nil {
 		return service{}, fmt.Errorf("設定：%w", err)
 	}
-	p, err := renderPage(cfg.Env)
+	p, err := renderPage(cfg.Env, cfg.Mode)
 	if err != nil {
 		return service{}, fmt.Errorf("頁面：%w", err)
 	}

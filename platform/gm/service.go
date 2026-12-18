@@ -16,7 +16,7 @@ type Clock interface {
 
 // Policy 是服務的規定，由設定給。
 type Policy struct {
-	Games           []GameID      // 認得的遊戲
+	Games           []GameID      // 認得的遊戲；可以是空的（只正式的一份還沒接上任何遊戲）
 	AdjustThreshold int64         // 同一個 GM 帳號對同一位玩家、同一款遊戲，AdjustWindow 內直接生效的調整（取絕對值）合計不能超過它；超過的那一筆成為申請
 	AdjustWindow    time.Duration // 累計門檻的時間範圍
 	AdjustLimit     int64         // 一筆調整的絕對值上限
@@ -73,7 +73,8 @@ func New(p Policy, d Deps) (*Service, error) {
 	if d.Audit == nil || d.DemoAudit == nil || d.Clock == nil {
 		return nil, fmt.Errorf("連接埠沒接齊：%w", ErrInvalid)
 	}
-	if len(p.Games) == 0 || slices.ContainsFunc(p.Games, func(g GameID) bool { return !ValidID(string(g)) }) {
+	// 清單可以是空的：只正式的一份還沒接上任何遊戲（ADR-0007），問任何一款都是不認得的遊戲。
+	if slices.ContainsFunc(p.Games, func(g GameID) bool { return !ValidID(string(g)) }) {
 		return nil, fmt.Errorf("遊戲清單 %v：%w", p.Games, ErrInvalid)
 	}
 	ledgers, err := ledgersOf(p, d)

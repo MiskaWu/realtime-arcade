@@ -111,20 +111,48 @@ var stateLabels = map[gm.RequestState]string{
 	gm.StateExpired:   "已過期",
 }
 
-// envLabels 是頁首的環境標示（驗收 D9）：正式站也是示範身分，所以寫明資料是示範用、不會動到玩家帳。
-// api.ParseEnv 認得的每個環境都要有（TestConsoleEnvBanner）。
-var envLabels = map[api.Env]string{
-	api.EnvProd: "示範站：資料是示範用，不會動到玩家帳",
-	api.EnvNext: "預備環境",
+// demoURL 是示範那一份的網址（ADR-0007 第 4 題：正式那一份的登入頁最上面一顆「用示範身分進入」帶過去）。
+// 示範那一份的部署（單元、網址前綴、大廳那一格）是 ADR-0007 B5。
+const demoURL = "/gm-demo/"
+
+// entry 是這一份頁面的種類：環境加上收哪一種身分。
+type entry struct {
+	env  api.Env
+	mode api.Mode
 }
 
-// errNoEnvLabel 是環境沒有頁首的標示：新增環境時要在 envLabels 補一句，否則服務起不來。
+// envLabels 是頁首的環境標示（驗收 D9、g-gm-split-modes SM6）：收示範身分的正式站寫明資料是示範用、不會動到玩家帳。
+// 每一種環境與模式都要有（TestConsoleEnvBanner、TestEveryModeHasBanner）。
+var envLabels = map[entry]string{
+	{api.EnvProd, api.ModeBoth}:     "示範站：資料是示範用，不會動到玩家帳",
+	{api.EnvProd, api.ModeDemo}:     "示範站：資料是示範用，不會動到玩家帳",
+	{api.EnvProd, api.ModeOfficial}: "正式站",
+	{api.EnvNext, api.ModeBoth}:     "預備環境",
+	{api.EnvNext, api.ModeDemo}:     "預備環境・示範：資料是示範用，不會動到玩家帳",
+	{api.EnvNext, api.ModeOfficial}: "預備環境",
+}
+
+// demoNotes 是示範身分入口的說明：兩種並存時提醒示範身分不能動接上的遊戲；只示範的一份不接遊戲，不提。
+var demoNotes = map[api.Mode]string{
+	api.ModeBoth: "不用帳號，點一位就進去；四位各是一個角色，登入後頂列可以直接換人，自己走完「提出申請、另一個人核准」。" +
+		"示範身分做的事都標成示範，不能動已接上遊戲的真帳。這是共用示範資料，請不要填真實個資。",
+	api.ModeDemo: "不用帳號，點一位就進去；四位各是一個角色，登入後頂列可以直接換人，自己走完「提出申請、另一個人核准」。" +
+		"這一份只有示範資料、不連任何遊戲，更新版本時清空。這是共用示範資料，請不要填真實個資。",
+}
+
+// errNoEnvLabel 是環境沒有頁首的標示：新增環境或模式時要在 envLabels 補一句，否則服務起不來。
 var errNoEnvLabel = errors.New("這個環境沒有頁首的標示")
 
 // pageData 是頁面的資料：*Names 與 RoleNotes 是給腳本的名稱對照（JSON，放在 data-* 屬性），腳本裡不另抄。
+// Demo、Official 是這一份收的登入：伺服器只放收的那幾段，腳本照頁面上有哪幾段接線（驗收 g-gm-split-modes SM6）。
 type pageData struct {
 	Base         string
 	EnvLabel     string
+	Demo         bool   // 示範人物那一段（沒有時最上面是連到示範那一份的一顆）
+	Official     bool   // 帳號＋金鑰那一段（兩種並存時收在示範身分下面）
+	DemoNote     string // 示範身分入口的說明
+	DemoURL      string
+	Headline     string // 登入頁的標題
 	RoleNames    string
 	RoleNotes    string
 	ActionNames  string
@@ -136,13 +164,20 @@ type pageData struct {
 
 var tmpl = template.Must(template.New("page").Parse(pageHTML))
 
-// renderPage 產生頁面：每個環境同一份（示範身分入口、帳號＋金鑰登入、工作台），只有頁首的環境標示不同；名稱對照由上面的表轉成 JSON。
-func renderPage(env api.Env) (*page, error) {
-	label, ok := envLabels[env]
+// renderPage 產生頁面：工作台每一份都一樣，登入頁只放這一份收的登入（驗收 g-gm-split-modes SM6），頁首的環境標示照環境與模式；
+// 名稱對照由上面的表轉成 JSON。
+func renderPage(env api.Env, mode api.Mode) (*page, error) {
+	label, ok := envLabels[entry{env, mode}]
 	if !ok {
-		return nil, fmt.Errorf("環境 %q：%w", env, errNoEnvLabel)
+		return nil, fmt.Errorf("環境 %q、模式 %q：%w", env, mode, errNoEnvLabel)
 	}
-	d := pageData{Base: base, EnvLabel: label}
+	d := pageData{
+		Base: base, EnvLabel: label, Demo: mode.Demo(), Official: mode.Official(),
+		DemoNote: demoNotes[mode], DemoURL: demoURL, Headline: "選一位示範身分進入",
+	}
+	if !mode.Demo() {
+		d.Headline = "用帳號與金鑰登入"
+	}
 	roles, actions := map[gm.Role]string{}, map[gm.Action]string{}
 	for _, r := range gm.Roles() {
 		roles[r] = roleLabels[r]

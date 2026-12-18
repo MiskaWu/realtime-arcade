@@ -197,7 +197,7 @@
   const form = byId("signin");
   const account = byId("account");
   const key = byId("key");
-  const submit = form.querySelector('button[type="submit"]');
+  const submit = form ? form.querySelector('button[type="submit"]') : null;
   const msg = byId("signin-msg");
   const headline = byId("headline");
   const signout = byId("signout");
@@ -206,14 +206,30 @@
   const demoMsg = byId("demo-msg");
   const switchBox = byId("switch");
   const switchList = byId("switch-list");
+  // 這一份收哪幾種登入：伺服器照模式只放收的那幾段（驗收 g-gm-split-modes SM6），頁面上沒有的那一段這裡也不接線。
+  const hasForm = form !== null;
+  const hasDemo = personaBox !== null;
+  // toForm 是登入頁的說明寫在帳號＋金鑰那一段：只有一段時一律寫在那一段，兩段都在時看剛才登入的是不是正式帳號。
+  const toForm = (formal) => hasForm && (!!formal || !hasDemo);
+  // entryHeadline 是登入頁的標題：伺服器照模式給，只正式又還沒有正式帳號時開頁後換掉。
+  let entryHeadline = headline.textContent;
   // focusEntry 把焦點放回登入頁：正式帳號回到帳號欄，示範身分回到第一位示範身分（還沒載入時放在帳號欄）。
-  const focusEntry = (formal) => (formal ? account : personaBox.querySelector("button") || account).focus();
+  const focusEntry = (formal) => {
+    const el = toForm(formal) ? account : personaBox.querySelector("button") || account;
+    if (el) {
+      el.focus();
+    }
+  };
   // 格式和服務端一樣（platform/gm/internal/api/accounts.go）：帳號是小寫英數與連字號，金鑰是 32 位元組的 base64url（43 字元）。
   const accountPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
   const keyPattern = /^[A-Za-z0-9_-]{43}$/;
+  const hint = (id, bad) => {
+    const el = byId(id);
+    return { el, text: el ? el.textContent : "", bad };
+  };
   const hints = {
-    account: { el: byId("account-hint"), text: byId("account-hint").textContent, bad: "帳號是小寫英數與連字號，例如 ops-ming" },
-    key: { el: byId("key-hint"), text: byId("key-hint").textContent, bad: "金鑰是 43 個字元（英數、- 與 _），請整段貼上" },
+    account: hint("account-hint", "帳號是小寫英數與連字號，例如 ops-ming"),
+    key: hint("key-hint", "金鑰是 43 個字元（英數、- 與 _），請整段貼上"),
   };
   const markSignIn = (name, input, ok) => mark(hints[name].el, input, ok ? "" : hints[name].bad, hints[name].text);
 
@@ -245,10 +261,15 @@
     bench.hidden = true;
     intro.hidden = false;
     signinArea.hidden = false;
-    headline.textContent = "選一位示範身分進入";
-    note(msg, formal ? text || "" : "", tone);
-    note(demoMsg, formal ? "" : text || "", tone);
-    if (formal) {
+    headline.textContent = entryHeadline;
+    const there = toForm(formal);
+    if (hasForm) {
+      note(msg, there ? text || "" : "", tone);
+    }
+    if (hasDemo) {
+      note(demoMsg, there ? "" : text || "", tone);
+    }
+    if (there && signinMore instanceof HTMLDetailsElement) {
       signinMore.open = true;
     }
   };
@@ -278,7 +299,8 @@
     submit.textContent = busy ? "登入中…" : "登入";
   };
 
-  form.addEventListener("submit", async (ev) => {
+  // 只示範的一份沒有帳號＋金鑰的表單
+  form?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const id = account.value.trim();
     const k = key.value.replace(/\s+/g, ""); // 貼上時常多帶空白或換行；金鑰本身沒有空白
@@ -2124,14 +2146,23 @@
       if (status === 200 && data) {
         games = data.games || [];
         fillGames();
-        signinMore.hidden = !data.sign_in;
+        if (hasForm) {
+          signinMore.hidden = !data.sign_in;
+        }
+        if (!hasDemo && !data.sign_in) {
+          entryHeadline = "正式帳號還沒開放";
+          headline.textContent = entryHeadline;
+        }
       }
-      const r = await call("GET", "demo/personas", "");
-      if (r.status === 200 && Array.isArray(r.data)) {
-        personas = r.data;
-        renderPersonas();
-      } else {
-        note(demoMsg, demoFail(r.status));
+      // 只正式的一份沒有示範人物：不去拿（拿了也是 404）
+      if (hasDemo) {
+        const r = await call("GET", "demo/personas", "");
+        if (r.status === 200 && Array.isArray(r.data)) {
+          personas = r.data;
+          renderPersonas();
+        } else {
+          note(demoMsg, demoFail(r.status));
+        }
       }
     } catch {
       showSignIn(offline);

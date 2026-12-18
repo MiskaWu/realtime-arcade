@@ -266,7 +266,6 @@ func TestNewRejectsBadPolicy(t *testing.T) {
 		t.Fatalf("原樣的規定建不起來：%v", err)
 	}
 	badPolicy := []func(*gm.Policy){
-		func(p *gm.Policy) { p.Games = nil },
 		func(p *gm.Policy) { p.Games = []gm.GameID{"a/b"} },
 		func(p *gm.Policy) { p.Games = append(p.Games, "poker") }, // 沒有接帳本的遊戲
 		func(p *gm.Policy) { p.AdjustThreshold = -1 },
@@ -294,6 +293,25 @@ func TestNewRejectsBadPolicy(t *testing.T) {
 		if _, err := gm.New(policy(), d); !errors.Is(err, gm.ErrInvalid) {
 			t.Errorf("%s：%v，要 ErrInvalid", name, err)
 		}
+	}
+}
+
+// 遊戲清單可以是空的（驗收 g-gm-split-modes SM4）：只正式的一份還沒接上任何遊戲時就是這樣（正式站在 ADR-0007 C2 之前）。
+// 建得起來，問任何一款都當成不認得，不會落到別的帳本。
+func TestNewWithNoGames(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	p := policy()
+	p.Games = nil
+	s, err := gm.New(p, gm.Deps{Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
+	if err != nil {
+		t.Fatalf("沒有遊戲的規定建不起來：%v", err)
+	}
+	if _, err := s.Player(t.Context(), operator, game, "p1"); !errors.Is(err, gm.ErrInvalid) {
+		t.Errorf("沒有遊戲時查 %s：%v，要 ErrInvalid（不認得的遊戲）", game, err)
+	}
+	if _, err := gm.New(p, gm.Deps{Ledgers: e.deps(), Audit: e.audit, DemoAudit: e.demo, Clock: e.clock}); err != nil {
+		t.Errorf("清單外多給的帳本照舊不用：%v", err)
 	}
 }
 

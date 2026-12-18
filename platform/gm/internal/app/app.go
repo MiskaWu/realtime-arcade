@@ -39,9 +39,9 @@ func Policy(c Config) gm.Policy {
 		AdjustThreshold: adjustThreshold, AdjustWindow: adjustWindow, AdjustLimit: adjustLimit, RequestTTL: requestTTL,
 		Writes: true,
 	}
-	for _, g := range rows(c.Env) {
+	for _, g := range c.games() {
 		p.Games = append(p.Games, g.ID)
-		if g.Link != nil && c.Ports[g.Link.Game] != 0 {
+		if c.linked(g) {
 			p.NoDemo = append(p.NoDemo, g.ID)
 		}
 		if !g.has(featurePoints) {
@@ -71,10 +71,10 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, clock gm.Clock, page
 		return nil, fmt.Errorf("接遊戲的帳本：%w", err)
 	}
 	ledgers := map[gm.GameID]gm.Ledger{}
-	list := rows(cfg.Env)
+	list := cfg.games()
 	games := make([]api.Game, 0, len(list))
 	for _, g := range list {
-		connected := g.Link != nil && cfg.Ports[g.Link.Game] != 0
+		connected := cfg.linked(g)
 		if g.has(featurePoints) {
 			l, ok := links.Ledgers[g.ID]
 			if !ok {
@@ -104,7 +104,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, clock gm.Clock, page
 		return nil, errors.Join(fmt.Errorf("組服務：%w", err), logs.Close())
 	}
 	h, err := api.New(api.Config{
-		Service: svc, Games: games, Env: cfg.Env, Proxies: cfg.TrustedProxies, Clock: clock, Log: log, Accounts: accounts,
+		Service: svc, Games: games, Env: cfg.Env, Mode: cfg.Mode, Proxies: cfg.TrustedProxies, Clock: clock, Log: log, Accounts: accounts,
 		Limits: api.Limits{Threshold: p.AdjustThreshold, Limit: p.AdjustLimit, Window: p.AdjustWindow, TTL: p.RequestTTL},
 	})
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 )
 
 // 每個環境的頁面都一樣：示範身分入口、收在後面的「帳號＋金鑰」登入、登入後的工作台與主控台腳本。
@@ -365,7 +366,7 @@ func TestConsoleEnvBanner(t *testing.T) {
 			t.Errorf("%v：登入頁要提醒不要填真實個資", c.kv)
 		}
 	}
-	if _, err := renderPage("staging"); !errors.Is(err, errNoEnvLabel) {
+	if _, err := renderPage("staging", api.ModeBoth); !errors.Is(err, errNoEnvLabel) {
 		t.Errorf("沒有標示的環境：要 errNoEnvLabel，得到 %v", err)
 	}
 }

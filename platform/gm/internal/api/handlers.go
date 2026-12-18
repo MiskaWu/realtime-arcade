@@ -23,17 +23,18 @@ const (
 type infoBody struct {
 	Env    Env        `json:"env"`
 	SignIn bool       `json:"sign_in"` // 有沒有正式帳號的登入（POST /v1/sessions）
+	Demo   bool       `json:"demo"`    // 這一份收不收示範身分（GET /v1/demo/personas）
 	Games  []gameBody `json:"games"`
 }
 
 // info 是登入前就能看的：環境、有沒有正式帳號登入、有哪些遊戲（接上了沒有、示範身分能不能動）。不含任何玩家或帳號資料。
-// 示範登入與寫入每個環境都開（ADR-0005 決策 5），不另外回開關。
+// 寫入每個環境都開（ADR-0005 決策 5），不另外回開關；收不收示範身分看這一份的模式（驗收 g-gm-split-modes SM5）。
 func (a *API) info(w http.ResponseWriter, _ *http.Request, _ caller) {
 	games := make([]gameBody, 0, len(a.cfg.Games))
 	for _, g := range a.cfg.Games {
 		games = append(games, gameBody(g))
 	}
-	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, SignIn: len(a.accounts) > 0, Games: games})
+	writeJSON(w, http.StatusOK, infoBody{Env: a.cfg.Env, SignIn: len(a.accounts) > 0, Demo: a.cfg.Mode.Demo(), Games: games})
 }
 
 type personaBody struct {

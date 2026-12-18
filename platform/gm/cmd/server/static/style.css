@@ -233,6 +233,10 @@ thead th { padding-top: var(--space-3); border-top: 0; color: var(--color-text-3
 .more[open] summary::before { content: "▾"; }
 .more summary:hover { color: var(--color-text-1); }
 .more summary:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* 只正式的一份（驗收 g-gm-split-modes SM6）：最上面一段帶到示範那一份（次要按鈕），帳號＋金鑰直接展開在下面。 */
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.away .actions { justify-content: flex-start; margin-top: var(--space-3); }
+.formal { margin-top: var(--space-8); }
 
 /* 登入後的工作台（本機與預備環境）：擁有者挑的「方向一工作台」——上方一條登入的人、左側導覽（手機在上方排成一排）、右側內容；
    調整積分是右側拉出的抽屜（強制回應的對話框：Tab 不會跑到抽屜外、Esc 關掉），動作列固定在抽屜底部，主要動作在右下。 */

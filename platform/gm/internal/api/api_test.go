@@ -193,7 +193,8 @@ func TestDemoPersonasAreDistinctPeople(t *testing.T) {
 }
 
 // 正式環境只有示範身分（ADR-0005 決策 5、9，2026-12-15 改）：示範入口照常，正式帳號登入不存在（404）；
-// info 不回寫入與示範的開關（每個環境都開，沒有要分的），遊戲清單照實寫示範身分能不能動那一款。
+// info 不回寫入的開關（每個環境都開，沒有要分的）；示範那一欄是這一份收示範身分（沒設模式是兩種並存，驗收 g-gm-split-modes SM5）。
+// 遊戲清單照實寫示範身分能不能動那一款。
 func TestProductionIsDemoOnly(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, api.EnvProd)
@@ -204,8 +205,7 @@ func TestProductionIsDemoOnly(t *testing.T) {
 	wantStatus(t, h.call(http.MethodPost, "/v1/sessions", "", map[string]string{"account": "ops-ming", "key": strings.Repeat("A", 43)}), http.StatusNotFound, "not_found")
 	info := h.call(http.MethodGet, "/v1/info", "", nil)
 	_, writes := info.body["writes"]
-	_, demo := info.body["demo"]
-	if info.body["env"] != "prod" || info.body["sign_in"] != false || writes || demo {
+	if info.body["env"] != "prod" || info.body["sign_in"] != false || writes || info.body["demo"] != true {
 		t.Errorf("正式環境的 info %s", info.raw)
 	}
 	if !strings.Contains(info.raw, `{"id":"baccarat","name":"百家樂","connected":true,"demo":false,"features":["points"]}`) ||
