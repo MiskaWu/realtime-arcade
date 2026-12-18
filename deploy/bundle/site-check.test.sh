@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 產出端的測試（驗收 b-bundle-whole-tree BW8、BW9）：
 #   1. 每一種（環境、服務清單）組合各產生一次部署包（build.sh 產生後跑 site-check.sh，不過就不打包），
-#      正式環境的每一種組合都沒有內部連線（ADR-0006 決策 5）
+#      正式環境的每一種組合都沒有 GM 的設定、營運後台的統計連線只在三款與營運後台的單元（ADR-0006 決策 5）
 #   2. 站台設定的每一條規則各改一處，site-check.sh 都要擋下、而且說得出是哪一條
 # 用法：deploy/bundle/site-check.test.sh（從任何目錄都可以；只在暫存目錄裡動檔案）。
 set -uo pipefail
@@ -52,12 +52,20 @@ for key in "${keys[@]}"; do
   if [[ -e "$out.fail" || ! -f "$out/bundle.tar.gz" ]]; then
     echo "失敗：${key%%:*} 的「${key#*:}」產生不出部署包："; sed 's/^/  /' "$out.log"; fail=1; unset "built[$key]"; continue
   fi
-  # 決策 5：平台修好前正式環境沒有到遊戲的連線，任何組合的單元都沒有內部連線的憑據、金鑰、監聽的埠、edge 網段、位子與專案名
-  if [[ "$key" == prod:* ]] && grep -rnE 'svc_|ops_key|drill_key|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "${built[$key]}/quadlet" >"$tmp/leak.log"; then
-    echo "失敗：正式環境的「${key#*:}」有內部連線的設定："; sed 's/^/  /' "$tmp/leak.log"; fail=1
+  # 決策 5：正式環境只有營運後台的統計連線。任何組合的單元都沒有 GM 的憑據、帳號與埠，遊戲不帶環境；
+  # 統計連線的行只在遊戲與營運後台的單元（每個單元恰好哪幾行由 check.test.sh 的「正式包的依環境設定」查）
+  if [[ "$key" == prod:* ]]; then
+    q=${built[$key]}/quadlet
+    { grep -rnE 'svc_gm|gm_accounts|MR_GM' "$q"
+      grep -rnE 'MR_STAGE=' "$q" | grep -vE '/arcade-x-(gm|backoffice)@\.container:[0-9]+:Environment=MR_STAGE=prod$'
+      grep -rnE 'svc_|ops_key|drill_key|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$q" | grep -vE '/arcade-(memory-rush|x-(baccarat|slots|backoffice))@\.container:'
+    } >"$tmp/leak.log"
+    if [[ -s "$tmp/leak.log" ]]; then
+      echo "失敗：正式環境的「${key#*:}」有不該有的依環境設定："; sed 's/^/  /' "$tmp/leak.log"; fail=1
+    fi
   fi
 done
-echo "通過：每一種組合都產生得出部署包、站台設定合產出端的規則（${#built[@]} 種；正式環境的都沒有內部連線）"
+echo "通過：每一種組合都產生得出部署包、站台設定合產出端的規則（${#built[@]} 種；正式環境的都沒有 GM 的設定，統計連線只在三款與營運後台）"
 ((${#built[@]} >= 32)) || { echo "失敗：組合只有 ${#built[@]} 種，少於兩個環境、兩款遊戲與兩個平台服務各放或不放的 32 種"; fail=1; }
 
 # 2. 站台設定的規則：拿產生好的站台設定改一處，直接跑 site-check.sh

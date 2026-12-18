@@ -1,0 +1,35 @@
+# 正式環境（arcade）的營運後台設定。部署的進入點在 MR_STAGE=prod 時讀這份（內嵌在執行檔裡）。
+#
+# 打開一款公開開關的條件和預備站相同（寫在 next.yaml 開頭），正式環境另外要：
+#   1. ADR-0006 決策 5 的前提成立（「主機平台」第 1、2、3、5 步：平台檢查切到「擋下」、主機掃過、資安確認；剩的一條主機平台通道由擁有者承擔，2026-12-18）；
+#   2. 擁有者已把正式環境的秘密放好（deploy/README.md「正式環境的統計連線」）；少一個，正式站部署整次失敗。
+# 允許的版本也用本次部署的版本（裁決 D-2026-12-18-D-01）：正式站的映像由發布那顆 commit 建，手填的清單結構上追不上。
+# 開放時刻是寫這份設定的時刻：正式環境在這之前沒有開過演練登入，沒有開放前的演練。
+link:
+  project: arcade
+  port: 9100
+  bundle_file: /run/secrets/svc
+games:
+  - id: memory-rush
+    name: 搶記憶體
+    launch_day: "2026-12-11"
+    public:
+      enabled: true
+      opened_at: "2026-12-18T03:16:00+08:00"
+      allow_deployed_build: true
+  - id: slots
+    name: 老虎機
+    launch_day: "2026-12-11"
+    memory_store: true
+    public:
+      enabled: true
+      opened_at: "2026-12-18T03:16:00+08:00"
+      allow_deployed_build: true
+  - id: baccarat
+    name: 百家樂
+    launch_day: "2026-12-11"
+    memory_store: true
+    public:
+      enabled: true
+      opened_at: "2026-12-18T03:16:00+08:00"
+      allow_deployed_build: true

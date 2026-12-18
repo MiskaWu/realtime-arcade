@@ -20,6 +20,9 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/svclink/svclinktest"
 )
 
+// liveStages 是跑正式模式的環境。寫死兩個，不從內嵌的設定檔推：少了哪一份設定，這裡的測試要紅，不是少跑一輪。
+var liveStages = []string{backoffice.StageNext, backoffice.StageProd}
+
 // 監聽位址讀 MR_ADDR（部署單元給 0.0.0.0:8080）；沒設時只聽本機，免得本機試跑時對外開埠。
 func TestListenAddr(t *testing.T) {
 	cases := map[string]string{"0.0.0.0:8080": "0.0.0.0:8080", "": "127.0.0.1:8080"}
@@ -117,43 +120,52 @@ func page(t *testing.T, a app) string {
 	return string(b)
 }
 
-// 驗收 BR4：MR_STAGE 選模式。沒設或 prod 是示範模式（ADR-0006 決策 5：正式環境還沒有到遊戲的連線）；
-// next 讀內嵌的預備站設定跑正式模式；其他值不啟動。預備站要有合格式的 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01）。
+// 驗收 BR4、BR18：MR_STAGE 選模式。next 與 prod 各讀內嵌的站台設定、跑正式模式（ADR-0006 決策 5）；示範資料只剩沒設 MR_STAGE
+// （本機看畫面）；其他值不啟動。兩個環境都要有合格式的 MR_BUILD_VERSION（裁決 D-2026-12-11-D-01、D-2026-12-18-D-01）。
 func TestStageSelectsMode(t *testing.T) {
-	for _, stage := range []string{"", "prod"} {
-		a, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": stage})), t.TempDir())
-		if err != nil {
-			t.Fatalf("MR_STAGE=%q 應該啟動示範模式：%v", stage, err)
-		}
-		if body := page(t, a); !strings.Contains(body, backoffice.DemoNotice) {
-			t.Errorf("MR_STAGE=%q 應該是示範模式，頁面沒有示範標示", stage)
-		}
+	a, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(nil)), t.TempDir())
+	if err != nil {
+		t.Fatalf("沒設 MR_STAGE 應該啟動示範模式：%v", err)
+	}
+	if body := page(t, a); !strings.Contains(body, backoffice.DemoNotice) {
+		t.Error("沒設 MR_STAGE 應該是示範模式，頁面沒有示範標示")
 	}
 	for _, stage := range []string{"staging", "next "} {
 		if _, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"})), t.TempDir()); err == nil {
 			t.Errorf("MR_STAGE=%q 不是認得的環境，應該不啟動", stage)
 		}
 	}
-	for _, v := range []string{"", "dev", "unknown", "v1.0.1"} {
-		if _, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": v})), t.TempDir()); !errors.Is(err, backoffice.ErrConfig) {
-			t.Errorf("預備站的 MR_BUILD_VERSION=%q 應該不啟動，得到 %v", v, err)
+	for _, stage := range liveStages {
+		for _, v := range []string{"", "dev", "unknown", "v1.0.1"} {
+			// 訊息要講是版本的問題：這裡的主機沒有憑據檔，只看「不啟動」的話，版本沒擋下也會因為憑據而失敗
+			_, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": v})), t.TempDir())
+			if !errors.Is(err, backoffice.ErrConfig) || !strings.Contains(err.Error(), "MR_BUILD_VERSION") {
+				t.Errorf("%s 的 MR_BUILD_VERSION=%q 應該不啟動，得到 %v", stage, v, err)
+			}
 		}
 	}
 }
 
-// 驗收 BR4：預備站的正式模式沒有示範標示；沒有任何數字：沒打開的一款顯示「檢查中」，打開了但連不到的顯示「暫停顯示」；
-// 頁面寫明只顯示目前部署版本上的演練（SPEC §11 預備環境的寫法）。
-// 驗收 BR13、BR15、BR16：預備站設定打開的每一款，後台都讀部署掛的內部連線憑據與那款的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
+// 驗收 BR4、BR18：預備站與正式站的正式模式都沒有示範標示；沒有任何數字：沒打開的一款顯示「檢查中」，打開了但連不到的顯示「暫停顯示」；
+// 頁面寫明只顯示目前部署版本上的演練（SPEC §11「本次部署的版本」）。
+// 驗收 BR13、BR15、BR16、BR18：站台設定打開的每一款，後台都讀部署掛的內部連線憑據與那款的營運金鑰（部署的依環境設定 deploy/bundle/secrets.tsv）；
 // 少了任何一樣就不啟動，不會默默少問一款。這裡連不到任何一款（名稱查不到），頁面照舊沒有數字。
-// 打開了哪幾款照預備站設定（sites/next.yaml）讀，不寫死：多開一款不必改這裡，少給它的金鑰照樣擋。
+// 打開了哪幾款照站台設定（sites/<環境>.yaml）讀，不寫死：多開一款不必改這裡，少給它的金鑰照樣擋。
 func TestLiveModeHasNoDemoLabel(t *testing.T) {
+	for _, stage := range liveStages {
+		t.Run(stage, func(t *testing.T) { liveMode(t, stage) })
+	}
+}
+
+func liveMode(t *testing.T, stage string) {
+	t.Helper()
 	ca := svclinktest.NewCA(t)
 	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
-	site, err := backoffice.Site("next")
+	site, err := backoffice.Site(stage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"MR_STAGE": "next", "MR_BUILD_VERSION": "sha-1a2b3c4"}
+	env := map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"}
 	var open []string
 	for _, g := range site.Games {
 		if g.Public.Enabled {
@@ -162,14 +174,14 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 		}
 	}
 	if len(open) == 0 {
-		t.Fatal("預備站設定沒有打開任何一款，這條測試的前提不成立")
+		t.Fatal("站台設定沒有打開任何一款，這條測試的前提不成立")
 	}
 	host := hostOf(envOf(env))
 	host.ReadFile = func(p string) ([]byte, error) {
 		if p != "/run/secrets/svc" {
 			return nil, os.ErrNotExist
 		}
-		return ca.PEM(t, "backoffice.arcade-next.internal", svclink.RoleClient), nil
+		return ca.PEM(t, svclink.Identity("backoffice."+site.Link.Project+".internal"), svclink.RoleClient), nil
 	}
 	host.Resolve = func(context.Context, string, uint16) ([]netip.AddrPort, error) {
 		return nil, errors.New("查無此名")
@@ -192,7 +204,7 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 
 	a, err := newApp(slog.New(slog.DiscardHandler), host, t.TempDir())
 	if err != nil {
-		t.Fatalf("預備站應該啟動：%v", err)
+		t.Fatalf("%s 應該啟動：%v", stage, err)
 	}
 	body := page(t, a)
 	for _, s := range []string{backoffice.DemoNotice, "示範", "契約替身"} {

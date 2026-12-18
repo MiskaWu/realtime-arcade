@@ -12,7 +12,7 @@ import (
 )
 
 // 驗收 BR12：狀態檔放在 MR_STATE_DIR（部署單元給卷的掛載點），後台重啟後倒退標記還在。
-// 預備站（正式模式）沒設就不啟動；示範模式與本機試跑沒設時用暫存資料夾，結束就刪。
+// 預備站與正式站（正式模式，BR18）沒設就不啟動；示範模式（沒設 MR_STAGE，本機看畫面）用暫存資料夾，結束就刪。
 func TestStateDir(t *testing.T) {
 	vol := t.TempDir()
 	dir, cleanup, err := stateDir(envOf(map[string]string{"MR_STAGE": "next", "MR_STATE_DIR": vol}))
@@ -20,26 +20,26 @@ func TestStateDir(t *testing.T) {
 		t.Fatalf("有 MR_STATE_DIR 時用它：得到 %q %v", dir, err)
 	}
 	cleanup()
-	if _, err := os.Stat(vol); err != nil {
+	if _, err = os.Stat(vol); err != nil {
 		t.Fatalf("部署給的卷不能在結束時被刪掉：%v", err)
 	}
 
-	if _, _, err := stateDir(envOf(map[string]string{"MR_STAGE": "next"})); !errors.Is(err, backoffice.ErrConfig) {
-		t.Errorf("預備站沒設 MR_STATE_DIR 應該不啟動，得到 %v", err)
+	for _, stage := range liveStages {
+		if _, _, err = stateDir(envOf(map[string]string{"MR_STAGE": stage})); !errors.Is(err, backoffice.ErrConfig) {
+			t.Errorf("%s 沒設 MR_STATE_DIR 應該不啟動，得到 %v", stage, err)
+		}
 	}
-	if _, _, err := stateDir(envOf(map[string]string{"MR_STAGE": "next", "MR_STATE_DIR": filepath.Join(vol, "沒有這個")})); !errors.Is(err, backoffice.ErrConfig) {
+	if _, _, err = stateDir(envOf(map[string]string{"MR_STAGE": "next", "MR_STATE_DIR": filepath.Join(vol, "沒有這個")})); !errors.Is(err, backoffice.ErrConfig) {
 		t.Errorf("MR_STATE_DIR 指到不存在的資料夾應該不啟動，得到 %v", err)
 	}
 
-	for _, stage := range []string{"", "prod"} {
-		dir, cleanup, err := stateDir(envOf(map[string]string{"MR_STAGE": stage}))
-		if err != nil {
-			t.Fatalf("MR_STAGE=%q 沒設 MR_STATE_DIR 時用暫存資料夾：%v", stage, err)
-		}
-		cleanup()
-		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("暫存資料夾結束時要刪掉：%v", err)
-		}
+	dir, cleanup, err = stateDir(envOf(nil))
+	if err != nil {
+		t.Fatalf("沒設 MR_STAGE、MR_STATE_DIR 時用暫存資料夾：%v", err)
+	}
+	cleanup()
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("暫存資料夾結束時要刪掉：%v", err)
 	}
 }
 

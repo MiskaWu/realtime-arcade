@@ -1,4 +1,4 @@
-# 預備環境（arcade-next）的營運後台設定。部署的進入點在 MR_STAGE=next 時讀這份（內嵌在執行檔裡）。
+# 預備環境（arcade-next）的營運後台設定。部署的進入點在 MR_STAGE=next 時讀這份（內嵌在執行檔裡）；正式環境的是 prod.yaml。
 #
 # 打開一款的公開開關（enabled: true，並把 opened_at 設成打開的那一刻）之前，要先有：
 #   1. 那款的統計監聽改走 platform/svclink＋platform/opsmetrics，完整界線不是 0（SPEC §4）；

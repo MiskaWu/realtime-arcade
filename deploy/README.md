@@ -185,31 +185,33 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
 
 GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。伺服器（`platform/gm/cmd/server`）依單元的 `MR_STAGE` 選跑法（和營運後台同一個變數）：正式環境是 `prod`、給訪客看的唯讀示範頁（權限表與示範稽核紀錄，沒有登入、API 與寫入，G5）；預備環境是 `next`、GM 服務（寫入、示範登入，以及部署注入的正式帳號）。兩種都是根路徑 `/readyz`、`/healthz`，補回 edge 剝掉的前綴。
-營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/backoffice/`：模式看單元的 `MR_STAGE`（`platform/backoffice/README.md`）。正式環境是 `prod`、照舊示範版（契約替身與演練 bot 的數字；ADR-0006 決策 5：平台修好前沒有到遊戲的連線）；預備環境是 `next`、跑正式模式，各款開關打開以前都顯示「尚未開放」，沒有數字。
+營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/backoffice/`：模式看單元的 `MR_STAGE`（`platform/backoffice/README.md`）。兩個環境都跑正式模式、讀各款的真實統計（`next` 讀內嵌的 `sites/next.yaml`，`prod` 讀 `sites/prod.yaml`）；示範資料只剩沒設 `MR_STAGE` 時，給本機看畫面。
 上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。
 
 每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；正式帳號的稽核紀錄放自己的卷 `__PROJECT__-x-gm.volume`（掛在 `/var/lib/gm`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖輪流寫），重新部署還在。範本兩個環境共用：正式站只有示範身分，示範的紀錄不寫檔，卷裡只有一個空檔（驗收 b-gm-audit-volume）；秘密只掛「依環境的設定」列給它的（預備站是正式帳號的設定檔與內部連線憑據，正式站什麼都不掛）；
 環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT`、`MR_STAGE` 與 `MR_STATE_DIR`，名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
-營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（預備站是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」；正式站沒有）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `lint.sh` 的 `plat_volume` 的能掛卷（營運後台與 GM），而且只掛自己的（驗收 d-backoffice-real BR12、b-gm-audit-volume AV1）；
-環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；預備站把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)），名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列。
-環境與部署版本只從參數來：`build.sh` 不收不認得的專案（不知道環境，依環境的設定與檢查無從核對），不收沒有標籤、或標籤有兩個連續底線（範本的佔位符）的映像，預備環境的標籤要是 `sha-` 加 7 位十六進位（營運後台照這個格式核對）。
-範本檢查 `lint.sh` 釘住營運後台與 GM 的範本寫 `MR_STAGE=__STAGE__`（寫錯時，營運後台在正式環境會去連遊戲、在預備環境一直是示範；GM 在正式環境收得下正式帳號與接遊戲的設定）、遊戲與營運後台的範本寫 `MR_BUILD_VERSION=__BUILD__`，其他單元的範本不帶這兩個變數。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
+營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（兩個環境都是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `lint.sh` 的 `plat_volume` 的能掛卷（營運後台與 GM），而且只掛自己的（驗收 d-backoffice-real BR12、b-gm-audit-volume AV1）；
+環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；營運後台把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)、[D-2026-12-18-D-01](../docs/decisions/2026-12-18-D-01.md)），名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列。
+環境與部署版本只從參數來：`build.sh` 不收不認得的專案（不知道環境，依環境的設定與檢查無從核對），不收沒有標籤的映像，兩個環境的標籤都要是 `sha-` 加 7 位十六進位（營運後台照這個格式核對，不合就不啟動；也就不會帶進範本的佔位符）。
+範本檢查 `lint.sh` 釘住營運後台與 GM 的範本寫 `MR_STAGE=__STAGE__`（寫錯時，營運後台會讀另一個環境的站台設定、憑據的身分對不上而不啟動；GM 在正式環境收得下正式帳號與接遊戲的設定）、遊戲與營運後台的範本寫 `MR_BUILD_VERSION=__BUILD__`，其他單元的範本不帶這兩個變數。站台設定與大廳照遊戲接：`/<id>/` 剝前綴轉送，大廳那一格是「開啟」。
 
 **接遊戲**：預備站的 GM 經 svclink 呼叫百家樂與老虎機的 GM 監聽改它們的帳本、查搶記憶體的局紀錄（ADR-0006；搶記憶體只有唯讀的查詢，`games/memory-rush/docs/spec/protocol.md` §9），全部照「依環境的設定」、只在預備站：
 GM 掛 `svc_gm`、帶 `MR_PROJECT`、`MR_EDGE_NET`（edge 網段，只連解析到網段裡的位址）、`MR_GM_BACCARAT_PORT`、`MR_GM_SLOTS_PORT` 與 `MR_GM_MEMORY_RUSH_PORT`；百家樂、老虎機與搶記憶體各掛自己的 `svc_baccarat`、`svc_slots`、`svc_memory_rush`，帶 `MR_STAGE=next`、`MR_GM_PORT`（和 GM 連它的同一個埠，三款都是 9200）、`MR_PROJECT`、`MR_EDGE_NET` 與 `MR_SLOT=%i`。正式包三款都不帶 `MR_STAGE`，也就不開 GM 監聽。老虎機三款共用一個監聽，款式在路徑裡；調整的上限用遊戲伺服器的預設（ADR-0006 決策 6，每個位子各算一份），部署不放大。
 每一邊的憑據由 `scripts/svc-certs.sh` 產生、同一把 CA（每次重跑整組換）。百家樂和老虎機的帳本在記憶體，每次部署清空（ADR-0006「後果」）。
-營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定、只在預備站：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
+營運後台問遊戲的統計（ADR-0006；裁決 D-2026-12-15-D-01）也照依環境的設定，預備站與正式站都有（正式站的前提與秘密見「正式環境的統計連線」）：接上的遊戲多帶 `MR_STATS_PORT`（9100）、掛自己的營運金鑰 `ops_key_<遊戲>`（`MR_OPS_KEY`），監聽用的 `MR_PROJECT`、`MR_EDGE_NET`、`MR_SLOT` 和 GM 監聽共用；營運後台掛 `svc_backoffice` 與每款的 `ops_key_<遊戲>`（`MR_OPS_KEY_<遊戲>`）。
 老虎機的款式也照依環境的設定：預備站的老虎機帶 `MR_STAGE=next`，伺服器才載入只開預備環境的款式（`games/slots/docs/spec/engine.md` §3.2 的 `stages`）；正式包不帶，沒設就是正式環境、只載入正式站開放的款式（`check.test.sh` 兩邊都核對產出的單元）。
-表上接上統計的遊戲就是營運後台預備站設定（`platform/backoffice/sites/next.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；目前接上的是百家樂、老虎機與搶記憶體。部署後 deploy-next 從外面打 `/backoffice/readyz`：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
+表上接上統計的遊戲就是營運後台那個環境的站台設定（`platform/backoffice/sites/next.yaml`、`prod.yaml`）打開的遊戲，`TestSiteStatsLinkMatchesDeploy` 綁住；兩個環境目前接上的都是百家樂、老虎機與搶記憶體。部署後從外面打 `/backoffice/readyz`（預備站在 deploy-next，正式站在 drill-prod）：讀不到憑據、金鑰或狀態卷寫不進去時後台不啟動，這一步紅。
 
-演練流量（驗收 d-backoffice-real BR14）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己、只在預備站）才開演練登入與演練桌。每次部署預備站後，`image.yml` 的 `drill-next` 對這幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。同一把憑證要放兩處，值相同：Parameter Store 的 `/arcade-next/drill_key_<遊戲>`（伺服器）與 repo secret `ARCADE_NEXT_DRILL_KEY_<遊戲>`（演練 bot）；表上多給一款，`drill-next` 也要多接一個 `DRILL_KEY_<遊戲>`，漏接時 `drill.sh` 一輪都不跑就失敗；`scripts/check-workflow-secrets.sh` 的 `drill` 清單也要加那個名稱，而且只准在 `image.yml` 引用。`drill.sh` 只對 `image.yml` 的 `NEXT_DOMAIN` 跑，一開始就把憑證從環境拿掉，只有呼叫 bot 那一步經 `MR_DRILL_KEY` 拿到。
+演練流量（驗收 d-backoffice-real BR14、BR19）：表上給了演練憑證的遊戲（`drill_key_<遊戲>`，放進 `MR_DRILL_KEY`，只給那款自己）才開演練登入與演練桌。每次部署後，預備站由 `image.yml` 的 `drill-next`、正式站由 `release.yml` 的 `drill-prod`，對那個環境給了憑證的幾款跑 `deploy/smoke/drill.sh`：每款幾輪演練 bot、族群 a、b 輪流，演練編號是 `ci-<run>-<重跑次數>`，營運後台才有這一版的數字。
+演練不影響真人：伺服器只讓演練憑證登入的 bot 進演練桌、演練房，真人與演練永遠不同桌不同房；老虎機是單人，沒有共用的桌（三款 `RULES.md`「演練與真人不同房」指到的測試）。每個 bot 用自己的新帳戶，不上排行榜。
+同一把憑證要放兩處，值相同：Parameter Store 的 `/<專案>/drill_key_<遊戲>`（伺服器）與 repo secret（演練 bot）`ARCADE_NEXT_DRILL_KEY_<遊戲>`（預備）或 `ARCADE_DRILL_KEY_<遊戲>`（正式）；兩個環境的值不同。表上多給一款，那個環境的 workflow 也要多接一個 `DRILL_KEY_<遊戲>`（`drill.test.sh` 對照兩邊；漏接時 `drill.sh` 一輪都不跑就失敗）；`scripts/check-workflow-secrets.sh` 的 `drill` 清單也要加那個名稱，每一把只准在它那個環境的 workflow 引用。`drill.sh` 照網域選環境，只收 `NEXT_DOMAIN` 與 `PROD_DOMAIN`；一開始就把憑證從環境拿掉，只有呼叫 bot 那一步經 `MR_DRILL_KEY` 拿到。
 
-- 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（範本寫成 `__STAGE__`、由專案推出環境代入，`lint.sh` 擋其他寫法）；正式包沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（`per-env.sh` 不收正式環境的列，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收（`build.sh` 擋）。
+- 正式環境：GM 只有示範身分，所有遊戲記在後台自己的記憶體帳本（ADR-0005 決策 5，2026-12-15 改）。「正式站碰不到真的帳」有三道，各自擋：單元的 `MR_STAGE` 是 `prod`（範本寫成 `__STAGE__`、由專案推出環境代入，`lint.sh` 擋其他寫法）；正式包的 GM 單元沒有任何依環境的設定，帳號檔、內部連線憑據、連遊戲的埠都沒有（正式環境的列 `per-env.sh` 只收營運後台的統計連線與演練憑證，GM 的每一列都擋，ADR-0006 決策 5）；伺服器在正式環境給了帳號檔或遊戲的埠就不啟動。百家樂在正式環境（`MR_STAGE=prod` 或沒設）也不開 GM 監聽。伺服器端這兩道寫在 GM 讀 `MR_STAGE` 與百家樂 GM 監聽的那兩顆裡，合進 main 之後才成立。`envs` 沒列 `prod` 的平台服務，正式環境的部署包不收（`build.sh` 擋）。
 - 部署包的檢查只宣稱兩件事（ADR-0006 決策 4，驗收 [b-bundle-whole-tree](../docs/acceptance/b-bundle-whole-tree.md)），其他保證都在範本與測試裡：
   - **部署包等於用這組參數從審過的範本產生的結果**：`check.sh` 用同一組參數（專案、映像、網域、服務清單）從 repo 裡的範本與選法表重新產生、打包，和要上傳的封裝檔逐位元組比，不同就不上傳（下一節「部署包」）。
   - **範本只用測試收的寫法**：範本檢查 `lint.sh` 對選法表的每份單元範本逐行核對白名單（每一段的鍵、值的格式、只能寫一次的鍵）與不變量（加固三項、資源上限、名稱照檔名、只指到同一個服務的單元與卷、秘密只有角色本來就有的、平台服務只收 `plat_env` 的變數與 `plat_volume` 的卷、不拿平台服務的權杖、不開 `MR_ADDR`、`MR_ADMIN_ADDR` 以外的內部端點、管理埠只綁 `127.0.0.1`）；
     規則與理由寫在 `lint.sh` 的表，每條在 `lint.test.sh` 有會紅的案例。要用新的寫法就加進那張表，PR 說明為什麼安全。代入之後才看得到的（站台設定、大廳）由產出端檢查 `site-check.sh` 擋，`site-check.test.sh` 對每一種服務組合各產生一次。
-- 兩個宣稱的範圍：防的是本 repo 的部署包寫錯，以及部署包和審過的範本不一致；同主機的其他專案能做的事不在範圍內，根治在主機平台，見 #114 P-26。
+- 兩個宣稱的範圍：防的是本 repo 的部署包寫錯，以及部署包和審過的範本不一致；同主機的其他專案能做的事不在範圍內。那一類由主機平台的部署檢查擋：單元、站台檔、名稱已由主機檢查擋下（2026-12-18 切到「擋下」），剩一條主機平台的通道沒擋，細節在私人筆記 #114 P-26。
 
 已知限制：
 
@@ -264,18 +266,36 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `<專案>_db_password` | `/<專案>/db_password` | 資料庫密碼，只用英數或十六進位的亂數：它要原樣放進下一列的連線字串，特殊字元得另外做網址跳脫 |
 | `<專案>_database_url` | `/<專案>/database_url` | `postgres://arcade:<密碼>@<專案>-db:5432/arcade?sslmode=disable`（密碼同上） |
 | `arcade-next_gm_accounts`（只有預備） | `/arcade-next/gm_accounts` | GM 後台的正式帳號：YAML，只有金鑰的雜湊（格式與產生金鑰的指令見 `platform/gm/README.md`「正式帳號」）。寫成一行（流式 `{accounts: [{…}, …]}`）：多行的值同步成 podman secret 時換行保不保留還沒驗過（ADR-0006） |
-| `arcade-next_svc_<服務>`（只有預備：`baccarat`、`slots`、`memory-rush`、`gm`、`backoffice`） | `/arcade-next/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：`scripts/svc-certs.sh arcade-next baccarat slots memory-rush gm backoffice` 產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
-| `arcade-next_ops_key_<遊戲>`（只有預備：`baccarat`、`slots`、`memory-rush`） | `/arcade-next/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
+| `<專案>_svc_<服務>`（預備：`baccarat`、`slots`、`memory-rush`、`gm`、`backoffice`；正式：同一份名單、沒有 `gm`） | `/<專案>/svc_<服務>` | 內部連線憑據（ADR-0006 決策 10）：預備是 `scripts/svc-certs.sh arcade-next baccarat slots memory-rush gm backoffice`，正式是 `scripts/svc-certs.sh arcade baccarat slots memory-rush backoffice`，產生並直接寫進 Parameter Store，90 天到期。每次跑都換一把新的 CA，所以名單要列齊 `secrets.tsv` 上那個環境的每一個 `svc_` 的服務、整組一起換：少列一個，它和別人的憑據就不同 CA、連不上 |
+| `<專案>_ops_key_<遊戲>`（兩個環境：`baccarat`、`slots`、`memory-rush`） | `/<專案>/ops_key_<遊戲>` | 營運金鑰（ADR-0006、裁決 D-2026-12-15-D-01）：每款接上統計的遊戲一把，遊戲掛成 `MR_OPS_KEY`、營運後台掛成 `MR_OPS_KEY_<遊戲>`，同一個值；兩個環境的值不同。32 位元組以上的亂數，產生時直接寫進 Parameter Store、不印出來也不落地（`openssl rand -hex 32` 接 `aws ssm put-parameter --type SecureString --value file:///dev/stdin`） |
+| `<專案>_drill_key_<遊戲>`（兩個環境：`baccarat`、`slots`、`memory-rush`） | `/<專案>/drill_key_<遊戲>` | 演練憑證：遊戲開演練登入用，值和 GitHub 的 repo secret 相同（上面「演練流量」）；兩個環境的值不同 |
 
 **依環境的設定**（讀表與驗表是 `deploy/bundle/per-env.sh`）：上表最後幾列這種只在某個環境、只給某個服務的秘密，以及只給某個環境的環境變數，誰在哪個環境拿哪些，遊戲與平台服務都列在兩張表，不在範本或腳本裡各寫分支。
 `deploy/bundle/secrets.tsv` 一列一個秘密（環境、服務、秘密名稱、掛法、目標、路徑變數）：`env` 把值放進目標那個變數，`mount` 把值放成容器裡的 `/run/secrets/<目標>`（ADR-0006 決策 10），有路徑變數時單元多一行 `Environment=<路徑變數>=/run/secrets/<目標>`。
 `deploy/bundle/vars.tsv` 一列一個變數（環境、服務、變數、值）；值只收英數、`. / -`、`%i` 與 `__PROJECT__`。兩個環境都要、只差在值的變數不放表上，直接寫在範本（例如 `MR_STAGE=__STAGE__`）。
-表本身的規則由 `per-env.sh` 擋：正式環境的列一律不收，兩張表都一樣（ADR-0006 決策 5；要給正式站任何依環境的秘密或變數，先另開決策）；內部連線憑據每個服務只掛自己那一份；開監聽或連別人監聽的服務要掛自己的憑據；GM 連一款遊戲的埠和那款的 GM 監聽成對、值相同；營運金鑰只放進環境變數、變數名和遊戲對得上，別款的只給營運後台，統計監聽和兩邊的營運金鑰成對。營運金鑰與演練憑證也不寫成明文的 `Environment=`（表上由 `per-env.sh` 擋，範本由 `lint.sh` 擋）。
+表本身的規則由 `per-env.sh` 擋：正式環境的列只收營運後台的統計連線與演練憑證那幾種，除了遊戲代號逐字相同才收（`prod_rows`，ADR-0006 決策 5；要給正式站別的秘密或變數，先另開決策）；內部連線憑據每個服務只掛自己那一份；開監聽或連別人監聽的服務要掛自己的憑據；GM 連一款遊戲的埠和那款的 GM 監聽成對、值相同；營運金鑰只放進環境變數、變數名和遊戲對得上，別款的只給營運後台，統計監聽和兩邊的營運金鑰成對。營運金鑰與演練憑證也不寫成明文的 `Environment=`（表上由 `per-env.sh` 擋，範本由 `lint.sh` 擋）。
 `build.sh` 先驗兩張表（寫錯就不產生），再把服務範本單元裡單獨一行的 `__PER_ENV__` 換成這個服務在這個環境的幾行（沒有就整行拿掉，單元一個位元組都不變）。範本檢查 `lint.sh` 核對兩邊合起來：每個有列的服務的範本恰好一行 `__PER_ENV__`、表上的變數與秘密的目標不和範本已經寫的重複、`_PORT` 結尾的變數只來自 `vars.tsv`，表上也不收測試模式、`MR_<X>_ADDR` 與名稱含 `internal` 的變數與秘密。
 秘密是允許清單：每個單元的 `Secret=` 只能是表給它的，或範本本來就有的那五行（遊戲的 `jwt_secret`、搶記憶體的 `database_url`、遷移的 `database_url`、資料庫的 `db_password`；列在 `lint.sh` 的 `tmpl_secrets`，範本只能剛好是這幾行），名字、大小寫、選項順序怎麼換都擋（L-1301）。範本要多一個秘密，就改那張表並在 PR 說明為什麼安全。
 新的秘密要等擁有者把值放進 Parameter Store 再合併：單元引用的秘密不存在，整次部署失敗。
 
 伺服器與遷移的日誌會進公開的執行紀錄：部署失敗時，平台把失敗單元最後 30～40 行日誌寫進錯誤輸出（tenant-deploy 的 `journalctl -n`），`deploy/ci/tenant-deploy.sh` 印出來。印之前先經 `deploy/ci/redact.sh` 遮蔽：網址裡的帳號密碼（`postgres://***@…`）、`password=` 這類鍵值、已知的權杖樣式與 ARN 的帳號編號（#114 P-15；規則與回歸測試見該檔與 `ci.test.sh`「遮蔽」）。遮蔽是第二道防線、照樣式比對，擋不了任意格式的秘密（例如值寫在下一行的 YAML 區塊寫法，不涵蓋的寫法列在該檔檔頭），所以伺服器與遷移仍不可記錄連線字串、密碼或任何秘密的值。
+
+### 正式環境的統計連線
+
+正式站的營運後台讀真的統計（擁有者 2026-12-18；ADR-0006 決策 5、裁決 [D-2026-12-18-D-01](../docs/decisions/2026-12-18-D-01.md)、驗收 d-backoffice-real BR17 到 BR19）。順序不能換：
+
+1. ADR-0006「主機平台」第 1、2、3、5 步做完：平台檢查切到「擋下」、主機上現有的單元掃過（兩項 2026-12-18 完成）、資安確認做過。確認時主機平台還有一條通道沒擋（細節在私人筆記 #114 P-26），擁有者 2026-12-18 回「先放」承擔它；預備環境的秘密整組換新（第 4 步）延到那條修好後一次做。在這之前不先建正式環境的秘密。
+2. 擁有者放秘密。值都另外產生，不沿用預備站的；不印出來、不落地，產生方式見上表：
+   1. 內部連線憑據四份，同一次產生：`/arcade/svc_baccarat`、`/arcade/svc_slots`、`/arcade/svc_memory_rush`、`/arcade/svc_backoffice`。GM 之後在正式環境也要憑據時，五個名稱一起重跑。
+   2. 營運金鑰三把：`/arcade/ops_key_baccarat`、`/arcade/ops_key_slots`、`/arcade/ops_key_memory_rush`。
+   3. 演練憑證三把：`/arcade/drill_key_baccarat`、`/arcade/drill_key_slots`、`/arcade/drill_key_memory_rush`。
+   4. GitHub 的 repo secret 三個，值和上一項對應的那把相同：`ARCADE_DRILL_KEY_BACCARAT`、`ARCADE_DRILL_KEY_SLOTS`、`ARCADE_DRILL_KEY_MEMORY_RUSH`。
+3. 十份 Parameter Store 的值都在了才合併。合併後的下一次發布就會帶上；少任何一份，那次部署整次失敗。少了 GitHub 那三個的任何一個時網站照常，只有 `drill-prod` 紅、營運後台沒有數字，補上後重跑那個 job。
+4. 發布後：`drill-prod` 綠，營運後台的頁首沒有示範標示，三款都有這一版的演練。RTP 判定是「樣本不足」屬於預期：演練量不到容許帶要的 10,000 筆有效樣本（SPEC §6.1.1），不為了它加量。
+
+**憑據 90 天到期，到期前一定要整組換發**：重跑第 2 步的第 1 項，再部署一次讓新的憑據生效：30 天內發布過就重跑那次的 `deploy-prod`（秘密變了，平台會換位子），超過 30 天 GitHub 不給重跑，要發一版。過期之後執行中的遊戲不受影響、營運後台顯示「暫停顯示」；之後重啟的遊戲照常收玩家，只有內部監聽不開（D-2026-12-18-Z-01；三款各一個 PR，還沒合併的那款，過期後重啟會起不來）。到期提醒還沒有實作，放好的當天就把換發日排進行事曆。
+
+撤回：還原加上這條連線的 PR（兩張表的正式環境那一段、`platform/backoffice/sites/prod.yaml`、進入點與 `drill-prod` 一起），下一次發布回到示範頁。只撤一款時，那款的表列與 `prod.yaml` 的開關同一個 PR 改：`TestSiteStatsLinkMatchesDeploy` 要兩邊一致，只改一邊會紅。
 
 ### 和平台的約定
 
@@ -308,8 +328,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | `l6-next` | 否 | 對預備環境放的每一款跑 `make verify-l6`（網址由 `deploy/ci/services.sh next urls` 產生；驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
-`deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy-arcade`、E7）、`l6-prod`；
-`deploy-prod` 成功後 `tag` 打 `vX.Y.Z`（L6 紅了不撤回：tag 記的是「這一版部署上去了」）。
+`deploy-prod`（掛 `prod` 環境，擁有者核准後才開始；推映像角色推 `sha-<7>` 與 `vX.Y.Z`，換部署角色後產生部署包、上傳、`TenantDeploy-arcade`、E7）、`l6-prod` 與 `drill-prod`（部署後的演練，驗收 d-backoffice-real BR19）；
+`deploy-prod` 成功後 `tag` 打 `vX.Y.Z`（L6 或演練紅了不撤回：tag 記的是「這一版部署上去了」）。
 每一版的內容記在根目錄的 `CHANGELOG.md`：上架 PR 同時加一節，日期先寫「未上架」，部署成功後補上。
 
 拿 id-token 的 job 只做要角色的事：跑第三方套件的建置（pnpm、Go 模組）與 Playwright 都在不拿權杖的 job。
