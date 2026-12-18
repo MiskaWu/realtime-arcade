@@ -85,7 +85,7 @@ func (c Adjust) run(ctx context.Context, x *execution) verdict {
 	if abs(c.Amount) > x.policy.AdjustThreshold-used {
 		return verdict{outcome: OutcomePending, request: RequestID(c.ID), event: EventCreated, expires: x.now.Add(x.policy.RequestTTL)}
 	}
-	return verdict{outcome: OutcomeApplying, effect: effectKey(string(c.ID)), game: c.Game}
+	return verdict{outcome: OutcomeApplying, effect: effectKey(x.actor.Demo, string(c.ID)), game: c.Game}
 }
 
 // Approve 核准一筆別人提出的申請，並立刻套用。先寫核准的意圖（申請變成套用中），再照意圖套用。
@@ -120,7 +120,7 @@ func (c Approve) run(ctx context.Context, x *execution) verdict {
 	if x.demoBlocked(req.Input.Game) {
 		return withRequest(refused(ErrDemoGame), req.ID, "")
 	}
-	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(string(req.ID)), game: req.Input.Game}
+	return verdict{outcome: OutcomeApplying, request: req.ID, event: EventApproving, effect: effectKey(x.actor.Demo, string(req.ID)), game: req.Input.Game}
 }
 
 // Reject 駁回一筆申請；備註必填。和核准一樣，提出的人不能決定自己的申請（decidable）。

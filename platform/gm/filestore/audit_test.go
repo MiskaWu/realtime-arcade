@@ -394,3 +394,32 @@ func TestOpenNeedsAWritableDirectory(t *testing.T) {
 		t.Error("資料夾寫不進去卻開得起來")
 	}
 }
+
+// 已經在的檔權限比 0600 寬（例如從備份抄回來）：開檔時收緊成 0600，記一行 Warn，紀錄照讀。
+func TestOpenTightensPermissions(t *testing.T) {
+	t.Parallel()
+	path := newPath(t)
+	appendN(t, open(t, path), 0, 3)
+	if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // 測試要的就是權限太寬的檔
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	a, err := filestore.Open(t.Context(), path, slog.New(slog.NewTextHandler(&out, nil)))
+	if err != nil {
+		t.Fatalf("開檔：%v", err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Mode().Perm(); got != 0o600 {
+		t.Errorf("開檔之後的權限 %o，要 600", got)
+	}
+	if !strings.Contains(out.String(), "level=WARN") || !strings.Contains(out.String(), "權限") {
+		t.Errorf("沒有記下收緊權限：%s", out.String())
+	}
+	if n := len(list(t, a)); n != 3 {
+		t.Errorf("讀到 %d 筆，要 3", n)
+	}
+}
