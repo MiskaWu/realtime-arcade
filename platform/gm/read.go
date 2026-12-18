@@ -27,6 +27,7 @@ type Adjustment struct {
 	Reason     string     // 提出時寫的原因
 	By         OperatorID // 提出或直接調整的人
 	ApprovedBy OperatorID // 核准的人；直接生效的沒有
+	TakenBy    OperatorID // 原帳號沒有完成、由別人接手時，是接手的人
 	Demo       bool       // 生效那一筆是示範身分做的
 }
 
@@ -78,8 +79,14 @@ func (s *Service) adjustments(ctx context.Context, a Actor, g GameID, p PlayerID
 		if err != nil {
 			return nil, err
 		}
+		by := map[CommandID]OperatorID{} // 每道指令是誰下的：第一筆紀錄的帳號（結果可能是接手的人寫的）
+		for _, r := range rs {
+			if _, seen := by[r.Command]; !seen {
+				by[r.Command] = r.Actor
+			}
+		}
 		for _, r := range slices.Backward(rs) {
-			if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p {
+			if in, adj, ok := effective(r, by[r.Command], reqs); ok && in.Game == g && in.Player == p {
 				out = append(out, adj)
 			}
 		}
@@ -89,13 +96,17 @@ func (s *Service) adjustments(ctx context.Context, a Actor, g GameID, p PlayerID
 }
 
 // effective 從一筆紀錄讀出它生效的調整與提出時的內容：直接生效的調整讀它自己，核准讀它套用的那筆申請。
-// 其他紀錄（被拒、成為申請、意圖、駁回）沒有生效的調整。
-func effective(r Record, reqs map[RequestID]*Request) (Input, Adjustment, bool) {
+// 其他紀錄（被拒、成為申請、意圖、駁回）沒有生效的調整。by 是下這道指令的人。
+func effective(r Record, by OperatorID, reqs map[RequestID]*Request) (Input, Adjustment, bool) {
 	if r.Outcome != OutcomeDone {
 		return Input{}, Adjustment{}, false
 	}
+	var taken OperatorID
+	if r.Actor != by {
+		taken = r.Actor
+	}
 	if r.Action == ActionAdjust {
-		return r.Input, Adjustment{At: r.At, Command: r.Command, Amount: r.Input.Amount, Reason: r.Input.Reason, By: r.Actor, Demo: r.Demo}, true
+		return r.Input, Adjustment{At: r.At, Command: r.Command, Amount: r.Input.Amount, Reason: r.Input.Reason, By: by, TakenBy: taken, Demo: r.Demo}, true
 	}
 	req, ok := reqs[r.Request]
 	if r.Action != ActionApprove || !ok || req.Action != ActionAdjust {
@@ -103,7 +114,7 @@ func effective(r Record, reqs map[RequestID]*Request) (Input, Adjustment, bool) 
 	}
 	return req.Input, Adjustment{
 		At: r.At, Command: r.Command, Request: req.ID, Amount: req.Input.Amount, Reason: req.Input.Reason,
-		By: req.Requester, ApprovedBy: r.Actor, Demo: r.Demo,
+		By: req.Requester, ApprovedBy: by, TakenBy: taken, Demo: r.Demo,
 	}, true
 }
 
@@ -124,7 +135,7 @@ func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int
 }
 
 // Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷）。
-// 提出它的帳號用同一個編號重送就會完成；這裡只讀，不替任何人完成（審查 S-2）。
+// 提出它的帳號用同一個編號重送就會完成，帳號停用了就由核准人接手（TakeOver）；這裡只讀，不替任何人完成（審查 S-2）。
 func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
 	if err := authorize(a, ActionViewAudit); err != nil {
 		return nil, err

@@ -34,6 +34,7 @@ const (
 	ActionRTPSwitch    Action = "game.rtp"
 	ActionApprove      Action = "request.approve"
 	ActionReject       Action = "request.reject"
+	ActionTakeOver     Action = "command.takeover"
 )
 
 // 角色設定的錯。
@@ -51,7 +52,7 @@ type part uint8
 const (
 	none    part = iota
 	propose      // 可能成為申請（超過門檻的調整、RTP 切換）
-	decide       // 核准或駁回申請
+	decide       // 核准或駁回申請，或接手完成別人的決定
 )
 
 // grant 是權限表的一列：一個動作、它會不會改變狀態、它在申請流程裡的位置、每個角色允不允許（和 roles 同順序）。
@@ -83,6 +84,7 @@ var table = [...]grant{
 	{ActionRTPSwitch, write, propose, [...]bool{deny, deny, allow, deny}},
 	{ActionApprove, write, decide, [...]bool{deny, deny, deny, allow}},
 	{ActionReject, write, decide, [...]bool{deny, deny, deny, allow}},
+	{ActionTakeOver, write, decide, [...]bool{deny, deny, deny, allow}},
 }
 
 // Roles 列出全部角色，順序同權限表的欄。回的是副本。
@@ -136,7 +138,7 @@ func lookup(a Action) (grant, bool) {
 // Proposes 回答這個動作會不會成為申請（要另一個人決定）。
 func Proposes(a Action) bool { return partOf(a) == propose }
 
-// Decides 回答這個動作是不是決定申請（核准或駁回）。
+// Decides 回答這個動作是不是只有核准的人能做的：核准、駁回、接手。
 func Decides(a Action) bool { return partOf(a) == decide }
 
 // CheckRoles 檢查一個帳號的角色組合：不認得的角色回 ErrUnknownRole；

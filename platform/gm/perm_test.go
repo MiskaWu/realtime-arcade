@@ -108,8 +108,8 @@ func TestMatrixMatchesSpec(t *testing.T) {
 	if !slices.Equal(specActions, gm.Actions()) {
 		t.Fatalf("動作：規格 %v，程式 %v", specActions, gm.Actions())
 	}
-	if n := len(s.roles) * len(s.rows); n != 40 {
-		t.Fatalf("規格有 %d 格，README 寫的是 40 格；兩邊要一起改", n)
+	if n := len(s.roles) * len(s.rows); n != 44 {
+		t.Fatalf("規格有 %d 格，README 寫的是 44 格；兩邊要一起改", n)
 	}
 	for _, row := range s.rows {
 		if got := gm.IsWrite(row.action); got != row.write {

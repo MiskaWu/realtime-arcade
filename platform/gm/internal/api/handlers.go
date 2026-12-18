@@ -215,15 +215,6 @@ func (a *API) audit(w http.ResponseWriter, r *http.Request, c caller) {
 	writeJSON(w, http.StatusOK, map[string]any{"records": a.recordsOf(rs), "next": next})
 }
 
-func (a *API) dangling(w http.ResponseWriter, r *http.Request, c caller) {
-	rs, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
-	if err != nil {
-		a.readFailed(w, r, c, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"records": a.recordsOf(rs)})
-}
-
 // readFailed 回讀取的錯誤代碼；讀取不寫稽核紀錄，被拒的讀取記在日誌。
 func (a *API) readFailed(w http.ResponseWriter, r *http.Request, c caller, err error) {
 	status, code := readStatus(err)
@@ -309,6 +300,8 @@ var commandErrors = [...]struct {
 }{
 	{gm.ErrInvalid, http.StatusBadRequest, "invalid", noHint},
 	{gm.ErrKeyConflict, http.StatusConflict, "key_conflict", noHint},
+	{gm.ErrNoIntent, http.StatusNotFound, "no_intent", noHint},
+	{gm.ErrOwnIntent, http.StatusConflict, "own_intent", noHint},
 	{gm.ErrIntentHeld, http.StatusServiceUnavailable, "writes_disabled", retrySame},
 	{gm.ErrWritesDisabled, http.StatusServiceUnavailable, "writes_disabled", noRetry},
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal", noRetry},
@@ -319,6 +312,11 @@ var commandErrors = [...]struct {
 // 其他錯誤沒有留下結果，照 commandErrors 回代碼，並寫日誌（審查 S-1：沒有稽核紀錄的拒絕也要查得到）。
 func (a *API) do(w http.ResponseWriter, r *http.Request, c caller, cmd gm.Command) {
 	res, err := a.cfg.Service.Do(r.Context(), c.sess.actor, cmd)
+	a.reply(w, r, c, res, err)
+}
+
+// reply 把一道指令（或接手）的結果寫成回應，規則見 do。
+func (a *API) reply(w http.ResponseWriter, r *http.Request, c caller, res gm.Result, err error) {
 	if res.Outcome != "" {
 		writeJSON(w, http.StatusOK, resultBody{
 			Command: string(res.Command), Outcome: string(res.Outcome), Code: string(res.Code),

@@ -4,7 +4,7 @@
 // 測試帳號的金鑰每次現場產生、只留在這個行程的記憶體；寫到磁碟的只有雜湊（帳號設定檔），測試結束就刪。
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -146,6 +146,28 @@ export class Gm {
 
   async restart(): Promise<void> {
     await this.stop();
+    await this.start();
+  }
+
+  /**
+   * 造出「寫了決定、還沒寫結果，帳號就停用了」：停服務，拿掉稽核檔最後一行（那道指令的結果），把帳號標成停用，再起服務。
+   * 帳是記憶體的替身，重開就歸零，所以接手之後帳上只有接手記的那一筆。
+   */
+  async strand(who: Who): Promise<void> {
+    await this.stop();
+    const audit = join(this.dir, 'audit.jsonl');
+    const lines = readFileSync(audit, 'utf8').trimEnd().split('\n');
+    // 最後兩行要是同一道指令的「套用中」與結果：登入也寫進這個檔，中間夾了一筆登入就會剪錯行
+    const [intent, result] = lines
+      .slice(-2)
+      .map((l) => JSON.parse(l) as { command: string; outcome: string });
+    expect(intent?.outcome, '倒數第二行是套用中的意圖').toBe('applying');
+    expect(result?.command, '最後一行是那道指令的結果').toBe(intent?.command);
+    writeFileSync(audit, lines.slice(0, -1).join('\n') + '\n', { mode: 0o600 });
+    const accounts = join(this.dir, 'accounts.yaml');
+    const id = `  - id: ${ACCOUNTS[who].id}\n`;
+    const text = readFileSync(accounts, 'utf8').replace(id, id + '    disabled: true\n');
+    writeFileSync(accounts, text, { mode: 0o600 });
     await this.start();
   }
 

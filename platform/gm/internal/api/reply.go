@@ -88,6 +88,8 @@ type adjustmentBody struct {
 	ByName         string    `json:"by_name,omitempty"`
 	ApprovedBy     string    `json:"approved_by,omitempty"`
 	ApprovedByName string    `json:"approved_by_name,omitempty"`
+	TakenBy        string    `json:"taken_by,omitempty"` // 原帳號沒有完成、由別人接手時
+	TakenByName    string    `json:"taken_by_name,omitempty"`
 	Demo           bool      `json:"demo"`
 }
 
@@ -106,7 +108,8 @@ func (a *API) playerOf(v gm.PlayerView, g Game) playerBody {
 	for _, adj := range v.Adjustments {
 		out.Adjustments = append(out.Adjustments, adjustmentBody{
 			At: adj.At, Command: string(adj.Command), Request: string(adj.Request), Amount: adj.Amount, Reason: adj.Reason,
-			By: string(adj.By), ByName: a.nameOf(adj.By), ApprovedBy: string(adj.ApprovedBy), ApprovedByName: a.nameOf(adj.ApprovedBy), Demo: adj.Demo,
+			By: string(adj.By), ByName: a.nameOf(adj.By), ApprovedBy: string(adj.ApprovedBy), ApprovedByName: a.nameOf(adj.ApprovedBy),
+			TakenBy: string(adj.TakenBy), TakenByName: a.nameOf(adj.TakenBy), Demo: adj.Demo,
 		})
 	}
 	return out
@@ -128,6 +131,8 @@ type requestBody struct {
 	DecidedByName string    `json:"decided_by_name,omitempty"`
 	DecidedAt     time.Time `json:"decided_at,omitzero"`
 	Note          string    `json:"note,omitempty"`
+	TakenBy       string    `json:"taken_by,omitempty"`
+	TakenByName   string    `json:"taken_by_name,omitempty"`
 }
 
 func (a *API) requestOf(r gm.Request) requestBody {
@@ -135,6 +140,7 @@ func (a *API) requestOf(r gm.Request) requestBody {
 		ID: string(r.ID), Action: string(r.Action), Game: r.Input.Game, Player: string(r.Input.Player), Amount: r.Input.Amount, Reason: r.Input.Reason,
 		Requester: string(r.Requester), RequesterName: a.nameOf(r.Requester), CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, State: string(r.State),
 		DecidedBy: string(r.DecidedBy), DecidedByName: a.nameOf(r.DecidedBy), DecidedAt: r.DecidedAt, Note: r.Note,
+		TakenBy: string(r.TakenBy), TakenByName: a.nameOf(r.TakenBy),
 	}
 }
 
