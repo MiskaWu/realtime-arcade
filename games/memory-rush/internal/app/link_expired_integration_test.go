@@ -62,10 +62,12 @@ func TestExpiredLinkStillServesPlayers(t *testing.T) {
 				}
 				return ln
 			}
-			s, g := listen(), listen() // 拿兩個空的埠號再放掉：下面驗證沒有人在上面聽
-			ports := []net.Addr{s.Addr(), g.Addr()}
+			// 統計與 GM 的埠由測試占到結束（lessons L-916）：伺服器要開哪一個，Start 都綁不上、Serve 回錯誤（同
+			// TestServeClosesWhenStatsLinkCannotStart），所以 Serve 起得來就是兩個都沒開。不能拿了號碼就放掉再連過去驗：
+			// 放掉的號碼會被下面的公開埠、管理埠或同時在跑的別的測試拿去，連得上的就不是內部監聽。
+			s, g := listen(), listen()
+			defer func() { _, _ = s.Close(), g.Close() }()
 			cfg := bothLinks(t, svclinktest.NewCA(t), uint16(s.Addr().(*net.TCPAddr).Port), uint16(g.Addr().(*net.TCPAddr).Port))
-			_, _ = s.Close(), g.Close()
 			tt.mod(&cfg)
 
 			started := make(chan struct{})
@@ -98,11 +100,9 @@ func TestExpiredLinkStillServesPlayers(t *testing.T) {
 			if res.StatusCode != http.StatusOK {
 				t.Errorf("玩家要登入得了（200），得 %d", res.StatusCode)
 			}
-			var d net.Dialer
-			for _, p := range ports {
-				if c, err := d.DialContext(t.Context(), "tcp4", p.String()); err == nil {
-					_ = c.Close()
-					t.Errorf("內部監聽不得開在 %s", p)
+			for _, k := range []string{"stats", "gm"} {
+				if v, ok := logs.attr("伺服器啟動", k); ok {
+					t.Errorf("內部監聽不得開：啟動日誌記了 %s=%v", k, v)
 				}
 			}
 			if got := logs.errors(); len(got) != 1 || !strings.Contains(got[0], "過期") || strings.Contains(got[0], "PRIVATE KEY") {

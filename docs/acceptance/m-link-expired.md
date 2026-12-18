@@ -8,7 +8,7 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| LE1 | 憑據過期（葉憑證過期，或葉憑證與 CA 都過期）時伺服器照常啟動，公開埠收得到玩家；統計監聽與 GM 監聽都不開，它們的埠沒有人在聽；關機照常 | `TestExpiredLinkStillServesPlayers` |
+| LE1 | 憑據過期（葉憑證過期，或葉憑證與 CA 都過期）時伺服器照常啟動，公開埠收得到玩家；統計監聽與 GM 監聽都不開，伺服器沒有去綁它們的埠；關機照常 | `TestExpiredLinkStillServesPlayers`（兩個埠由測試占住，伺服器要綁就起不來；啟動日誌沒有它們的位址；lessons L-916） |
 | LE2 | 記恰好一筆 Error，寫明過期、哪些監聽沒開、要整組重發並重新部署；兩個監聽共用一份憑據，不各記一筆；不記憑據的內容 | `TestExpiredLinkStillServesPlayers` |
 | LE3 | 只放寬過期：還沒生效，或過期之外另有一處不對（別款的身分、用戶端憑證、私鑰對不上、CA 沒簽它、檔案壞掉、找不到 edge 位址），照舊不啟動。統計與 GM 各自單獨開時都一樣 | `TestExpiredLinkOnlyExcusesExpiry` |
 | LE4 | 憑據沒過期時行為不變 | `TestStatsLink`、`TestServeOpensStatsLink`、`TestStatsLinkFailsFast`、`TestServeOpensGMLinkAndClosesItFirst` |
