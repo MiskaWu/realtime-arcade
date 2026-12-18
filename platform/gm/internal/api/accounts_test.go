@@ -200,8 +200,8 @@ func (l *failOnce) Post(ctx context.Context, tx gm.Tx) error {
 }
 
 // 停用的帳號什麼指令都送不進來，連重送自己懸著的意圖也不行（P-24 的修法：擋在登入層）。停用要改帳號設定、重新部署：
-// 新的服務程式讀到停用，登入就失敗；登入都存在記憶體，重新部署之後舊的權杖全部失效。懸著的意圖留給核准人看見（Dangling）。
-func TestDisabledAccountCannotRetry(t *testing.T) {
+// 新的服務程式讀到停用，登入就失敗；登入都存在記憶體，重新部署之後舊的權杖全部失效。懸著的意圖由核准人接手完成（決策 10）；帳號還能用的時候不給接手，讓做決定的人自己重送。
+func TestDisabledAccountIsTakenOver(t *testing.T) {
 	t.Parallel()
 	c := &clock{now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}
 	book := &failOnce{Ledger: memstore.NewLedger()}
@@ -231,6 +231,14 @@ func TestDisabledAccountCannotRetry(t *testing.T) {
 		t.Fatalf("帳本逾時：%d %v，要 503、用同一個編號重送", r.status, r.body)
 	}
 
+	takeOver := map[string]any{"command": "ops-ming:c0ffee00c0ffee00"}
+	ap := before.mustSignIn("ap-fang", key(2))
+	if d := before.call(http.MethodGet, "/v1/audit/dangling", ap, nil); !strings.Contains(d.raw, `"stuck":false`) {
+		t.Errorf("帳號還能用，不算卡住：%s", d.raw)
+	}
+	wantStatus(t, before.call(http.MethodPost, "/v1/takeover", ap, takeOver), http.StatusConflict, "account_active")
+	wantStatus(t, before.call(http.MethodPost, "/v1/takeover", ops, takeOver), http.StatusForbidden, "forbidden")
+
 	disabled := append([]api.Account{}, accounts...)
 	disabled[0].Disabled = true
 	after := build(disabled) // 改設定、重新部署
@@ -243,10 +251,49 @@ func TestDisabledAccountCannotRetry(t *testing.T) {
 	if v, _ := book.Balance(t.Context(), mustWallet(t, "p1")); v != 100 {
 		t.Errorf("停用的帳號沒能重送，餘額 %d，要 100", v)
 	}
-	ap := after.mustSignIn("ap-fang", key(2))
-	d := after.call(http.MethodGet, "/v1/audit/dangling", ap, nil)
-	if !strings.Contains(d.raw, `"ops-ming"`) {
+	ap = after.mustSignIn("ap-fang", key(2))
+	if d := after.call(http.MethodGet, "/v1/audit/dangling", ap, nil); !strings.Contains(d.raw, `"ops-ming"`) || !strings.Contains(d.raw, `"stuck":true`) {
 		t.Errorf("核准人要看得到停用帳號懸著的意圖：%s", d.raw)
+	}
+	wantStatus(t, after.call(http.MethodPost, "/v1/takeover", ap, map[string]any{"command": "ops-ming:0000000000000000"}), http.StatusNotFound, "no_intent")
+	for _, replay := range []bool{false, true} { // 再按一次回同一個結果，不再碰帳本：遊戲這時連不上也一樣
+		if replay {
+			book.mu.Lock()
+			book.done = false // 下一次記帳會失敗
+			book.mu.Unlock()
+		}
+		if r := after.call(http.MethodPost, "/v1/takeover", ap, takeOver); r.status != http.StatusOK || r.body["outcome"] != "done" || r.body["replay"] != replay {
+			t.Fatalf("接手：%d %v，要生效、replay 是 %t", r.status, r.body, replay)
+		}
+	}
+	if v, _ := book.Balance(t.Context(), mustWallet(t, "p1")); v != 400 {
+		t.Errorf("接手之後餘額 %d，要 400", v)
+	}
+	if p := after.call(http.MethodGet, "/v1/players/baccarat/p1", ap, nil); !strings.Contains(p.raw, `"by_name":"阿明"`) || !strings.Contains(p.raw, `"taken_by_name":"小芳"`) {
+		t.Errorf("調整明細要寫誰提出、誰接手：%s", p.raw)
+	}
+	if d := after.call(http.MethodGet, "/v1/audit/dangling", ap, nil); strings.Contains(d.raw, "ops-ming") {
+		t.Errorf("接手之後不該還懸著：%s", d.raw)
+	}
+}
+
+// 驗收 g-gm-takeover TO5：停用的、從設定拿掉的帳號留下的意圖才給接手；還能用的與示範身分不給（示範身分不會停用，
+// 用同一個編號重送就會完成）。
+func TestWhoIsGone(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, api.EnvNext, func(c *api.Config) { c.Accounts = accounts })
+	for name, c := range map[string]struct {
+		rec  gm.Record
+		want bool
+	}{
+		"還能用":   {gm.Record{Actor: "ops-ming"}, false},
+		"停用":    {gm.Record{Actor: "cs-gone"}, true},
+		"從設定拿掉": {gm.Record{Actor: "ops-left"}, true},
+		"示範身分":  {gm.Record{Actor: "demo-zhe", Demo: true}, false},
+	} {
+		if got := h.api.Gone(c.rec); got != c.want {
+			t.Errorf("%s：算停用 %t，要 %t", name, got, c.want)
+		}
 	}
 }
 

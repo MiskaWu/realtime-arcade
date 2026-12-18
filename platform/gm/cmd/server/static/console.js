@@ -532,6 +532,9 @@
     describeGame();
     resetMatches();
     requests = [];
+    stuck = [];
+    stuckList.textContent = "";
+    stuckBox.hidden = true;
     decisions.clear();
     asking.clear();
     reqList.textContent = "";
@@ -653,7 +656,8 @@
         put(tr, "src", "直接調整");
       }
       const by = a.by_name || a.by;
-      const who = a.approved_by ? "提出：" + by + "，核准：" + (a.approved_by_name || a.approved_by) : by;
+      const taken = a.taken_by ? "，接手：" + (a.taken_by_name || a.taken_by) : "";
+      const who = (a.approved_by ? "提出：" + by + "，核准：" + (a.approved_by_name || a.approved_by) : by) + taken;
       put(tr, "what", a.reason + "（" + who + "）" + (a.demo ? "・示範" : ""));
       const amt = part(tr, "amount");
       amt.textContent = signed(a.amount);
@@ -1483,7 +1487,10 @@
   const reqEmpty = byId("req-empty");
   const reqMsg = byId("req-msg");
   const openCount = byId("open-count");
+  const stuckBox = byId("stuck");
+  const stuckList = byId("stuck-list");
   let requests = []; // GET /v1/requests 的 requests
+  let stuck = []; // 停用的帳號留下、等人接手的指令（GET /v1/audit/dangling 裡 stuck 的）
   const decisions = new Map(); // 申請編號 → 結果不明、要用同一個編號重送的決定 { id, kind, note }
   const asking = new Map(); // 申請編號 → 開著的確認步驟 { kind, note }（重新整理清單時保留）
   const expiredAt = (q) => Date.parse(q.expires_at) <= Date.now();
@@ -1497,7 +1504,7 @@
   };
 
   const renderCount = () => {
-    const n = requests.filter((q) => q.state === "pending" && !expiredAt(q)).length;
+    const n = requests.filter((q) => q.state === "pending" && !expiredAt(q)).length + stuck.length;
     openCount.textContent = String(n);
     openCount.classList.toggle("zero", n === 0);
   };
@@ -1525,7 +1532,8 @@
       amt.textContent = signed(q.amount);
       tint(amt, q.amount);
       put(li, "player", q.player);
-      const by = q.decided_by ? "（" + (q.decided_by_name || q.decided_by) + "）" : "";
+      const taken = q.taken_by ? "，" + (q.taken_by_name || q.taken_by) + "接手完成" : "";
+      const by = q.decided_by ? "（" + (q.decided_by_name || q.decided_by) + taken + "）" : "";
       put(li, "line", label(names.state, q.state) + by + (q.note ? "：" + q.note : ""));
       reqDone.append(li);
     }
@@ -1563,7 +1571,7 @@
     const reject = can("request.reject");
     let why = "";
     if (q.state === "approving") {
-      why = "核准了、正在記帳；原本的核准人用同一個編號重送就會完成。";
+      why = stuck.some((s) => s.request === q.id) ? "核准的人停用了，帳還沒有結果；在上面「卡住的調整」接手完成。" : "核准了、正在記帳；原本的核准人用同一個編號重送就會完成。";
     } else if (expiredAt(q)) {
       why = "過了有效期限：沒有人決定，不會生效。";
     } else if (own) {
@@ -1703,6 +1711,98 @@
     return el;
   };
 
+  // stuckCard 是一筆等人接手的指令：直接調整看它自己的內容，核准看它核准的那筆申請。
+  const stuckCard = (rec) => {
+    const el = clone("tpl-stuck");
+    const q = rec.request ? requests.find((x) => x.id === rec.request) : undefined;
+    const what = q || rec;
+    putId(el, "id", rec.request || rec.command, rec.request ? "申請 " : "");
+    put(el, "at", taipei(rec.at));
+    const amt = part(el, "amount");
+    amt.textContent = signed(what.amount || 0);
+    tint(amt, what.amount || 0);
+    const link = part(el, "player");
+    link.textContent = what.player || "";
+    link.setAttribute("aria-label", "查看" + gameName(what.game) + "玩家 " + what.player);
+    link.addEventListener("click", () => openPlayer(what.game, what.player));
+    put(el, "game", gameName(what.game));
+    const who = rec.actor_name || rec.actor;
+    put(el, "who", who + "（已停用）" + (q ? "核准，" + (q.requester_name || q.requester) + "提出" : "直接調整"));
+    put(el, "reason", what.reason || "");
+    put(el, "confirm-text", "照" + who + "的決定完成：給 " + what.player + (what.amount > 0 ? " 補發 " : " 扣回 ") + plain(Math.abs(what.amount || 0)) + "。稽核紀錄會寫是你接手的，完成後不能撤回。");
+    const decide = part(el, "decide");
+    const confirm = part(el, "confirm");
+    const say = part(el, "msg");
+    const askBtn = el.querySelector('[data-act="ask"]');
+    const go = el.querySelector('[data-act="confirm"]');
+    askBtn.addEventListener("click", () => {
+      decide.hidden = true;
+      confirm.hidden = false;
+      go.focus();
+    });
+    el.querySelector('[data-act="cancel"]').addEventListener("click", () => {
+      confirm.hidden = true;
+      decide.hidden = false;
+      note(say, "");
+      askBtn.focus();
+    });
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      go.textContent = "送出中…";
+      let r = null;
+      try {
+        r = await send("POST", "takeover", { command: rec.command });
+      } catch {
+        r = null;
+      }
+      go.disabled = false;
+      go.textContent = "確定接手";
+      if (r && r.status === 401) {
+        return;
+      }
+      const out = r && r.status === 200 && r.data ? r.data : null;
+      const line = what.player + " " + signed(what.amount || 0);
+      if (out) {
+        note(reqMsg, out.outcome === "done" ? "已接手 " + line + "，帳已記上。" : "接手了 " + line + "，但套用時被拒：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。", out.outcome === "done" ? "ok" : undefined);
+        confirm.hidden = true;
+        await loadRequests(false);
+        reqMsg.focus();
+        if (player && player.player === what.player && player.game === what.game) {
+          loadPlayer(what.game, what.player);
+        }
+        return;
+      }
+      if (unknown(r)) {
+        note(say, (r ? "GM 服務或遊戲的帳沒有回應" : "連不上 GM 服務") + "，還沒有結果。可以再按一次，不會記兩次；一直沒有結果就要查遊戲那邊的帳。");
+        return;
+      }
+      note(say, r.data && r.data.code === "account_active" ? "原本的帳號還能用，讓他自己重送。" : r.status === 404 ? "這一筆已經有結果了，按「重新整理」。" : writeFail(r.status, r.data));
+    });
+    return el;
+  };
+
+  // loadStuck 讀停用的帳號留下的指令；只有能接手的人讀。讀不到就照上一次的，不擋申請清單。
+  const loadStuck = async () => {
+    if (!can("command.takeover")) {
+      return;
+    }
+    try {
+      const r = await send("GET", "audit/dangling");
+      if (r.status === 200 && r.data) {
+        stuck = (r.data.records || []).filter((rec) => rec.stuck);
+      }
+    } catch {
+      // 連不上時申請清單自己會說
+    }
+  };
+  const renderStuck = () => {
+    stuckList.textContent = "";
+    for (const rec of stuck) {
+      stuckList.append(stuckCard(rec));
+    }
+    stuckBox.hidden = stuck.length === 0;
+  };
+
   // balanceLine 在核准的確認步驟補上玩家目前的餘額與核准後的餘額（看得到玩家的角色才讀）。
   const balanceLine = async (q, el) => {
     if (!can("player.view")) {
@@ -1744,11 +1844,16 @@
       return;
     }
     requests = r.data.requests || [];
-    const typing = asking.size > 0 || reqList.contains(document.activeElement);
+    await loadStuck();
+    if (!me) {
+      return; // 讀的時候登出了
+    }
+    const typing = asking.size > 0 || reqList.contains(document.activeElement) || stuckList.contains(document.activeElement);
     if (quiet && typing) {
       renderCount();
       return;
     }
+    renderStuck();
     renderRequests();
   };
   byId("req-refresh").addEventListener("click", () => {

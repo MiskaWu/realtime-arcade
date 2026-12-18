@@ -36,7 +36,7 @@ declare module 'node:crypto' {
 }
 
 declare module 'node:fs' {
-  export function readFileSync(path: URL, encoding: 'utf8'): string;
+  export function readFileSync(path: URL | string, encoding: 'utf8'): string;
   export function existsSync(path: string): boolean;
   export function mkdtempSync(prefix: string): string;
   export function rmSync(path: string, options: { recursive: boolean; force: boolean }): void;

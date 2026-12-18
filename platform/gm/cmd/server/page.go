@@ -45,6 +45,7 @@ var actionLabels = map[gm.Action]string{
 	gm.ActionRTPSwitch:    "RTP 版本切換",
 	gm.ActionApprove:      "核准申請",
 	gm.ActionReject:       "駁回申請",
+	gm.ActionTakeOver:     "接手",
 	gm.ActionSignIn:       "登入", // 不在權限表上，只出現在稽核紀錄
 }
 

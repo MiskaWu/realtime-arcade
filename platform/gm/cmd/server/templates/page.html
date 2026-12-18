@@ -197,6 +197,11 @@
       <div class="view-head"><h2 id="req-title" tabindex="-1">待決申請</h2><button type="button" class="btn secondary" id="req-refresh">重新整理</button></div>
       <p class="note" id="req-note"></p>
       <p class="msg" id="req-msg" role="status" hidden></p>
+      <div class="stuck" id="stuck" hidden>
+        <h3 id="stuck-title">卡住的調整</h3>
+        <p class="note">下決定的帳號停用了，帳可能還沒記、也可能記了沒寫結果。接手會照原本的決定完成，不會記兩次。</p>
+        <div class="cards" id="stuck-list" role="group" aria-labelledby="stuck-title"></div>
+      </div>
       <p class="empty" id="req-empty" hidden>目前沒有待決申請。超過門檻的調整送出後會出現在這裡。</p>
       <div class="cards" id="req-list"></div>
       <h3 id="done-title" hidden>已處理</h3>
@@ -267,6 +272,17 @@
     <label class="field"><span class="label" data-f="note-label"></span><input type="text" data-f="note-input" maxlength="166" autocomplete="off"></label>
     <p class="hint bad" data-f="confirm-err" hidden></p>
     <div class="actions"><button type="button" class="btn secondary" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="confirm"></button></div>
+  </div>
+  <p class="msg" data-f="msg" role="status" hidden></p>
+</article></template>
+<template id="tpl-stuck"><article class="req">
+  <div class="req-head"><span class="mono" data-f="id"></span><span class="hint" data-f="at"></span></div>
+  <div class="req-main"><span class="amount" data-f="amount"></span><button type="button" class="linkbtn mono" data-f="player"></button><span class="hint" data-f="game"></span></div>
+  <p class="req-body"><span data-f="who"></span><br>原因：<span data-f="reason"></span></p>
+  <div class="actions" data-f="decide"><button type="button" class="btn primary" data-act="ask">接手完成</button></div>
+  <div class="confirm" data-f="confirm" hidden>
+    <p class="confirm-text" data-f="confirm-text"></p>
+    <div class="actions"><button type="button" class="btn secondary" data-act="cancel">取消</button><button type="button" class="btn primary" data-act="confirm">確定接手</button></div>
   </div>
   <p class="msg" data-f="msg" role="status" hidden></p>
 </article></template>
