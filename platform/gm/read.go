@@ -144,19 +144,44 @@ func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int
 	return rs, nil
 }
 
-// Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷）。
+// DanglingIntent 是一筆懸著的意圖，連同完成它會記的帳。看的人只讀這一份就知道給誰多少，不必再從申請清單對：
+// 兩份分開讀，對不上時只能猜（lessons L-1320）。
+type DanglingIntent struct {
+	Record
+	Applies   Input      // 完成時記的帳：直接調整是意圖自己的內容，核准是它核准的那筆申請提出時的內容
+	Requester OperatorID // 核准的那筆申請是誰提出的；直接調整是空的
+}
+
+// Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷），帶著完成時會記的帳。
 // 提出它的帳號用同一個編號重送就會完成，帳號停用了就由核准人接手（TakeOver）；這裡只讀，不替任何人完成（審查 S-2）。
-func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
+func (s *Service) Dangling(ctx context.Context, a Actor) ([]DanglingIntent, error) {
 	if err := authorize(a, ActionViewAudit); err != nil {
 		return nil, err
 	}
-	var out []Record
+	var out []DanglingIntent
 	for _, log := range s.seen(a) {
 		rs, err := log.List(ctx, Filter{Dangling: true}) // 只取懸著的：列整份會每一筆都複製一份
 		if err != nil {
 			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 		}
-		out = append(out, rs...)
+		var reqs map[RequestID]*Request // 有懸著的核准才讀申請：讀申請要把申請的進展列一遍
+		for _, r := range rs {
+			d := DanglingIntent{Record: r, Applies: r.Input}
+			if r.Action == ActionApprove {
+				if reqs == nil {
+					// 照寫下它的那一份看得到的申請找（seen 只看是不是示範），和它重送、被接手時套用的是同一筆
+					if reqs, _, err = s.requests(ctx, Actor{Demo: r.Demo}); err != nil {
+						return nil, err
+					}
+				}
+				req, err := approved(r, reqs)
+				if err != nil {
+					return nil, err
+				}
+				d.Applies, d.Requester = req.Input, req.Requester
+			}
+			out = append(out, d)
+		}
 	}
 	return out, nil
 }
