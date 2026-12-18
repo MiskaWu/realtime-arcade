@@ -332,6 +332,126 @@ func TestDanglingShowsWhatItApplies(t *testing.T) {
 	}
 }
 
+// movingBook 是分位子的遊戲帳本的替身：Pin 回現在的位子標記，交易帶的標記不同就回換了位子。
+// restartTo 有值時，取完標記之後遊戲馬上重開成那個標記；fail 大於 0 時 Post 回逾時、不記帳。
+type movingBook struct {
+	*memstore.Ledger
+
+	mu        sync.Mutex
+	at        string
+	restartTo string
+	fail      int
+}
+
+func (b *movingBook) Pin(context.Context) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	pin := b.at
+	if b.restartTo != "" {
+		b.at, b.restartTo = b.restartTo, ""
+	}
+	return pin, nil
+}
+
+func (b *movingBook) Post(ctx context.Context, tx gm.Tx) error {
+	b.mu.Lock()
+	at, fail := b.at, b.fail
+	if fail > 0 {
+		b.fail--
+	}
+	b.mu.Unlock()
+	switch {
+	case tx.Pin != at:
+		return gm.ErrLedgerTargetChanged
+	case fail > 0:
+		return errors.New("逾時")
+	}
+	return b.Ledger.Post(ctx, tx)
+}
+
+// 驗收 g-gm-closeout CO1、CO5、CO6：遊戲重開過，重送回 409 target_changed、不標重送；懸著的意圖標 moved，
+// 核准人查帳結案寫下結果。只有核准角色能結，原帳號還能用、遊戲也沒換位子的不給結（他自己重送就會完成）；
+// 被擋的結案記日誌；結果紀錄的備註在稽核紀錄裡看得到。
+func TestCloseOutOverAPI(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}
+	book := &movingBook{Ledger: memstore.NewLedger(), at: "a/1"}
+	if err := book.Grant(t.Context(), "p1", 1_000); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: book, slots: memstore.NewLedger()}, Audit: memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	a, err := api.New(api.Config{
+		Service: svc, Games: []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機"}},
+		Env: api.EnvNext, Clock: c, Accounts: accounts, Log: slog.New(slog.NewTextHandler(&log, nil)),
+		Limits: api.Limits{Threshold: 1_000, Limit: 100_000, Window: time.Hour, TTL: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, api: a, clock: c}
+	ops, ap := h.mustSignIn("ops-ming", key(1)), h.mustSignIn("ap-fang", key(2))
+	adjust := func(id string) map[string]any {
+		return map[string]any{"id": id, "game": "baccarat", "player": "p1", "amount": 300, "reason": "斷線補償"}
+	}
+
+	book.mu.Lock()
+	book.fail = 1
+	book.mu.Unlock()
+	if r := h.call(http.MethodPost, "/v1/adjust", ops, adjust("c0ffee00c0ffee01")); r.status != http.StatusServiceUnavailable || r.body["retry_same_id"] != true {
+		t.Fatalf("逾時：%d %v，要 503、用同一個編號重送", r.status, r.body)
+	}
+	closeOut := func(cmd, found, note string) map[string]any {
+		return map[string]any{"command": "ops-ming:" + cmd, "found": found, "note": note}
+	}
+	wantStatus(t, h.call(http.MethodPost, "/v1/closeout", ap, closeOut("c0ffee00c0ffee01", "applied", "查過")), http.StatusConflict, "account_active")
+
+	book.mu.Lock()
+	book.restartTo = "a/2"
+	book.mu.Unlock()
+	for range 2 { // 重送也一樣：不標重送
+		if r := h.call(http.MethodPost, "/v1/adjust", ops, adjust("c0ffee00c0ffee02")); r.status != http.StatusConflict || r.body["code"] != "target_changed" || r.body["retry_same_id"] != false {
+			t.Fatalf("換了位子：%d %v，要 409 target_changed、不標重送", r.status, r.body)
+		}
+	}
+	d := h.call(http.MethodGet, "/v1/audit/dangling", ap, nil)
+	if !strings.Contains(d.raw, `"command":"ops-ming:c0ffee00c0ffee02"`) || strings.Count(d.raw, `"moved":true`) != 2 {
+		t.Errorf("兩筆都要標 moved（重開之前逾時的那一筆也帶舊的標記，一樣完成不了）：%s", d.raw)
+	}
+	if !strings.Contains(d.raw, `"effect":"gm/ops-ming:c0ffee00c0ffee02"`) {
+		t.Errorf("要帶到遊戲那邊查的交易鍵：%s", d.raw)
+	}
+
+	wantStatus(t, h.call(http.MethodPost, "/v1/closeout", ops, closeOut("c0ffee00c0ffee02", "not_applied", "查過")), http.StatusForbidden, "forbidden")
+	for name, body := range map[string]map[string]any{
+		"沒有查到的結果": {"command": "ops-ming:c0ffee00c0ffee02", "note": "查過"},
+		"沒有備註":    {"command": "ops-ming:c0ffee00c0ffee02", "found": "applied"},
+		"結果不認得":   closeOut("c0ffee00c0ffee02", "maybe", "查過"),
+	} {
+		if r := h.call(http.MethodPost, "/v1/closeout", ap, body); r.status != http.StatusBadRequest {
+			t.Errorf("%s：%d %s，要 400", name, r.status, r.raw)
+		}
+	}
+	note := "查了百家樂的帳，沒有 gm/ops-ming:c0ffee00c0ffee02"
+	if r := h.call(http.MethodPost, "/v1/closeout", ap, closeOut("c0ffee00c0ffee02", "not_applied", note)); r.status != http.StatusOK || r.body["outcome"] != "refused" || r.body["code"] != "not_applied" {
+		t.Fatalf("結案：%d %v，要被拒、not_applied", r.status, r.body)
+	}
+	for code, who := range map[string]string{"account_active": "ap-fang", "forbidden": "ops-ming"} {
+		if !hasLine(log.String(), "code="+code, "actor="+who, "path=/v1/closeout") {
+			t.Errorf("結案被擋（%s）要記一行日誌：\n%s", code, log.String())
+		}
+	}
+	if d := h.call(http.MethodGet, "/v1/audit/dangling", ap, nil); strings.Contains(d.raw, "c0ffee00c0ffee02") {
+		t.Errorf("結案之後不該還懸著：%s", d.raw)
+	}
+	if l := h.call(http.MethodGet, "/v1/audit", ap, nil); !strings.Contains(l.raw, `"note":"`+note+`"`) {
+		t.Errorf("稽核紀錄要看得到結案的備註：%s", l.raw)
+	}
+}
+
 // 驗收 g-gm-takeover TO5：停用的、從設定拿掉的帳號留下的意圖才給接手；還能用的與示範身分不給（示範身分不會停用，
 // 用同一個編號重送就會完成）。
 func TestWhoIsGone(t *testing.T) {

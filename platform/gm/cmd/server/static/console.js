@@ -133,6 +133,11 @@
         return "GM 服務暫時讀不到資料（" + status + "），請稍後再試。";
     }
   };
+  // movedHint 是遊戲換了位子或重開過：這一筆有沒有生效不知道，重送也不會好，要核准人查帳結案（自己是核准人時要另一位）。
+  const movedHint = () =>
+    "遊戲換了位子或重開過，重送也完成不了；這筆有沒有生效要查遊戲那邊的帳，請" +
+    (can("command.closeout") ? "另一位核准人" : "核准人") +
+    "在「待決申請」的「卡住的調整」查帳結案。";
   // 寫入沒有留下結果的錯誤（結果不明的另外處理）。
   const writeFail = (status, data) => {
     switch (status) {
@@ -149,6 +154,9 @@
       case 413:
         return "內容不合規定（例如原因有看不見的字元或太長），沒有生效。";
       case 409:
+        if (data && data.code === "target_changed") {
+          return movedHint();
+        }
         return "這個指令編號已經用在別的內容，沒有生效；請再送一次。";
       case 403:
         return "你的帳號不能做這件事。";
@@ -542,6 +550,7 @@
     stuckBox.hidden = true;
     decisions.clear();
     asking.clear();
+    holding.clear();
     reqList.textContent = "";
     reqDone.textContent = "";
     note(reqMsg, "");
@@ -1467,6 +1476,14 @@
       showResult("bad", "沒有生效：" + label(names.code, out.code), "內容留著，改了可以再送。");
       return;
     }
+    if (r && r.data && r.data.code === "target_changed") {
+      held = null;
+      unlockAdjust();
+      clearAdjust();
+      refresh(false);
+      showResult("bad", "不確定有沒有生效", movedHint());
+      return;
+    }
     if (out || unknown(r)) {
       held = body;
       lockAdjust();
@@ -1498,6 +1515,7 @@
   let stuck = []; // 停用的帳號留下、等人接手的指令（GET /v1/audit/dangling 裡 stuck 的）
   const decisions = new Map(); // 申請編號 → 結果不明、要用同一個編號重送的決定 { id, kind, note }
   const asking = new Map(); // 申請編號 → 開著的確認步驟 { kind, note }（重新整理清單時保留）
+  const holding = new Map(); // 卡住的指令編號 → { step: 開著的 takeover 或 closeout, moved: 接手時才知道換了位子, found, note }（重新整理清單時保留）
   const expiredAt = (q) => Date.parse(q.expires_at) <= Date.now();
 
   const leftText = (q) => {
@@ -1576,7 +1594,12 @@
     const reject = can("request.reject");
     let why = "";
     if (q.state === "approving") {
-      why = stuck.some((s) => s.request === q.id) ? "核准的人停用了，帳還沒有結果；在上面「卡住的調整」接手完成。" : "核准了、正在記帳；原本的核准人用同一個編號重送就會完成。";
+      const s = stuck.find((x) => x.request === q.id);
+      why = !s
+        ? "核准了、正在記帳；原本的核准人用同一個編號重送就會完成。"
+        : s.moved
+          ? "遊戲換了位子或重開過，帳還沒有結果；" + (s.actor === me.id ? "要另一位核准人查過遊戲那邊的帳後結案。" : "在上面「卡住的調整」查帳結案。")
+          : "核准的人停用了，帳還沒有結果；在上面「卡住的調整」接手完成。";
     } else if (expiredAt(q)) {
       why = "過了有效期限：沒有人決定，不會生效。";
     } else if (own) {
@@ -1732,20 +1755,66 @@
     link.addEventListener("click", () => openPlayer(what.game, what.player));
     put(el, "game", gameName(what.game));
     const who = rec.actor_name || rec.actor;
-    put(el, "who", who + "（已停用）" + (rec.request ? "核准，" + (what.requester_name || what.requester) + "提出" : "直接調整"));
+    put(el, "who", who + (rec.stuck ? "（已停用）" : "") + (rec.request ? "核准，" + (what.requester_name || what.requester) + "提出" : "直接調整"));
     put(el, "reason", what.reason);
-    put(el, "confirm-text", "照" + who + "的決定完成：給 " + what.player + (what.amount > 0 ? " 補發 " : " 扣回 ") + plain(Math.abs(what.amount)) + "。稽核紀錄會寫是你接手的，完成後不能撤回。");
+    const give = "給 " + what.player + (what.amount > 0 ? " 補發 " : " 扣回 ") + plain(Math.abs(what.amount));
+    put(el, "confirm-text", "照" + who + "的決定完成：" + give + "。稽核紀錄會寫是你接手的，完成後不能撤回。");
+    put(
+      el,
+      "closeout-text",
+      (rec.request ? "申請" + give + "，" + who + "核准的。" : who + "直接調整，" + give + "。") +
+        "結案前會照原本的決定再送一次，遊戲收下了就照常完成；收不下才照你查到的寫結果。稽核紀錄會寫是你結案的與你的備註，完成後不能撤回。",
+    );
+    put(el, "closeout-game", gameName(what.game));
+    put(el, "closeout-key", rec.effect);
     const decide = part(el, "decide");
     const confirm = part(el, "confirm");
+    const closeout = part(el, "closeout");
     const say = part(el, "msg");
     const askBtn = el.querySelector('[data-act="ask"]');
+    const closeBtn = el.querySelector('[data-act="close"]');
     const go = el.querySelector('[data-act="confirm"]');
+    const closeGo = el.querySelector('[data-act="close-confirm"]');
+    const found = [part(el, "found-applied"), part(el, "found-not")];
+    for (const f of found) {
+      f.name = "found-" + rec.command;
+    }
+    const closeNote = part(el, "closeout-note");
+    const closeErr = part(el, "closeout-err");
+    const line = what.player + " " + signed(what.amount);
+    // 遊戲換了位子的只能查帳結案（重送與接手都會被擋）；自己寫下的決定由另一位核准人結案，這裡只說明。
+    const own = rec.actor === me.id;
+    const ways = (moved) => {
+      part(el, "moved").hidden = !moved;
+      part(el, "own").hidden = !(moved && own);
+      decide.hidden = moved && own;
+      askBtn.hidden = moved;
+      closeBtn.hidden = !moved;
+    };
+    // 開著的步驟、選的結果與寫到一半的備註記在 holding：清單重讀重畫時照原樣擺回去。
+    const hold = holding.get(rec.command) || {};
+    holding.set(rec.command, hold);
+    ways(rec.moved || hold.moved);
+    // settled 是這一筆有結果了：寫在申請清單上方，重讀清單，卡片跟著消失。
+    const settled = async (text, ok) => {
+      holding.delete(rec.command);
+      note(reqMsg, text, ok ? "ok" : undefined);
+      confirm.hidden = true;
+      closeout.hidden = true;
+      await loadRequests(false);
+      reqMsg.focus();
+      if (player && player.player === what.player && player.game === what.game) {
+        loadPlayer(what.game, what.player);
+      }
+    };
     askBtn.addEventListener("click", () => {
+      hold.step = "takeover";
       decide.hidden = true;
       confirm.hidden = false;
       go.focus();
     });
     el.querySelector('[data-act="cancel"]').addEventListener("click", () => {
+      hold.step = "";
       confirm.hidden = true;
       decide.hidden = false;
       note(say, "");
@@ -1766,23 +1835,98 @@
         return;
       }
       const out = r && r.status === 200 && r.data ? r.data : null;
-      const line = what.player + " " + signed(what.amount);
       if (out) {
-        note(reqMsg, out.outcome === "done" ? "已接手 " + line + "，帳已記上。" : "接手了 " + line + "，但套用時被拒：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。", out.outcome === "done" ? "ok" : undefined);
-        confirm.hidden = true;
-        await loadRequests(false);
-        reqMsg.focus();
-        if (player && player.player === what.player && player.game === what.game) {
-          loadPlayer(what.game, what.player);
-        }
+        await settled(out.outcome === "done" ? "已接手 " + line + "，帳已記上。" : "接手了 " + line + "，但套用時被拒：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。", out.outcome === "done");
         return;
       }
       if (unknown(r)) {
         note(say, (r ? "GM 服務或遊戲的帳沒有回應" : "連不上 GM 服務") + "，還沒有結果。可以再按一次，不會記兩次；一直沒有結果就要查遊戲那邊的帳。");
         return;
       }
+      if (r.data && r.data.code === "target_changed") {
+        confirm.hidden = true;
+        hold.step = "";
+        hold.moved = true;
+        ways(true);
+        note(say, "遊戲換了位子或重開過，接手完成不了；查過遊戲那邊的帳後結案。");
+        closeBtn.focus();
+        return;
+      }
       note(say, r.data && r.data.code === "account_active" ? "原本的帳號還能用，讓他自己重送。" : r.status === 404 ? "這一筆已經有結果了，按「重新整理」。" : writeFail(r.status, r.data));
     });
+    closeBtn.addEventListener("click", () => {
+      hold.step = "closeout";
+      decide.hidden = true;
+      closeout.hidden = false;
+      note(say, "");
+      found[0].focus();
+    });
+    el.querySelector('[data-act="close-cancel"]').addEventListener("click", () => {
+      hold.step = "";
+      closeout.hidden = true;
+      closeErr.hidden = true;
+      decide.hidden = false;
+      closeBtn.focus();
+    });
+    for (const f of found) {
+      f.addEventListener("change", () => {
+        hold.found = f.value;
+        closeErr.hidden = true;
+      });
+    }
+    closeNote.addEventListener("input", () => {
+      hold.note = closeNote.value;
+      closeErr.hidden = true;
+    });
+    closeGo.addEventListener("click", async () => {
+      const pick = found.find((f) => f.checked);
+      const text = closeNote.value.trim();
+      const bad = !pick ? "先選遊戲的帳上有沒有這筆。" : text === "" ? "寫下查了哪裡、哪張工單。" : "";
+      closeErr.textContent = bad;
+      closeErr.hidden = bad === "";
+      if (bad) {
+        (pick ? closeNote : found[0]).focus();
+        return;
+      }
+      closeGo.disabled = true;
+      closeGo.textContent = "送出中…";
+      let r = null;
+      try {
+        r = await send("POST", "closeout", { command: rec.command, found: pick.value, note: text });
+      } catch {
+        r = null;
+      }
+      closeGo.disabled = false;
+      closeGo.textContent = "確定結案";
+      if (r && r.status === 401) {
+        return;
+      }
+      const out = r && r.status === 200 && r.data ? r.data : null;
+      if (out && out.outcome === "done") {
+        await settled(pick.value === "applied" ? "已結案 " + line + "：算生效，帳已記上。" : "重送完成了：遊戲收下了 " + line + "，帳已記上，不用查帳。", true);
+        return;
+      }
+      if (out) {
+        await settled(out.code === "not_applied" ? "已結案 " + line + "：算沒生效，帳沒有動。要補就重新提出。" : "重送時遊戲拒絕了 " + line + "：" + label(names.code, out.code) + "。帳沒有動，要補就重新提出。");
+        return;
+      }
+      if (unknown(r)) {
+        note(say, (r ? "GM 服務或遊戲的帳沒有回應" : "連不上 GM 服務") + "，還沒有結果。可以再按一次，不會記兩次。");
+        return;
+      }
+      note(say, r.data && r.data.code === "account_active" ? "原本的帳號還能用、遊戲也沒換位子，讓他自己重送。" : r.status === 404 ? "這一筆已經有結果了，按「重新整理」。" : writeFail(r.status, r.data));
+    });
+    if (hold.step === "takeover") {
+      decide.hidden = true;
+      confirm.hidden = false;
+    } else if (hold.step === "closeout") {
+      decide.hidden = true;
+      closeout.hidden = false;
+      for (const f of found) {
+        f.checked = f.value === hold.found;
+      }
+      closeNote.value = hold.note || "";
+    }
     return el;
   };
 
@@ -1794,7 +1938,7 @@
     try {
       const r = await send("GET", "audit/dangling");
       if (r.status === 200 && r.data) {
-        stuck = (r.data.records || []).filter((rec) => rec.stuck);
+        stuck = (r.data.records || []).filter((rec) => rec.stuck || rec.moved);
       }
     } catch {
       // 連不上時申請清單自己會說
@@ -1802,6 +1946,11 @@
   };
   const renderStuck = () => {
     stuckList.textContent = "";
+    for (const id of holding.keys()) {
+      if (!stuck.some((rec) => rec.command === id)) {
+        holding.delete(id);
+      }
+    }
     for (const rec of stuck) {
       stuckList.append(stuckCard(rec));
     }
@@ -1853,7 +2002,7 @@
     if (!me) {
       return; // 讀的時候登出了
     }
-    const typing = asking.size > 0 || reqList.contains(document.activeElement) || stuckList.contains(document.activeElement);
+    const typing = asking.size > 0 || [...holding.values()].some((h) => h.step) || reqList.contains(document.activeElement) || stuckList.contains(document.activeElement);
     if (quiet && typing) {
       renderCount();
       return;
@@ -1944,7 +2093,7 @@
         put(tr, "target", rec.player || "");
       }
       put(tr, "amount", rec.amount ? signed(rec.amount) : "");
-      put(tr, "reason", (rec.reason || "") + lookedUp(rec));
+      put(tr, "reason", (rec.reason || "") + lookedUp(rec) + (rec.note ? "・查帳結案：" + rec.note : ""));
       let text = names.event[rec.event] || label(names.outcome, rec.outcome);
       if (rec.outcome === "refused") {
         text += "：" + label(names.code, rec.code);

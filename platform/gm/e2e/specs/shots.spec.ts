@@ -1,6 +1,6 @@
 // E11 README 與驗收條件 O10 的截圖（make gm-shots；不屬於 L4）：寫進 platform/gm/screens/。
 // 示範身分入口（登入頁、Mia 送出申請、換成老周核准；照正式站截，面試官看到的是它）、登入表單（問題標在欄位下方）、
-// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、登入紀錄已滿的頁首、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
+// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、查帳結案（遊戲換了位子，選了結果、寫了備註）、登入紀錄已滿的頁首、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
 import type { Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
@@ -98,6 +98,29 @@ for (const size of SIZES) {
       await card.getByRole('button', { name: '接手完成' }).click();
       await expect(card.getByRole('button', { name: '確定接手' })).toBeVisible();
       await shot(page, 'gm-takeover', true);
+    });
+
+    // 查帳結案（驗收 g-gm-closeout CO6）：遊戲換了位子，核准人選了查到的結果、寫了備註，正要結案。本機的帳本不換位子，攔下清單標上。
+    test('查帳結案', async ({ page, gm }) => {
+      const ops = await gm.login('ops');
+      await gm.adjust(ops, 'p-7f3a2c', 300, '連線中斷補償');
+      await page.route('**/v1/audit/dangling', async (route) => {
+        const r = await route.fetch();
+        const body = (await r.json()) as { records?: Record<string, unknown>[] };
+        const records = (body.records ?? []).map((x) => ({ ...x, moved: true }));
+        await route.fulfill({ response: r, json: { records } });
+      });
+      await gm.strand('ops');
+      await openAs(page, gm, 'apv');
+      await page.click('#nav-requests');
+      const card = page.locator('#stuck article');
+      await card.getByRole('button', { name: '查帳結案' }).click();
+      const form = card.locator('[data-f="closeout"]');
+      await form.getByLabel('沒有', { exact: true }).check();
+      await form
+        .getByLabel('查了哪裡、哪張工單')
+        .fill('查了百家樂的帳，沒有這個交易鍵；工單 OPS-1182');
+      await shot(page, 'gm-closeout', true);
     });
 
     // 登入紀錄已滿（驗收 g-gm-signin-audit SA7、SA8）：頁首寫上次登入不準。旗標由伺服器判斷，這裡攔下 /v1/me 加上去。

@@ -46,6 +46,7 @@ var actionLabels = map[gm.Action]string{
 	gm.ActionApprove:      "核准申請",
 	gm.ActionReject:       "駁回申請",
 	gm.ActionTakeOver:     "接手",
+	gm.ActionCloseOut:     "查帳結案",
 	gm.ActionSignIn:       "登入", // 不在權限表上，只出現在稽核紀錄
 }
 
@@ -97,6 +98,7 @@ var codeLabels = map[gm.Code]string{
 	"demo_game":        "示範身分不能動接上遊戲的帳",
 	"demo_request":     "正式帳號不能決定示範身分提出的申請",
 	"not_adjustable":   "這款沒有跨局的積分可以調整",
+	"not_applied":      "查過遊戲那邊的帳，這筆沒有生效",
 }
 
 // stateLabels 是申請狀態的名稱（主控台的 data-states）。

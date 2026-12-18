@@ -28,6 +28,7 @@ var (
 	ErrDemoGame        = errors.New("示範身分不能動接上真帳本的遊戲")   // 示範登入人人可用（Policy.NoDemo）
 	ErrDemoRequest     = errors.New("正式帳號不能決定示範身分提出的申請") // 示範提出者人人可登，雙人核准要兩個真的人
 	ErrNotAdjustable   = errors.New("這款遊戲沒有跨局的積分可以調整")   // Policy.NoPoints（ADR-0005 決策 11）
+	ErrNotApplied      = errors.New("查過遊戲那邊的帳，這筆沒有生效")   // 查帳結案寫下的（ADR-0005 決策 12）
 )
 
 // 查局紀錄的錯（ADR-0005 決策 11）：都沒有寫稽核紀錄，或寫了查詢紀錄之後遊戲那邊回的。
@@ -78,6 +79,7 @@ var codes = [...]struct {
 	{"demo_game", ErrDemoGame},
 	{"demo_request", ErrDemoRequest},
 	{"not_adjustable", ErrNotAdjustable},
+	{"not_applied", ErrNotApplied},
 }
 
 // Codes 是所有拒絕原因的代碼（副本），照對照表的順序；畫面靠它確認每個代碼都有名稱。

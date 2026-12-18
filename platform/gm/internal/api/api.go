@@ -30,6 +30,7 @@ type Service interface {
 	AuditLog(ctx context.Context, a gm.Actor, after uint64, limit int) ([]gm.Record, error)
 	Dangling(ctx context.Context, a gm.Actor) ([]gm.DanglingIntent, error)
 	TakeOver(ctx context.Context, a gm.Actor, id gm.CommandID) (gm.Result, error)
+	CloseOut(ctx context.Context, a gm.Actor, c gm.CloseOut) (gm.Result, error)
 	Matches(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchPage, error)
 	Match(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchDetail, error)
 }
@@ -159,6 +160,7 @@ func (a *API) routes() *http.ServeMux {
 	m.HandleFunc("POST /v1/approve", a.writer(a.approve))
 	m.HandleFunc("POST /v1/reject", a.writer(a.reject))
 	m.HandleFunc("POST /v1/takeover", a.writer(a.takeOver))
+	m.HandleFunc("POST /v1/closeout", a.writer(a.closeOut))
 	m.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { fail(w, http.StatusNotFound, "not_found") })
 	return m
 }

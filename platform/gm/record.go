@@ -65,6 +65,7 @@ type Record struct {
 	EffectKey string     `json:"effect,omitempty"`    // 副作用的鍵：帳本的交易鍵或遊戲控制的鍵
 	Pin       string     `json:"pin,omitempty"`       // 意圖才有：寫到分位子的帳本時，寫入前取得的位子標記（Pinner），重送帶同一個
 	ExpiresAt time.Time  `json:"expires_at,omitzero"` // 提出申請的紀錄才有：申請的有效期限，提出時就定下
+	Note      string     `json:"note,omitempty"`      // 查帳結案寫下的結果才有：查了哪裡、哪張工單（ADR-0005 決策 12）
 	Prev      string     `json:"prev"`
 	Hash      string     `json:"hash"`
 }
@@ -133,6 +134,11 @@ func digest(r Record) string {
 	put(r.EffectKey)
 	put(r.Pin)
 	put(strconv.FormatInt(r.ExpiresAt.UnixMicro(), 10))
+	// 查帳結案的備註在 2026-12 才加：和查詢的欄位一樣只在有值時寫進去，之前的紀錄雜湊不變。
+	if r.Note != "" {
+		put("note")
+		put(r.Note)
+	}
 	put(r.Prev)
 	return hex.EncodeToString(h.Sum(nil))
 }

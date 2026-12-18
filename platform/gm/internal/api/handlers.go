@@ -307,6 +307,8 @@ var commandErrors = [...]struct {
 	{gm.ErrKeyConflict, http.StatusConflict, "key_conflict", noHint},
 	{gm.ErrNoIntent, http.StatusNotFound, "no_intent", noHint},
 	{gm.ErrOwnIntent, http.StatusConflict, "own_intent", noHint},
+	// 遊戲換了位子或重開過：結果不明，但重送不會自己好（標記是第一次的），要人查帳結案（ADR-0005 決策 12）
+	{gm.ErrTargetChanged, http.StatusConflict, "target_changed", noRetry},
 	{gm.ErrIntentHeld, http.StatusServiceUnavailable, "writes_disabled", retrySame},
 	{gm.ErrWritesDisabled, http.StatusServiceUnavailable, "writes_disabled", noRetry},
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal", noRetry},
