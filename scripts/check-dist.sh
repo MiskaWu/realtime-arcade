@@ -8,6 +8,7 @@ dist=${1:?用法：check-dist.sh <dist 目錄>}
 markers=(
   "__MR_TEST__|搶記憶體的測試鉤子（games/memory-rush/docs/spec/netcode.md §12）"
   "test_seed|老虎機讀網址固定玩家種子的參數（L4；games/slots/web/src/app/testSeed.ts，只在 VITE_TEST_HOOK=1 打包）"
+  "__BACCARAT_TEST__|百家樂的測試鉤子（L4；games/baccarat/web/src/app/test-hook.ts，只在 VITE_TEST_HOOK=1 打包）"
 )
 bad=0
 for m in "${markers[@]}"; do

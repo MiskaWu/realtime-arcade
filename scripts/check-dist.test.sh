@@ -12,6 +12,7 @@ cases=(
   "乾淨的建置|const a = 1;|"
   "搶記憶體的測試鉤子（netcode §12）|window.__MR_TEST__ = {};|__MR_TEST__"
   "老虎機的固定玩家種子（L4，src/app/testSeed.ts）|new URLSearchParams(location.search).get('test_seed');|test_seed"
+  "百家樂的測試鉤子（L4，src/app/test-hook.ts）|Object.defineProperty(window, '__BACCARAT_TEST__', {});|__BACCARAT_TEST__"
 )
 for c in "${cases[@]}"; do
   IFS='|' read -r name body want <<<"$c"

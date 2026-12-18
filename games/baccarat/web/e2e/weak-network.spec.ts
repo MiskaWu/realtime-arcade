@@ -1,5 +1,6 @@
 // L4 弱網路（RULES「弱網路門檻」、docs/acceptance/h-weak-network.md W1–W4）：
-// 四種網路條件（tools/netsim）各一位玩家同桌玩三局，每局在收注時間的開頭、中間與截止前不到 1 秒各押一注；
+// 四種網路條件（tools/netsim）各一位玩家同桌玩三局，每局在收注時間的開頭、中間與截止前不到 1 秒各押一注
+// （最後一注照頁面自己的介面截止按確認，見 net.ts 的 lastBet 與 L-828）；
 // 另一位在中等條件下每局斷網 5 秒兩次（跨過截止、跨過下一局開局），量網路恢復到畫面追上伺服器的時間。
 // 伺服器的實況取自 netsim 和伺服器之間（e2e/net.ts 的 Wire）：每局結束前畫面要和伺服器給的結果、餘額一致，
 // 伺服器收到的每一注都要有明確結果，且在結果階段之前畫面上不再有「送出中」。
@@ -7,12 +8,28 @@ import { PROFILE_NAMES, percentile, startSampler, stopSampler } from '@arcade/ne
 import type { ProfileName, Sample } from '@arcade/netsim';
 import { expect, test } from '@playwright/test';
 import { BetRejectReason } from '../src/gen/baccarat/v1/common_pb';
-import { LETTERS, expectedScreen, probe, readScreen, seat, sleepUntil, tryBet } from './net';
-import type { Player, Screen } from './net';
+import {
+  LAST_BET_MS,
+  LETTERS,
+  expectedScreen,
+  lastBet,
+  probe,
+  readScreen,
+  seat,
+  sleepUntil,
+  tryBet,
+} from './net';
+import type { LastBet, Player, Screen } from './net';
 
 const ROUNDS = 3;
-/** 每局押注的時機：收注時間的比例（0 是伺服器送出開局、1 是伺服器截止）。最後一注離截止不到 1 秒。 */
-const AT = [0.15, 0.5, 0.95] as const;
+/** 每局前兩注的時機：收注時間的比例（0 是伺服器送出開局、1 是伺服器截止）。 */
+const AT = [0.15, 0.5] as const;
+/** 最後一注先點押注區的時機（離介面截止至少 1.4 秒：lead 最多 1 秒）；確認由頁面自己在最後一秒內按（lastBet）。 */
+const LAST_AREA_AT = 0.8;
+/** 每局押幾注。 */
+const BETS = AT.length + 1;
+/** RULES「仍可下注」：截止前不到 1 秒的注要被收下。最後一注要在伺服器截止前這麼久以內按到確認。 */
+const LAST_SECOND_MS = 1_000;
 /**
  * 伺服器截止前這麼久再試一次：介面截止至少早 100 ms（規格 table.md §6 的 lead 下限），確認時就該被擋下、送不出去。
  * 看伺服器有沒有收到，不看按鈕：畫面每 100 ms 才更新一次，截止後按鈕可能還亮著，但確認時會再判斷一次。
@@ -37,6 +54,8 @@ interface RoundCheck {
   readonly stuckSending: number;
   /** 截止前那一次有沒有送到伺服器。 */
   readonly probeSent: boolean;
+  /** 最後一注。 */
+  readonly last: LastBet;
 }
 
 function sameScreen(a: Screen, b: Screen): boolean {
@@ -59,6 +78,12 @@ async function play(p: Player, start: number): Promise<RoundCheck[]> {
       await sleepUntil(o.t + f * span);
       await tryBet(p.page, LETTERS[(k + i) % LETTERS.length] ?? 'B');
     }
+    await sleepUntil(o.t + LAST_AREA_AT * span);
+    const last = await lastBet(
+      p.page,
+      LETTERS[(AT.length + i) % LETTERS.length] ?? 'B',
+      o.closesAtMs,
+    );
     await sleepUntil(o.closesAtMs - PROBE_BEFORE_CUTOFF_MS);
     const beforeProbe = p.wire.betsReceived().length;
     await tryBet(p.page, 'P');
@@ -84,7 +109,7 @@ async function play(p: Player, start: number): Promise<RoundCheck[]> {
       await p.page.waitForTimeout(100);
       got = await readScreen(p.page);
     }
-    out.push({ round: o.roundId, want, got, stuckSending, probeSent });
+    out.push({ round: o.roundId, want, got, stuckSending, probeSent, last });
   }
   return out;
 }
@@ -185,6 +210,12 @@ test('四種網路條件同桌三局：不誤判重連、不去同步、每注�
       if (c.stuckSending > 0) {
         problems.push(`${name}：局 ${c.round} 到結果階段還有 ${String(c.stuckSending)} 注送出中`);
       }
+      // 介面沒有提早停用：最後一秒內還按得到確認（介面比伺服器早停的 lead 由規格的公式決定，測試照頁面的截止押）
+      if (STEADY.includes(p.profile) && !(c.last.pressed && c.last.toServerMs < LAST_SECOND_MS)) {
+        problems.push(
+          `${name}：局 ${c.round} 的最後一注沒在截止前 ${String(LAST_SECOND_MS)} ms 內按到確認（${c.last.pressed ? `離截止 ${String(Math.round(c.last.toServerMs))} ms 才按` : '沒按到'}，介面早 ${String(Math.round(c.last.leadMs))} ms 停用）`,
+        );
+      }
     }
     // 每注都有明確結果；晚到比例
     const sent = p.wire.betsReceived();
@@ -193,7 +224,7 @@ test('四種網路條件同桌三局：不誤判重連、不去同步、每注�
     const late = sent.filter((id) => p.wire.outcome(id) === BetRejectReason.LATE).length;
     const accepted = sent.filter((id) => p.wire.outcome(id) === 'accepted').length;
     // 穩定的三種條件每注都要收下（截止前不到 1 秒那注也是：介面沒有提早停用），惡劣至少每局兩注
-    const enough = STEADY.includes(p.profile) ? ROUNDS * AT.length : ROUNDS * 2;
+    const enough = STEADY.includes(p.profile) ? ROUNDS * BETS : ROUNDS * 2;
     if (accepted < enough) {
       problems.push(`${name}：只有 ${String(accepted)} 注被收下（至少 ${String(enough)}）`);
     }
@@ -208,8 +239,12 @@ test('四種網路條件同桌三局：不誤判重連、不去同步、每注�
         `${name}：${String(sent.length)} 注裡 ${String(late)} 注晚到，超過 ${String(LATE_MAX * 100)}%`,
       );
     }
+    const lasts = (checks[i] ?? []).map((c) => c.last);
+    const ms = (v: number): string => (Number.isNaN(v) ? '?' : String(Math.round(v)));
     report.push(
-      `${name}：送出 ${String(sent.length)}、收下 ${String(accepted)}、晚到 ${String(late)}、網路不穩畫面 ${String(weak)}`,
+      `${name}：送出 ${String(sent.length)}、收下 ${String(accepted)}、晚到 ${String(late)}、網路不穩畫面 ${String(weak)}、` +
+        `最後一注離截止 ${lasts.map((l) => (l.pressed ? ms(l.toServerMs) : '沒按到')).join('／')} ms、` +
+        `介面早停 ${lasts.map((l) => ms(l.leadMs)).join('／')} ms`,
     );
   }
 
@@ -243,4 +278,44 @@ test('四種網路條件同桌三局：不誤判重連、不去同步、每注�
 
   expect(problems, report.join('\n')).toEqual([]);
   await Promise.all(everyone.map((p) => p.ctx.close()));
+});
+
+/** 扣住伺服器送出的下一個 Pong：送出的當下斷網 ms 毫秒，這一個時鐘樣本的往返就多出 ms。 */
+async function holdNextPong(p: Player, ms: number): Promise<void> {
+  const after = Date.now();
+  await p.wire.when(
+    'Pong',
+    (x) => x.t > after && x.msg.payload.case === 'pong',
+    () => {
+      p.net.startOutage();
+    },
+  );
+  await sleepUntil(Date.now() + ms);
+  p.net.endOutage();
+}
+
+/** 扣住幾個 Pong、各多久：中等條件 9 個樣本裡有 2 個多 0.8 秒，lead 約 0.67～1 秒（規格 table.md §6 的公式），比 LAST_BET_MS 大。 */
+const SLOW_PONGS = 2;
+const SLOW_PONG_MS = 800;
+
+test('中等條件下有幾次往返特別慢、介面依規格提早停用時，最後一注照樣押得到、被收下（L-828）', async ({
+  browser,
+}, info) => {
+  const baseURL = info.project.use.baseURL;
+  if (baseURL === undefined) throw new Error('playwright.config.ts 沒有 baseURL');
+  const p = await seat(browser, baseURL, 'medium', '往返變慢');
+  // 連上時連發 5 個 Ping、之後每 2 秒一個：連上 8 秒後才開的局，扣之前已經有 9 個樣本（樣本越少，慢的那兩個佔越重）
+  const o = await p.wire.opened(Date.now() + 8_000);
+  await sleepUntil(o.t + 1_500);
+  for (let i = 0; i < SLOW_PONGS; i++) await holdNextPong(p, SLOW_PONG_MS);
+  await sleepUntil(o.t + LAST_AREA_AT * (o.closesAtMs - o.t));
+  const last = await lastBet(p.page, 'B', o.closesAtMs);
+  await p.wire.dealt(o.roundId);
+  const sent = p.wire.betsReceived();
+  expect(last.pressed, '介面還收注時沒有按到確認').toBe(true);
+  expect(sent).toHaveLength(1);
+  expect(p.wire.outcome(sent[0] ?? '')).toBe('accepted');
+  // 重現條件有生效：介面比伺服器早停的時間超過 LAST_BET_MS，固定在伺服器截止前 LAST_BET_MS 押就押不到
+  expect(last.leadMs).toBeGreaterThan(LAST_BET_MS);
+  await p.ctx.close();
 });

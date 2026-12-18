@@ -118,6 +118,11 @@ function boot(root: HTMLElement): void {
   };
 
   const ui = new TableUi(root, onIntent);
+  if (import.meta.env.VITE_TEST_HOOK === '1') {
+    void import('./test-hook').then(({ installTestHook }) => {
+      installTestHook(() => state, now);
+    });
+  }
   window.setInterval(() => {
     dispatch({ type: 'tick', now: now() });
   }, TICK_MS);

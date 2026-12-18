@@ -7,6 +7,7 @@ import { fromBinary } from '@bufbuild/protobuf';
 import { errors, expect, test } from '@playwright/test';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { Area, BetState } from '../src/gen/baccarat/v1/common_pb';
+import type { BaccaratTestHook } from '../src/app/test-hook';
 import { ClientMessageSchema, ServerMessageSchema } from '../src/gen/baccarat/v1/realtime_pb';
 import type { ClientMessage, MyResult, ServerMessage } from '../src/gen/baccarat/v1/realtime_pb';
 
@@ -236,16 +237,84 @@ export async function seat(
   return { label, profile, ctx, page, net, wire };
 }
 
-/** 押一注 100（目前選的籌碼）並確認；押注區或確認鈕已經停用（截止、網路不穩）就不押，回傳 false。 */
-export async function tryBet(page: Page, area: Letter): Promise<boolean> {
+/** 點一下：按鈕已經停用（截止、網路不穩）就不點，回傳 false。 */
+async function press(page: Page, selector: string): Promise<boolean> {
   try {
-    await page.locator(`button[data-area=${area}]`).click({ timeout: 1_000 });
-    await page.locator('[data-act=main]').click({ timeout: 1_000 });
+    await page.locator(selector).click({ timeout: 1_000 });
     return true;
   } catch (e: unknown) {
     if (e instanceof errors.TimeoutError) return false;
     throw e;
   }
+}
+
+/** 押一注 100（目前選的籌碼）並確認；押注區或確認鈕已經停用（截止、網路不穩）就不押，回傳 false。 */
+export async function tryBet(page: Page, area: Letter): Promise<boolean> {
+  return (await press(page, `button[data-area=${area}]`)) && press(page, '[data-act=main]');
+}
+
+/** 最後一注：伺服器截止前這麼久按確認（RULES「仍可下注」：截止前不到 1 秒的注要被收下）。 */
+export const LAST_BET_MS = 600;
+
+/** 最後一注按得怎樣。 */
+export interface LastBet {
+  /** 有沒有在介面還收注時按到確認。 */
+  readonly pressed: boolean;
+  /** 按確認時離伺服器截止多少 ms。 */
+  readonly toServerMs: number;
+  /** 介面截止比伺服器早多少 ms（規格 table.md §6 的 lead，含頁面估計時差的誤差）。 */
+  readonly leadMs: number;
+}
+
+/**
+ * 介面截止前至少留這麼久按確認。判斷和按下在頁面的同一段程式裡，這段只要涵蓋頁面輪詢的間隔與主執行緒偶爾的停頓。
+ */
+const CONFIRM_BEFORE_UI_CUTOFF_MS = 150;
+
+/**
+ * 最後一注（L-828）：呼叫時先點押注區（呼叫端要在離截止還遠時呼叫），確認由頁面自己按，時機是
+ * 「伺服器截止前 LAST_BET_MS」和「介面截止前 CONFIRM_BEFORE_UI_CUTOFF_MS」兩者較早的那一刻。
+ * 介面截止比伺服器早 lead（規格 table.md §6，看往返樣本，100～1,000 ms），中等條件下 Ping 掉包重傳時會變大；
+ * 固定在伺服器截止前 LAST_BET_MS 由測試程式點兩下，lead 加上點擊的時間一超過 LAST_BET_MS 就押不到。
+ * 頁面的截止時刻讀自測試建置的 window.__BACCARAT_TEST__（src/app/test-hook.ts），和按確認時的判斷同一個算法。
+ */
+export async function lastBet(page: Page, area: Letter, closesAtMs: number): Promise<LastBet> {
+  if (!(await press(page, `button[data-area=${area}]`))) {
+    return { pressed: false, toServerMs: closesAtMs - Date.now(), leadMs: Number.NaN };
+  }
+  return page.evaluate(
+    ({ closes, target, margin }) =>
+      new Promise<LastBet>((resolve, reject) => {
+        const hook: BaccaratTestHook | undefined = window.__BACCARAT_TEST__;
+        const main = document.querySelector<HTMLButtonElement>('[data-act=main]');
+        if (hook === undefined || main === null) {
+          reject(new Error('頁面沒有測試鉤子或確認鈕（要用 VITE_TEST_HOOK=1 建置）'));
+          return;
+        }
+        const sending = (): number => document.querySelectorAll('.my .sending').length;
+        const step = (): void => {
+          const at = Date.now();
+          const left = hook.cutoffInMs();
+          const toServerMs = closes - at;
+          // 伺服器與瀏覽器在同一台機器上：Date.now() 就是伺服器的時鐘
+          const leadMs = toServerMs - left;
+          if (left <= 0) {
+            resolve({ pressed: false, toServerMs, leadMs });
+            return;
+          }
+          if (toServerMs <= target || left <= margin) {
+            const before = sending();
+            main.click();
+            // 按下就重畫：確認有送出，這一注就會出現在「送出中」
+            resolve({ pressed: sending() > before, toServerMs, leadMs });
+            return;
+          }
+          setTimeout(step, 5);
+        };
+        step();
+      }),
+    { closes: closesAtMs, target: LAST_BET_MS, margin: CONFIRM_BEFORE_UI_CUTOFF_MS },
+  );
 }
 
 /** 頁面內取樣（tools/netsim 的 startSampler）：連線狀態、階段、遮罩標題、翻開的牌數。只能用頁面裡的東西。 */
