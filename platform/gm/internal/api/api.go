@@ -59,6 +59,7 @@ type Config struct {
 	Service Service
 	Games   []Game
 	Env     Env
+	Mode    Mode // 這一份收哪一種身分（MR_GM_MODE）；零值是兩種並存
 	Limits  Limits
 	Proxies []netip.Addr // 受信任的反向代理：只有它們帶的 X-Real-IP 算數
 	Clock   gm.Clock
@@ -130,6 +131,12 @@ func check(cfg Config) error {
 	if _, err := ParseEnv(string(cfg.Env)); err != nil || cfg.Env == "" {
 		return fmt.Errorf("環境 %q：%w", cfg.Env, ErrConfig)
 	}
+	if _, err := ParseMode(string(cfg.Mode)); err != nil {
+		return err
+	}
+	if !cfg.Mode.Official() && len(cfg.Accounts) > 0 {
+		return fmt.Errorf("只示範的一份不收正式帳號：%w", ErrConfig)
+	}
 	seen := map[gm.GameID]bool{}
 	for _, g := range cfg.Games {
 		if !gm.ValidID(string(g.ID)) || g.Name == "" || seen[g.ID] {
@@ -145,9 +152,14 @@ func (a *API) routes() *http.ServeMux {
 	m.HandleFunc("GET /healthz", a.healthz)
 	m.HandleFunc("GET /readyz", a.readyz)
 	m.HandleFunc("GET /v1/info", a.open(a.info))
-	m.HandleFunc("GET /v1/demo/personas", a.open(a.personas))
-	m.HandleFunc("POST /v1/demo/sessions", a.open(a.login))
-	m.HandleFunc("POST /v1/sessions", a.open(a.signIn))
+	// 這一份不收的那一種登入不註冊，落到最後一條回 404（驗收 g-gm-split-modes SM3、SM4）。
+	if a.cfg.Mode.Demo() {
+		m.HandleFunc("GET /v1/demo/personas", a.open(a.personas))
+		m.HandleFunc("POST /v1/demo/sessions", a.open(a.login))
+	}
+	if a.cfg.Mode.Official() {
+		m.HandleFunc("POST /v1/sessions", a.open(a.signIn))
+	}
 	m.HandleFunc("GET /v1/me", a.authed(a.me))
 	m.HandleFunc("DELETE /v1/session", a.authed(a.logout))
 	m.HandleFunc("GET /v1/players/{game}/{player}", a.authed(a.player))

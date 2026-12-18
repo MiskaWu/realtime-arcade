@@ -17,7 +17,7 @@ import (
 
 func testHandler(t *testing.T) http.Handler {
 	t.Helper()
-	p, err := renderPage(api.EnvNext)
+	p, err := renderPage(api.EnvNext, api.ModeBoth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestSecurityHeaders(t *testing.T) {
 
 // 關機的約定和遊戲伺服器相同（docs/backend.md §8 第 1 步）：排空時 /readyz 回 503，/healthz 與頁面照常。
 func TestReadyzFailsWhileDraining(t *testing.T) {
-	p, err := renderPage(api.EnvNext)
+	p, err := renderPage(api.EnvNext, api.ModeBoth)
 	if err != nil {
 		t.Fatal(err)
 	}

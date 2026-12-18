@@ -1,6 +1,6 @@
 // E11 README 與驗收條件 O10 的截圖（make gm-shots；不屬於 L4）：寫進 platform/gm/screens/。
 // 示範身分入口（登入頁、Mia 送出申請、換成老周核准；照正式站截，面試官看到的是它）、登入表單（問題標在欄位下方）、
-// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、查帳結案（遊戲換了位子，選了結果、寫了備註）、登入紀錄已滿的頁首、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
+// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、查帳結案（遊戲換了位子，選了結果、寫了備註）、登入紀錄已滿的頁首、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本、分成兩份之後只正式與只示範的登入頁，各三種尺寸。
 import type { Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
@@ -184,6 +184,25 @@ for (const size of SIZES) {
       await expect(page.locator('#game')).toHaveValue('demo-ledger');
       await findPlayer(page, 'p-1024');
       await shot(page, 'gm-demo-ledger', true);
+    });
+
+    // 分成兩份之後的登入頁（驗收 g-gm-split-modes SM8）：只正式的最上面一顆帶到示範那一份、帳號＋金鑰直接展開；只示範的只有示範人物。
+    test.describe('只正式', () => {
+      test.use({ mode: 'official' });
+      test('登入頁', async ({ page, gm }) => {
+        await page.goto(gm.url + '/gm/');
+        await expect(page.locator('#demo-link')).toBeVisible();
+        await expect(page.locator('#account')).toBeVisible();
+        await shot(page, 'gm-mode-official', true);
+      });
+    });
+    test.describe('只示範', () => {
+      test.use({ mode: 'demo', stage: 'prod' });
+      test('登入頁', async ({ page, gm }) => {
+        await page.goto(gm.url + '/gm/');
+        await expect(page.locator('#personas .persona')).toHaveCount(4);
+        await shot(page, 'gm-mode-demo', true);
+      });
     });
   });
 }

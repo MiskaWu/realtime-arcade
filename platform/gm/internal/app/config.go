@@ -21,9 +21,12 @@ type Config struct {
 	AdminAddr       string // 管理埠：/metrics，只綁本機或私有網段
 	ShutdownTimeout time.Duration
 	TrustedProxies  []netip.Addr
-	Env             api.Env       // MR_STAGE（和營運後台同一個變數）：next 是預備站；沒設是正式：寫入關閉、沒有示範登入
-	LedgerTimeout   time.Duration // 等遊戲帳本回應的上限
-	ChainCheck      time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
+	Env             api.Env // MR_STAGE（和營運後台同一個變數）：next 是預備站；沒設是正式：寫入關閉、沒有示範登入
+	// Mode 是 MR_GM_MODE：這一份收哪一種身分（ADR-0007 第 4 題，驗收 g-gm-split-modes）。official 只收正式帳號、只列接上的遊戲；
+	// demo 只收示範身分，正式帳號、稽核紀錄的資料夾、憑據與遊戲的埠一個都不收。沒設是兩種並存（ADR-0007 B5 之後拆掉）。
+	Mode          api.Mode
+	LedgerTimeout time.Duration // 等遊戲帳本回應的上限
+	ChainCheck    time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
 	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在預備環境收（ADR-0005 決策 6）。
 	Accounts string
 	// StateDir 是 MR_STATE_DIR（和營運後台同一個變數）：正式帳號的稽核紀錄放在這個資料夾（部署掛的卷），絕對路徑。
@@ -67,6 +70,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.Env, err = api.ParseEnv(get("MR_STAGE", "")); err != nil {
 		return c, fmt.Errorf("MR_STAGE：%w：%w", ErrConfig, err)
 	}
+	if c.Mode, err = api.ParseMode(get("MR_GM_MODE", "")); err != nil {
+		return c, fmt.Errorf("MR_GM_MODE：%w：%w", ErrConfig, err)
+	}
+	// 只示範的一份手上不放任何鑰匙（ADR-0007 第 4 題）：給了就起不來，不是安靜地不用。
+	if _, bundle := lookup("MR_SVC_BUNDLE"); c.Mode == api.ModeDemo && (c.Accounts != "" || c.StateDir != "" || bundle) {
+		return c, fmt.Errorf("MR_GM_MODE=demo 不收正式帳號（MR_GM_ACCOUNTS）、稽核紀錄的資料夾（MR_STATE_DIR）與憑據（MR_SVC_BUNDLE）：%w", ErrConfig)
+	}
 	if c.Accounts != "" && (c.Env.DemoOnly() || !filepath.IsAbs(c.Accounts)) {
 		return c, fmt.Errorf("MR_GM_ACCOUNTS 只在 MR_STAGE=next（預備站與本機）收、要是絕對路徑：%w", ErrConfig)
 	}
@@ -101,6 +111,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if len(c.Ports) == 0 {
 		return c, nil
 	}
+	if c.Mode == api.ModeDemo {
+		return c, fmt.Errorf("MR_GM_MODE=demo 不接遊戲（沒有任何 MR_GM_<服務>_PORT）：%w", ErrConfig)
+	}
 	if c.Env.DemoOnly() {
 		return c, fmt.Errorf("正式環境只有示範身分，不接遊戲的帳本（ADR-0005 決策 5、ADR-0006 決策 5）：%w", ErrConfig)
 	}
@@ -119,7 +132,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 // Masked 是可以寫進日誌的設定（沒有秘密：憑據只記路徑）。每個遊戲服務記一個 <服務>_port，沒設是 0。
 func (c Config) Masked() []any {
 	out := []any{
-		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "trusted_proxies", fmt.Sprint(c.TrustedProxies), "project", c.Project,
+		"addr", c.Addr, "admin_addr", c.AdminAddr, "env", string(c.Env), "mode", string(c.Mode), "trusted_proxies", fmt.Sprint(c.TrustedProxies), "project", c.Project,
 	}
 	for _, svc := range services(table) {
 		out = append(out, svc+"_port", c.Ports[svc])

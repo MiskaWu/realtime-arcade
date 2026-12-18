@@ -20,22 +20,41 @@
   <div class="hero" aria-hidden="true"></div>
   <div class="wrap">
     <h1>GM 後台</h1>
-    <p class="headline" id="headline">選一位示範身分進入</p>
+    <p class="headline" id="headline">{{.Headline}}</p>
     <p class="lead">查玩家、調整積分、雙人核准：這一頁接的是這個環境的 GM 服務，每一次登入與操作都寫進只增不改的稽核紀錄。</p>
   </div>
   </div>
 </header>
 <div id="console" data-api="{{.Base}}v1/" data-roles="{{.RoleNames}}" data-role-notes="{{.RoleNotes}}" data-actions="{{.ActionNames}}" data-outcomes="{{.OutcomeNames}}" data-events="{{.EventNames}}" data-codes="{{.CodeNames}}" data-states="{{.StateNames}}">
 <main class="wrap" id="signin-area">
+  {{- if .Demo}}
   <section id="demo-entry" aria-labelledby="demo-title">
     <h2 id="demo-title">用示範身分進入</h2>
-    <p class="note">不用帳號，點一位就進去；四位各是一個角色，登入後頂列可以直接換人，自己走完「提出申請、另一個人核准」。示範身分做的事都標成示範，不能動已接上遊戲的真帳。這是共用示範資料，請不要填真實個資。</p>
+    <p class="note">{{.DemoNote}}</p>
     <div class="personas" id="personas"></div>
     <p class="msg" id="demo-msg" role="alert" hidden></p>
     <noscript><p class="msg">要開啟 JavaScript 才能進入。</p></noscript>
   </section>
+  {{- else}}
+  <section class="away" id="demo-entry" aria-labelledby="demo-title">
+    <h2 id="demo-title">沒有帳號，想先看看</h2>
+    <p class="note">示範身分在另一份後台：不用帳號，點一位就進去。資料是示範用、不連任何遊戲，也不會動到玩家帳。</p>
+    <div class="actions"><a class="btn secondary" id="demo-link" href="{{.DemoURL}}">用示範身分進入</a></div>
+  </section>
+  {{- end}}
+  {{- if and .Official .Demo}}
   <details class="more" id="signin-more" hidden>
     <summary>用帳號與金鑰登入</summary>
+    {{- template "signin" .}}
+  </details>
+  {{- else if .Official}}
+  <section class="formal" id="signin-more" aria-labelledby="signin-title">
+    <h2 id="signin-title">帳號與金鑰</h2>
+    {{- template "signin" .}}
+  </section>
+  {{- end}}
+</main>
+{{- define "signin"}}
     <p class="note">用管理者發給你的帳號與金鑰登入。這一頁不會把金鑰存起來；登入狀態只留在這個分頁，關掉就要重新登入。</p>
     <div class="panel">
       <form id="signin" method="post" novalidate>
@@ -56,8 +75,7 @@
         <div class="actions"><button type="submit" class="btn primary">登入</button></div>
       </form>
     </div>
-  </details>
-</main>
+{{- end}}
 
 <div class="bench" id="bench" hidden>
   <div class="sessionbar">
@@ -299,7 +317,9 @@
   </div>
   <p class="msg" data-f="msg" role="status" hidden></p>
 </article></template>
+{{- if .Demo}}
 <template id="tpl-persona"><button type="button" class="persona"><span class="persona-head"><span class="persona-name" data-f="name"></span><span class="tag" data-f="role"></span></span><span class="persona-note" data-f="note"></span></button></template>
+{{- end}}
 <template id="tpl-switch"><button type="button" class="btn secondary chip"><span data-f="name"></span><span class="chip-role" data-f="role"></span></button></template>
 <template id="tpl-done"><li><span class="mono" data-f="id"></span><span class="mono" data-f="amount"></span><span class="mono" data-f="player"></span><span data-f="line"></span></li></template>
 <template id="tpl-audit"><tr><td class="mono" data-label="#" data-f="seq"></td><td class="mono nowrap" data-label="時間" data-f="at"></td><td class="nowrap" data-label="帳號"><span data-f="actor"></span><span class="sub" data-f="roles"></span></td><td class="nowrap" data-label="動作" data-f="action"></td><td class="mono nowrap" data-label="對象" data-f="target"></td><td class="mono num" data-label="積分" data-f="amount"></td><td data-label="原因" data-f="reason"></td><td class="out" data-label="結果" data-f="outcome"></td></tr></template>

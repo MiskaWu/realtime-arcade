@@ -57,6 +57,32 @@ func rows(env api.Env) []game {
 	return out
 }
 
+// games 是這一份服務的遊戲清單（驗收 g-gm-split-modes SM3、SM4），服務的規定、帳本與畫面都照它：
+//   - 兩種並存：照環境（rows）。
+//   - 只示範：正式站那一份，預備站也一樣（ADR-0007 第 4 題：正式站上的形狀才是預備站驗過的那一個）。
+//     每一款記在後台自己的帳本、示範身分都能動，示範帳本那一列只在兩種身分混在一起時用得到。
+//   - 只正式：只有接上的列（遊戲服務設了 GM 監聽的埠），沒有替身、沒有示範帳本。
+func (c Config) games() []game {
+	switch c.Mode {
+	case api.ModeDemo:
+		return rows(api.EnvProd)
+	case api.ModeOfficial:
+		var out []game
+		for _, g := range rows(c.Env) {
+			if c.linked(g) {
+				out = append(out, g)
+			}
+		}
+		return out
+	case api.ModeBoth:
+		return rows(c.Env)
+	}
+	return nil // 走不到：Load 只放行上面三種，api.New 也擋不認得的模式
+}
+
+// linked 是這一列接上了遊戲：有 link、那個遊戲服務設了 GM 監聽的埠。
+func (c Config) linked(g game) bool { return g.Link != nil && c.Ports[g.Link.Game] != 0 }
+
 // feature 是一款遊戲在後台有哪些功能（ADR-0005 決策 11）。畫面與 API 照這一欄走，不寫「如果是某款遊戲」的分支。
 type feature string
 

@@ -25,6 +25,8 @@ export const ACCOUNTS = {
 export type Who = keyof typeof ACCOUNTS;
 /** 服務的環境：預備站收正式帳號；正式站只有示範身分，給了帳號設定就起不來（ADR-0005 決策 5）。 */
 export type Stage = 'next' | 'prod';
+/** 服務的模式（MR_GM_MODE，驗收 g-gm-split-modes）：空的是兩種身分並存；只示範不給帳號設定與稽核紀錄的資料夾。 */
+export type Mode = '' | 'official' | 'demo';
 const WHO = Object.keys(ACCOUNTS) as Who[];
 
 /** 服務的上限（platform/gm 的預設；GET /v1/me 的 limits）。 */
@@ -63,6 +65,7 @@ export class Gm {
   constructor(
     private readonly port: number,
     private readonly stage: Stage = 'next',
+    private readonly mode: Mode = '',
   ) {
     this.url = `http://127.0.0.1:${String(port)}`;
     this.dir = mkdtempSync(join(tmpdir(), 'gm-e2e-'));
@@ -94,8 +97,11 @@ export class Gm {
       MR_STAGE: this.stage,
       MR_ADDR: `127.0.0.1:${String(this.port)}`,
       MR_ADMIN_ADDR: `127.0.0.1:${String(this.port + 1)}`,
-      ...(this.stage === 'next' ? { MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml') } : {}),
-      MR_STATE_DIR: this.dir,
+      ...(this.mode === '' ? {} : { MR_GM_MODE: this.mode }),
+      ...(this.stage === 'next' && this.mode !== 'demo'
+        ? { MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml') }
+        : {}),
+      ...(this.mode === 'demo' ? {} : { MR_STATE_DIR: this.dir }),
     };
     const proc = spawn(BINARY, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
@@ -301,12 +307,13 @@ export const SIZES = [
   { name: '1280x800', width: 1280, height: 800 },
 ] as const;
 
-export const test = base.extend<{ stage: Stage; gm: Gm }>({
+export const test = base.extend<{ stage: Stage; mode: Mode; gm: Gm }>({
   stage: ['next', { option: true }],
-  gm: async ({ page, stage }, use, testInfo) => {
+  mode: ['', { option: true }],
+  gm: async ({ page, stage, mode }, use, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const gm = new Gm(portFor(testInfo.parallelIndex), stage);
+    const gm = new Gm(portFor(testInfo.parallelIndex), stage, mode);
     try {
       await gm.start();
       await use(gm);
