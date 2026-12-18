@@ -109,3 +109,63 @@ test('頁首寫出上次登入的時間；第一次登入寫沒有更早的紀�
   await expect(signins).toHaveCount(2);
   await expect(signins.first().locator('[data-f="actor"]')).toHaveText(ACCOUNTS.apv.name);
 });
+
+// lessons L-1318：分頁裡留著失效的權杖時，頁面一打開就拿它問 /v1/me，收到 401 就清掉分頁裡的權杖。
+// 這裡把順序釘成最壞的那一種：頁面先讀到舊權杖（它問過 /v1/me 才算載入完成），那次 401 壓到 openAs
+// 寫入新權杖之後、下一個頁面載入之前才回，並等舊頁面清掉權杖。openAs 仍要進得了工作台。
+test('分頁裡留著失效的權杖：openAs 照樣進工作台', async ({ page, gm }) => {
+  const old = await openAs(page, gm, 'ops');
+  await gm.restart(); // 舊權杖失效，但還留在分頁裡
+
+  // 換頁進行中測試端讀不到舊頁面（page.evaluate 會等新頁面），改聽瀏覽器的儲存事件
+  let removed: () => void = () => undefined;
+  const cleared = new Promise<void>((r) => {
+    removed = r;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on('DOMStorage.domStorageItemRemoved', (e) => {
+    if (e.key === 'gm.session') {
+      removed();
+    }
+  });
+  await cdp.send('DOMStorage.enable');
+
+  let asked: () => void = () => undefined;
+  const sawMe = new Promise<void>((r) => {
+    asked = r;
+  });
+  let release: (() => void) | undefined;
+  await page.route('**/v1/me', async (route) => {
+    asked();
+    if (route.request().headers()['authorization'] !== 'Bearer ' + old.token) {
+      await route.continue();
+      return;
+    }
+    await new Promise<void>((r) => {
+      release = r;
+    });
+    await route.continue().catch(() => undefined); // 頁面已經換掉時，這個請求跟著取消
+  });
+  // 頁面要等這張圖才算載入完成；圖等頁面問過 /v1/me 才給
+  await page.route('**/gm/hold-load.gif', async (route) => {
+    await sawMe;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route('**/gm/', async (route) => {
+    const held = release;
+    if (held === undefined) {
+      const r = await route.fetch();
+      const body = (await r.text()).replace('</body>', '<img src="hold-load.gif" alt=""></body>');
+      await route.fulfill({ response: r, body });
+      return;
+    }
+    // 又要載入頁面時舊頁面還卡著那次 401：先放行，等舊頁面清掉分頁裡的權杖，才給新頁面
+    release = undefined;
+    held();
+    await cleared;
+    await route.continue();
+  });
+
+  await openAs(page, gm, 'ops');
+  await expect(page.locator('#me-name')).toHaveText(ACCOUNTS.ops.name);
+});
