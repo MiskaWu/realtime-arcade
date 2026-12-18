@@ -105,5 +105,14 @@ done
 run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" DRILL_ROUNDS=0 -- "$next" ci-1
 if ((rc != 0)) && [[ ! -e "$tmp/calls" ]]; then ok "擋下「輪數是 0」"; else bad "「輪數是 0」應該失敗"; fi
 
+# repo 的表與 workflow 對得上：表上給了演練憑證的每一款，那個環境的 workflow 都接了那把秘密（漏接的話部署後的演練一輪都不跑就失敗，
+# 要等部署完才看得到，所以在這裡先擋）
+while IFS=$'\t' read -r env g; do
+  v=DRILL_KEY_${g^^} v=${v//-/_}
+  if [[ "$env" == next ]]; then f=image.yml s=ARCADE_NEXT_$v; else f=release.yml s=ARCADE_$v; fi
+  if grep -qxE " +$v: \\$\\{\\{ secrets\\.$s \\}\\}" "$here/../../.github/workflows/$f"; then ok "$env 的 $g：$f 把 $s 接給演練"
+  else : >"$tmp/out"; bad "$env 給了 $g 演練憑證，$f 沒有把 secrets.$s 接成 $v"; fi
+done < <(awk -F'\t' '$3 ~ /^drill_key_/ { print $1 "\t" $2 }' "$here/../bundle/secrets.tsv")
+
 ((fail)) && { echo "drill.test.sh：有失敗"; exit 1; }
 echo "drill.test.sh：全部通過"
