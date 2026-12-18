@@ -28,7 +28,7 @@ type Service interface {
 	Player(ctx context.Context, a gm.Actor, g gm.GameID, p gm.PlayerID) (gm.PlayerView, error)
 	Requests(ctx context.Context, a gm.Actor) ([]gm.Request, error)
 	AuditLog(ctx context.Context, a gm.Actor, after uint64, limit int) ([]gm.Record, error)
-	Dangling(ctx context.Context, a gm.Actor) ([]gm.Record, error)
+	Dangling(ctx context.Context, a gm.Actor) ([]gm.DanglingIntent, error)
 	TakeOver(ctx context.Context, a gm.Actor, id gm.CommandID) (gm.Result, error)
 	Matches(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchPage, error)
 	Match(ctx context.Context, a gm.Actor, q gm.MatchQuery) (gm.MatchDetail, error)

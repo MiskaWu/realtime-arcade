@@ -3,6 +3,7 @@ package gm_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -169,13 +170,91 @@ func TestDanglingIntentsAreListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := dangling(e.records(t)); len(ds) != 1 || !slices.EqualFunc(ds, want, func(a, b gm.Record) bool { return a.Seq == b.Seq }) {
+	if want := dangling(e.records(t)); len(ds) != 1 || !slices.EqualFunc(ds, want, func(a gm.DanglingIntent, b gm.Record) bool { return a.Seq == b.Seq }) {
 		t.Errorf("懸著的意圖 %+v，要 %+v", ds, want)
 	}
 	ledger.set(false, false)
 	e.mustDo(t, support, adjust("c", "p1", 10))
 	if ds, err = svc.Dangling(t.Context(), operator); err != nil || len(ds) != 0 {
 		t.Errorf("完成之後還列出 %+v、%v", ds, err)
+	}
+}
+
+// 懸著的意圖自帶完成時會記的帳：直接調整是它自己的內容，核准是它核准的那筆申請提出時的內容與提出的人，
+// 卡片只讀這一份，不必再從申請清單對（lessons L-1320）。同一個申請編號兩份各有一筆時，各照寫下它的那一份：
+// 示範的核准套用示範的申請，和它重送時一樣。
+func TestDanglingCarriesWhatItApplies(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ledger := &flakyLedger{Ledger: e.ledger}
+	books := e.deps()
+	books[game] = ledger
+	svc := e.sameAsWith(t, policy(), books)
+	ctx := t.Context()
+	big := adjust("r", "p1", 2*threshold)
+	demoBig := gm.Adjust{ID: "r", Game: game, Player: "p2", Amount: 2*threshold + 1, Reason: "示範補償"}
+	for _, c := range []struct {
+		a   gm.Actor
+		cmd gm.Command
+	}{{support, big}, {demoSupport, demoBig}} {
+		if res, err := svc.Do(ctx, c.a, c.cmd); err != nil || res.Outcome != gm.OutcomePending {
+			t.Fatalf("%s 提出 %+v、%v，要成為申請", c.a.ID, res, err)
+		}
+	}
+	ledger.set(true, false)
+	for _, c := range []struct {
+		a   gm.Actor
+		cmd gm.Command
+	}{
+		{approver, gm.Approve{ID: "ok", Request: "r", Note: "已確認"}},
+		{demoApprover, gm.Approve{ID: "ok", Request: "r", Note: "示範核准"}},
+		{operator, adjust("c", "p3", 300)},
+	} {
+		if _, err := svc.Do(ctx, c.a, c.cmd); !errors.Is(err, errDisk) {
+			t.Fatalf("%s 送 %+v 時帳本出錯，回 %v", c.a.ID, c.cmd, err)
+		}
+	}
+	type key struct {
+		demo bool
+		cmd  gm.CommandID
+	}
+	type applies struct {
+		in gm.Input
+		by gm.OperatorID
+	}
+	want := map[key]applies{
+		{false, "ok"}: {inputOf(big), support.ID},
+		{true, "ok"}:  {inputOf(demoBig), demoSupport.ID},
+		{false, "c"}:  {inputOf(adjust("c", "p3", 300)), ""},
+	}
+	ds, err := svc.Dangling(ctx, operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[key]applies{}
+	for _, d := range ds {
+		got[key{d.Demo, d.Command}] = applies{d.Applies, d.Requester}
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("懸著的意圖會記的帳 %+v，要 %+v", got, want)
+	}
+}
+
+// 核准的意圖指向找不到的申請是稽核紀錄壞了：列出來與接手都回 ErrCorrupt，不拿空的內容頂上。
+func TestDanglingApprovalWithoutRequestIsCorrupt(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	if _, err := e.audit.Append(t.Context(), gm.Record{
+		At: e.clock.Now(), Actor: approver.ID, Roles: approver.Roles, Command: "ghost", Action: gm.ActionApprove,
+		Outcome: gm.OutcomeApplying, Input: gm.Input{Request: "nowhere", Reason: "看過工單"}, Request: "nowhere",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ds, err := e.svc.Dangling(t.Context(), operator); !errors.Is(err, gm.ErrCorrupt) {
+		t.Errorf("列出 %+v、%v，要 ErrCorrupt", ds, err)
+	}
+	if res, err := e.svc.TakeOver(t.Context(), approver2, "ghost"); !errors.Is(err, gm.ErrCorrupt) {
+		t.Errorf("接手 %+v、%v，要 ErrCorrupt", res, err)
 	}
 }
 
@@ -287,6 +366,7 @@ func TestReadsTakeOnlyWhatTheyNeed(t *testing.T) {
 	e.mustDo(t, support, adjust("other", "p2", 50))
 	e.mustDo(t, support, adjust("big", "p1", 2*threshold))  // 成為申請
 	e.mustDo(t, support, adjust("big2", "p2", 2*threshold)) // 成為申請，後面核准
+	e.mustDo(t, support, adjust("big3", "p2", 2*threshold)) // 成為申請，最後留一筆懸著的核准
 	e.mustDo(t, approver, gm.Approve{ID: "ok", Request: "big", Note: "看過工單"})
 	if _, err := e.svc.SignIn(ctx, approver); err != nil {
 		t.Fatal(err)
@@ -337,6 +417,19 @@ func TestReadsTakeOnlyWhatTheyNeed(t *testing.T) {
 			},
 			func(s spied) bool { return s.f.Last == 1 || s.r.Event != "" || s.r.Command == "ok2" },
 		},
+		{"卡住的核准", func() error {
+			if _, err := e.audit.Append(ctx, gm.Record{
+				At: e.clock.Now(), Actor: approver.ID, Roles: approver.Roles, Command: "hang", Action: gm.ActionApprove, Outcome: gm.OutcomeApplying,
+				Input: gm.Input{Request: "big3", Reason: "看過工單"}, Request: "big3", Event: gm.EventApproving,
+			}); err != nil {
+				return err
+			}
+			ds, err := e.svc.Dangling(ctx, approver)
+			if len(ds) != 2 || ds[1].Command != "hang" || ds[1].Applies.Player != "p2" {
+				t.Errorf("卡住的調整 %+v，要 left 與核准 big3 的 hang", ds)
+			}
+			return err
+		}, func(s spied) bool { return s.r.Command == "left" || s.r.Event != "" }},
 	}
 	for _, st := range steps {
 		mu.Lock()
@@ -374,4 +467,9 @@ func TestSameInstantAdjustmentsKeepLogOrder(t *testing.T) {
 	if want := []gm.CommandID{"c2", "ok", "c1"}; !slices.Equal(got, want) {
 		t.Errorf("明細的順序 %v，要 %v", got, want)
 	}
+}
+
+// inputOf 是一道調整寫進稽核紀錄的內容。
+func inputOf(c gm.Adjust) gm.Input {
+	return gm.Input{Game: c.Game, Player: c.Player, Amount: c.Amount, Reason: c.Reason}
 }

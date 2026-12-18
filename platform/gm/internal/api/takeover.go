@@ -7,20 +7,40 @@ import (
 )
 
 // danglingBody 是一筆懸著的意圖；Stuck 為真時原帳號已經停用，自己重送不了，要由核准人接手。
+// Applies 是完成時會記的帳，畫面只讀這一份就知道給誰多少（lessons L-1320）。
 type danglingBody struct {
 	recordBody
-	Stuck bool `json:"stuck"`
+	Stuck   bool        `json:"stuck"`
+	Applies appliesBody `json:"applies"`
+}
+
+// appliesBody 是完成一筆懸著的意圖會記的帳：直接調整是它自己的內容，核准是它核准的那筆申請提出時的內容與提出的人。
+type appliesBody struct {
+	Game          gm.GameID `json:"game"`
+	Player        string    `json:"player"`
+	Amount        int64     `json:"amount"`
+	Reason        string    `json:"reason"`
+	Requester     string    `json:"requester,omitempty"`
+	RequesterName string    `json:"requester_name,omitempty"`
 }
 
 func (a *API) dangling(w http.ResponseWriter, r *http.Request, c caller) {
-	rs, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
+	ds, err := a.cfg.Service.Dangling(r.Context(), c.sess.actor)
 	if err != nil {
 		a.readFailed(w, r, c, err)
 		return
 	}
-	out := make([]danglingBody, 0, len(rs))
+	rs := make([]gm.Record, 0, len(ds))
+	for _, d := range ds {
+		rs = append(rs, d.Record)
+	}
+	out := make([]danglingBody, 0, len(ds))
 	for i, b := range a.recordsOf(rs) {
-		out = append(out, danglingBody{recordBody: b, Stuck: a.gone(rs[i])})
+		d, in := ds[i], ds[i].Applies
+		out = append(out, danglingBody{recordBody: b, Stuck: a.gone(d.Record), Applies: appliesBody{
+			Game: in.Game, Player: string(in.Player), Amount: in.Amount, Reason: in.Reason,
+			Requester: string(d.Requester), RequesterName: a.nameOf(d.Requester),
+		}})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"records": out})
 }
@@ -50,7 +70,7 @@ func (a *API) takeOver(w http.ResponseWriter, r *http.Request, c caller) {
 		return
 	}
 	for _, rec := range rs {
-		if rec.Command == body.Command && !a.gone(rec) {
+		if rec.Command == body.Command && !a.gone(rec.Record) {
 			a.refuseTakeOver(w, r, c, body.Command, http.StatusConflict, "account_active", "原帳號還能用，由他用同一個編號重送")
 			return
 		}

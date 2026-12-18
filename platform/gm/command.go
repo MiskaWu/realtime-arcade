@@ -173,9 +173,9 @@ var effects = map[Action]func(ctx context.Context, x *execution, intent Record) 
 		if err != nil {
 			return verdict{err: err}
 		}
-		req, ok := all[intent.Request]
-		if !ok {
-			return verdict{err: fmt.Errorf("核准的意圖指向不存在的申請 %q：%w", intent.Request, ErrCorrupt)}
+		req, err := approved(intent, all)
+		if err != nil {
+			return verdict{err: err}
 		}
 		apply, ok := appliers[req.Action]
 		if !ok {
@@ -185,6 +185,15 @@ var effects = map[Action]func(ctx context.Context, x *execution, intent Record) 
 		v.request, v.event = req.ID, appliedEvents[v.outcome]
 		return v
 	},
+}
+
+// approved 是核准的意圖套用的那筆申請。完成它（重送、接手）與列出它（Dangling）都從這裡找，畫面寫的和套用的是同一筆。
+func approved(intent Record, all map[RequestID]*Request) (*Request, error) {
+	req, ok := all[intent.Request]
+	if !ok {
+		return nil, fmt.Errorf("核准的意圖指向不存在的申請 %q：%w", intent.Request, ErrCorrupt)
+	}
+	return req, nil
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)

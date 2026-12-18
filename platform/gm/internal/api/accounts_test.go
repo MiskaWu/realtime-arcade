@@ -5,9 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -281,6 +283,52 @@ func TestDisabledAccountIsTakenOver(t *testing.T) {
 	}
 	if d := after.call(http.MethodGet, "/v1/audit/dangling", ap, nil); strings.Contains(d.raw, "ops-ming") {
 		t.Errorf("接手之後不該還懸著：%s", d.raw)
+	}
+}
+
+// 驗收 g-gm-takeover TO11：懸著的核准自帶它核准的那筆申請的內容與提出的人，卡片只讀這一份（lessons L-1320）。
+func TestDanglingShowsWhatItApplies(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)}
+	book := &failOnce{Ledger: memstore.NewLedger()}
+	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: book, slots: memstore.NewLedger()}, Audit: memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := api.New(api.Config{
+		Service: svc, Games: []api.Game{{ID: baccarat, Name: "百家樂", Connected: true}, {ID: slots, Name: "老虎機"}},
+		Env: api.EnvNext, Clock: c, Accounts: accounts, Log: slog.New(slog.DiscardHandler),
+		Limits: api.Limits{Threshold: 1_000, Limit: 100_000, Window: time.Hour, TTL: time.Hour},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, api: a, clock: c}
+	ops := h.mustSignIn("ops-ming", key(1))
+	asked := h.call(http.MethodPost, "/v1/adjust", ops, map[string]any{"id": "c0ffee00c0ffee00", "game": "baccarat", "player": "p1", "amount": 5000, "reason": "活動獎勵"})
+	req, _ := asked.body["request"].(string)
+	if req == "" {
+		t.Fatalf("提出申請：%d %v", asked.status, asked.body)
+	}
+	ap := h.mustSignIn("ap-fang", key(2))
+	if r := h.call(http.MethodPost, "/v1/approve", ap, map[string]any{"id": "c0ffee00c0ffee01", "request": req, "note": "看過工單"}); r.status != http.StatusServiceUnavailable {
+		t.Fatalf("帳本逾時：%d %v，要 503", r.status, r.body)
+	}
+	d := h.call(http.MethodGet, "/v1/audit/dangling", ap, nil)
+	var body struct {
+		Records []struct {
+			Request string         `json:"request"`
+			Reason  string         `json:"reason"`
+			Applies map[string]any `json:"applies"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal([]byte(d.raw), &body); err != nil || len(body.Records) != 1 {
+		t.Fatalf("懸著的意圖：%v %s", err, d.raw)
+	}
+	rec := body.Records[0]
+	want := map[string]any{"game": "baccarat", "player": "p1", "amount": float64(5000), "reason": "活動獎勵", "requester": "ops-ming", "requester_name": "阿明"}
+	if rec.Request != req || rec.Reason != "看過工單" || !maps.Equal(rec.Applies, want) {
+		t.Errorf("懸著的核准 %+v，要帶申請 %s 的內容 %v；紀錄本身的原因照舊是核准的備註", rec, req, want)
 	}
 }
 
