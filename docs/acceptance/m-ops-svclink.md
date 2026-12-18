@@ -5,7 +5,7 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| S1 | 有 `MR_STATS_PORT` 才開統計監聽；這時 `MR_OPS_KEY`、`MR_EDGE_NET`（/24 或更窄的 IPv4）、`MR_PROJECT`、`MR_SLOT`（a、b）都要給，埠號不和公開埠、管理埠相同（比數字：前面帶 0、服務名稱都換成埠號再比）。監聽是 `platform/svclink` 的伺服器，綁在 edge 網段裡自己的位址，憑據讀 `/run/secrets/svc`；憑據讀不到或是別款的、找不到 edge 位址都不啟動。`MR_STATS_ADDR` 拆掉 | `TestStatsListener`、`TestStatsLinkFailsFast`、`TestServeOpensStatsLink`、`TestStatsListenerIsOptional` |
+| S1 | 有 `MR_STATS_PORT` 才開統計監聽；這時 `MR_OPS_KEY`、`MR_EDGE_NET`（/24 或更窄的 IPv4）、`MR_PROJECT`、`MR_SLOT`（a、b）都要給，埠號不和公開埠、管理埠相同（比數字：前面帶 0、服務名稱都換成埠號再比）。監聽是 `platform/svclink` 的伺服器，綁在 edge 網段裡自己的位址，憑據讀 `/run/secrets/svc`；憑據讀不到或是別款的、找不到 edge 位址都不啟動（憑據過期例外，見 [m-link-expired.md](m-link-expired.md)）。`MR_STATS_ADDR` 拆掉 | `TestStatsListener`、`TestStatsLinkFailsFast`、`TestServeOpensStatsLink`、`TestStatsListenerIsOptional` |
 | S2 | backoffice 範圍：`drill_id` 為空的紀錄（補位 bot 與真人）在累加與列數上限之前排除；只有補位 bot 時回 0 列，不會因為它們超過列數上限而 400；分桶照樣回 | `TestBackofficeExcludesEmptyDrill`、`TestBackofficeExclusionComesBeforeRowLimit` |
 | S3 | 起真的 svclink 監聽＋外殼、用測試 CA 發憑據：營運後台身分、範圍內的查詢通過；不帶 `player_kind = BOT` 是 403；沒有金鑰或金鑰錯是 401；GM 身分、別的專案的營運後台、別把 CA 簽的營運後台憑證握手失敗 | `TestStatsLink` |
 | S4 | 自己的 HTTP 殼（`internal/opsstats/http.go` 與它的測試）、金鑰比較（`internal/keyring`）、錯誤型別拆掉，改用外殼的 `opsmetrics.Error` | `CONFORMANCE_TODAY=2026-12-18 bash scripts/check-game-conformance.sh` 不報搶記憶體的 opsmetrics |

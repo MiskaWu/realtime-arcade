@@ -52,6 +52,7 @@
 | 統計端點只在統計監聽（svclink 雙向憑證）：只收 `backoffice.<專案>.internal`，別的身分與別把 CA 簽的憑證握手就失敗；要營運金鑰（目前與上一把）；公開埠上是 404 | SPEC §2、ADR-0006：後台以外的人連端點在不在都看不出來 | `TestStatsLink`、`TestStatsEndToEnd` |
 | backoffice 範圍只收 `player_kind = BOT` 加演練的查詢形狀，其他 403；`drill_id` 為空的紀錄（補位 bot 與真人）在累加與列數上限之前排除 | SPEC §2：營運後台只看演練，不看真人與補位 bot | `TestStatsLink`、`TestBackofficeExcludesEmptyDrill`、`TestBackofficeExclusionComesBeforeRowLimit` |
 | 有 `MR_STATS_PORT` 才開統計監聽，這時營運金鑰、edge 網段（私有位址的 /24 或更窄）、專案、位子都要給，埠號不和公開埠、管理埠相同（比數字：前面帶 0、服務名稱都換成埠號再比）；監聽綁在 edge 網段裡自己的位址；組不起來（憑據讀不到或是別款的、找不到 edge 位址、埠被占用）就不啟動，`Serve` 回錯誤前收掉連線池；都沒給時不開、啟動照常 | 設錯時寧可不啟動，不讓統計監聽對外；也不擋本機與測試 | `TestStatsListener`、`TestStatsLinkFailsFast`、`TestServeOpensStatsLink`、`TestServeClosesWhenStatsLinkCannotStart`、`TestStatsListenerIsOptional` |
+| 上一列唯一的例外是憑據過期（`svclink.ErrExpired`：其他條件全部通過、只過了到期日）：伺服器照常啟動、照常收玩家，統計監聽與 GM 監聽都不開，記一筆 Error；還沒生效、或過期之外另有一處不對，照舊不啟動 | 設定錯在部署當下就會發現；過期是部署之後才發生，下一次重啟不能把玩家擋在外面 | `TestExpiredLinkStillServesPlayers`、`TestExpiredLinkOnlyExcusesExpiry` |
 | 管理埠的主機只收 IP 字面值或 localhost；開埠之後再驗實際綁到的位址，不是本機或私有網段就不啟動 | 主機名與 `0:port` 這類縮寫綁到哪裡由解析器與作業系統決定，設定檢查驗不到 | `TestBindAddressGuards`、`TestServeChecksBoundAddresses` |
 | 部署版本讀 `MR_BUILD_VERSION`（映像標籤）：統計的 `build_version`、`Describe`、`Welcome.server_build` 與重播檔共用；格式不合不啟動，沒給時用 git 版本 | 預備站後台只公開目前部署版本上的演練（裁決 D-2026-12-11-D-01），版本對不上就不公開 | `TestBuildVersion`、`TestServeOpensStatsLink` |
 | 演練身分只由伺服器簽發：演練登入要演練憑證（`MR_DRILL_KEY`，比較方式與營運金鑰相同），失敗不分原因一律和不存在的路徑一樣回 404（整組標頭也相同）並計入上限（每個來源每分鐘 10 次；先扣一次再比對、對了才退回，同時送來的請求也不超過），到了上限也是 404；演練憑證和營運金鑰（各含上一把）相同就不啟動；憑證對了才看演練編號與族群的格式；bot 只把演練憑證送到 https 或本機；訪客永遠是真人 | SPEC §3：真人不能把自己標成 bot 躲出統計；沒有憑證的人探不出端點 | `TestDrillLogin`、`TestDrillKey`、`TestDrillLoginLimitHoldsUnderConcurrency`、`TestDrillLoginOnlyOverSafeTransport`、`TestLoginFunc` |
@@ -78,6 +79,7 @@ GM 後台的客服查一位玩家的局紀錄用，規格在 [protocol.md §9](d
 
 | 規則 | 為什麼 | 測試或腳本 |
 |---|---|---|
+| 內部連線的憑據過期時，GM 監聽和統計監聽一起不開，伺服器照常啟動（條件同上面統計監聽那一列） | GM 查詢是輔助，不拖著遊戲停 | `TestExpiredLinkStillServesPlayers`、`TestExpiredLinkOnlyExcusesExpiry` |
 | 有 `MR_GM_PORT` 而且 `MR_STAGE=next` 才開；`prod` 或沒設時不開、啟動時記警告寫明原因；`MR_STAGE` 其他值、每小時上限不是 1 到 3,600、埠號和公開埠、管理埠或統計監聽相同，伺服器不啟動 | ADR-0006 決策 5：只在預備站；漏設環境時是關，不是開 | `TestGMListener`、`TestGMOnlyOnItsOwnListener` |
 | 只收 `gm.<專案>.internal` 的用戶端憑證（控制範圍），別的身分、別的專案、別把 CA 簽的憑證握手就失敗；只有 GET；公開埠與管理埠沒有 `/gm/v1/` 的路徑（404）；`Serve` 開監聽、綁在 edge 網段裡自己的位址，收到停機訊號時在排空房間之前關 | ADR-0006 決策 2、8、9：只有 GM 碰得到；只讀的監聽不必陪房間排空 | `TestGMLink`、`TestGMOnlyOnItsOwnListener`、`TestServeOpensGMLinkAndClosesItFirst` |
 | 每次查詢在 `READ ONLY` 交易裡、帶 2 秒陳述式等待上限；查清單與明細前後各表的列數與內容雜湊相同；整個請求另有 2 秒總期限，包含向連線池借連線的等待 | 只讀是結構保證，不靠處理程式記得不寫；連線池被落庫佔滿時 GM 不會一直掛著 | `TestGMLookupIsReadOnly`、`TestGMLookupDeadlineCoversConnWait`、`TestDeadlineCoversWholeRequest` |
