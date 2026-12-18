@@ -57,8 +57,10 @@ type meBody struct {
 	Roles     []gm.Role     `json:"roles"`
 	Demo      bool          `json:"demo"`
 	ExpiresAt time.Time     `json:"expires_at"`
-	Allowed   []gm.Action   `json:"allowed"` // 這個帳號的角色能做的動作（照權限表）；畫面據此決定顯示什麼，服務照樣再檢查一次
-	Limits    limitsBody    `json:"limits"`
+	// LastSignIn 是正式帳號上一次登入的時間（稽核紀錄裡這一次之前的那一筆）；沒有紀錄、示範身分都不給。
+	LastSignIn *time.Time  `json:"last_sign_in,omitempty"`
+	Allowed    []gm.Action `json:"allowed"` // 這個帳號的角色能做的動作（照權限表）；畫面據此決定顯示什麼，服務照樣再檢查一次
+	Limits     limitsBody  `json:"limits"`
 }
 
 type limitsBody struct {
@@ -79,9 +81,13 @@ func (a *API) meOf(s session) meBody {
 			allowed = append(allowed, act)
 		}
 	}
+	var last *time.Time
+	if !s.lastSignIn.IsZero() {
+		last = &s.lastSignIn
+	}
 	l := a.cfg.Limits
 	return meBody{
-		ID: s.actor.ID, Name: s.name, Roles: s.actor.Roles, Demo: s.actor.Demo, ExpiresAt: s.expires, Allowed: allowed,
+		ID: s.actor.ID, Name: s.name, Roles: s.actor.Roles, Demo: s.actor.Demo, ExpiresAt: s.expires, LastSignIn: last, Allowed: allowed,
 		Limits: limitsBody{
 			Threshold: l.Threshold, Limit: l.Limit, WindowSeconds: int64(l.Window / time.Second), TTLSeconds: int64(l.TTL / time.Second),
 			LookupRangeDays: gm.MaxRangeDays, LookupAgeDays: gm.MaxAgeDays, LookupsPerHour: LookupsPerHour,

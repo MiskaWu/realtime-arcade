@@ -275,6 +275,12 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Au
 		for i, p := range []gm.PlayerID{"p", "q", "p"} {
 			r := record(fmt.Sprintf("c%d", i), p)
 			r.Request = gm.RequestID(fmt.Sprintf("c%d", i%2))
+			switch i {
+			case 1:
+				r.Action = gm.ActionViewMatches
+			case 2:
+				r.Actor = "op-2"
+			}
 			if _, err := a.Append(t.Context(), r); err != nil {
 				t.Fatal(err)
 			}
@@ -291,6 +297,9 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Au
 			{gm.Filter{Last: 1}, []gm.CommandID{"c2"}},
 			{gm.Filter{Last: 9}, []gm.CommandID{"c0", "c1", "c2"}},
 			{gm.Filter{Last: 2, Player: "p"}, []gm.CommandID{"c2"}},
+			{gm.Filter{Actor: "op-2"}, []gm.CommandID{"c2"}},
+			{gm.Filter{Action: gm.ActionViewMatches}, []gm.CommandID{"c1"}},
+			{gm.Filter{Actor: "op-1", Action: gm.ActionAdjust}, []gm.CommandID{"c0"}},
 			{gm.Filter{Command: "none"}, nil},
 		}
 		for _, c := range cases {
@@ -325,14 +334,14 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Au
 	})
 }
 
-// runAuditCaps：指令與查詢各有上限（#289、#308 審查），滿了回 ErrStoreFull、不寫，查詢照常；已經寫了意圖的指令照收結果，
+// runAuditCaps：指令、查詢與登入各有上限（#289、#308 審查），滿了回 ErrStoreFull、不寫，查詢照常；已經寫了意圖的指令照收結果，
 // 意圖才不會卡在半路；一種滿了擋不住另一種。
 func runAuditCaps(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Audit) {
 	t.Helper()
 	cmd := func(i int, o gm.Outcome) gm.Record { r := record(fmt.Sprintf("c-%d", i), "p"); r.Outcome = o; return r }
-	lookup := func(i int) gm.Record {
-		r := record(fmt.Sprintf("q-%d", i), "p")
-		r.Action = gm.ActionViewMatches
+	of := func(a gm.Action, i int) gm.Record {
+		r := record(fmt.Sprintf("%s-%d", a, i), "p")
+		r.Action = a
 		return r
 	}
 	full := func(t *testing.T, a gm.Audit, what string, r gm.Record) {
@@ -353,28 +362,37 @@ func runAuditCaps(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) g
 		if got, err := a.Append(t.Context(), cmd(last, gm.OutcomeDone)); err != nil || got.Seq != auditlog.MaxRecords+1 {
 			t.Fatalf("已寫意圖的指令寫結果：第 %d 筆、%v，要第 %d 筆", got.Seq, err, auditlog.MaxRecords+1)
 		}
-		if _, err := a.Append(t.Context(), lookup(0)); err != nil {
-			t.Errorf("指令滿了之後查詢：%v（指令吃掉了查詢的額度）", err)
+		for _, other := range []gm.Action{gm.ActionViewMatches, gm.ActionSignIn} {
+			if _, err := a.Append(t.Context(), of(other, 0)); err != nil {
+				t.Errorf("指令滿了之後的 %s：%v（指令吃掉了它的額度）", other, err)
+			}
 		}
 		all := list(t, a, gm.Filter{})
-		if len(all) != auditlog.MaxRecords+2 {
-			t.Errorf("有 %d 筆，要 %d", len(all), auditlog.MaxRecords+2)
+		if len(all) != auditlog.MaxRecords+3 {
+			t.Errorf("有 %d 筆，要 %d", len(all), auditlog.MaxRecords+3)
 		}
 		if err := gm.VerifyChain(all); err != nil {
-			t.Errorf("指令與查詢在同一條鏈上：%v", err)
+			t.Errorf("指令、查詢與登入在同一條鏈上：%v", err)
 		}
 	})
-	t.Run("查詢滿了", func(t *testing.T) {
-		seed := make([]gm.Record, 0, auditlog.MaxLookups)
-		for i := range auditlog.MaxLookups {
-			seed = append(seed, lookup(i))
-		}
-		a := newAudit(t, seed...)
-		full(t, a, "新的查詢", lookup(auditlog.MaxLookups))
-		if _, err := a.Append(t.Context(), cmd(0, gm.OutcomeApplying)); err != nil {
-			t.Errorf("查詢滿了之後的指令：%v（查詢吃掉了指令的額度）", err)
-		}
-	})
+	for action, limit := range map[gm.Action]int{gm.ActionViewMatches: auditlog.MaxLookups, gm.ActionSignIn: auditlog.MaxSignIns} {
+		t.Run(string(action)+" 滿了", func(t *testing.T) {
+			seed := make([]gm.Record, 0, limit)
+			for i := range limit {
+				seed = append(seed, of(action, i))
+			}
+			a := newAudit(t, seed...)
+			full(t, a, "再一筆", of(action, limit))
+			for _, other := range []gm.Action{gm.ActionAdjust, gm.ActionViewMatches, gm.ActionSignIn} {
+				if other == action {
+					continue
+				}
+				if _, err := a.Append(t.Context(), of(other, limit)); err != nil {
+					t.Errorf("%s 滿了之後的 %s：%v（吃掉了它的額度）", action, other, err)
+				}
+			}
+		})
+	}
 }
 
 func list(t *testing.T, a gm.Audit, f gm.Filter) []gm.Record {

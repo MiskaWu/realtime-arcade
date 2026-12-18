@@ -45,6 +45,7 @@ var actionLabels = map[gm.Action]string{
 	gm.ActionRTPSwitch:    "RTP 版本切換",
 	gm.ActionApprove:      "核准申請",
 	gm.ActionReject:       "駁回申請",
+	gm.ActionSignIn:       "登入", // 不在權限表上，只出現在稽核紀錄
 }
 
 var roleLabels = map[gm.Role]string{
@@ -143,7 +144,7 @@ func renderPage(env api.Env) (*page, error) {
 	for _, r := range gm.Roles() {
 		roles[r] = roleLabels[r]
 	}
-	for _, a := range gm.Actions() {
+	for _, a := range append(gm.Actions(), gm.ActionSignIn) {
 		actions[a] = actionLabels[a]
 	}
 	for _, n := range []struct {

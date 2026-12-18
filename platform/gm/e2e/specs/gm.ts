@@ -234,14 +234,18 @@ export class Gm {
   }
 }
 
-/** 用 API 登入，把權杖放進分頁的 sessionStorage 再重新整理：頁面照「已登入」的路徑進工作台。 */
+/**
+ * 用 API 登入，把權杖放進分頁的 sessionStorage 再打開頁面：頁面照「已登入」的路徑進工作台。
+ * 權杖寫在同源、不跑主控台腳本的 /gm/healthz 上，不寫在 GM 頁面上：GM 頁面一打開就拿分頁裡的舊權杖問
+ * /v1/me，收到 401 就清掉分頁裡的權杖，那一下晚於寫入時新權杖跟著被清掉（lessons L-1318）。
+ */
 export const openAs = async (page: Page, gm: Gm, who: Who): Promise<Session> => {
   const s = await gm.login(who);
-  await page.goto(gm.url + '/gm/');
+  await page.goto(gm.url + '/gm/healthz');
   await page.evaluate((v) => {
     sessionStorage.setItem('gm.session', v);
   }, JSON.stringify(s));
-  await page.reload();
+  await page.goto(gm.url + '/gm/');
   await expect(page.locator('#bench')).toBeVisible();
   return s;
 };
