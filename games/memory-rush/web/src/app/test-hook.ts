@@ -153,7 +153,11 @@ function meanLuma(px: Uint8ClampedArray, width: number, r: Rect): number {
   return n === 0 ? 0 : sum / n;
 }
 
-/** 停下畫面時鐘，以固定步長逐幀播 plan，每幀讀一次畫面；量完把時鐘接回去。 */
+/**
+ * 停下畫面時鐘，以固定步長逐幀播 plan，每幀讀一次畫面；量完把時鐘接回去。
+ * 讀像素時 extract 自己以 PROBE_RES 把舞台畫一次，不另外畫到畫布上：全解析度那一次量測用不到，
+ * 軟體繪圖（CI）下它占掉大半時間，840 幀超過測試的等待上限（lessons L-918）。
+ */
 function probe(game: Game, plan: FxProbePlan): number[][] {
   const view = game.view;
   if (view === null) return [];
@@ -168,7 +172,6 @@ function probe(game: Game, plan: FxProbePlan): number[][] {
       for (const e of plan.events) if (e.frame === f) game.demoFx(e.what, e.kind, e.seat);
       now += plan.stepMs;
       view.idle(plan.stepMs, now);
-      app.render();
       const { pixels, width } = app.renderer.extract.pixels({
         target: app.stage,
         frame,
