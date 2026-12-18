@@ -140,7 +140,7 @@ func TestBookCatchesServerErrors(t *testing.T) {
 	}{
 		"結算前餘額不是 bot 的帳":              {func(r *pb.Round) { r.BalanceBefore += 7; r.BalanceAfter += 7 }, 7},
 		"結算後餘額算錯":                     {func(r *pb.Round) { r.BalanceAfter += 3 }, 3},
-		"各線贏分加總和總贏分不同":                {func(r *pb.Round) { r.TotalWin += 5; r.BalanceAfter += 5 }, 5},
+		"贏分明細加總和總贏分不同":                {func(r *pb.Round) { r.TotalWin += 5; r.BalanceAfter += 5 }, 5},
 		"總押注不是線注 × 線數":                {func(r *pb.Round) { r.TotalBet = 1; r.BalanceAfter += 19 }, 19},
 		"序號跳號（不是積分，不算差額）":             {func(r *pb.Round) { r.Nonce = 3 }, 0},
 		"局號不是送出的（不算差額）":               {func(r *pb.Round) { r.RoundId = id(7) }, 0},
@@ -156,6 +156,50 @@ func TestBookCatchesServerErrors(t *testing.T) {
 			b.settle(id(1), 2, tb.commit, r)
 			if b.t.mismatched != 1 || b.t.diff != c.diff {
 				t.Fatalf("應記一列差異、差額 %d：%+v", c.diff, b.t)
+			}
+		})
+	}
+}
+
+// 總贏分是基本局加追加流程的每一轉，再加收集條滿格的付出（game-rules §9.1、§9.3、§9.4）：
+// 有子局或滿格的局，贏分明細加起來照這個算才等於總贏分，不能記成差異（L-1608）。漏了任何一項照樣要記。
+func TestBookWinIncludesSubsAndMeterPaid(t *testing.T) {
+	cases := map[string]struct {
+		edit func(r *pb.Round)
+		diff uint64
+	}{
+		"只有收集條的付出": {func(r *pb.Round) { r.Wins, r.MeterPaid, r.TotalWin = nil, 152, 152 }, 0},
+		"追加流程的每一轉": {func(r *pb.Round) {
+			r.Wins = []*pb.Win{{Amount: 4}}
+			r.FreeSpins = []*pb.FreeSpin{{Index: 1}, {Index: 2, Wins: []*pb.Win{{Amount: 30}, {Amount: 6}}}}
+			r.TotalWin = 40
+		}, 0},
+		"三項都有": {func(r *pb.Round) {
+			r.Wins = []*pb.Win{{Amount: 4}}
+			r.FreeSpins = []*pb.FreeSpin{{Index: 1, Wins: []*pb.Win{{Amount: 30}}}}
+			r.MeterPaid, r.TotalWin = 152, 186
+		}, 0},
+		"總贏分漏了付出": {func(r *pb.Round) { r.Wins, r.MeterPaid, r.TotalWin = []*pb.Win{{Amount: 4}}, 152, 4 }, 152},
+		"總贏分漏了子局": {func(r *pb.Round) {
+			r.Wins = []*pb.Win{{Amount: 4}}
+			r.FreeSpins = []*pb.FreeSpin{{Index: 1, Wins: []*pb.Win{{Amount: 30}}}}
+			r.TotalWin = 4
+		}, 30},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			tb := newTable(t)
+			b := tb.open()
+			r := tb.round(id(0), 0, 2, b.balance)
+			c.edit(r)
+			r.BalanceAfter = r.GetBalanceBefore() - r.GetTotalBet() + r.GetTotalWin()
+			b.settle(id(0), 2, tb.commit, r)
+			want := 0
+			if c.diff > 0 {
+				want = 1
+			}
+			if b.t.mismatched != want || b.t.diff != c.diff {
+				t.Fatalf("應記 %d 列差異、差額 %d：%+v", want, c.diff, b.t)
 			}
 		})
 	}

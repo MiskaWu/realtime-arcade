@@ -15,3 +15,4 @@
 | DB4 | 演練不動真人的帳戶與統計：演練前玩過的真人，每一款的餘額不變；演練中同時在玩的真人，每一局的餘額都和自己記的帳相同；真人的統計只有真人自己的局數 | L3 `TestDrillRunCoversEveryTitleAndLeavesHumansAlone`；同一款、同一個局號的情況是 `TestDrillNeverMeetsHumans`（[c-slots-drill-isolation.md](c-slots-drill-isolation.md)） |
 | DB5 | 記憶體儲存到上限時先移除演練 bot，演練 bot 的寫入不會把真人移出儲存（移出等於積分與紀錄歸零）；真人之間照舊移除最久沒動的。改之前真人先玩、演練後玩時，被移除的是真人 | `TestDrillNeverEvictsHumans`、`TestMemoryEvictsTheIdlePlayer` |
 | DB6 | 一次部署的演練最多用掉統計紀錄上限的二十分之一：紀錄滿了會丟掉最舊的、完整界線歸零，公開頁就沒有數字 | `TestDrillFitsItsBudgets` |
+| DB7 | bot 逐局對帳用的贏分是基本局的每一筆、追加流程每一轉的每一筆，再加收集條滿格的付出（game-rules §9.1–§9.4），和伺服器的總贏分同一個定義；演練日的帳本用同一個加法。滿格那一局不誤報對帳錯誤（改之前第五款滿格、判獎沒有贏分、付出 152 的那一局，bot 報「贏 0」，L-1608）；伺服器的總贏分真的漏了付出或子局，照樣報 | `TestSum`、`TestPlayCountsMeterPaid`、`TestPlayCountsFreeSpins`、`TestBookWinIncludesSubsAndMeterPaid`；伺服器送出的局照同一個加法加起來等於總贏分：`TestRoundCarriesMeter`、`TestRoundCarriesFreeSpins`、`TestRoundCarriesValues` |
