@@ -114,7 +114,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 4 bot 打完一局 | 收到 `RoundResult`；`sha256(seed) == seed_commit`；伺服器重播雜湊 = 用戶端鏡像雜湊；去同步 = 0；結果已落庫 |
 | 掛在網址前綴底下 | 伺服器前面模擬 edge-caddy 的 `handle_path`（`http.StripPrefix`，前綴以外 404），bot 的服務根是 `…/memory-rush`：`ws_url` 不以 `/` 開頭，4 bot 打完一局、以 1000 關線、最終雜湊一致（`TestFourBotsPlayFullRoundUnderPathPrefix`，protocol.md §4「網址的基準」） |
 | 惡意 bot：非法角度、超速、押注 3、偽造 `client_seq`、超大訊息、未知 oneof | 全數被拒或關線（碼依 protocol.md §5–6）；籌碼不變；其他玩家不受影響 |
-| 慢用戶端（停止讀取） | 寫入期限 2 秒或佇列 64 則先到者觸發踢除並計數；重連後以快照追上；其他連線的 Frame 間隔恆為 50 ms |
+| 慢用戶端（停止讀取） | 開局之後才停止讀取（倒數 3 秒不送訊息，lessons L-915）；寫入期限 2 秒加一個 tick 內觸發踢除並計數，在寫入期限加兩個 tick 時檢查；重連後以快照追上；其他連線的 Frame 間隔恆為 50 ms |
 | 斷線重連 | 座位保留；預測子彈依 netcode §6 處理；`client_seq` 接續 |
 | 同座位雙連線 | 舊連線 4009 |
 | 優雅關機 | 進行中局打完並落庫；新配對收到 `SHUTTING_DOWN` |
@@ -131,6 +131,7 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 計時情境用 `testing/synctest` + `httptest.NewTestServer`（記憶體網路）：2026-12-05 實測 coder/websocket 在 bubble 內能握手與收發，一整局 1800 tick 約 0.3 秒，Frame 間隔在假時鐘下恰為 50 ms，可以做精確斷言。
 
 - 記憶體網路預設緩衝無上限，伺服器的寫入永遠不會卡住。慢用戶端情境要從自己的 transport 拿到底層連線，呼叫它的 `SetReadBufferSize(0)`（`internal/nettest.Conn` 的方法，以介面斷言取得）。
+- 「睡一段時間再檢查」的檢查時刻，不能和伺服器某個計時器到期落在同一個假時鐘時刻：synctest 只保證時間不早走，同一刻醒來的 goroutine 誰先跑由排程決定，機器忙時才會輸（lessons L-915）。檢查時刻從規格的常數算，和最晚的到期時刻至少隔一個 tick。
 - bubble 內不能用真實網路，所以 PostgreSQL 不進 bubble：落庫情境在 bubble 內打完一局並記下要落庫的內容，離開 bubble 後再寫進資料庫驗證。
 - bubble 內不能呼叫 `t.Run`；表格情境改用迴圈加 `t.Log` 標出情境名稱。
 

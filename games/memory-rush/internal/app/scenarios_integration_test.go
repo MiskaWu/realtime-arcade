@@ -25,6 +25,7 @@ import (
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botai"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/botclient"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/opsrec"
+	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/room"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/rules"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/sim/view"
 	"github.com/MiskaWu/realtime-arcade/games/memory-rush/internal/store"
@@ -450,14 +451,18 @@ func TestSlowConsumerIsKickedWithoutHurtingOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = slow.CloseNow() }()
-		readUntil(t, slow, func(m *pb.ServerMessage) bool { return m.GetSnapshot() != nil })
+		// 開局之後才停止接收（lessons L-915）：開局前的倒數（3 秒）房間不送訊息，在那之前停的話，寫入要等開局才卡住，
+		// 踢人晚 3 秒，落在原本「等 5 秒」的同一刻，先後交給排程。開局之後每個 tick 都有 Frame。
+		readUntil(t, slow, isPlaying)
 		setter, ok := raw.(readBufferSetter)
 		if !ok {
 			t.Fatalf("記憶體網路連線沒有 SetReadBufferSize：%T", raw)
 		}
 		setter.SetReadBufferSize(0)
 
-		time.Sleep(5 * time.Second) //nolint:forbidigo // synctest 假時鐘：寫入期限 2 秒、佇列 64 則（3.2 秒）都已過
+		// 下一則（開局的快照或下一個 tick 的 Frame）寫不出去，寫入期限一到就踢：最晚在一個 tick 加寫入期限。
+		// 再多一個 tick 才看，檢查的時刻和踢人的時刻不在同一刻（佇列 64 則要 3.2 秒，比寫入期限晚）。
+		time.Sleep(room.WriteTimeout + 2*room.TickInterval) //nolint:forbidigo // synctest 假時鐘
 		rec := httptest.NewRecorder()
 		h.app.AdminHandler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), "GET", "/metrics", nil))
 		if !regexp.MustCompile(`(?m)^mr_ws_(slow_consumer|write_timeout)_total [1-9]`).MatchString(rec.Body.String()) {
