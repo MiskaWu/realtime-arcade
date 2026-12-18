@@ -19,7 +19,7 @@
 
 | 名稱 | 做什麼 |
 |---|---|
-| `LoadBundle(pem, self, role, now) (*Bundle, error)`、`(*Bundle).Expiry()` | 載入並檢查憑據包（保證 2；只是過期時另外也是 `ErrExpired`）；自己的葉憑證幾時到期 |
+| `LoadBundle(pem, self, role, now) (*Bundle, error)`、`(*Bundle).Expiry()` | 載入並檢查憑據包（保證 2；只是過期時另外也是 `ErrExpired`）；這份憑據幾時不能用（葉憑證與 CA 較早的那個到期時刻） |
 | `NewServer(ServerConfig, ...Route) (*Server, error)` | 檢查設定、組好監聽，還沒收連線。設定不合規則回 `ErrConfig` |
 | `(*Server).Start()`、`Shutdown(ctx)`、`Target()`、`Stats()` | 開始收連線（就緒之後才呼叫）、關機、這個監聽的位子與開機編號、累計拒絕次數（不在網段、超過上限、握手失敗） |
 | `Read(pattern, Handler)`、`Write(pattern, Handler)` | 讀取與寫入路由；寫入的樣式要以 POST、PUT、PATCH 或 DELETE 開頭 |

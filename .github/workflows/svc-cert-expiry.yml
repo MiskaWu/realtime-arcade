@@ -1,0 +1,38 @@
+# 內部連線憑據的到期提醒（ADR-0006 決策 10，驗收 d-cert-expiry）。擁有者 2026-12-18 同意「到期前兩週自動開一張提醒」。
+# 每天讀一次預備站與正式站營運後台健康回應的到期日（Svclink-Not-After），剩 14 天以內、或讀不到，就開一張 issue；
+# 同一個標題開著就不再開。查哪些環境、換發名單照部署包的依環境秘密表，邏輯全在 scripts/svc-cert-expiry.sh（有回歸測試）。
+# 權限：頂層全關；job 只有 contents: read（checkout 取腳本與秘密表）與 issues: write（開 issue）。不引用任何秘密，
+# 只用這次執行自動產生的 github.token；不拿 OIDC、不掛 environment。第三方 action 釘完整 commit SHA。改這個檔後跑 `make lint-ci`。
+name: svc-cert-expiry
+
+on:
+  schedule:
+    - cron: "23 1 * * *" # 台灣 09:23
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: svc-cert-expiry
+  cancel-in-progress: false
+
+# 每個 run 步驟都用帶 pipefail 的 bash（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  remind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: 讀到期日，剩 14 天以內或讀不到就開 issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/svc-cert-expiry.sh | tee -a "$GITHUB_STEP_SUMMARY"

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/backoffice"
 	"github.com/MiskaWu/realtime-arcade/platform/opsmetrics"
@@ -159,33 +160,11 @@ func TestLiveModeHasNoDemoLabel(t *testing.T) {
 
 func liveMode(t *testing.T, stage string) {
 	t.Helper()
-	ca := svclinktest.NewCA(t)
-	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
 	site, err := backoffice.Site(stage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"}
-	var open []string
-	for _, g := range site.Games {
-		if g.Public.Enabled {
-			env[backoffice.OpsKeyEnv(g.ID)] = key
-			open = append(open, g.ID)
-		}
-	}
-	if len(open) == 0 {
-		t.Fatal("站台設定沒有打開任何一款，這條測試的前提不成立")
-	}
-	host := hostOf(envOf(env))
-	host.ReadFile = func(p string) ([]byte, error) {
-		if p != "/run/secrets/svc" {
-			return nil, os.ErrNotExist
-		}
-		return ca.PEM(t, svclink.Identity("backoffice."+site.Link.Project+".internal"), svclink.RoleClient), nil
-	}
-	host.Resolve = func(context.Context, string, uint16) ([]netip.AddrPort, error) {
-		return nil, errors.New("查無此名")
-	}
+	host, env, open := liveHost(t, stage, svclinktest.NewCA(t).PEM(t, backofficeID(site), svclink.RoleClient))
 
 	noFile := host
 	noFile.ReadFile = hostOf(envOf(env)).ReadFile
@@ -227,6 +206,93 @@ func liveMode(t *testing.T, stage string) {
 		if got := chipOf(body, g.ID); got != want {
 			t.Errorf("%s 的狀態膠囊應該是「%s」，得到「%s」", g.ID, want, got)
 		}
+	}
+}
+
+// backofficeID 是那個環境的營運後台在內部連線上的身分（backoffice.<專案>.internal）。
+func backofficeID(site *backoffice.Config) svclink.Identity {
+	return svclink.Identity("backoffice." + site.Link.Project + ".internal")
+}
+
+// liveHost 是跑正式模式的主機：那個環境的站台設定（sites/<環境>.yaml）打開的每一款都給營運金鑰，部署掛的憑據檔內容是 bundle，
+// 名稱一律查不到（連不到任何一款）。回傳主機、它的環境變數與打開了哪幾款；一款都沒打開時這些測試的前提不成立。
+func liveHost(t *testing.T, stage string, bundle []byte) (backoffice.LinkEnv, map[string]string, []string) {
+	t.Helper()
+	site, err := backoffice.Site(stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := strings.Repeat("k", opsmetrics.MinKeyBytes)
+	env := map[string]string{"MR_STAGE": stage, "MR_BUILD_VERSION": "sha-1a2b3c4"}
+	var open []string
+	for _, g := range site.Games {
+		if g.Public.Enabled {
+			env[backoffice.OpsKeyEnv(g.ID)] = key
+			open = append(open, g.ID)
+		}
+	}
+	if len(open) == 0 {
+		t.Fatalf("%s 的站台設定沒有打開任何一款，這條測試的前提不成立", stage)
+	}
+	host := hostOf(envOf(env))
+	host.ReadFile = func(p string) ([]byte, error) {
+		if p != "/run/secrets/svc" {
+			return nil, os.ErrNotExist
+		}
+		return bundle, nil
+	}
+	host.Resolve = func(context.Context, string, uint16) ([]netip.AddrPort, error) {
+		return nil, errors.New("查無此名")
+	}
+	return host, env, open
+}
+
+// health 打一次健康路徑，回傳狀態碼與到期日標頭的每一個值。
+func health(t *testing.T, a app, p string) (int, []string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	a.h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, p, nil))
+	return rec.Code, rec.Result().Header.Values(backoffice.HeaderLinkNotAfter)
+}
+
+// 驗收 d-cert-expiry CE2：預備站與正式站載入了部署掛的憑據，健康回應帶它的到期日（葉憑證與 CA 較早的那個，UTC 的日期），
+// 經 edge 剝掉前綴的根路徑與直接連服務的路徑都有。排程從公開網址讀這個日期，剩 14 天以內就開 issue。
+func TestLiveModeHealthCarriesLinkNotAfter(t *testing.T) {
+	for _, stage := range liveStages {
+		t.Run(stage, func(t *testing.T) {
+			site, err := backoffice.Site(stage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pem := svclinktest.NewCA(t).PEM(t, backofficeID(site), svclink.RoleClient)
+			b, err := svclink.LoadBundle(pem, backofficeID(site), svclink.RoleClient, svclinktest.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := b.Expiry().UTC().Format(time.DateOnly)
+			host, _, _ := liveHost(t, stage, pem)
+			a, err := newApp(slog.New(slog.DiscardHandler), host, t.TempDir())
+			if err != nil {
+				t.Fatalf("%s 應該啟動：%v", stage, err)
+			}
+			for _, p := range []string{"/healthz", "/readyz", base + "healthz"} {
+				if code, got := health(t, a, p); code != http.StatusOK || len(got) != 1 || got[0] != want {
+					t.Errorf("%s 應該 200 且帶到期日 %s，得 %d %q", p, want, code, got)
+				}
+			}
+		})
+	}
+}
+
+// 驗收 d-cert-expiry CE2：示範模式（沒設 MR_STAGE，本機看畫面）不讀憑據，健康回應沒有到期日。
+// 排程那邊把沒有到期日算成「讀不到」，會開 issue，不會當成沒事。
+func TestDemoModeHealthHasNoLinkNotAfter(t *testing.T) {
+	a, err := newApp(slog.New(slog.DiscardHandler), hostOf(envOf(nil)), t.TempDir())
+	if err != nil {
+		t.Fatalf("沒設 MR_STAGE 應該啟動示範模式：%v", err)
+	}
+	if code, got := health(t, a, "/healthz"); code != http.StatusOK || got != nil {
+		t.Errorf("示範模式的健康回應應該 200、沒有到期日，得 %d %q", code, got)
 	}
 }
 

@@ -59,5 +59,11 @@ func (b *Bundle) verifyPeer(cs tls.ConnectionState, peer Identity, peerRole Role
 	return fmt.Errorf("%w：不是專案 CA 直接簽的", errPeer)
 }
 
-// Expiry 是自己葉憑證的到期時刻，給到期提醒用（ADR-0006 決策 10）。
-func (b *Bundle) Expiry() time.Time { return b.leaf.NotAfter }
+// Expiry 是這份憑據幾時不能用：葉憑證與 CA 較早的那個到期時刻（過了任何一張，LoadBundle 都不再收），
+// 給到期提醒用（ADR-0006 決策 10，驗收 d-cert-expiry CE1）。
+func (b *Bundle) Expiry() time.Time {
+	if b.ca.NotAfter.Before(b.leaf.NotAfter) {
+		return b.ca.NotAfter
+	}
+	return b.leaf.NotAfter
+}
