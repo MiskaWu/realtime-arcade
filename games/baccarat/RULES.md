@@ -100,8 +100,8 @@
 | 中等（150 ms、抖動 30 ms、2%） | 誤判重連 | 0 | 連線只開一次、連上後沒有重連或遮罩的畫面 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
 | 中等 | 去同步：每局結束時畫面上的注、結果、餘額與伺服器不同 | 0 | 每局結果階段結束前，畫面的積分、結果那句、三區的籤和伺服器那一端記下的結果一致 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
 | 中等 | 送出後沒有得到明確結果的注 | 0 | 伺服器收到的每一注都有收下或拒收，結果階段前畫面上沒有「送出中」 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
-| 中等 | 在介面截止前確認、卻被判晚到的注 | 不超過 1%【推論，起始值】 | 每位每局三注（截止前不到 1 秒有一注）加一次截止前 30 ms 的嘗試；樣本小，只能確認沒有晚到 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
-| 中等 | 仍可下注（連線維持在「穩定」） | 是 | 沒有任何畫面顯示網路不穩；截止前不到 1 秒的注都被收下 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
+| 中等 | 在介面截止前確認、卻被判晚到的注 | 不超過 1%【推論，起始值】 | 每位每局三注（截止前不到 1 秒有一注）加一次截止前 70 ms 的嘗試；樣本小，只能確認沒有晚到 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
+| 中等 | 仍可下注（連線維持在「穩定」） | 是 | 沒有任何畫面顯示網路不穩；截止前不到 1 秒的注都被收下（最後一注照頁面的介面截止按確認；介面依規格提早停用的情況另有一條） `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
 | 惡劣（300 ms、抖動 80 ms、3%） | 出現「連線失敗」 | 0 次；以降級提示取代 | 連線只開一次、沒有重連或遮罩的畫面；網路不穩的提示允許 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
 | 惡劣 | 去同步 | 0 | 同中等 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
 | 惡劣 | 送出後沒有得到明確結果的注 | 0 | 同中等 `games/baccarat/web/e2e/weak-network.spec.ts`，由 `make verify-l4` 執行 |
