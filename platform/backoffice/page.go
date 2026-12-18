@@ -264,7 +264,7 @@ func buildPage(v *View, rk RangeKey, base string) pageData {
 		p.Demo = DemoNotice
 	}
 	if v.DeployedBuild != "" {
-		p.Deployed = fmt.Sprintf("只顯示整次都跑在目前部署版本（%s）上的演練；main 每次合併就會換版。", v.DeployedBuild)
+		p.Deployed = fmt.Sprintf("只顯示整次都跑在目前部署版本（%s）上的演練；每次部署新版本，就從新版本的演練重新累計。", v.DeployedBuild)
 	}
 	for _, k := range Ranges {
 		p.Tabs = append(p.Tabs, tabData{Href: base + "?range=" + string(k), Label: rangeLabels[k], Current: k == rk})

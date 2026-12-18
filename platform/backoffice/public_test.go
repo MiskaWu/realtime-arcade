@@ -307,7 +307,7 @@ func TestPublicDeployedBuildOnly(t *testing.T) {
 		t.Fatalf("只公開整次都在本次部署版本上的 d1，得到 %v", got)
 	}
 	_, _, body := render(t, v, "/ops/?range=all")
-	mustContain(t, body, "只顯示整次都跑在目前部署版本（sha-1a2b3c4）上的演練；main 每次合併就會換版。")
+	mustContain(t, body, "只顯示整次都跑在目前部署版本（sha-1a2b3c4）上的演練；每次部署新版本，就從新版本的演練重新累計。")
 
 	manual := newHarness(t, true)
 	manual.fake.Add(drillRec(at(10), "d1", 100, 90))

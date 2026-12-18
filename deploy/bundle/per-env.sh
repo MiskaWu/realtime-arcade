@@ -9,7 +9,8 @@
 #       per-env.sh check                            只驗表
 # 表可用 SECRETS_TABLE、VARS_TABLE 換成別的檔（測試用）。服務認不認得問 deploy/ci/services.sh kind。
 # 表本身的規則（每一條都在這裡擋，build.sh 不產生）：
-#   - 正式環境的列一律不收，兩張表都一樣（ADR-0006 決策 5：平台修好前正式站沒有到遊戲的連線；要給正式站任何依環境的秘密或變數，先另開決策）。
+#   - 正式環境的列只收 prod_rows 寫的那幾種（營運後台的統計連線與演練憑證，ADR-0006 決策 5、裁決 D-2026-12-18-D-01），除了遊戲代號逐字相同才收；
+#     其他一律擋，包括 GM 的每一列與 MR_STAGE，要給正式站別的先另開決策、在 prod_rows 加一種。
 #     不用名稱判斷（svc_ 開頭、_PORT 結尾）：改名、掛到同一個檔或給別的變數（MR_STAGE、MR_EDGE_NET、MR_SLOT）就繞過去
 #   - 內部連線憑據每個服務只掛自己那一份（svc_<服務>，連字號換成底線），掛成檔案（ADR-0006 決策 10）
 #   - 有 _PORT 變數（自己開內部監聽，或連別人的監聽）的服務，在同一個環境要掛自己的內部連線憑據
@@ -31,7 +32,19 @@ word_re='^[a-z0-9]+(_[a-z0-9]+)*$' # 秘密名稱與檔名：小寫英數，以�
 var_re='^[A-Z][A-Z0-9_]*$'
 mr_re='^MR_[A-Z0-9_]+$'
 val_re='^([A-Za-z0-9./-]|%i|__PROJECT__)+$' # 變數的值：不加引號、沒有空白與 $、% 只收 %i（位子），__PROJECT__ 是唯一的佔位
-prod_refused='正式環境不收依環境的設定（ADR-0006 決策 5：平台修好前正式站沒有到遊戲的連線；要給正式站任何秘密或變數，先另開決策）'
+# 正式環境收的列，一種一行：誰、後面照表的欄位（秘密：秘密名稱、掛法、目標、路徑變數；變數：變數、值），以 | 分隔。
+# 誰是 game（任何一款遊戲）或平台服務的代號；{g}、{G} 是遊戲代號（連字號換底線）的小寫、大寫，營運後台的取自 ops_key_<遊戲>
+prod_rows=(
+  'game|svc_{g}|mount|svc|-'
+  'game|ops_key_{g}|env|MR_OPS_KEY|-'
+  'game|drill_key_{g}|env|MR_DRILL_KEY|-'
+  'game|MR_STATS_PORT|9100'
+  'game|MR_PROJECT|__PROJECT__'
+  'game|MR_EDGE_NET|172.30.0.0/24'
+  'game|MR_SLOT|%i'
+  'backoffice|svc_backoffice|mount|svc|-'
+  'backoffice|ops_key_{g}|env|MR_OPS_KEY_{G}|-'
+)
 for t in "$stable" "$vtable"; do [[ -f "$t" ]] || die "找不到 ${t#"$root/"}"; done
 
 srows=() vrows=()
@@ -42,6 +55,17 @@ known() {
   if [[ -z "${kinds[$2]-}" ]]; then
     kinds[$2]=$("$root/deploy/ci/services.sh" kind "$2" 2>&1) || die "$1：${kinds[$2]}"
   fi
+}
+# prod_ok <在哪> <服務> <其餘各欄，以 | 分隔>：正式環境的這一列是 prod_rows 的一種才往下走
+prod_ok() {
+  local who=$2 g=${2//-/_} r
+  [[ "${kinds[$2]}" != game ]] || who=game
+  if [[ "$who" == backoffice && "$3" =~ ^ops_key_([a-z0-9_]+)\| ]]; then g=${BASH_REMATCH[1]}; fi
+  for r in "${prod_rows[@]}"; do
+    r=${r//'{g}'/$g}
+    [[ "$who|$3" != "${r//'{G}'/${g^^}}" ]] || return 0
+  done
+  die "$1：正式環境不收這一列（$2 ${3//|/ }）：只收營運後台的統計連線與演練憑證，寫法逐字照 prod_rows（ADR-0006 決策 5）；GM 與其他依環境的設定要先另開決策"
 }
 # own_var <在哪> <環境> <服務> <變數>：同一個服務在同一個環境，一個變數只有一個來源（秘密的目標、路徑變數、vars.tsv 的一列）
 own_var() {
@@ -59,7 +83,6 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   ((${#tabs} == 5)) || die "$at：要恰好 6 欄、以 tab 分隔（環境、服務、秘密名稱、掛法、目標、路徑變數），現在 $((${#tabs} + 1)) 欄"
   IFS=$'\t' read -r env svc name mode target var <<<"$line"
   [[ "$env" == next || "$env" == prod ]] || die "$at：環境只能是 next 或 prod，現在是「$env」"
-  [[ "$env" != prod ]] || die "$at：$prod_refused"
   known "$at" "$svc"
   [[ "$name" =~ $word_re ]] || die "$at：秘密名稱只收小寫英數、以單一底線分隔（平台建的 podman secret 是 <專案>_<名稱>）：$name"
   case $mode in
@@ -69,6 +92,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
       [[ "$var" == - || "$var" =~ $mr_re ]] || die "$at：路徑變數要是 MR_ 開頭的變數名，不用就寫「-」：$var" ;;
     *) die "$at：掛法只能是 env 或 mount，現在是「$mode」" ;;
   esac
+  [[ "$env" != prod ]] || prod_ok "$at" "$svc" "$name|$mode|$target|$var"
   if [[ "$name" == svc_* ]]; then
     [[ "$name" == "svc_${svc//-/_}" ]] || die "$at：內部連線憑據每個服務只掛自己那一份（$svc 的是 svc_${svc//-/_}，ADR-0006 決策 10）：$name"
     [[ "$mode" == mount ]] || die "$at：內部連線憑據掛成檔案（mount，ADR-0006 決策 10），不放進環境變數"
@@ -94,10 +118,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   ((${#tabs} == 3)) || die "$at：要恰好 4 欄、以 tab 分隔（環境、服務、變數、值），現在 $((${#tabs} + 1)) 欄"
   IFS=$'\t' read -r env svc var value <<<"$line"
   [[ "$env" == next || "$env" == prod ]] || die "$at：環境只能是 next 或 prod，現在是「$env」"
-  [[ "$env" != prod ]] || die "$at：$prod_refused"
   known "$at" "$svc"
   [[ "$var" =~ $mr_re ]] || die "$at：變數名要是 MR_ 開頭、大寫英數與底線：$var"
   [[ "$value" =~ $val_re ]] || die "$at：值只收英數、. / -、%i（位子）與 __PROJECT__（專案名稱），不加引號、沒有空白與網址：$value"
+  [[ "$env" != prod ]] || prod_ok "$at" "$svc" "$var|$value"
   own_var "$at" "$env" "$svc" "$var"
   vals[$env/$svc/$var]=$value
   vrows+=("$env"$'\t'"$svc"$'\t'"$var"$'\t'"$value")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# drill.sh 的回歸測試（驗收 d-backoffice-real BR14）：用替身 bot，不連網。
+# drill.sh 的回歸測試（驗收 d-backoffice-real BR14、BR19）：用替身 bot，不連網。
 # 替身把收到的參數與 MR_DRILL_KEY 記下來，照 --count 印「一局結束」；FAKE_FAIL=1 時失敗。
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -7,9 +7,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail=0
 key=k-$RANDOM$RANDOM-drill
-# 預備站網域只定義在 image.yml 的 env.NEXT_DOMAIN；drill.sh 只對它跑
+# 兩個環境的網域各只定義在一處：預備站是 image.yml 的 env.NEXT_DOMAIN，正式站是 release.yml 的 env.PROD_DOMAIN；drill.sh 只對這兩個跑
 next=$(sed -n 's/^  NEXT_DOMAIN: *\([^ #]*\).*/\1/p' "$here/../../.github/workflows/image.yml")
-[[ -n "$next" ]] || { echo "失敗：讀不到 image.yml 的 NEXT_DOMAIN"; exit 1; }
+prod=$(sed -n 's/^  PROD_DOMAIN: *\([^ #]*\).*/\1/p' "$here/../../.github/workflows/release.yml")
+[[ -n "$next" && -n "$prod" && "$next" != "$prod" ]] || { echo "失敗：讀不到 image.yml 的 NEXT_DOMAIN 或 release.yml 的 PROD_DOMAIN"; exit 1; }
 
 mkdir -p "$tmp/bots/baccarat" "$tmp/bots/slots" "$tmp/bots/memory-rush"
 for g in baccarat slots memory-rush; do
@@ -40,6 +41,10 @@ grep -q $'^next\tbaccarat\tdrill_key_baccarat\t' "$tmp/one.tsv" || { echo "失�
 { cat "$tmp/one.tsv"; printf 'next\tslots\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/two.tsv"
 { cat "$tmp/one.tsv"; printf 'next\tmemory-rush\tdrill_key_memory_rush\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/mr.tsv"
 grep -v drill_key_ "$here/../bundle/secrets.tsv" >"$tmp/none.tsv"
+# 兩個環境給的遊戲不同：預備站只有百家樂，正式站只有老虎機
+{ awk -F'\t' '!($3 ~ /^drill_key_/ && $1 == "prod")' "$tmp/one.tsv"; printf 'prod\tslots\tdrill_key_slots\tenv\tMR_DRILL_KEY\t-\n'; } >"$tmp/split.tsv"
+# 正式站一款都沒給，預備站有百家樂
+awk -F'\t' '!($3 ~ /^drill_key_/ && $1 == "prod")' "$tmp/one.tsv" >"$tmp/next-only.tsv"
 
 # run <表> [環境變數…] -- <參數…>：跑 drill.sh，輸出在 $tmp/out，結束碼在 $rc
 run() {
@@ -94,9 +99,25 @@ if ((rc == 0)) && [[ ! -e "$tmp/calls" ]] && grep -q '不跑演練' "$tmp/out"; 
 run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" FAKE_FAIL=1 -- "$next" ci-12-1
 if ((rc != 0)) && grep -q '第 1 輪（族群 a）失敗' "$tmp/out"; then ok "bot 失敗時結束碼不是 0"; else bad "bot 失敗卻沒報失敗"; fi
 
-# 網域只收預備站：別的網域（正式站、長得像的）一輪都不跑，憑證不會送到預備站以外
-for c in "網址帶 https://|https://$next|ci-1" "網域帶路徑|$next/x|ci-1" "網域大寫|${next^^}|ci-1" \
-  "不是預備站的網域|next.example.com|ci-1" "預備站網域後面接別的網域|$next.example.com|ci-1" "預備站的子網域|x.$next|ci-1" \
+# 正式站（驗收 BR19）：照網域選環境，只跑那個環境的列、打正式站的網址；別的環境多給的那款不跑、也不要它的憑證
+run "$tmp/split.tsv" DRILL_KEY_SLOTS="$key" -- "$prod" ci-12-1
+if ((rc == 0)) && [[ "$(cat "$tmp/calls")" == "slots play --base https://$prod/slots --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort a
+slots play --base https://$prod/slots --count 3 --name drill --timeout 180s --drill-id ci-12-1 --cohort b" ]]; then ok "正式站網域：只跑正式環境給的那款，打 https://<正式站>/slots"
+else bad "正式站網域應該只跑正式環境給的老虎機：$(cat "$tmp/calls" 2>/dev/null)"; fi
+run "$tmp/split.tsv" DRILL_KEY_BACCARAT="$key" -- "$next" ci-12-1
+if ((rc == 0)) && [[ "$(cut -d' ' -f1 "$tmp/calls" | sort -u)" == baccarat ]]; then ok "預備站網域：只跑預備環境給的那款"
+else bad "預備站網域應該只跑預備環境給的百家樂：$(cat "$tmp/calls" 2>/dev/null)"; fi
+run "$tmp/split.tsv" DRILL_KEY_BACCARAT="$key" -- "$prod" ci-12-1
+if ((rc != 0)) && grep -q 'DRILL_KEY_SLOTS' "$tmp/out" && [[ ! -e "$tmp/calls" ]]; then ok "正式站少了那款的憑證：整個不跑、說是哪個環境變數"
+else bad "正式環境給了老虎機、沒給 DRILL_KEY_SLOTS，應該一輪都不跑就失敗"; fi
+run "$tmp/next-only.tsv" DRILL_KEY_BACCARAT="$key" -- "$prod" ci-12-1
+if ((rc == 0)) && [[ ! -e "$tmp/calls" ]] && grep -q '不跑演練' "$tmp/out"; then ok "正式環境一款都沒給：不跑、不算失敗，也不拿預備環境的列來跑"
+else bad "正式環境沒給演練憑證時應該不跑、結束碼 0：$(cat "$tmp/calls" 2>/dev/null)"; fi
+
+# 網域只收這兩個：別的網域（長得像的、子網域）一輪都不跑，憑證不會送到別處
+for c in "正式站的網址帶 https://|https://$prod|ci-1" "正式站的網域帶路徑|$prod/x|ci-1" "正式站網域後面接別的網域|$prod.example.com|ci-1" "正式站的子網域|x.$prod|ci-1" \
+  "網址帶 https://|https://$next|ci-1" "網域帶路徑|$next/x|ci-1" "網域大寫|${next^^}|ci-1" \
+  "兩個環境以外的網域|next.example.com|ci-1" "空的網域||ci-1" "預備站網域後面接別的網域|$next.example.com|ci-1" "預備站的子網域|x.$next|ci-1" \
   "演練編號大寫|$next|CI-1" "演練編號有底線|$next|ci_1" "演練編號太長|$next|$(printf 'a%.0s' {1..41})"; do
   IFS='|' read -r name d id <<<"$c"
   run "$tmp/one.tsv" DRILL_KEY_BACCARAT="$key" -- "$d" "$id"
