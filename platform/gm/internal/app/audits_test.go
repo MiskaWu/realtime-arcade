@@ -71,8 +71,8 @@ func TestRealAuditSurvivesRedeploy(t *testing.T) {
 		t.Errorf("重新部署之前的權杖 %d，要 401", code)
 	}
 	ops = signIn(t, after, "ops-ming", opsKey)
-	if a, r := rows(t, after, "/v1/audit", "records", ops), rows(t, after, "/v1/requests", "requests", ops); a != 1 || r != 1 {
-		t.Errorf("重新部署之後正式帳號看到 %d 筆紀錄、%d 筆申請，要各 1 筆", a, r)
+	if a, r := rows(t, after, "/v1/audit", "records", ops), rows(t, after, "/v1/requests", "requests", ops); a != 3 || r != 1 {
+		t.Errorf("重新部署之後正式帳號看到 %d 筆紀錄、%d 筆申請，要 3 筆（登入、申請、再登入）、1 筆", a, r)
 	}
 	demo = demoSignIn(t, after, "operator")
 	if a, r := rows(t, after, "/v1/audit", "records", demo), rows(t, after, "/v1/requests", "requests", demo); a != 0 || r != 0 {
@@ -85,8 +85,8 @@ func TestRealAuditSurvivesRedeploy(t *testing.T) {
 		t.Errorf("重新部署之後核准之前的申請 %d %v", code, res)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "audit.jsonl")) //nolint:gosec // 測試自己的暫存檔
-	if err != nil || bytes.Contains(b, []byte(`"demo":true`)) || bytes.Count(b, []byte("\n")) != 3 {
-		t.Errorf("檔案 %v：\n%s要 3 行、沒有示範身分", err, b)
+	if err != nil || bytes.Contains(b, []byte(`"demo":true`)) || bytes.Count(b, []byte("\n")) != 6 {
+		t.Errorf("檔案 %v：\n%s要 6 行（登入三次、申請、核准的意圖與結果）、沒有示範身分", err, b)
 	}
 }
 

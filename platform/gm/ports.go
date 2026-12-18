@@ -34,7 +34,9 @@ type Filter struct {
 	Command CommandID
 	Request RequestID
 	Player  PlayerID
-	After   uint64 // 只列 Seq 大於它的
-	Limit   int    // 0 是不限
-	Last    int    // 只看最後幾筆（其他條件在這幾筆裡過濾）；0 是全部
+	Actor   OperatorID // 只列這個帳號做的
+	Action  Action     // 只列這個動作
+	After   uint64     // 只列 Seq 大於它的
+	Limit   int        // 0 是不限
+	Last    int        // 只看最後幾筆（其他條件在這幾筆裡過濾）；0 是全部
 }

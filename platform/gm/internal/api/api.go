@@ -23,6 +23,7 @@ import (
 
 // Service 是 API 用到的 gm.Service 方法；介面定義在使用端，測試可以換掉其中一個。
 type Service interface {
+	SignIn(ctx context.Context, a gm.Actor) (time.Time, error)
 	Do(ctx context.Context, a gm.Actor, c gm.Command) (gm.Result, error)
 	Player(ctx context.Context, a gm.Actor, g gm.GameID, p gm.PlayerID) (gm.PlayerView, error)
 	Requests(ctx context.Context, a gm.Actor) ([]gm.Request, error)

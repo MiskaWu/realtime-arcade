@@ -241,8 +241,8 @@ func TestLookupLimitWritesNoAudit(t *testing.T) {
 	before, _ := audit.List(t.Context(), gm.Filter{})
 	wantStatus(t, h.call(http.MethodPost, "/v1/matches", tok, body), http.StatusTooManyRequests, "rate_limited")
 	after, _ := audit.List(t.Context(), gm.Filter{})
-	if len(before) != api.LookupsPerHour || len(after) != len(before) || src.n.Load() != int64(api.LookupsPerHour) {
-		t.Errorf("稽核紀錄 %d → %d 筆、遊戲被問 %d 次；要 %d → %d、%d", len(before), len(after), src.n.Load(), api.LookupsPerHour, api.LookupsPerHour, api.LookupsPerHour)
+	if want := api.LookupsPerHour + 1; len(before) != want || len(after) != len(before) || src.n.Load() != int64(api.LookupsPerHour) {
+		t.Errorf("稽核紀錄 %d → %d 筆、遊戲被問 %d 次；要一直是 %d 筆（登入與每次查詢各一筆）、%d 次", len(before), len(after), src.n.Load(), want, api.LookupsPerHour)
 	}
 }
 

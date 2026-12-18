@@ -89,3 +89,23 @@ test('重新整理時權杖已失效：直接回到表單', async ({ page, gm })
   await expect(page.locator('#bench')).toBeHidden();
   expect(await stored(page)).toBeNull();
 });
+
+// 驗收 g-gm-signin-audit SA3：別人用了你的金鑰，下一次登入時在頁首看得到一個你不認得的時間。
+test('頁首寫出上次登入的時間；第一次登入寫沒有更早的紀錄；重新整理照樣在', async ({ page, gm }) => {
+  const last = page.locator('#me-last');
+  await openAs(page, gm, 'apv');
+  await expect(last).toHaveText('沒有更早的登入紀錄');
+  await gm.restart(); // 重新部署之後，紀錄還在
+  await openAs(page, gm, 'apv');
+  await expect(last).toHaveText(/^上次登入 \d{2}\/\d{2} \d{2}:\d{2}$/);
+  const text = (await last.textContent()) ?? '';
+  await page.reload();
+  await expect(last).toHaveText(text);
+
+  await page.click('#nav-audit');
+  const signins = page.locator('#audit-rows tr', {
+    has: page.locator('[data-f="action"]', { hasText: /^登入$/ }),
+  });
+  await expect(signins).toHaveCount(2);
+  await expect(signins.first().locator('[data-f="actor"]')).toHaveText(ACCOUNTS.apv.name);
+});

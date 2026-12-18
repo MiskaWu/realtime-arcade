@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -94,6 +95,8 @@ func (a *API) verify(id gm.OperatorID, key string) (Account, bool) {
 
 // signIn 以正式帳號登入：送帳號與金鑰，換一個 SessionTTL 的權杖。限流和示範登入共用每個來源的額度。
 // 沒設正式帳號的環境沒有這條路由（404），和正式環境的示範登入一樣。
+// 通過驗證就先寫一筆稽核紀錄再發權杖：寫不進去就不登入（503，和查局紀錄同一個原則）。例外是登入的紀錄到了筆數上限：
+// 擋下會讓誰都進不來看發生什麼事，所以照常登入、記一行 Error，這一次登入只留在日誌。
 func (a *API) signIn(w http.ResponseWriter, r *http.Request, c caller) {
 	if len(a.accounts) == 0 {
 		fail(w, http.StatusNotFound, "not_found")
@@ -119,7 +122,16 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	if a.issue(w, r, session{actor: gm.Actor{ID: acc.ID, Roles: acc.Roles}, name: acc.Name}) {
+	who := gm.Actor{ID: acc.ID, Roles: acc.Roles}
+	last, err := a.cfg.Service.SignIn(r.Context(), who)
+	if err != nil {
+		a.log.ErrorContext(r.Context(), "登入寫不進稽核紀錄", "account", string(acc.ID), "ip", c.ip.String(), "err", err)
+		if !errors.Is(err, gm.ErrStoreFull) {
+			failRetry(w, http.StatusServiceUnavailable, "unavailable", true)
+			return
+		}
+	}
+	if a.issue(w, r, session{actor: who, name: acc.Name, lastSignIn: last}) {
 		a.log.InfoContext(r.Context(), "正式帳號登入", "account", string(acc.ID), "ip", c.ip.String())
 	}
 }

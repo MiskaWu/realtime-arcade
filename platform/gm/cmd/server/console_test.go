@@ -234,9 +234,10 @@ func rolesOf() []string {
 	return s
 }
 
+// actionsOf 是稽核紀錄會出現的動作：權限表上的，加上登入。
 func actionsOf() []string {
-	s := make([]string, 0, len(gm.Actions()))
-	for _, a := range gm.Actions() {
+	s := make([]string, 0, len(gm.Actions())+1)
+	for _, a := range append(gm.Actions(), gm.ActionSignIn) {
 		s = append(s, string(a))
 	}
 	return s

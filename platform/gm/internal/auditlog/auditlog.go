@@ -20,11 +20,42 @@ const MaxRecords = 10000
 // 擋不住調整；指令滿了也擋不住查詢。
 const MaxLookups = 5000
 
+// MaxSignIns 是正式帳號登入的紀錄（gm.ActionSignIn）另算的上限：一筆很短；反覆登入灌不滿指令與查詢的額度。
+// 只有正式那一份會有。帳號編號放到最長、存成檔案再讀回來，3,000 筆常駐約 2.3 MiB（實測），加上 MaxRecords 說明裡的 85 MiB 仍在 GOMEMLIMIT 之內。
+const MaxSignIns = 3000
+
+// kind 是另算上限的一類紀錄；不是查詢也不是登入的都是指令。
+type kind uint8
+
+const (
+	command kind = iota
+	lookup
+	signIn
+	kinds
+)
+
+// caps 是每一類的上限與說法。
+var caps = [kinds]struct {
+	max  int
+	name string
+}{command: {MaxRecords, "指令"}, lookup: {MaxLookups, "查局紀錄"}, signIn: {MaxSignIns, "登入"}}
+
+func kindOf(a gm.Action) kind {
+	switch a { //nolint:exhaustive // 其他動作都是指令
+	case gm.ActionViewMatches:
+		return lookup
+	case gm.ActionSignIn:
+		return signIn
+	default:
+		return command
+	}
+}
+
 // Log 是一份稽核紀錄在記憶體裡的樣子；零值就能用。
 type Log struct {
 	records  []gm.Record
 	commands map[gm.CommandID]phase
-	lookups  int // records 裡查局紀錄的筆數（另算上限 MaxLookups）
+	count    [kinds]int // records 裡每一類各幾筆（上限 caps）
 }
 
 // phase 是一個指令編號已經寫了哪幾筆。
@@ -46,9 +77,13 @@ func (l *Log) At(seq uint64) (gm.Record, bool) {
 	return l.records[seq-1], true
 }
 
-// Usage 是離上限多近：指令與查詢各自用掉的比例，取大的那一個（1 是滿了）。
+// Usage 是離上限多近：每一類各自用掉的比例，取最大的那一個（1 是滿了）。
 func (l *Log) Usage() float64 {
-	return max(float64(len(l.records)-l.lookups)/MaxRecords, float64(l.lookups)/MaxLookups)
+	used := 0.0
+	for k, c := range caps {
+		used = max(used, float64(l.count[k])/float64(c.max))
+	}
+	return used
 }
 
 // Next 檢查 r 能不能接在最後一筆後面，能就回接好的那一筆（填好 Seq、Prev、Hash），但還不收；收是 Add。
@@ -61,13 +96,8 @@ func (l *Log) Next(r gm.Record) (gm.Record, error) {
 	if err := l.admit(r); err != nil {
 		return gm.Record{}, err
 	}
-	seen := l.commands[r.Command]
-	lookup := r.Action == gm.ActionViewMatches
-	switch n := len(l.records) - l.lookups; {
-	case lookup && l.lookups >= MaxLookups:
-		return gm.Record{}, fmt.Errorf("查局紀錄的紀錄已有 %d 筆：%w", l.lookups, gm.ErrStoreFull)
-	case !lookup && n >= MaxRecords && !seen.intent:
-		return gm.Record{}, fmt.Errorf("稽核紀錄已有 %d 筆指令：%w", n, gm.ErrStoreFull)
+	if k := kindOf(r.Action); l.count[k] >= caps[k].max && !l.commands[r.Command].intent {
+		return gm.Record{}, fmt.Errorf("稽核紀錄已有 %d 筆%s：%w", l.count[k], caps[k].name, gm.ErrStoreFull)
 	}
 	r.Seq = last.Seq + 1
 	r.Roles = slices.Clone(r.Roles)
@@ -108,9 +138,7 @@ func (l *Log) Add(r gm.Record) error {
 		seen.result = true
 	}
 	l.commands[r.Command] = seen
-	if r.Action == gm.ActionViewMatches {
-		l.lookups++
-	}
+	l.count[kindOf(r.Action)]++
 	l.records = append(l.records, Clone(r))
 	return nil
 }
@@ -140,7 +168,9 @@ func match(r gm.Record, f gm.Filter) bool {
 	return r.Seq > f.After &&
 		(f.Command == "" || r.Command == f.Command) &&
 		(f.Request == "" || r.Request == f.Request) &&
-		(f.Player == "" || r.Input.Player == f.Player)
+		(f.Player == "" || r.Input.Player == f.Player) &&
+		(f.Actor == "" || r.Actor == f.Actor) &&
+		(f.Action == "" || r.Action == f.Action)
 }
 
 // Clone 是 r 的副本：改了它不影響存著的那一筆。

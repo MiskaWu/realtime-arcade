@@ -484,6 +484,10 @@
     const roles = (me.roles || []).map((r) => label(names.role, r)).join("、");
     byId("me-roles").textContent = me.demo ? roles + "・示範" : roles;
     byId("me-until").textContent = "登入到 " + taipei(session.expires_at) + "（台北）";
+    // 上次登入：不是自己登的就看得出來。示範身分人人可登，沒有「上次」
+    const last = byId("me-last");
+    last.textContent = me.last_sign_in ? "上次登入 " + taipei(me.last_sign_in) : "沒有更早的登入紀錄";
+    last.hidden = me.demo;
     for (const b of navs) {
       b.hidden = !viewAllowed(b.dataset.view);
     }
