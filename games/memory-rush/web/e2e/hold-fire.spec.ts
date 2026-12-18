@@ -16,22 +16,42 @@ import type { PredictionView } from './helpers';
 const COOLDOWN_MS = FIRE_COOLDOWN * TICK_MS;
 
 /**
- * 按住連射不能打太慢：相鄰兩發間隔的中位數不超過本地間隔加這麼多。頁面每幀才試一次（一幀約 17 ms），
- * 留約 6 幀給 CI 機器忙時拉長的幀。只看中位數：偶爾一幀卡住不算，整段都慢才算。
+ * 本地間隔照規則值算：伺服器冷卻多留 25 ms 吸收網路抖動（netcode §6 第 1 步；fire-spacing.ts）。下面的「到期」取自它，
+ * 不取自扳機自己用的常數：常數被改錯時，扳機和判斷會一起錯，測試照樣綠。
  */
-const SLOW_SLACK_MS = 100;
+const SPACING_MS = COOLDOWN_MS + 25;
 
-/** 按住連射的間隔中位數在上限內（每段至少 4 發，所以至少 3 個間隔）。 */
-function expectNotSlow(shots: PredictionView[]): void {
-  const gaps = shots
-    .slice(1)
-    .map((p, i) => p.pressedAt - (shots[i]?.pressedAt ?? 0))
-    .sort((a, b) => a - b);
-  const median = gaps[Math.floor(gaps.length / 2)] ?? 0;
-  expect(
-    median,
-    `按住連射的間隔中位數 ${String(median)} ms（${gaps.join(', ')}）`,
-  ).toBeLessThanOrEqual(FIRE_SPACING_MS + SLOW_SLACK_MS);
+/**
+ * 開始記頁面畫的每一幀：requestAnimationFrame 的時間戳是那一幀開始的時間，和主迴圈的 performance.now() 同一個時鐘，
+ * 主迴圈在同一幀裡讀到的時間只會更晚。回傳讀出目前記錄的函式。
+ */
+async function recordFrames(page: Page): Promise<() => Promise<number[]>> {
+  await page.evaluate(() => {
+    const frames: number[] = [];
+    (window as unknown as { __e2eFrames: number[] }).__e2eFrames = frames;
+    const loop = (ts: number): void => {
+      frames.push(ts);
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  });
+  return () => page.evaluate(() => (window as unknown as { __e2eFrames: number[] }).__e2eFrames);
+}
+
+/**
+ * 按住連射不能打太慢：每一發都在本地間隔（SPACING_MS）到期後頁面畫的第一幀開出（頁面每幀才試一次）。
+ * 到期到開火之間頁面畫過的幀，除了開火的那一幀都是漏掉的。不用固定的毫秒門檻：CI 的軟體繪圖一幀可以拉到
+ * 一百多毫秒，門檻量到的是機器的幀長，不是扳機（lessons L-917）。
+ */
+function expectFirstFrame(shots: PredictionView[], frames: readonly number[]): void {
+  shots.slice(1).forEach((p, i) => {
+    const ready = (shots[i]?.pressedAt ?? 0) + SPACING_MS;
+    const drawn = frames.filter((f) => f >= ready && f <= p.pressedAt);
+    expect(
+      drawn.length,
+      `第 ${String(i + 2)} 發：本地間隔在 ${ready.toFixed(1)} 到期，頁面畫了 ${String(drawn.length)} 幀（${drawn.map((f) => f.toFixed(1)).join(', ')}）才在 ${p.pressedAt.toFixed(1)} 開`,
+    ).toBeLessThanOrEqual(1);
+  });
 }
 
 /** 目前送出過的最大 client_seq。 */
@@ -97,6 +117,7 @@ async function segment(
 }
 
 test('按住連射、冷卻中補開一發：每一發都被伺服器接受', async ({ page }) => {
+  expect(FIRE_SPACING_MS, '扳機用的本地間隔要是伺服器冷卻加 25 ms').toBe(SPACING_MS);
   await joinGame(page, 'e2e-hold');
   await waitPhase(page, Phase.Playing);
   await page.waitForFunction(() => (window.__MR_TEST__?.clock().rttMs ?? 0) > 0, undefined, {
@@ -108,6 +129,7 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
   const x = vp.width / 2;
   const y = vp.height / 3;
   await page.mouse.move(x, y);
+  const frames = await recordFrames(page);
 
   await test.step('按住滑鼠：一直連射到第 4 發才放開，放開就停', async () => {
     const shots = await segment(page, async (before) => {
@@ -116,7 +138,7 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
       await page.mouse.up();
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
-    expectNotSlow(shots);
+    expectFirstFrame(shots, await frames());
   });
 
   await test.step('按住空白鍵：一直連射到第 4 發才放開，放開就停', async () => {
@@ -126,7 +148,7 @@ test('按住連射、冷卻中補開一發：每一發都被伺服器接受', as
       await page.keyboard.up(' ');
     });
     expect(shots.length).toBeGreaterThanOrEqual(4);
-    expectNotSlow(shots);
+    expectFirstFrame(shots, await frames());
   });
 
   await test.step('冷卻中連點三下：第一下立刻開、後兩下合成補開的一發', async () => {
