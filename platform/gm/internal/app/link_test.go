@@ -142,7 +142,7 @@ func linkTo(t *testing.T, service string, titles ...string) (app.Config, *fakeGa
 		t.Fatal(err)
 	}
 	cfg, err := app.Load(env(map[string]string{
-		"MR_STAGE": "next", "MR_PROJECT": project, app.PortVar(service): strconv.Itoa(int(f.addr.Port())),
+		"MR_STAGE": "next", "MR_GM_MODE": "both", "MR_PROJECT": project, app.PortVar(service): strconv.Itoa(int(f.addr.Port())),
 		"MR_EDGE_NET": "127.0.0.0/24", "MR_SVC_BUNDLE": bundle,
 	}))
 	if err != nil {

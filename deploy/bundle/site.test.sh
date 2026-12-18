@@ -27,7 +27,7 @@ name=site-test-$$
 tmp=$(mktemp -d)
 cleanup() {
   "$docker" rm -f "$name-edge" "$name-edge-loose" "$name-edge-orange" "$name-edge-gray" "$name-edge-solo" "$name-a" "$name-b" \
-    "$name-baccarat" "$name-slots" "$name-gm" "$name-backoffice" "$name-edge-gm" >/dev/null 2>&1
+    "$name-baccarat" "$name-slots" "$name-gm" "$name-gm-demo" "$name-backoffice" "$name-edge-gm" >/dev/null 2>&1
   "$docker" network rm "$name" >/dev/null 2>&1
   rm -rf "$tmp"
 }
@@ -47,7 +47,7 @@ site() {
 }
 site "$tmp/edge.caddy" baccarat memory-rush slots
 site "$tmp/edge-solo.caddy" memory-rush
-site "$tmp/edge-gm.caddy" baccarat memory-rush slots gm backoffice
+site "$tmp/edge-gm.caddy" baccarat memory-rush slots gm gm-demo backoffice
 
 # 假的位子：每個請求都回報位子、路徑、X-Real-IP、Host。b 是排空中的舊位子：/readyz 回 503（伺服器排空時就是這樣），/healthz 照常 200。
 for slot in a b; do
@@ -59,7 +59,7 @@ for slot in a b; do
   } >"$tmp/up-$slot.caddy"
 done
 
-for g in baccarat slots gm backoffice; do
+for g in baccarat slots gm gm-demo backoffice; do
   printf "%s\n" "{" "	admin off" "}" ":8080 {" \
     "	respond \"game=$g path={http.request.uri.path} real_ip={http.request.header.X-Real-IP} host={http.request.hostport}\" 200" "}" >"$tmp/up-$g.caddy"
 done
@@ -70,7 +70,7 @@ for slot in a b; do
     -v "$tmp/up-$slot.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的位子 $slot"
 done
 # 另外兩款只起位子 a：平常就只有一個位子在跑，另一個名字查不到
-for g in baccarat slots gm backoffice; do
+for g in baccarat slots gm gm-demo backoffice; do
   "$docker" run -d --name "$name-$g" --network "$name" --network-alias "$project-$g-a" \
     -v "$tmp/up-$g.caddy:/etc/caddy/Caddyfile:ro" "$image" >/dev/null || die "起不了假的 $g"
 done
@@ -190,7 +190,7 @@ check "大廳沒有第二個網址" /lobby/ 404 ""
 # 後台（營運後台、GM 後台）只列這個環境部署了的（deploy/services.json）：這份站台三款都沒有後台，大廳沒有後台區、網址是一般的 404
 check "大廳沒有後台區（沒部署後台）" / 200 "lobby-card-memory-rush"
 if grep -qE 'lobby-tools|lobby-tool-|建置中' "$tmp/body"; then echo "未通過  沒部署後台，大廳卻有後台區或「建置中」"; fail=1; else echo "通過  沒部署後台時大廳沒有後台區"; fi
-for t in backoffice gm; do
+for t in backoffice gm gm-demo; do
   check "沒部署的後台 /$t/ 是一般的 404" "/$t/" 404 ""
   check "沒部署的後台 /$t（少了斜線）也是 404" "/$t" 404 ""
   check "沒部署的後台底下的管理路徑也是 404：/$t/metrics" "/$t/metrics" 404 ""
@@ -382,6 +382,22 @@ real=$(sed -nE "s/.* real_ip=([^[:space:]]*).*/\1/p" "$tmp/body")
 if [[ -n "$real" && "$real" != 203.0.113.* ]]; then echo "通過  GM 後台：X-Real-IP 被覆寫"; else echo "未通過  GM 後台的伺服器看到 X-Real-IP「$real」"; fail=1; fi
 check "放了 GM 後台時大廳的那一格連到 /gm/" / 200 'data-testid="lobby-open-gm" href="/gm/"'
 if grep -qE '建置中' "$tmp/body"; then echo "未通過  部署了後台時大廳還有「建置中」"; fail=1; else echo "通過  部署了後台時大廳沒有「建置中」"; fi
+# GM 的示範那一份（服務 gm-demo，驗收 b-gm-demo-service DS8）：/gm-demo/ 到它自己的伺服器，不會被 /gm/ 吃掉；
+# 管理路徑一樣對公網 404（前綴清單裡 gm 與 gm-demo 並存）
+for _ in $(seq 1 30); do [[ "$(req /gm-demo/readyz)" == 200 ]] && break; sleep 0.5; done
+check "GM 示範：首頁到自己的伺服器、前綴已剝掉" /gm-demo/ 200 "game=gm-demo path=/ "
+check "GM 示範：API 路徑到自己的伺服器" /gm-demo/v1/info 200 "game=gm-demo path=/v1/info "
+check "GM 示範：健康檢查到自己的伺服器（L6 打這個）" /gm-demo/healthz 200 "game=gm-demo path=/healthz "
+csp_on "GM 示範的首頁（和遊戲同一個區塊範本）" /gm-demo/
+location "GM 示範：少了結尾斜線就補上" /gm-demo 308 /gm-demo/
+check "GM 後台照舊到自己的伺服器" /gm/v1/info 200 "game=gm path=/v1/info "
+for p in /gm-demo/metrics /gm-demo/debug/pprof/ /gm-demo//metrics /gm-demo/METRICS /gm-demo/internal/x; do
+  check "GM 示範：管理路徑對公網 404：$p" "$p" 404 ""
+done
+req /gm-demo/v1/info -H "X-Real-IP: 203.0.113.9" -H "X-Forwarded-For: 203.0.113.8" >/dev/null
+real=$(sed -nE "s/.* real_ip=([^[:space:]]*).*/\1/p" "$tmp/body")
+if [[ -n "$real" && "$real" != 203.0.113.* ]]; then echo "通過  GM 示範：X-Real-IP 被覆寫"; else echo "未通過  GM 示範的伺服器看到 X-Real-IP「$real」"; fail=1; fi
+check "放了 GM 示範時大廳的那一格連到 /gm-demo/" / 200 'data-testid="lobby-open-gm-demo" href="/gm-demo/"'
 for _ in $(seq 1 30); do [[ "$(req /backoffice/readyz)" == 200 ]] && break; sleep 0.5; done
 check "營運後台：首頁到自己的伺服器、前綴已剝掉" /backoffice/ 200 "game=backoffice path=/ "
 check "營運後台：頁面路徑到自己的伺服器" /backoffice/static/style.css 200 "game=backoffice path=/static/style.css "

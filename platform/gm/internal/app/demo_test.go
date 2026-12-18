@@ -96,7 +96,7 @@ func TestDemoLedgerOnlyOnStaging(t *testing.T) {
 		}
 		return out
 	}
-	next, prod := ids(map[string]string{"MR_STAGE": "next"}), ids(map[string]string{"MR_STAGE": "prod"})
+	next, prod := ids(map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both"}), ids(map[string]string{"MR_STAGE": "prod", "MR_GM_MODE": "both"})
 	if len(next) != len(prod)+1 || next[len(next)-1] != "demo-ledger" || !slices.Equal(next[:len(prod)], prod) {
 		t.Errorf("預備站 %v、正式站 %v：預備站要在最後多一列 demo-ledger，其他照同樣的順序", next, prod)
 	}

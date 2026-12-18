@@ -51,7 +51,7 @@ func rows(t *testing.T, h http.Handler, path, key, tok string) int {
 func TestRealAuditSurvivesRedeploy(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	kv := map[string]string{"MR_STAGE": "next", "MR_STATE_DIR": dir, "MR_GM_ACCOUNTS": writeAccounts(t, accountsYAML())}
+	kv := map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both", "MR_STATE_DIR": dir, "MR_GM_ACCOUNTS": writeAccounts(t, accountsYAML())}
 	before := build(t, kv).Handler()
 	ops, demo := signIn(t, before, "ops-ming", opsKey), demoSignIn(t, before, "operator")
 	for tok, id := range map[string]string{ops: "c0ffee00c0ffee00", demo: "c0ffee00c0ffee01"} {

@@ -14,7 +14,7 @@ import (
 // 審查 #308 (1)、驗收 ML3：搶記憶體一律沒有積分；給了 MR_GM_MEMORY_RUSH_PORT 就自動進 NoDemo（從清單與埠推導，不手列），沒給就不在。
 func TestMemoryRushPortImpliesNoDemo(t *testing.T) {
 	t.Parallel()
-	base := map[string]string{"MR_STAGE": "next", "MR_PROJECT": "arcade-next", "MR_EDGE_NET": "172.30.0.0/24"}
+	base := map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both", "MR_PROJECT": "arcade-next", "MR_EDGE_NET": "172.30.0.0/24"}
 	with := maps.Clone(base)
 	with["MR_GM_MEMORY_RUSH_PORT"] = "9300"
 	for name, c := range map[string]struct {

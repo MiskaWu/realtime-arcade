@@ -1,9 +1,10 @@
-# GM 後台的伺服器（平台服務，deploy/services.json 的 gm）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
+# GM 後台正式的那一份（平台服務，deploy/services.json 的 gm；網址 /gm/）。範本單元：實例 a、b 是兩個位子，換版時新位子健康了才停舊位子（平台約定）。
 # 由 deploy/bundle/build.sh 產生：只在 gm 放進這個環境時才有（services.json 的 envs）；__PROJECT__、__IMAGE__、__STAGE__ 會換成實際值，
 # 依環境設定的佔位那一行換成這個環境的秘密與變數（deploy/bundle/secrets.tsv、vars.tsv）。檔名的 x-：排在搶記憶體後面（平台照檔名順序換位子，選法表只收這個檔名）。
-# 兩個環境都跑 GM 服務（platform/gm/cmd/server，ADR-0005 決策 5）：示範登入、寫入。MR_STAGE 決定收不收真的東西：
-# next 收部署注入的正式帳號，並經 svclink 呼叫百家樂的 GM 監聽改它的帳本（ADR-0006）；prod 只有示範身分，所有遊戲記在後台自己的帳本。
-# 兩種都不連資料庫。正式帳號的稽核紀錄放自己的卷（__PROJECT__-x-gm.volume），重新部署還在；示範身分的紀錄與所有登入在記憶體，重啟就清空。接遊戲的憑據、專案名、edge 網段與埠都只給預備站（依環境的設定不收正式環境的列，
+# 只收正式帳號（platform/gm/cmd/server；模式沒設就是只正式，所以單元不寫模式；ADR-0007 第 4 題乙）。示範身分是另一個服務 gm-demo（/gm-demo/）。
+# MR_STAGE 決定收不收真的東西：next 收部署注入的正式帳號，並經 svclink 呼叫三款的 GM 監聽改它們的帳本（ADR-0006）；
+# prod 還沒有帳號、不接遊戲（正式帳號登入與接三款等擁有者回答 ADR-0007 的四題），登入頁開著但沒人進得去。
+# 不連資料庫。正式帳號的稽核紀錄放自己的卷（__PROJECT__-x-gm.volume），重新部署還在；登入在記憶體，重啟就清空。接遊戲的憑據、專案名、edge 網段與埠都只給預備站（依環境的設定不收正式環境的列，
 # ADR-0006 決策 5）；伺服器在正式環境給了帳號或接遊戲的設定也不啟動。
 [Unit]
 Description=realtime-arcade GM 後台（__PROJECT__，位子 %i）

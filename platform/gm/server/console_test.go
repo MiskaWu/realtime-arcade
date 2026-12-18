@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -280,8 +280,8 @@ func TestConsoleDemoEntry(t *testing.T) {
 
 // 每個環境起的都是 GM 服務：頁面、主控台腳本與 API 在同一個埠；直接連服務（本機）時頁面在 /gm/，腳本打的 /gm/v1/ 也要到得了 API。
 func TestPageReachesAPI(t *testing.T) {
-	for _, kv := range []map[string]string{{"MR_STAGE": "next"}, {}} {
-		s, err := newService(t.Context(), slog.Default(), lookupOf(kv))
+	for _, kv := range []map[string]string{{"MR_STAGE": "next", "MR_GM_MODE": "both"}, {"MR_GM_MODE": "both"}} {
+		s, err := newService(t.Context(), slog.Default(), GM(), lookupOf(kv))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -346,11 +346,11 @@ func TestConsoleEnvBanner(t *testing.T) {
 		kv        map[string]string
 		want, not string
 	}{
-		{map[string]string{"MR_STAGE": "next"}, next, prod},
-		{map[string]string{}, prod, next},
-		{map[string]string{"MR_STAGE": "prod"}, prod, next},
+		{map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both"}, next, prod},
+		{map[string]string{"MR_GM_MODE": "both"}, prod, next},
+		{map[string]string{"MR_STAGE": "prod", "MR_GM_MODE": "both"}, prod, next},
 	} {
-		s, err := newService(t.Context(), slog.Default(), lookupOf(c.kv))
+		s, err := newService(t.Context(), slog.Default(), GM(), lookupOf(c.kv))
 		if err != nil {
 			t.Fatal(err)
 		}

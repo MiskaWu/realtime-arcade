@@ -26,7 +26,7 @@ func infoIDs(t *testing.T, h http.Handler) ([]string, map[string]any) {
 	return out, info
 }
 
-// MR_GM_MODE（驗收 g-gm-split-modes SM1、SM2、SM4）：只認 official、demo，沒設是現在的做法；
+// MR_GM_MODE（驗收 g-gm-split-modes SM1、SM2、SM4，b-gm-demo-service DS1）：沒設是只正式（B5 起）；official、demo、both（兩種並存，B5 上線後拆掉）；
 // 只示範不收正式帳號、遊戲的埠與稽核紀錄的資料夾；只正式在正式環境照舊不收正式帳號與接遊戲（ADR-0007 C2 才拿掉）。
 func TestLoadMode(t *testing.T) {
 	t.Parallel()
@@ -42,8 +42,11 @@ func TestLoadMode(t *testing.T) {
 		kv   map[string]string
 		want api.Mode
 	}{
-		"沒設":           {map[string]string{"MR_STAGE": "next"}, api.ModeBoth},
-		"空字串":          {map[string]string{"MR_STAGE": "next", "MR_GM_MODE": ""}, api.ModeBoth},
+		"沒設":           {map[string]string{"MR_STAGE": "next"}, api.ModeOfficial},
+		"空字串":          {map[string]string{"MR_STAGE": "next", "MR_GM_MODE": ""}, api.ModeOfficial},
+		"沒設環境也沒設模式":    {map[string]string{}, api.ModeOfficial},
+		"兩種並存":         {map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both"}, api.ModeBoth},
+		"正式站兩種並存":      {map[string]string{"MR_STAGE": "prod", "MR_GM_MODE": "both"}, api.ModeBoth},
 		"預備站只正式接遊戲":    {with(link, "MR_GM_MODE", "official"), api.ModeOfficial},
 		"預備站只正式帶帳號與狀態": {map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "official", "MR_GM_ACCOUNTS": "/run/secrets/accounts", "MR_STATE_DIR": "/var/lib/gm"}, api.ModeOfficial},
 		"正式站只正式":       {map[string]string{"MR_STAGE": "prod", "MR_GM_MODE": "official", "MR_STATE_DIR": "/var/lib/gm"}, api.ModeOfficial},
@@ -57,7 +60,9 @@ func TestLoadMode(t *testing.T) {
 		}
 	}
 	for name, kv := range map[string]map[string]string{
-		"不認得的模式":       {"MR_GM_MODE": "both"},
+		"不認得的模式":       {"MR_GM_MODE": "combined"},
+		"大寫的兩種並存":      {"MR_GM_MODE": "Both"},
+		"正式站沒設模式帶帳號":   {"MR_STAGE": "prod", "MR_GM_ACCOUNTS": "/run/secrets/accounts"},
 		"大寫":           {"MR_GM_MODE": "Demo"},
 		"兩個都寫":         {"MR_GM_MODE": "official,demo"},
 		"只示範帶正式帳號":     {"MR_STAGE": "next", "MR_GM_MODE": "demo", "MR_GM_ACCOUNTS": "/run/secrets/accounts"},

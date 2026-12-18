@@ -11,8 +11,8 @@ files=$(git diff --name-only "origin/$base...HEAD") || exit 1
 ALL='^Makefile$|^games/[^/]+/game\.mk$'
 has() { grep -qE "$1|$ALL" <<<"$files" && echo true || echo false; }
 G='^games/[^/]+'
-# 平台模組的程式與嵌進服務的頁面檔（cmd/<服務>/static、templates：.js、.css、.html、圖）；文件不算（docs/verification.md「platform/**」）
-P="^platform/.+\\.(go|ts|tsx|js|css|html|json|ya?ml)\$|^platform/[^/]+/cmd/[^/]+/(static|templates)/"
+# 平台模組的程式與嵌進服務的頁面檔（任何一層的 static、templates：.js、.css、.html、圖，例如 platform/gm/server/static）；文件不算（docs/verification.md「platform/**」）
+P="^platform/.+\\.(go|ts|tsx|js|css|html|json|ya?ml)\$|^platform/(.+/)?(static|templates)/"
 echo "go=$(has "\\.go\$|^go\\.(mod|sum)\$|^tools/|$G/db/|$G/shared/|$P")"
 echo "web=$(has "^package\\.json\$|^pnpm-(lock|workspace)\\.yaml\$|^tools/(netsim|uicheck)/|$G/web/|$G/shared/|$P")"
 echo "proto=$(has '^proto/|^buf\.')"

@@ -25,5 +25,6 @@
 # 平台服務（放哪個環境看 deploy/services.json 的 envs）：自己的單元範本與狀態卷
 *	gm	quadlet/__PROJECT__-x-gm@.container	services/gm/quadlet/__PROJECT__-x-gm@.container
 *	gm	quadlet/__PROJECT__-x-gm.volume	services/gm/quadlet/__PROJECT__-x-gm.volume
+*	gm-demo	quadlet/__PROJECT__-x-gm-demo@.container	services/gm-demo/quadlet/__PROJECT__-x-gm-demo@.container
 *	backoffice	quadlet/__PROJECT__-x-backoffice@.container	services/backoffice/quadlet/__PROJECT__-x-backoffice@.container
 *	backoffice	quadlet/__PROJECT__-x-backoffice.volume	services/backoffice/quadlet/__PROJECT__-x-backoffice.volume

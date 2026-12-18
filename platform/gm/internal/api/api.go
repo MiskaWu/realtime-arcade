@@ -59,7 +59,7 @@ type Config struct {
 	Service Service
 	Games   []Game
 	Env     Env
-	Mode    Mode // 這一份收哪一種身分（MR_GM_MODE）；零值是兩種並存
+	Mode    Mode // 這一份收哪一種身分（MR_GM_MODE 讀成的值）；零值是兩種並存
 	Limits  Limits
 	Proxies []netip.Addr // 受信任的反向代理：只有它們帶的 X-Real-IP 算數
 	Clock   gm.Clock
@@ -131,8 +131,8 @@ func check(cfg Config) error {
 	if _, err := ParseEnv(string(cfg.Env)); err != nil || cfg.Env == "" {
 		return fmt.Errorf("環境 %q：%w", cfg.Env, ErrConfig)
 	}
-	if _, err := ParseMode(string(cfg.Mode)); err != nil {
-		return err
+	if !cfg.Mode.known() {
+		return fmt.Errorf("模式 %q：%w", cfg.Mode, ErrConfig)
 	}
 	if !cfg.Mode.Official() && len(cfg.Accounts) > 0 {
 		return fmt.Errorf("只示範的一份不收正式帳號：%w", ErrConfig)

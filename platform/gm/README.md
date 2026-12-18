@@ -83,7 +83,7 @@
 
 ## HTTP API
 
-`internal/api`，服務程式在 `cmd/server`。規則都在服務，這一層只做身分、限流、JSON 與錯誤代碼。
+`internal/api`，服務程式在 `server`。規則都在服務，這一層只做身分、限流、JSON 與錯誤代碼。
 
 | 路由 | 登入 | 用途 |
 |---|---|---|
@@ -159,7 +159,12 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 
 ## 服務程式與設定
 
-`cmd/server`（組裝在 `internal/app`）在每個環境都跑同一個 GM 服務：API 在 `/v1/`，頁面掛在同一個埠。`MR_STAGE`（和營運後台同一個變數）只決定收不收真的東西：`next`（預備站，本機開發也用它）收正式帳號、可以接遊戲的帳；正式環境（沒設或 `prod`）只有示範身分，所有遊戲記在後台的記憶體帳本，給了正式帳號或接遊戲的設定就起不來（ADR-0005 決策 5）。先讀完整的設定，任何一項不合規定就起不來。環境變數和遊戲的服務同一套名字：
+GM 部署成兩個服務（ADR-0007 第 4 題乙、B5；驗收 [b-gm-demo-service.md](../../docs/acceptance/b-gm-demo-service.md)），程式都在 `server`（組裝在 `internal/app`），兩個進入點只選跑法：
+
+- `gm`（`cmd/server`，網址 `/gm/`）：只收正式帳號（`MR_GM_MODE` 沒設就是這個）。
+- `gm-demo`（[`platform/gm-demo/cmd/server`](../gm-demo/)，網址 `/gm-demo/`，大廳的「GM 後台」）：只跑示範，`MR_GM_MODE` 只能沒設或 `demo`；手上不放任何鑰匙，部署單元沒有秘密、卷與依環境的設定。
+
+兩個都是：API 在 `/v1/`，頁面掛在同一個埠，網址前綴跟著模式走（示範 `/gm-demo/`，其他 `/gm/`）。`MR_STAGE`（和營運後台同一個變數）只決定收不收真的東西：`next`（預備站，本機開發也用它）收正式帳號、可以接遊戲的帳；正式環境（沒設或 `prod`）不收正式帳號、不接遊戲，給了就起不來（ADR-0005 決策 5、ADR-0006 決策 5；ADR-0007 C2 才開）。先讀完整的設定，任何一項不合規定就起不來。環境變數和遊戲的服務同一套名字：
 
 | 變數 | 預設 | 說明 |
 |---|---|---|
@@ -167,8 +172,8 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 | `MR_ADMIN_ADDR` | `127.0.0.1:9090` | 管理埠：只有 `/metrics`；只准本機或私有網段 |
 | `MR_SHUTDOWN_TIMEOUT_MS` | 30000 | 收到停止訊號後，就緒先回 503，再等進行中的請求最多這麼久 |
 | `MR_TRUSTED_PROXIES` | 空 | 受信任代理的單一位址（本機或私有網段），只有它帶的 `X-Real-IP` 算數 |
-| `MR_STAGE` | 正式 | `next` 才收正式帳號與接遊戲；沒設或 `prod` 只有示範身分；其他值（包括舊的 `staging`、`local`）啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗 |
-| `MR_GM_MODE` | 兩種並存 | 這一份收哪一種身分（ADR-0007 第 4 題）：`official` 只收正式帳號、只列接上的遊戲；`demo` 只收示範身分，給了 `MR_GM_ACCOUNTS`、`MR_STATE_DIR`、`MR_SVC_BUNDLE` 或任何遊戲的埠就起不來；沒設是現在的做法。其他值啟動失敗 |
+| `MR_STAGE` | 正式 | `next` 才收正式帳號與接遊戲；沒設或 `prod` 不收；其他值（包括舊的 `staging`、`local`）啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗 |
+| `MR_GM_MODE` | 只正式 | 這一份收哪一種身分（ADR-0007 第 4 題）：`official`（沒設也是）只收正式帳號、只列接上的遊戲；`demo` 只收示範身分，給了 `MR_GM_ACCOUNTS`、`MR_STATE_DIR`、`MR_SVC_BUNDLE` 或任何遊戲的埠就起不來；`both` 是兩種並存，只剩本機與瀏覽器測試用。其他值（包括大小寫不同）啟動失敗 |
 | `MR_GM_BACCARAT_PORT` | 空 | 百家樂 GM 監聽的埠；有值才接百家樂的真帳（示範身分不能動它），沒給時百家樂也記在替身。正式環境給了就起不來（ADR-0006 決策 5） |
 | `MR_GM_SLOTS_PORT` | 空 | 老虎機 GM 監聽的埠；有值才接老虎機每一款的真帳（示範身分都不能動），沒給時各款記在替身。其他同上 |
 | `MR_PROJECT` | 空 | 接遊戲時必填：部署的專案名，組出身分 `gm.<專案>.internal`、`<服務>.<專案>.internal` 與位子別名 `<專案>-<服務>-a`、`-b`（服務是 `baccarat`、`slots`） |
@@ -179,12 +184,12 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 | `MR_STATE_DIR` | 空 | 正式帳號的稽核紀錄放在這個資料夾的 `audit.jsonl`（部署掛的卷，絕對路徑，要已經存在）；沒給就放在記憶體、每次部署清空。寫不進去或檔案驗不過就起不來 |
 | `MR_GM_ACCOUNTS` | 空 | 正式帳號設定檔的絕對路徑（部署由秘密掛載，見「正式帳號」）；沒給就沒有正式帳號登入。正式環境給了、檔案讀不到或內容不合規定就起不來 |
 
-`MR_GM_MODE`（驗收 [g-gm-split-modes.md](../../docs/acceptance/g-gm-split-modes.md)）是 GM 分成正式與示範兩份的這一側；部署兩份（示範那一份的單元、網址、大廳那一格）是 ADR-0007 B5，兩份都上了之後拿掉「兩種並存」與為它寫的規則（示範身分不能動接上的遊戲、預備站的示範帳本那一列）。
+`MR_GM_MODE`（驗收 [g-gm-split-modes.md](../../docs/acceptance/g-gm-split-modes.md)）是 GM 分成正式與示範兩份的這一側；部署兩份是 ADR-0007 B5（[b-gm-demo-service.md](../../docs/acceptance/b-gm-demo-service.md)）。兩份都在預備站與正式站跑過之後，拿掉 `both` 與為它寫的規則（示範身分不能動接上的遊戲、預備站的示範帳本那一列）。
 
 | 模式 | 遊戲清單 | 登入 |
 |---|---|---|
-| 沒設（兩種並存） | 照 `MR_STAGE`：預備站多一列示範帳本 | 示範身分；有 `MR_GM_ACCOUNTS` 時多帳號＋金鑰 |
-| `official` | 只有接上的遊戲（設了 GM 監聽的埠）；正式站在 ADR-0007 C2 之前一款都沒有 | 帳號＋金鑰；示範人物與示範登入 404，頁面最上面一顆「用示範身分進入」連到 `/gm-demo/` |
+| `both`（兩種並存） | 照 `MR_STAGE`：預備站多一列示範帳本 | 示範身分；有 `MR_GM_ACCOUNTS` 時多帳號＋金鑰 |
+| `official`（沒設也是） | 只有接上的遊戲（設了 GM 監聽的埠）；正式站在 ADR-0007 C2 之前一款都沒有 | 帳號＋金鑰；示範人物與示範登入 404，頁面最上面一顆「用示範身分進入」連到 `/gm-demo/` |
 | `demo` | 正式站那一份（每一款記在後台、示範身分都能動），預備站也一樣 | 示範身分；帳號登入 404 |
 
 登入都在記憶體，重新啟動就要重新登入；積分調整的門檻 1,000、單筆上限 100,000、累計範圍 24 小時、申請有效 1 小時，寫在 `internal/app`。
@@ -222,7 +227,7 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 
 ## 頁面：登入與工作台
 
-每個環境的頁面都一樣：先是登入，登入後是工作台（驗收 [g-gm-console.md](../../docs/acceptance/g-gm-console.md)、[g-gm-console-ops.md](../../docs/acceptance/g-gm-console-ops.md)、[g-gm-demo-entry.md](../../docs/acceptance/g-gm-demo-entry.md)，版面是擁有者選的「方向一：工作台」）。都由主控台腳本 `cmd/server/static/console.js` 打同一組 API：
+每個環境的頁面都一樣：先是登入，登入後是工作台（驗收 [g-gm-console.md](../../docs/acceptance/g-gm-console.md)、[g-gm-console-ops.md](../../docs/acceptance/g-gm-console-ops.md)、[g-gm-demo-entry.md](../../docs/acceptance/g-gm-demo-entry.md)，版面是擁有者選的「方向一：工作台」）。都由主控台腳本 `server/static/console.js` 打同一組 API：
 
 - 示範身分入口：登入頁最上面是「用示範身分進入」，四位各一顆（名字、角色、能做什麼一句，一句寫在頁面的 `data-role-notes`），點一下就進；一句說明示範身分做的事都標成示範、不能動已接上遊戲的真帳。登入後頂列有「換成」三位，點了先登入那一位、成功了才登出目前的權杖（沒換成就留在原本的人）；換到能核准的人打開待決申請，其他人留在原本的檢視（不能看就到第一個能看的）。
 - 遊戲選單：示範身分登入時，示範身分不能動的款式（`/v1/info` 的 `demo` 為假）標「示範身分不能動」並停用，預設選第一款能動的。
@@ -235,19 +240,19 @@ KEY=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'); printf '金鑰（�
 - 待決申請：一筆一張卡片；核准與駁回都先展開確認步驟（一次只確認一筆，其他卡片的按鈕收起並寫明；「確定駁回」是警示樣式），核准寫出玩家目前餘額與核准後的餘額，駁回要寫理由；自己提的申請、角色不能核准的人看得到但沒有按鈕，寫明原因。下面列最近決定過的 20 筆。
 - 稽核紀錄：每一道指令一筆，新的在上面；「記帳中」和它的結果互相標出對方的序號；之後只抓新的紀錄。
 - 拒絕原因、結果、事件、申請狀態、角色與動作的名稱都由伺服器放在 `data-*` 給腳本，腳本裡不另抄（測試逐一比對 `gm.Codes()` 與各對照表）。伺服器給的值不當樣式名，結果的顏色掛在 `data-outcome` 屬性上。申請編號在畫面上只顯示 8 個字，完整的在滑過時的提示。
-- 頁面的 CSP 只准同源的腳本檔、同源的連線、同源的樣式表與圖（`script-src 'self'; connect-src 'self'`），不准內嵌腳本與樣式、表單送出與被嵌進別的頁面。只收 GET、HEAD；edge 剝掉 `/gm` 前綴再轉進來，這裡補回去，帶前綴的請求也能用；根路徑的 `/readyz`、`/healthz` 歸 GM 服務，帶前綴直連的 `/gm/readyz` 跟著服務的排空狀態回答。
-- 直接連服務時頁面在 `/gm/`，腳本打的 `/gm/v1/` 由服務剝掉前綴交給 API；經 edge 時前綴已剝掉。
+- 頁面的 CSP 只准同源的腳本檔、同源的連線、同源的樣式表與圖（`script-src 'self'; connect-src 'self'`），不准內嵌腳本與樣式、表單送出與被嵌進別的頁面。只收 GET、HEAD；edge 剝掉這一份的前綴（`/gm` 或 `/gm-demo`）再轉進來，這裡補回去，帶前綴的請求也能用，帶另一份的前綴是 404；根路徑的 `/readyz`、`/healthz` 歸 GM 服務，帶前綴直連的 `<前綴>/readyz` 跟著服務的排空狀態回答。
+- 直接連服務時頁面在 `/gm/`（示範那一份 `/gm-demo/`），腳本打的 `<前綴>/v1/` 由服務剝掉前綴交給 API；經 edge 時前綴已剝掉。
 - 上限（單筆、門檻、時間範圍、申請期限、查局紀錄的天數與次數）由 `GET /v1/me` 給；少了任何一項或不是該有的整數時，金額一律擋下、局紀錄不給查，並寫明，不拿缺的欄位去比大小。
 
 主控台腳本的行為由瀏覽器測試守（`e2e/`，驗收 [g-gm-console-e2e.md](../../docs/acceptance/g-gm-console-e2e.md)，`make verify-l4` 會跑；每個測試自己起一個服務，測試帳號的金鑰現場產生、不落地）。改了版面就 `make gm-shots` 重截 [screens/](screens/)。
 
-外觀和營運後台、大廳同一套（平台美術規則書 `platform/web/ui-kit/design/art-direction.md`）：頂列左上是回大廳的膠囊（`platform/web/ui-kit/design/lobby-link.md`），接著是大廳的品牌標誌；頁首整塊用平台插圖當背景，字在左半的暗區；頁尾帶放積分聲明。頁首圖 `cmd/server/static/office-header.webp` 是 `platform/web/ui-kit/assets/` 的複本（嵌入讀不到套件目錄外），測試比對兩份一個位元組都不差；樣式表的符記值由測試對照平台符記檔。按鈕照平台元件稿（高 44，主要是實心的 primaryFill、次要是外框，動作列靠右），輸入框的邊框用對比 3:1 以上的 `--border-strong`。畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800；`gm-demo-*` 是示範身分入口與換身分走完雙人覆核，`gm-console-signin-*` 是帳號＋金鑰登入，`gm-ops-*` 是工作台的玩家查詢、調整抽屜、待決申請與稽核紀錄，`gm-takeover-*`、`gm-closeout-*` 是卡住的調整的接手與查帳結案，`gm-mode-official-*`、`gm-mode-demo-*` 是只正式與只示範的登入頁）。
+外觀和營運後台、大廳同一套（平台美術規則書 `platform/web/ui-kit/design/art-direction.md`）：頂列左上是回大廳的膠囊（`platform/web/ui-kit/design/lobby-link.md`），接著是大廳的品牌標誌；頁首整塊用平台插圖當背景，字在左半的暗區；頁尾帶放積分聲明。頁首圖 `server/static/office-header.webp` 是 `platform/web/ui-kit/assets/` 的複本（嵌入讀不到套件目錄外），測試比對兩份一個位元組都不差；樣式表的符記值由測試對照平台符記檔。按鈕照平台元件稿（高 44，主要是實心的 primaryFill、次要是外框，動作列靠右），輸入框的邊框用對比 3:1 以上的 `--border-strong`。畫面：[screens/](screens/)（手機直拿 390×844、手機橫放 844×390、桌面 1280×800；`gm-demo-*` 是示範身分入口與換身分走完雙人覆核，`gm-console-signin-*` 是帳號＋金鑰登入，`gm-ops-*` 是工作台的玩家查詢、調整抽屜、待決申請與稽核紀錄，`gm-takeover-*`、`gm-closeout-*` 是卡住的調整的接手與查帳結案，`gm-mode-official-*`、`gm-mode-demo-*` 是只正式與只示範的登入頁）。
 
 ```bash
-MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server                  # 正式環境的樣子：只有示範身分，開 http://127.0.0.1:18091/gm/
-MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server    # 預備站的樣子：加上 MR_GM_ACCOUNTS 才有帳號＋金鑰登入
-MR_GM_MODE=demo MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server  # 示範那一份：只有示範身分
-MR_GM_MODE=official MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server  # 正式那一份：加上 MR_GM_ACCOUNTS 才登得進去
+MR_ADDR=127.0.0.1:18093 go run ./platform/gm-demo/cmd/server             # 示範那一份（gm-demo）：只有示範身分，開 http://127.0.0.1:18093/gm-demo/
+MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server    # 正式那一份（gm）的預備站：加上 MR_GM_ACCOUNTS 才登得進去，開 http://127.0.0.1:18091/gm/
+MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server                  # 正式那一份在正式站的樣子：還沒有帳號，登入頁收起來
+MR_GM_MODE=both MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/cmd/server  # 兩種並存（本機與瀏覽器測試）：示範身分＋帳號＋金鑰
 ```
 
 ## 現況
@@ -260,6 +265,6 @@ MR_GM_MODE=official MR_STAGE=next MR_ADDR=127.0.0.1:18091 go run ./platform/gm/c
 | 3 | 玩家查詢：帳本與局紀錄 | 餘額與 GM 調整完成；局紀錄的連接埠與 API 完成，預備環境接上搶記憶體的唯讀查詢（`games/memory-rush/docs/spec/protocol.md` §9），工作台的畫面完成 |
 | 4 | 單款維護開關、RTP 版本切換（GM 這一側與替身） | 未開始 |
 | 5 | 寫入開關、HTTP API 與帳號 | 寫入開關、HTTP API、示範登入、示範身分不能動接上真帳本的遊戲與正式帳號的申請、稽核鏈定期驗證、部署注入的正式帳號完成；正式帳號的稽核紀錄存成檔案（`MR_STATE_DIR`）與停用帳號懸著意圖的接手完成 |
-| — | 示範身分入口（每個環境）與正式站只有示範身分 | 完成（2026-12-16 取代原本的唯讀示範頁） |
-| — | 分成正式與示範兩份（ADR-0007 B4） | GM 這一側的兩種模式完成，預設照舊兩種並存；部署兩份是 B5，之後拆掉兩種並存的做法 |
+| — | 示範身分入口（每個環境） | 完成（2026-12-16 取代原本的唯讀示範頁）；B5 起示範身分只在示範那一份（`gm-demo`） |
+| — | 分成正式與示範兩份（ADR-0007 B4、B5） | GM 這一側的兩種模式完成（B4）；部署成 `gm` 與 `gm-demo` 兩個服務、沒設模式就是只正式、大廳的「GM 後台」連到示範那一份（B5）。兩份在預備站與正式站跑過之後拆掉 `both` |
 | — | 頁面上的帳號＋金鑰登入與工作台 | 登入、登出與登入後的工作台（查玩家、查局紀錄、調整積分、待決申請的核准與駁回、稽核紀錄）完成；遊戲給的字串（局號、目標種類、版本）一律用 `textContent` 放進頁面，不拼進 HTML（#316 資安審查）。維護與 RTP 的畫面跟著後端 |
