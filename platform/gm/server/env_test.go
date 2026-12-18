@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -28,12 +28,12 @@ func send(t *testing.T, h http.Handler, method, target, body string) (int, strin
 	return rec.Code, string(b)
 }
 
-// 正式環境（沒設 MR_STAGE、明寫 prod、現在的部署單元）跑和預備站同一個 GM 服務與主控台，只有示範身分
-// （ADR-0005 決策 5、9，2026-12-15 改）：示範登入照常、能寫，正式帳號登入不存在，頁面帶示範身分入口。
+// 正式環境的示範那一份（服務 gm-demo；沒設 MR_STAGE、明寫 prod、部署單元）跑和預備站同一個 GM 服務與主控台，只有示範身分
+// （ADR-0005 決策 5、9；ADR-0007 B5 起是自己的服務）：示範登入照常、能寫，正式帳號登入不存在，頁面帶示範身分入口。
 func TestProdServesDemoConsole(t *testing.T) {
-	prodUnit := map[string]string{"MR_ADDR": "0.0.0.0:8080", "MR_SHUTDOWN_TIMEOUT_MS": "15000", "MR_TRUSTED_PROXIES": "172.30.0.2", "MR_STAGE": "prod"} // 現在的部署單元
+	prodUnit := map[string]string{"MR_ADDR": "0.0.0.0:8080", "MR_SHUTDOWN_TIMEOUT_MS": "15000", "MR_TRUSTED_PROXIES": "172.30.0.2", "MR_STAGE": "prod"} // gm-demo 的部署單元
 	for _, kv := range []map[string]string{{}, {"MR_STAGE": "prod"}, prodUnit} {
-		s, err := newService(t.Context(), slog.Default(), lookupOf(kv))
+		s, err := newService(t.Context(), slog.Default(), Demo(), lookupOf(kv))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,7 +46,7 @@ func TestProdServesDemoConsole(t *testing.T) {
 		if code, _ := send(t, s.handler, http.MethodPost, "/v1/sessions", `{"account":"ops-ming","key":"`+strings.Repeat("A", 43)+`"}`); code != http.StatusNotFound {
 			t.Errorf("%v：正式帳號登入 %d，要 404", kv, code)
 		}
-		if code, hdr, body := do(t, s.handler, http.MethodGet, "/gm/"); code != http.StatusOK || !strings.Contains(body, `id="demo-entry"`) || hdr.Get("Content-Security-Policy") != csp {
+		if code, hdr, body := do(t, s.handler, http.MethodGet, "/gm-demo/"); code != http.StatusOK || !strings.Contains(body, `id="demo-entry"`) || hdr.Get("Content-Security-Policy") != csp {
 			t.Errorf("%v：頁面 %d，要有示範身分入口", kv, code)
 		}
 	}
@@ -54,7 +54,7 @@ func TestProdServesDemoConsole(t *testing.T) {
 
 // 本機與預備環境：API 在 /v1/（edge 剝掉 /gm 前綴），頁面與樣式表掛在同一個埠，健康檢查打服務的（停止時轉 503）。
 func TestStagingServesAPIAndPage(t *testing.T) {
-	s, err := newService(t.Context(), slog.Default(), lookupOf(map[string]string{"MR_STAGE": "next"}))
+	s, err := newService(t.Context(), slog.Default(), GM(), lookupOf(map[string]string{"MR_STAGE": "next"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestStagingServesAPIAndPage(t *testing.T) {
 
 // 根路徑的 /readyz 歸 GM 服務，帶前綴直連的 /gm/readyz 落在頁面；兩個都跟著服務的排空狀態，停止後一起回 503。
 func TestPageReadyzFollowsService(t *testing.T) {
-	s, err := newService(t.Context(), slog.New(slog.DiscardHandler), lookupOf(map[string]string{}))
+	s, err := newService(t.Context(), slog.New(slog.DiscardHandler), GM(), lookupOf(map[string]string{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestBadEnvFailsToStart(t *testing.T) {
 		"正式環境給正式帳號": {"MR_GM_ACCOUNTS": "/run/secrets/gm_accounts"},
 		"預備環境的設定不對": {"MR_STAGE": "next", "MR_ADMIN_ADDR": "0.0.0.0:9090"},
 	} {
-		if _, err := newService(t.Context(), slog.Default(), lookupOf(kv)); err == nil {
+		if _, err := newService(t.Context(), slog.Default(), GM(), lookupOf(kv)); err == nil {
 			t.Errorf("%s：要起不來", name)
 		}
 	}

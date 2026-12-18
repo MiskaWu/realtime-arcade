@@ -315,7 +315,7 @@ if render "$tmp/live.html" "" baccarat memory-rush slots gm; then
   tl=$(tool "$tmp/live.html" gm)
   [[ "$(open_href "$tmp/live.html" gm)" == /gm/ ]] && ok "部署了的後台 gm：「開啟」連到 /gm/" || no "部署了的後台 gm：「開啟」連到「$(open_href "$tmp/live.html" gm)」"
   grep -q '<h3>' <<<"$tl" && grep -q '<p>' <<<"$tl" && ok "後台 gm：有名稱與一句話介紹" || no "後台 gm：缺名稱或介紹"
-  grep -q 'aria-label="開啟 GM 後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏（英文開頭的名稱前面空一格）" || no "「開啟」沒帶後台名稱，或英文開頭的名稱前面沒空格"
+  grep -q 'aria-label="開啟 GM 正式後台"' <<<"$tl" && ok "「開啟」帶後台名稱給讀屏（英文開頭的名稱前面空一格）" || no "「開啟」沒帶後台名稱，或英文開頭的名稱前面沒空格"
   if grep -qE '建置中|lobby-building-' "$tmp/live.html"; then no "頁面還有「建置中」"; else ok "沒有「建置中」"; fi
   [[ -z "$(tool "$tmp/live.html" backoffice)" ]] && ok "沒部署的營運後台整格不列" || no "沒部署的營運後台還列著"
   if grep -qE 'href="/backoffice(/|")' "$tmp/live.html"; then no "沒部署的後台 backoffice 有連結"; else ok "沒部署的後台不連過去"; fi
@@ -325,6 +325,20 @@ if render "$tmp/live.html" "" baccarat memory-rush slots gm; then
   [[ -n "$tools_at" && -n "$last_card" ]] && ((tools_at > last_card)) && ok "後台排在遊戲清單後面" || no "後台區（第 ${tools_at:-?} 行）要在最後一款（第 ${last_card:-?} 行）後面"
 else
   no "部署了 GM 後台時產生不出來：$(cat "$tmp/live.html.err")"
+fi
+
+# 3c. GM 分成兩份（ADR-0007 第 4 題乙；驗收 b-gm-demo-service DS9）：「GM 後台」那一格是示範那一份（免登入、連到 /gm-demo/），
+# 排在正式那一格（要帳號、連到 /gm/）前面；兩格都在，部署了的服務每一個都在大廳上
+if render "$tmp/two.html" "" memory-rush gm gm-demo; then
+  [[ "$(open_href "$tmp/two.html" gm-demo)" == /gm-demo/ ]] && ok "示範那一格連到 /gm-demo/" || no "示範那一格連到「$(open_href "$tmp/two.html" gm-demo)」"
+  [[ "$(open_href "$tmp/two.html" gm)" == /gm/ ]] && ok "正式那一格連到 /gm/" || no "正式那一格連到「$(open_href "$tmp/two.html" gm)」"
+  td=$(tool "$tmp/two.html" gm-demo) tg=$(tool "$tmp/two.html" gm)
+  grep -q '<h3>GM 後台</h3>' <<<"$td" && grep -q '<span class="kind">免登入</span>' <<<"$td" && ok "示範那一格叫「GM 後台」、免登入" || no "示範那一格的名稱或種類不對：$td"
+  grep -q '<span class="kind">要帳號</span>' <<<"$tg" && ok "正式那一格寫要帳號" || no "正式那一格沒寫要帳號：$tg"
+  at_d=$(grep -n 'data-testid="lobby-tool-gm-demo"' "$tmp/two.html" | cut -d: -f1) at_g=$(grep -n 'data-testid="lobby-tool-gm"' "$tmp/two.html" | cut -d: -f1)
+  [[ -n "$at_d" && -n "$at_g" ]] && ((at_d < at_g)) && ok "示範那一格排在正式那一格前面" || no "示範那一格（第 ${at_d:-?} 行）要在正式那一格（第 ${at_g:-?} 行）前面"
+else
+  no "部署了 GM 兩份時產生不出來：$(cat "$tmp/two.html.err")"
 fi
 
 # 4. 目錄寫錯的各種情況：擋下、訊息說得出原因

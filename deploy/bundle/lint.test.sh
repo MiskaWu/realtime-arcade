@@ -42,7 +42,8 @@ GM='services/gm/quadlet/__PROJECT__-x-gm@.container'
 BO='services/backoffice/quadlet/__PROJECT__-x-backoffice@.container'
 BOV='services/backoffice/quadlet/__PROJECT__-x-backoffice.volume'
 GMV='services/gm/quadlet/__PROJECT__-x-gm.volume'
-export M MIG DB NET DBV G GM BO BOV GMV
+GMD='services/gm-demo/quadlet/__PROJECT__-x-gm-demo@.container'
+export M MIG DB NET DBV G GM BO BOV GMV GMD
 # add_to <段> <檔> <行>：把這一行加在那一段的開頭（段名那一行的下一行）
 add_to() { S=$1 L=$3 perl -0pi -e 's/^\[\Q$ENV{S}\E\]\n/[$ENV{S}]\n$ENV{L}\n/m or die "沒有 [$ENV{S}]\n"' "$2"; }
 # sub <檔> <perl 的取代>：逐行改
@@ -201,6 +202,16 @@ cases=(
   'GM 的狀態資料夾不在卷上|sub "$GM" "s#^Environment=MR_STATE_DIR=.*#Environment=MR_STATE_DIR=/tmp#"|MR_STATE_DIR=/var/lib/gm'
   'GM 掛營運後台的卷|sub "$GM" "s#^Volume=.*#Volume=__PROJECT__-x-backoffice.volume:/var/lib/gm#"|平台服務 backoffice 的卷只給它自己'
   '營運後台掛 GM 的卷|add_to Container "$BO" "Volume=__PROJECT__-x-gm.volume:/var/lib/gm"|平台服務 gm 的卷只給它自己'
+  # GM 的示範那一份（服務 gm-demo，驗收 b-gm-demo-service DS5、DS6）：手上不放任何鑰匙，兩張依環境的表都不給它列
+  'gm-demo 在秘密表有列|row secrets.tsv "next\tgm-demo\tgm_accounts\tmount\tgm_accounts\tMR_GM_ACCOUNTS"|不給 gm-demo 任何一列'
+  'gm-demo 在變數表有列|row vars.tsv "next\tgm-demo\tMR_PROJECT\t__PROJECT__"|不給 gm-demo 任何一列'
+  'gm-demo 的範本留了 __PER_ENV__|add_to Container "$GMD" "__PER_ENV__"|範本不留 __PER_ENV__'
+  'gm-demo 的範本帶秘密|add_to Container "$GMD" "Secret=__PROJECT___gm_accounts,type=mount,target=gm_accounts"|秘密要恰好是'
+  'gm-demo 的範本設成只正式|add_to Container "$GMD" "Environment=MR_GM_MODE=official"|MR_GM_…'
+  'gm-demo 掛 GM 的卷|add_to Container "$GMD" "Volume=__PROJECT__-x-gm.volume:/var/lib/gm"|平台服務 gm 的卷只給它自己'
+  'gm-demo 帶狀態資料夾|add_to Container "$GMD" "Environment=MR_STATE_DIR=/var/lib/gm"|只收範本的變數'
+  'gm-demo 換成 GM 的進入點|sub "$GMD" "s#^Entrypoint=.*#Entrypoint=/app/gm/server#"|Entrypoint 要是 /app/gm-demo/server'
+  'gm-demo 少了環境|sub "$GMD" "s/^Environment=MR_STAGE=.*\n//"|MR_STAGE=__STAGE__'
   # 網路檔與卷檔
   '內部網路沒設 Internal|sub "$NET" "s/^Internal=.*\n//"|Internal=true'
   'NetworkName 不等於檔名|sub "$NET" "s/^NetworkName=.*/NetworkName=__PROJECT__-other/"|NetworkName 要等於檔名'

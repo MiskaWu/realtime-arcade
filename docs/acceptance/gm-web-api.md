@@ -23,11 +23,11 @@
 | W15 | 示範身分只讀得到示範身分做的事：稽核紀錄（先濾再分頁）、懸著的意圖、申請、玩家的調整明細；正式帳號全部看得到 | `demogame_test.go`：示範身分只看到示範紀錄、懸著的意圖也濾 |
 | W16 | 服務定期驗整條稽核鏈：鏈尾有新紀錄才把序號與雜湊寫進日誌；內容被改、尾端被截掉、整條重算、全部清空，下一次檢查都寫一筆 Error 並回 `ErrCorrupt`；檢查間隔不合規定起不來 | `platform/gm/internal/app/chain_test.go`；`app_test.go`：讀設定的拒絕 |
 | W17 | 原因欄擋行分隔與段落分隔（U+2028、U+2029） | `platform/gm/adjust_test.go`：內容驗證 |
-| W18 | 進入點在每個環境都起 GM 服務（2026-12-15 改）：API 在 `/v1/`、頁面與樣式表在同一個埠；正式環境（沒設、`prod`、現在的部署單元設定）只有示範身分；不認得的環境或不合規定的設定起不來 | `platform/gm/cmd/server/env_test.go` |
+| W18 | 進入點在每個環境都起 GM 服務（2026-12-15 改）：API 在 `/v1/`、頁面與樣式表在同一個埠；正式環境（沒設、`prod`、部署單元的設定）的示範那一份（`gm-demo`）只有示範身分，`gm` 那一份只收正式帳號、還沒有帳號也起得來（B5 起，[b-gm-demo-service](b-gm-demo-service.md) DS1、DS2）；不認得的環境或不合規定的設定起不來 | `platform/gm/server/env_test.go` |
 | W19 | 正式帳號（ADR-0005 決策 6）：本機與預備環境讀部署注入的帳號設定檔，用帳號與金鑰換 30 分鐘的權杖；身分不是示範、角色與名字照設定。帳號不存在、停用、金鑰錯、格式不對一律 401 不分原因；本文不合規定 400；登入和示範登入共用每個來源的限流；`/v1/info` 標出能用正式帳號登入 | `platform/gm/internal/api/accounts_test.go`：正式帳號登入、登入限流 |
 | W20 | 帳號設定讀進來就驗：不認得的欄位、雜湊不是 64 個小寫十六進位、放了金鑰本身、沒有帳號、多份文件、帳號或雜湊重複、示範前綴、帳號格式不對、角色衝突、沒有角色、名字空的或有控制字元，服務都起不來；正式環境（含沒設環境）給了帳號設定起不來；路徑要是絕對路徑 | `accounts_test.go`：帳號設定的檢查；`platform/gm/internal/app/accounts_test.go`：讀帳號設定檔、讀設定的拒絕 |
 | W21 | 停用的帳號什麼都送不進來，連重送自己懸著的意圖也不行：改設定重新部署後登入失敗、舊的權杖失效、帳不動，懸著的意圖核准人看得到 | `accounts_test.go`：停用的帳號不能重送 |
 | W22 | 預備環境接上百家樂，正式帳號登入後的調整送到百家樂的 GM 監聽（冪等鍵是帳號加上呼叫端的編號）、查玩家讀百家樂的帳；稽核紀錄不是示範、帶設定裡的名字 | `app/accounts_test.go`：預備環境正式帳號調整百家樂；`accounts_test.go`：經 HTTP 的正式帳號調整與核准 |
 | W23 | 示範身分不能決定正式帳號的申請（任何遊戲）：核准、駁回都是 `no_request`，回應與稽核紀錄和決定不存在的申請一樣，申請照舊等著；示範身分自己的申請照常決定 | `platform/gm/demogame_test.go`：示範身分不能決定正式申請、不能動接上的遊戲 |
 | W24 | 正式帳號不能決定示範身分提出的申請（替身帳本與接上真帳本的遊戲都一樣）：核准、駁回都是 `demo_request`，寫進稽核紀錄、申請照舊等著；正式帳號的申請清單照樣看得到它，示範核准人照常決定；已經過期的示範申請，正式帳號來決定也是 `demo_request`、不替它記過期（過期由示範身分來決定時記） | `platform/gm/demogame_test.go`：正式帳號不能決定示範申請、正式帳號不替示範申請記過期 |
-| W25 | 環境讀部署單元的 `MR_STAGE`（和營運後台同一個變數）：`next` 是預備站、收正式帳號與接遊戲，`/v1/info` 的 `env` 是 `next`；沒設或 `prod` 是正式、只有示範身分；舊的 `staging`、`local` 與其他值啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗（不安靜地當成正式站跑） | `platform/gm/internal/app/app_test.go`：讀設定的拒絕；`platform/gm/internal/api/api_test.go`：正式環境；`platform/gm/cmd/server/env_test.go`：預備環境起 API 與頁面 |
+| W25 | 環境讀部署單元的 `MR_STAGE`（和營運後台同一個變數）：`next` 是預備站、收正式帳號與接遊戲，`/v1/info` 的 `env` 是 `next`；沒設或 `prod` 是正式、不收正式帳號（身分是哪一種看 `MR_GM_MODE`，[g-gm-split-modes](g-gm-split-modes.md)）；舊的 `staging`、`local` 與其他值啟動失敗；改名前的 `MR_GM_ENV` 有值也啟動失敗（不安靜地當成正式站跑） | `platform/gm/internal/app/app_test.go`：讀設定的拒絕；`platform/gm/internal/api/api_test.go`：正式環境；`platform/gm/server/env_test.go`：預備環境起 API 與頁面 |

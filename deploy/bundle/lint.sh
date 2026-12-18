@@ -92,11 +92,15 @@ ${P}_jwt_secret,type=env,target=MR_JWT_SECRET"
 # 平台服務的單元收的環境變數（範本就是這樣）；有自己的卷的平台服務（驗收 d-backoffice-real BR12、b-gm-audit-volume AV1）：服務 → 容器內的掛載點
 declare -A plat_env=(
   [gm]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_STATE_DIR"
+  [gm-demo]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE"
   [backoffice]="MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_TRUSTED_PROXIES GOMEMLIMIT MR_STAGE MR_BUILD_VERSION MR_STATE_DIR"
 )
 declare -A plat_volume=([backoffice]=/var/lib/backoffice [gm]=/var/lib/gm)
 # 環境與部署版本（裁決 D-2026-12-11-D-01）：營運後台靠 MR_STAGE 選模式、拿 MR_BUILD_VERSION 當允許的版本；GM 後台靠 MR_STAGE 決定收不收真的東西
-build_units=" backoffice " stage_units=" backoffice gm "
+build_units=" backoffice " stage_units=" backoffice gm gm-demo "
+# 手上不放任何鑰匙的服務（GM 的示範那一份，ADR-0007 第 4 題乙、驗收 b-gm-demo-service DS6）：依環境的設定不給它任何一列、範本不留 __PER_ENV__，
+# 秘密、正式帳號與接遊戲的設定要給它，得先改這一行（會有人審）
+no_per_env=" gm-demo "
 # 內部連線的設定只來自依環境的表（正式環境收哪幾列由 per-env.sh 決定，ADR-0006 決策 5）：範本寫了就繞過那張表，每個環境都帶上
 link_vars=" MR_EDGE_NET MR_SLOT MR_PROJECT "
 if ! pids=$(svc ids 2>&1); then
@@ -368,6 +372,11 @@ for e in next prod; do
       grep -qx '__PER_ENV__' "$tdir/$tmpl" && holders+=("$tmpl")
     done < <(awk -F'\t' -v e="$e" -v s="$s" '($1 == e || $1 == "*") && $2 == s { print $3 "\t" $4 }' <<<"$rows")
     ((${#holders[@]} <= 1)) || err "$s（$e）" "只能有一份範本有 __PER_ENV__（現在是 ${holders[*]}），表上的行才不會放兩次"
+    if [[ "$no_per_env" == *" $s "* ]]; then
+      ((${#holders[@]} == 0)) || err "$s（$e）" "$s 手上不放鑰匙：範本不留 __PER_ENV__（現在是 ${holders[*]}；lint.sh 的 no_per_env）"
+      [[ -z "$lines" ]] || err "$s（$e）" "依環境的設定（secrets.tsv、vars.tsv）不給 $s 任何一列（手上不放鑰匙，lint.sh 的 no_per_env）"
+      continue
+    fi
     [[ -n "$lines" ]] || continue
     if ((${#holders[@]} != 1)); then
       err "$s（$e）" "依環境的設定（secrets.tsv、vars.tsv）有 $s 在 $e 的列，它的單元範本卻沒有單獨一行的 __PER_ENV__（表上的行會放不進去）"

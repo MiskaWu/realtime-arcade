@@ -72,7 +72,7 @@ func send(t *testing.T, h http.Handler, method, path, token string, body any) (i
 // 正式帳號與接遊戲的設定在正式環境起不來，由 TestLoadRejects 與 accounts_test 釘住。
 func TestProductionIsDemoOnly(t *testing.T) {
 	t.Parallel()
-	for _, kv := range []map[string]string{{}, {"MR_STAGE": "prod"}} {
+	for _, kv := range []map[string]string{{"MR_GM_MODE": "both"}, {"MR_STAGE": "prod", "MR_GM_MODE": "both"}} {
 		cfg, err := app.Load(env(kv))
 		if err != nil {
 			t.Fatal(err)

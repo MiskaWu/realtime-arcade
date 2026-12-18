@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -28,9 +28,10 @@ var headerWebp []byte
 //go:embed static/console.js
 var consoleJS []byte
 
-// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。
+// page 是啟動時就產生好的頁面：內容不會變，每個請求直接回同一份。base 是它的網址前綴（api.Mode.Base）。
 type page struct {
 	html []byte
+	base string
 }
 
 // actionLabels 是動作的名稱（主控台的 data-actions）。允許與拒絕一律由 gm.Allowed 與服務決定，這裡不抄。
@@ -111,10 +112,6 @@ var stateLabels = map[gm.RequestState]string{
 	gm.StateExpired:   "已過期",
 }
 
-// demoURL 是示範那一份的網址（ADR-0007 第 4 題：正式那一份的登入頁最上面一顆「用示範身分進入」帶過去）。
-// 示範那一份的部署（單元、網址前綴、大廳那一格）是 ADR-0007 B5。
-const demoURL = "/gm-demo/"
-
 // entry 是這一份頁面的種類：環境加上收哪一種身分。
 type entry struct {
 	env  api.Env
@@ -172,8 +169,8 @@ func renderPage(env api.Env, mode api.Mode) (*page, error) {
 		return nil, fmt.Errorf("環境 %q、模式 %q：%w", env, mode, errNoEnvLabel)
 	}
 	d := pageData{
-		Base: base, EnvLabel: label, Demo: mode.Demo(), Official: mode.Official(),
-		DemoNote: demoNotes[mode], DemoURL: demoURL, Headline: "選一位示範身分進入",
+		Base: mode.Base(), EnvLabel: label, Demo: mode.Demo(), Official: mode.Official(),
+		DemoNote: demoNotes[mode], DemoURL: api.ModeDemo.Base(), Headline: "選一位示範身分進入",
 	}
 	if !mode.Demo() {
 		d.Headline = "用帳號與金鑰登入"
@@ -208,5 +205,5 @@ func renderPage(env api.Env, mode api.Mode) (*page, error) {
 	if err := tmpl.Execute(&b, d); err != nil {
 		return nil, fmt.Errorf("產生頁面: %w", err)
 	}
-	return &page{html: b.Bytes()}, nil
+	return &page{html: b.Bytes(), base: d.Base}, nil
 }

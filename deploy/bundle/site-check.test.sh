@@ -52,12 +52,12 @@ for key in "${keys[@]}"; do
   if [[ -e "$out.fail" || ! -f "$out/bundle.tar.gz" ]]; then
     echo "失敗：${key%%:*} 的「${key#*:}」產生不出部署包："; sed 's/^/  /' "$out.log"; fail=1; unset "built[$key]"; continue
   fi
-  # 決策 5：正式環境只有營運後台的統計連線。任何組合的單元都沒有 GM 的憑據、帳號與埠，遊戲不帶環境；
+  # 決策 5：正式環境只有營運後台的統計連線。任何組合的單元都沒有 GM 的憑據、帳號與埠，遊戲不帶環境（MR_STAGE 只在 gm、gm-demo 與營運後台的單元）；
   # 統計連線的行只在遊戲與營運後台的單元（每個單元恰好哪幾行由 check.test.sh 的「正式包的依環境設定」查）
   if [[ "$key" == prod:* ]]; then
     q=${built[$key]}/quadlet
     { grep -rnE 'svc_gm|gm_accounts|MR_GM' "$q"
-      grep -rnE 'MR_STAGE=' "$q" | grep -vE '/arcade-x-(gm|backoffice)@\.container:[0-9]+:Environment=MR_STAGE=prod$'
+      grep -rnE 'MR_STAGE=' "$q" | grep -vE '/arcade-x-(gm|gm-demo|backoffice)@\.container:[0-9]+:Environment=MR_STAGE=prod$'
       grep -rnE 'svc_|ops_key|drill_key|_PORT=|MR_EDGE_NET|MR_SLOT|MR_PROJECT' "$q" | grep -vE '/arcade-(memory-rush|x-(baccarat|slots|backoffice))@\.container:'
     } >"$tmp/leak.log"
     if [[ -s "$tmp/leak.log" ]]; then
@@ -66,7 +66,7 @@ for key in "${keys[@]}"; do
   fi
 done
 echo "通過：每一種組合都產生得出部署包、站台設定合產出端的規則（${#built[@]} 種；正式環境的都沒有 GM 的設定，統計連線只在三款與營運後台）"
-((${#built[@]} >= 32)) || { echo "失敗：組合只有 ${#built[@]} 種，少於兩個環境、兩款遊戲與兩個平台服務各放或不放的 32 種"; fail=1; }
+((${#built[@]} >= 64)) || { echo "失敗：組合只有 ${#built[@]} 種，少於兩個環境、兩款遊戲與三個平台服務各放或不放的 64 種"; fail=1; }
 
 # 2. 站台設定的規則：拿產生好的站台設定改一處，直接跑 site-check.sh
 good="next:memory-rush" multi="next:baccarat memory-rush slots" gm="next:baccarat memory-rush slots gm"

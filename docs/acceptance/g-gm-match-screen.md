@@ -4,7 +4,7 @@
 
 規則照 [ADR-0005](../adr/0005-gm-backoffice.md) 決策 11，API 與遊戲那一側見 [g-mr-gm-lookup.md](g-mr-gm-lookup.md)（ML1–ML17）；這裡不改權限、不改稽核紀錄、不改遊戲。版面沿用擁有者選的「方向一：工作台」（[g-gm-console-ops.md](g-gm-console-ops.md)）。
 
-範圍：`platform/gm/cmd/server` 的頁面、腳本與樣式；`GET /v1/me` 的上限多三個查詢的欄位；遊戲清單多一欄目標種類的名稱。
+範圍：`platform/gm/server` 的頁面、腳本與樣式；`GET /v1/me` 的上限多三個查詢的欄位；遊戲清單多一欄目標種類的名稱。
 不在這一項：正式站接遊戲（另開 ADR）；在遊戲畫面露出玩家編號（ML 的「不在這一項」）；重播與驗算的連結（搶記憶體只有 API，沒有給人看的重播頁）。
 
 | # | 條件 | 檢查方式 |

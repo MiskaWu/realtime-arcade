@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 // 素材只由 art/tools/platformart.py build 產生到 platform/web/ui-kit/assets/，改了要重新複製到 static/。
 func TestHeaderIllustrationServedFromUIKit(t *testing.T) {
 	h := testHandler(t)
-	want, err := fs.ReadFile(os.DirFS("../../../web/ui-kit/assets"), "office-header.webp")
+	want, err := fs.ReadFile(os.DirFS("../../web/ui-kit/assets"), "office-header.webp")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestStyleIllustration(t *testing.T) {
 
 // 和營運後台同一套外框：:root 裡的符記值與平台符記檔一致，:root 以外不寫死顏色。
 func TestStyleUsesPlatformTokens(t *testing.T) {
-	raw, err := os.ReadFile("../../../../art/styles/platform/tokens.json")
+	raw, err := os.ReadFile("../../../art/styles/platform/tokens.json")
 	if err != nil {
 		t.Fatal(err)
 	}

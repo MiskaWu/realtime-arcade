@@ -57,7 +57,12 @@ test.describe('只示範', () => {
   test.use({ mode: 'demo' });
 
   test('沒有帳號＋金鑰，點一位進工作台，遊戲清單沒有示範帳本', async ({ page, gm }) => {
-    await page.goto(gm.url + '/gm/');
+    // 示範那一份是自己的服務 gm-demo（驗收 b-gm-demo-service DS3）：頁面、樣式表、腳本與 API 都在 /gm-demo/ 底下，
+    // 一個請求打到 /gm/ 就是打到正式那一份
+    const paths: string[] = [];
+    page.on('request', (r) => paths.push(new URL(r.url()).pathname));
+    await page.goto(gm.home);
+    expect(gm.home).toBe(gm.url + '/gm-demo/');
     await expect(page.locator('#personas .persona')).toHaveCount(4);
     await expect(page.locator('#signin')).toHaveCount(0);
     await expect(page.locator('#demo-link')).toHaveCount(0);
@@ -73,5 +78,7 @@ test.describe('只示範', () => {
     await findPlayer(page, 'p-1024');
     await page.click('#signout');
     await expect(page.locator('#demo-msg')).toHaveText('已登出。');
+    expect(paths.length).toBeGreaterThan(3);
+    expect(paths.filter((p) => !p.startsWith('/gm-demo/'))).toEqual([]);
   });
 });
