@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -124,14 +125,22 @@ func (a *API) signIn(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	who := gm.Actor{ID: acc.ID, Roles: acc.Roles}
 	last, err := a.cfg.Service.SignIn(r.Context(), who)
+	full := errors.Is(err, gm.ErrStoreFull)
 	if err != nil {
 		a.log.ErrorContext(r.Context(), "登入寫不進稽核紀錄", "account", string(acc.ID), "ip", c.ip.String(), "err", err)
-		if !errors.Is(err, gm.ErrStoreFull) {
+		if !full {
 			failRetry(w, http.StatusServiceUnavailable, "unavailable", true)
 			return
 		}
 	}
-	if a.issue(w, r, session{actor: who, name: acc.Name, lastSignIn: last}) {
-		a.log.InfoContext(r.Context(), "正式帳號登入", "account", string(acc.ID), "ip", c.ip.String())
+	if err := a.issue(w, session{actor: who, name: acc.Name, lastSignIn: last, signInsFull: full}); err != nil {
+		// 稽核紀錄上已經有這次登入（滿了的除外），日誌要說得出它為什麼沒進來
+		level := slog.LevelError
+		if errors.Is(err, errBusy) {
+			level = slog.LevelWarn
+		}
+		a.log.Log(r.Context(), level, "正式帳號登入發不出權杖", "account", string(acc.ID), "ip", c.ip.String(), "err", err)
+		return
 	}
+	a.log.InfoContext(r.Context(), "正式帳號登入", "account", string(acc.ID), "ip", c.ip.String())
 }

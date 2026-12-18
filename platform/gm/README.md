@@ -90,7 +90,7 @@
 | `GET /v1/info` | 否 | 環境、有沒有正式帳號登入（`sign_in`）、有哪些遊戲（`connected`：調整是否直接記進遊戲的帳；`demo`：示範身分能不能動這一款；`targets`：局紀錄明細裡目標種類的名稱） |
 | `POST /v1/sessions` | 否 | 正式帳號登入：本文 `{"account","key"}`，回權杖（同示範登入）；沒設正式帳號的環境 404 |
 | `GET /v1/demo/personas`、`POST /v1/demo/sessions` | 否 | 示範身分與登入 |
-| `GET /v1/me`、`DELETE /v1/session` | 是 | 目前的身分、能做的動作、上次登入的時間（`last_sign_in`，正式帳號有更早的登入才有）、調整的規定與查局紀錄的上限；登出 |
+| `GET /v1/me`、`DELETE /v1/session` | 是 | 目前的身分、能做的動作、上次登入的時間（`last_sign_in`，正式帳號有更早的登入才有；登入紀錄已滿、這一次沒記下時另帶 `sign_ins_full`，頁首改寫上次登入不準）、調整的規定與查局紀錄的上限；登出 |
 | `GET /v1/players/{game}/{player}` | 是 | 餘額與生效了的 GM 調整 |
 | `POST /v1/matches`、`POST /v1/match` | 是 | 局紀錄：一位玩家的局（一頁 50 局）、一局的明細；本文帶原因，每次查詢先寫稽核紀錄（ADR-0005 決策 11） |
 | `GET /v1/requests` | 是 | 申請 |

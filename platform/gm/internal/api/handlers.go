@@ -58,9 +58,11 @@ type meBody struct {
 	Demo      bool          `json:"demo"`
 	ExpiresAt time.Time     `json:"expires_at"`
 	// LastSignIn 是正式帳號上一次登入的時間（稽核紀錄裡這一次之前的那一筆）；沒有紀錄、示範身分都不給。
-	LastSignIn *time.Time  `json:"last_sign_in,omitempty"`
-	Allowed    []gm.Action `json:"allowed"` // 這個帳號的角色能做的動作（照權限表）；畫面據此決定顯示什麼，服務照樣再檢查一次
-	Limits     limitsBody  `json:"limits"`
+	LastSignIn *time.Time `json:"last_sign_in,omitempty"`
+	// SignInsFull 是這一次登入沒記進稽核紀錄（登入的紀錄到了上限，照樣放行）：LastSignIn 不是真的上一次，畫面要照實說。
+	SignInsFull bool        `json:"sign_ins_full,omitempty"`
+	Allowed     []gm.Action `json:"allowed"` // 這個帳號的角色能做的動作（照權限表）；畫面據此決定顯示什麼，服務照樣再檢查一次
+	Limits      limitsBody  `json:"limits"`
 }
 
 type limitsBody struct {
@@ -87,7 +89,7 @@ func (a *API) meOf(s session) meBody {
 	}
 	l := a.cfg.Limits
 	return meBody{
-		ID: s.actor.ID, Name: s.name, Roles: s.actor.Roles, Demo: s.actor.Demo, ExpiresAt: s.expires, LastSignIn: last, Allowed: allowed,
+		ID: s.actor.ID, Name: s.name, Roles: s.actor.Roles, Demo: s.actor.Demo, ExpiresAt: s.expires, LastSignIn: last, SignInsFull: s.signInsFull, Allowed: allowed,
 		Limits: limitsBody{
 			Threshold: l.Threshold, Limit: l.Limit, WindowSeconds: int64(l.Window / time.Second), TTLSeconds: int64(l.TTL / time.Second),
 			LookupRangeDays: gm.MaxRangeDays, LookupAgeDays: gm.MaxAgeDays, LookupsPerHour: LookupsPerHour,
@@ -126,27 +128,30 @@ func (a *API) login(w http.ResponseWriter, r *http.Request, c caller) {
 		fail(w, http.StatusBadRequest, "invalid")
 		return
 	}
-	if a.issue(w, r, session{actor: gm.Actor{ID: p.id, Roles: []gm.Role{p.role}, Demo: true}, name: p.name}) {
+	switch err := a.issue(w, session{actor: gm.Actor{ID: p.id, Roles: []gm.Role{p.role}, Demo: true}, name: p.name}); {
+	case err == nil:
 		a.log.InfoContext(r.Context(), "示範登入", "persona", p.key)
+	case !errors.Is(err, errBusy): // 登入數到了上限只回 503，不記
+		a.log.ErrorContext(r.Context(), "示範登入發不出權杖", "persona", p.key, "err", err)
 	}
 }
 
-// issue 發一個 SessionTTL 的權杖給 sess 的身分，回 201 與權杖；發不出來時回錯誤並回 false。
-func (a *API) issue(w http.ResponseWriter, r *http.Request, sess session) bool {
+// issue 發一個 SessionTTL 的權杖給 sess 的身分，回 201 與權杖；
+// 發不出來時寫好錯誤的回應（登入數到了上限是 503 busy，其他是 500）並回那個錯，日誌由呼叫的人記，才帶得上是誰。
+func (a *API) issue(w http.ResponseWriter, sess session) error {
 	now := a.cfg.Clock.Now()
 	sess.expires = now.Add(SessionTTL)
 	tok, err := a.sessions.issue(a.cfg.Rand, sess, now)
 	switch {
 	case errors.Is(err, errBusy):
 		failRetry(w, http.StatusServiceUnavailable, "busy", true)
-		return false
+		return err
 	case err != nil:
-		a.log.ErrorContext(r.Context(), "發不出權杖", "err", err)
 		fail(w, http.StatusInternalServerError, "internal")
-		return false
+		return err
 	}
 	writeJSON(w, http.StatusCreated, sessionBody{Token: tok, ExpiresAt: sess.expires, Me: a.meOf(sess)})
-	return true
+	return nil
 }
 
 func (a *API) logout(w http.ResponseWriter, _ *http.Request, c caller) {

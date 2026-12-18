@@ -55,10 +55,11 @@ func (a *API) nameOf(id gm.OperatorID) string {
 
 // session 是一次登入。
 type session struct {
-	actor      gm.Actor
-	name       string
-	expires    time.Time
-	lastSignIn time.Time // 正式帳號這一次之前的登入；沒有紀錄是零值
+	actor       gm.Actor
+	name        string
+	expires     time.Time
+	lastSignIn  time.Time // 正式帳號這一次之前的登入；沒有紀錄是零值
+	signInsFull bool      // 這一次登入沒記進稽核紀錄（登入的紀錄到了上限）：lastSignIn 不是真的上一次
 }
 
 // sessions 是有效的登入。權杖只存雜湊（ADR-0005 決策 6）：記憶體被讀走也拿不到能用的權杖。

@@ -31,12 +31,14 @@ type Audit interface {
 
 // Filter 是列稽核紀錄的條件；零值的欄位不過濾。
 type Filter struct {
-	Command CommandID
-	Request RequestID
-	Player  PlayerID
-	Actor   OperatorID // 只列這個帳號做的
-	Action  Action     // 只列這個動作
-	After   uint64     // 只列 Seq 大於它的
-	Limit   int        // 0 是不限
-	Last    int        // 只看最後幾筆（其他條件在這幾筆裡過濾）；0 是全部
+	Command  CommandID
+	Request  RequestID
+	Player   PlayerID
+	Actor    OperatorID // 只列這個帳號做的
+	Action   Action     // 只列這個動作
+	Requests bool       // 只列申請的進展：提出、核准、駁回與套用的紀錄（Event 不是空的）
+	Dangling bool       // 只列懸著的意圖：決定要記帳、同一個指令編號還沒有結果的那一筆
+	After    uint64     // 只列 Seq 大於它的
+	Limit    int        // 0 是不限
+	Last     int        // 只看最後幾筆（其他條件在這幾筆裡過濾）；0 是全部
 }

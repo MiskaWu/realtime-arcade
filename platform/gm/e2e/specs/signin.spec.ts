@@ -110,6 +110,18 @@ test('頁首寫出上次登入的時間；第一次登入寫沒有更早的紀�
   await expect(signins.first().locator('[data-f="actor"]')).toHaveText(ACCOUNTS.apv.name);
 });
 
+// 驗收 g-gm-signin-audit SA8：登入紀錄已滿時照樣登入，但這一次沒記下來，頁首照實說上次登入不準。
+// 伺服器怎麼判斷滿了由 TestSignInWhenAuditFails 釘住，這裡只看畫面照旗標寫。
+test('登入紀錄已滿：頁首寫上次登入不準', async ({ page, gm }) => {
+  await page.route('**/v1/me', async (route) => {
+    const r = await route.fetch();
+    const me = (await r.json()) as Record<string, unknown>;
+    await route.fulfill({ response: r, json: { ...me, sign_ins_full: true } });
+  });
+  await openAs(page, gm, 'apv');
+  await expect(page.locator('#me-last')).toHaveText('登入紀錄已滿，上次登入不準');
+});
+
 // lessons L-1318：分頁裡留著失效的權杖時，頁面一打開就拿它問 /v1/me，收到 401 就清掉分頁裡的權杖。
 // 這裡把順序釘成最壞的那一種：頁面先讀到舊權杖（它問過 /v1/me 才算載入完成），那次 401 壓到 openAs
 // 寫入新權杖之後、下一個頁面載入之前才回，並等舊頁面清掉權杖。openAs 仍要進得了工作台。

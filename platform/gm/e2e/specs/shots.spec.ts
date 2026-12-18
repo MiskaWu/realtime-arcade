@@ -1,6 +1,6 @@
 // E11 README 與驗收條件 O10 的截圖（make gm-shots；不屬於 L4）：寫進 platform/gm/screens/。
 // 示範身分入口（登入頁、Mia 送出申請、換成老周核准；照正式站截，面試官看到的是它）、登入表單（問題標在欄位下方）、
-// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
+// 玩家查詢、抽屜（填好會成為申請的一筆）、待決申請（核准角色展開第一筆的確認）、卡住的調整（核准人展開接手的確認）、登入紀錄已滿的頁首、稽核紀錄、沒有積分的遊戲（搶記憶體）、局紀錄（清單、明細、示範身分的說明）、預備站全部接上後的示範帳本，各三種尺寸。
 import type { Page } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import { expect, findPlayer, openAs, openForm, settled, SIZES, test } from './gm';
@@ -98,6 +98,18 @@ for (const size of SIZES) {
       await card.getByRole('button', { name: '接手完成' }).click();
       await expect(card.getByRole('button', { name: '確定接手' })).toBeVisible();
       await shot(page, 'gm-takeover', true);
+    });
+
+    // 登入紀錄已滿（驗收 g-gm-signin-audit SA7、SA8）：頁首寫上次登入不準。旗標由伺服器判斷，這裡攔下 /v1/me 加上去。
+    test('登入紀錄已滿的頁首', async ({ page, gm }) => {
+      await page.route('**/v1/me', async (route) => {
+        const r = await route.fetch();
+        const me = (await r.json()) as Record<string, unknown>;
+        await route.fulfill({ response: r, json: { ...me, sign_ins_full: true } });
+      });
+      await openAs(page, gm, 'apv');
+      await expect(page.locator('#me-last')).toHaveText('登入紀錄已滿，上次登入不準');
+      await shot(page, 'gm-signins-full', false);
     });
 
     // 沒有積分的遊戲（驗收 g-mr-gm-lookup ML3）：沒有調整按鈕與抽屜，原地顯示說明。
