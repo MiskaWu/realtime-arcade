@@ -36,7 +36,7 @@ func TestStagingDemoFlowWithEveryGameConnected(t *testing.T) {
 	if len(cfg.Ports) < 3 {
 		t.Fatalf("接上的服務 %v，要清單上每一個", cfg.Ports)
 	}
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

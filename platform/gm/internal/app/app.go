@@ -1,7 +1,8 @@
 // Package app 組起 GM 服務：設定、遊戲清單（games.yaml）、帳本（設定了遊戲服務的 GM 監聽就經 svclink 接它的真帳，其他是替身）、稽核紀錄、API，
 // 以及公開埠與管理埠兩個 HTTP 伺服器。
 //
-// v1 的稽核紀錄、申請與登入都在記憶體裡，重新啟動就清空（預備環境每天重啟一次，見 ADR-0005）。
+// 正式帳號的稽核紀錄（申請由它推出來）設了 MR_STATE_DIR 就存在檔案裡，重新部署還在；示範身分的稽核紀錄與所有登入都在記憶體裡，
+// 重新啟動就清空（ADR-0005 決策 9）。
 package app
 
 import (
@@ -55,13 +56,13 @@ type App struct {
 	cfg    Config
 	log    *slog.Logger
 	api    *api.API
-	chain  *chainWatch
+	audits audits
 	public *http.Server
 	admin  *http.Server
 }
 
 // New 組起服務；log 為 nil 用 slog.Default()。page 不是 nil 時，API（/v1/）與健康檢查以外的路徑交給它（頁面與靜態檔）。
-func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App, error) {
+func New(ctx context.Context, cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -90,26 +91,29 @@ func New(cfg Config, log *slog.Logger, clock gm.Clock, page http.Handler) (*App,
 	for i := range games {
 		games[i].Demo = !slices.Contains(p.NoDemo, games[i].ID)
 	}
-	audit := memstore.NewAudit()
-	svc, err := gm.New(p, gm.Deps{Ledgers: ledgers, Matches: links.Matches, Audit: audit, Clock: clock})
-	if err != nil {
-		return nil, fmt.Errorf("組服務：%w", err)
-	}
 	accounts, err := readAccounts(cfg.Accounts)
 	if err != nil {
 		return nil, err
+	}
+	logs, err := openAudits(ctx, cfg.StateDir, log)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := gm.New(p, gm.Deps{Ledgers: ledgers, Matches: links.Matches, Audit: logs.real, DemoAudit: logs.demo, Clock: clock})
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("組服務：%w", err), logs.Close())
 	}
 	h, err := api.New(api.Config{
 		Service: svc, Games: games, Env: cfg.Env, Proxies: cfg.TrustedProxies, Clock: clock, Log: log, Accounts: accounts,
 		Limits: api.Limits{Threshold: p.AdjustThreshold, Limit: p.AdjustLimit, Window: p.AdjustWindow, TTL: p.RequestTTL},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("組 API：%w", err)
+		return nil, errors.Join(fmt.Errorf("組 API：%w", err), logs.Close())
 	}
 	metrics := http.NewServeMux()
 	metrics.Handle("GET /metrics", promhttp.Handler())
 	return &App{
-		cfg: cfg, log: log, api: h, chain: &chainWatch{audit: audit, log: log},
+		cfg: cfg, log: log, api: h, audits: logs,
 		public: server(withPage(h, page), cfg.LedgerTimeout), admin: server(metrics, 0),
 	}, nil
 }
@@ -159,7 +163,7 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	go func() { errc <- serve(a.admin, admin) }()
 	watch, stopWatch := context.WithCancel(ctx)
 	defer stopWatch()
-	go a.chain.run(watch, a.cfg.ChainCheck)
+	a.audits.watch(watch, a.cfg.ChainCheck, a.log)
 	a.log.InfoContext(ctx, "GM 服務啟動", append(a.cfg.Masked(), "public", public.Addr().String(), "admin", admin.Addr().String())...)
 	var runErr error
 	select {
@@ -169,7 +173,8 @@ func (a *App) Serve(ctx context.Context, public, admin net.Listener) error {
 	a.api.Drain()
 	total, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.cfg.ShutdownTimeout)
 	defer cancel()
-	err := errors.Join(runErr, shutdown(total, a.public), shutdown(total, a.admin))
+	stopWatch()
+	err := errors.Join(runErr, shutdown(total, a.public), shutdown(total, a.admin), a.audits.Close())
 	a.log.InfoContext(ctx, "GM 服務停止", "err", err)
 	return err
 }

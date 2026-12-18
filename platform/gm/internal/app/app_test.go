@@ -39,7 +39,7 @@ func build(t *testing.T, kv map[string]string) *app.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestProductionIsDemoOnly(t *testing.T) {
 		if cfg.Env != api.EnvProd || !p.Writes || len(p.NoDemo) != 0 {
 			t.Errorf("%v：環境 %q、寫入 %v、示範不能動 %v，要正式、打開、沒有", kv, cfg.Env, p.Writes, p.NoDemo)
 		}
-		a, err := app.New(cfg, nil, clock{}, nil)
+		a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,6 +178,7 @@ func TestLoadRejects(t *testing.T) {
 		"憑據不是絕對路徑":        with("MR_SVC_BUNDLE", "secrets/svc"),
 		"稽核鏈檢查間隔不是數字":     {"MR_GM_CHAIN_CHECK_MS": "1m"},
 		"稽核鏈檢查間隔太短":       {"MR_GM_CHAIN_CHECK_MS": "999"},
+		"狀態資料夾不是絕對路徑":     {"MR_STATE_DIR": "state"},
 		"管理埠綁全部介面":        {"MR_ADMIN_ADDR": "0.0.0.0:9090"},
 		"受信任的代理是公網位址":     {"MR_TRUSTED_PROXIES": "8.8.8.8"},
 		"受信任的代理是網段":       {"MR_TRUSTED_PROXIES": "172.30.0.0/16"},
@@ -213,7 +214,7 @@ func mustJSON(t *testing.T, v any) string {
 // 收到停止訊號：就緒檢查轉成 503，進行中的請求做完才關，然後 Serve 返回。
 func TestServeDrains(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_STAGE": "next", "MR_SHUTDOWN_TIMEOUT_MS": "2000", "MR_GM_LEDGER_TIMEOUT_MS": "500"})
+	a := build(t, map[string]string{"MR_STAGE": "next", "MR_SHUTDOWN_TIMEOUT_MS": "2000", "MR_GM_LEDGER_TIMEOUT_MS": "500", "MR_STATE_DIR": t.TempDir()})
 	var lc net.ListenConfig
 	pub, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {

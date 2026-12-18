@@ -111,3 +111,31 @@ func TestChainWatch(t *testing.T) {
 		}
 	}
 }
+
+// rereadAudit 是存在別處的稽核紀錄：讀過的部分好好的，從頭重讀才看得到被改。
+type rereadAudit struct {
+	fixedAudit
+	err error
+}
+
+func (a *rereadAudit) Check(context.Context) error { return a.err }
+
+// 存在檔案裡的稽核紀錄，定期檢查要從頭重讀：List 只讀新增的部分，舊內容被改時它回的還是好的。
+func TestChainWatchRereadsStoredAudit(t *testing.T) {
+	t.Parallel()
+	var buf bytes.Buffer
+	audit := &rereadAudit{}
+	audit.set(chain(2, ""))
+	w := &chainWatch{audit: audit, log: slog.New(slog.NewJSONHandler(&buf, nil))}
+	if err := w.check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	logLines(t, &buf)
+	audit.err = gm.ErrCorrupt
+	if err := w.check(t.Context()); !errors.Is(err, gm.ErrCorrupt) {
+		t.Errorf("重讀說壞了：%v，要 ErrCorrupt", err)
+	}
+	if lines := logLines(t, &buf); len(lines) != 1 || lines[0]["level"] != "ERROR" {
+		t.Errorf("日誌 %v，要一筆 Error", lines)
+	}
+}

@@ -45,7 +45,7 @@ var readErrors = [...]struct {
 	{gm.ErrNoLookup, http.StatusNotFound, "no_lookup"},
 	{gm.ErrMatchNotFound, http.StatusNotFound, "no_match"},
 	{gm.ErrMatchesBusy, http.StatusServiceUnavailable, "busy"},
-	{gm.ErrStoreFull, http.StatusServiceUnavailable, "store_full"}, // 記憶體版的稽核紀錄滿了：查詢寫不進紀錄就不查
+	{gm.ErrStoreFull, http.StatusServiceUnavailable, "store_full"}, // 稽核紀錄滿了：查詢寫不進紀錄就不查
 	{gm.ErrCorrupt, http.StatusInternalServerError, "internal"},
 }
 

@@ -216,7 +216,7 @@ func TestUnknownLedgerErrorLeavesTheIntent(t *testing.T) {
 	e := newEnv(t)
 	books := e.deps()
 	books[game] = brokenLedger{e.ledger}
-	svc, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: e.audit, Clock: e.clock})
+	svc, err := gm.New(policy(), gm.Deps{Ledgers: books, Audit: e.audit, DemoAudit: e.demo, Clock: e.clock})
 	if err != nil {
 		t.Fatal(err)
 	}

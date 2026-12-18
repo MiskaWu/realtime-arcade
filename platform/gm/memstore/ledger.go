@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/auditlog"
 )
 
 // Ledger 是記憶體版的一本帳：platform/ledger（#89）合併前的替身，規矩照它的保證寫：
@@ -35,9 +36,9 @@ const (
 )
 
 // MaxTx 是一本帳記得的交易鍵上限（被拒的鍵也算）；到了上限，新的鍵回 gm.ErrStoreFull、不動餘額，用過的鍵照舊回第一次的結果。
-// 經 GM 服務寫不到這裡：每一筆帳之前都先有一筆意圖，稽核紀錄（MaxRecords）先滿；這一道是直接拿帳本來用時的防線。
+// 經 GM 服務寫不到這裡：每一筆帳之前都先有一筆意圖，稽核紀錄（auditlog.MaxRecords）先滿；這一道是直接拿帳本來用時的防線。
 // 一筆最多約 470 位元組（原因 166 字、玩家碼 122 字時量的）。
-const MaxTx = MaxRecords
+const MaxTx = auditlog.MaxRecords
 
 var _ gm.Ledger = (*Ledger)(nil)
 

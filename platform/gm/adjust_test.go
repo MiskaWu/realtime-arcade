@@ -261,7 +261,7 @@ func TestWritesDisabled(t *testing.T) {
 func TestNewRejectsBadPolicy(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	deps := func() gm.Deps { return gm.Deps{Ledgers: e.deps(), Audit: e.audit, Clock: e.clock} }
+	deps := func() gm.Deps { return gm.Deps{Ledgers: e.deps(), Audit: e.audit, DemoAudit: e.demo, Clock: e.clock} }
 	if _, err := gm.New(policy(), deps()); err != nil {
 		t.Fatalf("原樣的規定建不起來：%v", err)
 	}

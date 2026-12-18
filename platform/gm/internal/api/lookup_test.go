@@ -221,7 +221,7 @@ func TestLookupLimitWritesNoAudit(t *testing.T) {
 	svc, err := gm.New(gm.Policy{
 		Games: []gm.GameID{"memory-rush"}, NoPoints: []gm.GameID{"memory-rush"}, NoDemo: []gm.GameID{"memory-rush"},
 		AdjustThreshold: 1, AdjustWindow: time.Hour, AdjustLimit: 2, RequestTTL: time.Hour, Writes: true,
-	}, gm.Deps{Matches: map[gm.GameID]gm.MatchRecords{"memory-rush": src}, Audit: audit, Clock: clk})
+	}, gm.Deps{Matches: map[gm.GameID]gm.MatchRecords{"memory-rush": src}, Audit: audit, DemoAudit: memstore.NewAudit(), Clock: clk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestLookupLimitWritesNoAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, api: a, clock: clk, audit: audit}
+	h := &harness{t: t, api: a, clock: clk}
 	tok := h.mustSignIn("cs-1", key(9))
 	body := map[string]any{"game": "memory-rush", "player": rushPlayer, "reason": "客訴"}
 	for range api.LookupsPerHour {

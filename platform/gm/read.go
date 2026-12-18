@@ -59,21 +59,33 @@ func (s *Service) Player(ctx context.Context, a Actor, g GameID, p PlayerID) (Pl
 	case err != nil:
 		return PlayerView{}, fmt.Errorf("查 %s 的 %s 的餘額：%w", g, p, err)
 	}
-	rs, err := s.audit.List(ctx, Filter{})
-	if err != nil {
-		return PlayerView{}, fmt.Errorf("讀稽核紀錄：%w", err)
-	}
-	reqs, _, err := foldRequests(rs)
+	adjs, err := s.adjustments(ctx, a, g, p)
 	if err != nil {
 		return PlayerView{}, err
 	}
+	return PlayerView{Game: g, Player: p, Balance: bal, Adjustments: adjs}, nil
+}
+
+// adjustments 是 a 看得到的、這位玩家在這款遊戲生效了的調整，新的在前。
+func (s *Service) adjustments(ctx context.Context, a Actor, g GameID, p PlayerID) ([]Adjustment, error) {
 	var out []Adjustment
-	for _, r := range slices.Backward(rs) {
-		if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p && visible(a, r.Demo) {
-			out = append(out, adj)
+	for _, log := range s.seen(a) {
+		rs, err := log.List(ctx, Filter{})
+		if err != nil {
+			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+		}
+		reqs, _, err := foldRequests(rs)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range slices.Backward(rs) {
+			if in, adj, ok := effective(r, reqs); ok && in.Game == g && in.Player == p {
+				out = append(out, adj)
+			}
 		}
 	}
-	return PlayerView{Game: g, Player: p, Balance: bal, Adjustments: out}, nil
+	slices.SortStableFunc(out, func(x, y Adjustment) int { return y.At.Compare(x.At) })
+	return out, nil
 }
 
 // effective 從一筆紀錄讀出它生效的調整與提出時的內容：直接生效的調整讀它自己，核准讀它套用的那筆申請。
@@ -95,7 +107,8 @@ func effective(r Record, reqs map[RequestID]*Request) (Input, Adjustment, bool) 
 	}, true
 }
 
-// AuditLog 依序列出 Seq 大於 after 的稽核紀錄，最多 limit 筆（0 是不限）。
+// AuditLog 依序列出 Seq 大於 after 的稽核紀錄，最多 limit 筆（0 是不限）。示範與正式是兩份、各自編號，各看各的那一份：
+// 示範身分做過什麼，用示範身分看。
 func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int) ([]Record, error) {
 	if err := authorize(a, ActionViewAudit); err != nil {
 		return nil, err
@@ -103,27 +116,12 @@ func (s *Service) AuditLog(ctx context.Context, a Actor, after uint64, limit int
 	if limit < 0 {
 		return nil, fmt.Errorf("筆數 %d：%w", limit, ErrInvalid)
 	}
-	if !a.Demo {
-		rs, err := s.audit.List(ctx, Filter{After: after, Limit: limit})
-		if err != nil {
-			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
-		}
-		return rs, nil
-	}
-	rs, err := s.audit.List(ctx, Filter{After: after}) // 示範身分：先濾掉正式帳號的紀錄，再取筆數
+	rs, err := s.own(a).List(ctx, Filter{After: after, Limit: limit})
 	if err != nil {
 		return nil, fmt.Errorf("讀稽核紀錄：%w", err)
 	}
-	rs = slices.DeleteFunc(rs, func(r Record) bool { return !visible(a, r.Demo) })
-	if limit > 0 && len(rs) > limit {
-		rs = rs[:limit]
-	}
 	return rs, nil
 }
-
-// visible：示範身分只看得到示範身分做的事（示範登入人人可用，不讓訪客看到正式帳號做過什麼、對哪些玩家）；正式帳號全部看得到。
-// 讀取（稽核紀錄、懸著的意圖、玩家明細）、列出申請、決定申請都用這一條，demo 是紀錄或申請是不是示範身分做的。
-func visible(a Actor, demo bool) bool { return !a.Demo || demo }
 
 // Dangling 列出懸著的意圖：決定要記帳、但還沒有結果的紀錄（記帳結果不明，或寫結果時中斷）。
 // 提出它的帳號用同一個編號重送就會完成；這裡只讀，不替任何人完成（審查 S-2）。
@@ -131,20 +129,22 @@ func (s *Service) Dangling(ctx context.Context, a Actor) ([]Record, error) {
 	if err := authorize(a, ActionViewAudit); err != nil {
 		return nil, err
 	}
-	rs, err := s.audit.List(ctx, Filter{})
-	if err != nil {
-		return nil, fmt.Errorf("讀稽核紀錄：%w", err)
-	}
-	done := map[CommandID]bool{}
-	for _, r := range rs {
-		if r.Outcome != OutcomeApplying {
-			done[r.Command] = true
-		}
-	}
 	var out []Record
-	for _, r := range rs {
-		if r.Outcome == OutcomeApplying && !done[r.Command] && visible(a, r.Demo) {
-			out = append(out, r)
+	for _, log := range s.seen(a) {
+		rs, err := log.List(ctx, Filter{})
+		if err != nil {
+			return nil, fmt.Errorf("讀稽核紀錄：%w", err)
+		}
+		done := map[CommandID]bool{}
+		for _, r := range rs {
+			if r.Outcome != OutcomeApplying {
+				done[r.Command] = true
+			}
+		}
+		for _, r := range rs {
+			if r.Outcome == OutcomeApplying && !done[r.Command] {
+				out = append(out, r)
+			}
 		}
 	}
 	return out, nil

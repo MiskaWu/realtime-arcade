@@ -95,6 +95,7 @@ export class Gm {
       MR_ADDR: `127.0.0.1:${String(this.port)}`,
       MR_ADMIN_ADDR: `127.0.0.1:${String(this.port + 1)}`,
       ...(this.stage === 'next' ? { MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml') } : {}),
+      MR_STATE_DIR: this.dir,
     };
     const proc = spawn(BINARY, [], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     this.proc = proc;
@@ -123,7 +124,7 @@ export class Gm {
     throw new Error(`GM 服務 15 秒內沒有起來：\n${this.log}`);
   }
 
-  /** 停服務；記憶體裡的權杖、申請、帳都跟著消失。 */
+  /** 停服務；記憶體裡的權杖、帳與示範身分的紀錄跟著消失，正式帳號的稽核紀錄與申請存在檔案裡、留著。 */
   async stop(): Promise<void> {
     const proc = this.proc;
     this.proc = undefined;

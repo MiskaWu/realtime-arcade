@@ -42,7 +42,7 @@ func TestMemoryRushPortImpliesNoDemo(t *testing.T) {
 func TestStagingDemoCannotLookUpMemoryRush(t *testing.T) {
 	t.Parallel()
 	cfg, f := linkTo(t, "memory-rush")
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestStagingAccountLooksUpMemoryRush(t *testing.T) {
 	t.Parallel()
 	cfg, f := linkTo(t, "memory-rush")
 	cfg.Accounts = writeAccounts(t, accountsYAML())
-	a, err := app.New(cfg, nil, clock{}, nil)
+	a, err := app.New(t.Context(), cfg, nil, clock{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

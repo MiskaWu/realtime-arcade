@@ -22,8 +22,10 @@ type Audit interface {
 	// Append 附加一筆，回傳存下來的樣子（Seq、Prev、Hash 由它依 Chain 填）。
 	// 同一個指令編號最多兩筆：一筆意圖（Outcome 為 OutcomeApplying，只能是第一筆）與一筆結果。
 	// 違反時回 ErrDuplicateCommand，不附加：意圖之前已經有紀錄、或這個編號已經有結果。
+	// r.Seq 不是 0 時，是「這一筆只能是第 Seq 筆」：已經有別的紀錄先寫進來就回 ErrStale、不附加。照讀到的紀錄做了判斷的人帶著它，
+	// 判斷與寫入之間插進別的紀錄時（換版時兩份服務同時在跑）就知道要重新判斷。
 	Append(ctx context.Context, r Record) (Record, error)
-	// List 依 Seq 由小到大列出符合條件的紀錄；回的是副本。
+	// List 依 Seq 由小到大列出符合條件的紀錄；回的是副本。別份服務寫進同一份紀錄的也看得到。
 	List(ctx context.Context, f Filter) ([]Record, error)
 }
 
@@ -34,4 +36,5 @@ type Filter struct {
 	Player  PlayerID
 	After   uint64 // 只列 Seq 大於它的
 	Limit   int    // 0 是不限
+	Last    int    // 只看最後幾筆（其他條件在這幾筆裡過濾）；0 是全部
 }

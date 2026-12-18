@@ -42,11 +42,11 @@ func (c *clock) advance(d time.Duration) {
 }
 
 type harness struct {
-	t     *testing.T
-	api   *api.API
-	clock *clock
-	books map[gm.GameID]*memstore.Ledger
-	audit *memstore.Audit
+	t         *testing.T
+	api       *api.API
+	clock     *clock
+	books     map[gm.GameID]*memstore.Ledger
+	demoAudit *memstore.Audit // 示範身分的稽核紀錄
 }
 
 func policy(writes bool) gm.Policy {
@@ -56,10 +56,10 @@ func policy(writes bool) gm.Policy {
 func newHarness(t *testing.T, env api.Env, mutate ...func(*api.Config)) *harness {
 	t.Helper()
 	h := &harness{
-		t: t, clock: &clock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}, audit: memstore.NewAudit(),
+		t: t, clock: &clock{now: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}, demoAudit: memstore.NewAudit(),
 		books: map[gm.GameID]*memstore.Ledger{baccarat: memstore.NewLedger(), slots: memstore.NewLedger()},
 	}
-	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: h.books[baccarat], slots: h.books[slots]}, Audit: h.audit, Clock: h.clock})
+	svc, err := gm.New(policy(true), gm.Deps{Ledgers: map[gm.GameID]gm.Ledger{baccarat: h.books[baccarat], slots: h.books[slots]}, Audit: memstore.NewAudit(), DemoAudit: h.demoAudit, Clock: h.clock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +432,7 @@ func TestWriteRateLimit(t *testing.T) {
 		}
 	}
 	wantStatus(t, h.call(http.MethodPost, "/v1/adjust", zhe, adjust(999, "p1", 1)), http.StatusTooManyRequests, "rate_limited")
-	rs, err := h.audit.List(t.Context(), gm.Filter{Command: gm.CommandID("demo-zhe:" + id(999))})
+	rs, err := h.demoAudit.List(t.Context(), gm.Filter{Command: gm.CommandID("demo-zhe:" + id(999))})
 	if err != nil || len(rs) != 0 {
 		t.Errorf("被限流的寫入留下了紀錄：%v、%v", rs, err)
 	}
@@ -478,7 +478,7 @@ func mustService(t *testing.T, writes bool) *gm.Service {
 	t.Helper()
 	svc, err := gm.New(policy(writes), gm.Deps{
 		Ledgers: map[gm.GameID]gm.Ledger{baccarat: memstore.NewLedger(), slots: memstore.NewLedger()},
-		Audit:   memstore.NewAudit(), Clock: &clock{now: time.Now()},
+		Audit:   memstore.NewAudit(), DemoAudit: memstore.NewAudit(), Clock: &clock{now: time.Now()},
 	})
 	if err != nil {
 		t.Fatal(err)

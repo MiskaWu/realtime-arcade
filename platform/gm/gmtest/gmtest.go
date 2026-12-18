@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MiskaWu/realtime-arcade/platform/gm"
+	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/auditlog"
 )
 
 const game gm.GameID = "contract-game"
@@ -145,9 +146,59 @@ func record(cmd string, p gm.PlayerID) gm.Record {
 	}
 }
 
-// RunAudit 跑稽核紀錄的契約：只能附加、序號連續、雜湊串得起來、同一個指令編號最多一筆意圖（applying）與一筆結果、拿出來的是副本、舊紀錄不會變。
-func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
+// RunAudit 跑稽核紀錄的契約：只能附加、序號連續、雜湊串得起來、同一個指令編號最多一筆意圖（applying）與一筆結果、拿出來的是副本、
+// 舊紀錄不會變、每個欄位原樣存得回來、判斷之後有別人先寫就不附加、到了筆數上限新的不收。
+// newAudit 回一份已經有 seed 這些紀錄的稽核紀錄（依序附加過；沒給就是空的）：檔案版可以直接寫成檔案，不必一筆一筆落盤。
+func RunAudit(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Audit) {
 	t.Helper()
+	t.Run("到了筆數上限", func(t *testing.T) { runAuditCaps(t, newAudit) })
+	t.Run("每個欄位原樣存得回來", func(t *testing.T) {
+		full := gm.Record{
+			At: time.Date(2026, 12, 18, 4, 5, 6, 789_000, time.UTC), Actor: "op-1", Roles: []gm.Role{gm.RoleSupport, gm.RoleViewer}, Demo: true,
+			Command: "op-1:c1", Action: gm.ActionAdjust,
+			Input: gm.Input{
+				Game: game, Player: "p", Amount: -5, Reason: "引號 \" 反斜線 \\ <b>&amp; 🀄", Request: "r", From: "2026-12-17", To: "2026-12-18", Before: "cur_1", Match: "m1",
+			},
+			Outcome: gm.OutcomeRefused, Code: "insufficient", Request: "r", Event: gm.EventFailed, EffectKey: "gm/c1", Pin: "a/1",
+			ExpiresAt: time.Date(2026, 12, 18, 5, 5, 6, 789_000, time.UTC),
+		}
+		a := newAudit(t)
+		got, err := a.Append(t.Context(), full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := gm.Chain("", func() gm.Record { r := full; r.Seq = 1; return r }())
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("附加回傳 %+v，要 %+v", got, want)
+		}
+		if rs := list(t, a, gm.Filter{}); len(rs) != 1 || !reflect.DeepEqual(rs[0], want) {
+			t.Errorf("列出 %+v，要 %+v", rs, want)
+		}
+	})
+	t.Run("判斷之後有別人先寫就不附加", func(t *testing.T) {
+		a := newAudit(t)
+		at := func(cmd string, seq uint64) gm.Record { r := record(cmd, "p"); r.Seq = seq; return r }
+		for _, seq := range []uint64{2, 99} {
+			if _, err := a.Append(t.Context(), at("c0", seq)); !errors.Is(err, gm.ErrStale) {
+				t.Fatalf("空的時候要寫成第 %d 筆：%v，要 ErrStale", seq, err)
+			}
+		}
+		if _, err := a.Append(t.Context(), at("c1", 1)); err != nil {
+			t.Fatalf("寫成第 1 筆：%v", err)
+		}
+		if _, err := a.Append(t.Context(), at("c2", 1)); !errors.Is(err, gm.ErrStale) {
+			t.Fatalf("已經有 1 筆還要寫成第 1 筆：%v，要 ErrStale", err)
+		}
+		if _, err := a.Append(t.Context(), at("c1", 1)); !errors.Is(err, gm.ErrStale) {
+			t.Fatalf("同一個編號、判斷之後別人先寫了它：%v，要 ErrStale（重新判斷就看得到那一筆）", err)
+		}
+		if _, err := a.Append(t.Context(), at("c2", 2)); err != nil {
+			t.Fatalf("寫成第 2 筆：%v", err)
+		}
+		if n := len(list(t, a, gm.Filter{})); n != 2 {
+			t.Fatalf("有 %d 筆，要 2 筆（沒附加的不留痕跡）", n)
+		}
+	})
 	t.Run("附加後序號連續且雜湊串得起來", func(t *testing.T) {
 		a := newAudit(t)
 		var before []gm.Record
@@ -237,6 +288,9 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 			{gm.Filter{Request: "c0"}, []gm.CommandID{"c0", "c2"}},
 			{gm.Filter{After: 1}, []gm.CommandID{"c1", "c2"}},
 			{gm.Filter{Limit: 2}, []gm.CommandID{"c0", "c1"}},
+			{gm.Filter{Last: 1}, []gm.CommandID{"c2"}},
+			{gm.Filter{Last: 9}, []gm.CommandID{"c0", "c1", "c2"}},
+			{gm.Filter{Last: 2, Player: "p"}, []gm.CommandID{"c2"}},
 			{gm.Filter{Command: "none"}, nil},
 		}
 		for _, c := range cases {
@@ -246,6 +300,11 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 			}
 			if !reflect.DeepEqual(got, c.want) {
 				t.Errorf("List(%+v) = %v，要 %v", c.f, got, c.want)
+			}
+		}
+		for _, f := range []gm.Filter{{Limit: -1}, {Last: -1}} {
+			if _, err := a.List(t.Context(), f); !errors.Is(err, gm.ErrInvalid) {
+				t.Errorf("List(%+v) = %v，要 ErrInvalid", f, err)
 			}
 		}
 	})
@@ -262,6 +321,58 @@ func RunAudit(t *testing.T, newAudit func(t *testing.T) gm.Audit) {
 		}
 		if err := gm.VerifyChain(all); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// runAuditCaps：指令與查詢各有上限（#289、#308 審查），滿了回 ErrStoreFull、不寫，查詢照常；已經寫了意圖的指令照收結果，
+// 意圖才不會卡在半路；一種滿了擋不住另一種。
+func runAuditCaps(t *testing.T, newAudit func(t *testing.T, seed ...gm.Record) gm.Audit) {
+	t.Helper()
+	cmd := func(i int, o gm.Outcome) gm.Record { r := record(fmt.Sprintf("c-%d", i), "p"); r.Outcome = o; return r }
+	lookup := func(i int) gm.Record {
+		r := record(fmt.Sprintf("q-%d", i), "p")
+		r.Action = gm.ActionViewMatches
+		return r
+	}
+	full := func(t *testing.T, a gm.Audit, what string, r gm.Record) {
+		t.Helper()
+		if _, err := a.Append(t.Context(), r); !errors.Is(err, gm.ErrStoreFull) {
+			t.Errorf("%s：%v，要 ErrStoreFull", what, err)
+		}
+	}
+	t.Run("指令滿了", func(t *testing.T) {
+		seed := make([]gm.Record, 0, auditlog.MaxRecords)
+		for i := range auditlog.MaxRecords - 1 {
+			seed = append(seed, cmd(i, gm.OutcomePending))
+		}
+		last := auditlog.MaxRecords - 1
+		a := newAudit(t, append(seed, cmd(last, gm.OutcomeApplying))...)
+		full(t, a, "新的申請", cmd(last+1, gm.OutcomePending))
+		full(t, a, "新的意圖", cmd(last+2, gm.OutcomeApplying))
+		if got, err := a.Append(t.Context(), cmd(last, gm.OutcomeDone)); err != nil || got.Seq != auditlog.MaxRecords+1 {
+			t.Fatalf("已寫意圖的指令寫結果：第 %d 筆、%v，要第 %d 筆", got.Seq, err, auditlog.MaxRecords+1)
+		}
+		if _, err := a.Append(t.Context(), lookup(0)); err != nil {
+			t.Errorf("指令滿了之後查詢：%v（指令吃掉了查詢的額度）", err)
+		}
+		all := list(t, a, gm.Filter{})
+		if len(all) != auditlog.MaxRecords+2 {
+			t.Errorf("有 %d 筆，要 %d", len(all), auditlog.MaxRecords+2)
+		}
+		if err := gm.VerifyChain(all); err != nil {
+			t.Errorf("指令與查詢在同一條鏈上：%v", err)
+		}
+	})
+	t.Run("查詢滿了", func(t *testing.T) {
+		seed := make([]gm.Record, 0, auditlog.MaxLookups)
+		for i := range auditlog.MaxLookups {
+			seed = append(seed, lookup(i))
+		}
+		a := newAudit(t, seed...)
+		full(t, a, "新的查詢", lookup(auditlog.MaxLookups))
+		if _, err := a.Append(t.Context(), cmd(0, gm.OutcomeApplying)); err != nil {
+			t.Errorf("查詢滿了之後的指令：%v（查詢吃掉了指令的額度）", err)
 		}
 	})
 }

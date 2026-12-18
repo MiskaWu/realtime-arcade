@@ -2,10 +2,10 @@ package gm
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -151,14 +151,16 @@ func (s *Service) lookup(ctx context.Context, a Actor, q MatchQuery) (MatchRecor
 	if !ok {
 		return nil, fmt.Errorf("%s 沒有接上局紀錄：%w", q.Game, ErrNoLookup)
 	}
-	id := CommandID("lookup:" + strconv.FormatInt(now.UnixMicro(), 10) + ":" + strconv.FormatUint(s.lookups.Add(1), 10))
 	in := Input{Game: q.Game, Player: q.Player, Reason: q.Reason, From: q.From, To: q.To, Before: q.Before, Match: q.Match}
-	rec := Record{At: now, Actor: a.ID, Roles: a.Roles, Demo: a.Demo, Command: id, Action: ActionViewMatches, Input: in, Outcome: OutcomeDone}
-	if _, err := s.audit.Append(ctx, rec); err != nil {
+	rec := Record{At: now, Actor: a.ID, Roles: a.Roles, Demo: a.Demo, Command: newID("lookup"), Action: ActionViewMatches, Input: in, Outcome: OutcomeDone}
+	if _, err := s.own(a).Append(ctx, rec); err != nil {
 		return nil, fmt.Errorf("寫查詢的稽核紀錄：%w", err)
 	}
 	return src, nil
 }
+
+// newID 是服務自己產生的紀錄編號。用亂數：稽核紀錄留過重新啟動、換版時兩份服務同時寫，流水號都會重複。
+func newID(kind string) CommandID { return CommandID(kind + ":" + rand.Text()) }
 
 // check 驗查詢的內容：玩家、局號、原因（同決策 8）、日期（兩個都給或都不給、合格式、起不晚於訖、含頭尾不超過 MaxRangeDays 天、
 // 訖不晚於台北的今天、起不早於今天往前 MaxAgeDays 天）與游標。

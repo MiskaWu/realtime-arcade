@@ -26,6 +26,9 @@ type Config struct {
 	ChainCheck      time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
 	// Accounts 是 MR_GM_ACCOUNTS：正式帳號設定檔（YAML）的絕對路徑，部署以秘密掛進來。只在預備環境收（ADR-0005 決策 6）。
 	Accounts string
+	// StateDir 是 MR_STATE_DIR（和營運後台同一個變數）：正式帳號的稽核紀錄放在這個資料夾（部署掛的卷），絕對路徑。
+	// 沒設就放在記憶體，重新啟動就清空。
+	StateDir string
 
 	// 接遊戲的帳本（ADR-0006：經 svclink 呼叫遊戲的 GM 監聽）。遊戲清單（games.yaml）上每個遊戲服務各讀一個埠 MR_GM_<服務>_PORT；
 	// 沒設埠的服務，它的每一本帳都記在替身。正式環境不接（ADR-0006 決策 5）。
@@ -54,6 +57,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c := Config{
 		Addr: get("MR_ADDR", "127.0.0.1:8080"), AdminAddr: get("MR_ADMIN_ADDR", "127.0.0.1:9090"),
 		Project: get("MR_PROJECT", ""), Bundle: get("MR_SVC_BUNDLE", "/run/secrets/svc"), Accounts: get("MR_GM_ACCOUNTS", ""),
+		StateDir: get("MR_STATE_DIR", ""),
 	}
 	// MR_GM_ENV 是改讀 MR_STAGE 之前的變數：還留著表示單元沒照新的設定寫。照舊啟動會安靜地當成正式站（只有示範身分）跑，起不來比較看得出來
 	if v, ok := lookup("MR_GM_ENV"); ok && v != "" {
@@ -65,6 +69,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.Accounts != "" && (c.Env.DemoOnly() || !filepath.IsAbs(c.Accounts)) {
 		return c, fmt.Errorf("MR_GM_ACCOUNTS 只在 MR_STAGE=next（預備站與本機）收、要是絕對路徑：%w", ErrConfig)
+	}
+	if c.StateDir != "" && !filepath.IsAbs(c.StateDir) {
+		return c, fmt.Errorf("MR_STATE_DIR %q 要是絕對路徑：%w", c.StateDir, ErrConfig)
 	}
 	if c.ShutdownTimeout, err = ms(get("MR_SHUTDOWN_TIMEOUT_MS", "30000")); err != nil {
 		return c, fmt.Errorf("MR_SHUTDOWN_TIMEOUT_MS：%w", err)
@@ -117,7 +124,7 @@ func (c Config) Masked() []any {
 	for _, svc := range services(table) {
 		out = append(out, svc+"_port", c.Ports[svc])
 	}
-	return append(out, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle, "accounts", c.Accounts)
+	return append(out, "edge_net", c.EdgeNet.String(), "bundle", c.Bundle, "accounts", c.Accounts, "state_dir", c.StateDir)
 }
 
 // identity 是固定身分 <名稱>.<專案>.internal（ADR-0006 決策 2）。
