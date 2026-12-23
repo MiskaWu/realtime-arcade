@@ -416,8 +416,87 @@ func TestRateLimitTablesAreBounded(t *testing.T) {
 			t.Fatalf("第 %d 個來源：%d", i+1, r.status)
 		}
 	}
-	if reads, _, _ := h.api.SourceKeys(); reads > api.MaxSourceKeys {
+	if reads := h.api.LimitStats().Reads.Keys; reads > api.MaxSourceKeys {
 		t.Errorf("讀取的限流表 %d 筆，超過上限 %d", reads, api.MaxSourceKeys)
+	}
+}
+
+// 驗收 g-gm-limit-metrics LM1：五種限流各用完額度再多送一次，那一次回 429，統計就在那一種多 1、其他四種不動
+// （管理埠的 gm_*_limited_total 照這份輸出）。
+func TestRateLimitsAreCounted(t *testing.T) {
+	t.Parallel()
+	under := func(t *testing.T, r reply, i int) {
+		t.Helper()
+		if r.status == http.StatusTooManyRequests {
+			t.Fatalf("額度還沒用完，第 %d 次就被擋", i+1)
+		}
+	}
+	cases := []struct {
+		name string
+		over func(t *testing.T) *harness // 用完額度，回傳已經多送一次（要是 429）的那一組
+		want func(s api.LimitStats) uint64
+	}{
+		{"讀取", func(t *testing.T) *harness {
+			t.Helper()
+			h := newHarness(t, api.EnvNext)
+			for i := range api.ReadsPerMinute {
+				under(t, h.call(http.MethodGet, "/v1/info", "", nil, "198.51.100.20:1"), i)
+			}
+			wantStatus(t, h.call(http.MethodGet, "/v1/info", "", nil, "198.51.100.20:1"), http.StatusTooManyRequests, "rate_limited")
+			return h
+		}, func(s api.LimitStats) uint64 { return s.Reads.Limited }},
+		{"登入", func(t *testing.T) *harness {
+			t.Helper()
+			h := newHarness(t, api.EnvNext)
+			body := map[string]string{"persona": "support"}
+			for i := range api.SessionsPerMinute {
+				under(t, h.call(http.MethodPost, "/v1/demo/sessions", "", body, "198.51.100.7:1"), i)
+			}
+			wantStatus(t, h.call(http.MethodPost, "/v1/demo/sessions", "", body, "198.51.100.7:1"), http.StatusTooManyRequests, "rate_limited")
+			return h
+		}, func(s api.LimitStats) uint64 { return s.Logins.Limited }},
+		{"每個來源的寫入", func(t *testing.T) *harness {
+			t.Helper()
+			h := newHarness(t, api.EnvNext)
+			zhe := h.login("support")
+			for i := range api.WritesPerMinute {
+				under(t, h.call(http.MethodPost, "/v1/adjust", zhe, adjust(i, "p1", 1), "198.51.100.30:1"), i)
+			}
+			wantStatus(t, h.call(http.MethodPost, "/v1/adjust", zhe, adjust(999, "p1", 1), "198.51.100.30:1"), http.StatusTooManyRequests, "rate_limited")
+			return h
+		}, func(s api.LimitStats) uint64 { return s.Writes.Limited }},
+		{"全體的寫入", func(t *testing.T) *harness {
+			t.Helper()
+			// 每個來源送滿自己的額度，湊滿全體的額度，再換一個來源送一筆：擋它的是全體那一層。
+			h := newHarness(t, api.EnvNext)
+			zhe := h.login("support")
+			for i := range api.WritesGlobalPerMinute {
+				from := netip.AddrPortFrom(netip.AddrFrom4([4]byte{10, 1, 0, byte(i / api.WritesPerMinute)}), 1).String()
+				under(t, h.call(http.MethodPost, "/v1/adjust", zhe, adjust(i, "p1", 1), from), i)
+			}
+			wantStatus(t, h.call(http.MethodPost, "/v1/adjust", zhe, adjust(9999, "p1", 1), "10.2.0.1:1"), http.StatusTooManyRequests, "rate_limited")
+			return h
+		}, func(s api.LimitStats) uint64 { return s.WritesGlobal }},
+		{"查局紀錄", func(t *testing.T) *harness {
+			t.Helper()
+			h, _ := lookupHarness(t)
+			sup := h.login("support")
+			for i := range api.LookupsPerHour {
+				under(t, h.call(http.MethodPost, "/v1/matches", sup, listBody()), i)
+			}
+			wantStatus(t, h.call(http.MethodPost, "/v1/matches", sup, listBody()), http.StatusTooManyRequests, "rate_limited")
+			return h
+		}, func(s api.LimitStats) uint64 { return s.Lookups }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := tc.over(t).api.LimitStats()
+			total := s.Reads.Limited + s.Logins.Limited + s.Writes.Limited + s.WritesGlobal + s.Lookups
+			if got := tc.want(s); got != 1 || total != 1 {
+				t.Errorf("「%s」擋下 %d 次、五種合計 %d 次，都要是 1：%+v", tc.name, got, total, s)
+			}
+		})
 	}
 }
 
