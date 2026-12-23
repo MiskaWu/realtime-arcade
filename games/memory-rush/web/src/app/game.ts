@@ -13,6 +13,7 @@ import type {
 import {
   ANGLE_RANGE,
   BETS,
+  COUNTDOWN_TICKS,
   ErrorCode,
   NUM_KINDS,
   PRICE_ONE,
@@ -119,6 +120,8 @@ export class Game {
   /** 進入目前這一步的時間。 */
   private resultStageAt = 0;
   private lastPhase: number = Phase.Unspecified;
+  /** 收到 PhaseChanged(COUNTDOWN) 的時刻；開局倒數的 3、2、1 從這裡數（協定不帶截止時刻）。 */
+  private countdownAt = 0;
   private lastFrameAt = 0;
   private lowEndStart = 0;
   private lowEndFrames = 0;
@@ -178,6 +181,7 @@ export class Game {
     this.verifyPanel = new VerifyPanel(overlay, () => {
       this.verifyPanel.hide();
       this.resultPanel.root.hidden = false;
+      this.resultPanel.focusVerify(); // 焦點回到打開驗牌的按鈕，不掉到頁面本身（#69）
     });
     // 最後建立：DOM 順序在面板之後，鍵盤 Tab 從遊戲內容開始；外觀上由 CSS 固定在左上角最上層
     this.lobbyLink = new LobbyLink(overlay, {
@@ -496,6 +500,7 @@ export class Game {
     if (p === this.lastPhase) return;
     const prev = this.lastPhase;
     this.lastPhase = p;
+    if (p === Phase.Countdown) this.countdownAt = this.deps.clock.now();
     if (p === Phase.Playing && !isPlayingPhase(prev)) {
       this.clockSync.reset();
       this.conn?.pingBurst();
@@ -774,6 +779,10 @@ export class Game {
     m.desync = this.mirror.desyncCount;
     m.news = this.mirror.lastNews;
     m.status = this.statusText;
+    m.countdownLeftMs =
+      s.phase === Phase.Countdown
+        ? Math.max(0, COUNTDOWN_TICKS * TICK_MS - (this.deps.clock.now() - this.countdownAt))
+        : -1;
     this.hud.update(m);
   }
 

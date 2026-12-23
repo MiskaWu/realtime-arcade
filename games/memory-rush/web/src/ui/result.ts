@@ -4,6 +4,17 @@ import { formatInt, formatPrice } from '../shared/format';
 import { KINDS, NUM_KINDS } from '../shared/rules';
 import type { VerifyItem } from '../state/verify';
 import { el } from './dom';
+import { NOTICE_FULL } from './notice';
+
+/**
+ * 純積分聲明（screens-and-states.md §4 的 block 外觀）：一段完整句，放在固定在底部的動作列左邊。
+ * 放在捲動的內容裡的話，矮螢幕上會被動作列蓋住、要捲到底才看得到。
+ */
+function noticeBlock(): HTMLElement {
+  const p = el('p', 'notice', NOTICE_FULL);
+  p.dataset['testid'] = 'points-only-notice';
+  return p;
+}
 
 export interface ResultHandlers {
   onAgain(): void;
@@ -38,10 +49,15 @@ export class ResultPanel {
     this.verifyBtn.addEventListener('click', () => {
       handlers.onVerify();
     });
-    row.append(this.verifyBtn, this.againBtn);
+    row.append(noticeBlock(), this.verifyBtn, this.againBtn);
     root.append(h, this.body, row);
     root.hidden = true;
     parent.append(root);
+  }
+
+  /** 從驗牌回來：焦點回到打開驗牌的那顆按鈕（#69：原本掉到頁面本身）。 */
+  focusVerify(): void {
+    this.verifyBtn.focus({ preventScroll: true });
   }
 
   /** 顯示結算；按鈕先停用，等 arm() 才能按：上一刻還在按的人不會誤觸（state/result-guard.ts）。 */
@@ -90,6 +106,7 @@ export class VerifyPanel {
   readonly root: HTMLElement;
   private readonly list: HTMLElement;
   private readonly overall: HTMLElement;
+  private readonly title: HTMLElement;
 
   constructor(parent: HTMLElement, onClose: () => void) {
     const root = el('section', 'panel verify');
@@ -98,6 +115,8 @@ export class VerifyPanel {
     root.setAttribute('aria-labelledby', 'verify-title');
     const h = el('h2', '', '我要驗牌');
     h.id = 'verify-title';
+    h.tabIndex = -1; // 打開時焦點放在標題：讀屏先讀到這是哪個畫面，按鈕不會被誤按
+    this.title = h;
     const intro = el(
       'p',
       'hint',
@@ -111,11 +130,13 @@ export class VerifyPanel {
       'hint',
       '誠實聲明：承諾－揭露能證明伺服器沒有在局中更換隨機性；它不能證明種子不是事先挑過的。把各玩家提供的 nonce 混入種子列為後續項目。',
     );
-    const row = el('div', 'row');
-    const close = el('button', '', '返回結算');
+    // 動作列和結算一樣靠右：主要動作「回結算」在右下（版面稿 §5.5）
+    const row = el('div', 'row actions');
+    const close = el('button', 'primary', '回結算');
     close.type = 'button';
+    close.dataset['testid'] = 'verify-close';
     close.addEventListener('click', onClose);
-    row.append(close);
+    row.append(noticeBlock(), close);
     root.append(h, intro, this.overall, this.list, honest, row);
     root.hidden = true;
     parent.append(root);
@@ -152,6 +173,7 @@ export class VerifyPanel {
         : `${String(bad.length)} 項不符：${bad.map((i) => i.title).join('、')}（展開看是哪個 tick）。`;
     this.overall.className = bad.length === 0 ? '' : 'error';
     this.root.hidden = false;
+    this.title.focus({ preventScroll: true });
   }
 
   hide(): void {

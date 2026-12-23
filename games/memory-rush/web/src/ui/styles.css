@@ -2,7 +2,8 @@
 :root {
   --solder: #0f3b3f;
   --solder-dark: #082427;
-  --panel: rgba(8, 36, 39, 0.85);
+  /* HUD 底板不透明（art-direction §2）：半透明時底下經過命中閃白，漲價紅只剩 3.11:1（docs/design/contrast-check.mjs） */
+  --panel: #082427;
   --copper: #c8763a;
   --gold: #f2c14e;
   --silk: #e9ede4;
@@ -118,9 +119,19 @@ button.primary {
 }
 
 .countdown {
+  display: inline-block;
+  min-width: 96px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--panel);
   font-size: 32px;
   font-weight: 800;
   letter-spacing: 0.02em;
+}
+
+/* 版面稿 §2「倒數（有底板）」：底下經過的目標不會拉低對比；沒有字時連底板一起收起 */
+.countdown:empty {
+  display: none;
 }
 
 .countdown.boss {
@@ -307,8 +318,8 @@ button.primary {
 
 .debug {
   position: absolute;
-  /* 左上角讓給回大廳膠囊（44 高），除錯字放在它下面 */
-  top: var(--top-reserve);
+  /* 左上角讓給回大廳膠囊（44 高）與純積分膠囊（28 高），除錯字放在它們下面 */
+  top: calc(var(--top-reserve) + 36px);
   left: 12px;
   font-family: var(--mono);
   font-size: 12px;
@@ -485,9 +496,10 @@ tr.me {
   z-index: 10;
 }
 
+/* 漲價紅的脈動只放大、不調淡：字一直是不透明的漲價紅疊在不透明底板上（4.95:1），最淡的一刻也不低於 4.5:1 */
 @keyframes pulse {
   50% {
-    opacity: 0.55;
+    transform: scale(1.08);
   }
 }
 
@@ -663,4 +675,89 @@ tr.me {
   *::after {
     animation: none !important;
   }
+}
+
+/* ───────────── 開局倒數（版面稿 §5.2） ───────────── */
+
+.start-countdown {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: clamp(150px, 30vh, 220px);
+  aspect-ratio: 1;
+  /* 在行情列與庫存之上：矮的橫向手機上它們會疊到中央（倒數期間行情都是 1.00，蓋住沒有損失）；仍在「請轉橫向」之下 */
+  z-index: 1;
+  border-radius: 50%;
+  border: 2px solid var(--copper);
+  background: var(--panel);
+  text-align: center;
+}
+
+.start-countdown .start-label {
+  font-size: 14px;
+}
+
+.start-countdown b {
+  font-size: clamp(48px, 12vh, 96px);
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+/* 承諾放在圓的下方，長度不受圓的寬度限制 */
+.start-countdown .start-lock {
+  position: absolute;
+  top: calc(100% + 8px);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 2px 10px;
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+/* ───────────── 純積分聲明（platform/web/ui-kit/design/screens-and-states.md §4） ───────────── */
+
+/* 遊戲中：左上角回大廳膠囊的下方；外觀 28 高，可點範圍往外多 8 px */
+.hud .notice-pill {
+  position: absolute;
+  top: var(--top-reserve);
+  left: max(12px, env(safe-area-inset-left));
+  min-height: 28px;
+  max-width: min(44ch, calc(100vw - 24px));
+  padding: 2px 12px;
+  border: 1px solid #64748b;
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--silk);
+  font: 700 13px/1.5 var(--font);
+  text-align: left;
+}
+
+.hud .notice-pill::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+
+.hud .notice-pill[aria-expanded='true'] {
+  border-radius: 10px;
+  font-weight: 400;
+}
+
+/* 大廳、結算、驗牌：一行或一段，跟提示字同大小，不調淡（對比照絲印白） */
+.panel .notice {
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--silk);
+}
+
+/* 結算與驗牌：在動作列左邊，按鈕照舊靠右；窄到放不下時自己一行，仍在動作列裡 */
+.panel .row.actions .notice {
+  flex: 1 1 16em;
+  margin: 0;
 }

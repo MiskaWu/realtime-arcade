@@ -1,6 +1,6 @@
 // HUD（art-direction §4）：倒數、承諾、連線、行情、新聞、籌碼與分數、庫存、押注。
 // app 持有一份 HudModel 原地更新，每幀交給 update()；欄位沒變就不碰 DOM。
-import { formatCountdown, formatInt, formatPrice } from '../shared/format';
+import { formatCountdown, formatInt, formatPrice, startCountdownDigit } from '../shared/format';
 import {
   BETS,
   KINDS,
@@ -14,6 +14,7 @@ import {
 import type { NewsInfo } from '../state/mirror';
 import { betLook } from './bet-look';
 import { NumberSlot, TextSlot, el, replayAnimation, setClass } from './dom';
+import { NOTICE, NOTICE_FULL, NOTICE_PILL } from './notice';
 
 export interface HudModel {
   renderTick: number;
@@ -36,6 +37,8 @@ export interface HudModel {
   news: NewsInfo | null;
   /** 連線狀態提示；空字串表示不顯示。 */
   status: string;
+  /** 開局倒數（COUNTDOWN）還剩幾毫秒；不在倒數時是 -1。 */
+  countdownLeftMs: number;
 }
 
 export function newHudModel(): HudModel {
@@ -53,6 +56,7 @@ export function newHudModel(): HudModel {
     desync: 0,
     news: null,
     status: '',
+    countdownLeftMs: -1,
   };
 }
 
@@ -92,6 +96,9 @@ interface InvCell {
 export class Hud {
   readonly root: HTMLElement;
   private readonly countdown: TextSlot;
+  private readonly start: HTMLElement;
+  private readonly startDigit: TextSlot;
+  private readonly startLock: TextSlot;
   private readonly phaseLabel: TextSlot;
   private readonly commitBtn: HTMLButtonElement;
   private readonly commitFull: HTMLElement;
@@ -126,6 +133,30 @@ export class Hud {
     pl.dataset['testid'] = 'phase';
     this.phaseLabel = new TextSlot(pl);
     top.append(cd, pl);
+
+    // 開局倒數（版面稿 §5.2）：中央圓形底板上「開局倒數」與大字 3、2、1，下方一行承諾；局時倒數這時收起
+    this.start = el('div', 'start-countdown');
+    this.start.dataset['testid'] = 'start-countdown';
+    this.start.hidden = true;
+    const startDigit = el('b');
+    this.startDigit = new TextSlot(startDigit);
+    const startLock = el('div', 'start-lock');
+    this.startLock = new TextSlot(startLock);
+    this.start.append(el('div', 'start-label', '開局倒數'), startDigit, startLock);
+
+    // 純積分聲明（screens-and-states.md §4 的 pill 外觀）：左上角回大廳膠囊下方；點開展開完整句，收合時讀屏讀短句
+    const notice = el('button', 'notice-pill', NOTICE_PILL);
+    notice.type = 'button';
+    notice.dataset['testid'] = 'points-only-notice';
+    notice.setAttribute('aria-label', NOTICE);
+    notice.setAttribute('aria-expanded', 'false');
+    notice.addEventListener('click', () => {
+      const open = notice.getAttribute('aria-expanded') !== 'true';
+      notice.setAttribute('aria-expanded', String(open));
+      notice.textContent = open ? NOTICE_FULL : NOTICE_PILL;
+      if (open) notice.removeAttribute('aria-label');
+      else notice.setAttribute('aria-label', NOTICE);
+    });
 
     const corner = el('div', 'hud-corner');
     this.commitBtn = el('button', 'commit', '承諾 --------');
@@ -222,7 +253,7 @@ export class Hud {
       this.bets.append(btn);
     });
 
-    root.append(top, corner, this.debug, st, market, this.news, bl, this.bets);
+    root.append(top, this.start, notice, corner, this.debug, st, market, this.news, bl, this.bets);
     root.hidden = true;
     parent.append(root);
   }
@@ -237,6 +268,7 @@ export class Hud {
 
   setCommit(hex: string): void {
     this.commitBtn.textContent = `承諾 ${hex.slice(0, 8)}`;
+    this.startLock.set(`這一局的隨機結果已經鎖定：承諾 ${hex.slice(0, 8)}`);
     this.commitFull.textContent = '';
     this.commitFull.append(
       `sha256(seed) = ${hex}`,
@@ -263,10 +295,11 @@ export class Hud {
     const sec = playing ? Math.ceil(left / 20) : -2;
     if (sec !== this.lastSecond) {
       this.lastSecond = sec;
-      this.countdown.set(
-        playing ? formatCountdown(left) : m.phase === Phase.Countdown ? '準備' : '',
-      );
+      this.countdown.set(playing ? formatCountdown(left) : '');
     }
+    const counting = m.phase === Phase.Countdown && m.countdownLeftMs >= 0;
+    if (this.start.hidden === counting) this.start.hidden = !counting;
+    if (counting) this.startDigit.set(String(startCountdownDigit(m.countdownLeftMs)));
 
     this.ping.set(Math.round(m.rttMs));
     this.debugText.set(m.desync);

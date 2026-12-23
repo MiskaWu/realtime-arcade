@@ -35,6 +35,7 @@ describe('前端規則常數 = rules.go', () => {
     ['TickMillis', R.TICK_MS],
     ['RoundTicks', R.ROUND_TICKS],
     ['BossTick', R.BOSS_TICK],
+    ['CountdownTicks', R.COUNTDOWN_TICKS],
     ['SnapshotInterval', R.SNAPSHOT_INTERVAL],
     ['Seats', R.SEATS],
     ['StartingChips', R.STARTING_CHIPS],
