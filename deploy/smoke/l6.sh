@@ -8,7 +8,7 @@
 # 這個環境故意沒放的遊戲用 L6_SKIP 列出（以空白分隔，deploy/ci/services.sh 的 skipped）：報告裡記「略過」，不算失敗。
 # 每款逐項檢查，每項各自記結果，一項紅不遮住其他項（lessons L-014）：
 #   1. /healthz、/readyz 回 200
-#   2. 公網打 /metrics、/debug/pprof/、/debug/hash 得 404（驗收 E3，解讀成 /debug/*；/debug/hash 只在測試模式存在，正式不能開）
+#   2. 公網打 /metrics、/debug、/debug/、/debug/pprof/、/debug/hash 得 404（驗收 E3，#44；/debug/hash 只在測試模式存在，正式不能開）
 #   3. bot 一局：games/<id>/cmd/bot 先建成執行檔，play --base <網址> --count 3，限時 L6_BOT_TIMEOUT 秒（預設 300）
 #   4. Playwright 手機一局：deploy/smoke/games/<id>.mjs（沒有這個檔就算失敗，新遊戲上線前要補）；錄整局影片
 #      bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一個房間。
@@ -105,6 +105,8 @@ smoke_game() { # 遊戲 網址
   expect_status "$id" "$url" /healthz 200
   expect_status "$id" "$url" /readyz 200
   expect_status "$id" "$url" /metrics 404
+  expect_status "$id" "$url" /debug 404 # /debug 與 /debug/ 本身也擋（#44，驗收 E3 的字面）
+  expect_status "$id" "$url" /debug/ 404
   expect_status "$id" "$url" /debug/pprof/ 404
   expect_status "$id" "$url" /debug/hash 404
 

@@ -161,6 +161,11 @@ done
 
 expect=("memory-rush：GET /metrics | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/hash | 通過" "memory-rush：bot 一局 | 通過")
 FAKE_CODES="http://a.test/metrics=200" run "一項紅不遮住其他項" 1 -- memory-rush=http://a.test
+# /debug 與 /debug/ 本身也要 404（#44，驗收 E3 的字面）：整理路徑時去掉結尾斜線，回首頁 200 也算未通過
+expect=("memory-rush：GET /debug | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/ | 未通過 | 預期 404，得到 200" "memory-rush：GET /debug/pprof/ | 通過")
+FAKE_CODES="http://a.test/debug=200 http://a.test/debug/=200" run "/debug 與 /debug/ 回首頁：未通過" 1 -- memory-rush=http://a.test
+expect=("memory-rush：GET /debug | 通過" "memory-rush：GET /debug/ | 通過")
+run "/debug 與 /debug/ 回 404：通過" 0 -- memory-rush=http://a.test
 expect=("memory-rush：GET /healthz | 未通過 | 預期 200，得到 000")
 FAKE_CODES="http://a.test/healthz=000" run "連不上記未通過" 1 -- memory-rush=http://a.test
 expect=("memory-rush：bot 一局 | 未通過 | 1 秒內沒打完")

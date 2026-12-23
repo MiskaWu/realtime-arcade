@@ -65,7 +65,7 @@ Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local`
 | 項目 | 內容 |
 |---|---|
 | 健康 | `/healthz`、`/readyz` 回 200 |
-| 不對外的路徑 | `/metrics`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3，解讀成 `/debug/*`；不帶斜線的 `/debug` 目前照前端路由回首頁，伺服器那邊由 #44 追蹤） |
+| 不對外的路徑 | `/metrics`、`/debug`、`/debug/`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3；三款伺服器的表格測試與 L6 都打 `/debug` 本身，#44） |
 | bot 一局 | `games/<id>/cmd/bot` 先建成執行檔，再 `play --base <網址> --count 3`；限時 `L6_BOT_TIMEOUT` 秒（預設 300） |
 | Playwright 手機一局 | 手機橫向尺寸的單頁照真人操作，最後按「我要驗牌」要全部吻合；錄整局影片與四張截圖 |
 | 正式版前端 | 首頁就緒後頁面上沒有測試鉤子（`window.__MR_TEST__`） |
