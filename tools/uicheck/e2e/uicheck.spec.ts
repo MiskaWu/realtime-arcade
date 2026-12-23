@@ -121,6 +121,35 @@ test('遊戲場與 HUD 疊在一起（HUD 不吃點擊、按鈕吃）：不算�
   expect(await check(page)).toEqual([]);
 });
 
+test('對話框開著：背後 inert 與 aria-hidden 的元件不收，對話框自己的元件照常檢查（#122）', async ({
+  page,
+}) => {
+  await show(
+    page,
+    `<main inert>
+       <button class="b" style="left:16px;top:16px">下注</button>
+       <div data-testid="balance" style="position:absolute;left:80px;top:16px;font-size:14px">積分 300</div>
+     </main>
+     <div aria-hidden="true"><button class="b" style="left:16px;top:120px">設定</button></div>
+     <div class="scrim" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:10"></div>
+     <div role="dialog" data-testid="confirm" style="position:fixed;left:200px;top:80px;width:400px;height:200px;background:#222;color:#fff;z-index:11">
+       確定離開？<button class="b" style="left:16px;top:120px">確定</button><button class="b" style="left:68px;top:120px">取消</button></div>`,
+  );
+  // 聲明在背後被遮罩蓋住是另一回事（不在這裡測），只跑元件的規則
+  const vs = await check(page, {
+    rules: ['occluded', 'overlap', 'spacing', 'touch-target', 'offscreen'],
+  });
+  expect(rules(vs)).toEqual(['spacing']);
+  expect(`${vs[0]!.target} ${vs[0]!.other ?? ''}`).toContain('確定');
+  // 對照：同一個畫面拿掉 inert 與 aria-hidden，背後的兩顆按鈕算被遮罩蓋住
+  await page.evaluate(() => {
+    document.querySelector('main')!.removeAttribute('inert');
+    document.querySelector('[aria-hidden]')!.removeAttribute('aria-hidden');
+  });
+  const all = await check(page, { rules: ['occluded'] });
+  expect(rules(all)).toEqual(['occluded', 'occluded']);
+});
+
 test('聲明：沒有就報', async ({ page }) => {
   await show(page, CLEAN, false);
   const vs = await check(page);

@@ -81,8 +81,12 @@ export function collectMain(input: CollectInput): Snapshot {
   const selector = [input.interactive, '[data-testid]', input.include]
     .filter((s) => s !== '')
     .join(', ');
+  // 對話框開著時，背後的畫面標成 inert 或 aria-hidden="true"：玩家點不到、也不該去點，算成被蓋住只是誤報（#122）。
+  // 只略過元件；字級照常量（背後的字還看得到），聲明照常找。
+  const inertOrHidden = (el: Element): boolean =>
+    el.closest('[inert], [aria-hidden="true"]') !== null;
   const els = Array.from(document.querySelectorAll(selector)).filter(
-    (el) => !excluded(el) && visible(el),
+    (el) => !excluded(el) && !inertOrHidden(el) && visible(el),
   );
   const interactive = (el: Element): boolean =>
     el.matches(input.interactive) || (input.include !== '' && el.matches(input.include));
