@@ -37,13 +37,24 @@ math='/internal/sim/|/internal/(ledger|settle|engine|paytable)/|^platform/(ledge
 # token 的欄位、用途值與效期不論放在哪個套件，檔名都含 token（搶記憶體的 room/token.go、百家樂與老虎機接 platform/session 的
 # app/tokens.go）：遊戲 internal 底下檔名含 token 的 Go 檔一律帶資安重點（#88 資安審查必須修 1）。
 # scripts/ 全部帶資安重點：審查閘門、CI 與上架閘門、秘密與金流的檢查都在這裡，CI 跑的是 PR 自己那份（D-2026-12-08-Z-04）。
-security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|^scripts/|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/internal/.*token[^/]*\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness|sourcelimit)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
+# Makefile 與 .mk 決定每一層驗證怎麼跑：寫一行 .IGNORE: 或 SHELL := true 就能讓全部測試層變綠（#114 P-21）。
+# 前端驗牌與種子的檔（verify、seed、fair）也帶（#114 P-22）。遊戲 internal 與 platform 底下的套件另外預設帶，見下面的 plain。
+security='^\.github/|^\.claude/|^CONSTITUTION\.md$|^docs/handoff/0[23]-|^scripts/|(^|/)Makefile$|\.mk$|^games/[^/]+/web/src/.*([Vv]erify|[Ss]eed|[Ff]air)[^/]*\.ts$|/internal/(api|token|ratelimit|admin|gm|config|ledger|settle|fairness|seed|ids|store)/|^games/[^/]+/internal/sim/(ledger|prf)/|^games/[^/]+/internal/room/(room|encode|conn)\.go$|^games/[^/]+/internal/.*token[^/]*\.go$|^games/[^/]+/db/migrations/|^platform/(session|wsconn|backoffice|gm|runtime|ledger|fairness|sourcelimit)/|^deploy/|^release/|^infra/|(^|/)Dockerfile[^/]*$|^\.dockerignore$|(^|/)go\.(mod|sum)$|(^|/)package\.json$|pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|^tools/|^\.gitleaks\.toml$'
+# 遊戲 internal 與 platform 底下的套件預設帶資安重點（#114 P-22）：經手種子、連線、憑證的檔散在許多套件（room 全部、app 的種子與服務連線接線、
+# match、replay、老虎機的 keyring 與 fair、wsconn、百家樂 table 的 conn.go、gameday 與 drill 的演練憑證、GM 與營運統計的連線），一條條列舉遲早會漏。
+# 只有 plain 列的確定不經手種子（遊戲的種子；bot 自己的亂數種子不算）、連線、憑證與帳本，不帶；新的套件沒列就帶。要不帶，在這裡加一筆並寫理由：
+#   botai（只看公開視圖做決定）、clock（時間來源）、engine（老虎機的規則與賠付表載入，雜湊只算內容摘要；數學重點照舊）、gen（產生碼）、
+#   mathreport（固定種子的模擬報告）、mech、mechset、roundwin（老虎機的機制與派彩計算，數學重點照舊）、sim（純函式模擬；sim/ledger、sim/prf 在上面另外帶）、
+#   platform/web（共用的介面素材）。
+owned='^games/[^/]+/internal/[^/]+/|^platform/[^/]+/'
+plain='^games/[^/]+/internal/(botai|clock|engine|gen|mathreport|mech|mechset|roundwin|sim)/|^platform/web/'
 
 # 第二輪沿用第一輪的重點；修法碰到資安或數學路徑時，同一份複查也加上那個重點。
 sec=false mth=false
 [[ "$prev" == *-security* ]] && sec=true
 [[ "$prev" == *-math ]] && mth=true
 has "$security" && sec=true
+grep -E "$owned" <<<"$files" | grep -qvE "$plain" && sec=true
 has "$math" && mth=true
 role=reviewer
 $sec && role+=-security
