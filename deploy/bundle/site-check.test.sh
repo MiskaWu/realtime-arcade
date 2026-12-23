@@ -87,6 +87,10 @@ cases=(
   "$good|awk '/^\thandle @lobby \{/ { print \"\thandle /extra {\"; print \"\t\treverse_proxy $project-memory-rush-a:8080\"; print \"\t}\" } 1' site.caddy >x.tmp && mv x.tmp site.caddy|reverse_proxy（other）沒帶"
   "$good|sed -i.bak 's#header_up X-Real-IP {client_ip}#header_up X-Real-IP {http.request.header.X-Forwarded-For}#' site.caddy|恰好一行 header_up X-Real-IP {client_ip}"
   "$good|sed -i.bak 's#header_up X-Real-IP#header_up +X-Real-IP#' site.caddy|+x-real-ip"
+  "$good|awk '/header_up X-Real-IP/ { print; print \"\t\t\t\theader_up -X-*\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|x-real-ip={client_ip},-x-*="
+  "$good|awk '/header_up X-Real-IP/ { print; print \"\t\t\t\theader_up -*\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|x-real-ip={client_ip},-*="
+  "$good|awk '/header_up X-Real-IP/ { print; print \"\t\t\t\theader_up -*-Ip\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|x-real-ip={client_ip},-*-ip="
+  "$good|awk '/header_up X-Real-IP/ { print; print \"\t\t\t\theader_up -x-real-*\"; next } 1' site.caddy >x.tmp && mv x.tmp site.caddy|x-real-ip={client_ip},-x-real-*="
   "$good|sed -i.bak '/redir \/memory-rush /d' site.caddy|308"
   "$good|sed -i.bak 's#/memory-rush/{?query} 308#/memory-rush/ 308#' site.caddy|查詢字串"
   "$good|sed -i.bak 's#handle_path /memory-rush/\*#handle /memory-rush/*#' site.caddy|handle_path"
@@ -185,6 +189,19 @@ elif "$here/site-check.sh" "$tmp/case/site.caddy" "$project" "${svcs[@]}" >"$tmp
   echo "通過：預備環境的內容安全政策改回只回報照樣通過"
 else
   echo "失敗：預備環境的內容安全政策改回只回報被擋下："; sed 's/^/  /' "$tmp/case.log"; fail=1
+fi
+
+# 萬用字元刪標頭只在涵蓋得到 X-Real-IP 時才算動到它（#114 P-17）：刪掉 X-Forwarded-* 這類別的標頭照樣通過
+dir=${built[$good]}
+rm -rf "$tmp/case" && mkdir "$tmp/case" && cp "$dir/site.caddy" "$tmp/case/"
+awk '/header_up X-Real-IP/ { print; print "\t\t\t\theader_up -X-Forwarded-*"; next } 1' "$dir/site.caddy" >"$tmp/case/site.caddy"
+read -r -a svcs <<<"${good#*:}"
+if ! grep -qF 'header_up -X-Forwarded-*' "$tmp/case/site.caddy"; then
+  echo "失敗：沒加進 header_up -X-Forwarded-*"; fail=1
+elif "$here/site-check.sh" "$tmp/case/site.caddy" "${dir##*/}" "${svcs[@]}" >"$tmp/case.log" 2>&1; then
+  echo "通過：萬用字元刪掉的標頭涵蓋不到 X-Real-IP（header_up -X-Forwarded-*）照樣通過"
+else
+  echo "失敗：header_up -X-Forwarded-* 涵蓋不到 X-Real-IP，卻被擋下："; sed 's/^/  /' "$tmp/case.log"; fail=1
 fi
 
 ((fail)) && { echo "site-check.test.sh：有失敗"; exit 1; }

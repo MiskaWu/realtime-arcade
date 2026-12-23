@@ -33,9 +33,20 @@ for g in "${games[@]}"; do aliases+=("$project-$g-a" "$project-$g-b"); done
 # 前綴取自外層的 handle_path（沒有就是 -）；段是 ws（handle /v1/ws）、rest（不帶比對條件的 handle）或 other。
 # X-Real-IP 的設定：區塊裡每一行動到它的 header_up（含 +、- 前綴）寫成「<小寫名稱>=<其餘參數以 _ 相連>」，多行以 , 相連，沒有就是 -；
 # 恰好一行 header_up X-Real-IP {client_ip} 時是 x-real-ip={client_ip}。
+# 名稱帶 * 的（Caddy 刪標頭的萬用字元，例如 -X-*、-*）涵蓋得到 X-Real-IP 也算動到它（#114 P-17）：刪掉之後伺服器收不到來源位址，
+# 所有用戶端都算成 edge-caddy 這一個來源，每來源上限與登入限流跟著失效。
 # 註解先拿掉；大括號逐行計數（{client_ip} 這類佔位在同一行開合，不影響層數）。
 proxies() {
   awk '
+    # covers <小寫名稱>：名稱（* 當萬用字元）涵蓋得到 x-real-ip
+    function covers(bare,   re) {
+      if (bare == "x-real-ip") return 1
+      if (index(bare, "*") == 0) return 0
+      re = bare
+      gsub(/[^a-z0-9*-]/, ".", re)
+      gsub(/\*/, ".*", re)
+      return "x-real-ip" ~ ("^" re "$")
+    }
     { sub(/#.*/, ""); line = $0; opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line) }
     $1 == "handle_path" && opens > closes { pfx = $2; pdepth = depth + 1 }
     $1 == "handle" && opens > closes { seg = ($2 == "/v1/ws") ? "ws" : (($2 == "{") ? "rest" : "other"); sdepth = depth + 1 }
@@ -44,7 +55,7 @@ proxies() {
     inrp && $1 == "lb_policy" && $2 == "cookie" { ck[n] = $3 }
     inrp && $1 == "header_up" {
       name = tolower($2); bare = name; sub(/^[+-]/, "", bare)
-      if (bare == "x-real-ip") {
+      if (covers(bare)) {
         v = name "="
         for (k = 3; k <= NF; k++) v = v (k > 3 ? "_" : "") $k
         xr[n] = (xr[n] == "" ? v : xr[n] "," v)
