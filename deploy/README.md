@@ -65,7 +65,7 @@ Playwright 開頁時補回斜線，不靠站台的 308。本機的 `smoke-local`
 | 項目 | 內容 |
 |---|---|
 | 健康 | `/healthz`、`/readyz` 回 200 |
-| 不對外的路徑 | `/metrics`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3，解讀成 `/debug/*`；不帶斜線的 `/debug` 目前照前端路由回首頁，伺服器那邊由 #44 追蹤） |
+| 不對外的路徑 | `/metrics`、`/debug`、`/debug/`、`/debug/pprof/`、`/debug/hash` 回 404（驗收 E3；三款伺服器的表格測試與 L6 都打 `/debug` 本身，#44） |
 | bot 一局 | `games/<id>/cmd/bot` 先建成執行檔，再 `play --base <網址> --count 3`；限時 `L6_BOT_TIMEOUT` 秒（預設 300） |
 | Playwright 手機一局 | 手機橫向尺寸的單頁照真人操作，最後按「我要驗牌」要全部吻合；錄整局影片與四張截圖 |
 | 正式版前端 | 首頁就緒後頁面上沒有測試鉤子（`window.__MR_TEST__`） |
@@ -305,10 +305,10 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | 約定 | 平台的依據 | 我們這邊怎麼守 |
 |---|---|---|
 | 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | 選法表 `files.sh` 只收這個版面，封裝工具不收符號連結與隱藏檔；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面（測試先替範本副本加上延伸屬性、換 umask 與檔案時間，產生的封裝檔照樣逐位元組相同） |
-| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,target=<檔名>`（podman 的預設掛法，ADR-0006 決策 10；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `lint.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
+| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,uid=65532,gid=65532,mode=0400,target=<檔名>`（ADR-0006 決策 10；只給映像的 USER 讀，podman 預設 0444 是容器裡任何程序都讀得到，#206；平台的單元檢查 `tenant-unit-check` 收 `uid=`、`gid=`、`mode=`；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `lint.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
 | 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `lint.sh`；`site-check.sh`；`site.test.sh` |
 | edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`lint.sh` 擋其他寫法 |
-| edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都到不了伺服器。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
+| edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都影響不了伺服器採用的來源位址。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
 | drop-in：`quadlet/<單元檔>.d/`，資料夾名以專案名稱開頭（範本單元的也收）；drop-in 變了，那個範本單元就換位子 | tenant-deploy 解包後的檢查與第 4 段（比對單元檔「含它的 drop-in 資料夾」） | 範本不產生 drop-in；部署包裡的檔只來自選法表，`files.sh` 不收 `quadlet/` 底下的資料夾 |
 | 同一版重新部署什麼都不重啟；單元檔、drop-in 或秘密變了才重啟或換位子 | host-platform 「只重啟需要的」；tenant-deploy 第 4 段 | 重跑時直接再執行一次部署文件（「重跑」一節） |
 | 一般單元部署後要是 active | tenant-deploy 第 5 段 | 遷移單元是 oneshot，帶 `RemainAfterExit=yes` |
@@ -324,7 +324,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|---|
 | `build-next` | 否 | arm64 機器上原生建 `linux/arm64` 映像（`make -C deploy image`），`deploy/ci/check-image.sh` 查非 root、平台、revision 標籤，存成產物 |
 | `push-next` | 是（推映像角色） | 印 OIDC 權杖的 `sub`、`ref`、`job_workflow_ref`（`deploy/ci/oidc-claims.sh`）；登入倉庫；`deploy/ci/push-image.sh` 推 `sha-<7>`，輸出標籤與摘要 |
-| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包、用同一組參數重新產生比對（`check.sh`，不同就不上傳），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康與主機可用記憶體（安全線暫定 300 MB，驗收 E7） |
+| `deploy-next` | 是（部署角色） | 用「倉庫:標籤@摘要」產生部署包、用同一組參數重新產生比對（`check.sh`，不同就不上傳），上傳到 `<儲存桶>/arcade-next/bundle.tar.gz`，執行 `TenantDeploy-arcade-next` 等結果（最多 17 分鐘），再查其他租戶健康、主機可用記憶體（安全線暫定 300 MB）與資料碟 /srv 的剩餘空間（安全線 3072 MB），驗收 E7 |
 | `l6-next` | 否 | 對預備環境放的每一款跑 `make verify-l6`（網址由 `deploy/ci/services.sh next urls` 產生；驗收 E3） |
 
 正式環境 `arcade`：`release/manifest.json` 的變更合併進 `main` 後由 `release.yml` 跑 `check`、`build-prod`（同 `build-next`，等核准時先建好，產物留 30 天）、
@@ -343,7 +343,10 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 - 每個專案一份 SSM 文件 `TenantDeploy-<專案>`，專案名稱寫死在文件裡：預備是 `TenantDeploy-arcade-next`，正式是 `TenantDeploy-arcade`。
   部署角色只能執行自己專案那一份，拿不到別的專案名稱去部署；`deploy/ci/tenant-deploy.sh` 照專案組出文件名，不帶 `--parameters`。
 - 文件在部署後印出主機 `/proc/meminfo` 的 `MemAvailable:` 那一行，部署後檢查從這裡讀（部署角色沒有別的管道讀主機記憶體）；
-  沒有這一行時部署後檢查判未通過（驗收 E7）。部署失敗時文件照樣回報失敗（結束碼照平台的 tenant-deploy），`tenant-deploy.sh` 以結束狀態判斷；
+  沒有這一行時部署後檢查判未通過（驗收 E7）。
+  資料碟 `/srv` 的剩餘空間也從這裡讀：平台在主機端輸出多印一行 `SrvAvailableMB: <數字>`（aws-infra 的修法，2026-12-24 正式部署時 `/srv` 被舊映像塞滿、所有租戶的資料庫一起掛之後加的），
+  低於安全線（workflow 傳入，3072 MB）或值不是整數就判未通過。平台還沒推上這一行、或 workflow 還沒傳安全線時，表上印「未檢查」但不算失敗；
+  兩邊都上去之後要拆掉這條退路（`deploy/ci/after-deploy.sh` 檔頭）。部署失敗時文件照樣回報失敗（結束碼照平台的 tenant-deploy），`tenant-deploy.sh` 以結束狀態判斷；
   不是成功時也印主機端的錯誤輸出，平台把失敗原因（例如部署包版面不合）寫在那裡。
 - 文件的主機端逾時是 900 秒（`timeoutSeconds`）。`tenant-deploy.sh` 最多等 1020 秒（`DEPLOY_WAIT_SECONDS`）：主機端逾時後狀態才變成 `TimedOut`，等一樣久會把接近逾時的部署誤報成「仍未結束」。
 

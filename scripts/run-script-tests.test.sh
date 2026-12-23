@@ -120,5 +120,27 @@ if out=$(cd "$tmp/gamemut" && GAME=memory-rush ./scripts/run-script-tests.sh 2>&
   echo "失敗：突變：拿掉 unset GAME 後，外層 GAME 滲進測試卻沒被抓到：$out"; fail=1
 fi
 
+# 命令列給的變數（make … GAME=slots）經 MAKEFLAGS 傳進測試裡的 make，只清 GAME 擋不住（#258，L-033 的另一條路）：
+# 用命令列寫法經 make 跑執行器，測試裡的 make 看不到 GAME。make 的設定檔放在誘餌外面（放進誘餌會被當成改到所在目錄）
+printf 'show:\n\t@echo "GAME=[$(GAME)]"\n' >"$tmp/inner.mk" || exit 1
+printf 't:\n\t@./scripts/run-script-tests.sh\n' >"$tmp/outer.mk" || exit 1
+probe='got=$(make -s --no-print-directory -f "$INNER_MK" show) || exit 1
+[[ $got == "GAME=[]" ]] || { echo "命令列的 GAME 經 MAKEFLAGS 滲進測試裡的 make：$got"; exit 1; }'
+via_make() { # $1 = 情況：用命令列寫法 make t GAME=slots 跑那個情況的執行器
+  (cd "$tmp/$1" && INNER_MK=$tmp/inner.mk make -s --no-print-directory -f "$tmp/outer.mk" t GAME=slots 2>&1)
+}
+n=$((n + 1))
+mk makeflags a-make.test.sh "$probe"
+cp "$runner" "$tmp/makeflags/scripts/" || exit 1
+out=$(via_make makeflags) || { echo "失敗：命令列寫法 make … GAME=slots 跑腳本測試，測試裡的 make 看到了 GAME：$out"; fail=1; }
+# 突變：拿掉執行器清 MAKEFLAGS 的那一行，同一支測試就會失敗
+n=$((n + 1))
+mk makeflagsmut a-make.test.sh "$probe"
+grep -v '^unset MAKEFLAGS' "$runner" >"$tmp/makeflagsmut/scripts/run-script-tests.sh" && chmod +x "$tmp/makeflagsmut/scripts/run-script-tests.sh" || exit 1
+cmp -s "$runner" "$tmp/makeflagsmut/scripts/run-script-tests.sh" && { echo "失敗：突變前提：執行器裡沒有 unset MAKEFLAGS 那一行"; fail=1; }
+if out=$(via_make makeflagsmut); then
+  echo "失敗：突變：拿掉 unset MAKEFLAGS 後，命令列的 GAME 滲進測試裡的 make 卻沒被抓到：$out"; fail=1
+fi
+
 ((fail)) && exit 1
 echo "run-script-tests 測試：$n 個情況通過"

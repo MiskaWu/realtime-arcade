@@ -30,7 +30,7 @@
 1. 作者線：`scripts/verify-report.sh` 產生證據表，貼進 PR；填「驗收條件」欄，連到 `docs/acceptance/` 的項目。工作線不自己派審查代理；寫測試、跑 `make verify-fast` 不算審查，照做。
 2. 審查 workflow 在 GitHub Actions 的全新環境啟動審查代理（以 `CLAUDE_CODE_OAUTH_TOKEN` 使用訂閱用量）。它使用基準分支上的提示與設定，只讀不改，看不到作者的對話。
 3. 每張 PR 只派一份審查，和 CI 同時跑。派法由 `scripts/review-plan.sh` 決定（輸出永遠只有一列），審查 workflow 與協調線派本機退路用同一份；路徑只決定這份審查要多看什麼、用什麼模型：
-   - 碰到資安路徑：角色是 `reviewer-security`，同一份審查多帶資安清單（憑證、權限、秘密、限流）。資安路徑是帳本、種子、token、連線限制（搶記憶體的 `sim/ledger`、`sim/prf`、`room` 的 `room.go`、`encode.go`、`conn.go`、`ids`、`store`、`db/migrations`，寫成對每款遊戲通用的樣式）、workflow 與權限、對外 API、後台、部署、依賴；信任邊界的文件（交接 02、03、`CONSTITUTION.md`）；`scripts/` 全部（CI 跑的是 PR 自己那份腳本，所以不設例外，D-2026-12-08-Z-04）。
+   - 碰到資安路徑：角色是 `reviewer-security`，同一份審查多帶資安清單（憑證、權限、秘密、限流）。資安路徑是帳本、種子、token、連線限制（`sim/ledger`、`sim/prf`、`ids`、`store`、`db/migrations`，寫成對每款遊戲通用的樣式；前端驗牌與種子的檔）、workflow 與權限、對外 API、後台、部署、依賴、`Makefile` 與 `.mk`（#114 P-21）；遊戲 `internal/` 與 `platform/` 底下的套件預設都算，只有 `review-plan.sh` 的 `plain` 列的不算（#114 P-22：經手種子、連線、憑證的檔散在許多套件，列舉會漏）；信任邊界的文件（交接 02、03、`CONSTITUTION.md`）；`scripts/` 全部（CI 跑的是 PR 自己那份腳本，所以不設例外，D-2026-12-08-Z-04）。
    - 碰到數學路徑（數學規格、sim、帳本、結算、賠付表與輪帶、公平性）：角色加 `-math`，多帶數學清單（機率與結算）。兩種都碰到是 `reviewer-security-math`，仍是一份。
    - 模型：數學重點或核心路徑用 Fable 5.2（與撰寫者不同的模型）；只改文件、沒有資安重點用 Sonnet 5.5；其餘 Opus 5.5；思考等級都是 high。Fable 見底時照 [11](11-models-and-effort.md)「用量見底時的退路」。
    - 不派畫面審查：畫面由擁有者自己看，`09` 的清單留給作者自檢。架構評分表（`08`）也不再每張 PR 審。

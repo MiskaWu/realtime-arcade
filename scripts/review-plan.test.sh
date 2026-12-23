@@ -27,8 +27,11 @@ FABLE=claude-fable-5-2 OPUS=claude-opus-5-5 SONNET=claude-sonnet-5-5
 # 純文件：一份，用 Sonnet。憲法第 6 條要每次合併都有獨立審查通過，所以純文件也派，只是最便宜。
 m=$(plan '' docs/handoff.md README.md)
 expect 0 "純文件只派一份，Sonnet" bash -c "$fns; only '$m' reviewer $SONNET"
-m=$(plan '' Makefile docs/lessons.md games/memory-rush/game.mk)
-expect 0 "只改 Makefile 與能力宣告：一份，Opus，沒有資安重點" bash -c "$fns; only '$m' reviewer $OPUS"
+# Makefile 與 .mk 決定每一層驗證怎麼跑（寫一行 .IGNORE: 就能讓全部測試層變綠），帶資安重點（#114 P-21）
+for f in Makefile deploy/Makefile games/memory-rush/game.mk scripts/templates/game/game.mk mk/extra.mk; do
+  m=$(plan '' "$f" docs/lessons.md)
+  expect 0 "$f：一份，Opus，帶資安重點" bash -c "$fns; only '$m' reviewer-security $OPUS"
+done
 
 # 資安重點：同一份審查多看憑證與權限，不另派一份
 m=$(plan '' Makefile docs/lessons.md games/memory-rush/game.mk scripts/check-game-caps.sh scripts/check-game-caps.test.sh scripts/templates/game/game.mk)
@@ -54,9 +57,28 @@ for f in platform/fairness/fairness.go platform/fairness/commit_test.go \
   m=$(plan '' "$f")
   expect 0 "$f：一份，帶資安與數學重點" bash -c "$fns; only '$m' reviewer-security-math $FABLE"
 done
-m=$(plan '' games/memory-rush/internal/room/metrics.go)
-expect 0 "room 的指標檔：一份，沒有資安重點" bash -c "$fns; only '$m' reviewer $FABLE"
-for f in games/demo/internal/tokenizer/lex.go games/demo/internal/bot/token.md; do
+# 遊戲 internal 與 platform 底下預設帶資安重點（#114 P-22）：經手種子、連線、憑證的檔散在許多套件，列舉會漏。
+# 實際的套件逐一各一案，加上一個清單上沒有的新套件
+for f in games/memory-rush/internal/room/metrics.go games/memory-rush/internal/app/app.go games/baccarat/internal/app/link.go \
+  games/memory-rush/internal/match/match.go games/memory-rush/internal/replay/replay.go games/slots/internal/wsconn/wsconn.go \
+  games/baccarat/internal/table/conn.go games/slots/internal/gameday/conn.go games/baccarat/internal/drill/drill.go \
+  games/slots/internal/keyring/keyring.go games/slots/internal/fair/fair.go games/slots/internal/gmapi/gmapi.go \
+  games/memory-rush/internal/gmlookup/lookup.go games/memory-rush/internal/botclient/client.go games/memory-rush/internal/loadtest/loadtest.go \
+  games/baccarat/internal/opsstats/stats.go games/memory-rush/internal/opsrec/rec.go games/demo/internal/newpkg/x.go \
+  platform/svclink/link.go platform/opsmetrics/metrics.go platform/newmod/x.go \
+  games/slots/web/src/state/verify.ts games/memory-rush/web/src/state/verify.ts games/slots/web/src/app/testSeed.ts; do
+  m=$(plan '' "$f")
+  expect 0 "$f：一份，帶資安重點" bash -c "$fns; jq -e 'length == 1 and (.[0].reviewer | test(\"^reviewer-security\"))' <<<'$m' >/dev/null"
+done
+# 確定不經手種子、連線、憑證與帳本的套件不帶（review-plan.sh 的 plain 清單）
+for f in games/memory-rush/internal/botai/botai.go games/slots/internal/clock/clock.go games/slots/internal/engine/load.go \
+  games/memory-rush/internal/gen/sqlc/db.go games/slots/internal/mathreport/report.go games/slots/internal/mech/mech.go \
+  games/slots/internal/mechset/set.go games/slots/internal/roundwin/win.go games/memory-rush/internal/sim/step.go \
+  platform/web/ui-kit/design/tokens.css games/slots/web/src/state/game.ts; do
+  m=$(plan '' "$f")
+  expect 0 "$f：一份，不帶資安重點" bash -c "$fns; jq -e 'length == 1 and (.[0].reviewer | test(\"security\") | not)' <<<'$m' >/dev/null"
+done
+for f in games/demo/internal/sim/tokenizer/lex.go games/demo/internal/botai/token.md; do
   m=$(plan '' "$f")
   expect 0 "$f 不因檔名通則帶資安重點" bash -c "$fns; jq -e 'length == 1 and (.[0].reviewer | test(\"security\") | not)' <<<'$m' >/dev/null"
 done
@@ -72,7 +94,7 @@ m=$(plan '' games/memory-rush/internal/sim/ledger/ledger.go games/memory-rush/in
 expect 0 "帳本加 api：還是一份" bash -c "$fns; only '$m' reviewer-security-math $FABLE"
 
 # 一般程式與畫面：一份，沒有加派；畫面由擁有者自己看，不派畫面審查
-m=$(plan '' games/demo/internal/bot/move.go)
+m=$(plan '' games/demo/internal/botai/move.go)
 expect 0 "一般程式：一份，Opus" bash -c "$fns; only '$m' reviewer $OPUS"
 m=$(plan '' games/demo/web/src/view/hud.ts games/demo/web/src/ui/button.css art/styles/demo.md)
 expect 0 "畫面：一份，不派畫面審查" bash -c "$fns; only '$m' reviewer $OPUS"
@@ -80,9 +102,9 @@ m=$(plan 1 games/demo/internal/api/http.go)
 expect 0 "明寫第 1 輪與不帶輪次相同" bash -c "$fns; only '$m' reviewer-security $OPUS"
 
 # 第二輪：只在第一輪有必須修時才有，派同一個角色複查那幾條的修法
-m=$(planp 2 reviewer-security games/demo/internal/bot/move.go)
+m=$(planp 2 reviewer-security games/demo/internal/botai/move.go)
 expect 0 "第二輪：沿用第一輪的角色，一份" bash -c "$fns; only '$m' reviewer-security $OPUS"
-m=$(planp 2 reviewer-math games/demo/internal/bot/move.go)
+m=$(planp 2 reviewer-math games/demo/internal/botai/move.go)
 expect 0 "第二輪：第一輪有數學重點，複查仍用 Fable" bash -c "$fns; only '$m' reviewer-math $FABLE"
 m=$(planp 2 reviewer games/demo/internal/api/http.go)
 expect 0 "第二輪：修法碰到資安路徑，複查加資安重點，仍是一份" bash -c "$fns; only '$m' reviewer-security $OPUS"

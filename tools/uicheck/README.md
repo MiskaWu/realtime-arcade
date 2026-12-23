@@ -69,6 +69,7 @@ UI 檢查「result@phoneLandscapeS」有 2 項不合格：
 - 元件：帶 `data-testid` 的、原生控制項與 ARIA 互動角色（`INTERACTIVE_SELECTOR`）、`include` 指定的。看不見的（隱藏、透明度 0、1×1 以下）不收。
 - 包著其他元件的容器、`surfaces` 指定的底層畫面自動豁免 `overlap`：HUD 疊在遊戲場上是設計。容器蓋住按鈕由 `occluded` 抓。
 - 命中檢查暫時把該元素設成可被點到，再問瀏覽器中心點最上層是誰；是自己、自己的子孫，或指向它的 `<label>` 都算沒被蓋。
+- 對話框開著時：`inert` 或 `aria-hidden="true"` 子樹裡的元件不收（玩家點不到，算成被蓋住是誤報）；對話框自己的元件照常檢查，字級與聲明照舊。背後的畫面沒標 `inert` 的，照樣報被遮罩蓋住。
 - 文字：每個帶字的元素量一次，字級 = 計算後的 `font-size` × 外框與版面尺寸的比例（`transform`、`scale`）。
 
 ## 限制
