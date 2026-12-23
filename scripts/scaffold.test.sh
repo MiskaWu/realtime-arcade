@@ -25,6 +25,8 @@ git init -q . && git add -A && git -c user.name=t -c user.email=test -c commit.g
 git update-ref refs/remotes/origin/main HEAD || fail "副本建立 origin/main 失敗"
 GOTOOL=(go tool -modfile=tools/go.mod)
 lint() { "${GOTOOL[@]}" golangci-lint run ./games/scaffold-probe/... 2>&1; }
+# 別的 session 的 golangci-lint 拿著鎖時要排隊，不能 5 秒後失敗（lessons L-1700，#189）：下面每次 lint 的結果都靠它
+grep -qx "  allow-serial-runners: true" .golangci.yml || fail ".golangci.yml 的 run 沒有 allow-serial-runners: true：同機器另一個 lint 在跑時，這裡的 lint 會撞鎖失敗"
 
 step_out=$(DUE=2026-13-45 scripts/new-game.sh scaffold-baddue request 2>&1) && fail "DUE=2026-13-45 不是真的日期，new-game 卻放行"
 grep -qF "DUE 要寫成真的有這一天" <<<"$step_out" || fail "DUE 不合法被擋下，但原因不是日期檢查：$(tail -n 5 <<<"$step_out")"
@@ -101,8 +103,12 @@ grep -q 'games-isolation-scaffold-probe' <<<"$out" || fail "擋下的不是 game
 rm games/memory-rush/internal/api/isolation_probe.go games/scaffold-probe/rootpkg.go
 
 # 自檢：拿掉範本裡最上層檔案的 glob，同一個違規應該不再被擋。
+# 違規檔要放回去，lint 本身也要成功：原本在違規檔刪掉之後才跑，lint 撞鎖或掛掉也照樣通過，等於沒驗（lessons L-1700）。
+# time.Second 只有 depguard 擋得到，所以拿掉 glob 之後 lint 應該整個通過。
 grep -v 'internal/sim/\*\.go"\|internal/sim/\*_test\.go"' scripts/templates/golangci-game.yml.tmpl >"$tmp/tmpl.mutated"
 cp "$tmp/tmpl.mutated" scripts/templates/golangci-game.yml.tmpl
 scripts/gen-golangci.sh >/dev/null || fail "自檢：重產失敗"
-if grep -q '(depguard)' <<<"$(lint)"; then fail "自檢：拿掉最上層 glob 後 depguard 仍擋下，斷言沒有依賴那兩行"; fi
+printf 'package sim\n\nimport "time"\n\n// D 故意違規：sim 不能 import time。\nconst D = time.Second\n' >games/scaffold-probe/internal/sim/violation.go
+out=$(lint) || fail "自檢：拿掉最上層 glob 後只有 depguard 擋得到的違規應該沒人擋、lint 整個通過，卻失敗：$out"
+if grep -q '(depguard)' <<<"$out"; then fail "自檢：拿掉最上層 glob 後 depguard 仍擋下，斷言沒有依賴那兩行"; fi
 echo "scaffold.test：通過"

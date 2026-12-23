@@ -5,6 +5,9 @@ version: "2"
 run:
   timeout: 5m
   tests: true
+  # 同一台機器上的另一個 golangci-lint 拿著鎖時排隊等，不要 5 秒後就以「parallel golangci-lint is running」失敗：
+  # 本機常有好幾個 session 同時收工跑驗證，撞鎖被讀成測試偶發紅（lessons L-1700，#189）
+  allow-serial-runners: true
 
 linters:
   default: none
