@@ -67,6 +67,48 @@ func TestLoadDeployEnv(t *testing.T) {
 	}
 }
 
+// 允許來源清單（MR_ALLOWED_ORIGINS）是 WebSocket 的 Origin 比對樣式（coder/websocket 用 path.Match，比主機或「協定://主機」）。
+// 會比對到任意網站的樣式（`*`、`*.*`、`https://*`）等於全開，寫錯的樣式要等第一條連線才報錯：兩種都在啟動時拒絕（#114 P-08）。
+// 合格的清單照原樣留下，啟動日誌印出來，設定寫錯時看得到。
+func TestLoadAllowedOrigins(t *testing.T) {
+	t.Parallel()
+	secret := strings.Repeat("s", 32)
+	for name, c := range map[string]struct {
+		origins string
+		want    error
+		list    []string
+	}{
+		"沒設（只允許同源）":  {"", nil, nil},
+		"網域":         {"arcade.example.com", nil, []string{"arcade.example.com"}},
+		"網域與埠":       {"arcade.example.com:8443, localhost:5173", nil, []string{"arcade.example.com:8443", "localhost:5173"}},
+		"子網域的萬用字元":   {"*.arcade.example.com", nil, []string{"*.arcade.example.com"}},
+		"帶協定":        {"https://arcade.example.com", nil, []string{"https://arcade.example.com"}},
+		"只有萬用字元":     {"*", ErrInvalid, nil},
+		"混在清單裡的萬用字元": {"arcade.example.com,*", ErrInvalid, nil},
+		"兩段萬用字元":     {"*.*", ErrInvalid, nil},
+		"帶埠的萬用字元":    {"*:*", ErrInvalid, nil},
+		"帶協定的萬用字元":   {"https://*", ErrInvalid, nil},
+		"樣式寫錯":       {"arcade[.example.com", ErrInvalid, nil},
+	} {
+		env := map[string]string{"MR_JWT_SECRET": secret, "MR_ALLOWED_ORIGINS": c.origins}
+		got, err := Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s：%v，要 %v", name, err, c.want)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		if !slices.Equal(got.AllowedOrigins, c.list) {
+			t.Errorf("%s：清單 %q，要 %q", name, got.AllowedOrigins, c.list)
+		}
+		m := got.Masked()
+		if i := slices.Index(m, any("allowed_origins")); i < 0 || i+1 >= len(m) || fmt.Sprint(m[i+1]) != fmt.Sprint(c.list) {
+			t.Errorf("%s：啟動日誌沒有印出允許來源清單 %q：%v", name, c.list, m)
+		}
+	}
+}
+
 // 統計監聽、營運金鑰、演練憑證與部署版本（platform/opsmetrics/SPEC.md §2、§3；ADR-0006）。
 // 金鑰與憑證至少 32 位元組；上一把只在輪替時給，不能單獨給。統計監聽有 MR_STATS_PORT 才開，一定要有營運金鑰、edge 網段、專案與位子；
 // 埠不與公開埠相同；edge 網段是 /24 或更窄的 IPv4 網段起點。

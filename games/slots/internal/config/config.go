@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -67,6 +68,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	// 沒設就當正式環境：部署包漏給時寧可少開只開預備環境的款式，不在正式站多開。
 	if c.Stage = get("MR_STAGE", "prod"); !stages[c.Stage] {
 		return c, fmt.Errorf("MR_STAGE %q 只能是 next 或 prod: %w", c.Stage, ErrInvalid)
+	}
+	if err := checkOrigins(c.AllowedOrigins); err != nil {
+		return c, fmt.Errorf("MR_ALLOWED_ORIGINS: %w", err)
 	}
 	if _, ok := addrPort(c.Addr); !ok {
 		return c, fmt.Errorf("MR_ADDR %q 要是「主機:埠」，埠寫 0 到 65535 的數字，不收服務名稱: %w", c.Addr, ErrInvalid)
@@ -259,6 +263,34 @@ func proxies(items []string) ([]netip.Addr, error) {
 	return out, nil
 }
 
+// originProbes 是和這個服務無關的來源：允許來源清單裡任何一項比對得到它們，就等於任何網站都能連進來。
+// 比法照 coder/websocket v1.8.15 的 authenticateOrigin：樣式含「://」時比「協定://主機」，否則比主機（含埠），都轉小寫後 path.Match。
+var originProbes = []string{"attacker.invalid", "attacker.invalid:8443"}
+
+// checkOrigins 擋下允許來源清單裡會比對到任意網站的樣式（`*`、`*.*`、`https://*`）與寫錯的樣式（#114 P-08）。
+// 寫錯的樣式原本要等第一條帶 Origin 的連線才報錯，啟動時看不出來。
+func checkOrigins(patterns []string) error {
+	for _, p := range patterns {
+		lower := strings.ToLower(p)
+		for _, host := range originProbes {
+			targets := []string{host}
+			if strings.Contains(lower, "://") {
+				targets = []string{"https://" + host, "http://" + host}
+			}
+			for _, target := range targets {
+				matched, err := path.Match(lower, target)
+				if err != nil {
+					return fmt.Errorf("%q 不是合法的比對樣式: %w", p, ErrInvalid)
+				}
+				if matched {
+					return fmt.Errorf("%q 會比對到任何網站（等於關掉來源檢查），請寫出允許的網域: %w", p, ErrInvalid)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // list 把逗號分隔的值切開，去掉空白與空項。
 func list(s string) []string {
 	var out []string
@@ -273,7 +305,7 @@ func list(s string) []string {
 // Masked 回傳可以印進日誌的設定（祕密遮罩）。
 func (c Config) Masked() []any {
 	return []any{
-		"addr", c.Addr, "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
+		"addr", c.Addr, "allowed_origins", fmt.Sprint(c.AllowedOrigins), "web_dir", c.WebDir, "guest_per_min", c.GuestPerMin, "version", c.Version, "jwt_secret", "***", "trusted_proxies", fmt.Sprint(c.TrustedProxies),
 		"build", c.Build, "stats_port", c.StatsPort, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "drill_keys", len(c.DrillKeys),
 		"stage", c.Stage, "gm_port", c.GMPort, "gm_cap_per_adjust", c.GMCapPerAdjust, "gm_cap_per_hour", c.GMCapPerWindow,
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
