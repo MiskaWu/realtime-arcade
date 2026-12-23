@@ -4,7 +4,7 @@
 # main 的推送（docs/handoff/02「image.yml」）：
 #   build-next  arm64 機器上原生建映像、存成產物（不拿 id-token：跑第三方套件的建置不和權杖同一個 job）
 #   push-next   扮演推映像角色，推到 arcade-next 的倉庫，輸出標籤與摘要
-#   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy-arcade-next、等結果；其他租戶健康與主機可用記憶體（E7）
+#   deploy-next 扮演部署角色，上傳部署包、執行 TenantDeploy-arcade-next、等結果；其他租戶健康、主機可用記憶體與資料碟剩餘空間（E7）
 #   l6-next     對預備環境跑 L6（E3；不拿 id-token）
 #   drill-next  對預備環境跑一段演練 bot（d-backoffice-real BR14；不拿 id-token，演練憑證只給那一步）
 # arcade-next 角色的信任條件綁這個檔：sub 為 ref:refs/heads/main、job_workflow_ref 為 image.yml@refs/heads/main（docs/handoff/02「專案部署角色」）。
@@ -274,6 +274,7 @@ jobs:
       TAG: ${{ needs.push-next.outputs.tag }}
       DIGEST: ${{ needs.push-next.outputs.digest }}
       MEM_FLOOR_MB: "300" # 主機可用記憶體的安全線：驗收 E7 沒給數字，暫定 300 MB（2 GB 主機的 15%）
+      SRV_FLOOR_MB: "3072" # 資料碟 /srv 剩餘空間的安全線（驗收 E7）：2026-12-24 正式部署時 /srv 被舊映像塞滿、所有租戶的資料庫一起停擺（lessons L-305）
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -311,11 +312,11 @@ jobs:
         env:
           HOST: ${{ secrets.DEPLOY_HOST_ID }}
         run: deploy/ci/tenant-deploy.sh "$NEXT_PROJECT" "$HOST" "$RUNNER_TEMP/tenant-deploy.out"
-      - name: 其他租戶健康、主機可用記憶體（驗收 E7）
+      - name: 其他租戶健康、主機可用記憶體與資料碟剩餘空間（驗收 E7）
         if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
         env:
           TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
-        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" "$SRV_FLOOR_MB" | tee -a "$GITHUB_STEP_SUMMARY"
       # 營運後台啟動時讀內部連線的憑據與營運金鑰（接上統計的那幾款，deploy/next-stats-games.txt），任一樣讀不到或不合就不啟動，
       # 狀態檔的卷寫不進去（擁有者不是 65532）時也不啟動（TestOpenTrackerFailsOnReadOnlyDir）。所以這裡從外面經 edge 確認它就緒：
       # 秘密沒放、名稱不對、憑證過期、卷的擁有者不對，在這一步紅（驗收 d-backoffice-real BR13）

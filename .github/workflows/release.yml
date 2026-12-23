@@ -94,6 +94,7 @@ jobs:
     env:
       VERSION: ${{ needs.check.outputs.tag }}
       MEM_FLOOR_MB: "300" # 主機可用記憶體的安全線，同 image.yml
+      SRV_FLOOR_MB: "3072" # 資料碟 /srv 剩餘空間的安全線，同 image.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -152,11 +153,11 @@ jobs:
         env:
           HOST: ${{ secrets.DEPLOY_HOST_ID }}
         run: deploy/ci/tenant-deploy.sh "$PROD_PROJECT" "$HOST" "$RUNNER_TEMP/tenant-deploy.out"
-      - name: 其他租戶健康、主機可用記憶體（驗收 E7）
+      - name: 其他租戶健康、主機可用記憶體與資料碟剩餘空間（驗收 E7）
         if: ${{ !cancelled() && steps.deploy.outcome != 'skipped' }}
         env:
           TENANT_URLS: ${{ secrets.TENANT_HEALTH_URLS }}
-        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: deploy/ci/after-deploy.sh "$RUNNER_TEMP/tenant-deploy.out" "$MEM_FLOOR_MB" "$TENANT_URLS" "$SRV_FLOOR_MB" | tee -a "$GITHUB_STEP_SUMMARY"
 
   l6-prod:
     # 部署後對正式環境跑 L6（E3），不拿 id-token。紅了不撤回 tag：tag 記的是「這一版部署上去了」。
