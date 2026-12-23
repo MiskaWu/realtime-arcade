@@ -118,12 +118,17 @@ setup: ## 安裝工具鏈與依賴（版本見 docs/references.md）
 	cd $(PY_BOT) && $(UV) sync
 	$(GOTOOL) lefthook install
 
-setup-ci: ## CI 用：安裝依賴（不裝 git hooks）
+setup-ci: setup-gate ## CI 用：安裝依賴（不裝 git hooks）
 	$(GO) mod download
 	$(GO) mod download -modfile=tools/go.mod
 	$(GO) mod download -modfile=tools/actionlint/go.mod
-	$(GO) mod download -modfile=tools/yq/go.mod # 檢查途中不下載；下載訊息也不會混進解析（lessons L-024）
 	$(PNPM) install --frozen-lockfile
+
+# 憲法閘門（ci.yml 的 gate）在任何 PR 的程式之前跑，所以只下載它要的兩個工具模組（go mod download 不執行模組的程式），
+# 不裝 node 套件：pnpm install 會跑套件的安裝腳本（#114 P-21）。檢查途中不下載，下載訊息也不會混進解析（lessons L-024）。
+setup-gate: ## CI 憲法閘門用：只下載 yq 與 gitleaks 的工具模組
+	$(GO) mod download -modfile=tools/yq/go.mod
+	$(GO) mod download -modfile=tools/gitleaks/go.mod
 
 dev: db-up migrate ## 本機啟動 postgres + server + web（測試模式的預設密鑰；Vite 代理保留 Host，同源檢查會過）
 	MR_TEST_MODE=1 $(GO) run ./$(GAME_DIR)/cmd/server & $(PNPM) -C $(WEB) dev; wait

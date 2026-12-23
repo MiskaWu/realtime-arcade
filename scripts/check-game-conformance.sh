@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 憲法第 14 條：每款遊戲必備的門檻（CI l0-static，必要檢查）。
+# 憲法第 14 條：每款遊戲必備的門檻（CI 的憲法閘門 gate，結果經 l0-static 成為必要檢查）。
 # 這是骨架（裁決 docs/decisions/2026-12-08-G0-01.md）：今晚查得到的項目真的會擋；查不到的項目列在
 # scripts/conformance-pending.tsv（待補清單），逐項印出 ::warning::，不擋合併；有待補項目的遊戲只能以試營運上架（第 6 項）。
 #

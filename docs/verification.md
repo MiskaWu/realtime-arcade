@@ -7,7 +7,7 @@ L0–L4 是合併門檻；L5 每夜與手動；L6 對起好的伺服器跑：映
 
 | 層 | 名稱 | 指令 | CI job | 典型時間 | 門檻 |
 |---|---|---|---|---|---|
-| L0 | 靜態檢查 | `make verify-l0` | `l0-static` | < 2 分 | 任何錯誤或警告即失敗 |
+| L0 | 靜態檢查 | `make verify-l0` | `gate`（憲法閘門，最先跑）、`l0-static` | < 2 分 | 任何錯誤或警告即失敗 |
 | L1 | sim 單元與性質 | `make verify-l1` | `l1-unit` | < 3 分 | 任一失敗 |
 | L2 | 黃金重播 | `make verify-l2` | `l2-golden` | < 1 分 | 任一雜湊不符 |
 | L3 | 進程內整合 | `make verify-l3` | `l3-integration` | < 5 分 | 任一失敗、race、洩漏 |
@@ -65,7 +65,8 @@ CI 以路徑過濾決定跑哪些 job，但 `main` 上每次都全跑。
 | 文件與程式一致 | lessons「已強制」的強制手段存在；教訓檔 `docs/lessons/<編號>.md` 的檔名與標題的編號相符、一檔只有一條、入口頁 `docs/lessons.md` 程式碼區塊以外不得有條目標題（`check-lessons.sh`）；指標表與程式註冊的指標一致；文件提到的 Go 測試名都存在（`check-doc-tests.sh`） | `make check-docs` |
 | repo 層腳本的回歸測試 | `scripts/*.test.sh` 全部通過（新增的自動納入）；每支在誘餌 repo 裡跑（工作目錄與 `GIT_DIR` 都是誘餌），跑完誘餌的分支、HEAD、reflog、設定檔與工作樹都不變；一支失敗不中斷，全部跑完才判定（`run-script-tests.sh`）。執行器自己的測試 `run-script-tests.test.sh` 先在執行器外直接跑一次，執行器把失敗吞掉時才看得到；兩支都跑完才判定 | `make test-scripts` |
 | 動到 sim 要附測試（憲法第 5 條） | 分支相對 HEAD 與 `origin/main` 分岔點的變更（本機含未 commit 與未追蹤的檔）動到某款遊戲的 sim 原始碼時，同一款的測試或 testdata 也有變更；在 main 上或沒有 `origin/main` 時略過並印原因。CI 只在 PR 跑同一個目標，基準是 `origin/<基準分支>`（`PR_BASE`，不略過，只看 commit）；`CI=true` 而沒有 `PR_BASE` 時失敗 | `make check-sim-tests` |
-| 提交訊息與作者信箱（憲法第 11、15 條） | 分支上每顆非合併 commit 符合 Conventional Commits、`fix` 帶 `Lesson:` 行且編號有教訓檔、作者與提交者是 GitHub noreply；基準同上，分支還沒有 commit 時略過並印原因 | `make check-commit-msgs` |
+| 提交訊息與作者信箱（憲法第 11、15 條） | 分支上每顆非合併 commit 符合 Conventional Commits、`fix` 帶 `Lesson:` 行且編號有教訓檔、作者與提交者是 GitHub noreply；基準同上，分支還沒有 commit 時略過並印原因。CI 在 PR 跑，推上 `main` 時也跑（基準是推送前的那顆：squash 的訊息是合併時寫的，PR 裡查過的不算數） | `make check-commit-msgs` |
+| PR 說明與標題（憲法第 7、11 條） | 說明有六段與 `scripts/verify-report.sh` 的證據表、驗收條件連到的檔存在；標題符合 Conventional Commits（squash 後就是 `main` 上的第一行），`fix` 的說明有 `Lesson:` 行。改說明或標題也會重跑。本機沒有 PR 資料，不在 verify-l0 | CI `pr-text.yml`；本機 `PR_BODY=… scripts/check-pr-evidence.sh`、`PR_TITLE=… PR_BODY=… scripts/check-pr-title.sh` |
 | 正式建置無 test hook | `dist/` 內只給測試建置的字樣 0 筆（`scripts/check-dist.sh` 的表：搶記憶體的 `__MR_TEST__`、老虎機的 `test_seed`） | `make web-build-check` |
 | ruff | Python bot 0 問題 | `make lint-py` |
 | actionlint | GitHub Actions 工作流程 0 問題；`uses:` 全部釘 commit SHA（`check-versions` 檢查） | `make lint-ci` |

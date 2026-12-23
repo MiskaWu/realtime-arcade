@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# 本機的 verify-l0 要涵蓋 CI l0-static 跑的每個 make 目標（lessons L-028），而且每款遊戲自己的 buf.gen.yaml 要帶同一段受管模式。
+# 本機的 verify-l0 要涵蓋 CI gate（憲法閘門）與 l0-static 跑的每個 make 目標（lessons L-028），而且每款遊戲自己的 buf.gen.yaml 要帶同一段受管模式。
 # 只讀 .github/workflows/ci.yml 與 Makefile、games/*/buf.gen.yaml，不改任何東西；突變案例在暫存目錄的副本上做。
 # 為什麼需要：本機 L0 少了 gen-check 與 staticcheck，CI 才抓得到的錯誤被回報成「L0 全綠」。
 source "$(dirname "$0")/lib/script-test.sh" || exit 1
 root=$(cd "$here/.." && pwd)
 
-# CI l0-static 工作的內容（到下一個工作之前）。
-l0_block() { awk '/^  l0-static:/ { on = 1; next } on && /^  [a-z0-9-]+:/ { exit } on' "$1"; }
-# 不經 make 的 run：已知例外清單，只剩要讀 PR 說明的證據表（本機沒有 PR 說明可讀）。只需要 git 的 PR 專用檢查一律經 make，
+# CI gate 與 l0-static 兩個工作的內容（各自到下一個工作之前）。
+l0_block() { awk '/^  (gate|l0-static):/ { on = 1; next } /^  [a-z0-9-]+:/ { on = 0 } on' "$1"; }
+# 不經 make 的 run：已知例外清單，只剩 l0-static 讀閘門結果的串接（ci-need.sh 讀的是 CI 的 needs，本機沒有）。
+# 要讀 PR 說明與標題的檢查在 pr-text.yml，不在這兩個工作裡（#114 P-21 之後）。只需要 git 的 PR 專用檢查一律經 make，
 # 本機 verify-l0 才跑得到同一個目標（lessons L-028 第三個症狀：#138 本機 L0 綠、CI 紅在動到 sim 要附測試）。
 # 新增的不在清單裡就算讀不懂，要有人決定它算不算要和 verify-l0 對齊。
-non_make_ok='scripts/check-pr-evidence.sh'
+non_make_ok='scripts/ci-need.sh'
 # 每個 `run:` 行（有沒有 `- name:` 在前面都認）的內容；一行一筆。
 ci_runs() { l0_block "$1" | sed -nE 's/^ *(- )?run: *//p'; }
-# CI l0-static 裡每個 `run: make …` 的目標（去掉變數指定與只做準備的 setup-ci）。
+# CI gate 與 l0-static 裡每個 `run: make …` 的目標（去掉變數指定與只做準備的 setup-ci、setup-gate）。
 # 讀不懂的寫法（`run: |` 多行、不在例外清單的非 make 指令、含 make 的行沒被解析到）回 2 並印出那一行，不安靜略過。
 ci_targets() { # $1 = ci.yml
   local runs line first n_make n_parsed=0
@@ -23,7 +24,7 @@ ci_targets() { # $1 = ci.yml
     first=${line%% *}
     if [[ $first == make ]]; then
       n_parsed=$((n_parsed + 1))
-      echo "${line#make }" | tr ' ' '\n' | grep -vE '^$|=|^setup-ci$'
+      echo "${line#make }" | tr ' ' '\n' | grep -vE '^$|=|^setup-(ci|gate)$'
     elif [[ " $non_make_ok " == *" $first "* ]]; then
       :
     else
@@ -146,6 +147,68 @@ done
 awk '/- name: 憲法第 11、15 條/ { on = 1 } on && /if:/ { sub(/ && github.event_name == .pull_request./, ""); on = 0 } { print }' "$root/.github/workflows/ci.yml" >"$work/m/ci-always.yml"
 cmp -s "$root/.github/workflows/ci.yml" "$work/m/ci-always.yml" && { echo "失敗  突變前提：提交訊息那一步的 if 沒有改到"; fail=1; }
 expect_out 1 "突變：提交訊息那一步不限 pull_request 要擋下" "跑 check-commit-msgs 的步驟不是只在 pull_request 跑" pr_base_passed "$work/m/ci-always.yml"
+
+# 推上 main 的 squash commit 也查提交訊息（訊息是合併時寫的，PR 裡查過的不算數）：基準是推送前的那顆。
+push_checked() { # $1 = ci.yml
+  local s
+  s=$(l0_block "$1" | awk '
+    /^      - / { if (hit) exit; buf = ""; push = 0 }
+    { buf = buf $0 "\n" }
+    /github.event_name == .push./ { push = 1 }
+    push && /run: make check-commit-msgs$/ { hit = 1 }
+    END { if (hit) printf "%s", buf }')
+  [[ -n $s ]] || { echo "ci.yml 沒有在 push 時跑 make check-commit-msgs 的步驟"; return 1; }
+  grep -qF 'PR_BASE: ${{ github.event.before }}' <<<"$s" || { echo "ci.yml 在 push 時跑 check-commit-msgs 的步驟沒有傳 PR_BASE: \${{ github.event.before }}"; return 1; }
+}
+expect 0 "現況：推上 main 時也查提交訊息，基準是推送前的那顆" push_checked "$root/.github/workflows/ci.yml"
+sed "s/github.event_name == 'push'/github.event_name == 'never'/" "$root/.github/workflows/ci.yml" >"$work/m/ci-nopush.yml"
+cmp -s "$root/.github/workflows/ci.yml" "$work/m/ci-nopush.yml" && { echo "失敗  突變前提：ci.yml 找不到 push 時的步驟"; fail=1; }
+expect_out 1 "突變：推上 main 時不查提交訊息要擋下" "沒有在 push 時跑" push_checked "$work/m/ci-nopush.yml"
+
+# 憲法閘門在任何 PR 的程式之前跑（#114 P-21）：gate 不依賴別的工作、只裝 Go 與閘門的工具模組、不還原快取；
+# 其他每個工作都經 needs 等到它；l0-static（必要檢查）不論閘門過不過都跑，最後一步讀閘門的結果
+# （閘門沒過時後面的工作被略過，略過的必要檢查 GitHub 當成通過）。解析後的 YAML 判斷，不靠縮排。
+source "$here/lib/yq-json.sh" || exit 1
+gate_first() { # $1 = ci.yml
+  local why
+  yq_json "$1" || { echo "ci.yml 解析不了：$json_err"; return 2; }
+  why=$(jq -r '
+    . as $w
+    | def reach($j): $j == "gate" or ([$w.jobs[$j].needs // empty] | flatten | any(.[]; . as $x | reach($x)));
+    ($w.jobs.gate // null) as $g
+    | if $g == null then "沒有 gate 工作"
+      elif ($g.needs // null) != null then "gate 不能依賴別的工作，要最先跑"
+      else
+        ([$g.steps[] | select(.uses != null) | .uses | sub("@.*"; "")] - ["actions/checkout", "actions/setup-go"]) as $extra
+        | ([$g.steps[] | select(.run != null) | .run | select(test("^make (setup-gate|check-[a-z0-9 -]+)$") | not)]) as $odd
+        | if ($extra | length) > 0 then "gate 只能用 checkout 與 setup-go，多了：\($extra | join("、"))"
+          elif ([$g.steps[] | select((.uses // "") | startswith("actions/setup-go")) | .with.cache] != [false]) then "gate 的 setup-go 要關掉快取（cache: false）"
+          elif ($odd | length) > 0 then "gate 只能跑 make setup-gate 與 make check-*，多了：\($odd | join("、"))"
+          else
+            ([$w.jobs | keys[] | select(. != "gate") | select(reach(.) | not)]) as $loose
+            | ($w.jobs["l0-static"]) as $l0
+            | if ($loose | length) > 0 then "這些工作沒有經 needs 等到 gate：\($loose | join("、"))"
+              elif (($l0.if // "") | test("!cancelled\\(\\)") | not) then "l0-static 的 if 要有 !cancelled()：閘門沒過也要跑，結果才看得全"
+              elif ([$l0.steps[-1] | .run, .env.GATE_RESULT] != ["scripts/ci-need.sh gate \"$GATE_RESULT\"", "${{ needs.gate.result }}"]) then "l0-static 最後一步要用 ci-need.sh 讀 needs.gate.result"
+              else empty end
+          end
+      end' <<<"$json") || { echo "gate_first：jq 失敗"; return 2; }
+  [[ -z $why ]] || { echo "$why"; return 1; }
+}
+expect 0 "現況：憲法閘門最先跑、其他工作等它、l0-static 帶它的結果" gate_first "$root/.github/workflows/ci.yml"
+gate_mut() { # $1 = 名稱、$2 = 輸出要含的字、$3 = 套在 ci.yml 上的 yq 運算式
+  yq_run "$3" - <"$root/.github/workflows/ci.yml" >"$work/m/ci-gate.yml" 2>"$work/m/ci-gate.err" ||
+    { echo "失敗  突變前提：$1 的運算式套不上"; fail=1; return; }
+  expect_out 1 "突變：$1 要擋下" "$2" gate_first "$work/m/ci-gate.yml"
+}
+gate_mut "gate 先裝 node 套件" "gate 只能跑" '.jobs.gate.steps += [{"run": "make setup-ci"}]'
+gate_mut "gate 多用一個 action" "gate 只能用 checkout 與 setup-go" '.jobs.gate.steps += [{"uses": "pnpm/action-setup@0000000000000000000000000000000000000000"}]'
+gate_mut "gate 的 setup-go 開快取" "要關掉快取" '(.jobs.gate.steps[] | select(.uses == "actions/setup-go*") | .with.cache) = true'
+gate_mut "gate 等別的工作" "gate 不能依賴別的工作" '.jobs.gate.needs = "changes"'
+gate_mut "changes 不等 gate" "沒有經 needs 等到 gate" 'del(.jobs.changes.needs)'
+gate_mut "l0-static 不等 gate" "沒有經 needs 等到 gate" 'del(.jobs["l0-static"].needs)'
+gate_mut "l0-static 在閘門沒過時被略過" "!cancelled()" '.jobs["l0-static"].if = "vars.CI_ENABLED == '"'"'true'"'"'"'
+gate_mut "l0-static 不讀閘門的結果" "ci-need.sh" 'del(.jobs["l0-static"].steps[-1])'
 
 # 突變：同一行 make 的第二個以後的目標也要檢查（拿掉 vuln）。
 sed '/^verify-l0:/ s/ vuln / /' "$root/Makefile" >"$work/m/Makefile.novuln"

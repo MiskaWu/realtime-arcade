@@ -79,7 +79,7 @@
 - 合併到 `main`：必要檢查全綠，且獨立審查通過。
 - 上架（遊戲列入正式環境的大廳並計為一款）：另需擁有者試玩後核准。
 - 為什麼：合併可以交給機器把關；「這款能見人」與「改門檻本身」不行。
-- 強制：`main` 的規則集（必須經 PR、必要檢查 `l0-static`、`l1-unit`、`l3-integration`、`l4-e2e`、`review-passed`）；正式環境只由上架 workflow 部署，且該 workflow 在 `prod` 環境等待擁有者核准；Stop hook 收工前執行 `make verify-fast`，涵蓋相對 `origin/main` 的全部變更。
+- 強制：`main` 的規則集（必須經 PR、必要檢查 `l0-static`、`l1-unit`、`l3-integration`、`l4-e2e`、`pr-text`、`review-passed`；憲法閘門 `gate` 的結果由 `l0-static` 帶）；正式環境只由上架 workflow 部署，且該 workflow 在 `prod` 環境等待擁有者核准；Stop hook 收工前執行 `make verify-fast`，涵蓋相對 `origin/main` 的全部變更。
 - 限制：代理使用擁有者的 GitHub 身分，環境審核是流程規則加減速帶，不是技術隔離。
 
 ## 第 7 條　AI 產出必附證據
@@ -115,7 +115,7 @@
 ## 第 14 條　每款遊戲必備的門檻
 每款遊戲必須具備：規章；企劃書與設計產物；第 1、2、3 條要求的測試；斷線與四種網路條件下的自動測試；UI 檢查（視覺回歸、無障礙、元件不重疊）；「純積分」聲明；統計介面。
 - 為什麼：量產時每一款都要到同一個底線。
-- 強制：`scripts/check-game-conformance.sh`（CI `l0-static`）逐款檢查上述檔案與測試存在且被 CI 執行。
+- 強制：`scripts/check-game-conformance.sh`（CI 的憲法閘門 `gate`，結果經 `l0-static` 成為必要檢查）逐款檢查上述檔案與測試存在且被 CI 執行。
 
 ## 第 15 條　公開 repo 不含秘密、個資與他人資訊；部署不用長效金鑰
 不得提交金鑰、密碼、帳號識別碼、個人聯絡資訊、任何雇主或第三方的內部資訊。雲端操作只經 CI 的短效身分。

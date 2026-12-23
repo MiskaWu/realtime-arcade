@@ -9,7 +9,7 @@
 # 判斷看 YAML 解析後的值，不看原始文字：`"review-p\x61ssed"` 這類跳脫、任何縮排、錨點都先由解析器還原，
 # 再比對（lessons L-022）。原始文字的字面比對留著當第二層。解析器是釘版的 yq（tools/yq，docs/references.md §4），
 # 一律用這支腳本所在 repo 的那份：審查 workflow 掃的是 PR 的檔，PR 改不到基準分支的解析器。
-# 兩處執行：l0-static 掃自己的檔案樹；審查 workflow 的 review-passed 以基準分支的這支腳本掃 PR 的檔案（pr-head/，只讀不執行），
+# 兩處執行：CI 的憲法閘門（gate）掃自己的檔案樹；審查 workflow 的 review-passed 以基準分支的這支腳本掃 PR 的檔案（pr-head/，只讀不執行），
 # 後者是真正的防線，因為 PR 可以改掉自己樹裡的這支腳本。這仍是靜態掃描，不是技術隔離：限制登記在 docs/references.md §5。
 # 用法：check-review-check.sh [repo 根目錄]（預設本 repo；CHECK_ROOT 亦可）。
 set -uo pipefail
