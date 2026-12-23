@@ -6,6 +6,7 @@ import {
   blocked,
   GUESSABLE_MIN,
   SENT_LIMIT,
+  balancePending,
   canReseed,
   customSeedProblem,
   holdAfterLanding,
@@ -196,6 +197,30 @@ describe('一局', () => {
     // 只是畫面晚一點寫：積分照樣在停輪時加上，確認也照樣在停輪時送
     expect(s.balance).toBe(5150);
     expect(sent(fx)).toEqual([{ type: 'ack', roundId: id }]);
+  });
+
+  // 畫面上的餘額還沒對上帳（§12.3）：主畫面據此在餘額與贏分欄標 aria-busy，部署後的檢查與 e2e 等它變回 false 才讀數字，
+  // 不猜演出的時序（lessons L-1610）。轉動中、停輪前、慶祝還沒揭曉都是 true；揭曉之後、沒中的局停輪後是 false。
+  test('餘額還沒對上帳：轉動中、停輪前、還沒揭曉都算，揭曉之後與沒中的局不算', () => {
+    let { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    expect(balancePending(s, 0)).toBe(true);
+    const spin = sent(fx)[0];
+    const id = spin?.type === 'spin' ? spin.roundId : '';
+    const won = round(id, { lineBet: 5, totalBet: 50, totalWin: 200, balanceAfter: 5150 });
+    ({ s } = run(s, { type: 'spinResult', round: won }));
+    expect(balancePending(s, 0)).toBe(true);
+    ({ s } = run(s, { type: 'landed' }));
+    expect(balancePending(s, 200)).toBe(true);
+    expect(balancePending(s, 0)).toBe(false);
+
+    // 沒中的局：停輪後畫面和帳上一樣
+    ({ s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' }));
+    const next = sent(fx)[0];
+    const id2 = next?.type === 'spin' ? next.roundId : '';
+    const lost = round(id2, { lineBet: 5, totalBet: 50, totalWin: 0, balanceAfter: 4950 });
+    ({ s } = run(s, { type: 'spinResult', round: lost }, { type: 'landed' }));
+    expect(s.phase).toBe('idle');
+    expect(balancePending(s, 0)).toBe(false);
   });
 
   // 單局驗算只看得到伺服器回的局；線注、承諾被一致地改寫時驗算照樣對得上，所以要和送出的請求比。

@@ -1,7 +1,7 @@
 // L6：老虎機的手機一局（由 deploy/smoke/l6.sh 呼叫；介面和 memory-rush.mjs 相同）。
 // 用法：pnpm -C games/slots/web exec node <repo>/deploy/smoke/games/slots.mjs <網址> <產物目錄>
 // <網址> 是頁面網址，要以 / 結尾（例如 https://<網域>/slots/；l6.sh 會補上），前端以它為服務根解析 v1/…。
-// 照真人操作：等旋轉鍵可以按、選線注 2、按旋轉、等停輪，畫面上的餘額要等於轉前減總押注加贏分；
+// 照真人操作：等旋轉鍵可以按、選線注 2、按旋轉、等停輪與慶祝揭曉（頁面的 aria-busy 變回 false），畫面上的餘額要等於轉前減總押注加贏分；
 // 再重新整理，餘額要和停輪後相同（積分在伺服器）。
 // 首頁就緒後印出 testhook absent／present（l6.sh 判讀）；老虎機的前端沒有測試鉤子，這裡照約定檢查 __MR_TEST__。
 // Playwright 由該款前端套件提供（版本鎖在 games/slots/web/package.json），以工作目錄解析，不另裝一份。
@@ -75,26 +75,23 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(outDir, "2-spinning.png") });
   await ready();
-  // 停輪時餘額已經是最後的值，贏分還在跑數字，時間依中獎大小不同（games/slots/docs/spec/game-rules.md §12.3）。
-  // 等贏分跑到和餘額對得上，不等固定的時間；一直對不上就是帳錯，等到上限後照樣失敗（lessons L-041）。
+  // 中獎時餘額和贏分欄要等慶祝跑完（或略過、減少動態）才寫上贏分，跑分中贏分欄是跑到一半的數字或「跑分中」
+  // （games/slots/docs/spec/game-rules.md §12.3）。這裡不猜時序：頁面在餘額還沒對上帳時標 aria-busy="true"，
+  // 等它變回 false 才讀兩欄。跑分剛開始那一格贏分欄是 0、餘額也還沒加，數字本身對得上，只看數字會誤過（lessons L-1610）。
+  // 等到上限還沒對上帳就失敗，不吞掉（lessons L-041）。
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="balance"]')
+        ?.getAttribute("aria-busy") === "false",
+    null,
+    { timeout: WIN_TIMEOUT_MS },
+  );
   const after = await balance();
-  const want = after - before + LINE_BET * BET_UNITS;
-  await page
-    .waitForFunction(
-      (n) =>
-        Number(
-          document
-            .querySelector('[data-testid="win"]')
-            ?.textContent?.replaceAll(",", ""),
-        ) === n,
-      want,
-      { timeout: WIN_TIMEOUT_MS },
-    )
-    .catch(() => {});
   const won = num(await page.getByTestId("win").textContent());
   await page.screenshot({ path: join(outDir, "3-result.png") });
   log(`餘額 ${before} → ${after}（總押注 ${LINE_BET * BET_UNITS}、贏 ${won}）`);
-  if (won !== want)
+  if (!Number.isInteger(won) || after !== before - LINE_BET * BET_UNITS + won)
     throw new Error(
       `餘額對不上：${before} - ${LINE_BET * BET_UNITS} + ${won} ≠ ${after}`,
     );

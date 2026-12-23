@@ -88,16 +88,25 @@ test('跑完才寫總贏分、中獎說明與餘額，停一下自己收掉，�
   await expect(page.locator('.fx')).toBeVisible();
   await expect(page.locator('button.spin')).toHaveAttribute('aria-disabled', 'false');
   const total = fmt(253 * bet);
-  // 逐影格看：看板跑到總贏分之前，贏分欄寫「跑分中」、中獎說明是空的、餘額是押注後還沒加贏分的數字（F19、F20）
+  // 逐影格看：看板跑到總贏分之前，贏分欄寫「跑分中」、中獎說明是空的、餘額是押注後還沒加贏分的數字（F19、F20），
+  // 兩欄都標 aria-busy="true"（F23：部署後的檢查等它變回 false 才讀）
   const early = await page.evaluate(
     async ({ want, pending, balance }) => {
       const text = (q: string): string => (document.querySelector(q)?.textContent ?? '').trim();
+      const busy = (q: string): string =>
+        document.querySelector(q)?.getAttribute('aria-busy') ?? '';
       const bad: string[] = [];
       let frames = 0;
       while (text('.fx-num') !== want) {
         frames++;
-        const seen = [text('.win .num'), text('.why'), text('.bal .num')];
-        if (seen.join('｜') !== [pending, '', balance].join('｜'))
+        const seen = [
+          text('.win .num'),
+          text('.why'),
+          text('.bal .num'),
+          busy('.win .num'),
+          busy('.bal .num'),
+        ];
+        if (seen.join('｜') !== [pending, '', balance, 'true', 'true'].join('｜'))
           bad.push(`${text('.fx-num')}：${seen.join('｜')}`);
         await new Promise(requestAnimationFrame);
       }
@@ -112,6 +121,8 @@ test('跑完才寫總贏分、中獎說明與餘額，停一下自己收掉，�
     timeout: 1_000,
   });
   await expect(page.locator('.why')).toContainText(WHY, { timeout: 1_000 });
+  await expect(page.getByTestId('balance')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.getByTestId('win')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.fx')).toBeVisible();
   await expect(page.locator('.fx')).toBeHidden({ timeout: 10_000 });
 });
@@ -126,9 +137,14 @@ test('中獎級：贏分欄從 0 跑到總贏分，餘額等跑完才加上贏�
       const text = (q: string): string => (document.querySelector(q)?.textContent ?? '').trim();
       const bad: string[] = [];
       let frames = 0;
+      const busy = (q: string): string =>
+        document.querySelector(q)?.getAttribute('aria-busy') ?? '';
       while (text('.win .num') !== want) {
         frames++;
-        if (text('.bal .num') !== balance) bad.push(`${text('.win .num')}｜${text('.bal .num')}`);
+        // 跑分剛開始那一格贏分欄是 0、餘額也還沒加：數字本身對得上，只有 aria-busy 分得出來還沒揭曉（F23、L-1610）
+        const seen = [text('.bal .num'), busy('.win .num'), busy('.bal .num')];
+        if (seen.join('｜') !== [balance, 'true', 'true'].join('｜'))
+          bad.push(`${text('.win .num')}｜${seen.join('｜')}`);
         await new Promise(requestAnimationFrame);
       }
       return { bad, frames };
@@ -140,6 +156,8 @@ test('中獎級：贏分欄從 0 跑到總贏分，餘額等跑完才加上贏�
   await expect(page.getByTestId('balance')).toHaveText(fmt(before - 10 * bet + 30 * bet), {
     timeout: 1_000,
   });
+  await expect(page.getByTestId('balance')).toHaveAttribute('aria-busy', 'false');
+  await expect(page.getByTestId('win')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('.fx')).toBeHidden();
 });
 
