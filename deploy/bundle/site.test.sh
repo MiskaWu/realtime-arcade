@@ -139,6 +139,29 @@ for p in /memory-rush/metrics /memory-rush/metrics/x /memory-rush/debug /memory-
   /memory-rush/internal /memory-rush/internal/gm/v1/adjust /memory-rush/Internal/x /memory-rush/internal\;x /internal /internal/gm/v1/balance; do
   check "管理路徑對公網 404：$p（驗收 E3）" "$p" 404 ""
 done
+# 管理路徑的其他變形寫法（#114 P-10）：雙重編碼的 ..、斜線與反斜線、反斜線本身。edge 不一定擋（解碼一次之後不像管理路徑），
+# 要守的是「轉到上游時，上游看到的路徑不是管理路徑」：上游（和伺服器一樣）只解碼一次，看到的就是下面 path= 那一段。
+# not_admin <名稱> <路徑>：edge 沒轉給上游（4xx、內文沒有位子），或上游看到的路徑不是 /metrics、/debug、/internal 開頭
+not_admin() {
+  local what=$1 path=$2 got seen
+  got=$(req "$path")
+  seen=$(grep -oE 'path=[^ ]*' "$tmp/body" | head -n 1)
+  seen=${seen#path=}
+  if [[ "$got" == 4* ]] && ! grep -qE 'slot=|game=' "$tmp/body"; then
+    echo "通過  $what：edge 回 $got，沒轉給上游"
+  elif [[ "$got" == 200 && -n "$seen" ]] && ! grep -qiE '^/+(metrics|debug|internal)([^a-z0-9_-]|$)' <<<"$seen"; then
+    echo "通過  $what：轉給上游時是 $seen，不是管理路徑"
+  else
+    echo "未通過  $what：$path 得到 $got，上游看到「$seen」；內文：$(head -c 200 "$tmp/body" | tr -d '\000')"
+    fail=1
+  fi
+}
+for p in '/memory-rush/%252e%252e/metrics' '/memory-rush/x/%252e%252e/metrics' '/memory-rush/%252e%252e/debug/pprof/' \
+  '/memory-rush/%252e%252e%252fmetrics' '/memory-rush/..%252fmetrics' '/memory-rush/%252fmetrics' '/memory-rush/%2e%2e%2fmetrics' \
+  '/memory-rush/\metrics' '/memory-rush/\debug/pprof/' '/memory-rush/x/..\metrics' '/memory-rush/%5cmetrics' '/memory-rush/%5Cdebug/hash' \
+  '/memory-rush/%255cmetrics' '/memory-rush/%5cinternal/gm/v1/adjust' '/slots/%252e%252e/metrics' '/slots/\metrics' '/baccarat/%5cdebug/pprof/'; do
+  not_admin "管理路徑的變形寫法不會以管理路徑轉給上游：$p（#114 P-10）" "$p"
+done
 location "前綴少了結尾斜線就補上" /memory-rush 308 /memory-rush/
 location "補斜線時保留查詢字串" '/memory-rush?room=1&x=2' 308 '/memory-rush/?room=1&x=2'
 
