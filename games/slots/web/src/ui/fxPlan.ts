@@ -115,6 +115,14 @@ export function valueAt(p: FxPlan, ms: number): number {
   return p.total;
 }
 
+/**
+ * 慶祝開始後 ms 毫秒還沒揭曉的贏分（§12.3）：贏分欄跑分或等看板的期間是總贏分，跑到總贏分（或略過跳到最後）起是 0。
+ * 餘額扣掉它，和贏分欄同一刻寫上去，看板還在跑時不先透露結果。接管主鍵的追加流程播完時贏分欄已經是總贏分，一開始就是 0。
+ */
+export function unrevealedAt(p: FxPlan, ms: number): number {
+  return p.panel === 'keep' || ms >= p.countMs ? 0 : p.total;
+}
+
 /** 看板此刻的級：跑到的數字到哪一級的門檻；還沒到大獎寫「贏分」。 */
 export function tierAt(p: FxPlan, ms: number): Tier {
   return tierOf(p.fx, valueAt(p, ms), p.bet) ?? 'win';

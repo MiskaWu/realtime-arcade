@@ -1,7 +1,16 @@
 // 慶祝的畫面層（game-rules §12.3）：照 ui/fxPlan.ts 的計畫演，蓋在轉輪區上。慶祝只在這一局呈現完之後開始，
 // 不擋下一局：按旋轉時主畫面先收掉它。中獎級只有贏分欄跑分；大獎以上另有看板、晶屑、略過鍵，主題角色照款式的設定。
 import type { Round, TitleView } from '../shared/domain';
-import { HOLD_MS, TIER_LABEL, fxPlan, skipStep, tierAt, timesText, valueAt } from './fxPlan';
+import {
+  HOLD_MS,
+  TIER_LABEL,
+  fxPlan,
+  skipStep,
+  tierAt,
+  timesText,
+  unrevealedAt,
+  valueAt,
+} from './fxPlan';
 import type { Cutin, FxPlan } from './fxPlan';
 
 /** 主題角色的切入圖：每款一個資料夾，沒有角色的款式沒有這個檔（art/tools/slots.py build）。 */
@@ -38,6 +47,8 @@ export interface Host {
   readonly hold: (held: boolean) => void;
   /** 慶祝收掉時鍵盤焦點還在略過鍵上：移回旋轉鍵。 */
   readonly refocus: () => void;
+  /** 還沒揭曉的贏分變了（慶祝開始、跑到總贏分或略過、收掉）：重寫餘額，和贏分欄同一刻寫上贏分。 */
+  readonly balance: () => void;
 }
 
 export class Celebration {
@@ -54,6 +65,7 @@ export class Celebration {
   private fired = 0;
   private cutinStarted = false;
   private held = false;
+  private hidden = 0;
   private readonly running: Animation[] = [];
 
   constructor(
@@ -111,6 +123,7 @@ export class Celebration {
       this.el.animate({ opacity: [0, 1] }, FADE_MS);
     }
     if (p.panel === 'after') this.hold(true);
+    this.conceal(unrevealedAt(p, 0));
     this.paint(0);
     this.frame = requestAnimationFrame(this.tick);
   }
@@ -118,6 +131,17 @@ export class Celebration {
   /** 贏分欄與中獎說明還在等看板跑完（主畫面寫中獎說明前先看這個）。 */
   get holding(): boolean {
     return this.held;
+  }
+
+  /** 還沒揭曉的贏分（§12.3）：主畫面寫餘額時扣掉，看板還在跑時不先透露結果。 */
+  get unrevealed(): number {
+    return this.hidden;
+  }
+
+  private conceal(amount: number): void {
+    if (this.hidden === amount) return;
+    this.hidden = amount;
+    this.host.balance();
   }
 
   private hold(held: boolean): void {
@@ -153,6 +177,7 @@ export class Celebration {
     this.plan = null;
     // 跑分中按旋轉開始下一局：贏分欄由下一局接手寫，這裡不補寫總贏分
     this.held = false;
+    this.conceal(0);
     const focused = this.el.contains(document.activeElement);
     this.el.hidden = true;
     if (focused) this.host.refocus();
@@ -188,6 +213,7 @@ export class Celebration {
     const v = valueAt(p, ms);
     if (p.panel === 'count') this.host.count(fmt(v));
     if (ms >= p.countMs) this.hold(false);
+    this.conceal(unrevealedAt(p, ms));
     if (!p.board) return;
     const tier = tierAt(p, ms);
     if (this.el.dataset['tier'] !== tier) this.el.dataset['tier'] = tier;

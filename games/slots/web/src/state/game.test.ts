@@ -180,6 +180,24 @@ describe('一局', () => {
     expect(sent(fx)).toEqual([{ type: 'ack', roundId: id }]);
   });
 
+  // 慶祝跑分中，贏分還沒揭曉（game-rules §12.3；驗收 c-slots-fx F20）：餘額扣掉還沒揭曉的那一筆，跑完或略過的那一刻才加上去。
+  // 只有已經把贏分算進餘額的局（停輪之後）才扣；轉動中與停輪前本來就還沒加贏分，不再扣一次。
+  test('還沒揭曉的贏分：停輪後才扣，轉動中與停輪前不重複扣', () => {
+    let { s, fx } = run(ready(), { type: 'bet', lineBet: 5 }, { type: 'spin' });
+    expect(shownBalance(s, 200)).toBe(4950);
+    const spin = sent(fx)[0];
+    const id = spin?.type === 'spin' ? spin.roundId : '';
+    const r = round(id, { lineBet: 5, totalBet: 50, totalWin: 200, balanceAfter: 5150 });
+    ({ s } = run(s, { type: 'spinResult', round: r }));
+    expect(shownBalance(s, 200)).toBe(4950);
+    ({ s, fx } = run(s, { type: 'landed' }));
+    expect(shownBalance(s, 200)).toBe(4950);
+    expect(shownBalance(s, 0)).toBe(5150);
+    // 只是畫面晚一點寫：積分照樣在停輪時加上，確認也照樣在停輪時送
+    expect(s.balance).toBe(5150);
+    expect(sent(fx)).toEqual([{ type: 'ack', roundId: id }]);
+  });
+
   // 單局驗算只看得到伺服器回的局；線注、承諾被一致地改寫時驗算照樣對得上，所以要和送出的請求比。
   test.each([
     ['線注被改寫（總押注跟著改）', { lineBet: 2, totalBet: 20 }],

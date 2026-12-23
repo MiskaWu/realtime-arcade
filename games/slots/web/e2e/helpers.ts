@@ -60,6 +60,16 @@ export async function boardOnLastRow(page: Page): Promise<number> {
   return board.width;
 }
 
+/** 大獎以上看板跑分時，贏分欄寫的字（game-rules §12.3；驗收 c-slots-fx F19）。 */
+export const PENDING_WIN = '跑分中';
+
+/** 看板的「n 倍押注」至少 14 px（設計符記 font.size.sm；驗收 c-slots-fx F21）。回傳量到的字級。 */
+export async function boardTimesReadable(page: Page): Promise<number> {
+  const px = await page.locator('.fx-x').evaluate((e) => parseFloat(getComputedStyle(e).fontSize));
+  expect(px).toBeGreaterThanOrEqual(14);
+  return px;
+}
+
 /** 重新整理或重開後記下的畫面變化（watchNextLoad）。 */
 export interface Seen {
   labels: string[];
