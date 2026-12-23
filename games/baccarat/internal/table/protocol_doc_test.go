@@ -1,6 +1,7 @@
 package table
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -127,5 +129,91 @@ func TestProtocolDocCoversProto(t *testing.T) {
 	if len(missing) > 0 {
 		slices.Sort(missing)
 		t.Errorf("protocol.md 沒寫到：%v", missing)
+	}
+}
+
+// limitCells 取出 protocol.md §5.3 上限表每一列「上限」那一格依序出現的數字，以「項目」那一格為鍵。
+// 連結、反引號裡的名字、章節編號（§5、§5 檢查 3）不算：那些是出處，不是上限。
+func limitCells(t *testing.T, doc string) map[string][]int64 {
+	t.Helper()
+	row := regexp.MustCompile(`(?m)^\| ([^|]+) \| ([^|]+) \| [^|]+ \|$`)
+	refs := regexp.MustCompile("\\[[^\\]]*\\]\\([^)]*\\)|`[^`]*`|§\\d+(\\.\\d+)*( 檢查 \\d+)?")
+	num := regexp.MustCompile(`\d[\d,]*`)
+	out := map[string][]int64{}
+	for _, m := range row.FindAllStringSubmatch(section(t, doc, "### 5.3 上限"), -1) {
+		item := strings.TrimSpace(m[1])
+		if item == "項目" || strings.Trim(item, "-") == "" {
+			continue
+		}
+		found := num.FindAllString(refs.ReplaceAllString(m[2], " "), -1)
+		nums := make([]int64, 0, len(found))
+		for _, s := range found {
+			v, err := strconv.ParseInt(strings.ReplaceAll(s, ",", ""), 10, 64)
+			if err != nil {
+				t.Fatalf("§5.3「%s」的上限 %q：%v", item, m[2], err)
+			}
+			nums = append(nums, v)
+		}
+		out[item] = nums
+	}
+	if len(out) == 0 {
+		t.Fatal("protocol.md §5.3 的上限表一列都沒讀到：表格格式變了？")
+	}
+	return out
+}
+
+// 防灌的上限和規格逐列一致（#114 的 P-05，比照上面關線碼表的做法）：protocol.md §5.3 每一列的數字，等於牌桌與連線這一層的常數。
+// 規格改了數字或程式改了常數，這裡就紅；規格新增一列，要對上常數，或寫進 elsewhere 指出在哪一包對照。
+func TestLimitsMatchProtocolDoc(t *testing.T) {
+	t.Parallel()
+	sec := func(d time.Duration) int64 { return int64(d / time.Second) }
+	want := map[string][]int64{
+		"單則訊息大小":      {readLimit},
+		"握手":          {sec(helloTimeout)},
+		"每位玩家的上行訊息速率": {ratePerSecond, rateBurst},
+		"每條連線的送出佇列":   {outQueueCap},
+		"單則送出的寫出期限":   {sec(writeTimeout)},
+		"閒置":          {sec(idleTimeout)},
+		"座位":          {Seats},
+		"同一區塊在同一張真人桌的座位": {SeatsPerBlock},
+		"`bet_id`": {betIDLen, BetIDsPerRound, Seats * BetIDsPerRound},
+	}
+	// 數值不在這一包的列：在哪裡和規格對照。
+	elsewhere := map[string]string{
+		"每個來源的同時連線":    "設定的預設（app 的 TestSourceLimitsMatchProtocolDoc）",
+		"有完成握手的連線的來源數": "同上",
+		"還沒完成握手的連線":    "同上",
+		"訪客登入":         "設定的預設與 app 的 guestSources（同上）",
+	}
+	doc := readDoc(t, protocolDoc)
+	got := limitCells(t, doc)
+	for item, nums := range got {
+		w, ok := want[item]
+		switch {
+		case ok && !slices.Equal(nums, w):
+			t.Errorf("protocol.md §5.3「%s」是 %v，程式是 %v", item, nums, w)
+		case !ok && elsewhere[item] == "":
+			t.Errorf("protocol.md §5.3 有「%s」，沒有對照：對上常數，或寫進 elsewhere", item)
+		}
+	}
+	for item := range want {
+		if _, ok := got[item]; !ok {
+			t.Errorf("protocol.md §5.3 沒有「%s」這一列", item)
+		}
+	}
+	for item := range elsewhere {
+		if _, ok := got[item]; !ok {
+			t.Errorf("elsewhere 的「%s」已經不在 protocol.md §5.3：刪掉它", item)
+		}
+	}
+	// §6.2 關線碼表寫的秒數也是同一組常數。
+	closeTable := section(t, doc, "### 6.2 關線碼")
+	for _, s := range []string{
+		fmt.Sprintf("閒置：伺服器 %d 秒沒收到任何訊息", sec(idleTimeout)),
+		fmt.Sprintf("連上之後 %d 秒內沒收到 `Hello`", sec(helloTimeout)),
+	} {
+		if !strings.Contains(closeTable, s) {
+			t.Errorf("protocol.md §6.2 找不到「%s」", s)
+		}
 	}
 }

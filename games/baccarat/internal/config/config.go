@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -104,6 +105,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
+	if err = checkOrigins(c.AllowedOrigins); err != nil {
+		return c, fmt.Errorf("MR_ALLOWED_ORIGINS: %w", err)
+	}
 	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
 	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
@@ -379,6 +383,28 @@ func parseProxies(items []string) ([]netip.Addr, error) {
 	return out, nil
 }
 
+// notOurs 是一定不是我們網站的來源：.invalid 是保留給「不存在」的頂級網域（RFC 2606）。允許來源清單裡的樣式比對得到它，
+// 就等於任何網站都能開 WebSocket 連進來（#114 的 P-08）。websocket 套件用 path.Match 比對、不分大小寫；樣式含 "://" 時
+// 比的是「協定://主機」，否則只比主機（含埠號），所以兩種寫法、有沒有埠號都試。
+var notOurs = []string{"not-ours.invalid", "not-ours.invalid:1", "https://not-ours.invalid", "http://not-ours.invalid:1"}
+
+// checkOrigins 擋下會放行任何網站的樣式（例如 *、*.*、*://*）與寫錯的樣式：寫錯的樣式要到有人跨來源連線時才失敗，
+// 而且每一條都失敗。套件的說明也寫明不要用 * 放行所有來源。
+func checkOrigins(patterns []string) error {
+	for _, p := range patterns {
+		for _, probe := range notOurs {
+			ok, err := path.Match(strings.ToLower(p), probe)
+			if err != nil {
+				return fmt.Errorf("樣式 %q 寫錯了: %w", p, ErrInvalid)
+			}
+			if ok {
+				return fmt.Errorf("樣式 %q 連 %s 都放行，等於任何網站都能連進來: %w", p, probe, ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
+
 // list 把逗號分隔的值切開，去掉空白與空項。
 func list(s string) []string {
 	var out []string
@@ -404,8 +430,12 @@ func (c Config) Masked() []any {
 	if c.SeatsPerBlock == 0 {
 		perBlock = "規格值" // 沒給：用牌桌的 SEATS_PER_BLOCK（table.md §3）
 	}
+	origins := "只允許同源"
+	if len(c.AllowedOrigins) > 0 {
+		origins = strings.Join(c.AllowedOrigins, ",")
+	}
 	return []any{
-		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode,
+		"addr", c.Addr, "admin_addr", c.AdminAddr, "web_dir", c.WebDir, "test_mode", c.TestMode, "allowed_origins", origins,
 		"guest_per_min", c.GuestPerMin, "jwt_secret", "***",
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources, "seats_per_block", perBlock,

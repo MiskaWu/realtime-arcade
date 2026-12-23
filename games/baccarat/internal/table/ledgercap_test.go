@@ -90,7 +90,7 @@ func (r *rig) smallLedger(l ledger.Limits) {
 	r.c.cfg.Ledger = r.led
 }
 
-// 只看不押、一直在座的玩家，帳本到了玩家數上界時也不會被移除：新玩家一個個進來押一注又離開，他的積分照樣在，也押得了注。
+// 只看不押、一直在座的玩家，帳本到了玩家數上界時也不會被移除：新玩家一個個進來押注又離開，他的積分照樣在，也押得了注。
 func TestSeatedWatcherKeepsAccount(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -99,6 +99,8 @@ func TestSeatedWatcherKeepsAccount(t *testing.T) {
 	for i := range 6 {
 		p := ledger.PlayerID(fmt.Sprintf("guest-%d", i))
 		r.join(p)
+		// 閒、莊各押一注，餘額不會比初始多：比初始多的玩家不移除（#114 的 P-11），帳本就會滿、後面的人進不來
+		r.mustBet(p, pb.Area_AREA_PLAYER, 100)
 		r.mustBet(p, pb.Area_AREA_BANKER, 100)
 		r.leave(p)
 		r.toResult()
@@ -147,6 +149,51 @@ func TestSeatedPlayerKeepsAccountMidRound(t *testing.T) {
 		t.Fatalf("發出的積分 %d（%v），應為 %d 份：alice 被移出後又重新發了一次", g, err, 1+sybils)
 	}
 	r.mustBet(alice, pb.Area_AREA_BANKER, 100)
+}
+
+// 贏過、離開了牌桌的玩家，不會被一批新身分擠出帳本（#114 的 P-11）：新身分一位位進桌、各押一注真的扣了款、離開，
+// 把帳本的玩家數一直頂在上界；她回來時餘額還是離開時的那些，沒有被換成一份新的初始積分。
+func TestWinnerKeepsAccountAfterLeaving(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.smallLedger(ledger.Limits{KeepRounds: 12, MaxBets: 1000, MaxPlayers: 3, MaxForgotten: 10})
+	r.join(bob) // 一直在座、不押，讓牌桌一局局開下去；在座的不會被移除
+	r.join(alice)
+	for i := 0; r.balance(alice) <= ledger.NewPlayerGrant; i++ {
+		if i == 20 {
+			t.Fatal("alice 押了 20 局閒都沒有贏過初始積分，測試沒有意義")
+		}
+		r.mustBet(alice, pb.Area_AREA_PLAYER, 100)
+		r.toResult()
+		r.step(ResultHold)
+	}
+	won := r.balance(alice)
+	r.leave(alice)
+	const sybils = 12
+	behind := 0
+	for i := range sybils {
+		p := ledger.PlayerID(fmt.Sprintf("sybil-%d", i))
+		r.join(p)
+		// 閒、莊各押一注：開閒或和局回到初始積分，開莊少 5，不會比初始多
+		r.mustBet(p, pb.Area_AREA_PLAYER, 100)
+		r.mustBet(p, pb.Area_AREA_BANKER, 100)
+		r.leave(p)
+		r.toResult()
+		r.step(ResultHold)
+		if r.balance(p) < ledger.NewPlayerGrant {
+			behind++
+		}
+	}
+	if behind == 0 {
+		t.Fatal("沒有一位新身分的餘額比初始少，帳本一直有餘額沒變的可以先移除，測試沒有意義")
+	}
+	r.join(alice)
+	if got := r.balance(alice); got != won {
+		t.Fatalf("alice 回來時餘額 %d，離開時是 %d：被擠出帳本、重新發了一份", got, won)
+	}
+	if g, err := r.led.Granted(t.Context()); err != nil || g != (2+sybils)*ledger.NewPlayerGrant {
+		t.Fatalf("發出的積分 %d（%v），應為 %d 份：alice 被移出後又重新發了一次", g, err, 2+sybils)
+	}
 }
 
 // 開局就在座的玩家保有自己的 64 筆額度：別人同一局輪流進出、用積分 0 的注（檢查 6 被拒、記入去重紀錄，不經過帳本、不花積分）
