@@ -1,5 +1,12 @@
 // 主畫面（設計稿甲「霓虹夜街」）：把狀態畫出來，把玩家的操作交出去。
-import { blocked, broke, holdAfterLanding, shownBalance, totalBet } from '../state/game';
+import {
+  balancePending,
+  blocked,
+  broke,
+  holdAfterLanding,
+  shownBalance,
+  totalBet,
+} from '../state/game';
 import type { State } from '../state/game';
 import type { Round, TitleView, Win } from '../shared/domain';
 import {
@@ -603,9 +610,19 @@ export class View {
     if (e.textContent !== t) e.textContent = t;
   }
 
-  /** 餘額和贏分欄同一刻寫上贏分（§12.3）：慶祝還在跑分時扣掉還沒揭曉的那一筆，看板還在跑就不先透露結果。 */
+  /**
+   * 餘額和贏分欄同一刻寫上贏分（§12.3）：慶祝還在跑分時扣掉還沒揭曉的那一筆，看板還在跑就不先透露結果。
+   * 畫面上的餘額還沒對上帳時，兩欄標 aria-busy="true"（讀屏先不念跑到一半的數字）；部署後的檢查與 e2e 等它變回 false 才讀，
+   * 演出的時序只寫在這裡（lessons L-1610）。
+   */
   private renderBalance(s: State): void {
-    this.text('.bal .num', fmt(shownBalance(s, this.fx.unrevealed)));
+    const unrevealed = this.fx.unrevealed;
+    this.text('.bal .num', fmt(shownBalance(s, unrevealed)));
+    const busy = String(balancePending(s, unrevealed));
+    for (const sel of ['.bal .num', '.win .num']) {
+      const e = must(this.root, sel);
+      if (e.getAttribute('aria-busy') !== busy) e.setAttribute('aria-busy', busy);
+    }
   }
 
   /** 看板跑分中的贏分欄（§12.3）：字比數字小、用次要色，包在一層裡，行高照數字的留著，總贏分寫上去時標籤不會跳。 */

@@ -537,6 +537,14 @@ export function shownBalance(s: State, unrevealed = 0): number {
 }
 
 /**
+ * 畫面上的餘額還沒對上帳（§12.3）：轉動中、停輪前、慶祝還沒揭曉時，畫面上寫的和帳上的不同。主畫面據此在餘額與贏分欄標
+ * aria-busy；部署後的檢查與 e2e 等它變回 false 才讀數字，不猜演出的時序（lessons L-1610）。
+ */
+export function balancePending(s: State, unrevealed: number): boolean {
+  return shownBalance(s, unrevealed) !== s.balance;
+}
+
+/**
  * 待決的局（§2.1 的 sessionStorage，第一版的做法見 §2.4）：送出的請求，連同送出時的種子期與總押注倍數。
  * 重新整理後拿這兩個核對 Welcome 帶回的局（mismatch 用的就是它們），和同一頁重連時一樣。
  */
