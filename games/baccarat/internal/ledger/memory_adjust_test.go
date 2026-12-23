@@ -35,6 +35,7 @@ func (b *book) adjusted() int64 {
 }
 
 // 玩家被 GM 調整後被移出帳本、再進來拿到新的發放：同一個 GM 鍵重送回原結果，餘額不再變（game-rules §6「GM 調整」）。
+// 補發過的玩家要等餘額掉到初始積分以下才會被移除（比初始多的不移除，#114 的 P-11）。
 func TestAdjustSurvivesEviction(t *testing.T) {
 	t.Parallel()
 	b := newBook(t, ledger.Limits{KeepRounds: 10, MaxBets: 100, MaxPlayers: 2, MaxForgotten: 10, MaxAdjustKeys: 10})
@@ -45,12 +46,17 @@ func TestAdjustSurvivesEviction(t *testing.T) {
 	b.adjust("補發給 a", credit, ledger.NewPlayerGrant+500)
 	_, err := b.Adjust(ctx, debit, nil)
 	b.want("扣 b 超過餘額", err, ledger.ErrInsufficient)
+	// a 輸掉 1,000：比初始積分少了 500，之後才可以被移除。
+	big := b.bet("a", "big", "r0", 1_000)
+	b.ok("a 扣款", b.PlaceBet(ctx, big))
+	b.ok("關閉託管", b.CloseEscrow(ctx, "r0"))
+	b.lose(big)
 	// b 的餘額沒變，先被移除；c 玩過一局之後 a 是最久沒動的，接著被移除。
 	b.ok("發積分給 c", b.Grant(ctx, "c"))
 	b.gone("b", ledger.NewPlayerGrant)
 	b.playRound("c", "r1")
 	b.ok("發積分給 d", b.Grant(ctx, "d"))
-	b.gone("a", 2*ledger.NewPlayerGrant+500)
+	b.gone("a", 2*ledger.NewPlayerGrant-500)
 	// a 再進來，拿到新的發放（擠掉餘額沒變的 d）；重送原結果，餘額不變。
 	b.ok("a 再進來", b.Grant(ctx, "a"))
 	b.adjust("重送給 a 的補發", credit, ledger.NewPlayerGrant+500)
@@ -73,7 +79,7 @@ func TestAdjustSurvivesEviction(t *testing.T) {
 	if s := b.Stats(); s.EvictedPlayers != 4 {
 		t.Fatalf("應移除 4 次（b、a、d、a），得到 %+v", s)
 	}
-	b.conserved([]ledger.PlayerID{"a", "b", "c", "d"}, []ledger.RoundID{"r1"})
+	b.conserved([]ledger.PlayerID{"a", "b", "c", "d"}, []ledger.RoundID{"r0", "r1"})
 }
 
 // GM 鍵的紀錄有上界：確定的結果（生效與三種拒絕）都佔一格，不合規定的不佔；滿了新的鍵回 ErrFull、沒有效果，已記住的照樣回原結果。

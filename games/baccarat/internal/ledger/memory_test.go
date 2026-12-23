@@ -332,6 +332,61 @@ func TestNeverEvictsSeatedPlayer(t *testing.T) {
 	b.conserved([]ledger.PlayerID{"a", "b", "c"}, nil)
 }
 
+// 餘額比初始積分多的玩家（贏來的或 GM 補發的）不會被移出帳本（#114 的 P-11、game-rules §6）：移出之後他回來只拿到一份初始積分，
+// 等於把多的那些拿走。一位贏過、離開了的玩家，就算是最久沒動的，新玩家一位位進來各輸一注也擠不掉他；只剩這種玩家時，
+// 新玩家拿不到帳戶（ErrFull），沒有任何效果。
+func TestNeverEvictsPlayerAheadOfGrant(t *testing.T) {
+	t.Parallel()
+	b := newBook(t, ledger.Limits{KeepRounds: 20, MaxBets: 1000, MaxPlayers: 2, MaxForgotten: 100, MaxAdjustKeys: 10})
+	ctx := t.Context()
+	b.ok("發積分給 a", b.Grant(ctx, "a"))
+	won := ledger.Bet{Ref: ledger.Ref{Player: "a", Bet: "w"}, Round: "w", Area: rules.AreaPlayer, Stake: 100}
+	b.ok("a 押閒", b.PlaceBet(ctx, won))
+	b.ok("關閉託管", b.CloseEscrow(ctx, "w"))
+	s, err := sim.Settle(won.Area, won.Stake, rules.Outcome(rules.AreaPlayer))
+	b.ok("結算函式", err)
+	b.ok("a 贏了", b.CloseBet(ctx, ledger.Close{Ref: won.Ref, Round: won.Round, Settlement: s}))
+	ahead := int64(ledger.NewPlayerGrant) + 100 // 不讀餘額：讀了就算動過，a 就不是最久沒動的
+	const others = 4
+	players := make([]ledger.PlayerID, 0, 1+others+2)
+	players = append(players, "a")
+	for i := range others {
+		p := ledger.PlayerID(fmt.Sprintf("x%d", i))
+		players = append(players, p)
+		b.ok("發積分給 "+string(p), b.Grant(ctx, p)) // 從第二位起要移除一位：上一位輸過一注、比 a 晚動
+		b.playRound(p, ledger.RoundID(p))
+	}
+	if got := b.balance("a"); got != ahead {
+		t.Fatalf("贏過的 a 被擠出帳本：餘額 %d，應為 %d", got, ahead)
+	}
+	if s := b.Stats(); s.EvictedPlayers != others-1 {
+		t.Fatalf("應移除 %d 位（每位新玩家擠掉上一位），得到 %+v", others-1, s)
+	}
+	// GM 補發也算多出來的積分：y 被補發之後，帳本只剩比初始多的玩家，新玩家拿不到帳戶。
+	b.ok("發積分給 y", b.Grant(ctx, "y"))
+	b.adjust("補發給 y", gm("k1", "y", 1), ledger.NewPlayerGrant+1)
+	b.want("只剩比初始多的玩家", b.Grant(ctx, "z"), ledger.ErrFull)
+	if g, _ := b.Granted(ctx); g != (2+others)*ledger.NewPlayerGrant {
+		t.Fatalf("被拒的發積分有效果：發出 %d", g)
+	}
+	if got := b.balance("a"); got != ahead {
+		t.Fatalf("a 的餘額 %d，應為 %d", got, ahead)
+	}
+	if s := b.Stats(); s.EvictedPlayers != others || s.FullPlayers != 1 {
+		t.Fatalf("計數應為移除 %d 位、拒絕 1 次，得到 %+v", others, s)
+	}
+	b.conserved(append(players, "y", "z"), roundIDsOf(players[1:], "w"))
+}
+
+// roundIDsOf 是 playRound 用玩家編號當局號的那些局，加上 extra。
+func roundIDsOf(players []ledger.PlayerID, extra ...ledger.RoundID) []ledger.RoundID {
+	out := append([]ledger.RoundID(nil), extra...)
+	for _, p := range players {
+		out = append(out, ledger.RoundID(p))
+	}
+	return out
+}
+
 // 有託管中注的玩家不移除；全部都有託管中的注時，新玩家回 ErrFull、沒有任何效果。
 func TestNeverEvictsPlayerWithOpenBets(t *testing.T) {
 	t.Parallel()

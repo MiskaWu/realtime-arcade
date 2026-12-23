@@ -267,3 +267,48 @@ func TestSeatsPerBlock(t *testing.T) {
 		})
 	}
 }
+
+// 允許來源清單（MR_ALLOWED_ORIGINS，#114 的 P-08）：會放行任何網站的樣式（`*` 之類）與寫錯的樣式都讓伺服器不啟動；
+// 正常的網域、萬用子網域照收。啟動日誌的設定摘要寫出清單，沒給時寫「只允許同源」，營運看得到正式環境放行了誰。
+func TestAllowedOrigins(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, origins string
+		want          []string
+		summary       string
+		err           error
+	}{
+		{"沒給只允許同源", "", nil, "只允許同源", nil},
+		{"網域、萬用子網域、帶埠號", " app.example.com, *.Example.com ,localhost:5173", []string{"app.example.com", "*.Example.com", "localhost:5173"}, "app.example.com,*.Example.com,localhost:5173", nil},
+		{"帶協定的網域", "https://app.example.com", []string{"https://app.example.com"}, "https://app.example.com", nil},
+		{"星號", "*", nil, "", ErrInvalid},
+		{"混在正常的網域裡", "app.example.com,*", nil, "", ErrInvalid},
+		{"任何有點的主機", "*.*", nil, "", ErrInvalid},
+		{"任何主機帶任何埠", "*:*", nil, "", ErrInvalid},
+		{"問號加星號", "?*", nil, "", ErrInvalid},
+		{"帶協定的星號", "*://*", nil, "", ErrInvalid},
+		{"https 的任何主機", "https://*", nil, "", ErrInvalid},
+		{"任何網域的頂級網域", "*.invalid", nil, "", ErrInvalid},
+		{"寫錯的樣式", "[app.example.com", nil, "", ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			c, err := Load(lookup(map[string]string{"MR_TEST_MODE": "1", "MR_ALLOWED_ORIGINS": tt.origins}))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			if !slices.Equal(c.AllowedOrigins, tt.want) {
+				t.Errorf("AllowedOrigins = %q，要 %q", c.AllowedOrigins, tt.want)
+			}
+			m := c.Masked()
+			i := slices.Index(m, any("allowed_origins"))
+			if i < 0 || i+1 >= len(m) || m[i+1] != any(tt.summary) {
+				t.Errorf("設定摘要的 allowed_origins 要是 %q：%v", tt.summary, m)
+			}
+		})
+	}
+}
