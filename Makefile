@@ -50,6 +50,8 @@ override GAMES_buf    := $(call games_with,buf)
 override GAMES_server := $(call games_with,server)
 # 共用的前端測試工具（tools/<名稱>/package.json：netsim、uicheck）。不是遊戲，不受 GAME 影響；格式、lint、L1、L4 都會跑它們自己的檢查與測試。
 override TOOLS_web    := $(patsubst tools/%/package.json,%,$(sort $(wildcard tools/*/package.json)))
+# tools/ 底下的 Python 工具（有 pyproject.toml 的目錄）：ruff 與 pytest 經 lint-py、test-py 跑，不用逐一登記。
+override TOOLS_py     := $(patsubst tools/%/pyproject.toml,%,$(sort $(wildcard tools/*/pyproject.toml)))
 # 平台模組頁面的瀏覽器測試（platform/<模組>/e2e/package.json：gm）。不受 GAME 影響；格式、lint、L4 會跑它們，L4 先建該模組的服務（bin/<模組>-server）。
 override PLATFORM_e2e := $(patsubst platform/%/e2e/package.json,%,$(sort $(wildcard platform/*/e2e/package.json)))
 # 能力宣告的守門（追蹤單 #51；lessons L-031、L-035）：宣告要和目錄樹對得上，兩個方向都擋。
@@ -237,7 +239,11 @@ lint-platform-%:
 	$(PNPM) -C platform/$*/e2e typecheck
 	$(PNPM) -C platform/$*/e2e lint
 
-lint-py: $(addprefix lint-py-,$(GAMES_py)) ## ruff（宣告了 py 的遊戲）
+lint-py: $(addprefix lint-py-,$(GAMES_py)) $(addprefix lint-pytool-,$(TOOLS_py)) ## ruff（宣告了 py 的遊戲；tools/ 底下的 Python 工具）
+
+lint-pytool-%:
+	cd tools/$* && $(UV) run ruff check .
+	cd tools/$* && $(UV) run ruff format --check .
 
 lint-py-%:
 	cd games/$*/bots/python && $(UV) run ruff check .
@@ -317,7 +323,10 @@ l1-web-%:
 l1-tool-%:
 	$(PNPM) -C tools/$* exec vitest run
 
-test-py: $(addprefix test-py-,$(GAMES_py)) ## Python bot 單元測試（宣告了 py 的遊戲）
+test-py: $(addprefix test-py-,$(GAMES_py)) $(addprefix test-pytool-,$(TOOLS_py)) ## Python 單元測試（宣告了 py 的遊戲；tools/ 底下的 Python 工具，例如閃光量測的自我測試）
+
+test-pytool-%:
+	cd tools/$* && $(UV) run pytest -q -p no:cacheprovider
 
 test-py-%:
 	cd games/$*/bots/python && $(UV) run pytest -q
@@ -388,6 +397,9 @@ TARGET   ?= local
 SCENARIO ?= tools/gameday/scenarios/default.yaml
 gameday: $(if $(filter local,$(TARGET)),$(DB_DEPS) migrate) ## 劇本裡的遊戲同時跑，bot 總帳和伺服器的帳逐筆對帳（TARGET=local；SCENARIO 換劇本；tools/gameday/README.md）
 	TARGET=$(TARGET) SCENARIO=$(SCENARIO) tools/gameday/run.sh
+
+flash: ## 老虎機慶祝的閃光錄影與量測（FLASH_SIZES=desktop portrait landscape；其他參數見 tools/flash/README.md）
+	tools/flash/run.sh $(FLASH_SIZES)
 
 ##@ 資料庫（podman）
 db-up: ## 啟動本機 postgres 容器（已在跑就略過）

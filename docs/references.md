@@ -148,6 +148,8 @@
 | golangci-lint 設定 | `.golangci.yml` 通過 `golangci-lint config verify`（v2.15.0，2026-12-05 實跑） | R | 取代原本的 golangci-lint-action：CI 改跑 `make lint-go`，版本只鎖在 `tools/go.mod` |
 | Python bot：protobuf / websockets | 7.36.2 / 17.4 | R | PyPI（需 Python ≥ 3.11） |
 | ruff / pytest | 0.17.6 / 9.2.0 | R | PyPI |
+| 閃光量測（`tools/flash`）：numpy / pillow | 2.3.5 / 12.0.0（和 `art/tools` 同版；需 Python ≥ 3.13） | R（2026-12-24 `uv lock` 從 PyPI 解出） | PyPI；ruff、pytest 同上一列 |
+| Chrome 的畫面串流（閃光錄影） | `Page.startScreencast` 每畫一幀送一次 `Page.screencastFrame`，要回 `Page.screencastFrameAck` 才送下一幀；`metadata.timestamp` 是秒，和頁面裡的 `(performance.timeOrigin + performance.now()) / 1000` 同一個時鐘 | R（2026-12-24 本機實錄：三種尺寸各約每秒 45 幀；第一幀和頁面記下的按旋轉時刻相差不到 0.05 秒，換成別的時鐘會差到以年計） | <https://chromedevtools.github.io/devtools-protocol/tot/Page/#method-startScreencast>；`games/slots/web/e2e/staging/flash-record.spec.ts` |
 | anthropics/claude-code-action（GitHub Actions 整合） | 訂閱權杖的輸入名稱是 `claude_code_oauth_token`（對應 secret `CLAUDE_CODE_OAUTH_TOKEN`，用 `claude setup-token` 產生）；範例 job 帶 `id-token: write`；`claude_args` 可傳 `--max-turns`。2026-12-08 查證。另讀一次抽驗的只有「權杖輸入名稱」與「`id-token: write`」兩點；`claude_args` 傳 `--max-turns` 與 secret 產生方式未抽驗 | D | <https://code.claude.com/docs/en/github-actions> |
 | GitHub rulesets | 有「合併前必須通過 status checks」的規則，可限定只接受特定 GitHub App 的檢查。只查證 rulesets，沒查舊制分支保護。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets> |
 | GitHub auto-merge | 需先在 repo 啟用；PR 要處於尚不能立即合併的狀態才會出現選項；操作者需 write 權限；可選 squash。2026-12-08（網頁擷取摘要，未抽驗） | D | <https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/automatically-merging-a-pull-request> |
