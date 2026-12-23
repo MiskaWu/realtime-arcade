@@ -237,13 +237,13 @@ if [[ "$gm_keys" == "$want_keys" ]]; then echo "通過：預備包的 GM 單元�
 # 依環境的設定（deploy/bundle/secrets.tsv、vars.tsv，build.sh 換掉範本的佔位行）：預備站的 GM 掛正式帳號的設定檔、把路徑告訴伺服器；
 # 經 svclink 呼叫百家樂與老虎機的 GM 監聽（ADR-0006）：每一邊各掛自己的內部連線憑據，GM 連的埠就是那款開的那個
 has_line "預備包的 GM：環境是 next（GM 服務：寫入、示範登入、正式帳號）" "$q/$project-x-gm@.container" "Environment=MR_STAGE=next"
-has_line "預備包的 GM 掛正式帳號的設定檔" "$q/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
+has_line "預備包的 GM 掛正式帳號的設定檔" "$q/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,uid=65532,gid=65532,mode=0400,target=gm_accounts"
 has_line "預備包的 GM 知道帳號檔在哪" "$q/$project-x-gm@.container" "Environment=MR_GM_ACCOUNTS=/run/secrets/gm_accounts"
 # 正式帳號的稽核紀錄（驗收 b-gm-audit-volume AV1）：放在 GM 自己的卷，重新部署還在
 has_line "預備包的 GM 把稽核紀錄放在自己的卷" "$q/$project-x-gm@.container" "Volume=$project-x-gm.volume:/var/lib/gm"
 has_line "預備包的 GM 知道狀態資料夾在卷上" "$q/$project-x-gm@.container" "Environment=MR_STATE_DIR=/var/lib/gm"
 has_line "預備包的 GM 卷名等於檔名" "$q/$project-x-gm.volume" "VolumeName=$project-x-gm"
-has_line "預備包的 GM 掛自己的內部連線憑據" "$q/$project-x-gm@.container" "Secret=${project}_svc_gm,type=mount,target=svc"
+has_line "預備包的 GM 掛自己的內部連線憑據" "$q/$project-x-gm@.container" "Secret=${project}_svc_gm,type=mount,uid=65532,gid=65532,mode=0400,target=svc"
 if [[ "$(grep -c '^Secret=' "$q/$project-x-gm@.container")" == 2 ]]; then echo "通過：預備包的 GM 只掛帳號檔與內部連線憑據兩個秘密"; else echo "失敗：預備包的 GM 應該只掛帳號檔與內部連線憑據兩個秘密"; fail=1; fi
 has_line "預備包的 GM 知道專案名（憑據的身分 gm.<專案>.internal、百家樂的位子別名）" "$q/$project-x-gm@.container" "Environment=MR_PROJECT=$project"
 has_line "預備包的 GM 只連 edge 網段裡的位址" "$q/$project-x-gm@.container" "Environment=MR_EDGE_NET=172.30.0.0/24"
@@ -251,7 +251,7 @@ has_line "預備包的 GM 連百家樂的 GM 監聽" "$q/$project-x-gm@.containe
 has_line "預備包的 GM 連老虎機的 GM 監聽" "$q/$project-x-gm@.container" "Environment=MR_GM_SLOTS_PORT=9200"
 has_line "預備包的 GM 連搶記憶體的 GM 監聽（唯讀的局紀錄查詢）" "$q/$project-x-gm@.container" "Environment=MR_GM_MEMORY_RUSH_PORT=9200"
 qb="$q/$project-x-baccarat@.container"
-has_line "預備包的百家樂掛自己的內部連線憑據" "$qb" "Secret=${project}_svc_baccarat,type=mount,target=svc"
+has_line "預備包的百家樂掛自己的內部連線憑據" "$qb" "Secret=${project}_svc_baccarat,type=mount,uid=65532,gid=65532,mode=0400,target=svc"
 has_line "預備包的百家樂：環境是 next（才開 GM 監聽）" "$qb" "Environment=MR_STAGE=next"
 has_line "預備包的百家樂開 GM 監聽，埠和 GM 連的同一個" "$qb" "Environment=MR_GM_PORT=9200"
 has_line "預備包的百家樂知道專案名（憑據的身分）" "$qb" "Environment=MR_PROJECT=$project"
@@ -259,7 +259,7 @@ has_line "預備包的百家樂的監聽綁在 edge 網段" "$qb" "Environment=M
 has_line "預備包的百家樂知道自己是哪個位子" "$qb" "Environment=MR_SLOT=%i"
 # 老虎機的 GM 監聽（games/slots/docs/spec/game-rules.md §18）：和百家樂同一個做法，三款共用一個監聽、款式在路徑裡
 qsl="$q/$project-x-slots@.container"
-has_line "預備包的老虎機掛自己的內部連線憑據" "$qsl" "Secret=${project}_svc_slots,type=mount,target=svc"
+has_line "預備包的老虎機掛自己的內部連線憑據" "$qsl" "Secret=${project}_svc_slots,type=mount,uid=65532,gid=65532,mode=0400,target=svc"
 has_line "預備包的老虎機開 GM 監聽，埠和 GM 連的同一個" "$qsl" "Environment=MR_GM_PORT=9200"
 has_line "預備包的老虎機知道專案名（憑據的身分）" "$qsl" "Environment=MR_PROJECT=$project"
 has_line "預備包的老虎機的監聽綁在 edge 網段" "$qsl" "Environment=MR_EDGE_NET=172.30.0.0/24"
@@ -368,7 +368,7 @@ has_line "預備包的百家樂開統計監聽" "$qp/$project-x-baccarat@.contai
 has_line "預備包的百家樂掛自己的營運金鑰" "$qp/$project-x-baccarat@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY"
 has_line "預備包的老虎機開統計監聽" "$qp/$project-x-slots@.container" "Environment=MR_STATS_PORT=9100"
 has_line "預備包的老虎機掛自己的營運金鑰" "$qp/$project-x-slots@.container" "Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY"
-has_line "預備包的營運後台掛自己的內部連線憑據" "$qp/$project-x-backoffice@.container" "Secret=${project}_svc_backoffice,type=mount,target=svc"
+has_line "預備包的營運後台掛自己的內部連線憑據" "$qp/$project-x-backoffice@.container" "Secret=${project}_svc_backoffice,type=mount,uid=65532,gid=65532,mode=0400,target=svc"
 has_line "預備包的營運後台掛百家樂的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT"
 has_line "預備包的營運後台掛老虎機的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS"
 # 搶記憶體沒有 GM 監聽：統計監聽用的專案名、edge 網段、位子由它自己的列給（BR16）
@@ -376,7 +376,7 @@ has_line "預備包的搶記憶體開統計監聽" "$qp/$project-memory-rush@.co
 has_line "預備包的搶記憶體帶專案名（監聽只收 <專案>.internal 的憑據）" "$qp/$project-memory-rush@.container" "Environment=MR_PROJECT=$project"
 has_line "預備包的搶記憶體帶 edge 網段（監聽綁在自己在 edge 裡的位址）" "$qp/$project-memory-rush@.container" "Environment=MR_EDGE_NET=172.30.0.0/24"
 has_line "預備包的搶記憶體帶位子" "$qp/$project-memory-rush@.container" "Environment=MR_SLOT=%i"
-has_line "預備包的搶記憶體掛自己的內部連線憑據" "$qp/$project-memory-rush@.container" "Secret=${project}_svc_memory_rush,type=mount,target=svc"
+has_line "預備包的搶記憶體掛自己的內部連線憑據" "$qp/$project-memory-rush@.container" "Secret=${project}_svc_memory_rush,type=mount,uid=65532,gid=65532,mode=0400,target=svc"
 has_line "預備包的搶記憶體掛自己的營運金鑰" "$qp/$project-memory-rush@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY"
 has_line "預備包的營運後台掛搶記憶體的營運金鑰" "$qp/$project-x-backoffice@.container" "Secret=${project}_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH"
 # 演練憑證（驗收 d-backoffice-real BR14、BR16，d-slots-drill SD1）：表上給三款各自的一行；平台服務沒有
@@ -412,7 +412,7 @@ if SECRETS_TABLE=$tmp/secrets-nomr.tsv VARS_TABLE=$tmp/vars-nomr.tsv "$here/buil
   else
     echo "通過：表上拿掉搶記憶體的列，它就沒有統計連線、GM 監聽與演練的行"
   fi
-  has_line "表上拿掉搶記憶體的列：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,target=gm_accounts"
+  has_line "表上拿掉搶記憶體的列：GM 照舊掛自己的帳號檔" "$qs/$project-x-gm@.container" "Secret=${project}_gm_accounts,type=mount,uid=65532,gid=65532,mode=0400,target=gm_accounts"
   for u in "$project-x-baccarat@.container" "$project-x-slots@.container"; do
     if cmp -s "$qs/$u" "$tmp/gm/$project/quadlet/$u"; then echo "通過：表上只少搶記憶體的列，${u%@.container} 一個位元組都不差"; else echo "失敗：表上只少搶記憶體的列，$u 卻變了"; fail=1; fi
   done
@@ -431,7 +431,7 @@ printf '# 空表\n' >"$tmp/empty.tsv"
 prod_svcs=(baccarat memory-rush slots gm backoffice)
 # prod_game <代號（底線）>：一款遊戲在正式環境多的行
 prod_game() {
-  printf '%s\n' "Secret=arcade_svc_$1,type=mount,target=svc" "Secret=arcade_ops_key_$1,type=env,target=MR_OPS_KEY" \
+  printf '%s\n' "Secret=arcade_svc_$1,type=mount,uid=65532,gid=65532,mode=0400,target=svc" "Secret=arcade_ops_key_$1,type=env,target=MR_OPS_KEY" \
     "Secret=arcade_drill_key_$1,type=env,target=MR_DRILL_KEY" \
     Environment=MR_STATS_PORT=9100 Environment=MR_PROJECT=arcade Environment=MR_EDGE_NET=172.30.0.0/24 Environment=MR_SLOT=%i
 }
@@ -440,7 +440,7 @@ prod_want() {
     baccarat) prod_game baccarat ;;
     memory-rush) prod_game memory_rush ;;
     slots) prod_game slots ;;
-    backoffice) printf '%s\n' Secret=arcade_svc_backoffice,type=mount,target=svc \
+    backoffice) printf '%s\n' Secret=arcade_svc_backoffice,type=mount,uid=65532,gid=65532,mode=0400,target=svc \
       Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT Secret=arcade_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS \
       Secret=arcade_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH ;;
     gm) ;;
@@ -729,6 +729,21 @@ bad_games "沒有搶記憶體（資料庫是它的）" "memory-rush" baccarat sl
 bad_games "服務名稱不合法" "服務名稱" memory-rush "../x"
 bad_games "同一款給兩次" "兩次" memory-rush slots slots
 bad_games "不認得的服務" "既不是" memory-rush nope
+
+# 掛成檔案的秘密只給服務的使用者讀（#206）：podman 預設 0444，容器裡任何程序都讀得到。上面每一包產生得出來的部署包，
+# 每一行掛成檔案的秘密都要帶 uid、gid（映像的 USER，Dockerfile）與 mode=0400
+app_user=$(sed -nE 's/^USER ([0-9]+):([0-9]+)$/\1:\2/p' "$here/../../Dockerfile")
+if [[ "$app_user" != 65532:65532 ]]; then
+  echo "失敗：Dockerfile 的 USER 是「$app_user」，和 per-env.sh 給掛成檔案的秘密的 uid、gid（65532）不同"; fail=1
+fi
+mounts=$(find "$tmp" -path "$tmp/bad*" -prune -o -name '*.container' -print0 | xargs -0 grep -h '^Secret=.*type=mount' | sort -u)
+if [[ -z "$mounts" ]]; then
+  echo "失敗：產生的部署包裡沒有掛成檔案的秘密，無從檢查"; fail=1
+elif loose=$(grep -vE '^Secret=[a-z0-9-]+_[a-z0-9_]+,type=mount,uid=65532,gid=65532,mode=0400,target=[a-z0-9_]+$' <<<"$mounts"); then
+  echo "失敗：掛成檔案的秘密要帶 uid=65532,gid=65532,mode=0400："; sed 's/^/  /' <<<"$loose"; fail=1
+else
+  echo "通過：產生的部署包裡 $(wc -l <<<"$mounts" | tr -d ' ') 種掛成檔案的秘密都只給服務的使用者讀（0400）"
+fi
 
 
 ((fail)) && { echo "check.test.sh：有失敗"; exit 1; }

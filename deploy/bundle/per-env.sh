@@ -2,7 +2,7 @@
 # 依環境的單元設定：只在某個環境、只給某個服務的秘密（deploy/bundle/secrets.tsv）與環境變數（deploy/bundle/vars.tsv），
 # 欄位的意思寫在各表的開頭。每次先驗兩張表，任何一列不合就失敗，不猜。
 # 用法：per-env.sh lines <next|prod> <服務> <專案>   這個服務在這個環境的單元要多的幾行，一行一個（build.sh 換掉範本的 __PER_ENV__）：
-#                                                    先是秘密 Secret=<專案>_<秘密名稱>,type=<掛法>,target=<目標>，mount 有路徑變數時再一行
+#                                                    先是秘密 Secret=<專案>_<秘密名稱>,type=<掛法>,target=<目標>（mount 在 target 前多 uid、gid、mode，見 mount_opts），mount 有路徑變數時再一行
 #                                                    Environment=<路徑變數>=/run/secrets/<目標>；再是變數 Environment=<變數>=<值>
 #                                                    （值裡的 __PROJECT__ 換成專案名稱）；沒有就什麼都不印
 #       per-env.sh all <專案>                       每個環境、每個服務要多的行，一行一個「<環境>\t<服務>\t<行>」（範本檢查 lint.sh 用）
@@ -208,13 +208,19 @@ for r in "${vrows[@]}"; do
   [[ ! "$var" =~ ^MR_DRILL_KEY($|_) ]] || die "$where：$var 是演練憑證，只從 ${stable#"$root/"} 掛（秘密），不寫成變數"
 done
 
+# 掛成檔案的秘密只給容器裡跑服務的使用者讀（#206）：podman 預設 0444，容器裡任何程序都讀得到。
+# uid、gid 是映像的 USER（Dockerfile，check.test.sh 核對兩邊相同）；平台的單元檢查收 uid=、gid=、mode=（aws-infra tenant-unit-check）
+mount_opts=uid=65532,gid=65532,mode=0400
+
 # emit <環境> <服務> <專案>：這個服務在這個環境的單元要多的幾行（秘密在前、變數在後）
 emit() {
-  local r env svc name mode target var value
+  local r env svc name mode target var value opts
   for r in "${srows[@]}"; do
     IFS=$'\t' read -r env svc name mode target var <<<"$r"
     [[ "$env" == "$1" && "$svc" == "$2" ]] || continue
-    echo "Secret=$3_$name,type=$mode,target=$target"
+    opts=''
+    [[ "$mode" != mount ]] || opts=,$mount_opts
+    echo "Secret=$3_$name,type=$mode$opts,target=$target"
     if [[ "$var" != - ]]; then echo "Environment=$var=/run/secrets/$target"; fi
   done
   for r in "${vrows[@]}"; do

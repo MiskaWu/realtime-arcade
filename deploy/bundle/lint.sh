@@ -378,7 +378,7 @@ for e in next prod; do
       case "$l" in
         Environment=*) k=${l#Environment=} k=${k%%=*} kk="var $k" ;;
         Secret=*,type=env,target=*) k=${l##*target=} kk="var $k" ;;
-        Secret=*,type=mount,target=*) k=${l##*target=} kk="file $k" ;;
+        Secret=*,type=mount,uid=65532,gid=65532,mode=0400,target=*) k=${l##*target=} kk="file $k" ;;
         *) err "$s（$e）" "依環境的設定產生了認不得的行：$l"; continue ;;
       esac
       ! grep -qxF "$kk" <<<"$have" || err "$s（$e）" "依環境的設定給的 $k 和範本 ${holders[0]} 已經寫的重複（一個變數、一個檔只有一個來源）"

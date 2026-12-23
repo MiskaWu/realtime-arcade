@@ -305,7 +305,7 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 | 約定 | 平台的依據 | 我們這邊怎麼守 |
 |---|---|---|
 | 版面：`quadlet/` 放單元檔；根目錄放 `site.caddy`、`backup.sh`（平台另收 `hourly.sh`，我們沒有）；整包不能有符號連結；`quadlet/` 裡不能有隱藏檔、檔名以 `<專案>-` 或 `<專案>.` 開頭 | tenant-deploy 解包後的檢查；host-platform 「部署包」「命名」兩列 | 選法表 `files.sh` 只收這個版面，封裝工具不收符號連結與隱藏檔；`check.test.sh` 解開 `build.sh` 實際打出的壓縮檔比對版面（測試先替範本副本加上延伸屬性、換 umask 與檔案時間，產生的封裝檔照樣逐位元組相同） |
-| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,target=<檔名>`（podman 的預設掛法，ADR-0006 決策 10；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `lint.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
+| 秘密：`Secret=<專案>_<名稱>,type=env,target=<變數>`，或掛成檔案的 `Secret=<專案>_<名稱>,type=mount,uid=65532,gid=65532,mode=0400,target=<檔名>`（ADR-0006 決策 10；只給映像的 USER 讀，podman 預設 0444 是容器裡任何程序都讀得到，#206；平台的單元檢查 `tenant-unit-check` 收 `uid=`、`gid=`、`mode=`；平台照樣同步，推論，第一次部署預備站時驗） | tenant-deploy 第 2 段；host-platform 「秘密」那列 | `lint.sh` 擋其他寫法；掛成檔案的只來自「依環境的設定」 |
 | 換版：範本單元 `<專案>-<服務>@.container`，`ContainerName` 與 edge 上的別名（`Network=edge.network:alias=…`）帶 `-%i`，要有 `HealthCmd` 與 `Notify=healthy`；新位子健康才停舊位子；站台檔兩個位子都列 | host-platform 「範本單元：換版不斷線」；tenant-deploy 第 4 段 | `lint.sh`；`site-check.sh`；`site.test.sh` |
 | edge-caddy 在 `edge` 網路固定是 `172.30.0.2`，其他容器從 `.128` 起分配 | host-platform 開頭的主機配置 | `MR_TRUSTED_PROXIES` 只寫這個位址，`lint.sh` 擋其他寫法 |
 | edge-caddy 的全域設定：`trusted_proxies static <Cloudflare 的網段>`、`client_ip_headers CF-Connecting-IP`，沒開 strict | host-platform 「Cloudflare 代理」 | `site.test.sh` 用同樣形狀的全域設定實跑：前一跳是可信代理（橘色雲）時伺服器收到 `CF-Connecting-IP` 的值；用戶端直連（灰色雲）時偽造的 `CF-Connecting-IP`、`X-Forwarded-For`、`X-Real-IP` 都影響不了伺服器採用的來源位址。另有負面對照：只信任前一跳、不設 `client_ip_headers` 也不開 strict，伺服器收到偽造的 `X-Forwarded-For` 最左值 |
