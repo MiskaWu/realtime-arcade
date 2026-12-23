@@ -149,6 +149,50 @@ func TestTrustedProxies(t *testing.T) {
 	}
 }
 
+// WebSocket 的 Origin 白名單（#114 P-08）：比對是萬用字元（path.Match），寫成 `*` 等於任何網站都能替玩家開連線，
+// 所以只收寫死的主機（可帶 scheme），含萬用字元就拒絕啟動；收下的清單印在啟動日誌，寫錯時看得到。
+func TestAllowedOrigins(t *testing.T) {
+	tests := []struct {
+		name string
+		val  string
+		want []string
+		err  error
+	}{
+		{"預設：只允許同源", "", nil, nil},
+		{"寫死的主機，去空白與空項", " game.example , https://play.example:8443 ,", []string{"game.example", "https://play.example:8443"}, nil},
+		{"星號", "*", nil, ErrInvalid},
+		{"子網域萬用", "*.game.example", nil, ErrInvalid},
+		{"問號", "game.exampl?", nil, ErrInvalid},
+		{"字元集", "game.[a-z]xample", nil, ErrInvalid},
+		{"跳脫字元", `game\.example`, nil, ErrInvalid},
+		{"帶 scheme 的萬用", "https://*", nil, ErrInvalid},
+		{"一項不合法就整份拒絕", "game.example,*", nil, ErrInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := map[string]string{"MR_JWT_SECRET": realSecret}
+			if tt.val != "" {
+				env["MR_ALLOWED_ORIGINS"] = tt.val
+			}
+			c, err := Load(lookup(env))
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("err = %v，要 %v", err, tt.err)
+			}
+			if err != nil {
+				return
+			}
+			if !slices.Equal(c.AllowedOrigins, tt.want) {
+				t.Errorf("AllowedOrigins = %v，要 %v", c.AllowedOrigins, tt.want)
+			}
+			m := c.Masked()
+			i := slices.Index(m, any("allowed_origins"))
+			if i < 0 || i+1 >= len(m) || m[i+1] != fmt.Sprint(tt.want) {
+				t.Errorf("啟動日誌要印出白名單 allowed_origins=%v，實際 %v", tt.want, m)
+			}
+		})
+	}
+}
+
 // 統計監聽（platform/opsmetrics/SPEC.md §2、ADR-0006；驗收 m-arcadeops-stats T2、m-ops-svclink）：沒有 MR_STATS_PORT 就不開；
 // 有的話營運金鑰、edge 網段（/24 或更窄的 IPv4）、專案、位子都要給，埠不和公開埠、管理埠相同，
 // 金鑰至少 32 位元組，上一把不能單獨給；憑據固定讀 /run/secrets/svc。
