@@ -15,10 +15,17 @@
 #   只靠「名稱不在允許清單」兜底的寫法就漏了（#62 第二輪 M-2，lessons L-303）。
 # 反過來，允許清單裡的名稱與看起來像部署識別碼的名稱（結尾 _ROLE、_REPOSITORY、_BUCKET、_HOST_ID、_HEALTH_URLS）
 # 不准用 vars 讀：同一個名稱只能是秘密（lessons L-302）。名稱一樣不分大小寫：運算式的屬性名不分大小寫，vars.arcade_next_push_role 也讀得到。
+# 不具名地讀 vars（toJSON(vars)、vars[運算式]、vars.*）一樣擋：名稱是組出來的，比對不到。
+# 比對的是 YAML 解析後的值（#114 P-20、lessons L-022）：註解由解析器去掉，多行區塊與引號裡的 # 照舊在；YAML 的跳脫（\x5F 這類）先還原；
+# format() 的參數全是字面字串時，連同組出來的結果一起比對。長效金鑰的名稱另外掃原檔，註解裡寫到也擋。解析不了的檔不放行。
+# 文字比對擋不住的寫法（workflow 呼叫的 .sh、從別的值組出名稱）見 lessons L-303 的「缺口」。
 # CHECK_ROOT 可指定 repo 根目錄（腳本測試用）。
 set -uo pipefail
-root=${CHECK_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
+here="$(cd "$(dirname "$0")" && pwd)"
+root=${CHECK_ROOT:-$here/..}
 cd "$root" || exit 1
+# shellcheck source=scripts/lib/yq-json.sh
+source "$here/lib/yq-json.sh" || exit 1 # yq_json：解析成 JSON，stderr 不混進輸出（lessons L-024）
 deployed=(ARCADE_NEXT_PUSH_ROLE ARCADE_NEXT_DEPLOY_ROLE ARCADE_NEXT_REPOSITORY ARCADE_PUSH_ROLE ARCADE_DEPLOY_ROLE ARCADE_REPOSITORY
   DEPLOY_BUCKET DEPLOY_HOST_ID TENANT_HEALTH_URLS)
 drill=(ARCADE_NEXT_DRILL_KEY_BACCARAT ARCADE_NEXT_DRILL_KEY_SLOTS ARCADE_NEXT_DRILL_KEY_MEMORY_RUSH ARCADE_DRILL_KEY_BACCARAT ARCADE_DRILL_KEY_SLOTS ARCADE_DRILL_KEY_MEMORY_RUSH)
@@ -26,14 +33,31 @@ drill=(ARCADE_NEXT_DRILL_KEY_BACCARAT ARCADE_NEXT_DRILL_KEY_SLOTS ARCADE_NEXT_DR
 drill_file() { if [[ "$1" == ARCADE_NEXT_* ]]; then echo .github/workflows/image.yml; else echo .github/workflows/release.yml; fi; }
 allowed=(GITHUB_TOKEN CLAUDE_CODE_OAUTH_TOKEN "${deployed[@]}" "${drill[@]}")
 secret_like="$(IFS='|'; echo "${allowed[*]}")|[A-Za-z0-9_]*(_ROLE|_REPOSITORY|_BUCKET|_HOST_ID|_HEALTH_URLS)"
-banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY' # 比對時不分大小寫
+banned='AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|aws-access-key-id|aws-secret-access-key|aws-session-token|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CREDENTIALS|GCP_SA_KEY|credentials_json|AZURE_CREDENTIALS|AZURE_CLIENT_SECRET|ANTHROPIC_API_KEY|\.aws/credentials|AWS_SHARED_CREDENTIALS_FILE|credential_process|configure[[:space:]]+import' # 比對時不分大小寫
+# 解析後的文字：每個鍵、每個純量值各自成行（多行的值照原樣分行），再附上 format() 用字面參數組出來的結果。
+# 運算式的函式名不分大小寫；字面字串是單引號，參數 {0}、{1}… 照位置代入。
+defs='
+  def lit: "'"'"'([^'"'"']*)'"'"'";
+  def render: [scan("(?i)format\\(\\s*" + lit + "((?:\\s*,\\s*" + lit + ")*)\\s*\\)")] | .[]
+    | . as [$fmt, $rest] | [$rest | scan(lit) | .[0]] as $a
+    | reduce range($a | length) as $i ($fmt; gsub("\\{\($i)\\}"; $a[$i]));'
+flat="$defs"' (paths | .[-1] | strings), (.. | scalars | tostring), ((paths | .[-1] | strings), (.. | strings) | render)'
+# 只有值（不含鍵），給不具名取用的檢查；鍵 secrets 底下直接是值（secrets: inherit）另外印成一行「secrets: <值>」
+values="$defs"' (.. | scalars | tostring), (.. | strings | render),
+  (paths(scalars) as $p | select(($p[-1] | strings | ascii_downcase) == "secrets") | "secrets: \(getpath($p))")'
 
 shopt -s nullglob globstar
 files=(.github/workflows/*.yml .github/workflows/*.yaml .github/actions/**/*.yml .github/actions/**/*.yaml)
 bad=0
 for f in "${files[@]}"; do
+  if ! yq_json "$f"; then echo "$f 無法解析成單一份 YAML 文件，無從檢查（解析不了的檔不放行）："; sed 's/^/  /' <<<"$json_err"; bad=1; continue; fi
+  if ! parsed=$(jq -r "$flat" <<<"$json") || ! vals=$(jq -r "$values" <<<"$json"); then
+    echo "$f 解析後的值取不出來，無從檢查"; bad=1; continue
+  fi
   if hits=$(grep -inE "$banned" "$f"); then
     echo "$f 用了長效金鑰（雲端一律走 OIDC；Claude 用訂閱憑證）："; sed 's/^/  /' <<<"$hits"; bad=1
+  elif hits=$(grep -iE "$banned" <<<"$parsed"); then
+    echo "$f 用了長效金鑰（解析後才看得到：YAML 的跳脫或 format() 組出來的名稱；雲端一律走 OIDC）："; sed 's/^/  /' <<<"$hits"; bad=1
   fi
   while IFS= read -r name; do
     ok=0; for a in "${allowed[@]}"; do [[ "$name" == "$a" ]] && ok=1; done
@@ -41,15 +65,22 @@ for f in "${files[@]}"; do
     for a in "${drill[@]}"; do
       [[ "$name" != "$a" || "$f" == "$(drill_file "$a")" ]] || { echo "$f 引用了演練憑證 secrets.$name：這把只能在 $(drill_file "$a") 引用"; bad=1; }
     done
-  done < <(grep -oiE 'secrets\.[A-Za-z0-9_]+' "$f" | sed -E 's/^[^.]*\.//' | sort -u)
-  # 不具名的取用（toJSON(secrets)、secrets[…]、secrets: inherit）會繞過允許清單：去掉註解、具名引用與「secrets:」對映鍵後，
-  # 只要還看得到 secrets 這個字就擋。運算式的 context 名稱不分大小寫（SECRETS.X、toJSON(Secrets) 一樣讀得到），先轉小寫再比；
+  done < <({ grep -oiE 'secrets\.[A-Za-z0-9_]+' "$f"; grep -oiE 'secrets\.[A-Za-z0-9_]+' <<<"$parsed"; } | sed -E 's/^[^.]*\.//' | sort -u)
+  # 不具名的取用（toJSON(secrets)、secrets[…]、secrets.*、secrets: inherit）會繞過允許清單：解析後的值去掉具名引用後，
+  # 只要還看得到 secrets 這個字就擋（鍵不算：對映鍵 secrets: 底下的具名傳遞照常，直接是值的另外印成「secrets: <值>」）。
+  # 運算式的 context 名稱不分大小寫（SECRETS.X、toJSON(Secrets) 一樣讀得到），先轉小寫再比；
   # 上面具名的取用也不分大小寫地抓，名稱大小寫和允許清單不同就當成不在清單。
-  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | tr '[:upper:]' '[:lower:]' | sed -E 's/secrets\.[a-z0-9_]+//g; /^[[:space:]]*secrets:[[:space:]]*$/d' | grep -nE '(^|[^A-Za-z0-9_-])secrets([^A-Za-z0-9_.-]|$)'); then
-    echo "$f 不具名地取用秘密（toJSON(secrets)、secrets[…]、secrets: inherit 都無法檢查）："; sed 's/^/  /' <<<"$hits"; bad=1
+  lower=$(tr '[:upper:]' '[:lower:]' <<<"$vals")
+  if hits=$(sed -E 's/secrets\.[a-z0-9_]+//g' <<<"$lower" | grep -E '(^|[^a-z0-9_-])secrets([^a-z0-9_-]|$)'); then
+    echo "$f 不具名地取用秘密（toJSON(secrets)、secrets[…]、secrets.*、secrets: inherit 都無法檢查；只是文字寫到 secrets，例如步驟名稱，也會擋，換個說法即可）："
+    sed 's/^/  /' <<<"$hits"; bad=1
   fi
-  if hits=$(sed -E 's/(^|[[:space:]])#.*$//' "$f" | grep -inE "vars(\.|\[[[:space:]]*['\"])($secret_like)([^A-Za-z0-9_]|$)"); then
+  if hits=$(grep -iE "vars(\.|\[[[:space:]]*['\"])($secret_like)([^A-Za-z0-9_]|$)" <<<"$vals"); then
     echo "$f 用 vars 讀秘密或部署識別碼（步驟標頭會在 add-mask 之前印出原值，要改成 secrets.<名稱>）："; sed 's/^/  /' <<<"$hits"; bad=1
+  fi
+  if hits=$(sed -E "s/vars\.[a-z0-9_]+//g; s/vars\[[[:space:]]*'[a-z0-9_]+'[[:space:]]*\]//g" <<<"$lower" | grep -E '(^|[^a-z0-9_-])vars([^a-z0-9_-]|$)'); then
+    echo "$f 不具名地讀 vars（toJSON(vars)、vars[運算式]、vars.* 組出的名稱無法檢查；只是文字寫到 vars 也會擋，換個說法即可）："
+    sed 's/^/  /' <<<"$hits"; bad=1
   fi
 done
 ((bad)) && exit 1

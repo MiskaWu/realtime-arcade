@@ -41,6 +41,38 @@ expect_out 1 "workflow 金鑰：大寫的 SECRETS 取用不在允許清單的秘
 printf 'jobs:\n  a:\n    env: { ALL: "${{ toJSON(Secrets) }}" }\n' >"$d/.github/workflows/bad.yml"
 expect 1 "workflow 金鑰：toJSON(Secrets) 大小寫混寫" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
 
+# 比對 YAML 解析後的值（#114 P-20）：多行區塊與引號裡的 # 不是註解，YAML 的跳脫會還原，format() 組得出名稱
+printf 'jobs:\n  a:\n    steps:\n      - run: |\n          echo "x #${{ toJSON(secrets) }}"\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：多行區塊裡 # 後面的 toJSON(secrets)" "toJSON(secrets)" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf "jobs:\n  a:\n    steps:\n      - run: 'echo x #\${{ toJSON(secrets) }}'\n" >"$d/.github/workflows/bad.yml"
+expect 1 "workflow 金鑰：引號裡 # 後面的 toJSON(secrets)" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - run: |\n          echo "x #${{ vars.ARCADE_PUSH_ROLE }}"\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：多行區塊裡 # 後面的 vars 部署識別碼" "vars.ARCADE_PUSH_ROLE" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - run: echo ok # ${{ toJSON(secrets) }} 與 ${{ vars.ARCADE_PUSH_ROLE }} 只在 YAML 註解裡\n' >"$d/.github/workflows/bad.yml"
+expect 0 "workflow 金鑰：YAML 真正的註解裡寫到 toJSON(secrets)、vars 不算" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env:\n          "AWS\\x5FACCESS_KEY_ID": "${{ secrets.DEPLOY_BUCKET }}"\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：YAML 跳脫的環境變數名" "AWS_ACCESS_KEY_ID" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf "jobs:\n  a:\n    steps:\n      - env: { K: \"\${{ secrets.DEPLOY_HOST_ID }}\" }\n        run: aws configure set \${{ format('aws_{0}', 'secret_access_key') }} \"\$K\"\n" >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：format() 組出金鑰的設定鍵" "aws_secret_access_key" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf "jobs:\n  a:\n    steps:\n      - run: aws configure set \${{ FORMAT('{1}_{0}', 'access_key_id', 'AWS') }} x\n" >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：大寫的 FORMAT 換參數順序組出金鑰的設定鍵" "AWS_access_key_id" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+for k in 'echo "$C" >~/.aws/credentials' 'export AWS_SHARED_CREDENTIALS_FILE=c' 'echo credential_process=x >>c' 'aws configure import --csv file://c'; do
+  printf 'jobs:\n  a:\n    steps:\n      - env: { C: "${{ secrets.DEPLOY_BUCKET }}" }\n        run: %s\n' "$k" >"$d/.github/workflows/bad.yml"
+  expect 1 "workflow 金鑰：借允許的秘密寫雲端憑證檔（$k）" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+done
+printf 'jobs:\n  a:\n    steps:\n      - env: { R: "${{ fromJSON(toJSON(vars)).ARCADE_PUSH_ROLE }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：fromJSON(toJSON(vars)) 不具名地讀 vars" "不具名地讀 vars" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf "jobs:\n  a:\n    steps:\n      - env: { R: \"\${{ vars[format('{0}_ROLE', 'ARCADE_PUSH')] }}\" }\n        run: true\n" >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：vars[format(…)] 組出名稱" "不具名地讀 vars" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - env: { R: "${{ toJSON(vars.*) }}", S: "${{ toJSON(secrets.*) }}" }\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：物件篩選 vars.*、secrets.*" "secrets.*" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf "jobs:\n  a:\n    steps:\n      - env: { R: \"\${{ vars.AWS_REGION }}\", E: \"\${{ vars['ARCADE_NEXT_DEPLOY_ENABLED'] }}\" }\n        run: true\n" >"$d/.github/workflows/bad.yml"
+expect 0 "workflow 金鑰：具名讀一般的 vars（vars.X、vars['X']）不算不具名" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a:\n    steps:\n      - name: Check Secrets history\n        run: true\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：步驟名稱寫到 Secrets 也擋，提示說得出要換個說法" "換個說法" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+printf 'jobs:\n  a: [\n' >"$d/.github/workflows/bad.yml"
+expect_out 1 "workflow 金鑰：解析不了的檔不放行" "無法解析" env CHECK_ROOT="$d" "$here/check-workflow-secrets.sh"
+
 # 演練憑證（驗收 d-backoffice-real BR14）：遊戲的演練登入憑證，不是雲端金鑰；每款一個確切的名稱，不用樣式放行，
 # 而且預備站的只准出現在 image.yml（跑演練的 drill-next 在那裡）：別的 workflow 或 action 拿得到，就多一個會碰到它的地方
 rm -f "$d/.github/workflows/bad.yml"
