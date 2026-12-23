@@ -51,6 +51,13 @@ const JOIN_RETRIES = 20;
 const RESULT_DELAY_MS = 500;
 /** 空白鍵看實體鍵（code），不看字元（key）：macOS 按著 Option 時字元會變，按下和放開就對不起來。 */
 const SPACE = 'Space';
+/** 結算防誤觸要記的按鍵：會按到有焦點的按鈕的那幾個。 */
+const HELD_KEYS: readonly string[] = [SPACE, 'Enter', 'NumpadEnter'];
+/**
+ * macOS 按著 Cmd 時，瀏覽器收不到其他鍵的放開（#69）：Cmd 按下或放開，按著的鍵一律當成放開，
+ * 之後要重新按才算（lessons L-921）。看字元（key）：左右兩顆 Cmd 的實體鍵 code 不同。
+ */
+const META = 'Meta';
 
 /** 結算走到哪：還沒輪到 → 等 RESULT_DELAY_MS → 面板出現、按鈕先停用 → 按鈕開放。 */
 type ResultStage = 'none' | 'delay' | 'guarded' | 'open';
@@ -568,8 +575,10 @@ export class Game {
   private trackHeld(): void {
     const clock = this.deps.clock;
     const pointer = (id: number): string => `pointer${String(id)}`;
-    const isKey = (code: string): boolean =>
-      code === SPACE || code === 'Enter' || code === 'NumpadEnter';
+    const isKey = (code: string): boolean => HELD_KEYS.includes(code);
+    const releaseKeys = (): void => {
+      for (const k of HELD_KEYS) this.held.release(k, clock.now());
+    };
     const opts = { capture: true };
     window.addEventListener(
       'pointerdown',
@@ -593,6 +602,7 @@ export class Game {
     window.addEventListener(
       'keydown',
       (e) => {
+        if (e.key === META) releaseKeys();
         if (isKey(e.code)) this.held.press(e.code, clock.now());
       },
       opts,
@@ -600,6 +610,7 @@ export class Game {
     window.addEventListener(
       'keyup',
       (e) => {
+        if (e.key === META) releaseKeys();
         if (isKey(e.code)) this.held.release(e.code, clock.now());
       },
       opts,
@@ -632,6 +643,10 @@ export class Game {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    if (e.key === META) {
+      this.releaseKeyFire();
+      return;
+    }
     if (e.code === SPACE) {
       // 在對局中按下的空白鍵，一路按著到放開都歸開火：結算畫面在按著時出現，
       // 自動重複的 keydown 與放開的 keyup 也不會按到它有焦點的按鈕（art-direction §8）
@@ -668,7 +683,16 @@ export class Game {
     e.preventDefault();
   }
 
+  /** 見 META：空白鍵的開火當成放開。 */
+  private releaseKeyFire(): void {
+    if (this.input.spaceHeld) this.input.spaceUp();
+  }
+
   private onKeyUp(e: KeyboardEvent): void {
+    if (e.key === META) {
+      this.releaseKeyFire();
+      return;
+    }
     if (e.code !== SPACE || !this.input.spaceHeld) return;
     e.preventDefault();
     this.input.spaceUp();
