@@ -44,11 +44,13 @@ try {
   const hook = await page.evaluate(() => typeof window.__MR_TEST__);
   console.log(hook === 'undefined' ? 'testhook absent' : 'testhook present');
   if (!noticePending) {
-    const visible = await page
-      .getByTestId('points-only-notice')
-      .isVisible()
-      .catch(() => false);
-    console.log(visible ? 'notice ok' : 'notice missing');
+    // 聲明在大廳、遊戲中的膠囊、結算、驗牌各有一份，用同一個測試標記（後三份這時藏著）：只看大廳裡那一份。
+    // 只有大廳裡真的沒有才印 missing；有兩份以上或其他錯誤照實失敗，不吞成「沒有」（lessons L-922）。
+    const notice = page.locator('.lobby').getByTestId('points-only-notice');
+    const count = await notice.count();
+    if (count > 1) throw new Error(`大廳裡有 ${count} 份純積分聲明，應該只有一份`);
+    if (count === 0) console.log('notice missing');
+    else console.log((await notice.isVisible()) ? 'notice ok' : 'notice hidden');
   }
   await page.screenshot({ path: join(outDir, '1-lobby.png') });
 

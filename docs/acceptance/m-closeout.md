@@ -14,3 +14,4 @@
 | MC8 | 按著空白鍵連射時按下或放開 Cmd（Meta）：鍵盤的開火一律當成放開，之後收不到空白鍵的放開也會停火；要再開火就重新按空白鍵 | `e2e/hold-fire.spec.ts`（教訓 [L-921](../lessons/L-921.md)） |
 | MC9 | `MR_ALLOWED_ORIGINS` 只收寫死的主機，含萬用字元（`*`、`?`、`[`、`]`、`\`）就拒絕啟動；收下的清單印在「伺服器啟動」的日誌（#114 P-08，教訓 [L-919](../lessons/L-919.md)） | `internal/config/config_test.go` 的 `TestAllowedOrigins` |
 | MC10 | 超過訊息速率時規格與實作一致（#114 P-04）：伺服器先送 `Error{RATE_LIMITED}` 再以 4006 關線，用戶端退避後重連（protocol.md §5、§6）。搶記憶體本來就一致，不改程式 | `internal/app/scenarios_integration_test.go` 的 `TestProtocolViolationsCloseOnlyTheOffender`（L3，比對錯誤碼與關線碼） |
+| MC11 | 部署後冒煙只在大廳裡找純積分聲明：大廳裡剛好一份且看得到才通過；大廳裡沒有就是未通過；有兩份以上或其他錯誤照實讓這一局失敗，不吞成「沒有」 | `make -C deploy smoke-local`（L6；`deploy/smoke/games/memory-rush.mjs`，教訓 [L-922](../lessons/L-922.md)） |
