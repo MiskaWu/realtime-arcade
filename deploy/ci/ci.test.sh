@@ -257,9 +257,10 @@ leaked() { # 用法：leaked <說明> <秘密> <輸出要含的字> <輸出>
   else echo "通過    TenantDeploy：$1 有遮蔽"; fi
 }
 rm -f "$tmp/polls"
-got=$(FAKE_OUTPUT=$'migrate: postgres://app:PwOut1@db/arcade\nMemAvailable:   512000 kB' FAKE_STATUSES=Success "$td" arcade-next i-0abc "$o" 2>&1)
+got=$(FAKE_OUTPUT=$'migrate: postgres://app:PwOut1@db/arcade\nMemAvailable:   512000 kB\nSrvAvailableMB: 8192' FAKE_STATUSES=Success "$td" arcade-next i-0abc "$o" 2>&1)
 leaked "主機端標準輸出" PwOut1 "@db/arcade" "$got"
 leaked "寫給部署後檢查讀的輸出檔" PwOut1 "MemAvailable:   512000 kB" "$(cat "$o")"
+leaked "寫給部署後檢查讀的輸出檔（資料碟那一行）" PwOut1 "SrvAvailableMB: 8192" "$(cat "$o")"
 rm -f "$tmp/polls"
 got=$(FAKE_OUTPUT="" FAKE_STDERR=$'journal: arcade-next-memory-rush@a[12]: dial "postgresql://app:PwErr2@arcade-next-db:5432/arcade": refused' \
   FAKE_STATUSES=Failed "$td" arcade-next i-0abc "$o" 2>&1)
@@ -288,6 +289,23 @@ FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
   expect "部署後：輸出沒有記憶體" 1 "沒有 MemAvailable" -- "$ad" "$tmp/mem-none" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
   expect "部署後：沒有輸出檔" 1 "沒有 MemAvailable" -- "$ad" "$tmp/missing" 300 "$both"
+# 資料碟 /srv 的剩餘空間（2026-12-24 正式部署時 /srv 被舊映像塞滿，所有租戶的資料庫一起掛）。記憶體與租戶都健康，結束碼只看資料碟。
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 8192\n' >"$tmp/srv-ok"
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 3072\n' >"$tmp/srv-edge"
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 1024\n' >"$tmp/srv-low"
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 12GB\n' >"$tmp/srv-bad"
+printf 'ok\r\nMemAvailable:   512000 kB\r\nSrvAvailableMB: 8192\r\n' >"$tmp/srv-crlf"
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB:\n' >"$tmp/srv-empty"
+healthy="https://a.example.com=200 https://b.example.com=200"
+FAKE_CODES=$healthy expect "部署後：資料碟夠" 0 "| 資料碟 | 通過 | 8192 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-ok" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：資料碟剛好等於安全線" 0 "| 資料碟 | 通過 | 3072 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-edge" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：資料碟低於安全線" 1 "| 資料碟 | 未通過 | 1024 MB，低於安全線 3072 MB |" -- "$ad" "$tmp/srv-low" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：資料碟的值不是整數" 1 "| 資料碟 | 未通過 | SrvAvailableMB 不是整數 MB |" -- "$ad" "$tmp/srv-bad" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：資料碟那一行沒有值" 1 "| 資料碟 | 未通過 | SrvAvailableMB 不是整數 MB |" -- "$ad" "$tmp/srv-empty" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：主機端輸出是 CRLF" 0 "| 資料碟 | 通過 | 8192 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-crlf" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：平台還沒輸出資料碟（暫時的退路）" 0 "| 資料碟 | 未檢查 | 平台還沒輸出 SrvAvailableMB |" -- "$ad" "$tmp/mem-ok" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：workflow 還沒傳資料碟的安全線（暫時的退路）" 0 "| 資料碟 | 未檢查 | workflow 還沒傳資料碟的安全線 |" -- "$ad" "$tmp/srv-low" 300 "$both"
+expect "部署後：資料碟的安全線不是整數" 1 "資料碟的安全線要是整數" -- "$ad" "$tmp/srv-ok" 300 "$both" 3k
 FAKE_CODES="https://a.example.com=200 https://b.example.com=502" \
   expect "部署後：一個租戶回 502" 1 "| 租戶 2 | 未通過 | 502 |" -- "$ad" "$tmp/mem-ok" 300 "$both"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=000" \

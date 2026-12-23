@@ -3,7 +3,7 @@
 # 用法：tenant-deploy.sh <專案> <主機 ID> <輸出檔>
 # 前提：已取得部署角色的短效身分（aws CLI）。部署角色只能執行自己專案的那份文件與讀結果（docs/handoff/02「專案部署角色」）。
 # 每個專案一份文件、專案名稱寫死在文件裡，所以不帶 --parameters（aws-infra 照 #41 資安 S1：部署角色不能拿別的專案名稱去部署）。
-# 文件在部署後印出主機 /proc/meminfo 的 MemAvailable 那一行；部署失敗時文件回報失敗（deploy/README.md「部署文件」）。
+# 文件在部署後印出主機 /proc/meminfo 的 MemAvailable 那一行，以及資料碟 /srv 剩餘空間的 SrvAvailableMB 那一行（平台還沒推上時沒有）；部署失敗時文件回報失敗（deploy/README.md「部署文件」）。
 # 等待上限 DEPLOY_WAIT_SECONDS（預設 1020 秒）：要比文件的主機端逾時長（aws-infra infra/ci-deploy.tf 的 timeoutSeconds = 900），
 # 主機端逾時後狀態才變成 TimedOut；一樣長的話，接近逾時的部署會被誤報成「仍未結束」。多出的兩分鐘給狀態更新與輪詢間隔。
 # 狀態不是 Success 時也印主機端的錯誤輸出：平台的 tenant-deploy 把失敗原因寫到 stderr。
@@ -52,7 +52,7 @@ while :; do
   waited=$((waited + (interval > 0 ? interval : 1))) # 間隔 0（測試用）也一定會走到上限
 done
 
-# 寫進輸出檔的也是遮蔽後的內容：部署後檢查只讀 MemAvailable 那行，遮蔽不會動到它；遮蔽失敗時檔案是空的，部署後檢查判未通過。
+# 寫進輸出檔的也是遮蔽後的內容：部署後檢查只讀 MemAvailable 與 SrvAvailableMB 兩行，遮蔽不會動到它們；遮蔽失敗時檔案是空的，部署後檢查判未通過。
 if aws ssm get-command-invocation --command-id "$cmd" --instance-id "$host" \
   --query StandardOutputContent --output text >"$raw" 2>"$err"; then
   echo "── 主機端輸出 ──"
