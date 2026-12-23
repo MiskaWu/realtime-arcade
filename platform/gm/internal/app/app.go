@@ -111,7 +111,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, clock gm.Clock, page
 		return nil, errors.Join(fmt.Errorf("組 API：%w", err), logs.Close())
 	}
 	metrics := http.NewServeMux()
-	metrics.Handle("GET /metrics", promhttp.Handler())
+	metrics.Handle("GET /metrics", promhttp.HandlerFor(registry(h), promhttp.HandlerOpts{}))
 	return &App{
 		cfg: cfg, log: log, api: h, audits: logs,
 		public: server(withPage(h, page), cfg.LedgerTimeout), admin: server(metrics, 0),

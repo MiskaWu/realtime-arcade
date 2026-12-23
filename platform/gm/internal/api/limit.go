@@ -52,6 +52,7 @@ type limiter struct {
 	n       float64
 	per     time.Duration
 	buckets map[string]*bucket
+	limited uint64 // 擋下的次數
 }
 
 type bucket struct {
@@ -77,10 +78,32 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	b.tokens = min(l.n, b.tokens+l.n*float64(now.Sub(b.last))/float64(l.per))
 	b.last = now
 	if b.tokens < 1 {
+		l.limited++
 		return false
 	}
 	b.tokens--
 	return true
+}
+
+func (l *limiter) limitedCount() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.limited
+}
+
+// LimitStats 是五種限流目前的統計，管理埠的 /metrics 照它輸出（驗收 g-gm-limit-metrics）。
+// 以來源為鍵的三種帶表的筆數、擋下次數與表滿擠掉的次數（sourcelimit.RateStats）；以全體、帳號為鍵的兩種只有擋下次數。
+type LimitStats struct {
+	Reads, Logins, Writes sourcelimit.RateStats
+	WritesGlobal, Lookups uint64
+}
+
+// LimitStats 回五種限流目前的統計。
+func (a *API) LimitStats() LimitStats {
+	return LimitStats{
+		Reads: a.reads.rate.Stats(), Logins: a.logins.rate.Stats(), Writes: a.writes.rate.Stats(),
+		WritesGlobal: a.global.limitedCount(), Lookups: a.lookups.limitedCount(),
+	}
 }
 
 // realIPHeader 由 edge-caddy 一律覆寫成它算出的來源位址（部署包站台設定的 header_up）。
