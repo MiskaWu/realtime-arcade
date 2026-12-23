@@ -7,7 +7,7 @@ import { NEON_GLACIER } from '../shared/titles/neon-glacier';
 import { NEON_HIVE } from '../shared/titles/neon-hive';
 import { NEON_ORCHARD } from '../shared/titles/neon-orchard';
 import { NEON_QUARRY } from '../shared/titles/neon-quarry';
-import { fxPlan, skipStep, tierAt, timesText, valueAt } from './fxPlan';
+import { fxPlan, skipStep, tierAt, timesText, unrevealedAt, valueAt } from './fxPlan';
 import type { FxPlan } from './fxPlan';
 
 const TITLES = [NEON_ORCHARD, NEON_QUARRY, NEON_GEODE, NEON_GLACIER, NEON_HIVE];
@@ -179,5 +179,31 @@ describe('接管主鍵的追加流程（§12.5、§12.6）：播完時贏分欄�
       0,
       [],
     ]);
+  });
+});
+
+// 餘額和贏分欄同一刻揭曉（驗收 c-slots-fx F20）：跑分中餘額不先加上贏分，否則看板還在跑就透露了結果。
+// 跑到總贏分（或略過跳到最後）那一刻起是 0；接管主鍵的追加流程播完時贏分欄已經是總贏分，一開始就是 0。
+describe('還沒揭曉的贏分（F20）', () => {
+  test.each(TITLES.flatMap((t) => wins(t).map(([tier, win]) => [t.name, tier, t, win] as const)))(
+    '%s %s：跑分中是總贏分，跑完是 0',
+    (_, _tier, t, win) => {
+      const p = plan(t, win);
+      expect(unrevealedAt(p, 0)).toBe(win);
+      expect(unrevealedAt(p, p.countMs - 1)).toBe(win);
+      expect(unrevealedAt(p, p.countMs)).toBe(0);
+      expect(unrevealedAt(p, p.countMs + 5000)).toBe(0);
+    },
+  );
+
+  test('減少動態：一開始就寫最後的結果，沒有還沒揭曉的', () => {
+    for (const t of TITLES)
+      for (const [, win] of wins(t)) expect(unrevealedAt(plan(t, win, STILL), 0)).toBe(0);
+  });
+
+  test('接管主鍵的追加流程：大獎以上的看板照樣跑，但贏分欄已經是總贏分，餘額也一起到位', () => {
+    const big = plan(NEON_GEODE, 1075, TAKEOVER);
+    expect(unrevealedAt(big, 0)).toBe(0);
+    expect(unrevealedAt(plan(NEON_GLACIER, 476, TAKEOVER), 0)).toBe(0);
   });
 });

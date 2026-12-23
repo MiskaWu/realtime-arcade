@@ -385,6 +385,13 @@ p {
 .won .win .num {
   color: var(--win);
 }
+/* 看板跑分中的贏分欄（§12.3）：比數字小、用次要色；包在一層裡，行高照外層的數字留著，總贏分寫上去時不跳 */
+.win .num .pending {
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang TC', Inter, 'Noto Sans TC', sans-serif;
+  font-size: max(14px, calc(20 * var(--u)));
+  font-weight: 500;
+  color: var(--soft);
+}
 .why {
   min-height: 1.3em;
   white-space: pre-line;

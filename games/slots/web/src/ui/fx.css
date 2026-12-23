@@ -89,10 +89,12 @@
   text-shadow: 0 0 calc(10 * var(--u)) color-mix(in srgb, var(--win) 60%, transparent);
   font-variant-numeric: tabular-nums;
 }
+/* 倍數至少 14 px（設計符記 font.size.sm）：原本跟著內文的 var(--t)，直拿只有 12 px 左右，偏小（#352） */
 .fx-x {
   grid-area: 1 / 2;
   min-width: calc(var(--x) * 1ch + 3.3em);
-  font-size: var(--t);
+  font-size: max(14px, calc(16 * var(--u)));
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--soft);
 }

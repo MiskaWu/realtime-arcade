@@ -3,7 +3,7 @@
 // 線注 1 時贏 9,000（360 倍總押注；大獎 40、巨獎 75、頂級 200），沒有觸發鎖定重轉。
 import { expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
-import { boardOnLastRow, open, spin } from '../helpers';
+import { PENDING_WIN, boardOnLastRow, boardTimesReadable, open, spin } from '../helpers';
 
 const TOP = '?title=neon-geode&test_seed=00000000000000000000000000000a65';
 
@@ -64,7 +64,8 @@ test('頂級：看板逐級升級，巨獎時晶洞守衛出場；略過跳到�
   await expect(page.locator('.fx-tier')).toHaveText('大獎', { timeout: 3_000 });
   await inside(page.locator('.fx-board'), mach);
   await boardOnLastRow(page);
-  await expect(page.getByTestId('win')).toHaveText('');
+  await boardTimesReadable(page);
+  await expect(page.getByTestId('win')).toHaveText(PENDING_WIN);
   await expect(page.locator('.why')).toHaveText('');
   await inside(page.getByTestId('fx-skip'), mach);
   await expect(page.locator('.fx-cutin')).toBeVisible({ timeout: 6_000 });

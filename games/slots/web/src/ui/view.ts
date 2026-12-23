@@ -5,6 +5,7 @@ import type { Round, TitleView, Win } from '../shared/domain';
 import {
   LINK_BLOCKED,
   LOGIN_FAILED,
+  PENDING_WIN,
   confirmingText,
   flaggedText,
   linkText,
@@ -58,7 +59,7 @@ const NOTICE: Readonly<Record<State['notice'], string>> = {
   insufficient: '積分不足，請調低線注',
 };
 
-/** 等看板跑完的贏分欄與中獎說明（§12.3）：不寫字，但留著行高，寫上去的那一刻標籤不會跳。 */
+/** 等看板跑完的中獎說明（§12.3）與還沒有結果的贏分欄：不寫字，但留著行高，寫上去的那一刻標籤不會跳。 */
 const PENDING = '\u00a0';
 
 const fmt = (n: number): string => n.toLocaleString('en-US');
@@ -133,11 +134,15 @@ export class View {
         this.text('.win .num', text);
       },
       hold: (held) => {
-        this.text('.win .num', held || this.shown === null ? PENDING : fmt(this.shown.totalWin));
+        if (held) this.pendingWin();
+        else this.text('.win .num', this.shown === null ? PENDING : fmt(this.shown.totalWin));
         if (this.state !== null) this.renderStatus(this.state);
       },
       refocus: () => {
         this.spinButton.focus({ preventScroll: true });
+      },
+      balance: () => {
+        if (this.state !== null) this.renderBalance(this.state);
       },
     });
     mach.append(this.fx.el);
@@ -200,7 +205,7 @@ export class View {
     else if (s.round !== null && s.round !== this.shown && !this.reels.rolling)
       this.showResult(s.round);
     else if (before?.phase === 'waiting') this.abandon();
-    this.text('.bal .num', fmt(shownBalance(s)));
+    this.renderBalance(s);
     this.feature?.side?.render(s, before);
     this.renderStatus(s);
     this.renderHalt(s);
@@ -596,6 +601,21 @@ export class View {
   private text(sel: string, t: string): void {
     const e = must(this.root, sel);
     if (e.textContent !== t) e.textContent = t;
+  }
+
+  /** 餘額和贏分欄同一刻寫上贏分（§12.3）：慶祝還在跑分時扣掉還沒揭曉的那一筆，看板還在跑就不先透露結果。 */
+  private renderBalance(s: State): void {
+    this.text('.bal .num', fmt(shownBalance(s, this.fx.unrevealed)));
+  }
+
+  /** 看板跑分中的贏分欄（§12.3）：字比數字小、用次要色，包在一層裡，行高照數字的留著，總贏分寫上去時標籤不會跳。 */
+  private pendingWin(): void {
+    const num = must(this.root, '.win .num');
+    if (num.textContent === PENDING_WIN) return;
+    const word = document.createElement('span');
+    word.className = 'pending';
+    word.textContent = PENDING_WIN;
+    num.replaceChildren(word);
   }
 }
 

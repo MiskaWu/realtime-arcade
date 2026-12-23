@@ -523,13 +523,17 @@ export function knownSeeds(s: State): KnownSeed[] {
   return out;
 }
 
-/** 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。重新整理後還沒收到 Welcome 時不扣（餘額還不知道）。 */
-export function shownBalance(s: State): number {
+/**
+ * 畫面上的餘額：轉動中先扣總押注，停輪才加贏分。重新整理後還沒收到 Welcome 時不扣（餘額還不知道）。
+ * unrevealed 是慶祝還在跑分、還沒揭曉的贏分（§12.3）：停輪後餘額已經含這一筆，畫面先扣掉，和贏分欄同一刻寫上去；
+ * 轉動中與停輪前本來就還沒加贏分，不再扣。積分本身照樣在停輪時加上，這裡只管畫面。
+ */
+export function shownBalance(s: State, unrevealed = 0): number {
   if (s.phase === 'landing' && s.round !== null) return s.round.balanceBefore - s.round.totalBet;
   if (s.phase === 'waiting' && s.request?.type === 'spin') {
     return s.balance - s.request.lineBet * s.betUnits;
   }
-  return s.balance;
+  return s.balance - unrevealed;
 }
 
 /**
