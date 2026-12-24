@@ -2,9 +2,9 @@
 
 正式環境（arcade.miskawu.com）每一版的內容。版本號是 `release/manifest.json` 的 `version`，部署成功後打同名的 tag；
 格式照 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號照語意化版本。預備環境跟著 `main` 每次更新，不另列。
-v1.0.0 到 v1.1.3 六版都部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這六版的連結指向當時的 commit。
+v1.0.0 到 v1.2.0 七版都部署成功，但 tag 沒建立：repo 的規則不准 `release.yml` 用的權杖建立 tag（`tag` 那一步回 GH013），所以這七版的連結指向當時的 commit。
 
-## [v1.2.0] - 未上架
+## [v1.2.0] - 2026-12-24
 
 營運後台在正式站改讀三款遊戲的真實統計，每次發布後自動跑一段演練當作數字來源。規則、機率、賠率與結算都沒有改，三款遊戲照舊試營運；GM 後台在正式站照舊只有示範身分。
 
@@ -104,6 +104,7 @@ v1.0.0 到 v1.1.3 六版都部署成功，但 tag 沒建立：repo 的規則不�
 - 大廳：遊戲選單，列出這一版上架的每一款與主視覺、一句話介紹，卡片標「試營運」。
 - 部署：每款兩個位子輪替換版，部署後檢查同主機其他服務的健康與主機記憶體；正式環境只在上架清單變更、擁有者核准後部署。
 
+[v1.2.0]: https://github.com/MiskaWu/realtime-arcade/commit/8ead8176387fc335167fa07f2f304d094d4f8ffd
 [v1.1.3]: https://github.com/MiskaWu/realtime-arcade/commit/9ee8b428bdcf441b8006bd3d885b08b05b55f2f8
 [v1.1.2]: https://github.com/MiskaWu/realtime-arcade/commit/a32520eac9c192c5ca68fc6293155051fbf272c6
 [v1.1.1]: https://github.com/MiskaWu/realtime-arcade/commit/4fe3156394f0d2a08cdadb89e08f710d2053c803
