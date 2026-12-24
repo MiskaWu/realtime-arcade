@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCountdown, formatInt, formatPrice } from './format';
+import { formatCountdown, formatInt, formatPrice, startCountdownDigit } from './format';
 
 describe('format', () => {
   it.each([
@@ -16,6 +16,19 @@ describe('format', () => {
     expect(formatPrice(10000)).toBe('1.00');
     expect(formatPrice(11234)).toBe('1.12');
     expect(formatPrice(2000)).toBe('0.20');
+  });
+
+  // 開局倒數的大字（版面稿 §5.2）：3、2、1 各一秒，到 0 之前一直是 1，不會出現 0 或 4
+  it.each([
+    [3000, 3],
+    [2001, 3],
+    [2000, 2],
+    [1001, 2],
+    [1000, 1],
+    [1, 1],
+    [0, 1],
+  ])('startCountdownDigit(%i) = %i', (ms, want) => {
+    expect(startCountdownDigit(ms)).toBe(want);
   });
 
   it('formatCountdown：向上取整到秒', () => {

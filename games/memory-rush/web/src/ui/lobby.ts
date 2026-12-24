@@ -1,5 +1,6 @@
 // 大廳：輸入名稱、開始配對；配對中與錯誤狀態也顯示在這裡。
 import { el } from './dom';
+import { NOTICE } from './notice';
 
 export interface LobbyHandlers {
   onStart(name: string): void;
@@ -20,7 +21,7 @@ export class Lobby {
     const intro = el(
       'p',
       'hint',
-      '四人同場射擊電路板上的記憶體零件。押注 1／2／5，打下來的零件依局終行情計價。',
+      '四人同場射擊電路板上的記憶體零件。按住連射、拖曳瞄準，押注 1／2／5，打下來的零件依局終行情計價。',
     );
     const row = el('div', 'row');
     const label = el('label', '', '名稱 ');
@@ -45,7 +46,10 @@ export class Lobby {
     this.msg = el('p', 'hint');
     this.msg.setAttribute('role', 'status');
     this.msg.dataset['testid'] = 'lobby-status';
-    root.append(h, intro, row, this.msg);
+    // 純積分聲明（screens-and-states.md §4 的 inline 外觀）：大廳頁尾一行短句
+    const notice = el('p', 'notice', NOTICE);
+    notice.dataset['testid'] = 'points-only-notice';
+    root.append(h, intro, row, this.msg, notice);
     parent.append(root);
   }
 

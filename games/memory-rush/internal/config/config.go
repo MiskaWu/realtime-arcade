@@ -28,7 +28,7 @@ type Config struct {
 	MaxRooms         int
 	GuestPerMin      int // 每個來源（IPv4 位址、IPv6 /64）每分鐘的訪客登入上限；只有壓測需要調高（同一台機器開上百個 bot）
 	ShutdownTimeout  time.Duration
-	AllowedOrigins   []string     // WebSocket Origin 白名單；空 = 只允許同源
+	AllowedOrigins   []string     // WebSocket Origin 白名單（寫死的主機，不收萬用字元）；空 = 只允許同源
 	TrustedProxies   []netip.Addr // 受信任的反向代理（單一位址）；空 = 不在代理後面
 	Stage            string       // 環境：StageNext、StageProd，或空字串（沒設，當正式）；只有預備站開 GM 監聽（ADR-0006 決策 5）
 	StatsPort        uint16       // 統計監聽的埠（platform/opsmetrics/SPEC.md §2、ADR-0006）；0 = 不開
@@ -90,7 +90,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.Conn, err = loadConn(get); err != nil {
 		return c, err
 	}
-	c.AllowedOrigins = list(get("MR_ALLOWED_ORIGINS", ""))
+	if c.AllowedOrigins, err = parseOrigins(list(get("MR_ALLOWED_ORIGINS", ""))); err != nil {
+		return c, fmt.Errorf("MR_ALLOWED_ORIGINS: %w", err)
+	}
 	// 部署在 edge-caddy 後面時，只有它送來的 X-Real-IP 才採用（驗收 E4）。
 	if c.TrustedProxies, err = parseProxies(list(get("MR_TRUSTED_PROXIES", ""))); err != nil {
 		return c, fmt.Errorf("MR_TRUSTED_PROXIES: %w", err)
@@ -186,6 +188,18 @@ func InternalHost(ip netip.Addr) bool {
 	return ip.IsLoopback() || ip.IsPrivate()
 }
 
+// parseOrigins 解析 WebSocket 的 Origin 白名單（#114 P-08）：每一項是寫死的主機（可帶 scheme 與埠）。
+// 升級時的比對是萬用字元（coder/websocket 用 path.Match），`*` 會放行任何網站、`*.*` 幾乎一樣，
+// 所以含萬用字元或跳脫字元的整份拒絕，不猜哪一種寫法夠窄。
+func parseOrigins(items []string) ([]string, error) {
+	for _, s := range items {
+		if strings.ContainsAny(s, `*?[\]`) {
+			return nil, fmt.Errorf("%q 含萬用字元，只收寫死的主機: %w", s, ErrInvalid)
+		}
+	}
+	return items, nil
+}
+
 // parseProxies 解析受信任的反向代理：只收單一位址，而且要是本機或私有網段（跟 MR_ADMIN_ADDR 同一個判斷）。
 // 不收主機名與網段：部署平台的 edge 網路上還有別的專案的容器，名稱可以被它們用網路別名冒用，網段則會連它們一起信任；
 // 平台把 edge-caddy 固定在一個位址，照填即可（docs/backend.md §3）。
@@ -234,7 +248,7 @@ func (c Config) Masked() []any {
 		"conn_per_source", c.Conn.PerSource, "conn_pending", c.Conn.Pending, "conn_max_sources", c.Conn.MaxSources,
 		"conn_block_pending", c.Conn.BlockPending, "conn_block_sources", c.Conn.BlockSources,
 		"match_wait_ms", c.MatchWait.Milliseconds(), "max_rooms", c.MaxRooms, "guest_per_min", c.GuestPerMin, "jwt_secret", "***",
-		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "stage", c.Stage, "stats_port", c.StatsPort, "gm_port", c.GMPort, "gm_lookups_per_hour", c.GMLookupsPerHour, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
+		"trusted_proxies", fmt.Sprint(c.TrustedProxies), "allowed_origins", fmt.Sprint(c.AllowedOrigins), "stage", c.Stage, "stats_port", c.StatsPort, "gm_port", c.GMPort, "gm_lookups_per_hour", c.GMLookupsPerHour, "edge_net", c.EdgeNet.String(), "project", c.Project, "slot", c.Slot, "ops_keys", len(c.OpsKeys), "build_version", c.BuildVersion, "drill_keys", len(c.DrillKeys),
 	}
 }
 

@@ -10,6 +10,7 @@ export const PROTOCOL_VERSION = 1;
 export const TICK_MS = 50;
 export const ROUND_TICKS = 1800;
 export const BOSS_TICK = 1200;
+export const COUNTDOWN_TICKS = 60;
 export const SNAPSHOT_INTERVAL = 20;
 
 // §4、§10 座位與帳本

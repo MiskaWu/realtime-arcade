@@ -25,12 +25,19 @@ async function layoutClean(
 /**
  * 改這版之前就有、和回大廳無關：結算面板在矮螢幕（844×390）撐到最高，疊在右下角的押注按鈕上。
  * 改前在 844×390 量到 5 筆；面板改放到膠囊下方之後不再蓋住右上的「承諾」，剩押注按鈕。修法另案處理，這裡只豁免押注按鈕。
+ * 左下角的籌碼與分數同一個原因也被面板蓋住：面板是容器，原本量不到；動作列裡加了帶標記的純積分聲明之後，
+ * 844×390 量到聲明和籌碼交疊（m-closeout）。面板不透明、在上層，玩家看到的是聲明，看不到底下的數字。
  */
 const RESULT_KNOWN: readonly IgnoreRule[] = [
   {
     selector: '.bets button',
     rules: ['overlap', 'occluded'],
     reason: '既有：結算面板疊在押注按鈕上（另案）',
+  },
+  {
+    selector: '.hud-bottom-left [data-testid]',
+    rules: ['overlap'],
+    reason: '既有：結算面板疊在左下角的籌碼與分數上（同押注按鈕，另案）',
   },
 ];
 

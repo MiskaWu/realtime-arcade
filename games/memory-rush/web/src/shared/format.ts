@@ -16,6 +16,11 @@ export function formatPrice(p: number): string {
   return (p / 10000).toFixed(2);
 }
 
+/** 開局倒數的大字（版面稿 §5.2）：剩餘毫秒向上取整到秒，最小是 1（倒數走完、開局之前不顯示 0）。 */
+export function startCountdownDigit(leftMs: number): number {
+  return Math.max(1, Math.ceil(leftMs / 1000));
+}
+
 /** 剩餘 tick → "01:12"（向上取整到秒）。 */
 export function formatCountdown(ticksLeft: number): string {
   const sec = Math.max(0, Math.ceil(ticksLeft / 20));

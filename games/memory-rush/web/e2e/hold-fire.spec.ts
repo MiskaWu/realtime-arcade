@@ -242,4 +242,22 @@ test('放開的事件少了一個也會停火', async ({ page }) => {
     });
     await expectStopped('空白鍵放開了還在開火');
   });
+  // macOS 按著 Cmd 時，瀏覽器收不到其他鍵的放開（#69，lessons L-921）：這裡照那個樣子只送 Meta 的按下與放開，
+  // 空白鍵的放開一直不送。Cmd 一按下就停火；放開 Cmd 之後也不會自己又開起來，要重新按空白鍵
+  await test.step('按著空白鍵時按 Cmd，空白鍵的放開一直沒收到', async () => {
+    // 上一段的放開是直接送給瀏覽器的，Playwright 還記著空白鍵按著，下一次按下會變成自動重複（遊戲不理）。
+    // 先讓 Playwright 放開；遊戲那邊已經放開了，多一個放開不影響
+    await page.keyboard.up(' ');
+    await page.keyboard.down(' ');
+    await firing();
+    await page.keyboard.down('Meta');
+    await expectStopped('按下 Cmd 之後還在開火');
+    await page.keyboard.up('Meta');
+    await expectStopped('放開 Cmd 之後又開起來了');
+    await page.keyboard.up(' ');
+    await page.keyboard.down(' ');
+    await firing();
+    await page.keyboard.up(' ');
+    await expectStopped('重新按的空白鍵放開了還在開火');
+  });
 });

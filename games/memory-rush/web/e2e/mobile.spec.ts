@@ -14,6 +14,31 @@ import {
 test('橫向手機：觸控開火、按鈕夠大', async ({ page }) => {
   await joinGame(page, 'e2e-mobile');
   await expect(page.locator('.rotate-hint')).toBeHidden();
+  // 開局倒數的圓在最上層（版面稿 §5.2）：矮的橫向手機上，行情列與庫存曾經蓋住大字與承諾。
+  // HUD 不接指標事件，命中測試會穿過去；量的時候暫時讓每個元素都接，命中的就是畫在最上面的那個
+  await waitPhase(page, Phase.Countdown);
+  // 階段一變 HUD 要到下一幀才畫：先等圓出現再量，機器忙時兩者之間隔得比較久
+  await expect(page.getByTestId('start-countdown'), '開局倒數的圓要出現').toBeVisible();
+  const covered = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="start-countdown"]');
+    if (!(box instanceof HTMLElement) || box.hidden) return '開局倒數的圓沒有出現';
+    const probe = document.createElement('style');
+    probe.textContent = '* { pointer-events: auto !important; }';
+    document.head.append(probe);
+    try {
+      for (const sel of ['b', '.start-lock']) {
+        const t = box.querySelector(sel);
+        if (t === null) return `找不到 ${sel}`;
+        const r = t.getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (top === null || !t.contains(top)) return `${sel} 被 ${top?.className ?? '（無）'} 蓋住`;
+      }
+      return '';
+    } finally {
+      probe.remove();
+    }
+  });
+  expect(covered, '開局倒數的大字與承諾不能被別的元件蓋住').toBe('');
   await waitPhase(page, Phase.Playing);
   await atLeast(page, 300);
 
