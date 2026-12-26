@@ -35,14 +35,15 @@ type staticFile struct {
 // Server 是公開頁：只收 GET、HEAD，回應一律從快取（最近一次的 View）給，限流（驗收 F4）。
 // 訪客的輸入只有白名單裡的時間範圍，不會轉給遊戲（SPEC §11「查詢形狀用白名單」）。
 type Server struct {
-	base    string
-	now     func() time.Time
-	view    atomic.Pointer[View]
-	tmpl    *template.Template
-	static  map[string]staticFile // 鍵是相對 base 的路徑，例如 static/style.css
-	rate    *sourcelimit.Rate
-	retry   string // 被擋時的 Retry-After（秒）：補回一個權杖最多要等的時間
-	trusted []netip.Addr
+	base     string
+	now      func() time.Time
+	view     atomic.Pointer[View]
+	notAfter atomic.Pointer[string] // 內部連線憑據的到期日（UTC 的日期）；沒載入憑據時是 nil
+	tmpl     *template.Template
+	static   map[string]staticFile // 鍵是相對 base 的路徑，例如 static/style.css
+	rate     *sourcelimit.Rate
+	retry    string // 被擋時的 Retry-After（秒）：補回一個權杖最多要等的時間
+	trusted  []netip.Addr
 	// Logger 預設丟掉所有紀錄；進入點換成真正的 logger。
 	Logger *slog.Logger
 }
@@ -102,6 +103,31 @@ func loadStatic() (map[string]staticFile, error) {
 // SetView 換上新的刷新結果。
 func (s *Server) SetView(v *View) { s.view.Store(v) }
 
+// HeaderLinkNotAfter 是健康回應裡內部連線憑據的到期日（UTC 的日期，2006-01-02）。排程 scripts/svc-cert-expiry.sh
+// 從公開網址讀它，剩 14 天以內就開 issue 提醒換發（驗收 d-cert-expiry CE2、CE4）。只給日期，不給憑證的其他內容。
+const HeaderLinkNotAfter = "Svclink-Not-After"
+
+// SetLinkNotAfter 記下營運後台自己的內部連線憑據的到期時刻（svclink.Bundle.Expiry：葉憑證與 CA 較早的那個），
+// 健康回應帶它的 UTC 日期。零值是沒載入憑據（示範模式、一款都沒打開），健康回應不帶這個標頭。
+func (s *Server) SetLinkNotAfter(t time.Time) {
+	if t.IsZero() {
+		s.notAfter.Store(nil)
+		return
+	}
+	d := t.UTC().Format(time.DateOnly)
+	s.notAfter.Store(&d)
+}
+
+// health 是健康回應（根路徑的 /readyz、/healthz 與 <base>healthz 共用）：200、內文 ok，載入了憑據時多帶到期日。
+// 不受限流；安全標頭由呼叫端設。
+func (s *Server) health(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if d := s.notAfter.Load(); d != nil {
+		w.Header().Set(HeaderLinkNotAfter, *d)
+	}
+	_, _ = w.Write([]byte("ok\n"))
+}
+
 const csp = "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func setSecurityHeaders(h http.Header) {
@@ -131,8 +157,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w = headWriter{w}
 	}
 	if rel == "healthz" { // 健康檢查不受限流
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = w.Write([]byte("ok\n"))
+		s.health(w)
 		return
 	}
 	if !s.rate.Allow(s.clientAddr(r), s.now()) {

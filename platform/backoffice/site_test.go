@@ -244,9 +244,13 @@ func TestLinkClientsFromConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clients, err := backoffice.Clients(c, env)
+	clients, notAfter, err := backoffice.Clients(c, env)
 	if err != nil {
 		t.Fatalf("建用戶端失敗：%v", err)
+	}
+	// 驗收 d-cert-expiry CE2：讀了憑據就回它的到期時刻（葉憑證與 CA 較早的那個），健康回應帶出去
+	if want := ca.Bundle(t, "backoffice.arcade-next.internal", svclink.RoleClient).Expiry(); !notAfter.Equal(want) {
+		t.Errorf("憑據的到期時刻應該是 %v，得到 %v", want, notAfter)
 	}
 	if len(clients) != 1 || clients["slots"] == nil {
 		t.Fatalf("只有打開開關的老虎機要連，得到 %v", clients)
@@ -261,12 +265,12 @@ func TestLinkClientsFromConfig(t *testing.T) {
 
 	noKey := env
 	noKey.Getenv = func(string) string { return "" }
-	if _, err = backoffice.Clients(c, noKey); !errors.Is(err, backoffice.ErrConfig) {
+	if _, _, err = backoffice.Clients(c, noKey); !errors.Is(err, backoffice.ErrConfig) {
 		t.Errorf("沒有營運金鑰應該不啟動，得到 %v", err)
 	}
 	wrongID := env
 	wrongID.ReadFile = func(string) ([]byte, error) { return ca.PEM(t, "gm.arcade-next.internal", svclink.RoleClient), nil }
-	if _, err = backoffice.Clients(c, wrongID); err == nil {
+	if _, _, err = backoffice.Clients(c, wrongID); err == nil {
 		t.Error("憑據的身分不是 backoffice 應該不啟動")
 	}
 	closed, err := parse(t, "      enabled: false", backoffice.StageNext)
@@ -275,8 +279,8 @@ func TestLinkClientsFromConfig(t *testing.T) {
 	}
 	noFile := env
 	noFile.ReadFile = func(string) ([]byte, error) { return nil, os.ErrNotExist }
-	if cl, err := backoffice.Clients(closed, noFile); err != nil || len(cl) != 0 {
-		t.Errorf("一款都沒打開時不讀憑據、不連任何遊戲，得到 %v %v", cl, err)
+	if cl, na, err := backoffice.Clients(closed, noFile); err != nil || len(cl) != 0 || !na.IsZero() {
+		t.Errorf("一款都沒打開時不讀憑據、不連任何遊戲、沒有到期時刻，得到 %v %v %v", cl, na, err)
 	}
 }
 

@@ -29,6 +29,33 @@ func TestParseIdentity(t *testing.T) {
 	}
 }
 
+// 驗收 d-cert-expiry CE1：到期時刻取葉憑證與 CA 較早的那個。過了任何一張的期限 LoadBundle 都不再收，
+// 到期提醒（營運後台的健康回應）要報的是「這份憑據幾時不能用」，不是只看葉憑證。
+func TestBundleExpiryIsEarlierOfLeafAndCA(t *testing.T) {
+	t.Parallel()
+	day := 24 * time.Hour
+	caEnd := t0.Add(10 * day)
+	early := newCA(t, func(c *x509.Certificate) { c.NotAfter = caEnd })
+	key, cert := early.issue(t, gameID, RoleServer) // 葉憑證照模板 90 天，比 CA 晚到期
+	b, err := LoadBundle(join(key, cert, early.pem()), gameID, RoleServer, t0)
+	if err != nil {
+		t.Fatalf("CA 比葉憑證早到期的包應該收：%v", err)
+	}
+	if !b.Expiry().Equal(caEnd) {
+		t.Errorf("CA 比葉憑證早到期時，到期時刻要是 CA 的 %v，得 %v", caEnd, b.Expiry())
+	}
+
+	leafEnd := t0.Add(20 * day)
+	ca := newCA(t) // CA 照模板 90 天
+	key, cert = ca.issue(t, gameID, RoleServer, func(c *x509.Certificate) { c.NotAfter = leafEnd })
+	if b, err = LoadBundle(join(key, cert, ca.pem()), gameID, RoleServer, t0); err != nil {
+		t.Fatalf("葉憑證比 CA 早到期的包應該收：%v", err)
+	}
+	if !b.Expiry().Equal(leafEnd) {
+		t.Errorf("葉憑證比 CA 早到期時，到期時刻要是葉憑證的 %v，得 %v", leafEnd, b.Expiry())
+	}
+}
+
 // 驗收 SL2：憑據包的形狀，逐條一個被拒的例子。
 func TestLoadBundle(t *testing.T) {
 	t.Parallel()

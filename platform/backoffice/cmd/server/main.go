@@ -94,7 +94,7 @@ func newApp(logger *slog.Logger, host backoffice.LinkEnv, stateDir string) (app,
 	if err != nil {
 		return app{}, err
 	}
-	games, clients, err := source(host)
+	games, clients, notAfter, err := source(host)
 	if err != nil {
 		return app{}, err
 	}
@@ -107,31 +107,33 @@ func newApp(logger *slog.Logger, host backoffice.LinkEnv, stateDir string) (app,
 		return app{}, fmt.Errorf("公開頁: %w", err)
 	}
 	srv.Logger = logger
+	srv.SetLinkNotAfter(notAfter) // 健康回應帶憑據的到期日，排程讀它提醒換發（驗收 d-cert-expiry CE2）
 	ref := backoffice.NewRefresher(games, clients, tracker)
 	ref.Logger = logger
 	return app{h: backoffice.EdgeHandler(base, srv), srv: srv, ref: ref}, nil
 }
 
 // source 依 MR_STAGE 決定資料來源：預備站與正式站接真的統計監聽；沒設（本機看畫面）用示範資料。
-func source(host backoffice.LinkEnv) ([]backoffice.GameConfig, map[string]statsapi.Client, error) {
+// 另外回傳內部連線憑據的到期時刻（健康回應帶它，驗收 d-cert-expiry CE2）；示範資料不讀憑據，是零值。
+func source(host backoffice.LinkEnv) ([]backoffice.GameConfig, map[string]statsapi.Client, time.Time, error) {
 	switch stage := host.Getenv("MR_STAGE"); stage {
 	case "":
 		games, clients := demo.Setup(backoffice.RealNow())
-		return games, clients, nil
+		return games, clients, time.Time{}, nil
 	case backoffice.StageNext, backoffice.StageProd:
 		cfg, err := backoffice.Site(stage)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s 的站台設定: %w", stage, err)
+			return nil, nil, time.Time{}, fmt.Errorf("%s 的站台設定: %w", stage, err)
 		}
 		if err = cfg.ApplyDeployedBuild(host.Getenv("MR_BUILD_VERSION")); err != nil {
-			return nil, nil, fmt.Errorf("%s 的允許版本: %w", stage, err)
+			return nil, nil, time.Time{}, fmt.Errorf("%s 的允許版本: %w", stage, err)
 		}
-		clients, err := backoffice.Clients(cfg, host)
+		clients, notAfter, err := backoffice.Clients(cfg, host)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%s 的用戶端: %w", stage, err)
+			return nil, nil, time.Time{}, fmt.Errorf("%s 的用戶端: %w", stage, err)
 		}
-		return cfg.Games, clients, nil
+		return cfg.Games, clients, notAfter, nil
 	default:
-		return nil, nil, fmt.Errorf("%w: MR_STAGE %q 不是認得的環境（next、prod 或不設）", backoffice.ErrConfig, stage)
+		return nil, nil, time.Time{}, fmt.Errorf("%w: MR_STAGE %q 不是認得的環境（next、prod 或不設）", backoffice.ErrConfig, stage)
 	}
 }
