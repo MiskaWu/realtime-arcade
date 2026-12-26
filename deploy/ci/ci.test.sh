@@ -277,18 +277,18 @@ got=$(FAKE_CMD_ID='oops password=PwId5' "$td" arcade-next i-0abc "$o" 2>&1)
 leaked "送出後沒拿到指令 ID 時印的內容" PwId5 "沒拿到指令 ID" "$got"
 
 ad="$here/after-deploy.sh"
-printf 'ok\nMemAvailable:   512000 kB\n' >"$tmp/mem-ok"
-printf 'ok\nMemAvailable:   204800 kB\n' >"$tmp/mem-low"
-printf 'ok\n' >"$tmp/mem-none"
+printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 8192\n' >"$tmp/mem-ok"
+printf 'ok\nMemAvailable:   204800 kB\nSrvAvailableMB: 8192\n' >"$tmp/mem-low"
+printf 'ok\nSrvAvailableMB: 8192\n' >"$tmp/mem-none"
 both="https://a.example.com https://b.example.com"
 FAKE_CODES="https://a.example.com=200 https://b.example.com=302" \
-  expect "部署後：記憶體夠、租戶都健康" 0 "| 租戶 2 | 通過 | 302 |" -- "$ad" "$tmp/mem-ok" 300 "$both"
+  expect "部署後：記憶體夠、租戶都健康" 0 "| 租戶 2 | 通過 | 302 |" -- "$ad" "$tmp/mem-ok" 300 "$both" 3072
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
-  expect "部署後：記憶體低於安全線" 1 "低於安全線 300 MB" -- "$ad" "$tmp/mem-low" 300 "$both"
+  expect "部署後：記憶體低於安全線" 1 "低於安全線 300 MB" -- "$ad" "$tmp/mem-low" 300 "$both" 3072
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
-  expect "部署後：輸出沒有記憶體" 1 "沒有 MemAvailable" -- "$ad" "$tmp/mem-none" 300 "$both"
+  expect "部署後：輸出沒有記憶體" 1 "沒有 MemAvailable" -- "$ad" "$tmp/mem-none" 300 "$both" 3072
 FAKE_CODES="https://a.example.com=200 https://b.example.com=200" \
-  expect "部署後：沒有輸出檔" 1 "沒有 MemAvailable" -- "$ad" "$tmp/missing" 300 "$both"
+  expect "部署後：沒有輸出檔" 1 "沒有 MemAvailable" -- "$ad" "$tmp/missing" 300 "$both" 3072
 # 資料碟 /srv 的剩餘空間（2026-12-24 正式部署時 /srv 被舊映像塞滿，所有租戶的資料庫一起掛）。記憶體與租戶都健康，結束碼只看資料碟。
 printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 8192\n' >"$tmp/srv-ok"
 printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 3072\n' >"$tmp/srv-edge"
@@ -296,6 +296,7 @@ printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 1024\n' >"$tmp/srv-low"
 printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB: 12GB\n' >"$tmp/srv-bad"
 printf 'ok\r\nMemAvailable:   512000 kB\r\nSrvAvailableMB: 8192\r\n' >"$tmp/srv-crlf"
 printf 'ok\nMemAvailable:   512000 kB\nSrvAvailableMB:\n' >"$tmp/srv-empty"
+printf 'ok\nMemAvailable:   512000 kB\n' >"$tmp/srv-none"
 healthy="https://a.example.com=200 https://b.example.com=200"
 FAKE_CODES=$healthy expect "部署後：資料碟夠" 0 "| 資料碟 | 通過 | 8192 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-ok" 300 "$both" 3072
 FAKE_CODES=$healthy expect "部署後：資料碟剛好等於安全線" 0 "| 資料碟 | 通過 | 3072 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-edge" 300 "$both" 3072
@@ -303,22 +304,22 @@ FAKE_CODES=$healthy expect "部署後：資料碟低於安全線" 1 "| 資料碟
 FAKE_CODES=$healthy expect "部署後：資料碟的值不是整數" 1 "| 資料碟 | 未通過 | SrvAvailableMB 不是整數 MB |" -- "$ad" "$tmp/srv-bad" 300 "$both" 3072
 FAKE_CODES=$healthy expect "部署後：資料碟那一行沒有值" 1 "| 資料碟 | 未通過 | SrvAvailableMB 不是整數 MB |" -- "$ad" "$tmp/srv-empty" 300 "$both" 3072
 FAKE_CODES=$healthy expect "部署後：主機端輸出是 CRLF" 0 "| 資料碟 | 通過 | 8192 MB（安全線 3072 MB） |" -- "$ad" "$tmp/srv-crlf" 300 "$both" 3072
-FAKE_CODES=$healthy expect "部署後：平台還沒輸出資料碟（暫時的退路）" 0 "| 資料碟 | 未檢查 | 平台還沒輸出 SrvAvailableMB |" -- "$ad" "$tmp/mem-ok" 300 "$both" 3072
-FAKE_CODES=$healthy expect "部署後：workflow 還沒傳資料碟的安全線（暫時的退路）" 0 "| 資料碟 | 未檢查 | workflow 還沒傳資料碟的安全線 |" -- "$ad" "$tmp/srv-low" 300 "$both"
+FAKE_CODES=$healthy expect "部署後：輸出沒有資料碟那一行" 1 "| 資料碟 | 未通過 | 部署文件的輸出沒有 SrvAvailableMB，無法確認 |" -- "$ad" "$tmp/srv-none" 300 "$both" 3072
+FAKE_CODES=$healthy expect "部署後：沒傳資料碟的安全線" 1 "用法：after-deploy.sh" -- "$ad" "$tmp/srv-ok" 300 "$both"
 expect "部署後：資料碟的安全線不是整數" 1 "資料碟的安全線要是整數" -- "$ad" "$tmp/srv-ok" 300 "$both" 3k
 FAKE_CODES="https://a.example.com=200 https://b.example.com=502" \
-  expect "部署後：一個租戶回 502" 1 "| 租戶 2 | 未通過 | 502 |" -- "$ad" "$tmp/mem-ok" 300 "$both"
+  expect "部署後：一個租戶回 502" 1 "| 租戶 2 | 未通過 | 502 |" -- "$ad" "$tmp/mem-ok" 300 "$both" 3072
 FAKE_CODES="https://a.example.com=200 https://b.example.com=000" \
-  expect "部署後：一個租戶連不上" 1 "| 租戶 2 | 未通過 | 000 找不到主機" -- "$ad" "$tmp/mem-ok" 300 "$both"
-FAKE_CODES="" expect "部署後：沒設租戶網址" 1 "TENANT_HEALTH_URLS" -- "$ad" "$tmp/mem-ok" 300 ""
-FAKE_CODES="" expect "部署後：網址不是 http(s)" 1 "| 租戶 1 | 未通過 | 不是 http(s) 網址 |" -- "$ad" "$tmp/mem-ok" 300 "file:///etc/passwd"
-expect "部署後：安全線不是整數" 1 "安全線要是整數" -- "$ad" "$tmp/mem-ok" 3x0 "$both"
+  expect "部署後：一個租戶連不上" 1 "| 租戶 2 | 未通過 | 000 找不到主機" -- "$ad" "$tmp/mem-ok" 300 "$both" 3072
+FAKE_CODES="" expect "部署後：沒設租戶網址" 1 "TENANT_HEALTH_URLS" -- "$ad" "$tmp/mem-ok" 300 "" 3072
+FAKE_CODES="" expect "部署後：網址不是 http(s)" 1 "| 租戶 1 | 未通過 | 不是 http(s) 網址 |" -- "$ad" "$tmp/mem-ok" 300 "file:///etc/passwd" 3072
+expect "部署後：安全線不是整數" 1 "安全線要是整數" -- "$ad" "$tmp/mem-ok" 3x0 "$both" 3072
 # 公開 repo 的執行紀錄與摘要是公開的：其他租戶的網址與主機名一律不印，只印序號（照變數裡的順序）。
 # 照 workflow 的接法把輸出 tee 進摘要；標準錯誤也併進來一起查（執行紀錄裡看得到它）。
 many="https://a.example.com/healthz https://b.example.com http://c.example.com:8080/x file:///etc/passwd https://d.example.com"
 rm -f "$tmp/summary"
 got=$(FAKE_CODES="https://a.example.com/healthz=200 https://b.example.com=502 http://c.example.com:8080/x=000" \
-  "$ad" "$tmp/mem-ok" 300 "$many" 2>&1 | tee -a "$tmp/summary"; exit "${PIPESTATUS[0]}")
+  "$ad" "$tmp/mem-ok" 300 "$many" 3072 2>&1 | tee -a "$tmp/summary"; exit "${PIPESTATUS[0]}")
 rc=$?
 want=$'| 租戶 1 | 通過 | 200 |\n| 租戶 2 | 未通過 | 502 |\n| 租戶 3 | 未通過 | 000 找不到主機（DNS） |\n| 租戶 4 | 未通過 | 不是 http(s) 網址 |\n| 租戶 5 | 未通過 | 000 連不上 |'
 if ((rc != 1)); then
@@ -619,7 +620,7 @@ for wf in image.yml release.yml; do
 done
 
 # 部署後檢查（驗收 E7）：每一處呼叫都把資料碟 /srv 的安全線當第四個參數傳進去，同一個 job 裡要把 SRV_FLOOR_MB 設成整數 MB
-# （lessons L-305：2026-12-24 正式部署時 /srv 被舊映像塞滿，只量記憶體的檢查沒發現）。after-deploy.sh 在沒傳時只印「未檢查」，所以這裡擋。
+# （lessons L-305：2026-12-24 正式部署時 /srv 被舊映像塞滿，只量記憶體的檢查沒發現）。沒傳時 after-deploy.sh 會失敗，但要到部署之後才看得到，所以這裡先擋。
 for wf in image.yml release.yml; do
   file=$here/../../.github/workflows/$wf
   job='' srv='' calls=0 bad='' seen=''
