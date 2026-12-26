@@ -16,7 +16,7 @@ import (
 // 同一個來源登入超過額度被擋一次，gm_login_limited_total 就是 1，其他種還是 0。Go 與程序的基本指標照舊在。
 func TestMetricsCountRateLimits(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_STAGE": "next"})
+	a := build(t, map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "demo"})
 	persona := map[string]string{"persona": "support"}
 	for i := range api.SessionsPerMinute {
 		if code, _ := send(t, a.Handler(), http.MethodPost, "/v1/demo/sessions", "", persona); code != http.StatusCreated {
