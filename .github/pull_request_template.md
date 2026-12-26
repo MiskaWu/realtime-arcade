@@ -1,6 +1,7 @@
 <!--
-標題用 Conventional Commits（feat(scope): …）。下面六段都要留著；沒有內容的段寫「無」。
-CI（scripts/check-pr-evidence.sh）會擋：缺段、只剩這些註解、驗收條件沒連到 docs/acceptance/、證據沒有 verify-report 的表、裁決連到不存在的紀錄。
+標題用 Conventional Commits（feat(scope): …）：squash 後它就是 main 上那顆 commit 的第一行。fix 的 PR 在說明裡寫一行「Lesson: L-xxx」，合併時抄進 squash 訊息。
+下面六段都要留著；沒有內容的段寫「無」。
+CI 的 pr-text（scripts/check-pr-evidence.sh、scripts/check-pr-title.sh；改說明或標題也會重跑）會擋：缺段、只剩這些註解、驗收條件沒連到 docs/acceptance/、證據沒有 verify-report 的表、裁決連到不存在的紀錄、標題格式不對、fix 沒有 Lesson 行。
 -->
 
 ## 做了什麼

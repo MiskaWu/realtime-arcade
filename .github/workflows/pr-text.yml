@@ -1,0 +1,44 @@
+# PR 說明與標題的檢查（憲法第 7、11 條）。獨立成這個輕量 workflow，因為改說明或標題也要重跑：
+# ci.yml 只在開啟、推送、重開時觸發；在那邊加 edited，改一個字就要重跑全部層，若改成 edited 時略過重的工作，
+# 略過的必要檢查又會被 GitHub 當成通過，蓋掉先前的紅燈（docs/references.md「GitHub Actions：略過的工作」）。
+# 只讀事件裡的標題與說明（經 env 進 shell，不直接展開在指令裡），不建置、不裝套件。
+# pr-text 要列進 main 規則集的必要檢查，才擋得住合併（擁有者設定）。改這個檔後跑 `make lint-ci`。
+name: pr-text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: pr-text-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+# 每個 run 步驟都用帶 pipefail 的 bash：沒寫 shell 時 GitHub 跑 `bash -e`，管線前段的失敗會被吞掉（lessons L-023）。
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pr-text:
+    if: vars.CI_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false } # 證據檢查要確認驗收條件連到的檔存在
+      # 兩項各自一步，前一項紅了後面照跑（lessons L-014）。
+      - name: 憲法第 7 條：PR 附證據表
+        if: ${{ !cancelled() }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: scripts/check-pr-evidence.sh
+      - name: 憲法第 11 條：PR 標題（squash 後就是 main 上那顆 commit 的第一行）
+        if: ${{ !cancelled() }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: scripts/check-pr-title.sh

@@ -8,7 +8,7 @@
 
 | # | 條件 | 檢查方式 |
 |---|---|---|
-| A1 | 必要檢查全綠：`l0-static`、`l1-unit`、`l3-integration`、`l4-e2e` | CI |
+| A1 | 必要檢查全綠：`l0-static`（含憲法閘門 `gate` 的結果）、`l1-unit`、`l3-integration`、`l4-e2e`、`pr-text`（PR 說明與標題） | CI |
 | A2 | 獨立審查通過，「必須修」為 0 | `review-passed` 檢查 |
 | A3 | 程式品質門檻通過（`08-code-quality.md`） | L0 |
 | A4 | 有對外畫面的變更：四種網路條件下的測試通過 | L4 弱網路套件 |

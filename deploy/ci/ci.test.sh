@@ -618,5 +618,26 @@ for wf in image.yml release.yml; do
   if [[ -n "$bad" ]]; then echo "未通過  部署包上傳前比對：$wf：$bad"; fail=1; else echo "通過    部署包上傳前比對：$wf 的 $builds 處產生部署包都裝了 Go、下一行用同一組參數比對、上傳的是比對過的檔"; fi
 done
 
+# 部署後檢查（驗收 E7）：每一處呼叫都把資料碟 /srv 的安全線當第四個參數傳進去，同一個 job 裡要把 SRV_FLOOR_MB 設成整數 MB
+# （lessons L-305：2026-12-24 正式部署時 /srv 被舊映像塞滿，只量記憶體的檢查沒發現）。after-deploy.sh 在沒傳時只印「未檢查」，所以這裡擋。
+for wf in image.yml release.yml; do
+  file=$here/../../.github/workflows/$wf
+  job='' srv='' calls=0 bad='' seen=''
+  while IFS= read -r line; do
+    t=${line#"${line%%[![:space:]]*}"}
+    if [[ "$line" =~ ^\ \ ([a-z0-9-]+):$ ]]; then job=${BASH_REMATCH[1]} srv=''; fi
+    if [[ "$t" =~ ^SRV_FLOOR_MB:\ \"([0-9]+)\"( |$) ]]; then srv=${BASH_REMATCH[1]}; fi
+    if [[ "$t" == *"deploy/ci/after-deploy.sh "* ]]; then
+      calls=$((calls + 1))
+      read -r -a a <<<"${t#*after-deploy.sh }"
+      [[ "${a[3]-}" == '"$SRV_FLOOR_MB"' ]] || bad+="$job：第四個參數要是 \"\$SRV_FLOOR_MB\"，現在是「${a[3]-（沒有）}」；"
+      [[ -n "$srv" ]] || bad+="$job：env 沒有把 SRV_FLOOR_MB 設成整數 MB；"
+      seen+="${srv:+$srv MB }"
+    fi
+  done <"$file"
+  ((calls > 0)) || bad+="找不到呼叫部署後檢查的那一行；"
+  if [[ -n "$bad" ]]; then echo "未通過  部署後檢查的資料碟安全線：$wf：$bad"; fail=1; else echo "通過    部署後檢查的資料碟安全線：$wf 的 $calls 處都傳了（安全線 ${seen% }）"; fi
+done
+
 if ((fail)); then echo "deploy/ci 測試：有失敗"; exit 1; fi
 echo "deploy/ci 測試：全部通過"

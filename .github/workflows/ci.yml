@@ -1,7 +1,10 @@
 # CI：L0–L4 為合併門檻，L5 夜間／手動；不含部署（games/memory-rush/docs/roadmap.md「之後」）。
 # 對應見 docs/verification.md。版本來源見 docs/references.md §4。
-# 第三方 action 一律釘完整 commit SHA（註解是對應的 tag）；工具版本鎖在 repo（tools/、package.json、pyproject.toml），
-# CI 只呼叫 make，本機與 CI 跑的是同一條指令。改這個檔後跑 `make lint-ci`。
+# 第三方 action 一律釘完整 commit SHA（註解是對應的 tag）；工具版本鎖在 repo（tools/、package.json、pyproject.toml）。
+# 本機與 CI 不是同一條指令：CI 逐個呼叫 make 目標（gate、l0-static 的每個 make 目標都在本機 verify-l0 裡，
+# scripts/ci-parity.test.sh 強制），L2–L4 依變更路徑略過（本機 make verify 全跑）。不經 make 的只有讀事件資料的
+# 串接：changes 的 scripts/ci-changes.sh、l0-static 讀閘門結果的 scripts/ci-need.sh；PR 說明與標題的檢查在 pr-text.yml。
+# 憲法閘門（gate）在任何 PR 的程式執行之前跑，見 gate 工作的說明。改這個檔後跑 `make lint-ci`。
 name: ci
 
 on:
@@ -34,9 +37,48 @@ defaults:
     shell: bash
 
 jobs:
-  changes:
+  gate:
+    # 憲法閘門（#114 P-21）：在任何 PR 的程式執行之前，用一台乾淨的機器讀 PR 的樹與歷史。
+    # 這台只裝 Go 與閘門要的兩個工具模組（go mod download 不執行模組的程式），不裝 node 套件（pnpm install 會跑套件的
+    # 安裝腳本）、不還原快取（快取可能是同一張 PR 先前的程式寫的）。其餘工作都等它跑完：changes 依賴它，
+    # l0-static 依賴它並在最後一步讀它的結果（閘門沒過時後面的工作被略過，而略過的必要檢查 GitHub 當成通過）。
     # CI 預設關閉：擁有者在本機確認 L0 通過後，到 GitHub Settings → Variables 設定 CI_ENABLED=true 才會跑。
-    # 其餘工作都經 needs 依賴 changes，跟著一起略過。
+    if: vars.CI_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false } # 提交訊息與全歷史金鑰掃描要整段歷史
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - run: make setup-gate
+      # 以下各項各自一步，前一項紅了後面照跑：一個失敗不能遮住其他結果（lessons L-014、L-018）。
+      # 只需要 git 的檢查經 make 跑，本機 verify-l0 與 verify-fast 跑同一個目標（lessons L-028）；PR_BASE 給了就不略過。
+      - name: 憲法第 5 條：動到 sim 要附測試
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE: origin/${{ github.base_ref }}
+        run: make check-sim-tests
+      - name: 憲法第 11、15 條：提交訊息與作者信箱
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE: origin/${{ github.base_ref }}
+        run: make check-commit-msgs
+      - name: 憲法第 11、15 條：推上 main 的提交訊息與作者信箱（squash 的訊息是合併時寫的，PR 裡查過的不算數）
+        if: ${{ !cancelled() && github.event_name == 'push' }}
+        env:
+          PR_BASE: ${{ github.event.before }}
+        run: make check-commit-msgs
+      - name: 憲法第 12 條：無金流
+        if: ${{ !cancelled() }}
+        run: make check-no-payment
+      - name: 憲法第 12、14、15 條與治理檢查（全歷史金鑰掃描、樣式掃描、workflow 長效金鑰）
+        if: ${{ !cancelled() }}
+        run: make check-governance check-public check-secrets-history
+
+  changes:
+    # 其餘工作都經 needs 依賴 changes，跟著一起略過；changes 等憲法閘門通過才跑。
+    needs: gate
     if: vars.CI_ENABLED == 'true'
     runs-on: ubuntu-24.04
     outputs:
@@ -57,7 +99,9 @@ jobs:
         run: scripts/ci-changes.sh "$EVENT_NAME" "$BASE_REF" >> "$GITHUB_OUTPUT"
 
   l0-static:
-    if: vars.CI_ENABLED == 'true'
+    # 等憲法閘門跑完（不論過不過都跑，結果才看得全），最後一步讀閘門的結果：l0-static 是必要檢查，閘門才擋得住合併。
+    needs: gate
+    if: ${{ !cancelled() && vars.CI_ENABLED == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,34 +119,17 @@ jobs:
       - run: make proto-check gen-check check-versions
       - run: make lint-web web-build-check
       # 以下各項各自一步，前一項紅了後面照跑：一個失敗不能遮住其他結果（lessons L-014、L-018）。
-      # 只需要 git 的 PR 專用檢查經 make 跑，本機 verify-l0 與 verify-fast 跑同一個目標（lessons L-028）；PR_BASE 給了就不略過。
-      - name: 憲法第 5 條：動到 sim 要附測試
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          PR_BASE: origin/${{ github.base_ref }}
-        run: make check-sim-tests
-      - name: 憲法第 7 條：PR 附證據表
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: scripts/check-pr-evidence.sh
-      - name: 憲法第 11、15 條：提交訊息與作者信箱
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-        env:
-          PR_BASE: origin/${{ github.base_ref }}
-        run: make check-commit-msgs
       - name: 腳本測試
         if: ${{ !cancelled() }}
         run: make test-scripts
       - name: 文件與程式一致
         if: ${{ !cancelled() }}
         run: make check-docs
-      - name: 憲法第 12 條：無金流
+      - name: 憲法閘門的結果（閘門在 gate 工作）
         if: ${{ !cancelled() }}
-        run: make check-no-payment
-      - name: 憲法第 12、14、15 條與治理檢查（全歷史金鑰掃描、樣式掃描、workflow 長效金鑰）
-        if: ${{ !cancelled() }}
-        run: make check-governance check-public check-secrets-history
+        env:
+          GATE_RESULT: ${{ needs.gate.result }}
+        run: scripts/ci-need.sh gate "$GATE_RESULT"
 
   l1-unit:
     needs: changes
