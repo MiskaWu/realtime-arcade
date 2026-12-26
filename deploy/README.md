@@ -360,8 +360,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 - 文件在部署後印出主機 `/proc/meminfo` 的 `MemAvailable:` 那一行，部署後檢查從這裡讀（部署角色沒有別的管道讀主機記憶體）；
   沒有這一行時部署後檢查判未通過（驗收 E7）。
   資料碟 `/srv` 的剩餘空間也從這裡讀：平台在主機端輸出多印一行 `SrvAvailableMB: <數字>`（aws-infra 的修法，2026-12-24 正式部署時 `/srv` 被舊映像塞滿、所有租戶的資料庫一起掛之後加的），
-  低於安全線（workflow 傳入，3072 MB）或值不是整數就判未通過。平台還沒推上這一行、或 workflow 還沒傳安全線時，表上印「未檢查」但不算失敗；
-  兩邊都上去之後要拆掉這條退路（`deploy/ci/after-deploy.sh` 檔頭）。部署失敗時文件照樣回報失敗（結束碼照平台的 tenant-deploy），`tenant-deploy.sh` 以結束狀態判斷；
+  低於安全線（workflow 傳入，3072 MB）、值不是整數或沒有這一行，就判未通過。
+  部署失敗時文件照樣回報失敗（結束碼照平台的 tenant-deploy），`tenant-deploy.sh` 以結束狀態判斷；
   不是成功時也印主機端的錯誤輸出，平台把失敗原因（例如部署包版面不合）寫在那裡。
 - 文件的主機端逾時是 900 秒（`timeoutSeconds`）。`tenant-deploy.sh` 最多等 1020 秒（`DEPLOY_WAIT_SECONDS`）：主機端逾時後狀態才變成 `TimedOut`，等一樣久會把接近逾時的部署誤報成「仍未結束」。
 
