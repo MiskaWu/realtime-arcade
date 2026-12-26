@@ -73,7 +73,7 @@ func TestParseGames(t *testing.T) {
 // 驗收 S2、S6（g-gm-slots-link）：畫面的遊戲選單照表的順序；老虎機每一款一個遊戲項目。
 func TestInfoListsGamesInTableOrder(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_STAGE": "next"})
+	a := build(t, map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both"})
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
 	games, _ := info["games"].([]any)
 	// 照內建的資料表比對，新增老虎機款式只加表的一列（款式和 games/slots/titles/ 一一對上由 L0 的 check-gm-titles.sh 管）。
@@ -154,7 +154,7 @@ func TestPortVarMatchesDeploy(t *testing.T) {
 // 驗收 g-gm-match-screen MS7：目標種類的名稱是清單上的資料，經 /v1/info 給畫面；沒寫的遊戲沒有這一欄。
 func TestInfoCarriesTargetNames(t *testing.T) {
 	t.Parallel()
-	a := build(t, map[string]string{"MR_STAGE": "next"})
+	a := build(t, map[string]string{"MR_STAGE": "next", "MR_GM_MODE": "both"})
 	_, info := send(t, a.Handler(), http.MethodGet, "/v1/info", "", nil)
 	games, _ := info["games"].([]any)
 	want := map[string]any{"memory-card": "記憶卡", "memory-module": "記憶體", "ssd": "SSD", "refurb": "翻新貨", "gpu-boss": "顯示卡 Boss"}

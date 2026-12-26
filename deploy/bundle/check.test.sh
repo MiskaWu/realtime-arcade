@@ -16,13 +16,14 @@ domain=arcade-next.example.com
 fail=0
 
 # 先把常用的部署包平行產生好（每包 1～2 秒）：good 只有搶記憶體；multi 三款；gm 三款加 GM 後台；
-# gmsolo 是百家樂暫停（預備環境的暫停清單）時；plat 兩個平台服務（GM 後台與營運後台）都放
+# gmsolo 是百家樂暫停（預備環境的暫停清單）時；plat 兩個平台服務（GM 後台與營運後台）都放；demo 是 GM 的兩份（gm 與示範的 gm-demo）
 declare -A svcs_of=(
   [good]="memory-rush"
   [multi]="baccarat memory-rush slots"
   [gm]="baccarat memory-rush slots gm"
   [gmsolo]="memory-rush gm"
   [plat]="baccarat memory-rush slots gm backoffice"
+  [demo]="memory-rush gm gm-demo"
 )
 for b in "${!svcs_of[@]}"; do
   read -r -a a <<<"${svcs_of[$b]}"
@@ -32,10 +33,10 @@ wait
 for b in "${!svcs_of[@]}"; do
   [[ ! -e "$tmp/$b.fail" ]] || { echo "失敗：範本產生不出部署包（$b）"; cat "$tmp/$b.log"; exit 1; }
 done
-if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project" "$tmp/plat/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
-# 預備環境照真正的宣告（deploy/services.json）放兩個後台
+if grep -rqE '__[A-Z_]+__' "$tmp/good/$project" "$tmp/multi/$project" "$tmp/gm/$project" "$tmp/gmsolo/$project" "$tmp/plat/$project" "$tmp/demo/$project"; then echo "失敗：產生的檔案還有沒換掉的佔位"; fail=1; fi
+# 預備環境照真正的宣告（deploy/services.json）放兩個後台；GM 是兩份（示範那一份是 gm-demo，驗收 b-gm-demo-service DS4）
 if np=$("$here/../ci/services.sh" next platform 2>"$tmp/svc.err"); then
-  for p in gm backoffice; do
+  for p in gm gm-demo backoffice; do
     if [[ " $np " == *" $p "* ]]; then echo "通過：預備環境放平台服務 $p"; else echo "失敗：預備環境沒放平台服務 $p（services.sh next platform 是「$np」）"; fail=1; fi
   done
 else
@@ -69,6 +70,7 @@ layout multi "$project-memory-rush@.container" "$project-x-baccarat@.container" 
 layout gm "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-x-gm.volume"
 layout gmsolo "$project-memory-rush@.container" "$project-x-gm@.container" "$project-x-gm.volume"
 layout plat "$project-memory-rush@.container" "$project-x-baccarat@.container" "$project-x-slots@.container" "$project-x-gm@.container" "$project-x-gm.volume" "$project-x-backoffice@.container" "$project-x-backoffice.volume"
+layout demo "$project-memory-rush@.container" "$project-x-gm@.container" "$project-x-gm.volume" "$project-x-gm-demo@.container"
 
 # 可重現（BW4）：同一組參數在不同的 umask、從另一份範本副本（檔案時間不同；macOS 上每個檔還帶延伸屬性，
 # 系統的 tar 沒設 COPYFILE_DISABLE=1 時會存成 ._ 檔）產生，封裝檔逐位元組相同
@@ -111,6 +113,7 @@ check_cases=(
   "範本產生的部署包（gm）|-|-|$tmp/gm/bundle.tar.gz $project $image $domain ${svcs_of[gm]}"
   "範本產生的部署包（gmsolo）|-|-|$tmp/gmsolo/bundle.tar.gz $project $image $domain ${svcs_of[gmsolo]}"
   "範本產生的部署包（plat）|-|-|$tmp/plat/bundle.tar.gz $project $image $domain ${svcs_of[plat]}"
+  "範本產生的部署包（demo）|-|-|$tmp/demo/bundle.tar.gz $project $image $domain ${svcs_of[demo]}"
   "設了換表的環境變數也比 repo 裡的表|-|SECRETS_TABLE=$tmp/empty.tsv VARS_TABLE=$tmp/empty.tsv FILES_TABLE=$copy/files.tsv|$g $project $image $domain $ms"
   "參數少了|用法|-|$g $project $image $domain"
   "專案換了（預備包拿去當正式包）|不一樣|-|$g arcade $image $domain $ms"
@@ -293,6 +296,24 @@ s=$tmp/gm/$project/site.caddy
 if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$s"; then echo "通過：大廳的 GM 後台連到 /gm/"; else echo "失敗：大廳的 GM 後台沒連到 /gm/"; fail=1; fi
 if grep -qE '^[[:space:]]*handle_path /gm/\*' "$s"; then echo "通過：/gm/ 轉送給 GM"; else echo "失敗：/gm/ 沒有轉送"; fail=1; fi
 if grep -qE 'lobby-tool-backoffice|/backoffice/|建置中|@building-' "$s"; then echo "失敗：沒部署的營運後台還列在大廳或站台設定"; fail=1; else echo "通過：沒部署的營運後台不列、不預留"; fi
+# GM 的示範那一份（服務 gm-demo，驗收 b-gm-demo-service DS5、DS7、DS9）：手上沒有任何鑰匙。單元只有範本的五個變數，
+# 沒有秘密、沒有卷、沒有依環境的設定；執行檔是自己的進入點。放了它，GM 的單元一個位元組都不變（模式沒設就是只正式，單元不寫模式）。
+# 大廳的「GM 後台」（免登入）連到 /gm-demo/、排在正式那一格前面；站台照遊戲一樣轉送 /gm-demo/
+dq=$tmp/demo/$project/quadlet/$project-x-gm-demo@.container
+dkeys=$(sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$dq" 2>/dev/null | sort | tr '\n' ' ')
+if [[ "$dkeys" == "GOMEMLIMIT MR_ADDR MR_SHUTDOWN_TIMEOUT_MS MR_STAGE MR_TRUSTED_PROXIES " ]]; then echo "通過：示範那一份的單元只帶範本的五個變數"; else echo "失敗：示範那一份的單元的變數應該是範本的五個，現在是：${dkeys:-（沒有單元）}"; fail=1; fi
+has_line "示範那一份：執行檔是自己的進入點" "$dq" "Entrypoint=/app/gm-demo/server"
+has_line "示範那一份：環境照專案（預備）" "$dq" "Environment=MR_STAGE=next"
+has_line "示範那一份：edge 網路上每個位子一個別名" "$dq" "Network=edge.network:alias=$project-gm-demo-%i"
+has_line "示範那一份：容器名稱照服務" "$dq" "ContainerName=$project-gm-demo-%i"
+if [[ -f "$dq" ]] && ! grep -qE '^(Secret|Volume)=' "$dq"; then echo "通過：示範那一份的單元沒有秘密、沒有卷"; else echo "失敗：示範那一份的單元有秘密或卷（或沒有單元）"; fail=1; fi
+if cmp -s "$tmp/gmsolo/$project/quadlet/$project-x-gm@.container" "$tmp/demo/$project/quadlet/$project-x-gm@.container"; then echo "通過：放了示範那一份，GM 的單元一個位元組都不變"; else echo "失敗：放了示範那一份之後 GM 的單元不一樣了"; fail=1; fi
+s=$tmp/demo/$project/site.caddy
+if grep -qE '^[[:space:]]*handle_path /gm-demo/\*' "$s"; then echo "通過：/gm-demo/ 轉送給示範那一份"; else echo "失敗：/gm-demo/ 沒有轉送"; fail=1; fi
+if grep -qE "reverse_proxy $project-gm-demo-a:8080 $project-gm-demo-b:8080" "$s"; then echo "通過：/gm-demo/ 轉到示範那一份的兩個位子"; else echo "失敗：/gm-demo/ 沒轉到示範那一份的位子"; fail=1; fi
+dat=$(grep -n 'data-testid="lobby-open-gm-demo" href="/gm-demo/"' "$s" | head -1 | cut -d: -f1)
+gat=$(grep -n 'data-testid="lobby-open-gm" href="/gm/"' "$s" | head -1 | cut -d: -f1)
+if [[ -n "$dat" && -n "$gat" ]] && ((dat < gat)); then echo "通過：大廳的示範那一格連到 /gm-demo/、排在正式那一格前面"; else echo "失敗：大廳要有連到 /gm-demo/ 與 /gm/ 的兩格、示範在前（第 ${dat:-?}、${gat:-?} 行）"; fail=1; fi
 # 營運後台（deploy/services.json 的 backoffice）：放了就是大廳的「開啟」連到 /backoffice/、站台照遊戲一樣轉送；單元只有它自己的範本單元與狀態卷（BR12）
 s=$tmp/plat/$project/site.caddy
 if grep -qE 'data-testid="lobby-open-backoffice" href="/backoffice/"' "$s"; then echo "通過：大廳的營運後台連到 /backoffice/"; else echo "失敗：大廳的營運後台沒連到 /backoffice/"; fail=1; fi
@@ -332,6 +353,16 @@ else
     if grep -q 'MR_STAGE' "$pg/quadlet/$u@.container"; then echo "失敗：正式包的 $u 帶了環境（表上只給預備；老虎機沒設就是正式環境，只載入正式站開放的款式；三款沒設就不開 GM 監聽）"; fail=1; else echo "通過：正式包的 $u 不帶環境"; fi
   done
   if grep -qE 'data-testid="lobby-open-gm" href="/gm/"' "$pg/site.caddy"; then echo "通過：正式大廳的 GM 後台連到 /gm/"; else echo "失敗：正式大廳的 GM 後台沒連到 /gm/"; fail=1; fi
+fi
+# 正式環境放示範那一份（gm-demo，envs 有 prod；驗收 b-gm-demo-service DS4、DS5）：check.sh 放行；單元帶 prod、沒有秘密與卷，大廳的示範那一格連到 /gm-demo/
+if ! "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-demo" memory-rush gm gm-demo >"$tmp/prod-demo.log" 2>&1; then
+  echo "失敗：正式環境放了示範那一份的部署包產生不出來"; sed "s/^/  /" "$tmp/prod-demo.log"; fail=1
+else
+  pd="$tmp/prod-demo/arcade"
+  if "$here/check.sh" "$tmp/prod-demo/bundle.tar.gz" arcade "$image" arcade.example.com memory-rush gm gm-demo >"$tmp/prod-demo.log" 2>&1; then echo "通過：check.sh 放行放了示範那一份的正式包"; else echo "失敗：check.sh 擋下放了示範那一份的正式包："; sed "s/^/  /" "$tmp/prod-demo.log"; fail=1; fi
+  has_line "正式包的示範那一份：環境是 prod" "$pd/quadlet/arcade-x-gm-demo@.container" "Environment=MR_STAGE=prod"
+  if grep -qE '^(Secret|Volume)=|MR_GM' "$pd/quadlet/arcade-x-gm-demo@.container"; then echo "失敗：正式包的示範那一份有秘密、卷或 GM 的變數"; fail=1; else echo "通過：正式包的示範那一份沒有秘密、卷與 GM 的變數"; fi
+  if grep -qE 'data-testid="lobby-open-gm-demo" href="/gm-demo/"' "$pd/site.caddy"; then echo "通過：正式大廳的示範那一格連到 /gm-demo/"; else echo "失敗：正式大廳的示範那一格沒連到 /gm-demo/"; fail=1; fi
 fi
 # 宣告沒列 prod 的平台服務照舊進不了正式包：換一份 gm 只有 next 的宣告（deploy/ci/services.sh 讀 DEPLOY_SERVICES），build.sh 擋（check.sh 用同一組參數重新產生，一樣擋）
 jq '(.services[] | select(.id == "gm") | .envs) = ["next"]' "$here/../services.json" >"$tmp/next-only.json" || { echo "失敗：產生不出只放預備的宣告"; fail=1; }
@@ -426,9 +457,9 @@ else
   echo "失敗：表上拿掉搶記憶體的列時，預備包產生不出來："; sed "s/^/  /" "$tmp/build.log"; fail=1
 fi
 # 正式包的依環境設定（驗收 d-backoffice-real BR17）：和兩張表都是空的時候產生的正式包比，每個單元多出來的行恰好是下面寫的這幾行。
-# 預期寫死在這裡、不從表推：表上多一列、少一列或寫錯，這裡就紅。GM 一行都沒有
+# 預期寫死在這裡、不從表推：表上多一列、少一列或寫錯，這裡就紅。GM 的兩份都一行都沒有
 printf '# 空表\n' >"$tmp/empty.tsv"
-prod_svcs=(baccarat memory-rush slots gm backoffice)
+prod_svcs=(baccarat memory-rush slots gm gm-demo backoffice)
 # prod_game <代號（底線）>：一款遊戲在正式環境多的行
 prod_game() {
   printf '%s\n' "Secret=arcade_svc_$1,type=mount,uid=65532,gid=65532,mode=0400,target=svc" "Secret=arcade_ops_key_$1,type=env,target=MR_OPS_KEY" \
@@ -443,7 +474,7 @@ prod_want() {
     backoffice) printf '%s\n' Secret=arcade_svc_backoffice,type=mount,uid=65532,gid=65532,mode=0400,target=svc \
       Secret=arcade_ops_key_baccarat,type=env,target=MR_OPS_KEY_BACCARAT Secret=arcade_ops_key_slots,type=env,target=MR_OPS_KEY_SLOTS \
       Secret=arcade_ops_key_memory_rush,type=env,target=MR_OPS_KEY_MEMORY_RUSH ;;
-    gm) ;;
+    gm | gm-demo) ;;
   esac
 }
 if "$here/build.sh" arcade "$image" arcade.example.com "$tmp/prod-all" "${prod_svcs[@]}" >"$tmp/build.log" 2>&1 &&

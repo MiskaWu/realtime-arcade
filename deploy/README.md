@@ -121,7 +121,7 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 - 加一款：`web-lobby/catalog.json` 的 `games` 加一筆，連同寬、直兩張主視覺（`web-lobby/README.md`）。新遊戲宣告了 `server` 卻沒有那一筆，產生部署包就失敗。
 - 後台（協調線 2026-12-09 加，擁有者要「大廳串接他們、還有營運後台、GM」）：`catalog.json` 的 `backoffice` 每筆一格，列在遊戲清單後面；**只列這個環境部署了的**（平台服務，「平台服務」一節；協調線 2026-12-09 拍板）。
   那一格是「開啟」連到 `/<後台>/`，站台設定照遊戲接一段 `game/site.caddy`（剝前綴、覆寫 `X-Real-IP`、前綴加進 `@internal`）。沒部署的不列、網址落到最後的 404；一格都沒有時整個後台區不出現。
-  `site-check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/backoffice/`、`/gm/` 是 404，另外起一份放了 GM 後台與營運後台的站台設定驗轉送與連結。
+  `site-check.sh` 核對大廳的每一格都是這次放了的服務、「開啟」只連到自己；`site.test.sh` 驗沒部署時 `/backoffice/`、`/gm/`、`/gm-demo/` 是 404，另外起一份放了 GM 的兩份與營運後台的站台設定驗轉送與連結。
 - L6：給 `L6_LOBBY=https://<網域>/` 時多查大廳（根目錄 200 且是大廳頁、每款都有「開始」、頁面上每個「開始」都連得到、這個環境沒放的不列；後台每一格的「開啟」頁面與 `/<後台>/healthz` 都 200）；`image.yml` 與 `release.yml` 都給了。本機一款一個埠的冒煙沒有大廳，不查。
 - 已知限制（#113 資安快審，低）：大廳的回應沒帶 `Strict-Transport-Security` 與 `Referrer-Policy`。頁面不用腳本、不載入外部資源、只連到同網域的 `/<id>/`，影響小；要加時在 `handle @lobby` 加 `header`，HSTS 也可以在網域層設，兩者現在都沒設。
 
@@ -184,12 +184,16 @@ bot 與 Playwright 同時起跑、各自配對打完一局，不保證進同一�
 | `caps` | 和遊戲同一組能力：`server`（有 `platform/<id>/cmd/server/main.go`）、`web`（有 `platform/<id>/web/package.json`，要先有 `server`）。兩個方向都核對目錄樹：有伺服器卻沒宣告也擋 |
 | `envs` | 放哪些環境（`next`、`prod`）。平台服務不上架，不看上架清單 |
 
-GM 後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/gm/`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。伺服器（`platform/gm/cmd/server`）依單元的 `MR_STAGE` 選跑法（和營運後台同一個變數）：正式環境是 `prod`、給訪客看的唯讀示範頁（權限表與示範稽核紀錄，沒有登入、API 與寫入，G5）；預備環境是 `next`、GM 服務（寫入、示範登入，以及部署注入的正式帳號）。兩種都是根路徑 `/readyz`、`/healthz`，補回 edge 剝掉的前綴。
+GM 後台分成兩個服務（ADR-0007 第 4 題乙、B5；驗收 [b-gm-demo-service](../docs/acceptance/b-gm-demo-service.md)），都是 `caps: ["server"]`、`envs: ["next", "prod"]`，預備與正式環境都放（裁決 [D-2026-12-11-B-01](../docs/decisions/2026-12-11-B-01.md)）。程式是同一份（`platform/gm/server`），兩個進入點只選跑法；都是根路徑 `/readyz`、`/healthz`，補回 edge 剝掉的前綴：
+
+- `gm`（網址 `/gm/`，大廳的「GM 正式後台」）：只收正式帳號。單元的 `MR_STAGE` 決定收不收真的東西：預備站（`next`）收部署注入的正式帳號並接三款的帳；正式站（`prod`）還沒有帳號、不接遊戲，登入頁收起來（正式帳號登入與接三款等 ADR-0007 的四題）。
+- `gm-demo`（網址 `/gm-demo/`，大廳的「GM 後台」，免登入）：只跑示範身分，帳只記在後台自己的記憶體帳本；手上不放任何鑰匙（沒有秘密、卷與依環境的設定，`lint.sh` 的 `no_per_env` 擋），給了正式帳號、狀態資料夾、憑據或遊戲的埠就起不來。
 營運後台是 `caps: ["server"]`、`envs: ["next", "prod"]`，網址 `/backoffice/`：模式看單元的 `MR_STAGE`（`platform/backoffice/README.md`）。兩個環境都跑正式模式、讀各款的真實統計（`next` 讀內嵌的 `sites/next.yaml`，`prod` 讀 `sites/prod.yaml`）；示範資料只剩沒設 `MR_STAGE` 時，給本機看畫面。
 上正式站的條件是限流照來源算（資安審查 2026-12-11）：伺服器拿 `MR_TRUSTED_PROXIES` 認出 edge-caddy 轉來的訪客來源。
 
-每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；正式帳號的稽核紀錄放自己的卷 `__PROJECT__-x-gm.volume`（掛在 `/var/lib/gm`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖輪流寫），重新部署還在。範本兩個環境共用：正式站只有示範身分，示範的紀錄不寫檔，卷裡只有一個空檔（驗收 b-gm-audit-volume）；秘密只掛「依環境的設定」列給它的（預備站是正式帳號的設定檔與內部連線憑據，正式站什麼都不掛）；
+每個平台服務在 `deploy/bundle/services/<id>/quadlet/` 放自己的單元範本。GM 的是 `__PROJECT__-x-gm@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；正式帳號的稽核紀錄放自己的卷 `__PROJECT__-x-gm.volume`（掛在 `/var/lib/gm`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖輪流寫），重新部署還在。範本兩個環境共用：正式站還沒有正式帳號，卷裡只有一個空檔（驗收 b-gm-audit-volume）；模式沒設就是只正式，單元不寫模式（`MR_GM_…` 變數範本一律不收）；秘密只掛「依環境的設定」列給它的（預備站是正式帳號的設定檔與內部連線憑據，正式站什麼都不掛）；
 環境變數放 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`（15 秒）、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT`、`MR_STAGE` 與 `MR_STATE_DIR`，名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列；預備站另有表上給的帳號檔路徑 `MR_GM_ACCOUNTS` 與接百家樂的三個變數（下面「接遊戲」）。
+示範那一份的是 `__PROJECT__-x-gm-demo@.container`：形狀和 GM 的一樣（兩個位子、健康檢查、128 MB、停止等待 20 秒），進入點 `/app/gm-demo/server`；環境變數只有 `MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS`、`MR_TRUSTED_PROXIES`、`GOMEMLIMIT` 與 `MR_STAGE`，沒有卷、秘密與 `__PER_ENV__`。
 營運後台的是 `__PROJECT__-x-backoffice@.container`：同樣兩個位子、健康檢查與 128 MB；不連資料庫；秘密只掛「依環境的設定」列給它的（兩個環境都是自己的內部連線憑據與每款接上統計的遊戲的營運金鑰，下面「接遊戲」）；狀態檔放自己的卷 `__PROJECT__-x-backoffice.volume`（掛在 `/var/lib/backoffice`，`MR_STATE_DIR` 指過去；兩個位子共用，程式以檔案鎖讀寫），界線倒退的標記重啟、換位子都還在，人工清除用 `podman exec <專案>-backoffice-a /app/backoffice/server clear-regressed <遊戲>`。平台服務只有列在 `lint.sh` 的 `plat_volume` 的能掛卷（營運後台與 GM），而且只掛自己的（驗收 d-backoffice-real BR12、b-gm-audit-volume AV1）；
 環境變數照遊戲的慣例（`MR_ADDR`、`MR_SHUTDOWN_TIMEOUT_MS` 照程式實際的 10 秒、`MR_TRUSTED_PROXIES`），另有 `MR_STAGE`（這個專案的環境，`build.sh` 的 `__STAGE__`）與 `MR_BUILD_VERSION`（映像的標籤，`__BUILD__`；營運後台把它當成唯一允許的版本，裁決 [D-2026-12-11-D-01](../docs/decisions/2026-12-11-D-01.md)、[D-2026-12-18-D-01](../docs/decisions/2026-12-18-D-01.md)），名單是範本檢查 `lint.sh` 的 `plat_env` 裡它自己那一列。
 環境與部署版本只從參數來：`build.sh` 不收不認得的專案（不知道環境，依環境的設定與檢查無從核對），不收沒有標籤的映像，兩個環境的標籤都要是 `sha-` 加 7 位十六進位（營運後台照這個格式核對，不合就不啟動；也就不會帶進範本的佔位符）。
@@ -255,7 +259,8 @@ DOCKER=podman deploy/bundle/site.test.sh                                        
 |---|---|
 | `quadlet/<專案>-memory-rush@.container` | 對外服務的範本單元，實例 `a`、`b` 是兩個位子；掛 `edge.network`（別名 `<專案>-memory-rush-%i` 只掛在這條網路上）與專案網路；健康檢查 `/readyz`、`Notify=healthy`；停止等待 150 秒（大於關機總期限 120 秒）；256 MB、1 顆 CPU |
 | `quadlet/<專案>-x-<遊戲>@.container` | 別款的範本單元，每款一份（「新遊戲的伺服器要配合什麼」）；只掛 `edge.network`，不進資料庫所在的專案網路；停止等待 45 秒；128 MB、半顆 CPU |
-| `quadlet/<專案>-x-gm@.container` | GM 後台（平台服務，預備與正式環境；兩邊都是 GM 服務，正式站只有示範身分）；只掛 `edge.network`；停止等待 20 秒（大於停止寬限 15 秒）；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-gm@.container` | GM 後台正式的那一份（平台服務，預備與正式環境；只收正式帳號，正式站還沒有帳號）；只掛 `edge.network`；停止等待 20 秒（大於停止寬限 15 秒）；128 MB、半顆 CPU |
+| `quadlet/<專案>-x-gm-demo@.container` | GM 後台示範的那一份（平台服務，預備與正式環境；只有示範身分，沒有秘密與卷）；其餘同 GM |
 | `quadlet/<專案>-x-backoffice@.container` | 營運後台（平台服務，預備與正式環境）；只掛 `edge.network`；停止等待 20 秒（大於關機期限 10 秒）；128 MB、半顆 CPU |
 | `quadlet/<專案>-migrate.container` | goose 遷移（oneshot），伺服器位子啟動前跑；映像與伺服器同標籤 |
 | `quadlet/<專案>-db.container`、`quadlet/<專案>-db.volume` | PostgreSQL 18.7，只在專案網路；384 MB、1 顆 CPU |

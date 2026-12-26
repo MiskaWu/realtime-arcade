@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"io"
@@ -169,7 +169,7 @@ func TestListenAddr(t *testing.T) {
 		"127.0.0.1:8080": {},
 		"0.0.0.0:8080":   {"MR_ADDR": "0.0.0.0:8080"},
 	} {
-		s, err := newService(t.Context(), slog.New(slog.DiscardHandler), lookupOf(kv))
+		s, err := newService(t.Context(), slog.New(slog.DiscardHandler), GM(), lookupOf(kv))
 		if err != nil {
 			t.Fatal(err)
 		}

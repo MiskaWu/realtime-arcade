@@ -25,8 +25,11 @@ export const ACCOUNTS = {
 export type Who = keyof typeof ACCOUNTS;
 /** 服務的環境：預備站收正式帳號；正式站只有示範身分，給了帳號設定就起不來（ADR-0005 決策 5）。 */
 export type Stage = 'next' | 'prod';
-/** 服務的模式（MR_GM_MODE，驗收 g-gm-split-modes）：空的是兩種身分並存；只示範不給帳號設定與稽核紀錄的資料夾。 */
-export type Mode = '' | 'official' | 'demo';
+/**
+ * 服務的模式（MR_GM_MODE，驗收 g-gm-split-modes、b-gm-demo-service）：沒設是只正式，所以每次都明寫；both 是兩種身分並存（B5 上線後拆掉）。
+ * 只示範不給帳號設定與稽核紀錄的資料夾，頁面在示範那一份的前綴 /gm-demo/（部署成自己的服務 gm-demo）。
+ */
+export type Mode = 'both' | 'official' | 'demo';
 const WHO = Object.keys(ACCOUNTS) as Who[];
 
 /** 服務的上限（platform/gm 的預設；GET /v1/me 的 limits）。 */
@@ -57,6 +60,8 @@ const exited = (p: ChildProcess): boolean => p.exitCode !== null || p.signalCode
 
 export class Gm {
   readonly url: string;
+  /** 這一份的頁面：只示範在 /gm-demo/，其餘在 /gm/。 */
+  readonly home: string;
   private readonly keys = new Map<Who, string>();
   private readonly dir: string;
   private proc: ChildProcess | undefined;
@@ -65,9 +70,10 @@ export class Gm {
   constructor(
     private readonly port: number,
     private readonly stage: Stage = 'next',
-    private readonly mode: Mode = '',
+    private readonly mode: Mode = 'both',
   ) {
     this.url = `http://127.0.0.1:${String(port)}`;
+    this.home = this.url + (mode === 'demo' ? '/gm-demo/' : '/gm/');
     this.dir = mkdtempSync(join(tmpdir(), 'gm-e2e-'));
     const lines = ['accounts:'];
     for (const who of WHO) {
@@ -97,7 +103,7 @@ export class Gm {
       MR_STAGE: this.stage,
       MR_ADDR: `127.0.0.1:${String(this.port)}`,
       MR_ADMIN_ADDR: `127.0.0.1:${String(this.port + 1)}`,
-      ...(this.mode === '' ? {} : { MR_GM_MODE: this.mode }),
+      MR_GM_MODE: this.mode,
       ...(this.stage === 'next' && this.mode !== 'demo'
         ? { MR_GM_ACCOUNTS: join(this.dir, 'accounts.yaml') }
         : {}),
@@ -309,7 +315,7 @@ export const SIZES = [
 
 export const test = base.extend<{ stage: Stage; mode: Mode; gm: Gm }>({
   stage: ['next', { option: true }],
-  mode: ['', { option: true }],
+  mode: ['both', { option: true }],
   gm: async ({ page, stage, mode }, use, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -318,6 +324,9 @@ export const test = base.extend<{ stage: Stage; mode: Mode; gm: Gm }>({
       await gm.start();
       await use(gm);
     } finally {
+      // 先拆掉測試攔下的請求再關服務（L-1321）：頁面的定時更新可能正卡在攔截裡（route.fetch 轉給服務），
+      // 服務先關掉的話那一次轉送連不上，例外算到已經跑完的測試頭上。拆掉之後還在跑的那幾個丟的錯一律吞掉，它們已經不屬於任何斷言。
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
       await gm.stop();
       if (testInfo.status !== testInfo.expectedStatus) {
         await testInfo.attach('gm-server.log', { body: gm.output(), contentType: 'text/plain' });

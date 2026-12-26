@@ -8,15 +8,15 @@ import (
 	"github.com/MiskaWu/realtime-arcade/platform/gm/internal/api"
 )
 
-// 兩種模式（驗收 g-gm-split-modes SM1、SM5）：只認 official、demo，空字串是分兩份之前的做法（兩種身分並存）。
+// 兩種模式（驗收 g-gm-split-modes SM1、SM5，b-gm-demo-service DS1）：沒設是只正式（B5 起），both 是分兩份之前的做法（兩種身分並存）。
 func TestParseMode(t *testing.T) {
 	t.Parallel()
-	for s, want := range map[string]api.Mode{"": api.ModeBoth, "official": api.ModeOfficial, "demo": api.ModeDemo} {
+	for s, want := range map[string]api.Mode{"": api.ModeOfficial, "official": api.ModeOfficial, "demo": api.ModeDemo, "both": api.ModeBoth} {
 		if got, err := api.ParseMode(s); err != nil || got != want {
 			t.Errorf("ParseMode(%q) = %q, %v，要 %q", s, got, err, want)
 		}
 	}
-	for _, s := range []string{"both", "Official", "DEMO", "prod", "official,demo", " demo"} {
+	for _, s := range []string{"Both", "Official", "DEMO", "prod", "official,demo", " demo"} {
 		if _, err := api.ParseMode(s); !errors.Is(err, api.ErrConfig) {
 			t.Errorf("ParseMode(%q)：%v，要 ErrConfig", s, err)
 		}
@@ -71,5 +71,15 @@ func TestBothModeKeepsDemo(t *testing.T) {
 	h.login("support")
 	if info := h.call(http.MethodGet, "/v1/info", "", nil); info.body["demo"] != true || info.body["sign_in"] != true {
 		t.Errorf("沒設模式的 info %s：demo、sign_in 都要 true", info.raw)
+	}
+}
+
+// 網址前綴跟著模式（驗收 b-gm-demo-service DS3）：示範那一份是 /gm-demo/，只正式與兩種並存是 /gm/；前綴就是服務名稱，站台照它轉送。
+func TestModeBase(t *testing.T) {
+	t.Parallel()
+	for m, want := range map[api.Mode]string{api.ModeDemo: "/gm-demo/", api.ModeOfficial: "/gm/", api.ModeBoth: "/gm/"} {
+		if got := m.Base(); got != want {
+			t.Errorf("模式 %q 的前綴是 %q，要 %q", m, got, want)
+		}
 	}
 }

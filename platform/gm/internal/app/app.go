@@ -114,7 +114,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger, clock gm.Clock, page
 	metrics.Handle("GET /metrics", promhttp.HandlerFor(registry(h), promhttp.HandlerOpts{}))
 	return &App{
 		cfg: cfg, log: log, api: h, audits: logs,
-		public: server(withPage(h, page), cfg.LedgerTimeout), admin: server(metrics, 0),
+		public: server(withPage(h, page, cfg.Mode.Base()), cfg.LedgerTimeout), admin: server(metrics, 0),
 	}, nil
 }
 
@@ -128,14 +128,15 @@ func featureNames(fs []feature) []string {
 }
 
 // withPage 讓 API 與頁面共用公開埠：/v1/ 與健康檢查是 API（停止時就緒檢查轉 503），其他路徑是頁面。
-// 頁面在 /gm/，它的主控台腳本打相對路徑 v1/：經 edge 時 /gm 前綴已剝掉，直接連服務（本機）時打到 /gm/v1/，這裡剝掉再交給 API。
-func withPage(h, page http.Handler) http.Handler {
+// 頁面在這一份的前綴 base（api.Mode.Base：/gm/ 或 /gm-demo/），它的主控台腳本打 <前綴>v1/：經 edge 時前綴已剝掉，
+// 直接連服務（本機）時打到 <前綴>v1/，這裡剝掉再交給 API。別一份的前綴不是 API，落到頁面的 404。
+func withPage(h, page http.Handler, base string) http.Handler {
 	if page == nil {
 		return h
 	}
 	m := http.NewServeMux()
 	m.Handle("/v1/", h)
-	m.Handle("/gm/v1/", http.StripPrefix("/gm", h))
+	m.Handle(base+"v1/", http.StripPrefix(strings.TrimSuffix(base, "/"), h))
 	m.Handle("/healthz", h)
 	m.Handle("/readyz", h)
 	m.Handle("/", page)

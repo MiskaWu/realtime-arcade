@@ -178,8 +178,8 @@ jobs:
           deploy/bundle/build.sh arcade "localhost/realtime-arcade:sha-${SHA::7}" arcade.miskawu.com "$RUNNER_TEMP/bundle-prod" "${prod[@]}"
           deploy/bundle/check.sh "$RUNNER_TEMP/bundle-prod/bundle.tar.gz" arcade "localhost/realtime-arcade:sha-${SHA::7}" arcade.miskawu.com "${prod[@]}"
           # 每個服務都放的一包：之後新加的服務在宣告 server 之前也先用名字放進來，宣告的那一天才不會第一次跑
-          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm backoffice
-          deploy/bundle/check.sh "$RUNNER_TEMP/bundle-all/bundle.tar.gz" arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com baccarat memory-rush slots gm backoffice
+          deploy/bundle/build.sh arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com "$RUNNER_TEMP/bundle-all" baccarat memory-rush slots gm gm-demo backoffice
+          deploy/bundle/check.sh "$RUNNER_TEMP/bundle-all/bundle.tar.gz" arcade-next "localhost/realtime-arcade:sha-${SHA::7}" arcade-next.miskawu.com baccarat memory-rush slots gm gm-demo backoffice
       - name: 站台設定能被 Caddy 解析（寫錯會連累 edge-caddy 上的其他租戶）
         run: |
           for d in "$RUNNER_TEMP/bundle-next/arcade-next" "$RUNNER_TEMP/bundle-prod/arcade" "$RUNNER_TEMP/bundle-all/arcade-next"; do

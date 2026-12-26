@@ -199,7 +199,7 @@ for (const size of SIZES) {
     test.describe('只示範', () => {
       test.use({ mode: 'demo', stage: 'prod' });
       test('登入頁', async ({ page, gm }) => {
-        await page.goto(gm.url + '/gm/');
+        await page.goto(gm.home);
         await expect(page.locator('#personas .persona')).toHaveCount(4);
         await shot(page, 'gm-mode-demo', true);
       });

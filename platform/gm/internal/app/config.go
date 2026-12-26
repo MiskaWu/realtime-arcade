@@ -23,7 +23,8 @@ type Config struct {
 	TrustedProxies  []netip.Addr
 	Env             api.Env // MR_STAGE（和營運後台同一個變數）：next 是預備站；沒設是正式：寫入關閉、沒有示範登入
 	// Mode 是 MR_GM_MODE：這一份收哪一種身分（ADR-0007 第 4 題，驗收 g-gm-split-modes）。official 只收正式帳號、只列接上的遊戲；
-	// demo 只收示範身分，正式帳號、稽核紀錄的資料夾、憑據與遊戲的埠一個都不收。沒設是兩種並存（ADR-0007 B5 之後拆掉）。
+	// demo 只收示範身分，正式帳號、稽核紀錄的資料夾、憑據與遊戲的埠一個都不收（部署成自己的服務 gm-demo，進入點鎖成 demo）。
+	// 沒設是只正式（驗收 b-gm-demo-service DS1）；both 是兩種並存，B5 上線之後拆掉。
 	Mode          api.Mode
 	LedgerTimeout time.Duration // 等遊戲帳本回應的上限
 	ChainCheck    time.Duration // MR_GM_CHAIN_CHECK_MS：多久驗一次整條稽核鏈（P-23）
